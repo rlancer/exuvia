@@ -18,7 +18,7 @@ const COMPOSE_URL = "https://raw.githubusercontent.com/rlancer/exuvia/main/deplo
 
 // Two made-up people for Dex; both passwords are "demo" (bcrypt).
 const HASH = "$2a$10$REoNxcb/t263XZT25IVJA.PAmDwpBnP9SgozmPnFFp5BPvxKW2lki";
-const DEX_YAML = `issuer: http://localhost:5556/dex
+export const DEX_YAML = `issuer: http://localhost:5556/dex
 storage: {type: memory}
 web: {http: 0.0.0.0:5556}
 oauth2: {skipApprovalScreen: true}
@@ -30,7 +30,7 @@ staticClients:
   - {id: exuvia, name: exuvia, secret: demo-secret,
      redirectURIs: ["http://localhost:4180/oauth2/callback"]}
 `;
-const OVERRIDE = `services:
+export const OVERRIDE = `services:
   hub:
     ports: !reset []
     environment:
@@ -69,7 +69,7 @@ const OVERRIDE = `services:
 const heredoc = (file, body) => `cat > ${file} <<'EOF'\n${body}EOF\n`;
 
 /** Takes down what an earlier take left: the Compose project is named after its folder, `hub`. */
-function cleanSlate(dir) {
+export function cleanSlate(dir) {
   try {
     execFileSync("docker", ["info"], { stdio: "ignore" });
   } catch {
