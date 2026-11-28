@@ -1996,8 +1996,19 @@ starts a fresh history. One process at a time serves a given project.
 The SQL is one dialect SQLite and Postgres both accept (`?` placeholders,
 `on conflict` upserts, window functions). Another backend, such as an HTTP
 SQL service like Cloudflare D1, is a class implementing `exuvia.db.Database`:
-`query`, `transaction`, `columns`, `close`. A project database written by an
-older exuvia is upgraded in place when it opens.
+`query`, `transaction`, `columns`, `close`.
+
+**Upgrades.** A database written by an older exuvia is upgraded in place
+when it opens, by ordered migration steps that each run once. The
+`exuvia_schema` table records how many steps each part (`store`,
+`agent_mcp`) has run, so a half-upgraded database is easy to diagnose: a
+failed upgrade leaves it at the version before. Processes starting together
+on a shared Postgres database wait for the first under an advisory lock and
+then find the work done, and once a database is at the latest version
+opening it runs no DDL. A step only adds or backfills, never drops or
+renames what an older version reads. So during a rolling deploy the release
+before keeps working against the upgraded database: it notes the newer
+version and uses the database as it is.
 
 ## Architecture: control plane + executors
 
