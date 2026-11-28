@@ -23,8 +23,7 @@ import time
 import weakref
 from typing import Any
 
-from .db import Database
-from .store import SCHEMA_LOCK_KEY
+from .db import SCHEMA_LOCK_KEY, Database
 
 # How often one person's use of one project is written (seconds).
 TOUCH_EVERY = 60.0
