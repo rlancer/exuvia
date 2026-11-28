@@ -60,8 +60,9 @@ def test_a_node_never_sees_exuvias_own_settings(tmp_path, monkeypatch):
     monkeypatch.setenv("EXUVIA_FAILURE_WEBHOOK", "https://hooks.example.com/T000/secret")
     monkeypatch.setenv("PORTKEY_API_KEY", "pk-gateway")
     monkeypatch.setenv("UV_INDEX_CORP_PASSWORD", "index-pass")
-    # Variables a node may use itself stay, as before.
+    # The agent's model key is exuvia's too (pool.PROVIDER_KEYS).
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-key")
+    # Variables a node may use itself stay: without a bucket, AWS keys are the nodes' own.
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAEXAMPLE")
     monkeypatch.setenv("PLAIN_SETTING", "shared")
     write(tmp_path, "nodes/env.py", ENV_NODE)
@@ -75,7 +76,7 @@ def test_a_node_never_sees_exuvias_own_settings(tmp_path, monkeypatch):
         "EXUVIA_FAILURE_WEBHOOK": None,
         "PORTKEY_API_KEY": None,
         "UV_INDEX_CORP_PASSWORD": None,
-        "ANTHROPIC_API_KEY": "sk-ant-key",
+        "ANTHROPIC_API_KEY": None,
         "AWS_ACCESS_KEY_ID": "AKIAEXAMPLE",
         "PLAIN_SETTING": "shared",
     }
@@ -87,11 +88,21 @@ def test_node_environ():
         "EXUVIA_API_TOKEN_FILE": "/run/secrets/t", "PORTKEY_API_KEY": "k", "UV_INDEX_URL": "https://idx",
         "UV_INDEX_CORP_USERNAME": "u", "UV_INDEX_CORP_PASSWORD_FILE": "/run/secrets/p", "OPENAI_API_KEY": "k",
     }
-    assert node_environ(env) == {
-        "PATH": "/bin", "HTTPS_PROXY": "http://proxy", "UV_INDEX_URL": "https://idx", "OPENAI_API_KEY": "k",
-    }
+    assert node_environ(env) == {"PATH": "/bin", "HTTPS_PROXY": "http://proxy", "UV_INDEX_URL": "https://idx"}
     # The installer keeps the index credentials uv needs.
     assert {"UV_INDEX_CORP_USERNAME", "UV_INDEX_CORP_PASSWORD_FILE"} <= node_environ(env, index=False).keys()
+
+
+def test_nodes_do_not_get_the_servers_own_keys():
+    providers = {"ANTHROPIC_API_KEY": "a", "ANTHROPIC_AUTH_TOKEN": "t", "OPENROUTER_API_KEY": "o", "OPEN_ROUTER_KEY": "o",
+                 "OPENAI_API_KEY": "k", "ANTHROPIC_API_KEY_FILE": "/run/secrets/a"}
+    aws = {"AWS_ACCESS_KEY_ID": "id", "AWS_SECRET_ACCESS_KEY": "s", "AWS_SESSION_TOKEN": "t", "AWS_REGION": "eu-west-1"}
+    # The agent's model keys never reach a node.
+    assert node_environ({"PATH": "/bin", **providers}) == {"PATH": "/bin"}
+    # Without a bucket the AWS keys are the nodes' own: they stay.
+    assert node_environ(aws) == aws
+    # With one they are exuvia's, for its outputs; the region is not a secret.
+    assert node_environ({**aws, "EXUVIA_ARTIFACT_STORE": "s3://outputs/p"}) == {"AWS_REGION": "eu-west-1"}
 
 
 def test_ad_hoc_sql_reads_outputs_and_nothing_else(tmp_path):

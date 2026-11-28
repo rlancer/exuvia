@@ -1429,6 +1429,10 @@ def rates():
   reaches a remote executor). A project's variable wins over the server's
   variable of the same name, and over the project's `.env`. Changing one
   doesn't make nodes stale: run the nodes that read it to use the new value.
+- **A model key for a node.** The server's `ANTHROPIC_API_KEY` and other
+  model keys are the agent's, and no node gets them (see "Execution model"). A
+  node that calls a model itself reads the key from a variable set here,
+  which can hold the same key.
 - **Shared by a group.** On a hub, a project in a group also gets the
   group's variables (see [Groups](#groups-shared-access-and-secrets)). When a
   name is set in more than one place, the project's own variable wins, then
@@ -1636,11 +1640,18 @@ it at start.
   package index credentials (`UV_INDEX_<NAME>_USERNAME` / `_PASSWORD`), with
   their `_FILE` forms. So node code, which the agent may have written, never
   sees the API or executor token, the database URL or the failure webhook.
+  Nor do the keys exuvia spends itself: the agent's model keys
+  (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENROUTER_API_KEY`,
+  `OPEN_ROUTER_KEY`, `OPENAI_API_KEY`) and, when outputs go to a bucket
+  (`EXUVIA_ARTIFACT_STORE`), its `AWS_ACCESS_KEY_ID`,
+  `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`, each with its `_FILE`
+  form. Without a bucket the `AWS_*` keys are not exuvia's, and they stay.
   Everything else still reaches every node (`PATH`, proxies, a project's
-  `.env`, credentials a node reads such as `AWS_*` or a model provider key),
-  and the project's own variables are set on top (see
-  [Environment variables and secrets](#environment-variables-and-secrets)).
-  The installer keeps the index credentials, because uv needs them.
+  `.env`), and the project's own variables are set on top (see
+  [Environment variables and secrets](#environment-variables-and-secrets)):
+  a node that calls a model or the bucket itself gets its key there, as a
+  secret of the project, its group or the hub. The installer keeps the
+  index credentials, because uv needs them.
 - **Ad-hoc SQL reads outputs only.** `query_data` and `POST /api/query` run
   DuckDB in the server's process, on a connection locked like a view's (see
   "Rendering a view"). It can read every node's outputs, but no other file

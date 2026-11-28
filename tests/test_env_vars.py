@@ -80,6 +80,37 @@ def test_a_node_gets_the_projects_variables_and_the_log_hides_secrets(tmp_path, 
     assert "calling with key ***" in log and "fred-secret-123" not in log
 
 
+PROVIDER_NODE = """
+import os
+
+import exuvia
+
+
+@exuvia.node()
+def keys():
+    return {"anthropic": os.environ.get("ANTHROPIC_API_KEY"), "openrouter": os.environ.get("OPENROUTER_API_KEY")}
+"""
+
+
+def test_a_node_gets_a_model_key_only_from_the_project(tmp_path, monkeypatch):
+    """The server's model keys are the agent's: a node that calls a model
+    itself is given its own key as a project variable."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "server-anthropic-key")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "server-openrouter-key")
+    write(tmp_path, "nodes/keys.py", PROVIDER_NODE)
+    ws = Workspace(tmp_path)
+    run(ws, ["keys"])
+    assert output(ws, "keys") == {"anthropic": None, "openrouter": None}
+    ws.set_env_var("ANTHROPIC_API_KEY", "the-projects-own-key", secret=True)
+
+    async def again():  # a new variable doesn't make the node stale: run it anyway
+        ws.bus.bind(asyncio.get_running_loop())
+        return await ws.run(["keys"], force={"keys"}, cascade=False)
+
+    asyncio.run(again())
+    assert output(ws, "keys") == {"anthropic": "the-projects-own-key", "openrouter": None}
+
+
 def test_a_failed_runs_error_hides_secrets(tmp_path):
     write(tmp_path, "nodes/leaky.py", LEAKY)
     ws = Workspace(tmp_path)

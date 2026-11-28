@@ -6,9 +6,10 @@ blocked on stdin; ``take()`` hands one out and immediately starts warming a
 replacement. Workers are never reused, so node isolation is unchanged. If the
 parent dies, the workers' stdin closes and they exit on their own.
 
-Workers start without exuvia's own settings (``node_environ``): node code,
-which the agent may have written, has no use for the API or executor token,
-the database URL or package index credentials, so it never sees them.
+Workers start without exuvia's own settings and keys (``node_environ``):
+node code, which the agent may have written, has no use for the API or
+executor token, the database URL, package index credentials, the agent's
+model provider key or the output bucket's credentials, so it never sees them.
 """
 
 from __future__ import annotations
@@ -27,16 +28,33 @@ from typing import Mapping
 # index's credentials, which only the installer uses. Each `_FILE` form too.
 OWN_PREFIXES = ("EXUVIA_", "PORTKEY_")
 INDEX_CREDENTIAL = re.compile(r"^UV_INDEX_[A-Z0-9_]+_(USERNAME|PASSWORD)(_FILE)?$")
+# The keys exuvia itself spends: the agent's model provider (llm.py), and,
+# when outputs go to a bucket (EXUVIA_ARTIFACT_STORE), that bucket's
+# credentials (artifacts.py). Node code, which the agent may have written,
+# would otherwise read the server's keys. A node that needs one of its own
+# gets it as a project, group or hub variable (envvars.py), which a run sets
+# on top of this environment. Without a bucket the AWS_* keys are not
+# exuvia's but the nodes' own, and they stay.
+PROVIDER_KEYS = frozenset({"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENROUTER_API_KEY", "OPEN_ROUTER_KEY", "OPENAI_API_KEY"})
+STORE_KEYS = frozenset({"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"})
+
+
+def server_keys(env: Mapping[str, str]) -> frozenset[str]:
+    """The names in ``env`` that hold exuvia's own keys (see PROVIDER_KEYS),
+    each with its ``_FILE`` form."""
+    names = PROVIDER_KEYS | (STORE_KEYS if env.get("EXUVIA_ARTIFACT_STORE", "").strip() else frozenset())
+    return names | {f"{n}_FILE" for n in names}
 
 
 def node_environ(base: Mapping[str, str] | None = None, *, index: bool = True) -> dict[str, str]:
     """``base`` (default: this process's environment) without exuvia's own
-    settings: what a node's process starts from. ``index=False`` keeps package
-    index credentials, for the installer (packages.py)."""
+    settings and keys: what a node's process starts from. ``index=False``
+    keeps package index credentials, for the installer (packages.py)."""
     env = os.environ if base is None else base
+    keys = server_keys(env)
     return {
         k: v for k, v in env.items()
-        if not k.startswith(OWN_PREFIXES) and not (index and INDEX_CREDENTIAL.match(k))
+        if not k.startswith(OWN_PREFIXES) and k not in keys and not (index and INDEX_CREDENTIAL.match(k))
     }
 
 
