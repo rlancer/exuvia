@@ -1,0 +1,26 @@
+{
+  "title": "Deploy a hub",
+  "docs": "deploying",
+  "voice": "The narration, one segment per beat of video.mjs, in order. `chapter` starts a YouTube chapter there; `pad` is the silence after the line before the next beat may start; a beat also waits for its actions to finish.",
+  "music": false,
+  "tail": 2,
+  "segments": [
+    {"id": "intro", "chapter": "Introduction", "pad": 0.5, "text": "In the next few minutes we'll deploy an exuvia hub from the published image: start it with Docker Compose, open it with its token, and then put a sign-in in front of it, so everyone on your team comes in as themselves."},
+    {"id": "download", "chapter": "Get the Compose file", "pad": 0.4, "text": "A hub is exuvia serving many projects from one process, each with its own workbench. The image is public, on GitHub's container registry, and the Compose file from the repository's deploy folder is all you need. Download it into an empty folder."},
+    {"id": "look", "pad": 0.5, "text": "It's one service. It runs exuvia hub on port seventy-four twenty, keeps the records and outputs in a volume, and checks its own health."},
+    {"id": "token", "chapter": "Start it", "pad": 0.4, "text": "The one thing it needs is a token. Scripts and agents send it with each request, and a browser enters it once. Make a random one, and keep it in a dot env file beside the Compose file, where every docker compose command finds it."},
+    {"id": "up", "pad": 0.4, "text": "Then docker compose up. Pull always fetches the current release even if you have an older one, and wait returns once the health check passes."},
+    {"id": "health", "pad": 0.5, "text": "Health answers with the version and the mode: a hub."},
+    {"id": "open", "chapter": "Open the hub", "pad": 0.4, "text": "Open port seventy-four twenty in a browser. The hub asks for the token once, and keeps it in a cookie."},
+    {"id": "home", "pad": 0.4, "text": "This is the hub's home: every project, and a button for a new one. Make one called sales."},
+    {"id": "workbench", "pad": 0.5, "text": "Its workbench opens at slash p slash sales: an empty graph, ready for its first node."},
+    {"id": "why", "chapter": "Sign in as yourself", "pad": 0.4, "text": "One shared token is fine for one person. For a team, put a sign-in in front: your company's single sign-on, or oauth2-proxy, tells exuvia who each person is in a request header."},
+    {"id": "dex", "pad": 0.4, "text": "Here, Dex stands in for your company's accounts, with two made-up people, Ana and Ben."},
+    {"id": "override", "pad": 0.4, "text": "A Compose override file adds Dex and oauth2-proxy beside the hub, and tells the hub three things: take people from the headers, know them by email, and Ana is an admin. The hub gives up its own port, so the only way in is through the proxy."},
+    {"id": "up2", "pad": 0.4, "text": "The proxy's cookie needs a secret of its own. Then bring it all up. The volume stays, and so does the sales project."},
+    {"id": "signin", "chapter": "Sign in", "pad": 0.4, "text": "Now the hub's address is the proxy's, on port forty-one eighty. It sends you to sign in, and back."},
+    {"id": "signedin", "pad": 0.4, "text": "Ana is in, as Ana. The account menu says who's signed in, and the runs a person starts and the code they save carry their name."},
+    {"id": "admin", "pad": 0.5, "text": "Ana is an admin, so Admin is at the foot of the nav. Users lists everyone who has signed in, and an admin can make someone else an admin, or lock them out without touching the company sign-in."},
+    {"id": "outro", "chapter": "Where to go next", "pad": 0.8, "text": "For a real hostname, the Compose file has a Caddy service to uncomment for TLS, and to outlive the volume, point exuvia at Postgres and a bucket. The deploying page has the rest, and the next video shares this hub with the team."}
+  ]
+}
