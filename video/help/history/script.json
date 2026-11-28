@@ -1,0 +1,21 @@
+{
+  "title": "History and versions",
+  "docs": "execution-model",
+  "voice": "The narration, one segment per beat of video.mjs, in order. `chapter` starts a YouTube chapter there; `pad` is the silence after the line before the next beat may start; a beat also waits for its actions to finish.",
+  "music": false,
+  "tail": 2,
+  "segments": [
+    {"id": "intro", "chapter": "Introduction", "pad": 0.5, "text": "Exuvia keeps every version of your code. In two minutes: where the saves are, naming a version with a tag, going back to one, and copying the whole history into git."},
+    {"id": "edit", "chapter": "Every save is kept", "pad": 0.4, "text": "Here's a new project's first node. Add a fourth row in the workbench, and save."},
+    {"id": "disk", "pad": 0.4, "text": "Then change its description from a terminal, as your own editor would. The server sees the file change on disk."},
+    {"id": "history", "pad": 0.5, "text": "The node's History tab has both saves, newest first, with how each was made: in the workbench, on disk, or when the project loaded. The agent's saves are listed the same way."},
+    {"id": "diff", "pad": 0.5, "text": "Pick one to see what that save changed. Versus current shows what going back to it would change instead."},
+    {"id": "tag", "chapter": "Name a version with a tag", "pad": 0.4, "text": "A tag names the code of the whole project at one save: every node, view and file. Tag this version v one, before a bigger change."},
+    {"id": "change", "pad": 0.4, "text": "Now the change: a third column, of cubes. Save."},
+    {"id": "compare", "chapter": "Go back", "pad": 0.4, "text": "Pick the tag, and it opens beside the code now: the files that changed since, and how."},
+    {"id": "restore", "pad": 0.5, "text": "Restore this version, and the node is back as it was at v one. The restore is a save of its own, so the cubes are still in the history if you want them again."},
+    {"id": "mirror", "chapter": "Mirror the history into git", "pad": 0.4, "text": "Last, exuvia mirror copies the history into a git repository on your machine: one commit per save, and a git tag for each tag."},
+    {"id": "gitlog", "pad": 0.5, "text": "So the code can be diffed and blamed with ordinary tools. Give it dash dash remote, or dash dash github, and it pushes too. Run it again, and it carries on from the last save it copied."},
+    {"id": "outro", "chapter": "Where to go next", "pad": 0.8, "text": "The docs explain the rest of the execution model: content-addressed outputs, freshness, and running mirror on a schedule."}
+  ]
+}

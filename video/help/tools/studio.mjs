@@ -255,9 +255,16 @@ export class Studio {
 
   /** Where a character of a CodeMirror document is on screen: line and column count from 1 and 0; col "end" is the line's end. */
   async codeAt(line, col, editor = this.page.locator(".cm-editor").first()) {
+    await this.revealLine(line, editor);
     const handle = await editor.elementHandle();
     return this.page.evaluate(([root, line, col]) => {
-      const el = root.querySelectorAll(".cm-line")[line - 1];
+      // CodeMirror draws only the lines near the screen, so the nth .cm-line is line n only
+      // when the file is short. With line numbers, the line is the one level with its number.
+      const number = [...root.querySelectorAll(".cm-lineNumbers .cm-gutterElement")].find((g) => g.textContent.trim() === String(line));
+      const top = number?.getBoundingClientRect().top;
+      const el = number
+        ? [...root.querySelectorAll(".cm-line")].find((l) => Math.abs(l.getBoundingClientRect().top - top) < 3)
+        : root.querySelectorAll(".cm-line")[line - 1];
       if (!el) throw new Error(`no line ${line}`);
       const text = el.textContent;
       const at = col === "end" ? text.length : col === "indent" ? text.length - text.trimStart().length : col;
@@ -278,6 +285,37 @@ export class Studio {
       const rect = range.getClientRects()[0] ?? range.getBoundingClientRect();
       return { x: rect.left, y: rect.top + rect.height / 2 };
     }, [handle, line, col]);
+  }
+
+  /** Scrolls an editor with line numbers, with the mouse wheel, until `line` is on screen (a no-op when it is). */
+  async revealLine(line, editor = this.page.locator(".cm-editor").first()) {
+    const handle = await editor.elementHandle();
+    for (let tries = 0; tries < 40; tries++) {
+      // How far to scroll: 0 when the line is in view, else pixels (+ down, - up).
+      const dy = await this.page.evaluate(([root, line]) => {
+        const scroller = root.querySelector(".cm-scroller");
+        const numbers = [...root.querySelectorAll(".cm-lineNumbers .cm-gutterElement")].filter((g) => /^\d+$/.test(g.textContent.trim()));
+        if (!scroller || !numbers.length) return 0; // no line numbers: codeAt counts lines instead
+        const view = scroller.getBoundingClientRect();
+        const target = numbers.find((g) => g.textContent.trim() === String(line));
+        if (target) {
+          const box = target.getBoundingClientRect();
+          if (box.top >= view.top + 8 && box.bottom <= view.bottom - 8) return 0;
+          return box.top - (view.top + view.height / 2);
+        }
+        const first = Number(numbers[0].textContent);
+        return (line < first ? -1 : 1) * view.height * 0.6;
+      }, [handle, line]);
+      if (!dy) return;
+      const box = await editor.boundingBox();
+      await this.move(box.x + box.width * 0.6, box.y + box.height * 0.5);
+      const steps = Math.max(1, Math.round(Math.abs(dy) / 80));
+      for (let i = 0; i < steps; i++) {
+        await this.page.mouse.wheel(0, dy / steps);
+        await this.pause(30);
+      }
+      await this.pause(200);
+    }
   }
 
   /** Selects code with the mouse, from (line, col) to (line, col), as a person drags across it. */
