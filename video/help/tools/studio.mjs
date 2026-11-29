@@ -57,6 +57,7 @@ export class Studio {
 
   /** Seconds of video so far. */
   now() {
+    if (!this.mark.wall) return 0; // before start(): nothing filmed yet
     return this.mark.video + (Date.now() - this.mark.wall) / 1000 / this.factor;
   }
 
@@ -149,11 +150,38 @@ export class Studio {
   }
 
   /** A new page in the recording's browser (not on camera until show()). */
-  async newPage(url) {
-    const page = await this.context.newPage();
+  async newPage(url, { context = this.context } = {}) {
+    const page = await context.newPage();
     page.on("pageerror", (error) => console.error("page error:", error.message));
     if (url) await page.goto(url);
     return page;
+  }
+
+  /**
+   * Another browser window with its own cookies, for a second person signed in beside the first
+   * (pass it to newPage as `context`). `label` names it in a corner of each of its pages.
+   */
+  async window({ label } = {}) {
+    const context = await this.browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: this.scale, colorScheme: "dark" });
+    await context.addInitScript(CURSOR);
+    if (label) {
+      await context.addInitScript((text) => {
+        const put = () => {
+          if (document.getElementById("__helpWindow") || !document.body) return;
+          const tag = document.createElement("div");
+          tag.id = "__helpWindow";
+          tag.textContent = text;
+          tag.style.cssText =
+            "position:fixed;left:50%;top:9px;transform:translateX(-50%);z-index:2147483646;pointer-events:none;" +
+            "padding:4px 12px;border-radius:999px;background:rgba(122,162,255,.92);color:#0b1020;" +
+            "font:600 13px/1.4 system-ui,sans-serif;box-shadow:0 2px 10px rgba(0,0,0,.4)";
+          document.body.appendChild(tag);
+        };
+        if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", put);
+        else put();
+      }, label);
+    }
+    return context;
   }
 
   /** A title card (card.html): the help video's name and its docs page. */
@@ -173,7 +201,7 @@ export class Studio {
     }
     this.page = page;
     await page.bringToFront();
-    this.cdp = await this.context.newCDPSession(page);
+    this.cdp = await page.context().newCDPSession(page);
     this.cdp.on("Page.screencastFrame", ({ data, metadata, sessionId }) => {
       this.cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
       const file = path.join(this.framesDir, `${String(this.frames.length).padStart(6, "0")}.jpg`);

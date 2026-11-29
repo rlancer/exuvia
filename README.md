@@ -448,9 +448,16 @@ select * from screen where as_of_date <= $as_of
 - **One output per parameter set.** Running for `as_of=2026-11-06` does not
   overwrite today's output; running it again is a cache hit. A node that
   declares no parameter and reads none upstream is computed once and shared.
-- **Replays.** `POST /api/backfill` runs the graph for each value in a list or
-  date range (weekdays only by default), skipping values that are already
-  fresh. Progress is on `GET /api/backfill` and the event stream.
+- **On the graph.** **Parameters** in the project's bar picks the values the
+  graph is shown and run at: the canvas's states, **Run stale**, a node's
+  **Run** and its Data tab all follow it, so a past day can be looked at and
+  run without a view. A value other than the default is marked on the button.
+- **Replays.** **Replay…** under **Parameters** (for editors), `POST
+  /api/backfill`, `exuvia backfill` or the agent's `backfill` tool runs the
+  graph for each value in a list or date range (weekdays only by default),
+  skipping values that are already fresh. Progress shows under
+  **Parameters**, with a way to stop it, and is on `GET /api/backfill` and the
+  event stream.
 - **Time series for free.** In `query_data` and `POST /api/query`,
   `<node>__runs` unions a node's output across every parameter set that has
   run, with a `_<param>` column each (`select _as_of, count(*) from screen__runs group by 1`).
@@ -466,6 +473,7 @@ select * from screen where as_of_date <= $as_of
 ```bash
 exuvia run my-project --param as_of=2026-11-06
 exuvia status my-project --param as_of=2026-11-06
+exuvia backfill my-project --param as_of --from 2026-11-02 --to 2026-11-13
 ```
 
 ## Partitioned nodes: a history that grows each run
@@ -507,7 +515,12 @@ select * from source where $last_partition is null or date > $last_partition
 - **Parameters.** A partitioned node may read `as_of` (`params=["as_of"]`)
   to know which day to fetch, but its own parameters don't split its output:
   each `as_of` run, and a backfill over `as_of` (`POST /api/backfill`), fills
-  the same history, and downstream nodes don't inherit `as_of` from it.
+  the same history, and downstream nodes don't inherit `as_of` from it. Each
+  value is still a run of its own: the node is fresh for an `as_of` only once
+  it has run for it (else it is stale, "never run for as_of=…"), so a
+  backfill, `exuvia run --param as_of=…` or **Run stale** runs it for each
+  day it hasn't, and what reads it after. Its runs record the value they ran
+  with.
 - **Full refresh.** A code change marks the node stale, but its next run still
   adds to what is there: a source that only reports "now" never loses its
   history by accident. To rebuild from nothing, run it with a full refresh
@@ -860,6 +873,16 @@ Compile and runtime errors from the view are listed under it with the file
 they came from; click the file to open it. `examples/markets` ships one
 (`views/vol_board`).
 
+**What the agent learns of it.** A view's code runs only in the browser, so
+the page tells the server what each version did
+(`POST /api/views/{name}/report`): that it rendered, or a compile or runtime
+error with its file. The view's entry carries the last report for its current
+version as `browser`, and the agent's view tools say it: `write_view_file`
+waits a few seconds for it, so the agent sees its view crash and fixes it
+instead of calling it done. For that, the workbench renders each new version
+of a view once out of sight, for someone who can edit, whether or not it is
+open in Views; a view nobody has rendered since it changed says so.
+
 **A view as an app.** The view's expand button (or `?app=<view>` on the
 project's address: `/?app=vol_board`, or `/p/<project>/?app=vol_board` on a
 hub) opens the view on its own, full screen, with none of the workbench
@@ -941,7 +964,7 @@ export default function App() {
 | `useQuery(sql)`, `query(sql)` | DuckDB SQL that sees only the read nodes (`<node>` and `<node>__runs`; `<node>.<name>` for several outputs), as an Arrow `Table` |
 | `useParams()`, `getParams()`, `setParams(values)` | the run parameters the view shows; setting them changes which outputs it reads, never runs anything |
 | `onChange(fn)` | called with the nodes whose output was replaced |
-| `rows(table)` | Arrow rows as plain objects (64-bit integers become numbers when they fit) |
+| `rows(table)` | Arrow rows as plain objects: 64-bit integers become numbers when they fit, a date column gives `"YYYY-MM-DD"` strings and a timestamp ISO strings (`"2024-09-25T13:05:07.123"`, ending in `Z` when the column has a time zone) |
 | `useView()`, `useDark()` | the view's name, title and reads; whether the page is in dark mode |
 | `useRefreshing(node?)` | true while a node the view reads (or `node`) is being re-run, such as a live node refreshing as the view opened; the hooks keep the data they have until the new output lands |
 | `download(node \| {sql}, format, filename?)` | save a read node's whole output (`download("prices", "xlsx")`) or a query's whole result (`download({sql: "select …"}, "csv")`) as a file: `csv`, `xlsx`, `parquet` or `json`, for the parameters the view shows. The frame cannot save files itself, so the page does |
@@ -2097,25 +2120,34 @@ a `/healthz` check and `EXUVIA_API_TOKEN` auth. CI brings each one up and
 runs the end-to-end test against it. You need the one file, not the repo:
 
 ```bash
-# Docker Compose or Podman Compose, on one host
+# The hub's token: clients send it, and a browser needs it once. Keep it.
+TOKEN=$(openssl rand -hex 16)
+# Docker Compose or Podman Compose, on one host. The token goes in a .env
+# beside the file, which Compose reads for every command, not just `up`
 curl -O https://raw.githubusercontent.com/rlancer/exuvia/main/deploy/compose.yaml
-EXUVIA_API_TOKEN=change-me docker compose up -d --wait --pull always
+echo "EXUVIA_API_TOKEN=$TOKEN" > .env
+docker compose up -d --wait --pull always
 # Docker Swarm, on a manager: the token as a Swarm secret, the data on one labelled node
 curl -O https://raw.githubusercontent.com/rlancer/exuvia/main/deploy/swarm.yaml
-printf change-me | docker secret create exuvia_api_token -
+printf %s "$TOKEN" | docker secret create exuvia_api_token -
 docker node update --label-add exuvia=true <node>
 docker stack deploy -c swarm.yaml --detach=false exuvia
 # Kubernetes
 kubectl create namespace exuvia
-kubectl -n exuvia create secret generic exuvia --from-literal=api-token=change-me
+kubectl -n exuvia create secret generic exuvia --from-literal=api-token="$TOKEN"
 kubectl -n exuvia apply -f https://raw.githubusercontent.com/rlancer/exuvia/main/deploy/kubernetes.yaml
 kubectl -n exuvia port-forward service/exuvia-hub 7420:7420
 
 curl http://localhost:7420/healthz
 # the hub's home page: open once with the token (the browser keeps it in a
 # cookie), then create a project and open its workbench from there
-open "http://localhost:7420/?token=change-me"
+open "http://localhost:7420/?token=$TOKEN"
 ```
+
+With the token in `.env`, `docker compose ps`, `logs` and `down` work from
+any shell later. Given only on the command line
+(`EXUVIA_API_TOKEN=… docker compose up`), it would have to be given to each
+of them again: the file requires it for every Compose command.
 
 On a hub that only a private network can reach, `EXUVIA_BROWSER_AUTH=open`
 lets browsers in without the token ([auth](#schedules-auth-and-settings)):
@@ -2737,7 +2769,8 @@ have something call `POST /api/schedule/tick` every minute or so: a Cloudflare
 Durable Object alarm or Cron Trigger, a Kubernetes CronJob, or system cron.
 Ticks are idempotent; fires missed while asleep are coalesced into one
 catch-up run, for the latest missed slot (and its date), and paused schedules
-skip their backlog. Replay any other missed dates with `POST /api/backfill`.
+skip their backlog. Replay any other missed dates with `POST /api/backfill`
+(or `exuvia backfill`).
 
 **Failure notifications.** Give a project a webhook and exuvia POSTs JSON to
 it when a scheduled or cascade run fails (manual runs have someone watching
@@ -3012,7 +3045,8 @@ return the diff, so a one-line fix doesn't resend the whole file), `list_views` 
 the run id of a run still going), `list_runs`, `read_run` (run history: what
 a schedule or a cascade ran, with each run's error and log, or the log so far
 of one still going) and `cancel_run`, `define_param` /
-`delete_param`, `query_data` (DuckDB over every node's current output),
+`delete_param`, `backfill` (replay a date range or list of a parameter's
+values, see "Run parameters and replays"), `query_data` (DuckDB over every node's current output),
 `list_packages`, `request_packages` and `add_view_packages` (see "Packages"), `list_env` and
 `request_secret` (the project's environment variables by name, and asking
 you to set one: the agent never sees a secret's value; see "Environment
@@ -3370,6 +3404,7 @@ section named after each one has the details.
 | `exuvia hub DIR` | every project under `DIR` from one process. `--templates DIR`, and the options of `serve` | Hub |
 | `exuvia run [DIR] [NODE…]` | run stale nodes (or the named ones and their stale upstream) without the UI; non-zero exit when one fails. `--force`, `--param NAME=VALUE` | below |
 | `exuvia status [DIR]` | each node's freshness. `--json`, `--param NAME=VALUE` | below |
+| `exuvia backfill [DIR] [NODE…] --param NAME` | replay the graph (or the named nodes) once per value: `--from` / `--to` for a date range (weekdays unless `--every-day`) or `--values A,B`; non-zero exit when a run fails. `--force`, `--with NAME=VALUE` | Run parameters and replays |
 | `exuvia mcp [DIR]` | the agent's tools over MCP on stdio: the project in `DIR`, or `--url URL` to relay to a running server or hub | MCP |
 | `exuvia tool [NAME] [INPUT]` | call one of the agent's tools and print its answer, for agents without a working MCP connection: `--url URL` (or `EXUVIA_URL`) or the project in `.`; no `NAME` lists them. `-a KEY=VALUE`, `--schema`, `--json` | When MCP doesn't connect |
 | `exuvia push NODE FILE --url URL` | upload a push node's output (`.parquet`, `.csv`, `.json`) from the machine that has the data. `--param`, `--note`, `--allow-http` | Push nodes |
@@ -3806,6 +3841,7 @@ headlessly or iframe the UI:
 | `POST /api/views/{name}/restore` | make a saved version (`{path, hash}`) of one view file current again; brings back a deleted file or view |
 | `GET /api/views/{name}/data/{node}` | `/api/nodes/{node}/data` for a view: 403 unless the view's `reads` lists `node` |
 | `POST /api/views/{name}/refresh` | re-run the live nodes a view depends on, for `{params}` (see "Live nodes"); viewers may call it |
+| `POST /api/views/{name}/report` | what the page saw rendering a version of the view: `{hash, phase, error, file}`, `phase` being `rendered`, `compile` or `runtime`; shown as `browser` in the view's entry until the view changes (see "Rendering a view") |
 | `POST /api/views/{name}/query` | `/api/query` for a view: only the nodes in its `reads` exist, and the connection cannot open other files (see "Rendering a view") |
 | `GET /api/views/{name}/data/{node}/export`, `POST /api/views/{name}/query/export` | the two routes above as downloads, like `/api/nodes/{node}/export` and `/api/query/export` |
 | `POST /api/nodes` | create from a template |

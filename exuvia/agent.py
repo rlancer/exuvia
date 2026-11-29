@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import difflib
+import html
 import inspect
 import json
 import time
@@ -324,7 +325,10 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "name": "read_view",
         "read_only": True,
         "handler": "_view_tool",
-        "description": "Return one view's state and the full source of each of its files, view.json first.",
+        "description": (
+            "Return one view's state, what a browser saw rendering it (rendered, or a compile or runtime error), "
+            "and the full source of each of its files, view.json first."
+        ),
         "input_schema": {
             "type": "object",
             "properties": {"name": {"type": "string"}},
@@ -368,7 +372,9 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "description": (
             "Create or overwrite one file of a view, e.g. `App.tsx` or `components/Chart.tsx` (paths are "
             "relative to the view folder; .tsx .ts .jsx .js .css .json .html .md .svg, at most 512 KB). "
-            "`source` is the complete file."
+            "`source` is the complete file. The result's `browser` says what an open workbench saw rendering "
+            "this version: a compile or runtime error, with its message and file, is a broken view to fix "
+            "before you say it is done."
         ),
         "input_schema": {
             "type": "object",
@@ -448,6 +454,34 @@ TOOL_SPECS: list[dict[str, Any]] = [
                 },
             },
             "required": ["name"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "backfill",
+        "read_only": False,
+        "handler": "_tool_backfill",
+        "description": (
+            "Replay the graph once per value of one run parameter, one value after another: a date range of "
+            "`as_of` (`start`, `end`, weekdays only unless `weekdays` is false) or a list of `values`. Each value "
+            "runs what is not already fresh for it (all of it with `force`); `targets` limits it to those nodes "
+            "and what they need. Only when the user asked for a replay or backfill of past values: it can start "
+            "hundreds of runs. Returns at once with the backfill's progress; `action` \"status\" reads it again "
+            "and \"cancel\" stops it after the value it is on. One backfill at a time per project."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["start", "status", "cancel"], "description": "default start"},
+                "param": {"type": "string", "description": "the parameter to replay, e.g. as_of"},
+                "start": {"type": "string", "description": "first date, YYYY-MM-DD (a date parameter)"},
+                "end": {"type": "string", "description": "last date, included"},
+                "weekdays": {"type": "boolean", "description": "Monday to Friday only (default true)"},
+                "values": {"type": "array", "items": {}, "description": "explicit values instead of a range"},
+                "targets": {"type": "array", "items": {"type": "string"}},
+                "params": {"type": "object", "description": "other parameters' values for every run"},
+                "force": {"type": "boolean"},
+            },
             "additionalProperties": False,
         },
     },
@@ -896,7 +930,7 @@ SYSTEM = """You are the agent inside exuvia, a DAG workbench for analysts and da
 - A project is a folder of node files in `nodes/`. One file = one node. File name (snake_case) = node name.
 - Python node: a module with exactly one function decorated `@exuvia.node(...)`. Its parameter names ARE its upstream dependencies; exuvia passes each upstream's output (table outputs arrive as pandas DataFrames). Return a DataFrame (preferred), a dict/list/scalar (stored as JSON; numpy values, dates, dataclasses and pydantic models are converted, and NaN or ±Infinity is stored as null), or None. Any other object (a fitted model, a custom class) fails the run: return the numbers you need from it instead. A DataFrame's index is stored as a column (`index` when unnamed) unless it is the default one: after a filter, sort or dropna end with `.reset_index(drop=True)`, or `.reset_index()` when the index is data (a date, a group key). Put the description in the function docstring (it wins over a module docstring; a SQL node: its first `--` lines). Rewriting only a description never makes a node stale, so improving one costs no rerun. It is Markdown, rendered in the notebook: open with a one-sentence summary paragraph (canvas cards show only that, as plain text), then any detail as paragraphs, `-` lists or GFM tables; not Google/NumPy-style `Args:` sections, whose indented lines render as code. Formulas are LaTeX, typeset with KaTeX: `$...$` inline, `$$...$$` on lines of their own; a docstring with any backslash in it must be a raw string (`r\"\"\"...\"\"\"`), or `\\frac`, `\\times`, `\\beta` arrive as escape characters. Keep maths out of the summary sentence.
 - Several outputs from one node: when one step naturally yields several results of different shapes (a model fit's predictions, coefficients and metrics; an API call that returns two tables), return a dict, dataclass or pydantic model whose values include DataFrames, e.g. `return {"preds": preds_df, "coefs": coefs_df, "metrics": {"r2": r2}}`. Names are lowercase identifiers. Each DataFrame is a table and anything else is JSON. Downstream, SQL reads a table as `<node>.<name>` (`select * from fit.coefs`); a Python parameter `fit` gets a dict `{"preds": DataFrame, ...}`, or the dataclass / pydantic model itself when the parameter is annotated with it (`def report(fit: FitResult)`, the class in a `lib/` helper). A JSON output can be typed the same way. Prefer separate nodes when the results do not come from the same expensive step.
-- Decorator keywords (must be literals): `schedule="<cron>"` (local time; re-runs this node on that cadence), `cascade=True|False` (auto re-run when upstream output changes; default True), `chart={...}` a Vega-Lite spec WITHOUT a `data` key — the UI injects the node's output rows, `tags=[...]`, `retries=N` (try a failed run again up to N more times, 0-10; for flaky sources such as APIs) with `retry_delay=<seconds>` (default 30, doubling per retry), `overlap="queue"|"skip"` (a scheduled fire while the node is still running: run it after, the default, or drop it), `timeout=<seconds>` (an attempt that takes longer is stopped and fails, then retried with `retries`; default the server's EXUVIA_RUN_TIMEOUT, 1800; set it on nodes that read from something that can hang, such as an external database; SQL: `-- timeout: 300`), `push=True` (a push node: its output is uploaded from another machine with `exuvia push`, for data only that machine has or can read, such as a licensed terminal's or another process's results; it takes no upstream nodes and no schedule, its function never runs here, and run_node refuses it), `runs_on="<label>"` (the node runs on a person's own machine, such as a desktop logged in to a licensed data terminal or one of several workstations that share the load, taken there by `exuvia runner --label <label>` signed in as someone who can edit the project; it runs only once that person approves its code on that machine, so a new or changed runs_on node fails with "exuvia runner approve" until they do: tell the user; it takes no upstream nodes and can't be live, and its variables are only those its code names; SQL: `-- runs_on: desk`), `live=True` or `live=<seconds>` (a live node re-runs whenever a view that depends on it is opened, or only when its output is older than that many seconds; the view shows its last output at once and updates when the new one lands; for data worth fetching again whenever someone looks, such as quotes; not for push nodes), `partition_by="<column>"` (a partitioned node, for data that grows a little each run, such as daily prices: each run returns rows for one or many values of that column and they replace those partitions, every other partition is kept; `exuvia.partitions()` lists the values already stored, [] on the first run or a full refresh, so the node fetches only what is new; SQL: `-- partition_by: date` and `$last_partition`; downstream nodes read the whole history; its own params such as as_of don't split the output; rebuild it from scratch with run_node full_refresh), `key=["date", "ticker"]` (the columns that identify a row: a run whose output has a null in them or a key twice fails and the previous output stays; declare it on every table node whose rows have a natural key, so duplicates can't skew an analysis; for a partitioned node it holds across the whole output, so a row whose partition changes must be returned with its old partition too), `on_duplicate="last"` (with key: keep the last row for each repeated key instead of failing, only for sources known to resend rows), `merge=True` (partitioned node with a key, for sources that send part of a day at a time: a run's rows update or insert by key into the partitions they hold, and stored rows the run doesn't return stay; a merge never removes a row, so deletes and re-dated rows need run_node full_refresh, which replaces the whole output).
+- Decorator keywords (must be literals): `schedule="<cron>"` (local time; re-runs this node on that cadence), `cascade=True|False` (auto re-run when upstream output changes; default True), `chart={...}` a Vega-Lite spec WITHOUT a `data` key — the UI injects the node's output rows, `tags=[...]`, `retries=N` (try a failed run again up to N more times, 0-10; for flaky sources such as APIs) with `retry_delay=<seconds>` (default 30, doubling per retry), `overlap="queue"|"skip"` (a scheduled fire while the node is still running: run it after, the default, or drop it), `timeout=<seconds>` (an attempt that takes longer is stopped and fails, then retried with `retries`; default the server's EXUVIA_RUN_TIMEOUT, 1800; set it on nodes that read from something that can hang, such as an external database; SQL: `-- timeout: 300`), `push=True` (a push node: its output is uploaded from another machine with `exuvia push`, for data only that machine has or can read, such as a licensed terminal's or another process's results; it takes no upstream nodes and no schedule, its function never runs here, and run_node refuses it), `runs_on="<label>"` (the node runs on a person's own machine, such as a desktop logged in to a licensed data terminal or one of several workstations that share the load, taken there by `exuvia runner --label <label>` signed in as someone who can edit the project; it runs only once that person approves its code on that machine, so a new or changed runs_on node fails with "exuvia runner approve" until they do: tell the user; it takes no upstream nodes and can't be live, and its variables are only those its code names; SQL: `-- runs_on: desk`), `live=True` or `live=<seconds>` (a live node re-runs whenever a view that depends on it is opened, or only when its output is older than that many seconds; the view shows its last output at once and updates when the new one lands; for data worth fetching again whenever someone looks, such as quotes; not for push nodes), `partition_by="<column>"` (a partitioned node, for data that grows a little each run, such as daily prices: each run returns rows for one or many values of that column and they replace those partitions, every other partition is kept; `exuvia.partitions()` lists the values already stored, [] on the first run or a full refresh, so the node fetches only what is new; SQL: `-- partition_by: date` and `$last_partition`; downstream nodes read the whole history; its own params such as as_of don't split the output, but it is stale for an as_of it has never run for, so running it for a past day or backfilling a range fills those days; rebuild it from scratch with run_node full_refresh), `key=["date", "ticker"]` (the columns that identify a row: a run whose output has a null in them or a key twice fails and the previous output stays; declare it on every table node whose rows have a natural key, so duplicates can't skew an analysis; for a partitioned node it holds across the whole output, so a row whose partition changes must be returned with its old partition too), `on_duplicate="last"` (with key: keep the last row for each repeated key instead of failing, only for sources known to resend rows), `merge=True` (partitioned node with a key, for sources that send part of a day at a time: a run's rows update or insert by key into the partitions they hold, and stored rows the run doesn't return stay; a merge never removes a row, so deletes and re-dated rows need run_node full_refresh, which replaces the whole output).
 - SQL node (`.sql`): DuckDB SQL; reference upstream nodes by name as tables. Header comments: first `--` lines are the description; `-- schedule: <cron>`, `-- cascade: false`, `-- chart: {json}`, `-- retries: 2`, `-- retry_delay: 60`, `-- overlap: skip`, `-- live: true` (or seconds), `-- partition_by: date` (then `$last_partition` is the newest stored value, or NULL), `-- key: date, ticker`, `-- on_duplicate: last`, `-- merge: true`.
 - Run parameters make results reproducible over time. A project declares them (see "Run parameters" below; add one with define_param). A node that reads one must declare it: `@exuvia.node(params=["as_of"])` then `exuvia.param("as_of")` (dates arrive as "YYYY-MM-DD" strings); in SQL, `-- params: as_of` then `$as_of`. A node's output is stored per value of the parameters it or its upstream nodes declare, so each date has its own output and history, and nodes without parameters are computed once and shared. A node that reads `as_of` must compute "as of that date": filter source data to rows known on or before it, and never call "now"/"today" yourself.
 - Outputs are content-hashed. Unchanged output stops a cascade. Each node runs in its own subprocess with the project root as the working directory and on sys.path.
@@ -935,8 +969,9 @@ def rolling_vol(returns):
 - A view is custom UI over node outputs, kept apart from the pipeline: a folder `views/<name>/` holding a `view.json` manifest (`title`, `description`, `runtime` (only "react"), `entry` (default `App.tsx`), `reads`) and its source files (.tsx .ts .jsx .js .css .json .html .md .svg). Create one with write_view, then write its files with write_view_file.
 - A view only reads. It sees the outputs of the nodes listed in `reads` and nothing else, and it never runs anything, except that opening it re-runs the live nodes it depends on (`live=True`). Computation belongs in nodes: when a view needs data no node produces, add or change a node and list it in `reads`; when it should be current each time the view is opened, make that node live.
 - A view's state follows the nodes it reads, for a parameter set: ready, missing (a read node has no output yet), stale (one is out of date), or error (broken manifest, missing entry file, unknown node).
-- The user sees views in the Views mode of the exuvia UI, rendered in a sandboxed iframe with no network access. The entry file's `export default` is a React component. Imports: the view's own files by relative path (`./Chart`, `./styles.css`, `./data.json`); the packages every view has: `react` (19), `react-dom`, `apache-arrow`, `vega-embed`, `exuvia`; and the npm packages in the project's `package.json`, {view_packages}. Add an npm package with add_view_packages rather than writing a chart or table library by hand. The frame fetches nothing at run time, so a package that loads tiles, fonts or data from the network will not work.
-- Data comes from `exuvia`: `useTable(node)` / `useJson(node)` (a read node's current output; `useTable("fit.coefs")` for one output of a node with several), `useQuery(sql)` (DuckDB over the read nodes only, `<node>__runs` for history), each `{data, error, loading}` and reloading when an output changes; `rows(table)` turns an Arrow table into plain objects; `useParams()` gives `[values, setParams, declared]` (setting parameters changes what is shown, it never runs nodes); `useDark()`; `useRefreshing(node?)` (true while a read node is being re-run, e.g. a live node refreshing as the view opened: show a small "updating" note rather than blanking the view); `download(node | {sql}, format)` saves a read node's output or a query's whole result as csv, xlsx, parquet or json (for a download button). Style with the page's CSS variables (`var(--text)`, `--muted`, `--line`, `--panel`, `--accent`, `--mono`), which follow light and dark mode.
+- The user sees views in the Views mode of the exuvia UI, rendered in a sandboxed iframe with no network access. The entry file's `export default` is a React component. Imports: the view's own files by relative path (`./Chart`, `./styles.css`, `./data.json`); the packages every view has: `react` (19), `react-dom`, `apache-arrow`, `vega-embed`, `exuvia`; and the npm packages in the project's `package.json`, {view_packages}. Add an npm package with add_view_packages rather than writing a chart or table library by hand. The frame fetches nothing at run time, so a package that loads tiles, fonts or data from the network will not work. Vega-Lite charts: `import embed from "vega-embed"` (the default export), and give a chart with `width: "container"` an element that has a width of its own.
+- A view's code runs only in the browser. An open workbench renders each new version in the background and reports back: `browser` in the result of write_view_file (and in read_view and list_views) says whether it rendered or failed with a compile or runtime error. A failed view is not done: fix it. When it says the view was not rendered, nothing is known about it: tell the user to open it rather than saying it works.
+- Data comes from `exuvia`: `useTable(node)` / `useJson(node)` (a read node's current output; `useTable("fit.coefs")` for one output of a node with several), `useQuery(sql)` (DuckDB over the read nodes only, `<node>__runs` for history), each `{data, error, loading}` and reloading when an output changes; `rows(table)` turns an Arrow table into plain objects (a date column becomes `"YYYY-MM-DD"` strings and a timestamp ISO strings, ready for a Vega-Lite `"temporal"` field; 64-bit integers become numbers); `useParams()` gives `[values, setParams, declared]` (setting parameters changes what is shown, it never runs nodes); `useDark()`; `useRefreshing(node?)` (true while a read node is being re-run, e.g. a live node refreshing as the view opened: show a small "updating" note rather than blanking the view); `download(node | {sql}, format)` saves a read node's output or a query's whole result as csv, xlsx, parquet or json (for a download button). Style with the page's CSS variables (`var(--text)`, `--muted`, `--line`, `--panel`, `--accent`, `--mono`), which follow light and dark mode.
 - The canvas draws every view as a small card under the nodes it reads. `canvas: true` in the manifest (write_view) pins the view on the canvas instead, rendered live in a card (`{"width": 560, "height": 360}` sets its size; the Notebook layout renders it too, after the last node it reads): for an overview of what the whole graph does, such as a status board or a summary of the latest results.
 - Only write views when the user asks for one.
 
@@ -1173,6 +1208,29 @@ class Agent:
             said = f"written, but it does not parse: {result['parse_error']}"
             return False, said + (f"\n{result['diff']}" if result.get("diff") else ""), {"file": path}
         return True, json.dumps(result), {"file": path}
+
+    def _tool_backfill(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
+        ws = self.ws
+        action = args.get("action") or "start"
+        if action == "status":
+            return True, json.dumps(ws.backfill_status() or {"state": "none", "note": "no backfill has run"}), {}
+        if action == "cancel":
+            return True, json.dumps({"cancelled": ws.cancel_backfill(), "backfill": ws.backfill_status()}), {}
+        if not args.get("param"):
+            return False, "give `param` (e.g. as_of), and `start` and `end`, or `values`", {}
+        try:
+            bf = ws.backfill(
+                args["param"], values=args.get("values"), start=args.get("start"), end=args.get("end"),
+                weekdays=args.get("weekdays", True), targets=args.get("targets"), params=args.get("params"),
+                force=bool(args.get("force")),
+            )
+        except RuntimeError as e:
+            return False, f"{e}: read it with action status, or stop it with action cancel", {}
+        except KeyError as e:
+            return False, str(e.args[0]), {}
+        except ValueError as e:
+            return False, str(e), {}
+        return True, json.dumps(bf), {}
 
     async def _tool_run_node(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
         ws = self.ws
@@ -1428,24 +1486,30 @@ class Agent:
         except ValueError as e:
             return False, str(e), {}
 
-    def _view_tool(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
+    async def _view_tool(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
         ws = self.ws
         if name == "list_views":
             keys = ("name", "title", "description", "reads", "files", "state", "reason")
-            return True, json.dumps([{k: v[k] for k in keys} for v in ws.views()]), {}
+            return True, json.dumps([{**{k: v[k] for k in keys}, "browser": _browser_note(v)} for v in ws.views()]), {}
         view = args["name"]
         extra = {"view": view}
         try:
             if name == "read_view":
                 info = ws.read_view(view)
                 head = f"view {view}: {info['state']}" + (f" ({info['reason']})" if info["reason"] else "")
+                head += f"\nin the browser: {_browser_note(info)}"
                 order = sorted(info["sources"], key=lambda f: (f["path"] != "view.json", f["path"]))
                 return True, "\n\n".join([head, *(f"--- {f['path']} ---\n{f['source']}" for f in order)]), extra
             if name == "delete_view":
                 return True, json.dumps(ws.delete_view(view)), {}
             if name == "write_view":
                 keys = ("title", "description", "reads", "entry", "runtime", "canvas")
-                info = ws.write_view_manifest(view, {k: args[k] for k in keys if k in args})
+                manifest = {k: args[k] for k in keys if k in args}
+                # A title is plain text: a model that escaped it as HTML (`Sign-ups &amp; Queue`) meant `&`.
+                for k in ("title", "description"):
+                    if isinstance(manifest.get(k), str):
+                        manifest[k] = html.unescape(manifest[k])
+                info = ws.write_view_manifest(view, manifest)
             elif name == "write_view_file":
                 info = ws.write_view_file(view, args["path"], args["source"])
             elif name == "delete_view_file":
@@ -1456,10 +1520,34 @@ class Agent:
             return False, str(e), {}
         except KeyError as e:
             return False, f"not found: {e.args[0]}", {}
+        info = await self._rendered(view, info)
         # A view is often written in pieces (manifest, then entry), so a view
         # that is not complete yet is reported, not treated as a failure.
         summary = {k: info[k] for k in ("name", "reads", "files", "state", "reason")}
+        summary["browser"] = _browser_note(info)
         return True, json.dumps(summary), extra
+
+    async def _rendered(self, view: str, info: dict[str, Any]) -> dict[str, Any]:
+        """``info`` once a browser has rendered the version just written,
+        when one is about to: an open workbench renders each new version of
+        a view in the background and reports what it saw (Workspace.report_view).
+        A view that rendered is watched a few seconds more, since an error
+        often comes only once its data has loaded. Gives up after a while,
+        and waits not at all when no workbench has reported lately."""
+        ws = self.ws
+        if info.get("state") == "error" or not ws.views_watched():
+            return info
+        deadline = time.monotonic() + VIEW_RENDER_WAIT
+        while time.monotonic() < deadline:
+            seen = info.get("browser")
+            if seen and (seen["phase"] != "rendered" or time.time() - seen["at"] >= VIEW_SETTLE):
+                break
+            await asyncio.sleep(0.25)
+            try:
+                info = ws.view_info(view)
+            except KeyError:
+                break
+        return info
 
     # -- loop ----------------------------------------------------------------
     async def chat(self, session_id: str | None, message: str, selected: str | None) -> AsyncIterator[dict[str, Any]]:
@@ -1685,6 +1773,28 @@ def edit_diff(before: str, after: str, path: str) -> str:
     if len(diff) > EDIT_DIFF_MAX:
         diff = diff[:EDIT_DIFF_MAX] + "\n… (diff cut short)\n"
     return diff
+
+
+# How long a view tool waits for an open workbench to render what it wrote,
+# and how long a view that rendered is watched for an error that comes later.
+VIEW_RENDER_WAIT = 15.0
+VIEW_SETTLE = 3.0
+
+
+def _browser_note(info: dict[str, Any]) -> str:
+    """What a browser saw of a view's current version, for the agent."""
+    if info.get("state") == "error":
+        return "not rendered: fix the error in its state first"
+    seen = info.get("browser")
+    if seen is None:
+        return (
+            "not rendered in a browser since this version was written: nothing is known about whether it compiles "
+            "or draws; say so instead of calling it done, or ask the user to open it in Views"
+        )
+    if seen["phase"] == "rendered":
+        return "rendered without an error (that is not proof it draws what was asked: check the data and sizes)"
+    where = f" in {seen['file']}" if seen.get("file") else ""
+    return f"FAILED with a {seen['phase']} error{where}: {seen['error']}. Fix it and write the file again"
 
 
 def _ui_input(name: str, args: dict[str, Any]) -> dict[str, Any]:

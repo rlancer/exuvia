@@ -7,7 +7,7 @@
  * table never passes through the page. A SQL result is a POST: it is fetched
  * and handed to the browser as a file.
  */
-import { apiUrl } from "./api";
+import { apiUrl, getGraphParams } from "./api";
 import { noteAnswer } from "./session";
 
 export type TableFormat = "csv" | "xlsx" | "parquet" | "json";
@@ -48,7 +48,8 @@ export function nodeExportUrl(
 ): string {
   return apiUrl(
     `/api/nodes/${encodeURIComponent(node)}/export` +
-      query({ format, part: o.part, run_id: o.runId, params: paramsField(o.params), filename: o.filename }),
+      // Unless asked for another set (or a run of its own), what the graph is shown at.
+      query({ format, part: o.part, run_id: o.runId, params: paramsField(o.params ?? (o.runId ? undefined : getGraphParams())), filename: o.filename }),
   );
 }
 
@@ -113,10 +114,12 @@ export async function saveQuery(
   o: { view?: string; params?: Params; filename?: string } = {},
 ): Promise<void> {
   const path = o.view ? `/api/views/${encodeURIComponent(o.view)}/query/export` : "/api/query/export";
+  // A view's query is at the view's set; any other at what the graph is shown at.
+  const asked = o.params ?? (o.view ? undefined : getGraphParams());
   const res = await fetch(apiUrl(path), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ sql, format, params: o.params && Object.keys(o.params).length ? o.params : null, filename: o.filename ?? null }),
+    body: JSON.stringify({ sql, format, params: asked && Object.keys(asked).length ? asked : null, filename: o.filename ?? null }),
   });
   noteAnswer(res.status);
   if (!res.ok) {
