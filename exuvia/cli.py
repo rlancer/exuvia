@@ -284,7 +284,11 @@ def cmd_mirror(args: argparse.Namespace) -> None:
     if not done["tip"]:
         print(f"nothing to mirror: {source.where} has no code revisions yet")
         return
-    where = f"{args.branch} in {dest}" + (f" under {args.prefix.strip().strip('/')}/" if args.prefix else "")
+    # The tip goes with the branch it names, not at the end of the line, where
+    # it would read as the commit of whatever came last (a new tag, say).
+    where = f"{args.branch} at {done['tip'][:12]} in {dest}" + (
+        f" under {args.prefix.strip().strip('/')}/" if args.prefix else ""
+    )
     line = f"{done['commits']} new commit{'s' * (done['commits'] != 1)} on {where}" if done["commits"] else (
         f"{where} is up to date"
     )
@@ -294,7 +298,7 @@ def cmd_mirror(args: argparse.Namespace) -> None:
         line += f"; {done['tags']} new tag{'s' * (done['tags'] != 1)}"
     if done.get("tags_pushed"):
         line += f" ({done['tags_pushed']} pushed)" if done.get("tags") else f"; {done['tags_pushed']} tag{'s' * (done['tags_pushed'] != 1)} pushed"
-    print(f"{line} ({done['tip'][:12]})")
+    print(line)
 
 
 def cmd_runner(args: argparse.Namespace) -> None:
