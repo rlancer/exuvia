@@ -30,7 +30,7 @@ import weakref
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterable
 
-from .db import SCHEMA_LOCK_KEY, Database, SQLiteDatabase, database_url, scope_prefix, shared_database
+from .db import Database, Migration, SQLiteDatabase, database_url, migrate, scope_prefix, shared_database
 
 if TYPE_CHECKING:
     from .project import Project
@@ -275,25 +275,26 @@ _prepared: "weakref.WeakSet[Any]" = weakref.WeakSet()
 
 
 def prepare(db: Database) -> None:
-    """Create or upgrade the schema once per database connection.
-
-    Postgres does not make ``create table if not exists`` atomic: two
-    processes creating the same table at once (hub replicas starting together
-    on a new database) can fail with a duplicate ``pg_type`` key. A
-    transaction-level advisory lock makes every other process wait until the
-    first commits, then find the tables (and upgraded columns) in place.
-    SQLite's ``begin immediate`` already serializes the whole block."""
+    """Create or upgrade the schema once per database connection, by the
+    ordered steps in ``STEPS`` (db.migrate: each runs once, the database
+    records how many have, and processes starting together on a shared
+    Postgres database wait for the first under its schema lock)."""
     if db in _prepared:
         return
-    with db.transaction():
-        if db.dialect == "postgres":
-            db.query(f"select pg_advisory_xact_lock({SCHEMA_LOCK_KEY})")
-        _upgrade_legacy(db)
-        for ddl in TABLES.values():
-            db.query(ddl)
-        for ddl in INDEXES:
-            db.query(ddl)
+    migrate(db, "store", STEPS)
     _prepared.add(db)
+
+
+def _baseline(db: Database) -> None:
+    """Step 1: what every database had before versions were recorded. The
+    older checks bring a database from before then up to date, and every
+    table and index is created in its latest shape, so a new database is
+    complete after this step and the later ones find nothing to do."""
+    _upgrade_legacy(db)
+    for ddl in TABLES.values():
+        db.query(ddl)
+    for ddl in INDEXES:
+        db.query(ddl)
 
 
 def _upgrade_legacy(db: Database) -> None:
@@ -334,6 +335,15 @@ def _upgrade_legacy(db: Database) -> None:
         db.query(TABLES[table])
         db.query(f"insert into {table} ({legacy}) select {legacy} from {table}_legacy")
         db.query(f"drop table {table}_legacy")  # its old indexes go with it
+
+
+# The store's schema, step by step (see db.migrate for how to write one).
+# To change it: change TABLES or INDEXES, the shape a new database gets, and
+# append a step that brings an existing database to the same shape, checking
+# first (a new one already has it), e.g.
+#   def _runs_add_note(db): "note" in db.columns("runs") or db.query("alter table runs add column note text")
+# A new table or index is one ``create ... if not exists`` from TABLES/INDEXES.
+STEPS: tuple[Migration, ...] = (_baseline,)
 
 
 def open_store(project: "Project") -> "Store":

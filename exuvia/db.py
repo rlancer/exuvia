@@ -26,11 +26,13 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import sys
 import threading
+import time
 import weakref
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator, Protocol, Sequence
+from typing import Any, Callable, Iterator, Protocol, Sequence
 
 Row = dict[str, Any]
 
@@ -228,6 +230,72 @@ def close_shared() -> None:
 # Postgres advisory lock key that serializes schema creation and upgrades
 # across processes. Any fixed 64-bit value works; this one is "exuvia" in hex.
 SCHEMA_LOCK_KEY = 0x657875766961
+
+# Which schema each part of exuvia has brought this database to: the number
+# of its migration steps that have run (see migrate).
+SCHEMA_TABLE = """create table if not exists exuvia_schema (
+    component text primary key,     -- whose tables: store, agent_mcp, ...
+    version integer not null,       -- how many of its migration steps have run
+    updated_at double precision     -- when the last of them ran
+)"""
+
+Migration = Callable[["Database"], None]
+_newer_noted: set[tuple[int, str]] = set()
+
+
+def schema_version(db: Database, component: str) -> int:
+    """How many of ``component``'s migration steps this database has run (0
+    for one from before versions were recorded, or a new one)."""
+    if not db.columns("exuvia_schema"):
+        return 0
+    rows = db.query("select version from exuvia_schema where component=?", (component,))
+    return int(rows[0]["version"]) if rows else 0
+
+
+def migrate(db: Database, component: str, steps: Sequence[Migration]) -> int:
+    """Bring ``component``'s tables in ``db`` to the latest of ``steps``.
+    Returns the version the database is at.
+
+    Steps run in order, each once, and the version records how many have.
+    The ones a database lacks run in one transaction, under the schema lock
+    on Postgres, so processes starting together on a shared database wait
+    for the first and then find the work done; the version is read again
+    once the lock is held. A database at the latest version runs no DDL and
+    takes no lock: in Postgres even ``create ... if not exists`` locks the
+    table, which can deadlock against a request on another replica.
+
+    Writing a step: append it, never edit or reorder one that has shipped.
+    A step only adds (a table, a column, an index) or backfills; it never
+    drops or renames what an older exuvia still reads, so during a rolling
+    deploy the version before can run against the schema after. A database
+    newer than this code knows is therefore used as it is. Each step checks
+    before it changes anything, because a new database is created at the
+    latest shape by the first step and then runs the rest as no-ops."""
+    latest = len(steps)
+    have = schema_version(db, component)
+    if have < latest:
+        with db.transaction():
+            if db.dialect == "postgres":
+                db.query(f"select pg_advisory_xact_lock({SCHEMA_LOCK_KEY})")
+            db.query(SCHEMA_TABLE)
+            have = schema_version(db, component)
+            if have < latest:
+                for step in steps[have:]:
+                    step(db)
+                db.query(
+                    "insert into exuvia_schema (component, version, updated_at) values (?,?,?) "
+                    "on conflict(component) do update set version=excluded.version, updated_at=excluded.updated_at",
+                    (component, latest, time.time()),
+                )
+                have = latest
+    if have > latest and (id(db), component) not in _newer_noted:
+        _newer_noted.add((id(db), component))
+        print(
+            f"exuvia: the database's {component} schema is at version {have}, newer than this exuvia's {latest}; "
+            "using it as it is (a newer exuvia upgraded it)",
+            file=sys.stderr,
+        )
+    return have
 
 
 class HubRecordStore:
