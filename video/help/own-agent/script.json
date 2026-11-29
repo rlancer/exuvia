@@ -1,0 +1,25 @@
+{
+  "title": "Build with your own agent",
+  "docs": "agent-setup",
+  "voice": "The narration, one segment per beat of video.mjs, in order. `chapter` starts a YouTube chapter there; `pad` is the silence after the line before the next beat may start; a beat also waits for its actions to finish.",
+  "music": false,
+  "tail": 2,
+  "segments": [
+    {"id": "intro", "chapter": "Introduction", "pad": 0.5, "text": "Exuvia works with the coding agent you already use. In the next two minutes, Claude Code sets up a project from one prompt, builds nodes in the workbench, and then connects to it over MCP."},
+    {"id": "open", "chapter": "Set up with one prompt", "pad": 0.3, "text": "Open your agent in the folder the project should live in. Here that's Claude Code, in an empty folder called research."},
+    {"id": "prompt", "pad": 0.4, "text": "Paste the setup prompt from the docs. It's short on purpose: it has the agent fetch the steps from the docs site with curl, word for word, so they never go stale."},
+    {"id": "work", "pad": 0.3, "text": "Now the agent follows those steps. It checks that uv is there, creates a project with exuvia init, and starts the workbench in the background."},
+    {"id": "guide", "pad": 0.4, "text": "Then it reads the workbench's guide: how to write nodes in this project, and the tools to call over HTTP, the same ones exuvia's built-in agent uses. It adds an MCP server for its next session, and runs the hello node to check the setup."},
+    {"id": "done", "pad": 0.4, "text": "When it's finished, it gives you the address, and asks what you want to build."},
+    {"id": "canvas", "chapter": "Build in the workbench", "pad": 0.4, "text": "Open the address, and there's the project the agent made, with hello already run."},
+    {"id": "ask", "pad": 0.3, "text": "Now ask for something. A node with a year of made-up daily temperatures for three cities, and a SQL node with each city's monthly average."},
+    {"id": "build", "pad": 0.4, "text": "Every node the agent writes, and every run it starts, shows up on the canvas as it happens."},
+    {"id": "result", "pad": 0.4, "text": "What it wrote are ordinary files in the project's nodes folder. Select the SQL node for its code, and its output is in the Data tab."},
+    {"id": "nokey", "pad": 0.5, "text": "Exuvia needed no model key for any of this: the model is the one your agent already runs on."},
+    {"id": "quit", "chapter": "Connect over MCP", "pad": 0.4, "text": "The MCP server is for the sessions after this one. Quit Claude Code. The workbench is still running in its background, so it asks what to do with it: stop it."},
+    {"id": "serve", "pad": 0.3, "text": "The MCP server relays to a running workbench, so start the workbench yourself, in a terminal of its own, and leave it running."},
+    {"id": "list", "pad": 0.4, "text": "Back in the first terminal, claude mcp list shows the exuvia server, connected."},
+    {"id": "native", "pad": 0.5, "text": "Start a new session and ask about the project. This time the agent calls exuvia's tools natively, over MCP."},
+    {"id": "outro", "chapter": "Where to go next", "pad": 0.8, "text": "The docs have the rest: the setup steps in full, the MCP server's modes, and connecting an agent to a hub with your own token."}
+  ]
+}
