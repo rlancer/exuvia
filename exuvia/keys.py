@@ -26,6 +26,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from .runner import DUCKDB_PARQUET
+
 ON_DUPLICATE = ("error", "last")
 _ROW = "__exuvia_row"  # the row's position in the file it came from
 
@@ -145,7 +147,7 @@ def enforce_file(path: str, key: list[str], on_duplicate: str) -> tuple[str, str
         tmp = Path(name)
         try:
             con.execute(
-                f"copy ({keep_last_sql(read_numbered(path), key)}) to {_lit(str(tmp))} (format parquet, compression zstd)"
+                f"copy ({keep_last_sql(read_numbered(path), key)}) to {_lit(str(tmp))} ({DUCKDB_PARQUET})"
             )
             (rows,) = con.execute(f"select count(*) from read_parquet({_lit(str(tmp))})").fetchone() or (0,)
             digest = hashlib.sha256(tmp.read_bytes()).hexdigest()[:16]

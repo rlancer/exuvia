@@ -47,6 +47,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import keys
+from .runner import DUCKDB_PARQUET
 
 # How many files an output may have beyond one per period before compacting.
 COMPACT_AFTER = int(os.environ.get("EXUVIA_COMPACT_AFTER", "30"))
@@ -165,7 +166,7 @@ class Writer:
         os.close(fd)
         tmp = Path(name)
         try:
-            self.con.execute(f"copy ({select_sql}) to {_lit(str(tmp))} (format parquet, compression zstd)")
+            self.con.execute(f"copy ({select_sql}) to {_lit(str(tmp))} ({DUCKDB_PARQUET})")
             return self._keep(tmp)
         finally:
             if tmp.exists():
@@ -183,7 +184,7 @@ class Writer:
             self.con.execute(
                 f"copy (select {table}.*, _idx.i as __exuvia_i from {table} join _idx "
                 f"on cast({table}.{_ident(key)} as varchar) = _idx.v) to {_lit(str(tmp / 'o'))} "
-                "(format parquet, compression zstd, partition_by (__exuvia_i))"
+                f"({DUCKDB_PARQUET}, partition_by (__exuvia_i))"
             )
             out: dict[str, str] = {}
             for sub in (tmp / "o").iterdir():
