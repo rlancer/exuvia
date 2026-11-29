@@ -1,0 +1,24 @@
+{
+  "title": "Share it with your team",
+  "docs": "hub",
+  "voice": "The narration, one segment per beat of video.mjs, in order. `chapter` starts a YouTube chapter there; `pad` is the silence after the line before the next beat may start; a beat also waits for its actions to finish.",
+  "music": false,
+  "tail": 2,
+  "segments": [
+    {"id": "intro", "chapter": "Introduction", "pad": 0.5, "text": "This is the hub from the last video, with two people on it: Ana, its admin, and Ben. We'll share a project with Ben, use a group to share a team's access and secrets in one place, and look at what the admin pages show."},
+    {"id": "benhome", "chapter": "What everyone can see", "pad": 0.4, "text": "This is Ben's browser. Ben's home lists the projects Ben can open. Ana made Revenue with the default, where everyone signed in can view it, so it's here. Forecast, which Ana kept private, isn't."},
+    {"id": "benview", "pad": 0.4, "text": "Ben can open Revenue and read all of it: the graph, the code, the outputs and the runs. But the banner says view only, and Run is off. One click asks Ana for edit access."},
+    {"id": "anarequest", "chapter": "Share a project", "pad": 0.4, "text": "In Ana's browser, the request shows on the hub's home page. Ana answers it in the project's Share dialog, which is also where you add people, by name, or by email for someone who has never signed in."},
+    {"id": "approve", "pad": 0.4, "text": "Approve, and Ben is an editor. General access is what everyone else signed in gets: nothing, view, or edit. A share link opens the project read-only, even for someone without an account."},
+    {"id": "benruns", "pad": 0.5, "text": "Back in Ben's browser, the banner is gone. Ben runs by region, and the run is recorded as Ben's."},
+    {"id": "group", "chapter": "Groups: shared access and secrets", "pad": 0.4, "text": "Forecast needs a key for a market data service, and so might other projects, used by other people. That's what a group is for: a folder of projects that share its people and its environment variables."},
+    {"id": "groupmake", "pad": 0.4, "text": "Ana makes a group called Research, and adds Ben as an editor."},
+    {"id": "groupvar", "pad": 0.4, "text": "Then the key, set once, on the group. It's a secret, so its value is never shown again. The warning says why it matters who can edit: a node can read anything in its environment."},
+    {"id": "groupadd", "pad": 0.4, "text": "Last, Ana puts Forecast in the group."},
+    {"id": "benforecast", "pad": 0.5, "text": "Forecast is now on Ben's list, with edit access from the group. Ben runs prices: the node gets the key, and the log shows it only as stars."},
+    {"id": "admin", "chapter": "The admin pages", "pad": 0.4, "text": "Now the admin pages, which only admins see. Users lists everyone who has signed in. An admin can make someone else an admin, or disable them."},
+    {"id": "adminprojects", "pad": 0.4, "text": "Projects lists every project on the hub with its owner and group, private ones too. Storage shows what each project keeps on disk: its outputs, its files and its records."},
+    {"id": "adminkeys", "pad": 0.5, "text": "And API keys lists the data API keys people have made, with how much each one is used. The next video makes one."},
+    {"id": "outro", "chapter": "Where to go next", "pad": 0.8, "text": "That's a hub shared with a team. The hub page in the docs has every rule for roles, groups and share links."}
+  ]
+}

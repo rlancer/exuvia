@@ -6,21 +6,29 @@
 #
 # This file is all you need, no clone:
 #   curl -O https://raw.githubusercontent.com/rlancer/exuvia/main/deploy/compose.yaml
+#   echo "EXUVIA_API_TOKEN=$(openssl rand -hex 16)" > .env
+#   docker compose up -d --wait --pull always
 #
-#   EXUVIA_API_TOKEN=change-me docker compose up -d --wait --pull always
+# Keep the token in that .env: Compose reads it for every command, so
+# `docker compose ps`, `logs` and `down` work later from any shell. A token
+# given only on the command line (`EXUVIA_API_TOKEN=... docker compose up`)
+# has to be given again to each of them, or they stop with "required
+# variable EXUVIA_API_TOKEN is missing a value". `cat .env` shows it.
 #
 # `--pull always` fetches the current `latest` even when the host already has
 # an older one (Compose otherwise reuses it).
 #
 # Then: curl http://localhost:7420/healthz
-#       curl -H "Authorization: Bearer change-me" -X POST http://localhost:7420/api/projects \
+#       TOKEN=$(sed -n 's/^EXUVIA_API_TOKEN=//p' .env)
+#       curl -H "Authorization: Bearer $TOKEN" -X POST http://localhost:7420/api/projects \
 #            -H "Content-Type: application/json" -d '{"id": "demo"}'
-#       open http://localhost:7420/?token=change-me   (the hub's home page, where
+#       open "http://localhost:7420/?token=$TOKEN"   (the hub's home page, where
 #       you open demo's workbench or create projects; the token is needed
 #       once, the browser keeps it in a cookie; not at all with
 #       EXUVIA_BROWSER_AUTH=open, below)
 #
-# Variables (put them in a .env next to this file, or export them):
+# Variables (put them in the .env next to this file, then
+# `docker compose up -d` again to apply a change):
 #   EXUVIA_API_TOKEN   required: clients send `Authorization: Bearer <token>`
 #   EXUVIA_IMAGE       default ghcr.io/rlancer/exuvia:latest (public, no login);
 #                      pin a release with ghcr.io/rlancer/exuvia:0.3, or name an
@@ -45,7 +53,8 @@
 #                      (README "Schedules, auth and settings")
 #   EXUVIA_DEFAULT_ACCESS  who else can open a new project: private, view
 #                      (default) or edit; its creator can pick (README "Sharing projects")
-#   ANTHROPIC_API_KEY  optional: turns on the built-in agent (or OPENROUTER_API_KEY)
+#   ANTHROPIC_API_KEY  optional: turns on the built-in agent (or OPENROUTER_API_KEY);
+#                      the workbench's Agent tab says so to whoever opens it
 #
 # For a single project at / instead of a hub, replace `command` with
 #   ["exuvia", "serve", "/data/project", "--host", "0.0.0.0", "--port", "7420"]

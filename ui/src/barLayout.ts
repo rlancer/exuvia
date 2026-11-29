@@ -30,6 +30,9 @@ export const BAR = {
   perState: 62,
   buttonsLabels: 252,
   buttonsIcons: 80,
+  /** Parameters (GraphParams.tsx), with its word or as an icon. */
+  paramsLabel: 130,
+  paramsIcon: 36,
 };
 
 const LAYOUTS: BarLayout[] = [
@@ -39,15 +42,25 @@ const LAYOUTS: BarLayout[] = [
   { toggleLabels: false, buttonLabels: false, counts: false },
 ];
 
-/** What a layout needs, for a bar with `states` states to count, the graph's buttons (an editor's) and the layout switch (a graph with nodes). */
-export function barWidth(l: BarLayout, has: { states: number; buttons: boolean; toggle: boolean }): number {
+/** What a layout needs, for a bar that holds `has`. */
+/** What the bar holds: the states to count, the graph's buttons (an editor's), the layout switch (a graph with nodes) and Parameters (a project with parameters). */
+export interface BarHas {
+  states: number;
+  buttons: boolean;
+  toggle: boolean;
+  params?: boolean;
+}
+
+export function barWidth(l: BarLayout, has: BarHas): number {
   let w = BAR.padding + BAR.tabs + BAR.gap; // the space that pushes the rest to the end
   if (has.toggle) w += (l.toggleLabels ? BAR.toggleLabels : BAR.toggleIcons) + BAR.gap;
   if (l.counts && has.states) w += has.states * BAR.perState + BAR.gap;
   if (has.buttons) w += (l.buttonLabels ? BAR.buttonsLabels : BAR.buttonsIcons) + BAR.gap;
+  // Parameters gives up its word with the buttons.
+  if (has.params) w += (l.buttonLabels ? BAR.paramsLabel : BAR.paramsIcon) + BAR.gap;
   return w;
 }
 
-export function barLayout(width: number, has: { states: number; buttons: boolean; toggle: boolean }): BarLayout {
+export function barLayout(width: number, has: BarHas): BarLayout {
   return LAYOUTS.find((l) => barWidth(l, has) <= width) ?? LAYOUTS[LAYOUTS.length - 1];
 }

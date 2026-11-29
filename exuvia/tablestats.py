@@ -80,6 +80,9 @@ class _Column:
         # A file without the column holds only nulls in it (read with union_by_name).
         nulls = None if not self.flat or self.nulls is None else self.nulls + (rows - self.values)
         lo, hi = jsonable([[self.lo, self.hi]])[0] if self.flat and self.bounded else (None, None)
+        # Writers store a float bound of zero as -0.0 (the spec asks for it, since
+        # ±0 compare equal): it is shown as 0, the value the column holds.
+        lo, hi = (0.0 if isinstance(v, float) and v == 0 else v for v in (lo, hi))
         return {"nulls": nulls, "min": lo, "max": hi, "bytes": self.bytes, "uncompressed_bytes": self.raw_bytes}
 
 

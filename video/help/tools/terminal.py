@@ -9,7 +9,9 @@ per server: start a second server for a second terminal window.
 
 The shell is bash without the user's profile, with HOME set to --home and a
 short prompt, in this process's environment (the network proxy and its CA
-included), less the variables that would only add noise on camera.
+included), less the variables that would only add noise on camera and those
+of a Claude Code session that runs the recording, so a `claude` started in
+the shell is an ordinary one, as on a viewer's machine.
 Standard library only.
 """
 import argparse
@@ -30,6 +32,9 @@ HERE = Path(__file__).resolve().parent
 TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2", ".map": "application/json"}
 # Set in this container for its own tools; on camera they would only print warnings.
 QUIET = ("UV_NATIVE_TLS",)
+# Set by a Claude Code session that runs the recording: a `claude` started in the shell would
+# take itself for that session's child (and say so on screen).
+SESSION = ("CLAUDE", "CCR_", "SESSION_INGRESS", "AI_AGENT")
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--port", type=int, required=True)
@@ -40,7 +45,7 @@ args = parser.parse_args()
 
 home = Path(args.home).resolve()
 home.mkdir(parents=True, exist_ok=True)
-env = {k: v for k, v in os.environ.items() if k not in QUIET}
+env = {k: v for k, v in os.environ.items() if k not in QUIET and not k.startswith(SESSION)}
 # uv keeps its cache under HOME; point it at the real one, so a fresh home doesn't download every package again.
 env.setdefault("UV_CACHE_DIR", str(Path.home() / ".cache" / "uv"))
 env.update(

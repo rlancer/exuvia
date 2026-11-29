@@ -186,6 +186,14 @@ A new video is a folder in `help/` with a `script.json` and a `video.mjs`
 that exports `async function film(studio, { stage })`; `getting-started`
 shows the pieces.
 
+Two people signed in at once each get a browser window of their own:
+`studio.window({ label })` is a context with its own cookies, its pages
+made with `newPage(url, { context })`, and the label names whose window
+is on screen. The hub videos (`deploy-hub`, then `team` and `data-api`,
+which start from the hub `deploy-hub` ends with, `deploy-hub/hub.mjs`)
+run `deploy/compose.yaml` for real, so they need a running Docker daemon
+with Compose, and the network to pull the published images.
+
 ### Uploading
 
 Upload `out/help/<name>.mp4` (or `<name>_4k.mp4`) with the `.srt` of the

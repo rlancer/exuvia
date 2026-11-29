@@ -57,6 +57,7 @@ export class Studio {
 
   /** Seconds of video so far. */
   now() {
+    if (!this.mark.wall) return 0; // before start(): nothing filmed yet
     return this.mark.video + (Date.now() - this.mark.wall) / 1000 / this.factor;
   }
 
@@ -149,11 +150,38 @@ export class Studio {
   }
 
   /** A new page in the recording's browser (not on camera until show()). */
-  async newPage(url) {
-    const page = await this.context.newPage();
+  async newPage(url, { context = this.context } = {}) {
+    const page = await context.newPage();
     page.on("pageerror", (error) => console.error("page error:", error.message));
     if (url) await page.goto(url);
     return page;
+  }
+
+  /**
+   * Another browser window with its own cookies, for a second person signed in beside the first
+   * (pass it to newPage as `context`). `label` names it in a corner of each of its pages.
+   */
+  async window({ label } = {}) {
+    const context = await this.browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: this.scale, colorScheme: "dark" });
+    await context.addInitScript(CURSOR);
+    if (label) {
+      await context.addInitScript((text) => {
+        const put = () => {
+          if (document.getElementById("__helpWindow") || !document.body) return;
+          const tag = document.createElement("div");
+          tag.id = "__helpWindow";
+          tag.textContent = text;
+          tag.style.cssText =
+            "position:fixed;left:50%;top:9px;transform:translateX(-50%);z-index:2147483646;pointer-events:none;" +
+            "padding:4px 12px;border-radius:999px;background:rgba(122,162,255,.92);color:#0b1020;" +
+            "font:600 13px/1.4 system-ui,sans-serif;box-shadow:0 2px 10px rgba(0,0,0,.4)";
+          document.body.appendChild(tag);
+        };
+        if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", put);
+        else put();
+      }, label);
+    }
+    return context;
   }
 
   /** A title card (card.html): the help video's name and its docs page. */
@@ -173,7 +201,7 @@ export class Studio {
     }
     this.page = page;
     await page.bringToFront();
-    this.cdp = await this.context.newCDPSession(page);
+    this.cdp = await page.context().newCDPSession(page);
     this.cdp.on("Page.screencastFrame", ({ data, metadata, sessionId }) => {
       this.cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
       const file = path.join(this.framesDir, `${String(this.frames.length).padStart(6, "0")}.jpg`);
@@ -255,9 +283,16 @@ export class Studio {
 
   /** Where a character of a CodeMirror document is on screen: line and column count from 1 and 0; col "end" is the line's end. */
   async codeAt(line, col, editor = this.page.locator(".cm-editor").first()) {
+    await this.revealLine(line, editor);
     const handle = await editor.elementHandle();
     return this.page.evaluate(([root, line, col]) => {
-      const el = root.querySelectorAll(".cm-line")[line - 1];
+      // CodeMirror draws only the lines near the screen, so the nth .cm-line is line n only
+      // when the file is short. With line numbers, the line is the one level with its number.
+      const number = [...root.querySelectorAll(".cm-lineNumbers .cm-gutterElement")].find((g) => g.textContent.trim() === String(line));
+      const top = number?.getBoundingClientRect().top;
+      const el = number
+        ? [...root.querySelectorAll(".cm-line")].find((l) => Math.abs(l.getBoundingClientRect().top - top) < 3)
+        : root.querySelectorAll(".cm-line")[line - 1];
       if (!el) throw new Error(`no line ${line}`);
       const text = el.textContent;
       const at = col === "end" ? text.length : col === "indent" ? text.length - text.trimStart().length : col;
@@ -278,6 +313,37 @@ export class Studio {
       const rect = range.getClientRects()[0] ?? range.getBoundingClientRect();
       return { x: rect.left, y: rect.top + rect.height / 2 };
     }, [handle, line, col]);
+  }
+
+  /** Scrolls an editor with line numbers, with the mouse wheel, until `line` is on screen (a no-op when it is). */
+  async revealLine(line, editor = this.page.locator(".cm-editor").first()) {
+    const handle = await editor.elementHandle();
+    for (let tries = 0; tries < 40; tries++) {
+      // How far to scroll: 0 when the line is in view, else pixels (+ down, - up).
+      const dy = await this.page.evaluate(([root, line]) => {
+        const scroller = root.querySelector(".cm-scroller");
+        const numbers = [...root.querySelectorAll(".cm-lineNumbers .cm-gutterElement")].filter((g) => /^\d+$/.test(g.textContent.trim()));
+        if (!scroller || !numbers.length) return 0; // no line numbers: codeAt counts lines instead
+        const view = scroller.getBoundingClientRect();
+        const target = numbers.find((g) => g.textContent.trim() === String(line));
+        if (target) {
+          const box = target.getBoundingClientRect();
+          if (box.top >= view.top + 8 && box.bottom <= view.bottom - 8) return 0;
+          return box.top - (view.top + view.height / 2);
+        }
+        const first = Number(numbers[0].textContent);
+        return (line < first ? -1 : 1) * view.height * 0.6;
+      }, [handle, line]);
+      if (!dy) return;
+      const box = await editor.boundingBox();
+      await this.move(box.x + box.width * 0.6, box.y + box.height * 0.5);
+      const steps = Math.max(1, Math.round(Math.abs(dy) / 80));
+      for (let i = 0; i < steps; i++) {
+        await this.page.mouse.wheel(0, dy / steps);
+        await this.pause(30);
+      }
+      await this.pause(200);
+    }
   }
 
   /** Selects code with the mouse, from (line, col) to (line, col), as a person drags across it. */

@@ -34,6 +34,7 @@ const BASE_CSS = `
 --faint:#6d6b64;--accent:#6f9bff;--fresh:#4cc38a;--stale:#f2b84b;--failed:#ef6b62;--running:#6f9bff;color-scheme:dark}
 *{box-sizing:border-box}html,body{margin:0}
 body{background:var(--bg);color:var(--text);font:13px/1.45 var(--sans);-webkit-font-smoothing:antialiased}
+body .vega-embed{display:block}
 .exv-error{margin:16px;padding:10px 12px;border:1px solid var(--failed);border-radius:6px;color:var(--text)}
 .exv-error pre{margin:6px 0 0;font:12px/1.45 var(--mono);white-space:pre-wrap}`;
 
