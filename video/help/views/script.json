@@ -1,0 +1,96 @@
+{
+  "title": "Building a view",
+  "docs": "views",
+  "voice": "The narration, one segment per beat of video.mjs, in order. `chapter` starts a YouTube chapter there; `pad` is the silence after the line before the next beat may start; a beat also waits for its actions to finish.",
+  "music": false,
+  "tail": 2,
+  "segments": [
+    {
+      "id": "intro",
+      "chapter": "Introduction",
+      "pad": 0.5,
+      "text": "A view is the interface you put on top of your nodes: React, TypeScript and CSS, in a folder of the project. In this video the agent writes one, we change it by hand, and we make a node live, so the view shows current data whenever it opens."
+    },
+    {
+      "id": "project",
+      "chapter": "The project",
+      "pad": 0.4,
+      "text": "This project has two nodes, and both have run. Signups is daily sign-ups per plan over eight weeks. Queue is how many accounts are waiting for approval right now."
+    },
+    {
+      "id": "ask",
+      "chapter": "The agent writes a view",
+      "pad": 0.3,
+      "text": "Ask the agent for a view: daily sign-ups per plan as a line chart, with the queue as a big number above it."
+    },
+    {
+      "id": "agentwork",
+      "pad": 0.5,
+      "text": "It reads the two outputs to learn their columns, then writes the view's files. When it's done, the view appears on the canvas, under the nodes it reads."
+    },
+    {
+      "id": "open",
+      "pad": 0.4,
+      "text": "Open Views and pick it. The header lists the nodes it reads, and the view is ready because both of their outputs are fresh."
+    },
+    {
+      "id": "sandbox",
+      "pad": 0.5,
+      "text": "There's no build step. Exuvia compiles the files in the browser and draws the view in a sandboxed frame, which can read those two outputs and nothing else. A view never runs a node."
+    },
+    {
+      "id": "code",
+      "chapter": "Edit it by hand",
+      "pad": 0.4,
+      "text": "What the agent wrote are ordinary files in views slash signups, and the Code tab edits them in place. view dot json is the manifest: a title, a description, and reads, the nodes the view may see."
+    },
+    {
+      "id": "pin",
+      "pad": 0.4,
+      "text": "Add canvas true, and save. That pins the view on the graph's canvas, drawn live beside its nodes."
+    },
+    {
+      "id": "tsx",
+      "pad": 0.4,
+      "text": "App dot tsx is the component. Its chart is a Vega-Lite spec: change the mark from line to area, and save."
+    },
+    {
+      "id": "rebuild",
+      "pad": 0.5,
+      "text": "The frame rebuilds as soon as a file is saved. If the code doesn't compile, the error shows under the view, with the file it came from. And every save is kept, so History can take you back to what the agent wrote."
+    },
+    {
+      "id": "canvas",
+      "pad": 0.5,
+      "text": "Back on the graph, there's the view, pinned under signups and queue."
+    },
+    {
+      "id": "live",
+      "chapter": "Live nodes",
+      "pad": 0.4,
+      "text": "The queue count is only as recent as queue's last run. For data worth fetching whenever someone looks, mark the node live: live equals true, in its decorator. Save."
+    },
+    {
+      "id": "refresh",
+      "pad": 0.5,
+      "text": "Now opening the view re-runs queue. The view draws at once with the output it has, says Refreshing while queue runs, then redraws with the new count."
+    },
+    {
+      "id": "seconds",
+      "pad": 0.5,
+      "text": "Live equals true runs it on every open. Give it a number of seconds instead, and it only re-runs when the output is older than that, so a slow source doesn't run for every viewer."
+    },
+    {
+      "id": "app",
+      "chapter": "Open it as an app",
+      "pad": 0.4,
+      "text": "Last, the expand button opens the view on its own, full screen, as an app. One Tools button holds what the workbench gave it: a link to copy, downloads, the theme, and the way back to the workbench."
+    },
+    {
+      "id": "outro",
+      "chapter": "Where to go next",
+      "pad": 0.8,
+      "text": "That's views. The docs have the whole API: use table, use query, run parameters, downloads, and npm packages like recharts."
+    }
+  ]
+}
