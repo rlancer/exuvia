@@ -184,8 +184,15 @@ export default async function film(s, { stage }) {
     await s.said("Rides and average");
     await s.click(dlg.locator(".cm-editor").first());
     await s.shortcut("Control+a", 150);
-    await s.type(QUERY, { cps: 26 });
-    await s.press("Escape", 300); // the editor's completions
+    // A line at a time, with the editor's completions closed before each Enter: an open list
+    // takes the Enter as its pick (it did in a slow 4K take).
+    for (const [i, line] of QUERY.split("\n").entries()) {
+      if (i) await s.press("Enter");
+      await s.type(line, { cps: 26 });
+      await s.pause(300);
+      // Escape only with the list open: otherwise it closes the full-screen chart.
+      if (await app.locator(".cm-tooltip-autocomplete").isVisible()) await s.press("Escape", 200);
+    }
     await s.click(dlg.getByRole("button", { name: "Run", exact: true }));
     await dlg.getByRole("button", { name: "avg_fare" }).waitFor({ timeout: 30000 });
     await s.wait(1.5);
