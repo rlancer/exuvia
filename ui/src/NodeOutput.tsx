@@ -1016,6 +1016,7 @@ export function NodeChart({
   onSelect,
   reset = 0,
   canExpand = true,
+  canPrompt = false,
   where,
 }: {
   node: GraphNode;
@@ -1024,6 +1025,8 @@ export function NodeChart({
   onSelect?: (s: ChartSelection) => void;
   reset?: number;
   canExpand?: boolean;
+  /** Full screen, its rows can be filtered with a prompt (a model is set up and the person may spend it). */
+  canPrompt?: boolean;
   where?: string[];
 }) {
   // The latest onSelect, so a new one does not draw the chart again.
@@ -1175,30 +1178,36 @@ export function NodeChart({
       view.background(was);
     }
   };
+  const tools = (
+    <>
+      <DownloadMenu
+        small
+        title="Save the chart as an image"
+        disabled={!view}
+        groups={[
+          {
+            title: "The chart",
+            items: [
+              { key: "png", label: "PNG", hint: "an image, twice the size shown", onPick: () => save("png") },
+              { key: "svg", label: "SVG", hint: "drawn in lines, any size", onPick: () => save("svg") },
+            ],
+          },
+        ]}
+      />
+      {canExpand && (
+        <IconButton size="sm" variant="ghost" label="Full screen" tooltip="Open the chart full screen, with its rows" icon={<IconExpand size={12} />} onClick={() => setFull(true)} />
+      )}
+    </>
+  );
   return (
     <>
       {error && <Banner status="error" title={error} />}
+      {/* Full screen, the pointer is always over the chart: its tools get a row of their own
+          above it, so they never cover a title or a legend. */}
+      {fill && <div {...stylex.props(styles.toolsRow)}>{tools}</div>}
       <div ref={box} {...stylex.props(styles.chartBox, fill && styles.chartFill, stylex.defaultMarker())}>
         <div ref={ref} {...stylex.props(styles.vega)} />
-        <div {...stylex.props(styles.tools)}>
-            <DownloadMenu
-              small
-              title="Save the chart as an image"
-              disabled={!view}
-              groups={[
-                {
-                  title: "The chart",
-                  items: [
-                    { key: "png", label: "PNG", hint: "an image, twice the size shown", onPick: () => save("png") },
-                    { key: "svg", label: "SVG", hint: "drawn in lines, any size", onPick: () => save("svg") },
-                  ],
-                },
-              ]}
-            />
-            {canExpand && (
-              <IconButton size="sm" variant="ghost" label="Full screen" tooltip="Open the chart full screen, with its rows" icon={<IconExpand size={12} />} onClick={() => setFull(true)} />
-            )}
-        </div>
+        {!fill && <div {...stylex.props(styles.tools)}>{tools}</div>}
       </div>
       {(sampled || filtered) && d?.rows && (
         <Text type="supporting" color="secondary" hasTabularNumbers>
@@ -1209,7 +1218,7 @@ export function NodeChart({
       )}
       {full && (
         <Suspense fallback={null}>
-          <ChartFullScreen node={node} dark={dark} onClose={() => setFull(false)} />
+          <ChartFullScreen node={node} dark={dark} canPrompt={canPrompt} onClose={() => setFull(false)} />
         </Suspense>
       )}
     </>
@@ -1229,6 +1238,8 @@ const styles = stylex.create({
   chartBox: { position: "relative", flexShrink: 0 },
   // As tall as the room it is given (the full-screen chart).
   chartFill: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minHeight: "200px", overflow: "hidden" },
+  // Full screen: the tools in a row of their own over the chart, at its end.
+  toolsRow: { display: "flex", justifyContent: "flex-end", gap: spacingVars["--spacing-0-5"], flexShrink: 0 },
   // Over the chart's top corner, shown while the chart is pointed at or a tool has the focus
   // (always, where nothing points: a touch screen).
   tools: {
