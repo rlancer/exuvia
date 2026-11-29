@@ -48,12 +48,12 @@ export function api(page, method, url, body) {
   );
 }
 
-/** Waits until nothing runs in `project`. */
+/** Waits until every node of `project` has run (fresh, or failed). */
 export async function settle(page, project, timeout = 120000) {
   const end = Date.now() + timeout;
   for (;;) {
     const p = await api(page, "GET", `/p/${project}/api/project`);
-    const busy = p.nodes.some((n) => ["running", "queued", "pending"].includes(n.state));
+    const busy = p.nodes.some((n) => !["fresh", "failed", "error"].includes(n.state));
     if (!busy) return p;
     if (Date.now() > end) throw new Error(`${project}: still running after ${timeout} ms`);
     await new Promise((r) => setTimeout(r, 500));

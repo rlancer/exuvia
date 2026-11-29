@@ -57,6 +57,7 @@ export class Studio {
 
   /** Seconds of video so far. */
   now() {
+    if (!this.mark.wall) return 0; // before start(): nothing filmed yet
     return this.mark.video + (Date.now() - this.mark.wall) / 1000 / this.factor;
   }
 
