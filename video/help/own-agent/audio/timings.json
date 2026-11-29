@@ -1,0 +1,50 @@
+{
+ "intro": {
+  "duration": 11.99
+ },
+ "open": {
+  "duration": 7.314
+ },
+ "prompt": {
+  "duration": 10.501
+ },
+ "work": {
+  "duration": 9.273
+ },
+ "guide": {
+  "duration": 16.405
+ },
+ "done": {
+  "duration": 4.18
+ },
+ "canvas": {
+  "duration": 5.146
+ },
+ "ask": {
+  "duration": 9.482
+ },
+ "build": {
+  "duration": 6.034
+ },
+ "result": {
+  "duration": 9.091
+ },
+ "nokey": {
+  "duration": 6.348
+ },
+ "quit": {
+  "duration": 10.606
+ },
+ "serve": {
+  "duration": 8.15
+ },
+ "list": {
+  "duration": 5.878
+ },
+ "native": {
+  "duration": 8.15
+ },
+ "outro": {
+  "duration": 8.673
+ }
+}
