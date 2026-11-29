@@ -69,8 +69,7 @@ from typing import Any, Callable
 from urllib.parse import parse_qs, urlsplit
 
 from . import auth
-from .db import Database, database_url, scope_prefix, shared_database
-from .store import SCHEMA_LOCK_KEY
+from .db import Database, Migration, database_url, migrate, scope_prefix, shared_database
 
 NAME = re.compile(r"^[a-z][a-z0-9_]{0,23}$")  # the tools' prefix: keep it short
 HEADER_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,63}$")
@@ -127,26 +126,28 @@ def enabled() -> bool:
     return os.environ.get("EXUVIA_AGENT_MCP", "on").strip().lower() not in ("off", "0", "false", "no")
 
 
+def _servers(db: Database) -> None:
+    db.query(TABLE)
+
+
+def _servers_oauth(db: Database) -> None:  # from before OAuth sign-ins
+    if "oauth" not in db.columns("agent_mcp_servers"):
+        db.query("alter table agent_mcp_servers add column oauth text")
+
+
+def _presets(db: Database) -> None:
+    db.query(PRESETS_TABLE)
+
+
+# The tables' schema, step by step (db.migrate; store.STEPS says how to add one).
+STEPS: tuple[Migration, ...] = (_servers, _servers_oauth, _presets)
+
+
 def _prepare(db: Database) -> None:
-    """Create the table once per database, as users.py does."""
+    """Create or upgrade the tables once per database connection."""
     if db in _prepared:
         return
-    if not db.columns("agent_mcp_servers"):
-        with db.transaction():
-            if db.dialect == "postgres":
-                db.query(f"select pg_advisory_xact_lock({SCHEMA_LOCK_KEY})")
-            db.query(TABLE)
-    elif "oauth" not in db.columns("agent_mcp_servers"):
-        with db.transaction():
-            if db.dialect == "postgres":
-                db.query(f"select pg_advisory_xact_lock({SCHEMA_LOCK_KEY})")
-            if "oauth" not in db.columns("agent_mcp_servers"):
-                db.query("alter table agent_mcp_servers add column oauth text")
-    if not db.columns("agent_mcp_presets"):
-        with db.transaction():
-            if db.dialect == "postgres":
-                db.query(f"select pg_advisory_xact_lock({SCHEMA_LOCK_KEY})")
-            db.query(PRESETS_TABLE)
+    migrate(db, "agent_mcp", STEPS)
     _prepared.add(db)
 
 

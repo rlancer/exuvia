@@ -203,6 +203,7 @@ def test_a_database_from_before_users_gains_the_columns(tmp_path, monkeypatch):
     con = sqlite3.connect(root / ".exuvia" / "exuvia.db")
     con.execute("alter table code_revisions drop column author")
     con.execute("alter table runs drop column started_by")
+    con.execute("drop table exuvia_schema")  # it is older than recorded schema versions too
     con.commit()
     con.close()
 
