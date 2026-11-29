@@ -1173,8 +1173,9 @@ node's cell.
 Anything you can see in the workbench you can save as a file. Every table
 offers four formats: **CSV**, **Excel** (`.xlsx`: typed cells, a frozen
 header row; text that starts with `=` stays text, never a formula),
-**Parquet** (typed columns, for pandas, DuckDB or Spark) and **JSON** (an
-array of rows). A JSON output downloads as `.json`.
+**Parquet** (typed columns, for pandas, DuckDB or Spark; written like a
+stored output, with zstd: see "Storage") and **JSON** (an array of rows). A
+JSON output downloads as `.json`.
 
 - **A node's output**, every row, not just what the table shows: the
   download button in the node's header and under its Data tab. For a node

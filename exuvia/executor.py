@@ -32,6 +32,7 @@ from typing import Any, Callable, Protocol
 from . import packages
 from .pool import WarmPool, kill
 from .project import VIEW_DIR
+from .runner import DUCKDB_PARQUET
 
 RUN_TIMEOUT_S = int(os.environ.get("EXUVIA_RUN_TIMEOUT", "1800"))
 BUNDLE_MAX_BYTES = int(os.environ.get("EXUVIA_BUNDLE_MAX_MB", "50")) * 1024 * 1024
@@ -583,7 +584,7 @@ def _combined(paths: list[str]) -> bytes:
         con = duckdb.connect()
         if paths:
             files = ", ".join("'" + p.replace("'", "''") + "'" for p in paths)
-            con.execute(f"copy (select * from read_parquet([{files}], union_by_name = true)) to '{out.as_posix()}' (format parquet)")
+            con.execute(f"copy (select * from read_parquet([{files}], union_by_name = true)) to '{out.as_posix()}' ({DUCKDB_PARQUET})")
         else:
             import pandas as pd
 
