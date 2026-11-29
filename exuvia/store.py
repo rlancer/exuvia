@@ -410,10 +410,25 @@ class Store:
             "started_by, started_by_user) values (?,?,?,?,?,?,?,?,?,?,?)",
             (
                 self.scope, run_id, node, batch_id, trigger, "queued", time.time(),
-                json.dumps(params or {}), params_key, started_by, started_by_user,
+                json.dumps(params or {}, sort_keys=True), params_key, started_by, started_by_user,
             ),
         )
         return run_id
+
+    def ran_with(self, node: str, params_key: str, params: dict[str, Any]) -> bool | None:
+        """Whether ``node`` has a successful run (under ``params_key``) with
+        exactly ``params`` recorded: a partitioned node's runs record the
+        values of its own parameters, which don't split its output. None
+        when none of its runs records any parameter (runs from before they
+        did): nothing is known."""
+        rows = self._q(
+            "select params from runs where project=? and node=? and params_key=? and status='success' "
+            "and (params=? or (params is not null and params != '{}')) order by params=? desc limit 1",
+            (self.scope, node, params_key, json.dumps(params, sort_keys=True), json.dumps(params, sort_keys=True)),
+        )
+        if not rows:
+            return None
+        return json.loads(rows[0]["params"] or "{}") == params
 
     def update_run(self, run_id: str, **fields: Any) -> None:
         if not fields:

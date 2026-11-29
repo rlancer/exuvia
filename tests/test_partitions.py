@@ -173,7 +173,8 @@ def test_backfill_writes_every_day_in_one_run_and_corrections_replace_a_day(tmp_
     assert [f["partitions"][0][:4] for f in m["files"]] in (["2025", "2026"], ["2026", "2025"])
     assert len(list((tmp_path / ".exuvia" / "artifacts" / "prices").glob("*.parquet"))) == 2
 
-    run(ws, ["total"])
+    # For a day prices has run for: one it hasn't (the default as_of) would run it first.
+    run(ws, ["total"], params={"as_of": "2026-01-10"})
     # A day the backfill wrote, rewritten with identical rows: nothing moves.
     same = day(ws, "2026-01-05")
     assert same["artifact_id"] == backfill["artifact_id"]
@@ -192,7 +193,7 @@ def test_backfill_writes_every_day_in_one_run_and_corrections_replace_a_day(tmp_
     assert ws.query("select px from prices where date = '2025-12-24' order by px")["rows"] == [[100], [101]]
     assert ws.query("select count(*) from prices")["rows"] == [[44]]
     # The correction cascaded to the downstream total.
-    assert ws.status()["total"]["state"] == "fresh"
+    assert ws.status({"as_of": "2025-12-24"})["total"]["state"] == "fresh"
     assert ws.preview("total")["rows"][0][1] == sum(int(d[-2:]) for d in days) - 24 + 100
 
 
@@ -456,3 +457,83 @@ def test_changing_the_partition_column_needs_a_full_refresh(tmp_path):
     m = manifest(ws)
     assert m["partition_by"] == "ticker" and [p["value"] for p in m["partitions"]] == ["A", "B"]
     assert ws.query("select distinct date from prices")["rows"] == [["2026-03-04"]]
+
+
+def test_a_run_for_a_value_it_never_ran_with_is_not_fresh(tmp_path):
+    """The node's own as_of doesn't split its output, but each value is a run
+    of its own: a backfill over as_of, or a run for a past day, runs it for
+    every day it hasn't run for, and what reads it after that."""
+    ws = project(tmp_path)
+    first = run(ws, ["prices"], params={"as_of": "2026-03-02"})
+    assert first["prices"]["status"] == "success"
+    assert ws.store.run(first["prices"]["id"])["params"] == {"as_of": "2026-03-02"}
+    st = ws.status({"as_of": "2026-03-02"})
+    assert st["prices"]["state"] == "fresh"
+    st = ws.status({"as_of": "2026-03-05"})
+    assert (st["prices"]["state"], st["prices"]["reason"]) == ("stale", "never run for as_of=2026-03-05")
+    assert st["total"]["state"] == "stale"
+
+    async def backfill():
+        ws.start_backfill("as_of", ["2026-03-03", "2026-03-04", "2026-03-05"])
+        while ws.backfill_status()["state"] == "running":
+            await asyncio.sleep(0.05)
+        return ws.backfill_status()
+
+    bf = go(ws, backfill)
+    assert (bf["state"], bf["done"], bf["failed"]) == ("done", 3, [])
+    assert [p["value"] for p in manifest(ws)["partitions"]] == ["2026-03-02", "2026-03-03", "2026-03-04", "2026-03-05"]
+    assert ws.preview("days")["rows"] == [[8, 4]]  # what reads it ran over every day
+    st = ws.status({"as_of": "2026-03-04"})
+    assert st["prices"]["state"] == "fresh" and st["days"]["state"] == "fresh"
+    # A run for a day it has: nothing to do.
+    assert run(ws, ["prices"], params={"as_of": "2026-03-03"}) == {}
+
+
+def test_runs_from_before_values_were_recorded_keep_the_node_fresh(tmp_path):
+    """Runs recorded before a partitioned node's own parameters were: nothing
+    is known about which days ran, so the node is not made stale for all of them."""
+    ws = project(tmp_path)
+    day(ws, "2026-03-02")
+    ws.store._q("update runs set params='{}'")
+    assert ws.status({"as_of": "2026-03-09"})["prices"]["state"] == "fresh"
+
+
+def test_backfill_from_the_command_line_and_the_agent(tmp_path):
+    import subprocess
+    import sys
+
+    from exuvia.agent import Agent
+
+    root = tmp_path / "p"
+    project(root)
+    cmd = [sys.executable, "-m", "exuvia.cli", "backfill", str(root), "--param", "as_of", "--from", "2026-03-05", "--to", "2026-03-09"]
+    out = subprocess.run(cmd, capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    # Thursday to the next Monday, without the weekend (weekends only with --every-day).
+    assert out.stdout.splitlines()[0] == "replaying 3 values of as_of: 2026-03-05 .. 2026-03-09"
+    assert "    done  as_of=2026-03-09  (3/3)" in out.stdout
+    ws = Workspace(root)
+    assert [p["value"] for p in ws.partitions_of("prices")["partitions"]] == ["2026-03-05", "2026-03-06", "2026-03-09"]
+    bad = subprocess.run(cmd[:5] + ["--param", "nope", "--values", "1"], capture_output=True, text=True)
+    assert bad.returncode == 1 and "unknown parameter `nope`" in bad.stderr
+
+    agent = Agent(ws)
+
+    async def go():
+        ws.bus.bind(asyncio.get_running_loop())
+        ok, text, _ = await agent._call("backfill", {"param": "as_of", "values": ["2026-03-10"]})
+        assert ok and json.loads(text)["values"] == ["2026-03-10"]
+        ok, text, _ = await agent._call("backfill", {"param": "as_of", "values": ["2026-03-11"]})
+        assert not ok and "already running" in text
+        while ws.backfill_status()["state"] == "running":
+            await asyncio.sleep(0.05)
+        ok, text, _ = await agent._call("backfill", {"action": "status"})
+        return json.loads(text)
+
+    st = go_plain(go)
+    assert (st["state"], st["done"], st["failed"]) == ("done", 1, [])
+    assert "2026-03-10" in [p["value"] for p in ws.partitions_of("prices")["partitions"]]
+
+
+def go_plain(coro_fn):
+    return asyncio.run(coro_fn())

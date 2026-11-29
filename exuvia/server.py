@@ -23,7 +23,6 @@ import tempfile
 import time as _time
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
-from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 from urllib.parse import urlsplit
@@ -60,7 +59,6 @@ from .users import UserStore, looks_like_token, open_users
 from .workspace import SCHEDULER, Workspace, acting_as
 
 STATIC = Path(__file__).parent / "static"
-BACKFILL_MAX = 400
 RUN_WAIT_MAX = 300.0
 # Stored output files by extension (see runner.save_artifact), and how each is served.
 
@@ -389,22 +387,6 @@ def _export_output(
     if kind == "table" and fmt == "zip":
         raise HTTPException(400, "zip is for a node with several outputs: pick csv, xlsx, parquet or json")
     raise HTTPException(404, f"{name} has no output yet for these parameters")
-
-
-def _date_range(start: str, end: str, weekdays: bool) -> list[str]:
-    try:
-        d0, d1 = date.fromisoformat(start), date.fromisoformat(end)
-    except ValueError as e:
-        raise HTTPException(400, "start and end must be YYYY-MM-DD dates") from e
-    if d1 < d0:
-        raise HTTPException(400, "end is before start")
-    out = []
-    cur = d0
-    while cur <= d1:
-        if not weekdays or cur.weekday() < 5:
-            out.append(cur.isoformat())
-        cur += timedelta(days=1)
-    return out
 
 
 def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
@@ -991,18 +973,10 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
     @r.post("/backfill")
     async def backfill_start(body: BackfillReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         """Replay the graph for a list (or date range) of one parameter's values."""
-        values = body.values
-        if values is None:
-            if not body.start or not body.end:
-                raise HTTPException(400, "give `values`, or `start` and `end`")
-            values = _date_range(body.start, body.end, body.weekdays)
-        if not values:
-            raise HTTPException(400, "nothing to backfill in that range")
-        if len(values) > BACKFILL_MAX:
-            raise HTTPException(400, f"at most {BACKFILL_MAX} values per backfill")
         try:
-            return ctx.ws.start_backfill(
-                body.param, values, targets=body.targets, params=body.params, force=body.force
+            return ctx.ws.backfill(
+                body.param, values=body.values, start=body.start, end=body.end, weekdays=body.weekdays,
+                targets=body.targets, params=body.params, force=body.force,
             )
         except RuntimeError as e:
             raise HTTPException(409, str(e)) from e
