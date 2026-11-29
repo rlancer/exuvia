@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import difflib
+import html
 import inspect
 import json
 import time
@@ -324,7 +325,10 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "name": "read_view",
         "read_only": True,
         "handler": "_view_tool",
-        "description": "Return one view's state and the full source of each of its files, view.json first.",
+        "description": (
+            "Return one view's state, what a browser saw rendering it (rendered, or a compile or runtime error), "
+            "and the full source of each of its files, view.json first."
+        ),
         "input_schema": {
             "type": "object",
             "properties": {"name": {"type": "string"}},
@@ -368,7 +372,9 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "description": (
             "Create or overwrite one file of a view, e.g. `App.tsx` or `components/Chart.tsx` (paths are "
             "relative to the view folder; .tsx .ts .jsx .js .css .json .html .md .svg, at most 512 KB). "
-            "`source` is the complete file."
+            "`source` is the complete file. The result's `browser` says what an open workbench saw rendering "
+            "this version: a compile or runtime error, with its message and file, is a broken view to fix "
+            "before you say it is done."
         ),
         "input_schema": {
             "type": "object",
@@ -935,7 +941,8 @@ def rolling_vol(returns):
 - A view is custom UI over node outputs, kept apart from the pipeline: a folder `views/<name>/` holding a `view.json` manifest (`title`, `description`, `runtime` (only "react"), `entry` (default `App.tsx`), `reads`) and its source files (.tsx .ts .jsx .js .css .json .html .md .svg). Create one with write_view, then write its files with write_view_file.
 - A view only reads. It sees the outputs of the nodes listed in `reads` and nothing else, and it never runs anything, except that opening it re-runs the live nodes it depends on (`live=True`). Computation belongs in nodes: when a view needs data no node produces, add or change a node and list it in `reads`; when it should be current each time the view is opened, make that node live.
 - A view's state follows the nodes it reads, for a parameter set: ready, missing (a read node has no output yet), stale (one is out of date), or error (broken manifest, missing entry file, unknown node).
-- The user sees views in the Views mode of the exuvia UI, rendered in a sandboxed iframe with no network access. The entry file's `export default` is a React component. Imports: the view's own files by relative path (`./Chart`, `./styles.css`, `./data.json`); the packages every view has: `react` (19), `react-dom`, `apache-arrow`, `vega-embed`, `exuvia`; and the npm packages in the project's `package.json`, {view_packages}. Add an npm package with add_view_packages rather than writing a chart or table library by hand. The frame fetches nothing at run time, so a package that loads tiles, fonts or data from the network will not work.
+- The user sees views in the Views mode of the exuvia UI, rendered in a sandboxed iframe with no network access. The entry file's `export default` is a React component. Imports: the view's own files by relative path (`./Chart`, `./styles.css`, `./data.json`); the packages every view has: `react` (19), `react-dom`, `apache-arrow`, `vega-embed`, `exuvia`; and the npm packages in the project's `package.json`, {view_packages}. Add an npm package with add_view_packages rather than writing a chart or table library by hand. The frame fetches nothing at run time, so a package that loads tiles, fonts or data from the network will not work. Vega-Lite charts: `import embed from "vega-embed"` (the default export), and give a chart with `width: "container"` an element that has a width of its own.
+- A view's code runs only in the browser. An open workbench renders each new version in the background and reports back: `browser` in the result of write_view_file (and in read_view and list_views) says whether it rendered or failed with a compile or runtime error. A failed view is not done: fix it. When it says the view was not rendered, nothing is known about it: tell the user to open it rather than saying it works.
 - Data comes from `exuvia`: `useTable(node)` / `useJson(node)` (a read node's current output; `useTable("fit.coefs")` for one output of a node with several), `useQuery(sql)` (DuckDB over the read nodes only, `<node>__runs` for history), each `{data, error, loading}` and reloading when an output changes; `rows(table)` turns an Arrow table into plain objects (a date column becomes `"YYYY-MM-DD"` strings and a timestamp ISO strings, ready for a Vega-Lite `"temporal"` field; 64-bit integers become numbers); `useParams()` gives `[values, setParams, declared]` (setting parameters changes what is shown, it never runs nodes); `useDark()`; `useRefreshing(node?)` (true while a read node is being re-run, e.g. a live node refreshing as the view opened: show a small "updating" note rather than blanking the view); `download(node | {sql}, format)` saves a read node's output or a query's whole result as csv, xlsx, parquet or json (for a download button). Style with the page's CSS variables (`var(--text)`, `--muted`, `--line`, `--panel`, `--accent`, `--mono`), which follow light and dark mode.
 - The canvas draws every view as a small card under the nodes it reads. `canvas: true` in the manifest (write_view) pins the view on the canvas instead, rendered live in a card (`{"width": 560, "height": 360}` sets its size; the Notebook layout renders it too, after the last node it reads): for an overview of what the whole graph does, such as a status board or a summary of the latest results.
 - Only write views when the user asks for one.
@@ -1428,24 +1435,30 @@ class Agent:
         except ValueError as e:
             return False, str(e), {}
 
-    def _view_tool(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
+    async def _view_tool(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
         ws = self.ws
         if name == "list_views":
             keys = ("name", "title", "description", "reads", "files", "state", "reason")
-            return True, json.dumps([{k: v[k] for k in keys} for v in ws.views()]), {}
+            return True, json.dumps([{**{k: v[k] for k in keys}, "browser": _browser_note(v)} for v in ws.views()]), {}
         view = args["name"]
         extra = {"view": view}
         try:
             if name == "read_view":
                 info = ws.read_view(view)
                 head = f"view {view}: {info['state']}" + (f" ({info['reason']})" if info["reason"] else "")
+                head += f"\nin the browser: {_browser_note(info)}"
                 order = sorted(info["sources"], key=lambda f: (f["path"] != "view.json", f["path"]))
                 return True, "\n\n".join([head, *(f"--- {f['path']} ---\n{f['source']}" for f in order)]), extra
             if name == "delete_view":
                 return True, json.dumps(ws.delete_view(view)), {}
             if name == "write_view":
                 keys = ("title", "description", "reads", "entry", "runtime", "canvas")
-                info = ws.write_view_manifest(view, {k: args[k] for k in keys if k in args})
+                manifest = {k: args[k] for k in keys if k in args}
+                # A title is plain text: a model that escaped it as HTML (`Sign-ups &amp; Queue`) meant `&`.
+                for k in ("title", "description"):
+                    if isinstance(manifest.get(k), str):
+                        manifest[k] = html.unescape(manifest[k])
+                info = ws.write_view_manifest(view, manifest)
             elif name == "write_view_file":
                 info = ws.write_view_file(view, args["path"], args["source"])
             elif name == "delete_view_file":
@@ -1456,10 +1469,34 @@ class Agent:
             return False, str(e), {}
         except KeyError as e:
             return False, f"not found: {e.args[0]}", {}
+        info = await self._rendered(view, info)
         # A view is often written in pieces (manifest, then entry), so a view
         # that is not complete yet is reported, not treated as a failure.
         summary = {k: info[k] for k in ("name", "reads", "files", "state", "reason")}
+        summary["browser"] = _browser_note(info)
         return True, json.dumps(summary), extra
+
+    async def _rendered(self, view: str, info: dict[str, Any]) -> dict[str, Any]:
+        """``info`` once a browser has rendered the version just written,
+        when one is about to: an open workbench renders each new version of
+        a view in the background and reports what it saw (Workspace.report_view).
+        A view that rendered is watched a few seconds more, since an error
+        often comes only once its data has loaded. Gives up after a while,
+        and waits not at all when no workbench has reported lately."""
+        ws = self.ws
+        if info.get("state") == "error" or not ws.views_watched():
+            return info
+        deadline = time.monotonic() + VIEW_RENDER_WAIT
+        while time.monotonic() < deadline:
+            seen = info.get("browser")
+            if seen and (seen["phase"] != "rendered" or time.time() - seen["at"] >= VIEW_SETTLE):
+                break
+            await asyncio.sleep(0.25)
+            try:
+                info = ws.view_info(view)
+            except KeyError:
+                break
+        return info
 
     # -- loop ----------------------------------------------------------------
     async def chat(self, session_id: str | None, message: str, selected: str | None) -> AsyncIterator[dict[str, Any]]:
@@ -1685,6 +1722,28 @@ def edit_diff(before: str, after: str, path: str) -> str:
     if len(diff) > EDIT_DIFF_MAX:
         diff = diff[:EDIT_DIFF_MAX] + "\n… (diff cut short)\n"
     return diff
+
+
+# How long a view tool waits for an open workbench to render what it wrote,
+# and how long a view that rendered is watched for an error that comes later.
+VIEW_RENDER_WAIT = 15.0
+VIEW_SETTLE = 3.0
+
+
+def _browser_note(info: dict[str, Any]) -> str:
+    """What a browser saw of a view's current version, for the agent."""
+    if info.get("state") == "error":
+        return "not rendered: fix the error in its state first"
+    seen = info.get("browser")
+    if seen is None:
+        return (
+            "not rendered in a browser since this version was written: nothing is known about whether it compiles "
+            "or draws; say so instead of calling it done, or ask the user to open it in Views"
+        )
+    if seen["phase"] == "rendered":
+        return "rendered without an error (that is not proof it draws what was asked: check the data and sizes)"
+    where = f" in {seen['file']}" if seen.get("file") else ""
+    return f"FAILED with a {seen['phase']} error{where}: {seen['error']}. Fix it and write the file again"
 
 
 def _ui_input(name: str, args: dict[str, Any]) -> dict[str, Any]:

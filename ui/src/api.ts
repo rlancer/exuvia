@@ -306,6 +306,16 @@ export interface ProjectView {
   outputs: ViewOutput[];
   /** The live nodes it depends on (`live=True`): opening the view re-runs them (`api.refreshView`). */
   live: string[];
+  /** What a browser saw rendering this version (`api.reportView`); null: no page has rendered it yet. */
+  browser?: { phase: ViewReport["phase"]; error: string | null; file: string | null; at: number } | null;
+}
+
+/** `POST /api/views/{name}/report`: rendered, or where it failed. */
+export interface ViewReport {
+  hash: string;
+  phase: "rendered" | "compile" | "runtime";
+  error?: string;
+  file?: string;
 }
 
 /** `POST /api/views/{name}/refresh`: the view's live nodes, those re-run now, and why the others were not. */
@@ -556,6 +566,8 @@ export const api = {
   viewData,
   /** The npm modules a view imports, for its frame (see views/loader.ts). */
   viewPackages: (name: string) => req<PackageModules>("GET", `/api/views/${name}/packages`),
+  /** What this page saw rendering a version (`hash`) of a view: how its errors reach the server and the agent. */
+  reportView: (name: string, report: ViewReport) => req<{ ok: boolean }>("POST", `/api/views/${name}/report`, report),
   /** Re-run the live nodes a view depends on, for one parameter set; returns once they are queued. */
   refreshView: (name: string, params: Record<string, unknown>) =>
     req<ViewRefresh>("POST", `/api/views/${name}/refresh`, { params: Object.keys(params).length ? params : null }),

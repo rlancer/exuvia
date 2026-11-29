@@ -56,6 +56,7 @@ const Storage = lazy(() => import("./Storage").then((m) => ({ default: m.Storage
 const Schedule = lazy(() => import("./Schedule").then((m) => ({ default: m.Schedule })));
 const ProjectSettings = lazy(() => import("./ProjectSettings").then((m) => ({ default: m.ProjectSettings })));
 const Notebook = lazy(() => import("./Notebook").then((m) => ({ default: m.Notebook })));
+const ViewCheck = lazy(() => import("./ViewCheck"));
 
 const embed = new URLSearchParams(location.search).has("embed");
 /** `?app=<view>`: that one view as an app, without the workbench (AppView.tsx). */
@@ -637,6 +638,12 @@ function Workbench() {
             onChange={setEnv}
             onClose={() => setEnvOpen(null)}
           />
+        )}
+        {/* Each new version of a view is rendered out of sight once, so its errors reach the agent (ViewCheck.tsx). */}
+        {canEdit && project?.views.some((v) => !v.browser && !v.parse_error && v.state !== "error") && (
+          <Suspense fallback={null}>
+            <ViewCheck project={project} dark={dark} />
+          </Suspense>
         )}
         {newOpen && (
           <NewNodeDialog

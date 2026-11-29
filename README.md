@@ -860,6 +860,16 @@ Compile and runtime errors from the view are listed under it with the file
 they came from; click the file to open it. `examples/markets` ships one
 (`views/vol_board`).
 
+**What the agent learns of it.** A view's code runs only in the browser, so
+the page tells the server what each version did
+(`POST /api/views/{name}/report`): that it rendered, or a compile or runtime
+error with its file. The view's entry carries the last report for its current
+version as `browser`, and the agent's view tools say it: `write_view_file`
+waits a few seconds for it, so the agent sees its view crash and fixes it
+instead of calling it done. For that, the workbench renders each new version
+of a view once out of sight, for someone who can edit, whether or not it is
+open in Views; a view nobody has rendered since it changed says so.
+
 **A view as an app.** The view's expand button (or `?app=<view>` on the
 project's address: `/?app=vol_board`, or `/p/<project>/?app=vol_board` on a
 hub) opens the view on its own, full screen, with none of the workbench
@@ -3815,6 +3825,7 @@ headlessly or iframe the UI:
 | `POST /api/views/{name}/restore` | make a saved version (`{path, hash}`) of one view file current again; brings back a deleted file or view |
 | `GET /api/views/{name}/data/{node}` | `/api/nodes/{node}/data` for a view: 403 unless the view's `reads` lists `node` |
 | `POST /api/views/{name}/refresh` | re-run the live nodes a view depends on, for `{params}` (see "Live nodes"); viewers may call it |
+| `POST /api/views/{name}/report` | what the page saw rendering a version of the view: `{hash, phase, error, file}`, `phase` being `rendered`, `compile` or `runtime`; shown as `browser` in the view's entry until the view changes (see "Rendering a view") |
 | `POST /api/views/{name}/query` | `/api/query` for a view: only the nodes in its `reads` exist, and the connection cannot open other files (see "Rendering a view") |
 | `GET /api/views/{name}/data/{node}/export`, `POST /api/views/{name}/query/export` | the two routes above as downloads, like `/api/nodes/{node}/export` and `/api/query/export` |
 | `POST /api/nodes` | create from a template |

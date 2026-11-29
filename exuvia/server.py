@@ -88,6 +88,13 @@ class ViewRestore(BaseModel):
     hash: str
 
 
+class ViewReport(BaseModel):
+    hash: str = Field(max_length=128)  # the version rendered: the view's `hash`
+    phase: str  # rendered, compile or runtime
+    error: str | None = Field(None, max_length=20000)
+    file: str | None = Field(None, max_length=512)
+
+
 class TagCreate(BaseModel):
     name: str
     message: str | None = None
@@ -745,6 +752,16 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
         """Make a saved version (``{path, hash}``) of one of the view's files
         current again; brings back a deleted file or view."""
         return _view_call(ctx.ws.restore_view_file, name, body.path, body.hash)
+
+    @r.post("/views/{name}/report")
+    def view_report(name: str, body: ViewReport, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """What the page saw rendering a view's frame: ``{hash, phase, error,
+        file}``, ``phase`` being ``rendered``, ``compile`` or ``runtime``. A
+        view's code runs only in the browser: this is how its errors reach
+        the server, and ``browser`` in the view's entry (what the agent's
+        view tools read)."""
+        _view_call(ctx.ws.report_view, name, body.hash, body.phase, body.error, body.file)
+        return {"ok": True}
 
     @r.get("/views/{name}/packages")
     async def view_packages(name: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:

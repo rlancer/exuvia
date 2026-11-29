@@ -166,6 +166,11 @@ class Workspace:
         # Live refreshes started but whose runs may not have registered yet
         # (see refresh_view): (node, params_key).
         self._live_pending: set[tuple[str, str]] = set()
+        # What a browser saw when it rendered each view (report_view): by view
+        # name, for the version (hash) it rendered. In memory: it is about the
+        # code as it is now, and the next page to open the view says it again.
+        self._view_reports: dict[str, dict[str, Any]] = {}
+        self._last_view_report = 0.0
         self._tasks: list[asyncio.Task[Any]] = []  # cancelled by stop()
         self._cancelled: set[str] = set()  # runs asked to stop: never retried
         # Runs waiting to retry: run_id -> (loop, event that cuts the wait short).
@@ -878,7 +883,36 @@ class Workspace:
         sig = self.npm.signature()
         if sig:  # the npm packages a view may import are part of what it runs
             out["hash"] = hashlib.sha256(f"{out['hash']}\0{sig}".encode()).hexdigest()[: len(out["hash"]) or 16]
+        rep = self._view_reports.get(view.name)
+        out["browser"] = {k: rep[k] for k in ("phase", "error", "file", "at")} if rep and rep["hash"] == out["hash"] else None
         return out
+
+    def report_view(self, name: str, digest: str, phase: str, error: str | None = None, file: str | None = None) -> None:
+        """What a browser saw rendering version ``digest`` of a view (its
+        ``hash`` in ``views``): ``rendered``, or a ``compile`` or ``runtime``
+        error with its message and file. A view's code runs only in a
+        browser, so this is how the server (and the agent, through
+        ``browser`` in ``views``) learns that it crashed. An error stands
+        until the view changes: a later ``rendered`` of the same version
+        (another page, or the same page after the error) does not clear it.
+        Raises KeyError when there is no such view."""
+        if name not in self.graph.views:
+            raise KeyError(name)
+        if phase not in ("rendered", "compile", "runtime"):
+            raise ValueError(f"unknown phase {phase!r}")
+        now = time.time()
+        self._last_view_report = now
+        was = self._view_reports.get(name)
+        if phase == "rendered" and was and was["hash"] == digest and was["phase"] != "rendered":
+            return
+        self._view_reports[name] = {
+            "hash": digest, "phase": phase, "error": (error or "")[:2000] or None, "file": file, "at": now,
+        }
+
+    def views_watched(self, within: float = 1800) -> bool:
+        """Whether a browser has reported rendering a view lately: a workbench
+        that renders each new version of a view is open."""
+        return time.time() - self._last_view_report < within
 
     def _view_live(self, view: View) -> list[str]:
         """The live nodes a view depends on: those it reads and those
