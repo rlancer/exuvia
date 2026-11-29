@@ -30,6 +30,8 @@ from urllib.parse import quote
 from starlette.background import BackgroundTask
 from starlette.responses import FileResponse, Response, StreamingResponse
 
+from .runner import PARQUET_OPTIONS
+
 if TYPE_CHECKING:
     from .arrowstream import ArrowStream
     from .project import Project
@@ -265,7 +267,7 @@ def _parquet(stream: "ArrowStream", path: Path) -> None:
     schema = pa.schema(
         [pa.field(f.name, pa.string()) if pa.types.is_interval(f.type) else f.remove_metadata() for f in stream.schema]
     )
-    with pq.ParquetWriter(path, schema) as writer:
+    with pq.ParquetWriter(path, schema, **PARQUET_OPTIONS) as writer:
         for batch in stream.batches():
             writer.write_batch(_flatten(batch, schema))
 

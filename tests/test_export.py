@@ -140,6 +140,10 @@ def test_node_as_parquet_keeps_types(client):
     assert table.column("volume").to_pylist()[2] == 2**60
     assert table.column("tags").to_pylist() == [["a"], [], ["b", "c"]]
     assert b"exuvia" not in (table.schema.metadata or {})
+    # Written like a stored output: zstd, v2 data pages, a page index.
+    col = pq.ParquetFile(io.BytesIO(res.content)).metadata.row_group(0).column(0)
+    assert col.compression == "ZSTD"
+    assert col.has_column_index
 
 
 def test_node_as_json(client):
