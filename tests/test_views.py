@@ -351,10 +351,13 @@ def call(agent, name, args):
 def test_agent_view_tools(tmp_path):
     agent = Agent(Workspace(project(tmp_path)))
 
+    ok, text, extra = call(agent, "write_view", {"name": "board", "title": "Board &amp; more", "reads": ["prices"]})
+    assert json.loads(agent.ws.project.read_view_file("board", "view.json"))["title"] == "Board & more"
     ok, text, extra = call(agent, "write_view", {"name": "board", "title": "Board", "reads": ["prices"]})
     assert ok and json.loads(text)["state"] == "error" and extra == {"view": "board"}
     ok, text, _ = call(agent, "write_view_file", {"name": "board", "path": "App.tsx", "source": APP})
-    assert ok and json.loads(text) == {
+    got = json.loads(text)
+    assert ok and got.pop("browser").startswith("not rendered in a browser") and got == {
         "name": "board", "reads": ["prices"], "files": ["App.tsx", "view.json"], "state": "missing",
         "reason": "no output yet: prices",
     }
@@ -392,6 +395,65 @@ def test_agent_view_tools(tmp_path):
     guide = agent.instructions()
     assert "## Views" in guide and "only reads" in guide and "not available yet" not in guide
     assert "useTable(node)" in guide and "`vega-embed`" in guide
+
+
+def test_what_a_browser_saw_reaches_the_view_and_the_agent(tmp_path, monkeypatch):
+    """A view's code runs only in the browser: the page reports what it saw
+    (POST /views/{name}/report), per version, and the agent's view tools say it."""
+    root = project(tmp_path, {"board": {"view.json": manifest(), "App.tsx": APP}})
+    with TestClient(create_app(root)) as client:
+        board = client.get("/api/views/board").json()
+        assert board["browser"] is None
+        v1 = board["hash"]
+        r = client.post("/api/views/board/report", json={"hash": v1, "phase": "runtime", "error": "a.date.localeCompare is not a function", "file": "App.tsx"})
+        assert r.status_code == 200
+        seen = client.get("/api/views/board").json()["browser"]
+        assert (seen["phase"], seen["error"], seen["file"]) == ("runtime", "a.date.localeCompare is not a function", "App.tsx")
+        # Another page rendering the same version does not clear the error.
+        client.post("/api/views/board/report", json={"hash": v1, "phase": "rendered"})
+        assert client.get("/api/views/board").json()["browser"]["phase"] == "runtime"
+        assert client.post("/api/views/nope/report", json={"hash": v1, "phase": "rendered"}).status_code == 404
+        assert client.post("/api/views/board/report", json={"hash": v1, "phase": "exploded"}).status_code == 400
+        # A new version is not the one the report was about.
+        client.put("/api/views/board/files/App.tsx", json={"source": APP.replace("hello", "hi")})
+        v2 = client.get("/api/views/board").json()
+        assert v2["hash"] != v1 and v2["browser"] is None
+        client.post("/api/views/board/report", json={"hash": v2["hash"], "phase": "rendered"})
+        assert client.get("/api/views/board").json()["browser"]["phase"] == "rendered"
+
+    # The agent: a workbench that reports is open, so a write waits for its report.
+    import exuvia.agent as agent_mod
+
+    monkeypatch.setattr(agent_mod, "VIEW_SETTLE", 0.2)
+    monkeypatch.setattr(agent_mod, "VIEW_RENDER_WAIT", 5.0)
+    agent = Agent(Workspace(root))
+    ws = agent.ws
+    ws.report_view("board", ws.view_info("board")["hash"], "rendered")  # the open workbench, earlier
+    broken = "import { embed } from 'vega-embed';\nexport default () => embed();\n"
+
+    async def go():
+        ws.bus.bind(asyncio.get_running_loop())
+
+        async def workbench():  # renders each new version, as the page's checker does
+            while True:
+                await asyncio.sleep(0.1)
+                info = ws.view_info("board")
+                if info["browser"] is None:
+                    ws.report_view("board", info["hash"], "runtime", "Cannot read properties of undefined (reading 'call')", "App.tsx")
+                    return
+
+        page = asyncio.create_task(workbench())
+        out = await agent._call("write_view_file", {"name": "board", "path": "App.tsx", "source": broken})
+        await page
+        return out
+
+    ok, text, _ = asyncio.run(go())
+    note = json.loads(text)["browser"]
+    assert ok and note.startswith("FAILED with a runtime error in App.tsx: Cannot read properties of undefined")
+    ok, text, _ = call(agent, "read_view", {"name": "board"})
+    assert "in the browser: FAILED" in text.splitlines()[1]
+    ok, text, _ = call(agent, "list_views", {})
+    assert json.loads(text)[0]["browser"].startswith("FAILED")
 
 
 def test_guide_lists_the_view_tools(tmp_path):

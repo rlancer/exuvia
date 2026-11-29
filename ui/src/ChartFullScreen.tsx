@@ -18,13 +18,24 @@ import { fmtNum } from "./util";
  * and what is selected on the chart is what they show. What is asked here
  * is its own, and goes when the chart is closed.
  */
-export default function ChartFullScreen({ node, dark, onClose }: { node: GraphNode; dark: boolean; onClose: () => void }) {
+export default function ChartFullScreen({
+  node,
+  dark,
+  canPrompt = false,
+  onClose,
+}: {
+  node: GraphNode;
+  dark: boolean;
+  /** A model is set up and the person may spend it: the rows can be filtered with a prompt, as in the Data tab. */
+  canPrompt?: boolean;
+  onClose: () => void;
+}) {
   const part = chartedPart(node);
   const [rowsOpen, setRowsOpen] = useState(false);
   const { preview } = useNodePreview(node, PAGE_ROWS, part, rowsOpen);
   const stats = useTableStats(node, part, rowsOpen);
   // A chart is of a table: a selection is counted before the rows are opened.
-  const t = useOutputTable(node, part, preview, { isTable: true });
+  const t = useOutputTable(node, part, preview, { canPrompt, isTable: true });
   const total = preview?.kind === "table" ? preview.total : node.rows;
   return (
     <Dialog isOpen onOpenChange={(open) => !open && onClose()} variant="fullscreen">
@@ -41,7 +52,7 @@ export default function ChartFullScreen({ node, dark, onClose }: { node: GraphNo
                 onOpenChange={setRowsOpen}
                 trigger={<Text weight="medium">{t.sel ? "The selected rows" : "The rows"}</Text>}
               >
-                <div {...stylex.props(styles.rows)}>
+                <div {...stylex.props(styles.rows, t.writing && styles.rowsWriting)}>
                   <OutputRows t={t} dark={dark} stats={stats} />
                 </div>
               </Collapsible>
@@ -55,7 +66,11 @@ export default function ChartFullScreen({ node, dark, onClose }: { node: GraphNo
 
 const styles = stylex.create({
   // Under the header: the chart, taking what room the rows leave it.
-  body: { display: "flex", flexDirection: "column", gap: spacingVars["--spacing-3"], height: "100%", minHeight: 0 },
+  // When the chart is down to its least and the rows still don't fit, the whole of it scrolls.
+  body: { display: "flex", flexDirection: "column", gap: spacingVars["--spacing-3"], height: "100%", minHeight: 0, overflowY: "auto" },
   // The rows, opened: a pane of their own that scrolls, under the chart.
-  rows: { display: "flex", flexDirection: "column", height: "45dvh", minHeight: 0 },
+  rows: { display: "flex", flexDirection: "column", flexShrink: 0, height: "45dvh", minHeight: 0 },
+  // With a query being written its editor takes room of its own, not the rows': the
+  // table keeps its height and the count and Download stay under it.
+  rowsWriting: { height: "calc(45dvh + 180px)" },
 });

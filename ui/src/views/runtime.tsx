@@ -30,7 +30,8 @@ export const BUILTINS: Record<string, unknown> = {
   "react-dom": esm(ReactDOM, ReactDOM),
   "react-dom/client": esm(ReactDOMClient, ReactDOMClient),
   "apache-arrow": esm(Arrow),
-  "vega-embed": esm(VegaEmbed, vegaEmbed),
+  // `import embed from "vega-embed"` is the package's way; `import { embed }` works too.
+  "vega-embed": esm({ ...VegaEmbed, embed: vegaEmbed }, vegaEmbed),
   exuvia: esm(sdkApi),
 };
 

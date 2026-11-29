@@ -14,12 +14,61 @@ import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { Text } from "@astryxdesign/core/Text";
 import { Token } from "@astryxdesign/core/Token";
 import { VStack } from "@astryxdesign/core/VStack";
-import { API_BASE, api, apiUrl, streamAgent, type AgentChat, type AgentEvent, type GraphNode } from "./api";
+import { about, API_BASE, api, apiUrl, HUB_PROJECT, streamAgent, type AgentChat, type AgentEvent, type GraphNode } from "./api";
 import { chatKey, itemsOf, type Item } from "./chat";
 import { AgentMcpDialog } from "./AgentMcp";
 import { IconChevronRight, IconClock, IconFolder, IconPlug, IconPlus, IconSliders, IconSpark } from "./icons";
 import { ago } from "./util";
 import { Markdown } from "./ui/Markdown";
+
+/**
+ * What the Agent tab says while no model is set up, and who can set one up.
+ * On someone's own `exuvia serve` that is them; on a hub (`exuvia hub`, or a
+ * deployed image) it is whoever runs the server, since the agent reads its
+ * key from the server's environment and nobody else can restart it.
+ */
+function AgentOff() {
+  // The image sets EXUVIA_DEPLOYED: GET /api/about says so (exuvia/about.py).
+  const [deployed, setDeployed] = useState(false);
+  useEffect(() => {
+    let live = true;
+    about()
+      .then((a) => live && setDeployed(a.deployed))
+      .catch(() => {}); // an older server without /api/about
+    return () => {
+      live = false;
+    };
+  }, []);
+  const keys = (
+    <>
+      <Code>ANTHROPIC_API_KEY</Code> (Claude) or <Code>OPENROUTER_API_KEY</Code> (DeepSeek and other models via OpenRouter)
+    </>
+  );
+  return (
+    <VStack gap={3} padding={4}>
+      {deployed || HUB_PROJECT ? (
+        <Text>
+          The agent builds, runs, and fixes nodes for you. It is off on this {deployed ? "server" : "hub"}: whoever runs it turns it
+          on by setting {keys} in the server's environment
+          {deployed ? (
+            <>
+              {" "}
+              (with Docker Compose, in the <Code>.env</Code> beside <Code>compose.yaml</Code>)
+            </>
+          ) : null}{" "}
+          and restarting it. <Code>EXUVIA_MODEL</Code> picks the model.
+        </Text>
+      ) : (
+        <Text>
+          The agent builds, runs, and fixes nodes for you. To turn it on, set {keys} in your environment or the project's{" "}
+          <Code>.env</Code>, then restart <Code>exuvia serve</Code>. <Code>EXUVIA_MODEL</Code> picks the model. Through a Portkey
+          gateway, set <Code>PORTKEY_API_KEY</Code> and <Code>EXUVIA_MODEL</Code>.
+        </Text>
+      )}
+      <Text color="secondary">Everything else (editing, running, scheduling, querying) works without it.</Text>
+    </VStack>
+  );
+}
 
 // How many saved chats a new chat lists.
 const RECENT = 8;
@@ -335,9 +384,10 @@ export const SidePanel = forwardRef<
           `Build a node downstream of ${selected.name} that flags outliers`,
         ]
       : [
+          // Any project's, not one example's: nothing here assumes what the data is.
           "Summarize this pipeline and what the latest data shows",
-          "Add a drawdown node per ticker with a chart",
-          "Schedule the source nodes for every 30 minutes during market hours",
+          "Add a check that the latest data is complete and flag what's missing",
+          "Schedule the source nodes to refresh every weekday morning",
         ];
 
   /** A step that touched a node opens that node, from the step's detail. */
@@ -406,15 +456,7 @@ export const SidePanel = forwardRef<
       {/* The chat stays mounted under the other tabs, so a reply keeps streaming. */}
       <div {...stylex.props(styles.body, (tab !== "agent" || !agent) && styles.hidden)}>
         {!enabled ? (
-          <VStack gap={3} padding={4}>
-            <Text>
-              The agent builds, runs, and fixes nodes for you. To turn it on, set <Code>ANTHROPIC_API_KEY</Code> (Claude) or{" "}
-              <Code>OPENROUTER_API_KEY</Code> (DeepSeek and other models via OpenRouter) in your environment or the project's{" "}
-              <Code>.env</Code>, then restart <Code>exuvia serve</Code>. <Code>EXUVIA_MODEL</Code> picks the model. Through a Portkey
-              gateway, set <Code>PORTKEY_API_KEY</Code> and <Code>EXUVIA_MODEL</Code>.
-            </Text>
-            <Text color="secondary">Everything else (editing, running, scheduling, querying) works without it.</Text>
-          </VStack>
+          <AgentOff />
         ) : (
           <ChatLayout
             density="compact"
@@ -449,7 +491,8 @@ export const SidePanel = forwardRef<
               />
             }
             emptyState={
-              <VStack gap={4} padding={3}>
+              // As wide as the panel and no wider: a long chat title is cut, it doesn't widen the stack.
+              <VStack gap={4} padding={3} width="100%" xstyle={styles.fit}>
                 <VStack gap={1}>
                   <Text type="supporting" color="secondary">
                     Try asking
@@ -470,7 +513,7 @@ export const SidePanel = forwardRef<
                         <ListItem
                           key={c.id}
                           itemKey={c.id}
-                          label={c.title || "Untitled chat"}
+                          label={<Text maxLines={1}>{c.title || "Untitled chat"}</Text>}
                           description={ago(c.updated_at)}
                           endContent={c.running ? <StatusDot variant="accent" isPulsing label="The agent is working" /> : undefined}
                           onClick={() => open(c.id)}
@@ -604,6 +647,7 @@ const styles = stylex.create({
   },
   tabs: { alignSelf: "flex-end", minWidth: 0 },
   grow: { flexGrow: 1 },
+  fit: { minWidth: 0, maxWidth: "100%", boxSizing: "border-box" },
   down: { display: "block", transform: "rotate(90deg)" },
   body: { display: "flex", flexDirection: "column", flexGrow: 1, minHeight: 0 },
   hidden: { display: "none" },

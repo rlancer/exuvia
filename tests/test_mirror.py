@@ -346,8 +346,10 @@ def test_mirroring_a_served_project_from_the_command_line(served, tmp_path):
     env = {**os.environ, "EXUVIA_API_TOKEN": TOKEN}
     out = subprocess.run(cmd, capture_output=True, text=True, env=env)
     assert out.returncode == 0, out.stderr
-    assert out.stdout.startswith("2 new commits on exuvia in ") and ", pushed to " in out.stdout
+    assert out.stdout.startswith("2 new commits on exuvia at ") and ", pushed to " in out.stdout
     assert git(remote, "show", "exuvia:nodes/nums.py") + "\n" == V2
+    # The hash shown is the branch's tip, next to the branch's name.
+    assert out.stdout.startswith(f"2 new commits on exuvia at {git(remote, 'rev-parse', 'exuvia')[:12]} in ")
     # The same history read over HTTP and from the folder makes the same commits.
     assert mirror(LocalSource(tmp_path / "p"), tmp_path / "local")["tip"] == git(remote, "rev-parse", "exuvia")
 

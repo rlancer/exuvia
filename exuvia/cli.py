@@ -209,6 +209,55 @@ def cmd_run(args: argparse.Namespace) -> None:
     sys.exit(asyncio.run(go()))
 
 
+def cmd_backfill(args: argparse.Namespace) -> None:
+    """Replay the graph (or the named nodes) once per value of one
+    parameter, headlessly: what POST /api/backfill does on a server."""
+    from .workspace import Workspace
+
+    root = Path(args.dir).resolve()
+    _load_dotenv(root)
+    if args.values and (args.start or args.end):
+        raise SystemExit("exuvia backfill: give --values, or --from and --to, not both")
+
+    async def go() -> int:
+        ws = Workspace(root)
+        ws.bus.bind(asyncio.get_running_loop())
+        ws.executor.start()
+        try:
+            try:
+                bf = ws.backfill(
+                    args.param,
+                    values=[v for v in args.values.split(",") if v.strip()] if args.values else None,
+                    start=args.start, end=args.end, weekdays=not args.every_day,
+                    targets=args.nodes or None, params=_cli_params(args.with_param), force=args.force,
+                )
+            except (ValueError, KeyError, RuntimeError) as e:
+                raise SystemExit(f"exuvia backfill: {e.args[0] if isinstance(e, KeyError) else e}") from None
+            total = len(bf["values"])
+            print(f"replaying {total} value{'s' * (total != 1)} of {args.param}: {bf['values'][0]} .. {bf['values'][-1]}")
+            seen = 0
+            while True:
+                bf = ws.backfill_status() or bf
+                while seen < bf["done"]:
+                    v = bf["values"][seen]
+                    seen += 1
+                    print(f"{'failed' if v in bf['failed'] else 'done':>8}  {args.param}={v}  ({seen}/{total})")
+                if bf["state"] != "running":
+                    break
+                await asyncio.sleep(0.2)
+        finally:
+            ws.executor.close()
+        if bf["state"] == "failed":
+            print(f"exuvia backfill: {bf['error']}", file=sys.stderr)
+            return 1
+        if bf["failed"]:
+            print(f"{len(bf['failed'])} value(s) had a failed run: {', '.join(map(str, bf['failed']))}")
+            return 1
+        return 0
+
+    sys.exit(asyncio.run(go()))
+
+
 def cmd_status(args: argparse.Namespace) -> None:
     from .workspace import Workspace
 
@@ -284,7 +333,11 @@ def cmd_mirror(args: argparse.Namespace) -> None:
     if not done["tip"]:
         print(f"nothing to mirror: {source.where} has no code revisions yet")
         return
-    where = f"{args.branch} in {dest}" + (f" under {args.prefix.strip().strip('/')}/" if args.prefix else "")
+    # The tip goes with the branch it names, not at the end of the line, where
+    # it would read as the commit of whatever came last (a new tag, say).
+    where = f"{args.branch} at {done['tip'][:12]} in {dest}" + (
+        f" under {args.prefix.strip().strip('/')}/" if args.prefix else ""
+    )
     line = f"{done['commits']} new commit{'s' * (done['commits'] != 1)} on {where}" if done["commits"] else (
         f"{where} is up to date"
     )
@@ -294,7 +347,7 @@ def cmd_mirror(args: argparse.Namespace) -> None:
         line += f"; {done['tags']} new tag{'s' * (done['tags'] != 1)}"
     if done.get("tags_pushed"):
         line += f" ({done['tags_pushed']} pushed)" if done.get("tags") else f"; {done['tags_pushed']} tag{'s' * (done['tags_pushed'] != 1)} pushed"
-    print(f"{line} ({done['tip'][:12]})")
+    print(line)
 
 
 def cmd_runner(args: argparse.Namespace) -> None:
@@ -374,6 +427,21 @@ def main() -> None:
     p.add_argument("--param", action="append", metavar="NAME=VALUE",
                    help="run parameter, repeatable (e.g. --param as_of=2026-03-02)")
     p.set_defaults(fn=cmd_run)
+
+    p = sub.add_parser(
+        "backfill", help="replay the graph once per value of a parameter (a date range of as_of, say), headlessly"
+    )
+    p.add_argument("dir", nargs="?", default=".")
+    p.add_argument("nodes", nargs="*", help="only these nodes (and what they need); default every node")
+    p.add_argument("--param", required=True, metavar="NAME", help="the parameter to replay, e.g. as_of")
+    p.add_argument("--from", dest="start", metavar="YYYY-MM-DD", help="the first date (a date parameter)")
+    p.add_argument("--to", dest="end", metavar="YYYY-MM-DD", help="the last date, included")
+    p.add_argument("--every-day", action="store_true", help="weekends too (default: Monday to Friday)")
+    p.add_argument("--values", metavar="A,B,...", help="the values to replay, instead of a date range")
+    p.add_argument("--force", action="store_true", help="re-run nodes that are already fresh for a value")
+    p.add_argument("--with", dest="with_param", action="append", metavar="NAME=VALUE",
+                   help="another parameter's value for every run, repeatable")
+    p.set_defaults(fn=cmd_backfill)
 
     p = sub.add_parser("status", help="print node freshness")
     p.add_argument("dir", nargs="?", default=".")

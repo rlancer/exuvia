@@ -53,7 +53,7 @@ import uuid
 import zipfile
 from contextlib import contextmanager, suppress
 from contextvars import Context, ContextVar
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Coroutine, Iterator
 
@@ -166,6 +166,11 @@ class Workspace:
         # Live refreshes started but whose runs may not have registered yet
         # (see refresh_view): (node, params_key).
         self._live_pending: set[tuple[str, str]] = set()
+        # What a browser saw when it rendered each view (report_view): by view
+        # name, for the version (hash) it rendered. In memory: it is about the
+        # code as it is now, and the next page to open the view says it again.
+        self._view_reports: dict[str, dict[str, Any]] = {}
+        self._last_view_report = 0.0
         self._tasks: list[asyncio.Task[Any]] = []  # cancelled by stop()
         self._cancelled: set[str] = set()  # runs asked to stop: never retried
         # Runs waiting to retry: run_id -> (loop, event that cuts the wait short).
@@ -519,6 +524,17 @@ class Workspace:
         own = {k: params.get(k) for k in self.graph.effective_params(name)}
         return own, params_key(own)
 
+    def partitioned_params(self, name: str, params: dict[str, Any]) -> dict[str, Any]:
+        """What a run of ``name`` records as its parameters: the slice its
+        output is kept under, and, for a partitioned node, the values of its
+        own parameters too (an as_of run of it is one of many filling one
+        output, and freshness asks which values have run)."""
+        own, _ = self.node_params(name, params)
+        node = self.graph.nodes[name]
+        if node.partition_by:
+            own = {**own, **{p: params.get(p) for p in node.params}}
+        return own
+
     def param_values(self) -> dict[str, list[Any]]:
         """Every value each parameter has been run with (for history pickers)."""
         seen: dict[str, set[Any]] = {name: set() for name in self.project.params}
@@ -790,6 +806,15 @@ class Workspace:
                     if dep_state in ("stale", "new", "error"):
                         state, reason = "stale", f"{dep} is {dep_state}"
                         break
+            # A partitioned node's own parameters (as_of) don't split its output,
+            # but each value is a run of its own: one that has not run for this
+            # value has not fetched what it holds (a backfill or a run for a
+            # past day would otherwise find it fresh and fill nothing).
+            if state == "fresh" and node.partition_by and node.params and not node.push:
+                mine = self.partitioned_params(name, params)
+                if self.store.ran_with(name, key, mine) is False:
+                    state = "stale"
+                    reason = "never run for " + ", ".join(f"{p}={mine.get(p)}" for p in node.params)
             # Fresh apart from a later failed run: the last good output is still
             # what the code and the inputs would produce, so it can be read.
             output_current = state == "fresh"
@@ -878,7 +903,36 @@ class Workspace:
         sig = self.npm.signature()
         if sig:  # the npm packages a view may import are part of what it runs
             out["hash"] = hashlib.sha256(f"{out['hash']}\0{sig}".encode()).hexdigest()[: len(out["hash"]) or 16]
+        rep = self._view_reports.get(view.name)
+        out["browser"] = {k: rep[k] for k in ("phase", "error", "file", "at")} if rep and rep["hash"] == out["hash"] else None
         return out
+
+    def report_view(self, name: str, digest: str, phase: str, error: str | None = None, file: str | None = None) -> None:
+        """What a browser saw rendering version ``digest`` of a view (its
+        ``hash`` in ``views``): ``rendered``, or a ``compile`` or ``runtime``
+        error with its message and file. A view's code runs only in a
+        browser, so this is how the server (and the agent, through
+        ``browser`` in ``views``) learns that it crashed. An error stands
+        until the view changes: a later ``rendered`` of the same version
+        (another page, or the same page after the error) does not clear it.
+        Raises KeyError when there is no such view."""
+        if name not in self.graph.views:
+            raise KeyError(name)
+        if phase not in ("rendered", "compile", "runtime"):
+            raise ValueError(f"unknown phase {phase!r}")
+        now = time.time()
+        self._last_view_report = now
+        was = self._view_reports.get(name)
+        if phase == "rendered" and was and was["hash"] == digest and was["phase"] != "rendered":
+            return
+        self._view_reports[name] = {
+            "hash": digest, "phase": phase, "error": (error or "")[:2000] or None, "file": file, "at": now,
+        }
+
+    def views_watched(self, within: float = 1800) -> bool:
+        """Whether a browser has reported rendering a view lately: a workbench
+        that renders each new version of a view is open."""
+        return time.time() - self._last_view_report < within
 
     def _view_live(self, view: View) -> list[str]:
         """The live nodes a view depends on: those it reads and those
@@ -1116,7 +1170,8 @@ class Workspace:
         run_ids: dict[str, str] = {}
         keys: dict[str, str] = {}
         for n in plan:
-            own, keys[n] = self.node_params(n, params)
+            keys[n] = self.node_params(n, params)[1]
+            own = self.partitioned_params(n, params)
             run_ids[n] = self.store.create_run(n, batch, trigger, own, keys[n], started_by, started_by_user)
             self._in_flight(n, keys[n], run_ids[n])
             self._emit_run(run_ids[n])
@@ -1805,6 +1860,33 @@ class Workspace:
             task.cancel()
 
     # -- backfill ------------------------------------------------------------
+    def backfill(
+        self,
+        param: str,
+        *,
+        values: list[Any] | None = None,
+        start: str | None = None,
+        end: str | None = None,
+        weekdays: bool = True,
+        targets: list[str] | None = None,
+        params: dict[str, Any] | None = None,
+        force: bool = False,
+    ) -> dict[str, Any]:
+        """``start_backfill`` with the values given either as a list or, for
+        a date parameter, as an inclusive range (``weekdays``: Monday to
+        Friday only). What ``POST /backfill``, ``exuvia backfill`` and the
+        agent's ``backfill`` tool call. Raises ValueError, KeyError, and
+        RuntimeError while another backfill runs."""
+        if values is None:
+            if not start or not end:
+                raise ValueError("give `values`, or `start` and `end`")
+            values = date_range(start, end, weekdays)
+        if not values:
+            raise ValueError("nothing to backfill in that range")
+        if len(values) > BACKFILL_MAX:
+            raise ValueError(f"at most {BACKFILL_MAX} values per backfill")
+        return self.start_backfill(param, values, targets=targets, params=params, force=force)
+
     def backfill_status(self) -> dict[str, Any] | None:
         if self._backfill is None:
             return None
@@ -2424,6 +2506,28 @@ class Workspace:
     def _no_table(self, params: dict[str, Any] | None) -> outputs.Explain:
         """``outputs.no_table`` for a query over this project's outputs."""
         return lambda name: outputs.no_table(self, name, params)
+
+
+# The most values one backfill replays.
+BACKFILL_MAX = 400
+
+
+def date_range(start: str, end: str, weekdays: bool) -> list[str]:
+    """The dates from ``start`` to ``end`` (YYYY-MM-DD, both included);
+    ``weekdays``: Monday to Friday only. Raises ValueError."""
+    try:
+        d0, d1 = date.fromisoformat(start), date.fromisoformat(end)
+    except ValueError as e:
+        raise ValueError("start and end must be YYYY-MM-DD dates") from e
+    if d1 < d0:
+        raise ValueError("end is before start")
+    out = []
+    cur = d0
+    while cur <= d1:
+        if not weekdays or cur.weekday() < 5:
+            out.append(cur.isoformat())
+        cur += timedelta(days=1)
+    return out
 
 
 def _view_of(rel: str) -> str | None:
