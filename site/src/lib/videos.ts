@@ -52,11 +52,17 @@ export function watchUrl(name: VideoName): string {
 
 const posters = import.meta.glob<{ default: ImageMetadata }>("../assets/videos/*.jpg", { eager: true });
 
+/** The video's poster, `src/assets/videos/<name>.jpg`. Fails the build if it is missing. */
+export function poster(name: VideoName): ImageMetadata {
+  const src = posters[`../assets/videos/${name}.jpg`]?.default;
+  if (!src) throw new Error(`No poster src/assets/videos/${name}.jpg for the video "${name}".`);
+  return src;
+}
+
 /** The player's HTML: the poster, a play button and the title, as a link to the video. */
 export async function videoPlayer(name: VideoName, sizes: string): Promise<string> {
   const video = VIDEOS[name];
-  const src = posters[`../assets/videos/${name}.jpg`]?.default;
-  if (!src) throw new Error(`No poster src/assets/videos/${name}.jpg for the video "${name}".`);
+  const src = poster(name);
   const image = await getImage({ src, widths: [640, 960, 1280], sizes, format: "webp", quality: 82 });
   const title = escapeHtml(video.title);
   return (

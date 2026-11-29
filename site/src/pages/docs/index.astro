@@ -1,8 +1,9 @@
 ---
+import { Image } from "astro:assets";
 import Docs from "../../layouts/Docs.astro";
 import { GROUPS, getDocs } from "../../lib/docs";
 import { url } from "../../lib/paths";
-import { CHANNEL, videoList, watchUrl } from "../../lib/videos";
+import { poster, videoList } from "../../lib/videos";
 
 const docs = await getDocs();
 const start = docs[0];
@@ -58,19 +59,28 @@ const about: Record<string, string> = {
 
   <section class="group" id="videos">
     <h2>Videos</h2>
-    <p class="about">
-      Short walkthroughs recorded in the real app, each played on the page it covers. All of them are on YouTube at{" "}
-      <a href={CHANNEL}>@lobstermp</a>.
-    </p>
-    <ul>
+    <p class="about">Short walkthroughs recorded in the real app, each played on the page it covers.</p>
+    <ul class="videos">
       {
         videoList().map(([name, video]) => (
           <li>
-            <a href={video.docs ? url(`/docs/${video.docs}/`) : url("/#film")}>{video.title}</a>
-            <span>
-              {video.length}, on the {video.docs ? `${titles.get(video.docs)!.replace(/^The /, "")} page` : "home page"}.{" "}
-              <a class="yt" href={watchUrl(name)} rel="noopener">Watch on YouTube</a>
-            </span>
+            <a href={video.docs ? url(`/docs/${video.docs}/`) : url("/#film")}>
+              <span class="thumb">
+                <Image
+                  src={poster(name)}
+                  alt=""
+                  widths={[400, 640]}
+                  sizes="(max-width: 560px) 94vw, 15rem"
+                  format="webp"
+                  quality={80}
+                />
+                <span class="length">{video.length}</span>
+              </span>
+              <b>{video.title}</b>
+              <span class="where">
+                On the {video.docs ? `${titles.get(video.docs)!.replace(/^The /, "")} page` : "home page"}
+              </span>
+            </a>
           </li>
         ))
       }
@@ -173,11 +183,79 @@ const about: Record<string, string> = {
   .group li span {
     color: var(--muted);
   }
-  .group li .yt {
+  /* The videos are a grid of their posters, so the section stands out from
+     the lists of pages above it. Each card goes to the page that plays it. */
+  .group ul.videos {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+    gap: 1.5rem 1.25rem;
+    padding-top: 1.25rem;
+  }
+  .videos li {
+    display: block;
+    padding: 0;
+    border-bottom: 0;
+  }
+  .group .videos a {
+    display: block;
     color: var(--muted);
     font-weight: 400;
-    text-decoration-color: var(--line);
-    text-decoration-thickness: 1px;
+    text-decoration: none;
+  }
+  .thumb {
+    position: relative;
+    display: block;
+    aspect-ratio: 16 / 9;
+    overflow: hidden;
+    border: var(--border-strong);
+    border-radius: 0.5rem;
+    background: var(--bg-deep);
+  }
+  .thumb img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transition: transform 0.2s;
+  }
+  .group .videos .length {
+    position: absolute;
+    right: 0.45rem;
+    bottom: 0.45rem;
+    padding: 0.15rem 0.4rem;
+    border-radius: 0.3rem;
+    background: rgb(0 0 0 / 0.75);
+    color: #fff;
+    font-family: var(--mono);
+    font-size: 0.8rem;
+    font-weight: 600;
+  }
+  .videos b {
+    display: block;
+    margin-top: 0.6rem;
+    color: var(--text);
+    font-weight: 600;
+    line-height: 1.3;
+    text-decoration: underline;
+    text-decoration-color: transparent;
+    text-decoration-thickness: 2px;
+    transition: text-decoration-color 0.15s;
+  }
+  .group .videos .where {
+    display: block;
+    margin-top: 0.2rem;
+    font-size: 0.92rem;
+  }
+  .videos a:hover b,
+  .videos a:focus-visible b {
+    text-decoration-color: var(--accent);
+  }
+  .videos a:hover .thumb img {
+    transform: scale(1.03);
+  }
+  .videos a:hover .thumb,
+  .videos a:focus-visible .thumb {
+    border-color: var(--accent);
   }
   @media (max-width: 560px) {
     .group li {
