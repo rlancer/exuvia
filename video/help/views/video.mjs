@@ -48,9 +48,11 @@ import exuvia
 @exuvia.node()
 def queue():
     import random
+    import time
 
     import pandas as pd
 
+    time.sleep(6)  # the approval service takes its time
     return pd.DataFrame({"waiting": [random.randint(3, 40)], "as_of": [pd.Timestamp.now().floor("s")]})
 `;
 
@@ -187,6 +189,7 @@ export default async function film(s, { stage }) {
     const [line, col] = find("nodes/queue.py", "@exuvia.node(");
     await s.clickCode(line, col + "@exuvia.node(".length);
     await s.type("live=True", { cps: 10 });
+    await s.press("Escape"); // the editor's completions
     await s.said("Save");
     await save();
     expectIn("nodes/queue.py", "live=True");
@@ -204,6 +207,7 @@ export default async function film(s, { stage }) {
     await s.said("Give it a number");
     await s.selectCode([line, col + 5], [line, col + 9], editor());
     await s.type("300", { cps: 10 });
+    await s.press("Escape");
     await save();
     expectIn("nodes/queue.py", "live=300");
   });
