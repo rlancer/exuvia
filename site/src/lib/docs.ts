@@ -8,9 +8,11 @@
  *
  * Screenshots of the app (`src/assets/shots/`, taken by `tools/capture.mjs`)
  * go into README pages through FIGURES, so the README itself stays text for
- * PyPI. The tutorial places its own as Markdown images with a `shot:` address,
- * and its video (src/lib/videos.ts) as an image with a `video:` address:
- * `![title](video:<name> "caption")`, in a paragraph of its own.
+ * PyPI. Videos (src/lib/videos.ts) go into README pages through PAGE_VIDEOS.
+ * The tutorial places its own screenshots as Markdown images with a `shot:`
+ * address, and its video as an image with a `video:` address:
+ * `![title](video:<name> "caption")`, in a paragraph of its own (several
+ * such lines in one paragraph sit side by side).
  */
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -19,7 +21,7 @@ import { codeFigure, escapeHtml, getHighlighter } from "./highlight";
 import { absolute, markdownPath, url } from "./paths";
 import { SITE } from "./project";
 import { DEPLOY_TARGETS, EXAMPLE_HOSTNAME } from "./targets";
-import { VIDEOS, isVideoName, watchUrl } from "./videos";
+import { VIDEOS, isVideoName, watchUrl, type VideoName } from "./videos";
 
 export { DEPLOY_TARGETS, EXAMPLE_HOSTNAME };
 
@@ -306,6 +308,78 @@ const FIGURES: Record<string, Figure[]> = {
   ],
 };
 
+type PageVideo = {
+  video: VideoName;
+  caption: string;
+};
+
+/**
+ * Videos on README pages, by page slug, shown near the top: after the
+ * section's first paragraph, or above it when that paragraph is long (over
+ * ten lines) or leads into what follows (it is not prose, or it ends with a
+ * colon). Several videos on one page sit side by side. The README itself
+ * stays text, like FIGURES; the page's Markdown for agents gets links to the
+ * videos. In the tutorial the same thing is `![title](video:<name> "caption")`.
+ */
+const PAGE_VIDEOS: Record<string, PageVideo[]> = {
+  "agent-setup": [
+    { video: "own-agent", caption: "Claude Code sets exuvia up from one prompt, builds in the workbench and connects over MCP." },
+  ],
+  mcp: [
+    { video: "own-agent", caption: "Claude Code sets exuvia up from one prompt, builds in the workbench and connects over MCP." },
+  ],
+  canvas: [
+    { video: "exploring-data", caption: "A node's data: quick insights, sorting and filtering, the chart, SQL, a filter in plain words and downloads." },
+  ],
+  downloads: [
+    { video: "exploring-data", caption: "A node's data, from quick insights and filters to SQL and downloads." },
+  ],
+  views: [
+    { video: "views", caption: "The agent writes a view, it is edited by hand, reads a live node and opens as an app." },
+  ],
+  "run-parameters": [
+    { video: "schedules", caption: "A schedule, a partitioned node, run parameters and replaying a range of dates." },
+  ],
+  "partitioned-nodes": [
+    { video: "schedules", caption: "A schedule, a partitioned node, run parameters and replaying a range of dates." },
+  ],
+  "execution-model": [
+    { video: "history", caption: "Every save kept, a version named with a tag, going back, and the history mirrored into git." },
+  ],
+  deploying: [
+    { video: "deploy-hub", caption: "A hub from the Compose file: start it, open it and sign in." },
+  ],
+  hub: [
+    { video: "deploy-hub", caption: "Deploy a hub with Docker Compose." },
+    { video: "team", caption: "Share projects, groups and the admin pages." },
+    { video: "data-api", caption: "Read its data from your own apps." },
+  ],
+  "http-api": [
+    { video: "data-api", caption: "A data API key, queries over HTTP, Arrow from Python and caching." },
+  ],
+};
+
+/** A section's Markdown with its PAGE_VIDEOS written in as `video:` images, in one paragraph. */
+function withVideos(slug: string, markdown: string): string {
+  const videos = PAGE_VIDEOS[slug];
+  if (!videos) return markdown;
+  for (const { video, caption } of videos) {
+    if (!isVideoName(video)) throw new Error(`PAGE_VIDEOS in site/src/lib/docs.ts: "${slug}" shows ${video}, which is not in VIDEOS.`);
+    if (/["\]]/.test(caption)) throw new Error(`PAGE_VIDEOS in site/src/lib/docs.ts: the ${video} caption can't hold " or ].`);
+  }
+  const block = videos.map(({ video, caption }) => `![${VIDEOS[video].title}](video:${video} "${caption}")`).join("\n");
+  const lines = markdown.split("\n");
+  let start = 0;
+  while (start < lines.length && lines[start].trim() === "") start++;
+  let end = start;
+  while (end < lines.length && lines[end].trim() !== "") end++;
+  const first = lines.slice(start, end).join(" ").trim();
+  const prose = /^[\p{L}`*"[(]/u.test(first) && !/^[-*] /.test(first) && !first.endsWith(":") && end - start <= 10;
+  const at = prose ? end : start;
+  lines.splice(at, 0, ...(prose ? ["", block] : [block, ""]));
+  return lines.join("\n");
+}
+
 const SHOTS_DIR = path.join(process.cwd(), "src", "assets", "shots");
 const SHOT_IMAGE = /^!\[([^\]]*)\]\(shot:([\w-]+) "([^"]*)"\)$/;
 
@@ -334,9 +408,20 @@ function withFigures(slug: string, markdown: string): string {
 const VIDEO_IMAGE = /^!\[([^\]]*)\]\(video:([\w-]+) "([^"]*)"\)$/;
 
 /** A `video:` image as the docs page shows it. The page puts the player in place of the `data-video-name` div. */
-function videoFigure(slug: string, name: string, caption: string): string {
+function videoFigure(slug: string, name: string, caption: string, small = false): string {
   if (!isVideoName(name)) throw new Error(`"${slug}" shows the video ${name}, which is not in VIDEOS in src/lib/videos.ts.`);
-  return `<figure class="video-figure"><div data-video-name="${name}"></div><figcaption>${caption}</figcaption></figure>\n`;
+  const size = small ? ` data-video-size="small"` : "";
+  return `<figure class="video-figure"><div data-video-name="${name}"${size}></div><figcaption>${caption}</figcaption></figure>\n`;
+}
+
+/** A paragraph that is only `video:` images, one a line, or null. Two or more sit side by side. */
+function videoParagraph(slug: string, raw: string, inline: (text: string) => string): string | null {
+  const lines = raw.trim().split("\n").map((line) => line.trim());
+  const videos = lines.map((line) => VIDEO_IMAGE.exec(line));
+  if (!videos.every((v) => v)) return null;
+  const small = videos.length > 1;
+  const figures = videos.map((v) => videoFigure(slug, v![2], inline(v![3]), small)).join("");
+  return small ? `<div class="video-row">\n${figures}</div>\n` : figures;
 }
 
 /** A `shot:` image as the docs page shows it. The page puts the real image in place of the `data-shot` one. */
@@ -590,10 +675,12 @@ async function build(): Promise<DocPage[]> {
     }
   }
 
-  for (const slug of Object.keys(FIGURES)) {
-    const spec = PAGES.find((p) => p.slug === slug);
-    if (!spec || !("heading" in spec.source)) {
-      throw new Error(`FIGURES in site/src/lib/docs.ts names "${slug}", which is not a README page.`);
+  for (const [table, slugs] of [["FIGURES", Object.keys(FIGURES)], ["PAGE_VIDEOS", Object.keys(PAGE_VIDEOS)]] as const) {
+    for (const slug of slugs) {
+      const spec = PAGES.find((p) => p.slug === slug);
+      if (!spec || !("heading" in spec.source)) {
+        throw new Error(`${table} in site/src/lib/docs.ts names "${slug}", which is not a README page.`);
+      }
     }
   }
 
@@ -630,8 +717,8 @@ async function build(): Promise<DocPage[]> {
           return `<h${token.depth} id="${id}"><a class="anchor" href="#${id}">${inner}</a></h${token.depth}>\n`;
         },
         paragraph(token) {
-          const video = VIDEO_IMAGE.exec(token.raw.trim());
-          if (video) return videoFigure(spec.slug, video[2], this.parser.parseInline(Lexer.lexInline(video[3])));
+          const videos = videoParagraph(spec.slug, token.raw, (text) => this.parser.parseInline(Lexer.lexInline(text)));
+          if (videos) return videos;
           const shot = SHOT_IMAGE.exec(token.raw.trim());
           if (!shot) return `<p>${this.parser.parseInline(token.tokens)}</p>\n`;
           const [, alt, name, caption] = shot;
@@ -671,7 +758,9 @@ async function build(): Promise<DocPage[]> {
         },
       },
     });
-    const shown = "heading" in spec.source ? withFigures(spec.slug, markdown) : markdown;
+    // Videos go in after the screenshots, so a video and a screenshot after
+    // the same paragraph show the video first.
+    const shown = "heading" in spec.source ? withVideos(spec.slug, withFigures(spec.slug, markdown)) : markdown;
     const html = marked.parse(shown, { async: false });
     const title = spec.title ?? ("heading" in spec.source ? spec.source.heading : spec.slug);
     const text = html
@@ -692,7 +781,7 @@ async function build(): Promise<DocPage[]> {
       html,
       toc,
       text,
-      markdown: agentMarkdown(spec, title, markdown, anchors),
+      markdown: agentMarkdown(spec, title, "heading" in spec.source ? withVideos(spec.slug, markdown) : markdown, anchors),
     };
   });
 }

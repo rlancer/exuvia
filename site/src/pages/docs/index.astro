@@ -2,9 +2,11 @@
 import Docs from "../../layouts/Docs.astro";
 import { GROUPS, getDocs } from "../../lib/docs";
 import { url } from "../../lib/paths";
+import { CHANNEL, videoList, watchUrl } from "../../lib/videos";
 
 const docs = await getDocs();
 const start = docs[0];
+const titles = new Map(docs.map((d) => [d.slug, d.title]));
 const about: Record<string, string> = {
   Build: "What goes in a project: nodes, parameters, views and the agent.",
   Run: "How exuvia decides what to run, and where it runs and stores things.",
@@ -53,6 +55,27 @@ const about: Record<string, string> = {
       </section>
     ))
   }
+
+  <section class="group" id="videos">
+    <h2>Videos</h2>
+    <p class="about">
+      Short walkthroughs recorded in the real app, each played on the page it covers. All of them are on YouTube at{" "}
+      <a href={CHANNEL}>@lobstermp</a>.
+    </p>
+    <ul>
+      {
+        videoList().map(([name, video]) => (
+          <li>
+            <a href={video.docs ? url(`/docs/${video.docs}/`) : url("/#film")}>{video.title}</a>
+            <span>
+              {video.length}, on the {video.docs ? `${titles.get(video.docs)!.replace(/^The /, "")} page` : "home page"}.{" "}
+              <a class="yt" href={watchUrl(name)} rel="noopener">Watch on YouTube</a>
+            </span>
+          </li>
+        ))
+      }
+    </ul>
+  </section>
 </Docs>
 
 <style>
@@ -149,6 +172,12 @@ const about: Record<string, string> = {
   }
   .group li span {
     color: var(--muted);
+  }
+  .group li .yt {
+    color: var(--muted);
+    font-weight: 400;
+    text-decoration-color: var(--line);
+    text-decoration-thickness: 1px;
   }
   @media (max-width: 560px) {
     .group li {
