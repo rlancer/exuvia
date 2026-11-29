@@ -310,6 +310,20 @@ export interface ProjectView {
   browser?: { phase: ViewReport["phase"]; error: string | null; file: string | null; at: number } | null;
 }
 
+/** A replay of the graph over one parameter's values (`GET /api/backfill`, `backfill` events). */
+export interface Backfill {
+  id: string;
+  param: string;
+  values: unknown[];
+  done: number;
+  failed: unknown[];
+  current: unknown;
+  state: "running" | "done" | "failed" | "cancelled";
+  error: string | null;
+  started_at: number;
+  finished_at: number | null;
+}
+
 /** `POST /api/views/{name}/report`: rendered, or where it failed. */
 export interface ViewReport {
   hash: string;
@@ -517,11 +531,30 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
 
 /** A node's output: `limit` rows of a table from row `offset` on (read as Arrow), or its JSON value.
  * `part` picks one output of a node with several; `runId` the output of that run rather than the latest. */
+/**
+ * The run parameters the workbench's graph is shown and run at (Parameters
+ * in the project's bar, GraphParams.tsx): only the ones set to something
+ * other than their default. A node's data, its stats, a query over outputs,
+ * Run and Run stale all go at these, so the graph and what it shows agree.
+ * Views keep a set of their own and pass it explicitly.
+ */
+let graphParams: Record<string, unknown> = {};
+
+export function setGraphParams(params: Record<string, unknown>): void {
+  graphParams = { ...params };
+}
+
+export const getGraphParams = (): Record<string, unknown> => graphParams;
+
+/** The graph's parameters for a request body: null when every one is at its default. */
+const graphParamsBody = () => (Object.keys(graphParams).length ? graphParams : null);
+
 async function nodeData(name: string, limit: number, part?: string, offset = 0, runId?: string): Promise<Preview> {
   const q = new URLSearchParams({ limit: String(limit) });
   if (offset) q.set("offset", String(offset));
   if (part) q.set("part", part);
   if (runId) q.set("run_id", runId);
+  else if (Object.keys(graphParams).length) q.set("params", JSON.stringify(graphParams));
   const res = await send("GET", `/api/nodes/${name}/data?${q}`, undefined, `${ARROW_STREAM}, application/json`);
   if (!isArrow(res)) return res.json() as Promise<Preview>;
   const table = await readArrow(res);
@@ -531,7 +564,7 @@ async function nodeData(name: string, limit: number, part?: string, offset = 0, 
 
 /** DuckDB SQL over every output; `limit` rows of the result from row `offset` on (read as Arrow). */
 async function queryRows(sql: string, limit = 500, offset = 0): Promise<{ columns: Column[]; rows: unknown[][] }> {
-  return toGrid(await readArrow(await send("POST", "/api/query", { sql, limit, offset }, ARROW_STREAM)));
+  return toGrid(await readArrow(await send("POST", "/api/query", { sql, limit, offset, params: graphParamsBody() }, ARROW_STREAM)));
 }
 
 const paramsQuery = (params?: Record<string, unknown>) =>
@@ -586,11 +619,17 @@ export const api = {
     req<Project>("POST", "/api/nodes", b),
   remove: (name: string) => req<Project>("DELETE", `/api/nodes/${name}`),
   run: (name: string, force = true, fullRefresh = false) =>
-    req("POST", `/api/nodes/${name}/run`, fullRefresh ? { force, full_refresh: true } : { force }),
+    req("POST", `/api/nodes/${name}/run`, { force, ...(fullRefresh && { full_refresh: true }), params: graphParamsBody() }),
   /** Bring `targets` up to date (stale ancestors included) for one parameter set. */
   runWith: (targets: string[], params: Record<string, unknown>) =>
     req("POST", "/api/run", { targets, force: false, params: Object.keys(params).length ? params : null }),
-  runStale: () => req<{ targets: string[] }>("POST", "/api/run-stale"),
+  /** Run every stale, new or failed node, at the graph's parameters. */
+  runStale: () => req<{ targets: string[] }>("POST", "/api/run", { force: false, params: graphParamsBody() }),
+  /** Replay the graph for a list (or date range) of one parameter's values (`POST /api/backfill`). */
+  backfill: (b: { param: string; values?: unknown[]; start?: string; end?: string; weekdays?: boolean; targets?: string[] | null; force?: boolean }) =>
+    req<Backfill>("POST", "/api/backfill", { ...b, params: graphParamsBody() }),
+  backfillStatus: async () => (await req<{ backfill: Backfill | null }>("GET", "/api/backfill")).backfill,
+  cancelBackfill: () => req<{ ok: boolean }>("DELETE", "/api/backfill"),
   schedule: () => req<ScheduleState>("GET", "/api/schedule"),
   storage: () => req<StorageState>("GET", "/api/storage"),
   pause: (name: string, paused: boolean) => req("POST", `/api/nodes/${name}/schedule`, { paused }),
@@ -599,11 +638,15 @@ export const api = {
   rows: async (name: string, o: { offset: number; limit: number; part?: string; runId?: string }) =>
     (await nodeData(name, o.limit, o.part, o.offset, o.runId)).rows ?? [],
   /** A table output's overview from its Parquet footers (no row is read). */
-  stats: (name: string, part?: string) =>
-    req<TableStats>("GET", `/api/nodes/${name}/stats${part ? `?part=${encodeURIComponent(part)}` : ""}`),
+  stats: (name: string, part?: string) => {
+    const q = new URLSearchParams();
+    if (part) q.set("part", part);
+    if (Object.keys(graphParams).length) q.set("params", JSON.stringify(graphParams));
+    return req<TableStats>("GET", `/api/nodes/${name}/stats${q.size ? `?${q}` : ""}`);
+  },
   /** The SQL condition that keeps the rows `prompt` describes of a table output (`part` of a node with several), as the model writes it. */
   filterFromWords: async (name: string, prompt: string, part?: string | null) =>
-    (await req<{ where: string }>("POST", `/api/nodes/${name}/filter`, { prompt, part: part ?? null })).where,
+    (await req<{ where: string }>("POST", `/api/nodes/${name}/filter`, { prompt, part: part ?? null, params: graphParamsBody() })).where,
   runs: (name: string) => req<RunRow[]>("GET", `/api/nodes/${name}/runs`),
   recentRuns: () => req<RunRow[]>("GET", "/api/runs"),
   runDetail: (id: string) => req<RunRow>("GET", `/api/runs/${id}`),

@@ -13,7 +13,10 @@ import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Text } from "@astryxdesign/core/Text";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
-import { access, api, apiUrl, HUB_PROJECT, type Access, type CodeRevision, type EnvState, type PackagesState, type Project } from "./api";
+import { access, api, apiUrl, HUB_PROJECT, setGraphParams, type Access, type Backfill, type CodeRevision, type EnvState, type PackagesState, type Project } from "./api";
+import { GraphParams } from "./GraphParams";
+import { useParamChange } from "./views/params";
+import type { Params } from "./views/protocol";
 import { AccessContext, accessState, NoAccess, useAccess, ViewOnlyBanner } from "./Access";
 import { Canvas } from "./Canvas";
 import { Inspector, Overview } from "./Inspector";
@@ -187,7 +190,18 @@ function Workbench() {
   const [rerun, setRerun] = useState<string[]>([]);
   const refreshPkgs = useCallback(() => api.packages().then(setPkgs).catch(() => {}), []);
 
-  const refresh = useCallback(() => api.project().then(setProject).catch(() => {}), []);
+  // The run parameters the graph is shown and run at, where not their defaults (GraphParams.tsx).
+  const [graphOverrides, setGraphOverrides] = useState<Params>({});
+  const overridesRef = useRef<Params>({});
+  const refresh = useCallback(() => api.project(overridesRef.current).then(setProject).catch(() => {}), []);
+  const changeGraphParams = useParamChange(graphOverrides, (next, p) => {
+    overridesRef.current = next;
+    setGraphParams(next);
+    setGraphOverrides(next);
+    setProject(p);
+  });
+  // A replay over a parameter's values: its progress, under Parameters.
+  const [backfill, setBackfill] = useState<Backfill | null>(null);
   const pending = useRef<number | null>(null);
   const refreshSoon = useCallback(() => {
     if (pending.current) return;
@@ -200,6 +214,7 @@ function Workbench() {
   useEffect(() => {
     refresh();
     api.config().then(setCfg);
+    api.backfillStatus().then(setBackfill).catch(() => {});
     const es = new EventSource(apiUrl("/api/events"));
     es.onopen = () => setConn(true);
     es.onerror = () => setConn(false);
@@ -210,6 +225,7 @@ function Workbench() {
       if (e.type === "packages" || e.type === "hello") refreshPkgs();
       if (e.type === "env" || e.type === "hello") refreshEnv();
       if (e.type === "tags") setTagTick((n) => n + 1);
+      if (e.type === "backfill") setBackfill(e.backfill ?? null);
     };
     const tick = setInterval(refreshSoon, 30_000); // keeps "next run in…" honest
     return () => {
@@ -334,7 +350,12 @@ function Workbench() {
   // The project's bar shows the richest layout that fits its width (barLayout.ts).
   const [barRef, barPx] = useWidth<HTMLDivElement>();
   const countedStates = COUNTED.filter((s) => counts[s]).length;
-  const fit = barLayout(barPx, { states: mode === "graph" ? countedStates : 0, buttons: canEdit && mode === "graph", toggle: mode === "graph" && nodes.length > 0 && !phone });
+  const fit = barLayout(barPx, {
+    states: mode === "graph" ? countedStates : 0,
+    buttons: canEdit && mode === "graph",
+    toggle: mode === "graph" && nodes.length > 0 && !phone,
+    params: mode === "graph" && !!project?.params.length,
+  });
   const sheet = useMediaQuery("(max-width: 1100px)");
   const openNode = (name: string) => {
     setMode("graph");
@@ -435,6 +456,17 @@ function Workbench() {
                     ) : null,
                   )}
                 </HStack>
+                )}
+                {project && project.params.length > 0 && (
+                  <GraphParams
+                    specs={project.params}
+                    overrides={graphOverrides}
+                    onChange={changeGraphParams}
+                    canEdit={canEdit}
+                    nodes={nodes}
+                    backfill={backfill}
+                    isIconOnly={!fit.buttonLabels}
+                  />
                 )}
                 {canEdit && (
                   <HStack gap={1} vAlign="center">
