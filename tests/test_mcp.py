@@ -121,7 +121,7 @@ def test_tools_route(tmp_path):
         assert r["ok"] and [n["name"] for n in json.loads(r["text"])] == ["nums"]
 
         r = client.post("/api/tools/write_node", json=["not", "an", "object"]).json()
-        assert not r["ok"] and r["text"] == "INVALID_INPUT: tool input must be an object"
+        assert not r["ok"] and r["text"].startswith("INVALID_INPUT: tool input must be an object. `")
         assert client.post("/api/tools/drop_everything", json={}).status_code == 404
 
 

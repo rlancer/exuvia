@@ -125,6 +125,19 @@ def test_list_packages_can_list_the_whole_environment(tmp_path):
     assert "INVALID_INPUT" in asyncio.run(agent.call_tool("list_packages", {"environment": "yes"}))[1]
 
 
+def test_invalid_input_names_the_fields_the_tool_takes():
+    """A caller that guessed a tool's input (#281) learns the right fields from the error."""
+    assert _validate("run_node", {"node": "hello"}) == (
+        "missing or invalid `name`. `run_node` takes: `name` (string, required), `params` (object), "
+        "`full_refresh` (boolean), `wait_seconds` (integer)"
+    )
+    assert _validate("write_node", {"name": "a", "source": "x"}).endswith(
+        '`kind` ("python" or "sql", required), `source` (string, required)'
+    )
+    assert _validate("list_nodes", {"node": "x"}) == "unexpected field(s): node. `list_nodes` takes no fields: send {}"
+    assert _validate("run_node", {"name": "hello"}) is None
+
+
 def test_runs_can_be_listed_and_read(tmp_path):
     agent = Agent(Workspace(tmp_path))
     bad = SRC.replace('return pd.DataFrame({"n": [1, 2, 3]})', 'print("about to fail")\n    return undefined_name')

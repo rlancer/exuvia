@@ -5,6 +5,7 @@ import { HStack } from "@astryxdesign/core/HStack";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { Text } from "@astryxdesign/core/Text";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
+import { useAccess } from "../Access";
 import { api, type ProjectView } from "../api";
 import { ViewBridge, frameDocument, type FrameStatus } from "./host";
 import type { Params, ParamsState } from "./protocol";
@@ -82,6 +83,25 @@ export function Refreshing(props: { view: ProjectView; nodes: string[]; xstyle?:
   );
 }
 
+/**
+ * Reports one version of a view's frame to the server (`api.reportView`):
+ * that it rendered, once, and each error after it, up to a few. Never fails
+ * the view: a report that does not get through is dropped.
+ */
+function reporter(name: string, hash: string): (s: FrameStatus) => void {
+  let rendered = false;
+  let errors = 0;
+  return (s) => {
+    if ("error" in s) {
+      if (++errors > 5) return;
+      api.reportView(name, { hash, phase: s.phase, error: s.error, file: s.file }).catch(() => {});
+    } else if (s.phase === "rendered" && !rendered) {
+      rendered = true;
+      api.reportView(name, { hash, phase: "rendered" }).catch(() => {});
+    }
+  };
+}
+
 /** The sandboxed iframe and its bridge. Remounted when the view's files change. */
 export function ViewFrame(props: {
   view: ProjectView;
@@ -98,12 +118,22 @@ export function ViewFrame(props: {
   const bridge = useRef<ViewBridge | null>(null);
   const latest = useRef(props);
   latest.current = props;
+  // Someone who can change the project tells the server what the view did:
+  // its code runs only here, so this is how the agent learns it crashed.
+  const { canEdit } = useAccess();
+  const report = useRef(canEdit);
+  report.current = canEdit;
 
   useEffect(() => {
     const p = latest.current;
+    // The frame is remounted for each version of the view (its key is the hash).
+    const tell = reporter(p.view.name, p.view.hash);
     const b = new ViewBridge(ref.current!, p.view, p.params, p.dark, {
       setParams: (x) => latest.current.onParams(x),
-      onStatus: (s) => latest.current.onStatus(s),
+      onStatus: (s) => {
+        if (report.current) tell(s);
+        latest.current.onStatus(s);
+      },
     });
     bridge.current = b;
     b.setRefreshing(p.refreshing ?? []);

@@ -1,0 +1,53 @@
+{
+ "intro": {
+  "duration": 14.55
+ },
+ "project": {
+  "duration": 11.05
+ },
+ "run": {
+  "duration": 6.034
+ },
+ "shape": {
+  "duration": 13.923
+ },
+ "full": {
+  "duration": 6.4
+ },
+ "insights": {
+  "duration": 12.904
+ },
+ "sort": {
+  "duration": 7.993
+ },
+ "colfilter": {
+  "duration": 7.001
+ },
+ "token": {
+  "duration": 5.956
+ },
+ "sqlfilter": {
+  "duration": 9.691
+ },
+ "chart": {
+  "duration": 10.971
+ },
+ "download": {
+  "duration": 10.762
+ },
+ "file": {
+  "duration": 3.03
+ },
+ "sqleditor": {
+  "duration": 13.009
+ },
+ "prompt": {
+  "duration": 10.789
+ },
+ "promptsql": {
+  "duration": 8.385
+ },
+ "outro": {
+  "duration": 10.867
+ }
+}

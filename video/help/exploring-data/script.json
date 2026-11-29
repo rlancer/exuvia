@@ -1,0 +1,26 @@
+{
+  "title": "Exploring a node's data",
+  "docs": "canvas",
+  "voice": "The narration, one segment per beat of video.mjs, in order. `chapter` starts a YouTube chapter there; `pad` is the silence after the line before the next beat may start; a beat also waits for its actions to finish.",
+  "music": false,
+  "tail": 2,
+  "segments": [
+    {"id": "intro", "chapter": "Introduction", "pad": 0.5, "text": "Every node's output is a table you can explore in the workbench: quick insights, sorting, filters by column, in SQL or in plain words, a chart linked to the rows, a SQL editor, and downloads."},
+    {"id": "project", "chapter": "Run a node and open its data", "pad": 0.3, "text": "Here's a project with one node, rides: a month of made-up taxi rides, six thousand of them, with a chart of fare against distance. Start the workbench."},
+    {"id": "run", "pad": 0.4, "text": "Select the node and run it. A node's first run opens its Data tab when it succeeds."},
+    {"id": "shape", "pad": 0.4, "text": "The line at the top is the output's shape: its rows and columns, its missing values, and its size on disk. Under the chart are the rows, every one of them, read from the server a page at a time as you scroll."},
+    {"id": "full", "pad": 0.3, "text": "For more room, open the chart full screen. It holds the same table: open the rows under it."},
+    {"id": "insights", "chapter": "Quick insights", "pad": 0.4, "text": "Each column's header has quick insights: how many values are missing, and the smallest and largest. They're read from the Parquet file's footers, so they cost the same for a thousand rows or a billion."},
+    {"id": "sort", "chapter": "Sort and filter", "pad": 0.3, "text": "Press a header to sort: once for smallest first, again for largest. Here, the most expensive rides."},
+    {"id": "colfilter", "pad": 0.3, "text": "The funnel in a header filters by that column, with a test that fits its type. Zone is Airport."},
+    {"id": "token", "pad": 0.4, "text": "Each filter shows as a token over the rows, and they add up. The cross removes one."},
+    {"id": "sqlfilter", "pad": 0.4, "text": "The box over the rows takes any SQL condition. Tip is zero, and payment isn't cash: the card and app rides that left no tip."},
+    {"id": "chart", "chapter": "The chart", "pad": 0.4, "text": "The chart and the rows are linked. Drag across the chart, here over the short rides that cost the most, and the rows show only those, counted out of the whole output."},
+    {"id": "download", "chapter": "Downloads", "pad": 0.3, "text": "Download saves the rows shown, every one of them, as CSV, Excel, Parquet or JSON. The button in the node's header saves the whole output."},
+    {"id": "file", "pad": 0.4, "text": "Here's the file: just the rides picked on the chart."},
+    {"id": "sqleditor", "chapter": "SQL", "pad": 0.4, "text": "Clear the selection. For anything else, the code button turns the box into a SQL editor, over this output and every other table node. Rides and average fare by zone, and run it."},
+    {"id": "prompt", "chapter": "Filter in plain words", "pad": 0.3, "text": "Back in the Data tab: with a model set up, the box has a Prompt switch. Describe the rows in words, and the model writes the condition, shown under the box."},
+    {"id": "promptsql", "pad": 0.5, "text": "Switch back to SQL to read it and change it. The model only writes the condition: it never runs anything itself."},
+    {"id": "outro", "chapter": "Where to go next", "pad": 0.8, "text": "The docs have the rest: the Notebook layout, which holds the same table in each node's cell, downloads of past runs and of code, and the same routes for scripts."}
+  ]
+}

@@ -4,7 +4,7 @@
  * (see protocol.ts); the host answers only for nodes in the view's `reads`.
  */
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { tableFromIPC, type Table } from "apache-arrow";
+import { DataType, tableFromIPC, type Table } from "apache-arrow";
 import type { DownloadFormat, Method, ParamSpec, Params, ParamsState, RequestArgs, ResultOf, ViewBundle } from "./protocol";
 
 export type { Table };
@@ -107,9 +107,27 @@ export function onChange(fn: (nodes: string[]) => void): () => void {
   return () => changeListeners.delete(fn);
 }
 
-/** Arrow rows as plain objects; 64-bit integers become numbers when they fit. */
+/** A date or timestamp from Arrow (milliseconds since 1970) as the string a person would write. */
+function when(ms: unknown, kind: "date" | "naive" | "utc"): unknown {
+  if (typeof ms !== "number" || !Number.isFinite(ms)) return ms;
+  const iso = new Date(ms).toISOString(); // 2024-09-25T13:05:07.123Z
+  // A date is its day; a timestamp without a time zone is a wall-clock time, so no "Z".
+  return kind === "date" ? iso.slice(0, 10) : kind === "naive" ? iso.slice(0, -1) : iso;
+}
+
+/**
+ * Arrow rows as plain objects. 64-bit integers become numbers when they fit;
+ * a date column gives `"YYYY-MM-DD"` strings, a timestamp ISO strings
+ * (`"2024-09-25T13:05:07.123"`, with a `Z` when the column has a time zone).
+ * Both sort as strings and are what Vega-Lite's `"temporal"` reads.
+ */
 export function rows<T = Record<string, unknown>>(t: Table | null | undefined): T[] {
   if (!t) return [];
+  const times: [string, "date" | "naive" | "utc"][] = [];
+  for (const f of t.schema.fields) {
+    if (DataType.isDate(f.type)) times.push([f.name, "date"]);
+    else if (DataType.isTimestamp(f.type)) times.push([f.name, (f.type as { timezone?: string | null }).timezone ? "utc" : "naive"]);
+  }
   const out: T[] = [];
   for (const row of t) {
     const o = (row as unknown as { toJSON(): Record<string, unknown> }).toJSON();
@@ -117,6 +135,7 @@ export function rows<T = Record<string, unknown>>(t: Table | null | undefined): 
       const v = o[k];
       if (typeof v === "bigint" && v <= BigInt(Number.MAX_SAFE_INTEGER) && v >= BigInt(Number.MIN_SAFE_INTEGER)) o[k] = Number(v);
     }
+    for (const [k, kind] of times) o[k] = when(o[k], kind);
     out.push(o as T);
   }
   return out;

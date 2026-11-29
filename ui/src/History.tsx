@@ -255,6 +255,7 @@ export function HistoryBrowser(props: {
             {target && canEdit ? (
               <Button
                 size="sm"
+                xstyle={historyFrame.fixed}
                 variant={canRestore ? "primary" : "secondary"}
                 label={fileGone && sel.hash ? (target.kind === "node" ? "Restore node" : "Restore file") : "Restore"}
                 tooltip={sel.current ? "This is the current version" : sel.hash ? "Make this version current again" : "Pick a saved version to restore"}
@@ -263,7 +264,7 @@ export function HistoryBrowser(props: {
               />
             ) : (
               <Tooltip content={canEdit ? "Only node and view files can be restored from the workbench" : "You can view this project but not change it"}>
-                <Text type="supporting" color="secondary">
+                <Text type="supporting" color="secondary" xstyle={historyFrame.fixed}>
                   read-only
                 </Text>
               </Tooltip>

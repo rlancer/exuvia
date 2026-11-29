@@ -57,6 +57,15 @@ def test_a_bound_its_writer_cut_short_is_not_answered(tmp_path):
     assert (cols["t"]["min"], cols["t"]["max"]) == ("short", "text")
 
 
+def test_a_float_bound_of_zero_is_zero_not_minus_zero(tmp_path):
+    """Writers store a float min of zero as -0.0 (and a max as +0.0)."""
+    path = tmp_path / "z.parquet"
+    pq.write_table(pa.table({"tip": [0.0, 1.5, 2.25], "loss": [-1.0, -0.5, 0.0]}), path)
+    cols = parquet_stats([str(path)])["columns"]
+    assert str(cols["tip"]["min"]) == "0.0" and cols["tip"]["max"] == 2.25
+    assert cols["loss"]["min"] == -1.0 and str(cols["loss"]["max"]) == "0.0"
+
+
 def test_route_answers_tables_and_parts(tmp_path):
     write(tmp_path, "nodes/px.py", '''
         import exuvia
