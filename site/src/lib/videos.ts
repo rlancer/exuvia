@@ -20,14 +20,27 @@ export type Video = {
   title: string;
   /** As YouTube's player shows it. */
   length: string;
+  /** The docs page it walks through, which plays it near the top (see PAGE_VIDEOS in lib/docs.ts). */
+  docs?: string;
 };
 
 export const VIDEOS = {
   "exuvia-overview": { id: "umKwE1bLPIU", title: "exuvia: the notebook for the AI era", length: "2:22" },
-  "getting-started": { id: "8K_UnMj2qSo", title: "Getting started with exuvia", length: "5:30" },
+  "getting-started": { id: "8K_UnMj2qSo", title: "Getting started with exuvia", length: "5:30", docs: "getting-started" },
+  "own-agent": { id: "n7oHYUviErw", title: "Build with your own agent: Claude Code and MCP", length: "2:26", docs: "agent-setup" },
+  "exploring-data": { id: "gNZc5SuTq50", title: "Exploring a node's data", length: "3:10", docs: "canvas" },
+  views: { id: "cWMWF9QFfLo", title: "Building a view", length: "3:04", docs: "views" },
+  schedules: { id: "HVYO4pXs7nU", title: "Schedules and backfills", length: "2:58", docs: "run-parameters" },
+  history: { id: "vGsrCefQ6oI", title: "History and versions", length: "1:59", docs: "execution-model" },
+  "deploy-hub": { id: "f-HWV5B7a8o", title: "Deploy an exuvia hub with Docker Compose", length: "3:09", docs: "deploying" },
+  team: { id: "VY_DhVtJ8SA", title: "Share exuvia with your team", length: "3:01", docs: "hub" },
+  "data-api": { id: "VaXhQBbXBvo", title: "Read exuvia data from your own apps", length: "2:38", docs: "hub" },
 } satisfies Record<string, Video>;
 
 export type VideoName = keyof typeof VIDEOS;
+
+/** The YouTube channel the videos are on. */
+export const CHANNEL = "https://www.youtube.com/@lobstermp";
 
 export function isVideoName(name: string): name is VideoName {
   return name in VIDEOS;
@@ -56,4 +69,9 @@ export async function videoPlayer(name: VideoName, sizes: string): Promise<strin
     `Play<span class="video-length">${video.length}</span></span>` +
     `</a></div>`
   );
+}
+
+/** Every video with its name, in the order of VIDEOS. */
+export function videoList(): [VideoName, Video][] {
+  return Object.entries(VIDEOS) as [VideoName, Video][];
 }

@@ -40,9 +40,11 @@ for (const [tag, name, alt] of [...page.html.matchAll(SHOT)]) {
   html = html.replace(tag, await shotImage(name, alt));
 }
 // Its videos arrive as <div data-video-name="name"></div> (see videoFigure in
-// lib/docs.ts), and become the player from lib/videos.ts.
-for (const [tag, name] of [...page.html.matchAll(/<div data-video-name="([\w-]+)"><\/div>/g)]) {
-  html = html.replace(tag, await videoPlayer(name as VideoName, "(max-width: 900px) 94vw, 46rem"));
+// lib/docs.ts), and become the player from lib/videos.ts. A small one is in
+// a row of videos side by side (`.video-row`).
+for (const [tag, name, small] of [...page.html.matchAll(/<div data-video-name="([\w-]+)"( data-video-size="small")?><\/div>/g)]) {
+  const sizes = small ? "(max-width: 700px) 94vw, 15rem" : "(max-width: 900px) 94vw, 46rem";
+  html = html.replace(tag, await videoPlayer(name as VideoName, sizes));
 }
 ---
 
