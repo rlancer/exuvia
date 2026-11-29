@@ -384,9 +384,10 @@ export const SidePanel = forwardRef<
           `Build a node downstream of ${selected.name} that flags outliers`,
         ]
       : [
+          // Any project's, not one example's: nothing here assumes what the data is.
           "Summarize this pipeline and what the latest data shows",
-          "Add a drawdown node per ticker with a chart",
-          "Schedule the source nodes for every 30 minutes during market hours",
+          "Add a check that the latest data is complete and flag what's missing",
+          "Schedule the source nodes to refresh every weekday morning",
         ];
 
   /** A step that touched a node opens that node, from the step's detail. */
@@ -490,7 +491,8 @@ export const SidePanel = forwardRef<
               />
             }
             emptyState={
-              <VStack gap={4} padding={3}>
+              // As wide as the panel and no wider: a long chat title is cut, it doesn't widen the stack.
+              <VStack gap={4} padding={3} width="100%" xstyle={styles.fit}>
                 <VStack gap={1}>
                   <Text type="supporting" color="secondary">
                     Try asking
@@ -511,7 +513,7 @@ export const SidePanel = forwardRef<
                         <ListItem
                           key={c.id}
                           itemKey={c.id}
-                          label={c.title || "Untitled chat"}
+                          label={<Text maxLines={1}>{c.title || "Untitled chat"}</Text>}
                           description={ago(c.updated_at)}
                           endContent={c.running ? <StatusDot variant="accent" isPulsing label="The agent is working" /> : undefined}
                           onClick={() => open(c.id)}
@@ -645,6 +647,7 @@ const styles = stylex.create({
   },
   tabs: { alignSelf: "flex-end", minWidth: 0 },
   grow: { flexGrow: 1 },
+  fit: { minWidth: 0, maxWidth: "100%", boxSizing: "border-box" },
   down: { display: "block", transform: "rotate(90deg)" },
   body: { display: "flex", flexDirection: "column", flexGrow: 1, minHeight: 0 },
   hidden: { display: "none" },
