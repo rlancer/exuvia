@@ -2097,25 +2097,34 @@ a `/healthz` check and `EXUVIA_API_TOKEN` auth. CI brings each one up and
 runs the end-to-end test against it. You need the one file, not the repo:
 
 ```bash
-# Docker Compose or Podman Compose, on one host
+# The hub's token: clients send it, and a browser needs it once. Keep it.
+TOKEN=$(openssl rand -hex 16)
+# Docker Compose or Podman Compose, on one host. The token goes in a .env
+# beside the file, which Compose reads for every command, not just `up`
 curl -O https://raw.githubusercontent.com/rlancer/exuvia/main/deploy/compose.yaml
-EXUVIA_API_TOKEN=change-me docker compose up -d --wait --pull always
+echo "EXUVIA_API_TOKEN=$TOKEN" > .env
+docker compose up -d --wait --pull always
 # Docker Swarm, on a manager: the token as a Swarm secret, the data on one labelled node
 curl -O https://raw.githubusercontent.com/rlancer/exuvia/main/deploy/swarm.yaml
-printf change-me | docker secret create exuvia_api_token -
+printf %s "$TOKEN" | docker secret create exuvia_api_token -
 docker node update --label-add exuvia=true <node>
 docker stack deploy -c swarm.yaml --detach=false exuvia
 # Kubernetes
 kubectl create namespace exuvia
-kubectl -n exuvia create secret generic exuvia --from-literal=api-token=change-me
+kubectl -n exuvia create secret generic exuvia --from-literal=api-token="$TOKEN"
 kubectl -n exuvia apply -f https://raw.githubusercontent.com/rlancer/exuvia/main/deploy/kubernetes.yaml
 kubectl -n exuvia port-forward service/exuvia-hub 7420:7420
 
 curl http://localhost:7420/healthz
 # the hub's home page: open once with the token (the browser keeps it in a
 # cookie), then create a project and open its workbench from there
-open "http://localhost:7420/?token=change-me"
+open "http://localhost:7420/?token=$TOKEN"
 ```
+
+With the token in `.env`, `docker compose ps`, `logs` and `down` work from
+any shell later. Given only on the command line
+(`EXUVIA_API_TOKEN=… docker compose up`), it would have to be given to each
+of them again: the file requires it for every Compose command.
 
 On a hub that only a private network can reach, `EXUVIA_BROWSER_AUTH=open`
 lets browsers in without the token ([auth](#schedules-auth-and-settings)):
