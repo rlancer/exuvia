@@ -1,0 +1,21 @@
+{
+  "title": "Read your data from your own apps",
+  "docs": "hub",
+  "voice": "The narration, one segment per beat of video.mjs, in order. `chapter` starts a YouTube chapter there; `pad` is the silence after the line before the next beat may start; a beat also waits for its actions to finish.",
+  "music": false,
+  "tail": 2,
+  "segments": [
+    {"id": "intro", "chapter": "Introduction", "pad": 0.5, "text": "Views show a project's data inside exuvia. Your own apps can read the same outputs: a dashboard somewhere else, a notebook, a service. We'll make a data API key, query outputs over HTTP as JSON and as Arrow from a real script, and see how the answers are cached."},
+    {"id": "makekey", "chapter": "Make a data API key", "pad": 0.4, "text": "Data API keys are in the account menu. Name the key for what will use it, here a sales dashboard, and tick the projects it may read: Revenue, and the team's CRM."},
+    {"id": "keyshown", "pad": 0.5, "text": "The key is shown once, because the hub keeps only a hash of it. It can only read, never more than Ana can open, and only under slash api slash data. Below it, a curl command to try it, and a prompt for a coding agent that points it at the data API's OpenAPI spec."},
+    {"id": "export", "chapter": "Query over HTTP", "pad": 0.4, "text": "In a terminal, keep the key in an environment variable, not in your code. The listing shows each project's nodes, with their rows and a hash of each one's current output."},
+    {"id": "query", "pad": 0.5, "text": "A query is one select, and each project is a schema of its own, so one query can join outputs from both: revenue by region, beside who manages each region."},
+    {"id": "arrow", "chapter": "Arrow from Python", "pad": 0.4, "text": "JSON gives you the first rows. For typed columns and every row, ask for Arrow. This short Python script sends a query with the Arrow content type in its accept header, and reads the answer straight into a table."},
+    {"id": "arrowrun", "pad": 0.5, "text": "uv run installs requests and pyarrow for it, and the columns arrive with their types, a string and a double, not text to parse."},
+    {"id": "cache", "chapter": "Caching", "pad": 0.4, "text": "Every answer carries an ETag, which names exactly what it was made from: the SQL, and the stored outputs it read."},
+    {"id": "notmodified", "pad": 0.5, "text": "Send the tag back in If-None-Match, and while nothing it read has changed, the answer is three-oh-four, not modified. The query doesn't run, and no data is sent."},
+    {"id": "immutable", "pad": 0.5, "text": "An output can also be fetched by its hash. What a hash names never changes, so that address is cached for good: an app checks the listing, and downloads only what changed."},
+    {"id": "usage", "chapter": "See the use", "pad": 0.5, "text": "Back in the browser, the admin page's API keys now counts the dashboard key's requests, how many were queries, and how many failed."},
+    {"id": "outro", "chapter": "Where to go next", "pad": 0.8, "text": "That's the data API. The hub and HTTP API pages in the docs have every route, and the hub serves the data API's OpenAPI spec for any agent you hand a key."}
+  ]
+}
