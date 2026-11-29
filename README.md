@@ -137,7 +137,10 @@ Python or SQL file in a graph, in the folder you work in.
    open.
 4. Read GET <address>/api/guide. Its `instructions` say how
    to write nodes and views in this project: follow them.
-   Each entry in `tools` runs with
+   Each entry in `tools` has a `name`, a `description` and
+   an `input_schema`, the JSON Schema of its input: read
+   both before you call a tool, and send exactly the fields
+   its `input_schema` names. A tool runs with
    POST <address>/api/tools/<name> and the tool's input as
    the JSON body. The answer is `{"ok", "text"}`: `text` is
    the result, and `ok: false` means the tool failed. From

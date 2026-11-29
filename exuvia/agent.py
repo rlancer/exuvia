@@ -989,13 +989,32 @@ def rolling_vol(returns):
 
 def _validate(name: str, args: Any) -> str | None:
     """Tool inputs are model output; validate before running (eager streaming and
-    OpenAI-compatible endpoints do no server-side schema validation)."""
+    OpenAI-compatible endpoints do no server-side schema validation). A
+    problem names the fields the tool takes, so a caller that guessed its
+    input can correct it without another round trip."""
     tool = next((t for t in TOOLS if t["name"] == name), None)
     if tool is None:
         return f"unknown tool {name}"
+    problem = _input_problem(tool["input_schema"], args)
+    return f"{problem}. {_takes(name, tool['input_schema'])}" if problem else None
+
+
+def _takes(name: str, schema: dict[str, Any]) -> str:
+    """``run_node`` takes: `name` (string, required), `params` (object), ..."""
+    props = schema.get("properties", {})
+    if not props:
+        return f"`{name}` takes no fields: send {{}}"
+    required = set(schema.get("required", []))
+    fields = []
+    for key, prop in props.items():
+        kind = " or ".join(map(json.dumps, prop["enum"])) if "enum" in prop else prop.get("type", "any")
+        fields.append(f"`{key}` ({kind}{', required' if key in required else ''})")
+    return f"`{name}` takes: {', '.join(fields)}"
+
+
+def _input_problem(schema: dict[str, Any], args: Any) -> str | None:
     if not isinstance(args, dict):
         return "tool input must be an object"
-    schema = tool["input_schema"]
     for key in schema.get("required", []):
         if schema["properties"][key].get("type") == "array":
             if not isinstance(args.get(key), list) or not args[key]:
