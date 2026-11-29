@@ -1,0 +1,38 @@
+{
+ "intro": {
+  "duration": 11.52
+ },
+ "edit": {
+  "duration": 5.224
+ },
+ "disk": {
+  "duration": 6.87
+ },
+ "history": {
+  "duration": 12.095
+ },
+ "diff": {
+  "duration": 6.949
+ },
+ "tag": {
+  "duration": 9.874
+ },
+ "change": {
+  "duration": 4.467
+ },
+ "compare": {
+  "duration": 5.773
+ },
+ "restore": {
+  "duration": 9.77
+ },
+ "mirror": {
+  "duration": 9.404
+ },
+ "gitlog": {
+  "duration": 12.46
+ },
+ "outro": {
+  "duration": 8.15
+ }
+}
