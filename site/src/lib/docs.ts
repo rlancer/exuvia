@@ -130,6 +130,13 @@ const PAGES: PageSpec[] = [
     summary: "Reading a big graph: stages that fold into one card, views drawn with what they read, lineage, what is running now, and a Notebook layout that reads the graph top to bottom.",
   },
   {
+    slug: "documents",
+    group: "Build",
+    source: { heading: "Documents: the project's README and its plan" },
+    title: "Documents",
+    summary: "A README, a plan, a decision log and notes kept with the project: the Docs tab, links into the graph, versions, and the agent's tools for them.",
+  },
+  {
     slug: "downloads",
     group: "Build",
     source: { heading: "Downloads" },

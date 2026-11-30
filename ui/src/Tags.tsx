@@ -247,6 +247,7 @@ export function TagBrowser(props: {
       const t = restoreTarget(what);
       if (!t || !what.hash) return;
       if (t.kind === "node") await api.restoreNode(t.name, what.hash);
+      else if (t.kind === "doc") await api.restoreDoc(t.path, what.hash);
       else await api.restoreViewFile(t.name, t.path, what.hash);
       setConfirm(null);
       setReload((n) => n + 1);

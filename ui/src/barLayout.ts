@@ -23,7 +23,8 @@ export interface BarLayout {
 export const BAR = {
   padding: 32,
   gap: 12,
-  tabs: 152,
+  /** Graph, Views and Docs, with their counts. */
+  tabs: 240,
   toggleLabels: 173,
   toggleIcons: 66,
   /** One state's dot, number and word ("9 fresh"). */

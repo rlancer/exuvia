@@ -31,6 +31,19 @@ HELPER_DIR = "lib"
 HELPER_MAX_BYTES = 512 * 1024
 _MODULE_PART = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
+# Project documents: Markdown for people (the working plan, a decision log,
+# open caveats) under ``docs/``, and a ``README.md`` at the root that says
+# what the project is for. Versioned like code, read and written by the
+# workbench, the API and the agent. ``AGENTS.md`` is not one: it is the
+# agent's instructions, appended to its system prompt.
+DOC_DIR = "docs"
+README = "README.md"
+DOC_MAX_BYTES = 512 * 1024
+_DOC_PART = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")  # no leading dot: no `..`, no hidden files
+# `[[node:risk_model]]`, `[[view:status_board]]`, `[[doc:plan]]`, optionally
+# `[[node:risk_model|the risk model]]` for the words shown.
+DOC_LINK = re.compile(r"\[\[(node|view|doc):([^\]|\n]+?)(?:\|([^\]\n]*))?\]\]")
+
 # Views: custom UI over node outputs, one folder per view under ``views/``
 # with a ``view.json`` manifest and source files. A view only reads the
 # outputs of the nodes its manifest lists; nothing in it ever runs as compute.
@@ -246,11 +259,13 @@ class Project:
         self.nodes_dir = self.root / "nodes"
         self.lib_dir = self.root / HELPER_DIR
         self.views_dir = self.root / VIEW_DIR
+        self.docs_dir = self.root / DOC_DIR
         self.state_dir = self.root / ".exuvia"
         self.nodes_dir.mkdir(parents=True, exist_ok=True)
         # Both exist so the file watcher can watch them.
         self.lib_dir.mkdir(parents=True, exist_ok=True)
         self.views_dir.mkdir(parents=True, exist_ok=True)
+        self.docs_dir.mkdir(parents=True, exist_ok=True)
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.config = self._load_config()
 
@@ -533,6 +548,64 @@ class Project:
         while parent != self.lib_dir and not any(parent.iterdir()):
             parent.rmdir()
             parent = parent.parent
+
+    # -- documents (README.md, docs/**/*.md) ----------------------------------
+    def doc_file(self, ref: str) -> tuple[str, Path]:
+        """The path a document reference names (see ``doc_path``) and its
+        file. ValueError for a bad reference or a symlink out of the project."""
+        rel = doc_path(ref)
+        path = self.root / rel
+        base = self.root if rel == README else self.docs_dir
+        if not path.resolve().is_relative_to(base.resolve()):
+            raise ValueError(f"{rel} resolves outside {'the project' if rel == README else DOC_DIR + '/'}")
+        return rel, path
+
+    def doc_files(self) -> list[str]:
+        """Every document as a project-relative path: README.md first, then docs/ in order."""
+        out = [README] if (self.root / README).is_file() else []
+        for p in sorted(self.docs_dir.rglob("*.md")) if self.docs_dir.is_dir() else []:
+            rel = p.relative_to(self.root).as_posix()
+            try:
+                if doc_path(rel) == rel and p.is_file():
+                    out.append(rel)
+            except ValueError:
+                continue
+        return out
+
+    def read_doc(self, ref: str) -> tuple[str, str]:
+        """``(path, text)``; KeyError when there is no such document."""
+        rel, path = self.doc_file(ref)
+        if not path.is_file():
+            raise KeyError(rel)
+        return rel, path.read_text(encoding="utf-8")
+
+    def write_doc(self, ref: str, text: str) -> str:
+        rel, path = self.doc_file(ref)
+        if not isinstance(text, str):
+            raise ValueError("a document's text is a string")
+        if len(text.encode("utf-8")) > DOC_MAX_BYTES:
+            raise ValueError(f"documents are at most {DOC_MAX_BYTES // 1024} KB")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+        return rel
+
+    def delete_doc(self, ref: str) -> str:
+        rel, path = self.doc_file(ref)
+        if not path.is_file():
+            raise KeyError(rel)
+        path.unlink()
+        parent = path.parent  # drop folders under docs/ the delete left empty
+        while parent != self.docs_dir and parent.is_relative_to(self.docs_dir) and not any(parent.iterdir()):
+            parent.rmdir()
+            parent = parent.parent
+        return rel
+
+    def readme_summary(self) -> str:
+        """The README's first paragraph, plain text; empty without one."""
+        try:
+            return doc_summary((self.root / README).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            return ""
 
     # -- views (views/<name>/...) ---------------------------------------------
     def view_names(self) -> list[str]:
@@ -1140,6 +1213,103 @@ def _view_parts(rel: str) -> list[str]:
     if not parts[-1].endswith(VIEW_SUFFIXES):
         raise ValueError(f"view files are {', '.join(VIEW_SUFFIXES)}")
     return parts
+
+
+def doc_path(ref: Any) -> str:
+    """The project-relative path a document reference names: ``README.md``
+    (also ``README``, any case), or a Markdown file under ``docs/``, written
+    in full (``docs/plan.md``) or short (``plan``, ``plan.md``,
+    ``docs/plan``, ``research/notes``). ValueError for anything else."""
+    if not isinstance(ref, str) or not ref.strip():
+        raise ValueError("a document is README.md or a Markdown file under docs/, e.g. docs/plan.md")
+    ref = ref.strip()
+    if ref.lower() in ("readme", "readme.md"):
+        return README
+    parts = ref.split("/")
+    if parts[0] == DOC_DIR:
+        parts = parts[1:]
+    if parts and "." not in parts[-1]:
+        parts[-1] += ".md"  # `plan` is docs/plan.md
+    if not parts or len(parts) > 6 or not all(_DOC_PART.match(p) for p in parts) or not parts[-1].endswith(".md"):
+        raise ValueError(
+            "documents are README.md or Markdown files under docs/, e.g. docs/plan.md or docs/research/notes.md "
+            "(letters, digits, `_`, `-` and `.`; ending in .md)"
+        )
+    return "/".join([DOC_DIR, *parts])
+
+
+def doc_name(path: str) -> str:
+    """The short name of a document, as `[[doc:…]]` writes it: ``README``, ``plan``, ``research/notes``."""
+    if path == README:
+        return "README"
+    return path.removeprefix(f"{DOC_DIR}/").removesuffix(".md")
+
+
+def doc_title(text: str, path: str) -> str:
+    """A document's first ``#`` heading, else its short name."""
+    fence = False
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith(("```", "~~~")):
+            fence = not fence
+        elif not fence and s.startswith("# "):
+            return s[2:].strip().strip("#").strip() or doc_name(path)
+    return doc_name(path)
+
+
+def doc_summary(text: str, limit: int = 280) -> str:
+    """The first paragraph of prose in a Markdown document, as plain text: no
+    headings, code, HTML, images, tables or front matter, links reduced to
+    their words. What the hub shows under a project's name from its README."""
+    lines = text.splitlines()
+    if lines and lines[0].strip() == "---":  # YAML front matter
+        end = next((i for i, ln in enumerate(lines[1:], 1) if ln.strip() in ("---", "...")), None)
+        lines = lines[end + 1 :] if end else lines
+    para: list[str] = []
+    fence = comment = False
+    for line in lines:
+        s = line.strip()
+        if s.startswith(("```", "~~~")):
+            fence = not fence
+            if para:
+                break
+            continue
+        if fence:
+            continue
+        if comment or s.startswith("<!--"):
+            comment = "-->" not in s
+            continue
+        skip = (
+            not s
+            or s.startswith(("#", "<", "|", ">", "---", "***", "==="))
+            or re.fullmatch(r"(\[?!\[[^\]]*\]\([^)]*\)\]?(\([^)]*\))?\s*)+", s)  # a row of badges
+        )
+        if skip:
+            if para:
+                break
+            continue
+        para.append(s)
+    out = " ".join(para)
+    out = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", out)
+    out = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", out)
+    out = DOC_LINK.sub(lambda m: (m.group(3) or m.group(2)).strip(), out)
+    out = re.sub(r"(\*\*|__|`)", "", out)
+    out = re.sub(r"\s+", " ", out).strip()
+    if len(out) > limit:
+        out = out[: limit - 1].rsplit(" ", 1)[0].rstrip(",;:") + "…"
+    return out
+
+
+def doc_links(text: str) -> list[dict[str, str]]:
+    """Every `[[kind:target]]` link in a document, once each, in order."""
+    seen: set[tuple[str, str]] = set()
+    out = []
+    for m in DOC_LINK.finditer(text):
+        key = (m.group(1), m.group(2).strip())
+        if key not in seen:
+            seen.add(key)
+            out.append({"kind": key[0], "target": key[1]})
+    return out
 
 
 def _view_file(base: Path, rel: str) -> Path:

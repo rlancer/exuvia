@@ -110,6 +110,10 @@ class FileWrite(BaseModel):
     source: str
 
 
+class DocRestore(BaseModel):
+    hash: str
+
+
 class NodeCreate(BaseModel):
     name: str
     kind: str = "python"
@@ -687,6 +691,37 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
         except KeyError as e:
             raise HTTPException(404, f"no file {path}") from e
 
+    # -- documents (README.md, docs/**/*.md) --------------------------------------
+    def _doc_call(fn: Callable[..., Any], *args: Any) -> Any:
+        """A bad path is 400, a document that is not there 404."""
+        try:
+            return fn(*args)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        except KeyError as e:
+            raise HTTPException(404, f"no document {e.args[0]}") from e
+
+    @r.get("/docs")
+    def docs_list(ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """The project's README.md and its documents under ``docs/``."""
+        return {"docs": ctx.ws.docs()}
+
+    @r.get("/docs/{path:path}")
+    def doc_get(path: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        return _doc_call(ctx.ws.read_doc, path)
+
+    @r.put("/docs/{path:path}")
+    def doc_put(path: str, body: FileWrite, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        return _doc_call(ctx.ws.write_doc, path, body.source)
+
+    @r.delete("/docs/{path:path}")
+    def doc_delete(path: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        return _doc_call(ctx.ws.delete_doc, path)
+
+    @r.post("/docs-restore/{path:path}")
+    def doc_restore(path: str, body: DocRestore, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        return _doc_call(ctx.ws.restore_doc, path, body.hash)
+
     # -- views (views/<name>/: a manifest + UI source files) -----------------------
     def _view_call(fn: Callable[..., Any], *args: Any) -> Any:
         """Bad names and paths are 400, a view or file that is not there 404."""
@@ -1185,21 +1220,23 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
         view: str | None = None,
         limit: int = 200,
         after: str | None = None,
+        path: str | None = None,
         ctx: Ctx = Depends(get_ctx),
     ) -> list[dict[str, Any]]:
         """Saved versions of the project's code, newest first; ``node``
-        narrows to one node, ``view`` to one view's files (deleted ones included).
+        narrows to one node, ``view`` to one view's files (deleted ones
+        included), ``path`` to one file.
         ``after`` (a revision id, or empty for the first) instead pages
         through every revision oldest first, from the one after it."""
         limit = min(max(limit, 1), 1000)
         if after is not None:
-            if node or view:
-                raise HTTPException(400, "after pages through every revision: give it without node or view")
+            if node or view or path:
+                raise HTTPException(400, "after pages through every revision: give it without node, view or path")
             try:
                 return ctx.ws.store.code_revisions_after(after or None, limit)
             except KeyError:
                 raise HTTPException(404, f"no revision {after}") from None
-        return ctx.ws.code_revisions(node=node, view=view, limit=limit)
+        return ctx.ws.code_revisions(node=node, view=view, path=path, limit=limit)
 
     @r.get("/code/blobs/{digest}")
     def code_blob(digest: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:

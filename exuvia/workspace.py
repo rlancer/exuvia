@@ -73,7 +73,10 @@ from .packages import Packages, missing_package
 from .keys import KeyViolation, enforce_file
 from .partitioned import Manifest, PartitionError, Writer, commit, in_range, prune, sort_values
 from .pushing import save_pushed
-from .project import NODE_SUFFIXES, VIEW_DIR, VIEW_MANIFEST, Graph, Node, Project, View, _hash, _validate_cron, check_stage, same_code
+from .project import (
+    NODE_SUFFIXES, VIEW_DIR, VIEW_MANIFEST, Graph, Node, Project, View, _hash, _validate_cron, check_stage, doc_links,
+    doc_name, doc_path, doc_title, same_code,
+)
 from . import outputs
 from .outputs import jsonable, lock_outputs, output_parts, outputs_connection  # noqa: F401 - lock_outputs, outputs_connection: re-exported
 from .runner import PART_EXT, PART_NAME, finite
@@ -98,6 +101,9 @@ RETRY = "retry"
 OK = ("success", "cached")
 # Project files besides nodes/ whose versions are kept as code revisions.
 VERSIONED_FILES = ("exuvia.json", "AGENTS.md", "pyproject.toml", "package.json")
+# The root files a change on disk reloads the project for, as soon as it is
+# made (Workspace._watch_files); the others are seen at the next reload.
+WATCHED_ROOT_FILES = frozenset({"README.md", "AGENTS.md", "exuvia.json"})
 # A code tag's name: what git takes as a tag (`exuvia mirror` makes one of
 # each), kept short and plain: v1, v1.2.0, q3-review, before_refactor.
 TAG_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9_])?")
@@ -287,6 +293,8 @@ class Workspace:
             files[rel] = (None, None, root / rel)
         for view, rel in self.project.all_view_files():  # views/<name>/...
             files[rel] = (None, view, root / rel)
+        for rel in self.project.doc_files():  # README.md and docs/**/*.md
+            files[rel] = (None, None, root / rel)
         for name in VERSIONED_FILES:
             p = root / name
             if p.is_file():
@@ -319,13 +327,13 @@ class Workspace:
         return n
 
     def code_revisions(
-        self, node: str | None = None, limit: int = 200, *, view: str | None = None
+        self, node: str | None = None, limit: int = 200, *, view: str | None = None, path: str | None = None
     ) -> list[dict[str, Any]]:
-        """Saved versions newest first (one node's, one view's files, or every file's)."""
+        """Saved versions newest first (one node's, one view's files, one file's, or every file's)."""
         current = self._current_hashes()
         return [
             {**r, "current": r["hash"] is not None and current.get(r["path"]) == r["hash"]}
-            for r in self.store.code_revisions(node=node, view=view, limit=limit)
+            for r in self.store.code_revisions(node=node, view=view, path=path, limit=limit)
         ]
 
     def code_source(self, digest: str) -> str | None:
@@ -473,36 +481,59 @@ class Workspace:
         of the 40 tokens that every sync route and streamed answer of the
         server shares, and with 40 projects loaded each of those would wait
         for a watcher's 5 seconds to run out."""
-        from watchfiles import watch
+        from watchfiles import Change, watch
 
         # Helpers count too: an edit in lib/ changes the code hash of every
         # node that imports it.
         # Views too: their files are versioned like node files.
-        dirs = (self.project.nodes_dir, self.project.lib_dir, self.project.views_dir)
+        # Documents too (docs/).
+        dirs = (self.project.nodes_dir, self.project.lib_dir, self.project.views_dir, self.project.docs_dir)
+        root = self.project.root
+
+        # And the files at the root that people edit by hand: the README,
+        # AGENTS.md and exuvia.json. The root is watched on its own and not
+        # recursively, since under it .exuvia/ (run history, outputs) changes
+        # all the time. pyproject.toml and package.json are left to the
+        # reload that follows exuvia's own edits of them: `uv add` rewrites
+        # pyproject.toml while it resolves (and puts it back on a failure),
+        # without the edit lock, so a watcher would record those steps as
+        # hand edits.
+        def at_root(change: Change, path: str) -> bool:
+            p = Path(path)
+            return p.parent == root and p.name in WATCHED_ROOT_FILES
+
         loop = asyncio.get_running_loop()
-        done: asyncio.Future[None] = loop.create_future()
 
-        def ended(error: BaseException | None) -> None:
-            if done.done():
-                return
-            if error is None:
-                done.set_result(None)
-            else:
-                done.set_exception(error)
+        def watching(paths: tuple[Path, ...], name: str, **options: Any) -> asyncio.Future[None]:
+            done: asyncio.Future[None] = loop.create_future()
 
-        def run() -> None:
-            error: BaseException | None = None
-            try:
-                # The reload runs on this thread: it may wait for an API or
-                # agent edit to finish.
-                for _ in watch(*dirs, debounce=200, stop_event=stop, raise_interrupt=False):
-                    self.reload()
-            except BaseException as e:  # noqa: BLE001 - handed to the task that awaits it
-                error = e
-            with suppress(RuntimeError):  # the loop closed first
-                loop.call_soon_threadsafe(ended, error)
+            def ended(error: BaseException | None) -> None:
+                if done.done():
+                    return
+                if error is None:
+                    done.set_result(None)
+                else:
+                    done.set_exception(error)
 
-        threading.Thread(target=run, daemon=True, name=f"exuvia-watch-{self.project.root.name}").start()
+            def run() -> None:
+                error: BaseException | None = None
+                try:
+                    # The reload runs on this thread: it may wait for an API
+                    # or agent edit to finish.
+                    for _ in watch(*paths, debounce=200, stop_event=stop, raise_interrupt=False, **options):
+                        self.reload()
+                except BaseException as e:  # noqa: BLE001 - handed to the task that awaits it
+                    error = e
+                with suppress(RuntimeError):  # the loop closed first
+                    loop.call_soon_threadsafe(ended, error)
+
+            threading.Thread(target=run, daemon=True, name=f"exuvia-{name}-{root.name}").start()
+            return done
+
+        done = asyncio.gather(
+            watching(dirs, "watch"),
+            watching((root,), "watch-root", recursive=False, watch_filter=at_root),
+        )
         try:
             await asyncio.shield(done)
         except asyncio.CancelledError:
@@ -1111,6 +1142,79 @@ class Workspace:
             self.project.delete_helper(rel)
             self.reload()
         return {"deleted": rel, "was_used_by": users}
+
+    # -- documents (README.md, docs/**/*.md) --------------------------------
+    def doc_link_problems(self, text: str) -> list[str]:
+        """The `[[kind:target]]` links in ``text`` that name nothing in the project."""
+        docs = {doc_name(p) for p in self.project.doc_files()}
+        out = []
+        for link in doc_links(text):
+            kind, target = link["kind"], link["target"]
+            if kind == "node":
+                ok = target in self.graph.nodes
+            elif kind == "view":
+                ok = target in self.graph.views
+            else:
+                try:
+                    ok = doc_name(doc_path(target)) in docs
+                except ValueError:
+                    ok = False
+            if not ok:
+                out.append(f"[[{kind}:{target}]]")
+        return out
+
+    def docs(self) -> list[dict[str, Any]]:
+        """Every document: path, short name, title and size."""
+        out = []
+        for rel in self.project.doc_files():
+            try:
+                text = (self.project.root / rel).read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            out.append({
+                "path": rel,
+                "name": doc_name(rel),
+                "title": doc_title(text, rel),
+                "bytes": len(text.encode("utf-8")),
+            })
+        return out
+
+    def read_doc(self, ref: str) -> dict[str, Any]:
+        """Raises KeyError (no such document) or ValueError (not a document path)."""
+        rel, text = self.project.read_doc(ref)
+        return {"path": rel, "name": doc_name(rel), "title": doc_title(text, rel), "source": text}
+
+    def write_doc(self, ref: str, text: str) -> dict[str, Any]:
+        """Write a document. ``broken_links`` are its `[[…]]` links that name
+        nothing (it is still written, so a plan can name a node before it exists)."""
+        with self.editing():
+            rel = self.project.write_doc(ref, text)
+            self.reload()
+        return {
+            "path": rel,
+            "name": doc_name(rel),
+            "bytes": len(text.encode("utf-8")),
+            "broken_links": self.doc_link_problems(text),
+        }
+
+    def delete_doc(self, ref: str) -> dict[str, Any]:
+        with self.editing():
+            rel = self.project.delete_doc(ref)
+            self.reload()
+        return {"deleted": rel}
+
+    def restore_doc(self, ref: str, digest: str) -> dict[str, Any]:
+        """Write a recorded version of a document back (a deleted one comes
+        back). KeyError when no such version was recorded."""
+        rel = doc_path(ref)
+        source = self.store.code_source(digest)
+        if source is None or self.store.code_revision_of(digest, path=rel) is None:
+            raise KeyError(f"no saved version {digest} of {rel}")
+        with acting_as("restore"):
+            with self.editing():
+                self.project.write_doc(rel, source)
+                self.reload()
+        return self.read_doc(rel)
 
     def is_fresh(self, name: str, params: dict[str, Any] | None = None) -> bool:
         return self.status(params).get(name, {}).get("state") == "fresh"

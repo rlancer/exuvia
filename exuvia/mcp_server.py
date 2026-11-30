@@ -460,7 +460,10 @@ def hub_instructions(url: str, projects: list[dict[str, Any]] | str) -> str:
     elif not projects:
         listing = "It has no projects yet: create_project makes one."
     else:
-        rows = "\n".join(f"- {p['id']}: {p['name']} ({p['nodes']} nodes)" for p in projects)
+        rows = "\n".join(
+            f"- {p['id']}: {p['name']} ({p['nodes']} nodes)" + (f": {p['description']}" if p.get("description") else "")
+            for p in projects
+        )
         listing = f"Its projects:\n{rows}"
     return (
         f"An exuvia hub at {url}: many exuvia projects (DAG workbenches of Python and SQL nodes), each "

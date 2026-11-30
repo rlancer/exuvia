@@ -353,7 +353,7 @@ def _xlsx(stream: "ArrowStream", path: Path, sheet: str) -> None:
 
 def code_files(project: "Project", graph: Any, node: str | None = None, view: str | None = None) -> list[str]:
     """The project-relative paths a code archive holds: every node, helper,
-    view and root project file; with ``node``, that node and the helpers it
+    view, document and root project file; with ``node``, that node and the helpers it
     imports; with ``view``, that view's files. Raises KeyError for a node or
     view that is not there."""
     from .project import VIEW_DIR
@@ -372,6 +372,7 @@ def code_files(project: "Project", graph: Any, node: str | None = None, view: st
     out += [p.relative_to(project.root).as_posix() for p in project.node_files()]
     out += project.helper_files()
     out += [rel for _, rel in project.all_view_files()]
+    out += [rel for rel in project.doc_files() if rel not in out]  # docs/ (README.md is a root file)
     return out
 
 

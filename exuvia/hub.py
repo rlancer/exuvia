@@ -142,7 +142,13 @@ class Hub:
         for pid in self.ids():
             ctx = self._ctxs.get(pid)
             project = ctx.ws.project if ctx else Project(self.root / pid)
-            out.append({"id": pid, "name": project.name, "nodes": len(project.node_files()), "loaded": ctx is not None})
+            out.append({
+                "id": pid,
+                "name": project.name,
+                "nodes": len(project.node_files()),
+                "loaded": ctx is not None,
+                "description": project.readme_summary(),
+            })
         return out
 
     def files_changed(self, project_id: str) -> float | None:

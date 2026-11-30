@@ -46,7 +46,9 @@ describe("reading code revisions", () => {
     expect(paths(revs)).toEqual(["nodes/a.py", "nodes/b.py", "views/board/App.tsx"]);
   });
 
-  it("restores nodes and view files, not other files", () => {
+  it("restores nodes, view files and documents, not other files", () => {
+    expect(restoreTarget(rev("docs/plan.md", "x"))).toEqual({ kind: "doc", path: "docs/plan.md" });
+    expect(restoreTarget(rev("README.md", "x"))).toEqual({ kind: "doc", path: "README.md" });
     expect(restoreTarget(a2)).toEqual({ kind: "node", name: "a" });
     expect(restoreTarget(v1)).toEqual({ kind: "view", name: "board", path: "App.tsx" });
     expect(restoreTarget(rev("lib/util.py", "x"))).toBeNull();

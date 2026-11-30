@@ -43,11 +43,27 @@ describe("buildTree", () => {
   });
 
   it("marks a view's own folder", () => {
-    const views = buildTree(files)[2];
+    const views = buildTree(files)[2] as TreeDir;
     const board = views.children[0] as TreeDir;
     expect(board.view).toBe("board");
     expect((board.children[0] as TreeDir).view).toBeUndefined();
     expect(countFiles(views)).toBe(4);
+  });
+
+  it("puts a root file first and docs/ last", () => {
+    const withDocs = projectFiles([node("prices", "nodes/prices.py")], [], [], [
+      { path: "README.md", name: "README", title: "x", bytes: 1 },
+      { path: "docs/plan.md", name: "plan", title: "x", bytes: 1 },
+      { path: "docs/research/notes.md", name: "research/notes", title: "x", bytes: 1 },
+    ]);
+    expect(withDocs[1]).toEqual({ kind: "doc", path: "README.md" });
+    expect(shape(buildTree(withDocs))).toEqual([
+      "README.md",
+      { "nodes/": ["prices.py"] },
+      { "views/": [] },
+      { "docs/": [{ "research/": ["notes.md"] }, "plan.md"] },
+    ]);
+    expect(shape(buildTree(withDocs, "readme"))).toEqual(["README.md"]);
   });
 
   it("keeps nodes/ and views/ when empty, and lib/ only with a helper", () => {

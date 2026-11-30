@@ -144,6 +144,7 @@ export function HistoryBrowser(props: {
     setErr(null);
     try {
       if (t.kind === "node") await api.restoreNode(t.name, rev.hash);
+      else if (t.kind === "doc") await api.restoreDoc(t.path, rev.hash);
       else await api.restoreViewFile(t.name, t.path, rev.hash);
       setConfirm(null);
       setDeletedOnly(false);
@@ -263,7 +264,7 @@ export function HistoryBrowser(props: {
                 onClick={() => setConfirm(sel)}
               />
             ) : (
-              <Tooltip content={canEdit ? "Only node and view files can be restored from the workbench" : "You can view this project but not change it"}>
+              <Tooltip content={canEdit ? "Only nodes, view files and documents can be restored from the workbench" : "You can view this project but not change it"}>
                 <Text type="supporting" color="secondary" xstyle={historyFrame.fixed}>
                   read-only
                 </Text>

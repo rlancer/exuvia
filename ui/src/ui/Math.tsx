@@ -1,6 +1,14 @@
 import katex from "katex";
 import "katex/dist/katex.min.css";
+import * as stylex from "@stylexjs/stylex";
 import { colorVars } from "@astryxdesign/core/theme/tokens.stylex";
+
+const styles = stylex.create({
+  // KaTeX lifts sub- and superscripts with invisible struts taller than the
+  // line, which sit over the line above: without this a link there can't be
+  // clicked. Maths is not interactive, so it lets the pointer through.
+  through: { pointerEvents: "none" },
+});
 
 /**
  * A `$…$` or `$$…$$` expression typeset by KaTeX. Its own chunk, with KaTeX's
@@ -19,5 +27,9 @@ export default function MathExpression({ value, display }: { value: string; disp
     // No rule or space wider than a line: `\rule{200em}{1em}` must not stretch the page.
     maxSize: 40,
   });
-  return display === "block" ? <div dangerouslySetInnerHTML={{ __html: html }} /> : <span dangerouslySetInnerHTML={{ __html: html }} />;
+  return display === "block" ? (
+    <div {...stylex.props(styles.through)} dangerouslySetInnerHTML={{ __html: html }} />
+  ) : (
+    <span {...stylex.props(styles.through)} dangerouslySetInnerHTML={{ __html: html }} />
+  );
 }

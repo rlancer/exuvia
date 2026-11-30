@@ -182,6 +182,16 @@ export interface HelperFile {
   used_by: string[];
 }
 
+/** A project document (`GET /api/docs`): README.md or Markdown under docs/ (exuvia/workspace.py `docs`). */
+export interface ProjectDoc {
+  path: string;
+  /** As `[[doc:…]]` names it: `README`, `plan`, `research/notes`. */
+  name: string;
+  /** Its first `#` heading, else its name. */
+  title: string;
+  bytes: number;
+}
+
 /** One requirement in the project's pyproject.toml, and what is installed for it. */
 export interface PackageRow {
   requirement: string;
@@ -491,6 +501,9 @@ export class ApiError extends Error {
  * Send one request to a project API path; an error answer is thrown as an {@link ApiError}.
  * Code it changes is recorded as saved from the `ui` (the revision's `origin`), not `api`.
  */
+/** A document's path in a URL: each part escaped, the slashes kept. */
+const docUrl = (path: string) => path.split("/").map(encodeURIComponent).join("/");
+
 function send(method: string, url: string, body?: unknown, accept?: string): Promise<Response> {
   return sendTo(method, apiUrl(url), body, accept, undefined, UI_ORIGIN);
 }
@@ -615,6 +628,13 @@ export const api = {
   /** Write a helper (`lib/stats.py`); `parse_error` is set when it is not valid Python (it is written all the same). */
   saveHelper: (path: string, source: string) =>
     req<HelperFile & { parse_error: string | null }>("PUT", `/api/files/${path.split("/").map(encodeURIComponent).join("/")}`, { source }),
+  docs: () => req<{ docs: ProjectDoc[] }>("GET", "/api/docs"),
+  doc: (path: string) => req<Omit<ProjectDoc, "bytes"> & { source: string }>("GET", `/api/docs/${docUrl(path)}`),
+  /** Write a document; `broken_links` are its `[[kind:name]]` links that name nothing (it is written all the same). */
+  saveDoc: (path: string, source: string) =>
+    req<{ path: string; name: string; bytes: number; broken_links: string[] }>("PUT", `/api/docs/${docUrl(path)}`, { source }),
+  deleteDoc: (path: string) => req<{ deleted: string }>("DELETE", `/api/docs/${docUrl(path)}`),
+  restoreDoc: (path: string, hash: string) => req<{ path: string }>("POST", `/api/docs-restore/${docUrl(path)}`, { hash }),
   save: (name: string, source: string) => req<Project>("PUT", `/api/nodes/${name}`, { source }),
   create: (b: { name: string; kind: string; deps: string[]; description: string }) =>
     req<Project>("POST", "/api/nodes", b),
@@ -945,6 +965,8 @@ export interface HubProject {
   name: string;
   nodes: number;
   loaded: boolean;
+  /** The first paragraph of its README.md, as plain text; empty without one. */
+  description?: string;
   /** With sharing on: the caller's role, the owner, general access, and whether it is shared by name or link. */
   access?: Role;
   owner?: Person | null;

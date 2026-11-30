@@ -27,7 +27,7 @@ from .envvars import EnvError
 from .npm import NpmError
 from .npm import declared as npm_declared
 from .packages import PackagesError, agent_mode, missing_package
-from .project import NODE_NAME, NODE_SUFFIXES, coerce_param
+from .project import NODE_NAME, NODE_SUFFIXES, README, coerce_param, doc_path, doc_summary
 from .report import log_tail, node_report
 from .workspace import Workspace, acting_as
 
@@ -198,6 +198,101 @@ TOOL_SPECS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "list_docs",
+        "read_only": True,
+        "handler": "_doc_tool",
+        "description": (
+            "List the project's documents: its `README.md` (what the project is for, who owns it, where to start) "
+            "and the Markdown files under `docs/` (the working plan, the decision log, open caveats), with each "
+            "one's title and size. Read the README and the plan before changing a project that has them."
+        ),
+        "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "read_doc",
+        "read_only": True,
+        "handler": "_doc_tool",
+        "description": "Return the Markdown of one project document, e.g. `README.md` or `docs/plan.md` (`plan` for short).",
+        "input_schema": {
+            "type": "object",
+            "properties": {"path": {"type": "string", "description": "README.md, or a document under docs/: `docs/plan.md`, or just `plan`"}},
+            "required": ["path"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "write_doc",
+        "read_only": False,
+        "handler": "_doc_tool",
+        "description": (
+            "Create or overwrite a project document: `README.md` at the root, or a Markdown file under `docs/` "
+            "(`docs/plan.md`, `docs/decisions.md`). `source` is the whole document. Teammates read it in the "
+            "workbench, rendered with the same Markdown and maths as node docstrings; every save is a revision. "
+            "Link to the graph with `[[node:<name>]]`, `[[view:<name>]]` and `[[doc:<name>]]`; the result lists "
+            "`broken_links` that name nothing yet. To change part of a document, use edit_doc."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "README.md, or a document under docs/: `docs/plan.md`, or just `plan`"},
+                "source": {"type": "string"},
+            },
+            "required": ["path", "source"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "edit_doc",
+        "read_only": False,
+        "handler": "_doc_tool",
+        "description": (
+            "Change part of a project document by exact string replacement, instead of resending it with "
+            "write_doc (e.g. tick off a step of the plan, or add an entry to the decision log). `old_string` must "
+            "appear exactly once unless `replace_all` is set. Returns a unified diff of the change."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "README.md, or a document under docs/: `docs/plan.md`, or just `plan`"},
+                "old_string": {"type": "string", "description": "Text to replace, copied exactly from the document"},
+                "new_string": {"type": "string", "description": "What replaces it"},
+                "replace_all": {
+                    "type": "boolean",
+                    "description": "Replace every occurrence; otherwise `old_string` must appear exactly once",
+                },
+            },
+            "required": ["path", "old_string", "new_string"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "delete_doc",
+        "read_only": False,
+        "handler": "_doc_tool",
+        "description": "Delete a project document. Only when the user asked for it.",
+        "input_schema": {
+            "type": "object",
+            "properties": {"path": {"type": "string"}},
+            "required": ["path"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "restore_doc",
+        "read_only": False,
+        "handler": "_doc_tool",
+        "description": (
+            "Make a saved version of a project document current again (also brings back a deleted one), by the "
+            "hash list_revisions with `path` gave. The restore is itself saved as a new version."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"path": {"type": "string"}, "hash": {"type": "string"}},
+            "required": ["path", "hash"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "list_revisions",
         "read_only": True,
         "handler": "_tool_list_revisions",
@@ -214,6 +309,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "properties": {
                 "name": {"type": "string", "description": "a node name"},
                 "view": {"type": "string", "description": "a view name, instead of `name`"},
+                "path": {"type": "string", "description": "one file, e.g. a document (`docs/plan.md`), instead of `name`"},
             },
             "additionalProperties": False,
         },
@@ -816,6 +912,9 @@ TOOL_SPECS: list[dict[str, Any]] = [
 ]
 
 
+# A README up to this many characters goes into the guide whole; a longer one by its first paragraph.
+README_IN_GUIDE = 6000
+
 _SPECS = {t["name"]: t for t in TOOL_SPECS}
 # What a model and an MCP client see of each tool.
 TOOLS: list[dict[str, Any]] = [{k: t[k] for k in ("name", "description", "input_schema")} for t in TOOL_SPECS]
@@ -959,7 +1058,7 @@ def rolling_vol(returns):
 - Add a `chart` when a node's output is naturally visual (time series, distributions, rankings).
 - Imports go inside the function or at module top; available packages: {packages}; `list_packages` with `environment: true` lists every installed package and its version. Do not pip install. A package that is not listed goes in the project's `pyproject.toml` under `[project] dependencies`, which exuvia installs from: {packages_how}
 - Only delete or rename nodes when asked. Keep edits minimal when changing an existing node: change part of a node or helper with edit_node / edit_file (exact string replacement; the result shows the diff) rather than resending the whole file with write_node / write_file.
-- Every save of a node, view file, `lib/` helper or config file is kept as a revision: list_revisions and read_revision show old code, restore_node and restore_view_file bring a version back (itself saved as a new version). A tag names the whole project's code at one save, like a git tag: list_tags, and read_tag to compare a tag with the code now. Create or delete a tag only when the user asks (e.g. "tag this as v1" before a big change).
+- Every save of a node, view file, `lib/` helper, document or config file is kept as a revision: list_revisions and read_revision show old code, restore_node and restore_view_file bring a version back (itself saved as a new version). A tag names the whole project's code at one save, like a git tag: list_tags, and read_tag to compare a tag with the code now. Create or delete a tag only when the user asks (e.g. "tag this as v1" before a big change).
 - For anything about exuvia this guide does not cover (the `exuvia` command line and its options, updating exuvia, deploying it, hubs, auth and tokens, executors, package indexes, the HTTP API, MCP setup, the code's history in git), read `docs` before you answer or act: it is the documentation of the installed version. Do not answer those from memory, and do not guess at commands or flags.
 - The code's whole history as git commits (to browse with git, keep on GitHub or any git remote, or back up off the server) is the `exuvia mirror` command, run in the user's own terminal so it pushes with their own git or `gh` sign-in. Read `docs` with topic `The history in git` for the command and its options, then give the user the command for this project: `--url` with the project's address (the workbench address they open, `<hub>/p/<project>` on a hub; ask them if you don't know it), `--remote` or `--github`, and their agent token in `EXUVIA_API_TOKEN`. Run it yourself only when you have a shell on the user's machine and they asked you to. Never ask for, store or write a git token: their git already has one.
 - `version` says which exuvia is running, how it was installed, whether a newer release is out and the exact command that updates it. Use it when the user asks about the version or updating, or when something they want is not in this version's `docs`. Update exuvia only when the user asks.
@@ -974,6 +1073,12 @@ def rolling_vol(returns):
 - Data comes from `exuvia`: `useTable(node)` / `useJson(node)` (a read node's current output; `useTable("fit.coefs")` for one output of a node with several), `useQuery(sql)` (DuckDB over the read nodes only, `<node>__runs` for history), each `{data, error, loading}` and reloading when an output changes; `rows(table)` turns an Arrow table into plain objects (a date column becomes `"YYYY-MM-DD"` strings and a timestamp ISO strings, ready for a Vega-Lite `"temporal"` field; 64-bit integers become numbers); `useParams()` gives `[values, setParams, declared]` (setting parameters changes what is shown, it never runs nodes); `useDark()`; `useRefreshing(node?)` (true while a read node is being re-run, e.g. a live node refreshing as the view opened: show a small "updating" note rather than blanking the view); `download(node | {sql}, format)` saves a read node's output or a query's whole result as csv, xlsx, parquet or json (for a download button). Style with the page's CSS variables (`var(--text)`, `--muted`, `--line`, `--panel`, `--accent`, `--mono`), which follow light and dark mode.
 - The canvas draws every view as a small card under the nodes it reads. `canvas: true` in the manifest (write_view) pins the view on the canvas instead, rendered live in a card (`{"width": 560, "height": 360}` sets its size; the Notebook layout renders it too, after the last node it reads): for an overview of what the whole graph does, such as a status board or a summary of the latest results.
 - Only write views when the user asks for one.
+
+## Documents
+- A project keeps its own Markdown documents for people: a `README.md` at the root (what the project is for, who owns it, its data sources, which views to open first, how the stages fit together; the hub shows its first paragraph under the project's name) and files under `docs/` (the working plan, a decision log, open caveats, research notes). They are not instructions to you: those are the project notes (`AGENTS.md`), below.
+- list_docs lists them and read_doc reads one. When a project has a plan or a decision log, read it before a change of any size, and keep it current as you work: tick off what is done, add the decision and why, note a new caveat, with edit_doc rather than rewriting the file. Write a README or a plan when the user asks, or when a project grows past a few nodes and has none (offer first).
+- Teammates read documents in the workbench (the side panel's Files, and the top of the Notebook layout for the README), rendered with the same Markdown and maths as node docstrings, and edit them there. Every save is a revision, mirrored with the code: list_revisions with `path`, restore_doc.
+- Link a document to the graph with `[[node:<name>]]`, `[[view:<name>]]` and `[[doc:<name>]]` (`[[node:risk_model|the risk model]]` for other words): each opens what it names. write_doc and edit_doc list `broken_links` that name nothing.
 
 ## Stages
 - A stage is one step of the graph (ingest, features, models, reports): one labelled region on the canvas that the user can collapse into a single card with the stage's combined state, so a large graph reads as a few steps. Stages are also the sections of the Notebook layout, which reads the graph top to bottom as a document of cells (each node's docstring, code and output); a stage's `description` is its section's text. Stages are stored in exuvia.json and change no node file, so arranging nodes in stages never makes an output stale.
@@ -1179,13 +1284,18 @@ class Agent:
 
     def _tool_list_revisions(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
         ws = self.ws
-        view, node = args.get("view"), args.get("name")
-        if bool(view) == bool(node):
-            return False, "give either `name` (a node) or `view`", {}
-        revs = ws.code_revisions(node=node, view=view, limit=50)
+        view, node, path = args.get("view"), args.get("name"), args.get("path")
+        if sum(map(bool, (view, node, path))) != 1:
+            return False, "give one of `name` (a node), `view` or `path` (a file)", {}
+        if path:
+            try:
+                path = doc_path(path) if path.endswith(".md") or "/" not in path else path
+            except ValueError:
+                pass
+        revs = ws.code_revisions(node=node, view=view, path=path, limit=50)
         if not revs:
-            return False, f"no saved versions of {view or node}", {}
-        return True, json.dumps(revs, default=str), {"view": view} if view else {"node": node}
+            return False, f"no saved versions of {view or node or path}", {}
+        return True, json.dumps(revs, default=str), {"view": view} if view else {"node": node} if node else {"file": path}
 
     def _tool_restore_node(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
         ws = self.ws
@@ -1227,6 +1337,38 @@ class Agent:
             said = f"written, but it does not parse: {result['parse_error']}"
             return False, said + (f"\n{result['diff']}" if result.get("diff") else ""), {"file": path}
         return True, json.dumps(result), {"file": path}
+
+    def _doc_tool(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
+        ws = self.ws
+        if name == "list_docs":
+            return True, json.dumps(ws.docs()), {}
+        path = args["path"]
+        try:
+            if name == "read_doc":
+                info = ws.read_doc(path)
+                return True, info["source"], {"doc": info["path"]}
+            if name == "delete_doc":
+                return True, json.dumps(ws.delete_doc(path)), {}
+            if name == "restore_doc":
+                info = ws.restore_doc(path, args["hash"])
+                return True, f"restored {info['path']} to version {args['hash']}", {"doc": info["path"]}
+            if name == "edit_doc":
+                with ws.editing():  # read and write under one hold
+                    info = ws.read_doc(path)
+                    before = info["source"]
+                    after, count, error = apply_edit(before, args)
+                    if error:
+                        return False, f"{info['path']} not changed: {error}", {"doc": info["path"]}
+                    result = ws.write_doc(path, after)
+                result = {**result, "replacements": count, "diff": edit_diff(before, after, result["path"])}
+            else:
+                result = ws.write_doc(path, args["source"])
+        except ValueError as e:
+            return False, str(e), {}
+        except KeyError as e:
+            said = str(e.args[0])
+            return False, said if said.startswith("no ") else f"no document {said}", {}
+        return True, json.dumps(result), {"doc": result["path"]}
 
     def _tool_backfill(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
         ws = self.ws
@@ -1690,7 +1832,30 @@ class Agent:
             .replace("{view_packages}", _view_packages(ws.project.root))
             .replace("{params}", params)
             .replace("{notes}", f"\n\n## Project notes\n{notes}" if notes else "")
+            + self._docs_note()
         )
+
+    def _docs_note(self) -> str:
+        """The project's README and the list of its documents, for the end of
+        the guide: an agent learns what the project is for before it changes it."""
+        ws = self.ws
+        docs = ws.docs()
+        if not docs:
+            return ""
+        out = "\n\n## Project documents"
+        readme = next((d for d in docs if d["path"] == README), None)
+        if readme:
+            text = ws.read_doc(README)["source"].strip()
+            if len(text) <= README_IN_GUIDE:
+                out += f"\nThe project's README.md:\n\n<readme>\n{text}\n</readme>\n"
+            else:
+                out += f"\nThe project's README.md begins: {doc_summary(text)} (read_doc README.md for the rest)\n"
+        others = [d for d in docs if d["path"] != README]
+        if others:
+            out += "\nIn docs/ (read_doc before changing what they describe):\n" + "\n".join(
+                f"- `{d['path']}`: {d['title']} ({max(1, round(d['bytes'] / 1024))} KB)" for d in others
+            )
+        return out
 
     async def _loop(
         self, provider: Provider, history: list[Any], message: str, selected: str | None,
@@ -1823,7 +1988,10 @@ def _ui_input(name: str, args: dict[str, Any]) -> dict[str, Any]:
     if name == "write_file":
         src = args.get("source") or ""
         return {"path": args.get("path"), "lines": src.count("\n") + 1}
-    if name in ("edit_node", "edit_file"):  # not the strings: a transcript keeps what the change was, not its text
+    if name == "write_doc":
+        src = args.get("source") or ""
+        return {"path": args.get("path"), "lines": src.count("\n") + 1}
+    if name in ("edit_node", "edit_file", "edit_doc"):  # not the strings: a transcript keeps what the change was, not its text
         return {k: args[k] for k in ("name", "path") if k in args}
     if name == "write_view_file":
         src = args.get("source") or ""

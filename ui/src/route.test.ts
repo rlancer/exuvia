@@ -7,6 +7,10 @@ const ROUTES: Route[] = [
   { page: "notebook", node: "rolling_vol" },
   { page: "views", view: null },
   { page: "views", view: "vol_board" },
+  { page: "docs", doc: null },
+  { page: "docs", doc: "plan" },
+  { page: "docs", doc: "README" },
+  { page: "docs", doc: "research/notes" },
   { page: "history" },
   { page: "schedule" },
   { page: "storage" },
@@ -23,12 +27,12 @@ describe("route", () => {
   });
 
   it("writes back every address it reads, as written", () => {
-    for (const h of ["#notebook", "#notebook/prices", "#views", "#views/board", "#history", "#schedule", "#storage", "#files/nodes/a.sql", "#files/lib/x%20y.py", "#env", "#env=TOKEN"])
+    for (const h of ["#notebook", "#notebook/prices", "#views", "#views/board", "#docs", "#docs/plan", "#docs/research/notes", "#history", "#schedule", "#storage", "#files/nodes/a.sql", "#files/lib/x%20y.py", "#env", "#env=TOKEN"])
       expect(format(parse(h))).toBe(h);
   });
 
   it("takes anything else as the graph", () => {
-    for (const h of ["", "#", "#nope", "#notebook/Bad-Name", "#views/a/b", "#files/%E0%A4%A", "#env=1X", "#files/"]) expect(parse(h)).toEqual({ page: "graph" });
+    for (const h of ["", "#", "#nope", "#notebook/Bad-Name", "#views/a/b", "#files/%E0%A4%A", "#env=1X", "#files/", "#docs/../x", "#docs/a b"]) expect(parse(h)).toEqual({ page: "graph" });
     expect(format({ page: "graph" })).toBe("");
   });
 
@@ -43,7 +47,13 @@ describe("landing", () => {
     expect(landing(parse("#files/nodes/sector_summary.sql"))).toEqual({ mode: "graph", node: "sector_summary" });
     expect(landing(parse("#files/views/board/App.tsx"))).toEqual({ mode: "views", view: { view: "board", file: "App.tsx" } });
     expect(landing(parse("#files/lib/util.py"))).toEqual({ mode: "helper", helper: "lib/util.py" });
-    expect(landing(parse("#files/README.md"))).toEqual({ mode: "graph" });
+    expect(landing(parse("#files/README.md"))).toEqual({ mode: "doc", doc: "README.md" });
+    expect(landing(parse("#files/docs/research/notes.md"))).toEqual({ mode: "doc", doc: "docs/research/notes.md" });
+    expect(landing(parse("#docs/plan"))).toEqual({ mode: "doc", doc: "docs/plan.md" });
+    expect(landing(parse("#docs/README"))).toEqual({ mode: "doc", doc: "README.md" });
+    expect(landing(parse("#docs"))).toEqual({ mode: "doc" });
+    expect(landing(parse("#files/AGENTS.md"))).toEqual({ mode: "graph" });
+    expect(landing(parse("#files/docs/../x.md"))).toEqual({ mode: "graph" });
   });
 
   it("opens the notebook on a cell, a view rendered, and the other pages", () => {
@@ -65,6 +75,9 @@ describe("landing", () => {
     expect(format(routeOf("storage", null))).toBe("#storage");
     expect(format(routeOf("helper", "lib/a b.py"))).toBe("#files/lib/a%20b.py");
     expect(format(routeOf("helper", null))).toBe("");
+    expect(format(routeOf("doc", "lib/x.py", "docs/plan.md"))).toBe("#docs/plan");
+    expect(format(routeOf("doc", null, "README.md"))).toBe("#docs/README");
+    expect(format(routeOf("doc", null))).toBe("#docs");
     expect(format(routeOf("graph", "lib/x.py"))).toBe("");
   });
 });

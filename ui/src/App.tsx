@@ -27,6 +27,7 @@ import { HistoryBrowser, HistoryRail } from "./History";
 import { TagBrowser } from "./Tags";
 import type { OpenView } from "./Views";
 import { FileTree, HelperEditor } from "./Files";
+import { DocsPage, useDocs } from "./Doc";
 import { codeGroup, DownloadMenu } from "./Export";
 import type { FileRef } from "./tree";
 import { SignedInAs } from "./Me";
@@ -129,6 +130,8 @@ function Workbench() {
   // Sharing is managed through the hub's API, which a share link alone doesn't open.
   const canShare = !!HUB_PROJECT && !!acc?.sharing && !(acc.link && !acc.user);
   const [project, setProject] = useState<Project | null>(null);
+  // The documents, for the Docs tab's count (and read again with every change to the project).
+  const docs = useDocs(project);
   const [cfg, setCfg] = useState<{ ai_enabled: boolean; model: string } | null>(null);
   const [selected, setSelected] = useState<string | null>(start.node ?? null);
   const [logs, setLogs] = useState<Record<string, string>>({});
@@ -160,13 +163,18 @@ function Workbench() {
   const [helper, setHelper] = useState<string | null>(start.helper ?? null);
   const helperRef = useRef(helper);
   helperRef.current = helper;
-  const setMode = useCallback((m: Mode, helperPath?: string) => {
-    if (helperPath) setHelper((helperRef.current = helperPath));
+  // The document Docs shows (its path); null: the README, else the first.
+  const [docPath, setDocPath] = useState<string | null>(start.doc ?? null);
+  const docRef = useRef(docPath);
+  docRef.current = docPath;
+  const setMode = useCallback((m: Mode, path?: string | null) => {
+    if (m === "doc" && path !== undefined) setDocPath((docRef.current = path));
+    else if (path) setHelper((helperRef.current = path));
     setModeState(m);
     // The notebook's address (with the cell picked) is kept by the effect
     // below: going to the graph from the notebook itself leaves it as it is.
     if (m === "graph" && parse(location.hash).page === "notebook") return;
-    goTo(routeOf(m, helperRef.current));
+    goTo(routeOf(m, helperRef.current, docRef.current));
   }, []);
   // What the side panel's Files and History tabs opened last.
   const [viewOpen, setViewOpen] = useState<OpenView | null>(start.view ? { ...start.view, seq: 1 } : null);
@@ -324,7 +332,8 @@ function Workbench() {
     } else if (ref.kind === "view") {
       setMode("views");
       setViewOpen((o) => ({ view: ref.view, file: ref.file, seq: (o?.seq ?? 1) + 1 }));
-    } else setMode("helper", ref.path);
+    } else if (ref.kind === "doc") setMode("doc", ref.path);
+    else setMode("helper", ref.path);
     // The panel is a sheet over the main area there: get it out of the way.
     if (narrow()) setAgentOpen(false);
   };
@@ -352,7 +361,7 @@ function Workbench() {
   };
   const toGraph = () => setMode("graph");
   const treeCurrent =
-    mode === "graph" ? (sel?.path ?? null) : mode === "helper" ? helper : mode === "history" ? (tag ? null : (rev?.path ?? null)) : treePath?.startsWith("views/") ? treePath : null;
+    mode === "graph" ? (sel?.path ?? null) : mode === "helper" ? helper : mode === "doc" ? docPath : mode === "history" ? (tag ? null : (rev?.path ?? null)) : treePath?.startsWith("views/") ? treePath : null;
 
   const askAI = (prompt: string) => {
     setSideTab("agent");
@@ -439,9 +448,10 @@ function Workbench() {
             <div {...stylex.props(styles.main)}>
               {/* The project's bar: its two faces, and what the graph is doing and can be told to do. */}
               <div ref={barRef} {...stylex.props(styles.bar, styles.workBar)}>
-                <TabList role="tablist" value={mode === "views" || mode === "graph" ? mode : ""} onChange={(v) => setMode(v as Mode)} xstyle={[styles.modes, phone && styles.modesScroll]}>
+                <TabList role="tablist" value={mode === "views" || mode === "graph" || mode === "doc" ? mode : ""} onChange={(v) => setMode(v as Mode)} xstyle={[styles.modes, phone && styles.modesScroll]}>
                   <Tab value="graph" label="Graph" />
                   <Tab value="views" label="Views" endContent={project?.views.length && !phone ? <Badge label={project.views.length} /> : undefined} />
+                  <Tab value="doc" label="Docs" endContent={docs?.length && !phone ? <Badge label={docs.length} /> : undefined} />
                 </TabList>
                 {/* Two ways to read the same graph: drawn, or top to bottom as a notebook. On a phone, one button that switches. */}
                 {mode === "graph" && nodes.length > 0 &&
@@ -506,7 +516,17 @@ function Workbench() {
                 </>)}
               </div>
 
-              {mode === "helper" && helper && project ? (
+              {mode === "doc" && project ? (
+                <DocsPage
+                  project={project}
+                  dark={dark}
+                  open={docPath}
+                  onPick={(path) => setMode("doc", path)}
+                  onOpenNode={openNode}
+                  onOpenView={openView}
+                  onOpenDoc={(path) => setMode("doc", path)}
+                />
+              ) : mode === "helper" && helper && project ? (
                 <section {...stylex.props(styles.wide)}>
                   <HelperEditor key={helper} path={helper} project={project} dark={dark} onClose={toGraph} onOpenNode={(name) => { openNode(name); setShowCode((n) => n + 1); }} />
                 </section>
@@ -563,6 +583,7 @@ function Workbench() {
                             dark={dark}
                             onSelect={setSelected}
                             onOpenView={openView}
+                            onOpenDoc={(path) => setMode("doc", path)}
                             onEdit={editNode}
                             aiEnabled={aiOn}
                           />
