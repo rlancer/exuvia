@@ -19,9 +19,9 @@ import { PAGE_ROWS } from "./rowWindow";
 import { notebook, type Cell, type Section } from "./notebookOrder";
 import { ago, fmtNum } from "./util";
 import { failed } from "./toast";
-import { IconChevronRight, IconCode, IconContents, IconDoc, IconLayers, IconPlay, IconWindow } from "./icons";
+import { IconChevronRight, IconCode, IconCollapse, IconContents, IconDoc, IconLayers, IconPlay, IconUncollapse, IconWindow } from "./icons";
 import { DocMarkdown, useDocs } from "./Doc";
-import { ContentsPanel, entryIds, README_ID, sectionId, type Entry, type ReadmeFold } from "./Contents";
+import { ContentsPanel, entryIds, foldKeys, README_ID, sectionId, stageFold, type Entry, type ReadmeFold } from "./Contents";
 import { oneOf, usePersisted } from "./ui/usePersisted";
 import { Markdown } from "./ui/Markdown";
 import { StateDot, statusOf, statusText } from "./ui/state";
@@ -38,6 +38,9 @@ const DOCK_PX = 600;
 const ROOMY_PX = 1000;
 
 const openClosed = oneOf("open", "closed");
+
+/** An `accept` for a list of strings. */
+const strings = (v: unknown): string[] | undefined => (Array.isArray(v) && v.every((x) => typeof x === "string") ? (v as string[]) : undefined);
 
 /** The notebook's scroller, which cells watch to know when they come into view. */
 const Scroller = createContext<HTMLElement | null>(null);
@@ -104,21 +107,6 @@ export function Notebook(props: {
     [onEdit],
   );
 
-  // The selected node's cell in view: centred when the notebook opens on it, brought in when it is picked elsewhere.
-  useEffect(() => {
-    if (!scroller) return;
-    const smooth = !first.current;
-    first.current = false;
-    const here = own.current !== null && own.current === selected;
-    own.current = null;
-    const el = selected ? cells.current.get(selected) : null;
-    if (!el || here) return;
-    const box = scroller.getBoundingClientRect();
-    const r = el.getBoundingClientRect();
-    if (smooth && r.top >= box.top && r.top <= box.bottom - 96) return;
-    el.scrollIntoView({ block: r.height > box.height ? "start" : "center", behavior: smooth ? "smooth" : "auto" });
-  }, [selected, scroller]);
-
   const register = (id: string) => (el: HTMLElement | null) => {
     if (el) cells.current.set(id, el);
     else cells.current.delete(id);
@@ -150,17 +138,84 @@ export function Notebook(props: {
     [readme, readmeOpen, setReadmeKept],
   );
   const order = useMemo(() => (readme ? [README_ID, ...entryIds(sections)] : entryIds(sections)), [sections, readme]);
+
+  // The cells folded to their heads (by id) and the stages folded to their
+  // titles (by `stageFold`): as this browser left them for this project.
+  const [foldList, setFoldList] = usePersisted<string[]>(`exuvia-notebook-folds:${project.name}`, [], strings);
+  const folded = useMemo(() => new Set(foldList), [foldList]);
+  const setFold = useCallback(
+    (key: string, open: boolean) => setFoldList((l) => (open ? l.filter((k) => k !== key) : l.includes(key) ? l : [...l, key])),
+    [setFoldList],
+  );
+  const { cellKeys, stageKeys, stageOf } = useMemo(() => foldKeys(sections), [sections]);
+  const anyOpen = (!!readme && readmeOpen) || cellKeys.some((k) => !folded.has(k));
+  const foldAll = () => {
+    if (anyOpen) {
+      // Every cell to its head; the stages stay as they are, and what is gone from the graph is forgotten.
+      setFoldList((l) => [...new Set([...l.filter((k) => stageKeys.includes(k)), ...cellKeys])]);
+      setReadmeKept("closed");
+    } else {
+      setFoldList([]);
+      setReadmeKept("open");
+    }
+  };
+  // What `unfold` opened is on the page after the next render: what waits for it.
+  const latest = useRef({ folded, stageOf });
+  latest.current = { folded, stageOf };
+  const afterUnfold = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    const then = afterUnfold.current;
+    afterUnfold.current = null;
+    then?.();
+  }, [folded]);
+  /** Open a cell (or a stage, by its key) and the stage it is in; true when anything was folded, and so is not as it will be until the next render. */
+  const unfold = useCallback(
+    (key: string) => {
+      const { folded, stageOf } = latest.current;
+      const shut = [key, stageOf.get(key)].filter((k): k is string => !!k && folded.has(k));
+      if (shut.length) setFoldList((l) => l.filter((k) => !shut.includes(k)));
+      return shut.length > 0;
+    },
+    [setFoldList],
+  );
+
+  // The selected node's cell in view: centred when the notebook opens on it,
+  // brought in when it is picked elsewhere, and opened if it (or its stage) was folded.
+  useEffect(() => {
+    if (!scroller) return;
+    const smooth = !first.current;
+    first.current = false;
+    const here = own.current !== null && own.current === selected;
+    own.current = null;
+    if (!selected || here) return;
+    const bring = () => {
+      const el = cells.current.get(selected);
+      if (!el) return;
+      const box = scroller.getBoundingClientRect();
+      const r = el.getBoundingClientRect();
+      if (smooth && r.top >= box.top && r.top <= box.bottom - 96) return;
+      el.scrollIntoView({ block: r.height > box.height ? "start" : "center", behavior: smooth ? "smooth" : "auto" });
+    };
+    if (unfold(selected)) afterUnfold.current = bring;
+    else bring();
+  }, [selected, scroller, unfold]);
+
   // An entry picked in the contents goes to the top of the page, and stays
   // there while the cells above it load and change height, until the page is
-  // scrolled by hand.
+  // scrolled by hand. A folded one is opened first.
   const [column, setColumn] = useState<HTMLElement | null>(null);
   const unpin = useRef<() => void>(() => {});
   useEffect(() => () => unpin.current(), []);
   const goTo = useCallback(
-    (e: Entry) => {
+    function goTo(e: Entry) {
       if (e.kind === "node") pick(e.id);
       if (e.kind === "readme") setReadmeKept("open");
       if (over) setSheet(false);
+      const key = e.kind === "section" ? stageFold(e.section) : e.kind === "readme" ? null : e.id;
+      if (key && unfold(key)) {
+        afterUnfold.current = () => goTo(e);
+        return;
+      }
       const el = cells.current.get(e.id);
       if (!el || !scroller) return;
       unpin.current();
@@ -182,15 +237,24 @@ export function Notebook(props: {
       byHand.forEach((t) => scroller.addEventListener(t, stop, { passive: true }));
       unpin.current = stop;
     },
-    [pick, over, scroller, column, setReadmeKept],
+    [pick, over, scroller, column, setReadmeKept, unfold],
   );
+  // A node named in a cell ("reads …"): go to its cell, as from the contents.
+  const cellsNow = useRef(sections);
+  cellsNow.current = sections;
+  const goToRef = useRef(goTo);
+  goToRef.current = goTo;
+  const goToNode = useCallback((name: string) => {
+    const cell = cellsNow.current.flatMap((s) => s.cells).find((c) => c.kind === "node" && c.id === name);
+    if (cell) goToRef.current(cell);
+  }, []);
 
   return (
     <Scroller.Provider value={scroller}>
     <CanPrompt.Provider value={!!props.aiEnabled}>
       <div ref={setFrame} {...stylex.props(styles.frame, contentsOpen && !over && styles.frameOpen)}>
       {contentsOpen && !over ? (
-        <NotebookContents sections={sections} readme={fold} order={order} cells={cells} scroller={scroller} onPick={goTo} onClose={() => setContentsOpen(false)} />
+        <NotebookContents sections={sections} readme={fold} folded={folded} order={order} cells={cells} scroller={scroller} onPick={goTo} onClose={() => setContentsOpen(false)} />
       ) : (
         <div {...stylex.props(styles.rail)}>
           <IconButton
@@ -205,15 +269,29 @@ export function Notebook(props: {
       )}
       {contentsOpen && over && (
         <div {...stylex.props(styles.sheet)}>
-          <NotebookContents sections={sections} readme={fold} order={order} cells={cells} scroller={scroller} onPick={goTo} onClose={() => setContentsOpen(false)} />
+          <NotebookContents sections={sections} readme={fold} folded={folded} order={order} cells={cells} scroller={scroller} onPick={goTo} onClose={() => setContentsOpen(false)} />
         </div>
       )}
       <div ref={setScroller} {...stylex.props(styles.scroll)} onClick={(e) => e.target === e.currentTarget && pick(null)}>
         <div ref={setColumn} {...stylex.props(styles.column)}>
-          <Text type="supporting" color="secondary" xstyle={styles.note}>
-            The graph in reading order: each node after what it reads, chains kept together, stages as sections. Reading order is not run order: a node
-            runs when what it reads changes, wherever it is on the page.
-          </Text>
+          <HStack gap={3} vAlign="start">
+            <Text type="supporting" color="secondary" xstyle={styles.note}>
+              The graph in reading order: each node after what it reads, chains kept together, stages as sections. Reading order is not run order: a
+              node runs when what it reads changes, wherever it is on the page.
+            </Text>
+            <span {...stylex.props(styles.grow)} />
+            {(cellKeys.length > 0 || !!readme) && (
+              <Button
+                size="sm"
+                variant="ghost"
+                label={anyOpen ? "Fold all" : "Unfold all"}
+                icon={anyOpen ? <IconCollapse /> : <IconUncollapse />}
+                tooltip={anyOpen ? "Fold every cell to its head, to see the graph as a list" : "Open every cell and stage"}
+                onClick={foldAll}
+                xstyle={styles.keep}
+              />
+            )}
+          </HStack>
           {readme && (
             <Readme
               sectionRef={register(README_ID)}
@@ -228,21 +306,33 @@ export function Notebook(props: {
             />
           )}
           {sections.map((s) => (
-            <SectionBlock key={s.key} section={s} sectionRef={register(sectionId(s))}>
+            <SectionBlock key={s.key} section={s} sectionRef={register(sectionId(s))} folded={folded} onFold={setFold}>
               {s.cells.map((c) =>
                 c.kind === "node" ? (
                   <NodeCell
                     key={c.id}
                     cellRef={register(c.id)}
                     node={c.node}
+                    open={!folded.has(c.id)}
                     selected={c.id === selected}
                     flash={props.flash[c.id] ?? 0}
                     dark={props.dark}
                     onSelect={pick}
+                    onGo={goToNode}
                     onEdit={edit}
+                    onFold={setFold}
                   />
                 ) : (
-                  <ViewCell key={c.id} cellRef={register(c.id)} cell={c} project={project} dark={props.dark} onOpen={() => props.onOpenView(c.view.name)} />
+                  <ViewCell
+                    key={c.id}
+                    cellRef={register(c.id)}
+                    cell={c}
+                    open={!folded.has(c.id)}
+                    project={project}
+                    dark={props.dark}
+                    onOpen={() => props.onOpenView(c.view.name)}
+                    onFold={setFold}
+                  />
                 ),
               )}
             </SectionBlock>
@@ -263,6 +353,7 @@ export function Notebook(props: {
 function NotebookContents(props: {
   sections: Section[];
   readme: ReadmeFold | null;
+  folded: ReadonlySet<string>;
   order: string[];
   cells: RefObject<Map<string, HTMLElement>>;
   scroller: HTMLElement | null;
@@ -297,7 +388,7 @@ function NotebookContents(props: {
       cancelAnimationFrame(frame);
     };
   }, [scroller, order, cells]);
-  return <ContentsPanel sections={props.sections} readme={props.readme} current={current} onPick={props.onPick} onClose={props.onClose} />;
+  return <ContentsPanel sections={props.sections} readme={props.readme} folded={props.folded} current={current} onPick={props.onPick} onClose={props.onClose} />;
 }
 
 /** The project's README.md and its documents, while it has one with something in it; else null. */
@@ -339,49 +430,51 @@ function Readme(props: {
   return (
     <article ref={props.sectionRef} aria-label="README" {...stylex.props(styles.cell)}>
       <div {...stylex.props(styles.cellHead, !open && styles.folded)}>
-        <IconButton
-          size="sm"
-          variant="ghost"
-          label={open ? "Hide the README" : "Show the README"}
-          tooltip={open ? "Fold the README to its title" : "Show the README"}
-          aria-expanded={open}
-          icon={
-            <span {...stylex.props(styles.chevron, open && styles.chevronOpen)}>
-              <IconChevronRight size={12} />
-            </span>
-          }
-          onClick={props.onToggle}
-        />
+        <FoldButton open={open} what="the README" onToggle={props.onToggle} />
         <IconDoc />
         <span {...stylex.props(styles.name)}>README.md</span>
         <span {...stylex.props(styles.grow)} />
         <Button size="sm" variant="ghost" label="Open" tooltip="Open the README on its page, to edit it or see its history" onClick={() => props.onOpenDoc("README.md")} />
       </div>
       {open && (
-        <div {...stylex.props(styles.cellBody)}>
-          <DocMarkdown
-            text={text}
-            project={project}
-            docs={docs}
-            headingLevelStart={3}
-            onOpenNode={props.onSelect}
-            onOpenView={props.onOpenView}
-            onOpenDoc={props.onOpenDoc}
-          />
-        </div>
+          <div {...stylex.props(styles.cellBody)}>
+            <DocMarkdown
+              text={text}
+              project={project}
+              docs={docs}
+              headingLevelStart={3}
+              onOpenNode={props.onSelect}
+              onOpenView={props.onOpenView}
+              onOpenDoc={props.onOpenDoc}
+            />
+          </div>
       )}
     </article>
   );
 }
 
-/** A section: a stage's title, what it is for and its states, or a quiet line over nodes in no stage. */
-function SectionBlock({ section, sectionRef, children }: { section: Section; sectionRef: (el: HTMLElement | null) => void; children: ReactNode }) {
+/**
+ * A section: a stage's title, what it is for and its states, or a quiet line
+ * over nodes in no stage. A stage folds to its title (both its parts, where
+ * it is split).
+ */
+function SectionBlock(props: {
+  section: Section;
+  sectionRef: (el: HTMLElement | null) => void;
+  folded: ReadonlySet<string>;
+  onFold: (key: string, open: boolean) => void;
+  children: ReactNode;
+}) {
+  const { section, sectionRef, children } = props;
   const { stage, members, continued } = section;
+  const key = stageFold(section);
+  const open = !key || !props.folded.has(key);
   return (
     <section ref={sectionRef} {...stylex.props(styles.section)}>
       {stage ? (
         <header {...stylex.props(styles.sectionHead)}>
           <HStack gap={2} vAlign="center">
+            <FoldButton open={open} what={`the stage ${stage.title}`} onToggle={() => key && props.onFold(key, !open)} />
             <IconLayers />
             <Heading level={3} maxLines={1}>
               {stage.title}
@@ -390,7 +483,7 @@ function SectionBlock({ section, sectionRef, children }: { section: Section; sec
             <span {...stylex.props(styles.grow)} />
             <StateCounts members={members} />
           </HStack>
-          {stage.description && !continued ? (
+          {stage.description && !continued && open ? (
             <Text type="supporting" color="secondary">
               {stage.description}
             </Text>
@@ -401,22 +494,30 @@ function SectionBlock({ section, sectionRef, children }: { section: Section; sec
           Not in a stage
         </Text>
       ) : null}
-      {children}
+      {open && children}
     </section>
   );
 }
 
-/** A node as a cell: its state and name, what it is for and reads, its code (folded), and the first rows of what it made. */
+/**
+ * A node as a cell: its state and name, what it is for and reads, its code
+ * (folded), and the first rows of what it made. Folded, it is its head alone,
+ * and loads nothing.
+ */
 const NodeCell = memo(function NodeCell(props: {
   cellRef: (el: HTMLElement | null) => void;
   node: GraphNode;
+  open: boolean;
   selected: boolean;
   flash: number;
   dark: boolean;
   onSelect: (name: string) => void;
+  /** Go to a node this one reads. */
+  onGo: (name: string) => void;
   onEdit: (name: string) => void;
+  onFold: (name: string, open: boolean) => void;
 }) {
-  const { node, selected, onSelect, onEdit } = props;
+  const { node, open, selected, onSelect, onEdit } = props;
   const { canEdit } = useAccess();
   const [el, setEl] = useState<HTMLElement | null>(null);
   const seen = useSeen(el);
@@ -438,7 +539,8 @@ const NodeCell = memo(function NodeCell(props: {
       {/* A node the agent or a run just touched: a ring that fades. Keyed so it plays again, without remounting the cell. */}
       {props.flash > 0 && <span key={props.flash} {...stylex.props(styles.ring, nodeCard.flash)} />}
       <span {...stylex.props(nodeCard.stripe, stripeColor[status])} />
-      <div {...stylex.props(styles.cellHead)}>
+      <div {...stylex.props(styles.cellHead, !open && styles.folded)}>
+        <FoldButton open={open} what={node.name} onToggle={() => props.onFold(node.name, !open)} />
         <StateDot state={node.state} />
         <span {...stylex.props(styles.name)} title={node.name}>
           {node.name}
@@ -468,6 +570,7 @@ const NodeCell = memo(function NodeCell(props: {
         )}
       </div>
       {busy && <div {...stylex.props(nodeCard.busyBar)} />}
+      {open && (
       <div {...stylex.props(styles.cellBody)}>
         {node.description ? (
           // A docstring (or a SQL node's header comment) is Markdown, as a notebook's text cell is.
@@ -485,7 +588,7 @@ const NodeCell = memo(function NodeCell(props: {
                 {i > 0 ? ", " : ""}
                 <Link type="code" size="sm" tooltip={`Go to ${d}`} onClick={(e) => {
                     e.stopPropagation();
-                    onSelect(d);
+                    props.onGo(d);
                   }}>
                   {d}
                 </Link>
@@ -513,9 +616,33 @@ const NodeCell = memo(function NodeCell(props: {
         {code && <Source node={node} onOpen={() => onEdit(node.name)} />}
         {seen ? <Output node={node} dark={props.dark} /> : <div {...stylex.props(styles.waiting)} />}
       </div>
+      )}
     </article>
   );
 });
+
+/** The chevron at the start of a card's or a stage's head that folds it to that head. */
+function FoldButton({ open, what, onToggle }: { open: boolean; what: string; onToggle: () => void }) {
+  return (
+    <IconButton
+      size="sm"
+      variant="ghost"
+      label={open ? `Fold ${what}` : `Show ${what}`}
+      tooltip={open ? "Fold to the title" : "Show it all"}
+      aria-expanded={open}
+      icon={
+        <span {...stylex.props(styles.chevron, open && styles.chevronOpen)}>
+          <IconChevronRight size={12} />
+        </span>
+      }
+      onClick={(e) => {
+        // Not a click on the cell, which would select its node.
+        e.stopPropagation();
+        onToggle();
+      }}
+    />
+  );
+}
 
 /** A node's code, read-only and highlighted; a click opens it in the inspector's editor. */
 function Source({ node, onOpen }: { node: GraphNode; onOpen: () => void }) {
@@ -598,15 +725,20 @@ function Output({ node, dark }: { node: GraphNode; dark: boolean }) {
   );
 }
 
-/** A view after the last node it reads: pinned ones rendered live, the others a line that opens them. */
+/**
+ * A view after the last node it reads: pinned ones rendered live (folded, a
+ * head that runs nothing), the others a line that opens them.
+ */
 function ViewCell(props: {
   cellRef: (el: HTMLElement | null) => void;
   cell: Extract<Cell, { kind: "view" }>;
+  open: boolean;
   project: Project;
   dark: boolean;
   onOpen: () => void;
+  onFold: (id: string, open: boolean) => void;
 }) {
-  const { cell, project, dark, onOpen, cellRef } = props;
+  const { cell, project, dark, onOpen, cellRef, open } = props;
   const { view } = cell;
   const [el, setEl] = useState<HTMLElement | null>(null);
   const seen = useSeen(el);
@@ -615,12 +747,29 @@ function ViewCell(props: {
     setEl(e);
     cellRef(e);
   };
+  const title = view.title || view.name;
+  const fold = <FoldButton open={open} what={title} onToggle={() => props.onFold(cell.id, !open)} />;
+  if (cell.pinned && size && !open)
+    return (
+      <article ref={ref} aria-label={title} {...stylex.props(styles.cell)}>
+        <div {...stylex.props(styles.cellHead, styles.folded)}>
+          {fold}
+          <IconWindow />
+          <Text weight="medium" maxLines={1}>
+            {title}
+          </Text>
+          <StateDot state={view.state} label={`${view.state}${view.reason ? `: ${view.reason}` : ""}`} />
+          <span {...stylex.props(styles.grow)} />
+          <Button size="sm" variant="ghost" label="Open" tooltip="Open in Views" onClick={onOpen} />
+        </div>
+      </article>
+    );
   if (cell.pinned && size)
     return (
       <div ref={ref} {...stylex.props(styles.pinned)}>
         {seen ? (
           <Suspense fallback={<div {...stylex.props(styles.pinWait, styles.height(size.height + PIN_HEAD))} />}>
-            <PinnedView view={view} project={project} width={size.width} height={size.height} dark={dark} onOpen={onOpen} fill />
+            <PinnedView view={view} project={project} width={size.width} height={size.height} dark={dark} onOpen={onOpen} fill lead={fold} />
           </Suspense>
         ) : (
           <div {...stylex.props(styles.pinWait, styles.height(size.height + PIN_HEAD))} />
@@ -693,6 +842,8 @@ const styles = stylex.create({
   },
   note: { maxWidth: "70ch" },
   grow: { flexGrow: 1 },
+  // Its whole label, however narrow the column.
+  keep: { flexShrink: 0, whiteSpace: "nowrap" },
   section: { display: "flex", flexDirection: "column", gap: spacingVars["--spacing-3"], minWidth: 0, scrollMarginBlock: spacingVars["--spacing-4"] },
   sectionHead: {
     display: "flex",

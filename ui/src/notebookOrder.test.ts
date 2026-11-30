@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { GraphNode, NodeStage, ProjectView } from "./api";
 import { notebook, readingOrder } from "./notebookOrder";
-import { entryIds } from "./Contents";
+import { entryIds, foldKeys } from "./Contents";
 
 const node = (name: string, deps: string[] = []): GraphNode => ({ name, deps, state: "fresh" }) as GraphNode;
 const stage = (name: string, nodes: string[]): NodeStage => ({ name, title: name, description: "", nodes, missing: [], problem: null });
@@ -150,5 +150,20 @@ describe("entryIds", () => {
     const sections = notebook(ns, [view("board", ["b"])], [stage("ingest", ["a", "b"])]);
     expect(entryIds(sections)).toEqual(["section:stage:ingest", "a", "b", "view:board", "loose"]);
     expect(entryIds(sections, false)).toEqual(["section:stage:ingest", "a", "b", "loose"]);
+  });
+});
+
+describe("foldKeys", () => {
+  it("folds nodes and pinned views, and a split stage under one key", () => {
+    // "x" waits for "b", so stage s comes in two parts.
+    const ns = [node("a"), node("x", ["a"]), node("b", ["x"]), node("loose", ["b"])];
+    const sections = notebook(ns, [view("board", ["a"], true), view("list", ["a"])], [stage("s", ["a", "b"])]);
+    const { cellKeys, stageKeys, stageOf } = foldKeys(sections);
+    expect(cellKeys).toEqual(["a", "view:board", "x", "b", "loose"]);
+    expect(stageKeys).toEqual(["stage:s"]);
+    expect(stageOf.get("a")).toBe("stage:s");
+    expect(stageOf.get("b")).toBe("stage:s");
+    expect(stageOf.get("view:list")).toBe("stage:s");
+    expect(stageOf.has("x")).toBe(false);
   });
 });

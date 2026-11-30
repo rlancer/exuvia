@@ -24,6 +24,31 @@ export interface ReadmeFold {
 /** The id of a section's entry (a cell's is its own `id`). */
 export const sectionId = (s: Section) => `section:${s.key}`;
 
+/**
+ * What a stage's sections fold under in the notebook: its name, so a stage
+ * split in two parts folds as one. A cell folds under its own `id`.
+ */
+export const stageFold = (s: Section): string | null => (s.stage ? `stage:${s.stage.name}` : null);
+
+/**
+ * What on the page folds: the cells that do (nodes, and pinned views: a view
+ * that is not pinned is a line already), the stages, and the stage each cell is in.
+ */
+export function foldKeys(sections: Section[]): { cellKeys: string[]; stageKeys: string[]; stageOf: Map<string, string> } {
+  const cellKeys: string[] = [];
+  const stageKeys = new Set<string>();
+  const stageOf = new Map<string, string>();
+  for (const s of sections) {
+    const key = stageFold(s);
+    if (key) stageKeys.add(key);
+    for (const c of s.cells) {
+      if (c.kind === "node" || c.pinned) cellKeys.push(c.id);
+      if (key) stageOf.set(c.id, key);
+    }
+  }
+  return { cellKeys, stageKeys: [...stageKeys], stageOf };
+}
+
 /** The entries in reading order, as the notebook shows them: the ids a scroll-spy walks. */
 export function entryIds(sections: Section[], views = true): string[] {
   return sections.flatMap((s) => [...(s.stage ? [sectionId(s)] : []), ...s.cells.filter((c) => views || c.kind === "node").map((c) => c.id)]);
@@ -33,13 +58,16 @@ export function entryIds(sections: Section[], views = true): string[] {
  * The tree's rows: a stage is a branch over its cells, open to start with;
  * cells in no stage sit at the top level where they come.
  */
-function rows(sections: Section[], opts: { views: boolean; readme: ReadmeFold | null; current: string | null; onPick: (e: Entry) => void }): TreeListItemData[] {
+function rows(
+  sections: Section[],
+  opts: { views: boolean; readme: ReadmeFold | null; folded: ReadonlySet<string>; current: string | null; onPick: (e: Entry) => void },
+): TreeListItemData[] {
   const leaf = (c: Cell): TreeListItemData =>
     c.kind === "node"
       ? {
           id: c.id,
           label: (
-            <Text maxLines={1} xstyle={styles.mono}>
+            <Text maxLines={1} color={opts.folded.has(c.id) ? "secondary" : undefined} xstyle={styles.mono}>
               {c.node.name}
             </Text>
           ),
@@ -96,7 +124,7 @@ function rows(sections: Section[], opts: { views: boolean; readme: ReadmeFold | 
       {
         id,
         label: (
-          <Text weight="medium" maxLines={1}>
+          <Text weight="medium" maxLines={1} color={opts.folded.has(stageFold(s)!) ? "secondary" : undefined}>
             {s.stage.title}
             {s.continued ? " (continued)" : ""}
           </Text>
@@ -120,7 +148,8 @@ function rows(sections: Section[], opts: { views: boolean; readme: ReadmeFold | 
  * The graph's table of contents: its stages, each foldable, over their nodes
  * (and, in the notebook, the views after them), in the notebook's reading
  * order, under the README where the notebook shows it (`readme`, which can
- * fold or unfold its card from here). The entry
+ * fold or unfold its card from here). Cells and stages folded in the
+ * notebook (`folded`) are in the secondary colour. The entry
  * for where you are is marked and kept in view; a click goes there.
  * `floating` draws it as a panel over the canvas, else as a pane.
  */
@@ -132,10 +161,12 @@ export function ContentsPanel(props: {
   views?: boolean;
   /** The README is on the page, over the graph: its entry comes first, with a button to fold its card. */
   readme?: ReadmeFold | null;
+  /** What the notebook has folded: cells by `id`, stages by `stageFold`. */
+  folded?: ReadonlySet<string>;
   floating?: boolean;
 }) {
-  const { sections, current, onPick, views = true, readme = null } = props;
-  const items = useMemo(() => rows(sections, { views, readme, current, onPick }), [sections, views, readme, current, onPick]);
+  const { sections, current, onPick, views = true, readme = null, folded = NONE } = props;
+  const items = useMemo(() => rows(sections, { views, readme, folded, current, onPick }), [sections, views, readme, folded, current, onPick]);
   const nodes = useMemo(() => sections.reduce((n, s) => n + s.cells.filter((c) => c.kind === "node").length, 0), [sections]);
   const body = useRef<HTMLDivElement>(null);
   // Keep the marked entry in view as the page under it scrolls.
@@ -160,6 +191,8 @@ export function ContentsPanel(props: {
     </section>
   );
 }
+
+const NONE: ReadonlySet<string> = new Set();
 
 const styles = stylex.create({
   panel: {
