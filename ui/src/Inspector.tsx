@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { python } from "@codemirror/lang-python";
-import { sql } from "@codemirror/lang-sql";
 import * as stylex from "@stylexjs/stylex";
 import { colorVars, radiusVars, spacingVars, textSizeVars, typographyVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
@@ -27,6 +26,7 @@ import { useAccess } from "./Access";
 import { codeGroup, DownloadMenu, outputGroups, tableItems } from "./Export";
 import { nodeExportUrl, saveQuery, saveUrl } from "./download";
 import { CodeEditor } from "./ui/CodeEditor";
+import { duckdbSql } from "./sqlComplete";
 import { chartedPart, DatasetSummary, DataTable, NodeChart, OutputPicker, useNodePreview, useOutputPart, useTableStats } from "./NodeOutput";
 import { OutputChartPick, OutputRows, QUERY, useOutputTable } from "./OutputTable";
 import { PAGE_ROWS } from "./rowWindow";
@@ -319,7 +319,7 @@ export function Inspector(props: {
               editable={canEdit}
               readOnly={!canEdit}
               dark={dark}
-              extensions={[node.kind === "sql" ? sql() : python()]}
+              extensions={[node.kind === "sql" ? duckdbSql() : python()]}
             />
             <div {...stylex.props(styles.foot)}>
               <Text type="code" size="sm" color="secondary" maxLines={1} xstyle={styles.footText}>

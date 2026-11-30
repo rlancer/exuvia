@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { EditorView } from "@uiw/react-codemirror";
-import { sql as sqlLanguage } from "@codemirror/lang-sql";
 import * as stylex from "@stylexjs/stylex";
 import { colorVars, radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { Banner } from "@astryxdesign/core/Banner";
@@ -18,6 +17,7 @@ import { IconCode, MOD } from "./icons";
 import { DownloadMenu, tableItems } from "./Export";
 import { nodeExportUrl, saveQuery, saveUrl } from "./download";
 import { CodeEditor } from "./ui/CodeEditor";
+import { duckdbSql } from "./sqlComplete";
 import { oneOf, usePersisted } from "./ui/usePersisted";
 import { chartBrush, chartedPart, ChartPick, RowsTable, rowsSource, useAskedRows, useRowPages, type ChartSelection } from "./NodeOutput";
 import { baseQuery, filterText, filterWhere, isNumeric, nextSort, tableOf, withFilter, type ColumnFilter, type Sort, type TableAsk } from "./tableQuery";
@@ -43,7 +43,7 @@ type FilterBy = "sql" | "prompt";
 const FILTER_BY = oneOf<FilterBy>("sql", "prompt");
 
 /** The query box's language, and its name for a screen reader. */
-export const QUERY = [sqlLanguage(), EditorView.contentAttributes.of({ "aria-label": "SQL over the nodes' outputs" })];
+export const QUERY = [duckdbSql(), EditorView.contentAttributes.of({ "aria-label": "SQL over the nodes' outputs" })];
 
 export type OutputTable = ReturnType<typeof useOutputTable>;
 
