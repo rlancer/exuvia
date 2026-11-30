@@ -320,6 +320,7 @@ function Workbench() {
       setMode("graph");
       setSelected(ref.node);
       setShowCode((n) => n + 1);
+      setInspectorKept("open");
     } else if (ref.kind === "view") {
       setMode("views");
       setViewOpen((o) => ({ view: ref.view, file: ref.file, seq: (o?.seq ?? 1) + 1 }));
