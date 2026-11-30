@@ -11,7 +11,7 @@ import { IconButton } from "@astryxdesign/core/IconButton";
 import { Link } from "@astryxdesign/core/Link";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { Text } from "@astryxdesign/core/Text";
-import { api, type GraphNode, type Preview, type Project, type ProjectView } from "./api";
+import { api, type GraphNode, type Preview, type Project, type ProjectDoc, type ProjectView } from "./api";
 import { useAccess } from "./Access";
 import { chartedPart, NodeChart, OutputPicker, useNodePreview, useOutputPart, useTableStats } from "./NodeOutput";
 import { OutputChartPick, OutputRows, useOutputTable } from "./OutputTable";
@@ -21,7 +21,7 @@ import { ago, fmtNum } from "./util";
 import { failed } from "./toast";
 import { IconChevronRight, IconCode, IconContents, IconDoc, IconLayers, IconPlay, IconWindow } from "./icons";
 import { DocMarkdown, useDocs } from "./Doc";
-import { ContentsPanel, entryIds, sectionId, type Entry } from "./Contents";
+import { ContentsPanel, entryIds, README_ID, sectionId, type Entry } from "./Contents";
 import { oneOf, usePersisted } from "./ui/usePersisted";
 import { Markdown } from "./ui/Markdown";
 import { StateDot, statusOf, statusText } from "./ui/state";
@@ -141,7 +141,8 @@ export function Notebook(props: {
   const over = width > 0 && width < DOCK_PX;
   const contentsOpen = over ? sheet : kept ? kept === "open" : width >= ROOMY_PX;
   const setContentsOpen = useCallback((open: boolean) => (over ? setSheet(open) : setKept(open ? "open" : "closed")), [over, setKept]);
-  const order = useMemo(() => entryIds(sections), [sections]);
+  const readme = useReadme(project);
+  const order = useMemo(() => (readme ? [README_ID, ...entryIds(sections)] : entryIds(sections)), [sections, readme]);
   // An entry picked in the contents goes to the top of the page, and stays
   // there while the cells above it load and change height, until the page is
   // scrolled by hand.
@@ -181,7 +182,7 @@ export function Notebook(props: {
     <CanPrompt.Provider value={!!props.aiEnabled}>
       <div ref={setFrame} {...stylex.props(styles.frame, contentsOpen && !over && styles.frameOpen)}>
       {contentsOpen && !over ? (
-        <NotebookContents sections={sections} order={order} cells={cells} scroller={scroller} onPick={goTo} onClose={() => setContentsOpen(false)} />
+        <NotebookContents sections={sections} readme={!!readme} order={order} cells={cells} scroller={scroller} onPick={goTo} onClose={() => setContentsOpen(false)} />
       ) : (
         <div {...stylex.props(styles.rail)}>
           <IconButton
@@ -196,7 +197,7 @@ export function Notebook(props: {
       )}
       {contentsOpen && over && (
         <div {...stylex.props(styles.sheet)}>
-          <NotebookContents sections={sections} order={order} cells={cells} scroller={scroller} onPick={goTo} onClose={() => setContentsOpen(false)} />
+          <NotebookContents sections={sections} readme={!!readme} order={order} cells={cells} scroller={scroller} onPick={goTo} onClose={() => setContentsOpen(false)} />
         </div>
       )}
       <div ref={setScroller} {...stylex.props(styles.scroll)} onClick={(e) => e.target === e.currentTarget && pick(null)}>
@@ -205,7 +206,17 @@ export function Notebook(props: {
             The graph in reading order: each node after what it reads, chains kept together, stages as sections. Reading order is not run order: a node
             runs when what it reads changes, wherever it is on the page.
           </Text>
-          <Readme project={project} onSelect={pick} onOpenView={props.onOpenView} onOpenDoc={props.onOpenDoc} />
+          {readme && (
+            <Readme
+              sectionRef={register(README_ID)}
+              text={readme.text}
+              docs={readme.docs}
+              project={project}
+              onSelect={pick}
+              onOpenView={props.onOpenView}
+              onOpenDoc={props.onOpenDoc}
+            />
+          )}
           {sections.map((s) => (
             <SectionBlock key={s.key} section={s} sectionRef={register(sectionId(s))}>
               {s.cells.map((c) =>
@@ -241,6 +252,7 @@ export function Notebook(props: {
  */
 function NotebookContents(props: {
   sections: Section[];
+  readme: boolean;
   order: string[];
   cells: RefObject<Map<string, HTMLElement>>;
   scroller: HTMLElement | null;
@@ -275,12 +287,11 @@ function NotebookContents(props: {
       cancelAnimationFrame(frame);
     };
   }, [scroller, order, cells]);
-  return <ContentsPanel sections={props.sections} current={current} onPick={props.onPick} onClose={props.onClose} />;
+  return <ContentsPanel sections={props.sections} readme={props.readme} current={current} onPick={props.onPick} onClose={props.onClose} />;
 }
 
-/** The project's README.md, first: what the project is for and where to start. Nothing without one. */
-function Readme(props: { project: Project; onSelect: (name: string) => void; onOpenView: (name: string) => void; onOpenDoc: (path: string) => void }) {
-  const { project } = props;
+/** The project's README.md and its documents, while it has one with something in it; else null. */
+function useReadme(project: Project): { text: string; docs: ProjectDoc[] | null } | null {
   const docs = useDocs(project);
   const has = !!docs?.some((d) => d.path === "README.md");
   const [text, setText] = useState<string | null>(null);
@@ -295,9 +306,22 @@ function Readme(props: { project: Project; onSelect: (name: string) => void; onO
       live = false;
     };
   }, [has, project]);
-  if (!has || !text?.trim()) return null;
+  return has && text?.trim() ? { text, docs } : null;
+}
+
+/** The project's README.md, first: what the project is for and where to start. */
+function Readme(props: {
+  sectionRef: (el: HTMLElement | null) => void;
+  text: string;
+  docs: ProjectDoc[] | null;
+  project: Project;
+  onSelect: (name: string) => void;
+  onOpenView: (name: string) => void;
+  onOpenDoc: (path: string) => void;
+}) {
+  const { project, text, docs } = props;
   return (
-    <section {...stylex.props(styles.section)}>
+    <section ref={props.sectionRef} aria-label="README" {...stylex.props(styles.section)}>
       <header {...stylex.props(styles.sectionHead)}>
         <HStack gap={2} vAlign="center">
           <IconDoc />

@@ -6,11 +6,14 @@ import { IconButton } from "@astryxdesign/core/IconButton";
 import { Text } from "@astryxdesign/core/Text";
 import { TreeList, type TreeListItemData } from "@astryxdesign/core/TreeList";
 import type { Cell, Section } from "./notebookOrder";
-import { IconChevronLeft, IconLayers, IconWindow } from "./icons";
+import { IconChevronLeft, IconDoc, IconLayers, IconWindow } from "./icons";
 import { StateDot } from "./ui/state";
 
-/** What an entry of the contents stands for: a stage's section, or one of its cells. */
-export type Entry = { kind: "section"; id: string; section: Section } | Cell;
+/** What an entry of the contents stands for: the project's README (in the notebook, over the graph), a stage's section, or one of its cells. */
+export type Entry = { kind: "readme"; id: typeof README_ID } | { kind: "section"; id: string; section: Section } | Cell;
+
+/** The id of the README's entry, first in the notebook's contents when it shows the README. */
+export const README_ID = "doc:README.md";
 
 /** The id of a section's entry (a cell's is its own `id`). */
 export const sectionId = (s: Section) => `section:${s.key}`;
@@ -24,7 +27,7 @@ export function entryIds(sections: Section[], views = true): string[] {
  * The tree's rows: a stage is a branch over its cells, open to start with;
  * cells in no stage sit at the top level where they come.
  */
-function rows(sections: Section[], opts: { views: boolean; current: string | null; onPick: (e: Entry) => void }): TreeListItemData[] {
+function rows(sections: Section[], opts: { views: boolean; readme: boolean; current: string | null; onPick: (e: Entry) => void }): TreeListItemData[] {
   const leaf = (c: Cell): TreeListItemData =>
     c.kind === "node"
       ? {
@@ -49,7 +52,18 @@ function rows(sections: Section[], opts: { views: boolean; current: string | nul
           isSelected: opts.current === c.id,
           onClick: () => opts.onPick(c),
         };
-  return sections.flatMap((s): TreeListItemData[] => {
+  const readme: TreeListItemData[] = opts.readme
+    ? [
+        {
+          id: README_ID,
+          label: <Text maxLines={1}>README</Text>,
+          startContent: <IconDoc />,
+          isSelected: opts.current === README_ID,
+          onClick: () => opts.onPick({ kind: "readme", id: README_ID }),
+        },
+      ]
+    : [];
+  return readme.concat(sections.flatMap((s): TreeListItemData[] => {
     const cells = s.cells.filter((c) => opts.views || c.kind === "node").map(leaf);
     if (!s.stage) return cells;
     const id = sectionId(s);
@@ -75,14 +89,15 @@ function rows(sections: Section[], opts: { views: boolean; current: string | nul
         children: cells,
       },
     ];
-  });
+  }));
 }
 
 /**
  * The graph's table of contents: its stages, each foldable, over their nodes
  * (and, in the notebook, the views after them), in the notebook's reading
- * order. The entry for where you are is marked and kept in view; a click goes
- * there. `floating` draws it as a panel over the canvas, else as a pane.
+ * order, under the README where the notebook shows it (`readme`). The entry
+ * for where you are is marked and kept in view; a click goes there.
+ * `floating` draws it as a panel over the canvas, else as a pane.
  */
 export function ContentsPanel(props: {
   sections: Section[];
@@ -90,10 +105,12 @@ export function ContentsPanel(props: {
   onPick: (e: Entry) => void;
   onClose: () => void;
   views?: boolean;
+  /** The README is on the page, over the graph: its entry comes first. */
+  readme?: boolean;
   floating?: boolean;
 }) {
-  const { sections, current, onPick, views = true } = props;
-  const items = useMemo(() => rows(sections, { views, current, onPick }), [sections, views, current, onPick]);
+  const { sections, current, onPick, views = true, readme = false } = props;
+  const items = useMemo(() => rows(sections, { views, readme, current, onPick }), [sections, views, readme, current, onPick]);
   const nodes = useMemo(() => sections.reduce((n, s) => n + s.cells.filter((c) => c.kind === "node").length, 0), [sections]);
   const body = useRef<HTMLDivElement>(null);
   // Keep the marked entry in view as the page under it scrolls.
