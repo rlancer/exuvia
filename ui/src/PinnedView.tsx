@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { colorVars, fontWeightVars, radiusVars, shadowVars, spacingVars, textSizeVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { IconButton } from "@astryxdesign/core/IconButton";
@@ -29,6 +29,8 @@ export default function PinnedView(props: {
   onOpen: () => void;
   /** As wide as where it is put (the notebook's column), at the height its manifest names. */
   fill?: boolean;
+  /** Put first in the header (the notebook's fold button). */
+  lead?: ReactNode;
 }) {
   const { project, dark } = props;
   // Parameters the view itself set (useParams in its code): the card then shows that set.
@@ -61,6 +63,8 @@ export default function PinnedView(props: {
     <div {...stylex.props(styles.card)}>
       {/* The header is the card's handle: drag it to move the card, double-click it to open the view. */}
       <div {...stylex.props(styles.head, props.fill && styles.still)} data-pin-head onDoubleClick={props.onOpen}>
+        {/* A quick second click on the lead is not a double-click on the header. */}
+        {props.lead && <span onDoubleClick={(e) => e.stopPropagation()}>{props.lead}</span>}
         <IconWindow />
         <span {...stylex.props(styles.title)} title={title}>
           {title}
