@@ -19,7 +19,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { api, type Column, type GraphNode, type RunRow } from "./api";
 import { ago, dur, fmtNum, until } from "./util";
-import { IconClock, IconPlay, IconSpark, IconTrash, MOD } from "./icons";
+import { IconChevronRight, IconClock, IconPlay, IconSpark, IconTrash, MOD } from "./icons";
 import { failed } from "./toast";
 import { HistoryBrowser } from "./History";
 import { useAccess } from "./Access";
@@ -55,6 +55,9 @@ export function Inspector(props: {
   installing: boolean;
   /** Changes when the node's file is picked in the side panel: show the Code tab. */
   showCode?: number;
+  /** Fold the inspector away, to its rail beside the canvas (or its bar under it, `down`). */
+  onCollapse?: () => void;
+  down?: boolean;
 }) {
   const { node, logs, dark, onDeleted, onAskAI, onInstall, installing } = props;
   // A viewer of a shared project reads the node but changes nothing (sharing.py).
@@ -202,6 +205,7 @@ export function Inspector(props: {
             {canEdit && (
               <IconButton variant="ghost" label={`Delete node ${node.name}`} tooltip="Delete node" icon={<IconTrash />} onClick={() => setConfirmDelete(true)} />
             )}
+            {props.onCollapse && <CollapseInspector onCollapse={props.onCollapse} down={props.down} />}
           </div>
         </div>
         <div {...stylex.props(styles.sub)}>
@@ -569,7 +573,20 @@ function RunsTab({ node, logs }: { node: GraphNode; logs: Record<string, string>
  * The pane with no node selected: a query over the nodes' outputs, and the
  * runs of the whole graph, newest first.
  */
-export function Overview(props: { nodes: GraphNode[]; onSelect: (n: string) => void }) {
+/** The inspector's own control to fold it away: toward the edge it folds to. */
+function CollapseInspector({ onCollapse, down }: { onCollapse: () => void; down?: boolean }) {
+  return (
+    <IconButton
+      variant="ghost"
+      label="Collapse the inspector"
+      tooltip="Collapse the inspector"
+      icon={<span {...stylex.props(styles.chevron, down && styles.chevronDown)}><IconChevronRight /></span>}
+      onClick={onCollapse}
+    />
+  );
+}
+
+export function Overview(props: { nodes: GraphNode[]; onSelect: (n: string) => void; onCollapse?: () => void; down?: boolean }) {
   const [dark] = useColorMode();
   const [q, setQ] = useState("");
   const firstTable = props.nodes.find((n) => n.output_kind === "table")?.name;
@@ -595,9 +612,12 @@ export function Overview(props: { nodes: GraphNode[]; onSelect: (n: string) => v
   return (
     <div {...stylex.props(styles.overview)}>
       <section {...stylex.props(styles.section)}>
-        <Heading level={4} accessibilityLevel={3}>
-          Query outputs
-        </Heading>
+        <div {...stylex.props(styles.sectionHead)}>
+          <Heading level={4} accessibilityLevel={3}>
+            Query outputs
+          </Heading>
+          {props.onCollapse && <CollapseInspector onCollapse={props.onCollapse} down={props.down} />}
+        </div>
         <div
           {...stylex.props(styles.query)}
           onKeyDownCapture={(e) => {
@@ -804,6 +824,9 @@ const styles = stylex.create({
     padding: spacingVars["--spacing-4"],
   },
   section: { display: "flex", flexDirection: "column", gap: spacingVars["--spacing-2"], minWidth: 0 },
+  sectionHead: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: spacingVars["--spacing-2"] },
+  chevron: { display: "block" },
+  chevronDown: { transform: "rotate(90deg)" },
   // The query box: an editor a few lines tall, which its corner drags taller.
   query: {
     display: "flex",
