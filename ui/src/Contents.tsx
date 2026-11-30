@@ -6,7 +6,7 @@ import { IconButton } from "@astryxdesign/core/IconButton";
 import { Text } from "@astryxdesign/core/Text";
 import { TreeList, type TreeListItemData } from "@astryxdesign/core/TreeList";
 import type { Cell, Section } from "./notebookOrder";
-import { IconChevronLeft, IconDoc, IconLayers, IconWindow } from "./icons";
+import { IconChevronLeft, IconCollapse, IconDoc, IconLayers, IconUncollapse, IconWindow } from "./icons";
 import { StateDot } from "./ui/state";
 
 /** What an entry of the contents stands for: the project's README (in the notebook, over the graph), a stage's section, or one of its cells. */
@@ -14,6 +14,12 @@ export type Entry = { kind: "readme"; id: typeof README_ID } | { kind: "section"
 
 /** The id of the README's entry, first in the notebook's contents when it shows the README. */
 export const README_ID = "doc:README.md";
+
+/** The README's card in the notebook: whether it is open, and how to fold or unfold it. */
+export interface ReadmeFold {
+  open: boolean;
+  onToggle: (open: boolean) => void;
+}
 
 /** The id of a section's entry (a cell's is its own `id`). */
 export const sectionId = (s: Section) => `section:${s.key}`;
@@ -27,7 +33,7 @@ export function entryIds(sections: Section[], views = true): string[] {
  * The tree's rows: a stage is a branch over its cells, open to start with;
  * cells in no stage sit at the top level where they come.
  */
-function rows(sections: Section[], opts: { views: boolean; readme: boolean; current: string | null; onPick: (e: Entry) => void }): TreeListItemData[] {
+function rows(sections: Section[], opts: { views: boolean; readme: ReadmeFold | null; current: string | null; onPick: (e: Entry) => void }): TreeListItemData[] {
   const leaf = (c: Cell): TreeListItemData =>
     c.kind === "node"
       ? {
@@ -52,12 +58,30 @@ function rows(sections: Section[], opts: { views: boolean; readme: boolean; curr
           isSelected: opts.current === c.id,
           onClick: () => opts.onPick(c),
         };
-  const readme: TreeListItemData[] = opts.readme
+  const fold = opts.readme;
+  const readme: TreeListItemData[] = fold
     ? [
         {
           id: README_ID,
-          label: <Text maxLines={1}>README</Text>,
+          label: (
+            <Text maxLines={1} color={fold.open ? undefined : "secondary"}>
+              README
+            </Text>
+          ),
           startContent: <IconDoc />,
+          endContent: (
+            <IconButton
+              size="sm"
+              variant="ghost"
+              label={fold.open ? "Hide the README" : "Show the README"}
+              tooltip={fold.open ? "Fold the README to its title" : "Show the README"}
+              icon={fold.open ? <IconCollapse /> : <IconUncollapse />}
+              onClick={(e) => {
+                e.stopPropagation();
+                fold.onToggle(!fold.open);
+              }}
+            />
+          ),
           isSelected: opts.current === README_ID,
           onClick: () => opts.onPick({ kind: "readme", id: README_ID }),
         },
@@ -95,7 +119,8 @@ function rows(sections: Section[], opts: { views: boolean; readme: boolean; curr
 /**
  * The graph's table of contents: its stages, each foldable, over their nodes
  * (and, in the notebook, the views after them), in the notebook's reading
- * order, under the README where the notebook shows it (`readme`). The entry
+ * order, under the README where the notebook shows it (`readme`, which can
+ * fold or unfold its card from here). The entry
  * for where you are is marked and kept in view; a click goes there.
  * `floating` draws it as a panel over the canvas, else as a pane.
  */
@@ -105,11 +130,11 @@ export function ContentsPanel(props: {
   onPick: (e: Entry) => void;
   onClose: () => void;
   views?: boolean;
-  /** The README is on the page, over the graph: its entry comes first. */
-  readme?: boolean;
+  /** The README is on the page, over the graph: its entry comes first, with a button to fold its card. */
+  readme?: ReadmeFold | null;
   floating?: boolean;
 }) {
-  const { sections, current, onPick, views = true, readme = false } = props;
+  const { sections, current, onPick, views = true, readme = null } = props;
   const items = useMemo(() => rows(sections, { views, readme, current, onPick }), [sections, views, readme, current, onPick]);
   const nodes = useMemo(() => sections.reduce((n, s) => n + s.cells.filter((c) => c.kind === "node").length, 0), [sections]);
   const body = useRef<HTMLDivElement>(null);

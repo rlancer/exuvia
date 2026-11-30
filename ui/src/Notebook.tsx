@@ -21,7 +21,7 @@ import { ago, fmtNum } from "./util";
 import { failed } from "./toast";
 import { IconChevronRight, IconCode, IconContents, IconDoc, IconLayers, IconPlay, IconWindow } from "./icons";
 import { DocMarkdown, useDocs } from "./Doc";
-import { ContentsPanel, entryIds, README_ID, sectionId, type Entry } from "./Contents";
+import { ContentsPanel, entryIds, README_ID, sectionId, type Entry, type ReadmeFold } from "./Contents";
 import { oneOf, usePersisted } from "./ui/usePersisted";
 import { Markdown } from "./ui/Markdown";
 import { StateDot, statusOf, statusText } from "./ui/state";
@@ -142,6 +142,13 @@ export function Notebook(props: {
   const contentsOpen = over ? sheet : kept ? kept === "open" : width >= ROOMY_PX;
   const setContentsOpen = useCallback((open: boolean) => (over ? setSheet(open) : setKept(open ? "open" : "closed")), [over, setKept]);
   const readme = useReadme(project);
+  // The README's card, folded to its title or open: as this browser left it for this project.
+  const [readmeKept, setReadmeKept] = usePersisted(`exuvia-readme:${project.name}`, "open", openClosed);
+  const readmeOpen = readmeKept === "open";
+  const fold = useMemo<ReadmeFold | null>(
+    () => (readme ? { open: readmeOpen, onToggle: (open) => setReadmeKept(open ? "open" : "closed") } : null),
+    [readme, readmeOpen, setReadmeKept],
+  );
   const order = useMemo(() => (readme ? [README_ID, ...entryIds(sections)] : entryIds(sections)), [sections, readme]);
   // An entry picked in the contents goes to the top of the page, and stays
   // there while the cells above it load and change height, until the page is
@@ -152,6 +159,7 @@ export function Notebook(props: {
   const goTo = useCallback(
     (e: Entry) => {
       if (e.kind === "node") pick(e.id);
+      if (e.kind === "readme") setReadmeKept("open");
       if (over) setSheet(false);
       const el = cells.current.get(e.id);
       if (!el || !scroller) return;
@@ -174,7 +182,7 @@ export function Notebook(props: {
       byHand.forEach((t) => scroller.addEventListener(t, stop, { passive: true }));
       unpin.current = stop;
     },
-    [pick, over, scroller, column],
+    [pick, over, scroller, column, setReadmeKept],
   );
 
   return (
@@ -182,7 +190,7 @@ export function Notebook(props: {
     <CanPrompt.Provider value={!!props.aiEnabled}>
       <div ref={setFrame} {...stylex.props(styles.frame, contentsOpen && !over && styles.frameOpen)}>
       {contentsOpen && !over ? (
-        <NotebookContents sections={sections} readme={!!readme} order={order} cells={cells} scroller={scroller} onPick={goTo} onClose={() => setContentsOpen(false)} />
+        <NotebookContents sections={sections} readme={fold} order={order} cells={cells} scroller={scroller} onPick={goTo} onClose={() => setContentsOpen(false)} />
       ) : (
         <div {...stylex.props(styles.rail)}>
           <IconButton
@@ -197,7 +205,7 @@ export function Notebook(props: {
       )}
       {contentsOpen && over && (
         <div {...stylex.props(styles.sheet)}>
-          <NotebookContents sections={sections} readme={!!readme} order={order} cells={cells} scroller={scroller} onPick={goTo} onClose={() => setContentsOpen(false)} />
+          <NotebookContents sections={sections} readme={fold} order={order} cells={cells} scroller={scroller} onPick={goTo} onClose={() => setContentsOpen(false)} />
         </div>
       )}
       <div ref={setScroller} {...stylex.props(styles.scroll)} onClick={(e) => e.target === e.currentTarget && pick(null)}>
@@ -211,6 +219,8 @@ export function Notebook(props: {
               sectionRef={register(README_ID)}
               text={readme.text}
               docs={readme.docs}
+              open={readmeOpen}
+              onToggle={() => setReadmeKept(readmeOpen ? "closed" : "open")}
               project={project}
               onSelect={pick}
               onOpenView={props.onOpenView}
@@ -252,7 +262,7 @@ export function Notebook(props: {
  */
 function NotebookContents(props: {
   sections: Section[];
-  readme: boolean;
+  readme: ReadmeFold | null;
   order: string[];
   cells: RefObject<Map<string, HTMLElement>>;
   scroller: HTMLElement | null;
@@ -309,39 +319,58 @@ function useReadme(project: Project): { text: string; docs: ProjectDoc[] | null 
   return has && text?.trim() ? { text, docs } : null;
 }
 
-/** The project's README.md, first: what the project is for and where to start. */
+/**
+ * The project's README.md, first, in a card as the cells are: what the
+ * project is for and where to start. It folds to its title, to get to the
+ * graph sooner.
+ */
 function Readme(props: {
   sectionRef: (el: HTMLElement | null) => void;
   text: string;
   docs: ProjectDoc[] | null;
+  open: boolean;
+  onToggle: () => void;
   project: Project;
   onSelect: (name: string) => void;
   onOpenView: (name: string) => void;
   onOpenDoc: (path: string) => void;
 }) {
-  const { project, text, docs } = props;
+  const { project, text, docs, open } = props;
   return (
-    <section ref={props.sectionRef} aria-label="README" {...stylex.props(styles.section)}>
-      <header {...stylex.props(styles.sectionHead)}>
-        <HStack gap={2} vAlign="center">
-          <IconDoc />
-          <Text type="supporting" color="secondary">
-            README.md
-          </Text>
-          <span {...stylex.props(styles.grow)} />
-          <Button size="sm" variant="ghost" label="Open" tooltip="Open the README on its page, to edit it or see its history" onClick={() => props.onOpenDoc("README.md")} />
-        </HStack>
-      </header>
-      <DocMarkdown
-        text={text}
-        project={project}
-        docs={docs}
-        headingLevelStart={3}
-        onOpenNode={props.onSelect}
-        onOpenView={props.onOpenView}
-        onOpenDoc={props.onOpenDoc}
-      />
-    </section>
+    <article ref={props.sectionRef} aria-label="README" {...stylex.props(styles.cell)}>
+      <div {...stylex.props(styles.cellHead, !open && styles.folded)}>
+        <IconButton
+          size="sm"
+          variant="ghost"
+          label={open ? "Hide the README" : "Show the README"}
+          tooltip={open ? "Fold the README to its title" : "Show the README"}
+          aria-expanded={open}
+          icon={
+            <span {...stylex.props(styles.chevron, open && styles.chevronOpen)}>
+              <IconChevronRight size={12} />
+            </span>
+          }
+          onClick={props.onToggle}
+        />
+        <IconDoc />
+        <span {...stylex.props(styles.name)}>README.md</span>
+        <span {...stylex.props(styles.grow)} />
+        <Button size="sm" variant="ghost" label="Open" tooltip="Open the README on its page, to edit it or see its history" onClick={() => props.onOpenDoc("README.md")} />
+      </div>
+      {open && (
+        <div {...stylex.props(styles.cellBody)}>
+          <DocMarkdown
+            text={text}
+            project={project}
+            docs={docs}
+            headingLevelStart={3}
+            onOpenNode={props.onSelect}
+            onOpenView={props.onOpenView}
+            onOpenDoc={props.onOpenDoc}
+          />
+        </div>
+      )}
+    </article>
   );
 }
 
@@ -698,6 +727,8 @@ const styles = stylex.create({
   },
   // Where the ring is drawn when the cell is touched (nodeCard.flash), so the cell itself is not remounted to play it again.
   ring: { position: "absolute", inset: 0, pointerEvents: "none", borderRadius: radiusVars["--radius-container"] },
+  // A card folded to its head: no rule under it.
+  folded: { borderBottomWidth: 0 },
   cellHead: {
     display: "flex",
     flexWrap: "wrap",
