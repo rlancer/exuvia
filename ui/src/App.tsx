@@ -13,6 +13,8 @@ import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Text } from "@astryxdesign/core/Text";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
+import { percent, ResizeHandle, useResizable } from "@astryxdesign/core/Resizable";
+import { pixel } from "@astryxdesign/core/Resizable/utils";
 import { access, api, apiUrl, HUB_PROJECT, setGraphParams, type Access, type Backfill, type CodeRevision, type EnvState, type PackagesState, type Project } from "./api";
 import { GraphParams } from "./GraphParams";
 import { useParamChange } from "./views/params";
@@ -32,7 +34,7 @@ import { HelpMenu } from "./Help";
 import { HubNav } from "./HubNav";
 import { useColorMode } from "./theme/colorMode";
 import { Brand, Mark } from "./Brand";
-import { IconClock, IconClose, IconGraph, IconNotebook, IconTag, IconMoon, IconPlay, IconPlus, IconShare, IconSun } from "./icons";
+import { IconChevronRight, IconClock, IconClose, IconGraph, IconNotebook, IconTag, IconMoon, IconPlay, IconPlus, IconShare, IconSun } from "./icons";
 import { StateDot } from "./ui/state";
 import { failed, Toasts } from "./toast";
 import { appViewOf } from "./appMode";
@@ -136,6 +138,21 @@ function Workbench() {
   const [agentKept, setAgentKept] = usePersisted("exuvia-agent", () => (window.matchMedia("(min-width: 1101px)").matches ? "open" : "closed"), openClosed);
   const agentOpen = agentKept === "open";
   const setAgentOpen = useCallback((open: boolean) => setAgentKept(open ? "open" : "closed"), [setAgentKept]);
+  // The side panel's width, dragged by its edge: wide enough to read the
+  // chat, never so wide that the canvas and the inspector run out of room.
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const side = useResizable({
+    defaultSize: 340,
+    minSize: 280,
+    maxSize: percent(35, { max: pixel(600) }),
+    containerRef: workspaceRef,
+    autoSaveId: "exuvia-side-width",
+  });
+  // The inspector: open unless it was folded away. Picking a node on the
+  // canvas leaves it folded; asking for a node (its code, from the agent,
+  // from Files) opens it.
+  const [inspectorKept, setInspectorKept] = usePersisted("exuvia-inspector", "open", openClosed);
+  const inspectorOpen = inspectorKept === "open";
   const [conn, setConn] = useState(true);
   const [mode, setModeState] = useState<Mode>(start.mode);
   // The graph's layout: as the address says, else as this browser left it for the project, else the canvas.
@@ -303,6 +320,7 @@ function Workbench() {
       setMode("graph");
       setSelected(ref.node);
       setShowCode((n) => n + 1);
+      setInspectorKept("open");
     } else if (ref.kind === "view") {
       setMode("views");
       setViewOpen((o) => ({ view: ref.view, file: ref.file, seq: (o?.seq ?? 1) + 1 }));
@@ -360,12 +378,14 @@ function Workbench() {
   const openNode = (name: string) => {
     setMode("graph");
     setSelected(name);
+    setInspectorKept("open");
   };
   /** A node's code, to change it: the node in the inspector, on its Code tab. */
   const editNode = useCallback((name: string) => {
     setSelected(name);
     setShowCode((n) => n + 1);
-  }, []);
+    setInspectorKept("open");
+  }, [setInspectorKept]);
   /** A view picked on the canvas: rendered in Views mode. */
   const openView = useCallback(
     (name: string) => {
@@ -415,7 +435,7 @@ function Workbench() {
         <div {...stylex.props(styles.content, !canEdit && styles.contentBanner)}>
           {!canEdit && <ViewOnlyBanner />}
 
-          <div {...stylex.props(styles.workspace, !agentOpen && styles.workspaceRail)}>
+          <div ref={workspaceRef} {...stylex.props(styles.workspace, !agentOpen && styles.workspaceRail, agentOpen && !sheet && sized.side(side.size))}>
             <div {...stylex.props(styles.main)}>
               {/* The project's bar: its two faces, and what the graph is doing and can be told to do. */}
               <div ref={barRef} {...stylex.props(styles.bar, styles.workBar)}>
@@ -531,7 +551,7 @@ function Workbench() {
                   <Views project={project} nodes={nodes} dark={dark} open={viewOpen} onOpenNode={openNode} onShown={onShown} />
                 </Suspense>
               ) : (
-                <div {...stylex.props(styles.graph, !agentOpen && styles.graphRail, layout === "notebook" && styles.graphNotebook)}>
+                <div {...stylex.props(styles.graph, !agentOpen && styles.graphRail, layout === "notebook" && styles.graphNotebook, !inspectorOpen && styles.graphFolded)}>
                   <div {...stylex.props(styles.canvas)}>
                     {layout === "notebook" ? (
                       <Suspense fallback={null}>
@@ -572,6 +592,27 @@ function Workbench() {
                       </div>
                     )}
                   </div>
+                  {!inspectorOpen ? (
+                    <section {...stylex.props(styles.pane, styles.paneFolded)} aria-label="Inspector">
+                      {sheet ? (
+                        <Button
+                          variant="ghost"
+                          label={sel ? `Inspect ${sel.name}` : "Query outputs"}
+                          icon={<span {...stylex.props(styles.chevron, styles.chevronUp)}><IconChevronRight /></span>}
+                          onClick={() => setInspectorKept("open")}
+                        />
+                      ) : (
+                        <IconButton
+                          variant="ghost"
+                          label="Open the inspector"
+                          tooltip={sel ? `Open the inspector: ${sel.name}` : "Open the inspector"}
+                          icon={<span {...stylex.props(styles.chevron, styles.chevronLeft)}><IconChevronRight /></span>}
+                          onClick={() => setInspectorKept("open")}
+                        />
+                      )}
+                      {sel && <StateDot state={sel.state} label={`${sel.name}: ${sel.state}`} />}
+                    </section>
+                  ) : (
                   <section {...stylex.props(styles.pane)}>
                     {sel ? (
                       <Inspector
@@ -586,16 +627,21 @@ function Workbench() {
                         onInstall={(pkg) => installFor(sel.name, pkg)}
                         installing={rerun.includes(sel.name)}
                         showCode={showCode}
+                        onCollapse={() => setInspectorKept("closed")}
+                        down={sheet}
                       />
                     ) : (
-                      <Overview nodes={nodes} onSelect={setSelected} />
+                      <Overview nodes={nodes} onSelect={setSelected} onCollapse={() => setInspectorKept("closed")} down={sheet} />
                     )}
                   </section>
+                  )}
                 </div>
               )}
             </div>
 
             {agentOpen ? (
+              <div {...stylex.props(styles.side)}>
+              {!sheet && <ResizeHandle resizable={side} isReversed position="overlay" pillPlacement="center" label="Resize the side panel" xstyle={styles.sideHandle} />}
               <SidePanel
                 ref={agent}
                 sheet={sheet}
@@ -644,6 +690,7 @@ function Workbench() {
                   ) : undefined
                 }
               />
+              </div>
             ) : (
               <SideRail agent={canEdit} bar={sheet} onOpen={openSide} settingsWaiting={settingsWaiting} />
             )}
@@ -701,8 +748,10 @@ function Workbench() {
  * Under them the main area, and the side panel beside it (Agent, Files,
  * History, and Settings: packages, environment, schedule, storage).
  *
- *   > 1100px   main | side panel 340 (or its 40px rail)
- *              the graph: canvas | inspector
+ *   > 1100px   main | side panel 340 (or its 40px rail), dragged by its
+ *              edge from 280 to 35% of the width (at most 600)
+ *              the graph: canvas | inspector (or its 40px rail), the
+ *              inspector a share of what the side panel leaves
  *   <= 1100px  one column: canvas over inspector; the side panel is a bar
  *              along the bottom that opens as a sheet over them
  *   <= 900px   the app bar's buttons lose their words (`compact`)
@@ -756,7 +805,7 @@ const styles = stylex.create({
   main: { display: "grid", gridTemplateRows: "auto minmax(0, 1fr)", minWidth: 0, minHeight: 0 },
   graph: {
     display: "grid",
-    gridTemplateColumns: { default: "minmax(0, 1fr) clamp(380px, 32vw, 600px)", [NARROW]: "minmax(0, 1fr)" },
+    gridTemplateColumns: { default: "minmax(0, 1fr) clamp(380px, 42%, 600px)", [NARROW]: "minmax(0, 1fr)" },
     gridTemplateRows: { default: "minmax(0, 1fr)", [NARROW]: "minmax(180px, 42%) minmax(0, 1fr)" },
     minHeight: 0,
   },
@@ -765,8 +814,28 @@ const styles = stylex.create({
     gridTemplateRows: { default: "minmax(0, 1fr)", [NARROW]: "minmax(0, 3fr) minmax(0, 2fr)" },
   },
   graphRail: {
-    gridTemplateColumns: { default: "minmax(0, 1fr) clamp(400px, 38vw, 680px)", [NARROW]: "minmax(0, 1fr)" },
+    gridTemplateColumns: { default: "minmax(0, 1fr) clamp(400px, 39%, 680px)", [NARROW]: "minmax(0, 1fr)" },
   },
+  // The inspector folded: a rail beside the canvas, a bar under it on a narrow window.
+  graphFolded: {
+    gridTemplateColumns: { default: "minmax(0, 1fr) 40px", [NARROW]: "minmax(0, 1fr)" },
+    gridTemplateRows: { default: "minmax(0, 1fr)", [NARROW]: "minmax(0, 1fr) auto" },
+  },
+  paneFolded: {
+    flexDirection: { default: "column", [NARROW]: "row" },
+    alignItems: "center",
+    gap: spacingVars["--spacing-2"],
+    paddingBlock: { default: spacingVars["--spacing-2"], [NARROW]: 0 },
+    paddingInline: { default: 0, [NARROW]: spacingVars["--spacing-2"] },
+    minHeight: { default: 0, [NARROW]: "40px" },
+  },
+  chevron: { display: "block" },
+  chevronLeft: { transform: "rotate(180deg)" },
+  chevronUp: { transform: "rotate(-90deg)" },
+  // The side panel and the handle on its edge; on a narrow window the panel is a sheet and the frame steps aside.
+  side: { position: "relative", display: { default: "grid", [NARROW]: "contents" }, gridTemplateColumns: "minmax(0, 1fr)", gridTemplateRows: "minmax(0, 1fr)", minWidth: 0, minHeight: 0 },
+  // Astryx's overlay handle sits on its pane's end edge: this one belongs on the start edge, astride the border.
+  sideHandle: { insetInlineEnd: "auto", insetInlineStart: "calc(var(--resize-handle-hit-area, 16px) / -2)" },
   canvas: { position: "relative", minWidth: 0, minHeight: 0 },
   emptyCanvas: { position: "absolute", inset: 0, display: "grid", placeItems: "center", pointerEvents: "none" },
   emptyCard: { pointerEvents: "auto" },
@@ -795,4 +864,9 @@ const styles = stylex.create({
     borderBottomColor: colorVars["--color-border"],
   },
   wideHint: { display: { default: "block", [NARROW]: "none" } },
+});
+
+// The workbench's columns as the side panel's width makes them (wide windows only: a narrow one has no column for it).
+const sized = stylex.create({
+  side: (width: number) => ({ gridTemplateColumns: `minmax(0, 1fr) ${width}px` }),
 });
