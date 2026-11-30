@@ -13,7 +13,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { Token } from "@astryxdesign/core/Token";
 import { api, type GraphNode, type Preview, type TableStats } from "./api";
 import { ago, fmtNum } from "./util";
-import { IconCode, MOD } from "./icons";
+import { IconClose, IconCode, MOD } from "./icons";
 import { DownloadMenu, tableItems } from "./Export";
 import { nodeExportUrl, saveQuery, saveUrl } from "./download";
 import { CodeEditor } from "./ui/CodeEditor";
@@ -219,6 +219,11 @@ export function OutputChartPick({ t }: { t: OutputTable }) {
  */
 export function OutputRows({ t, dark, stats }: { t: OutputTable; dark: boolean; stats: TableStats | null }) {
   const { node, shown, preview: p, all, asked, quick, sel, writing, sort, by, filter, columnFilters, conditions, table, filtered } = t;
+  // The filter box completes a condition on this table: `select * from <table> where <what is typed>`.
+  const condition = useMemo(
+    () => [duckdbSql(`select * from ${table} where `), EditorView.contentAttributes.of({ "aria-label": "Filter the rows with a SQL condition" })],
+    [table],
+  );
   if (!(p?.kind === "table" && p.columns && p.rows && all))
     return (
       <div {...stylex.props(styles.center)}>
@@ -311,26 +316,39 @@ export function OutputRows({ t, dark, stats }: { t: OutputTable; dark: boolean; 
               containerXstyle={styles.askInput}
             />
           ) : (
-            <TextInput
-              size="sm"
-              type="search"
-              label="Filter the rows with a SQL condition"
-              isLabelHidden
-              placeholder={`Filter: a SQL condition, e.g. ${example ? `${example.name} > 0` : `${p.columns[0]?.name ?? "column"} = '…'`} (Enter)`}
-              value={t.draft}
-              onChange={(v) => {
-                t.setDraft(v);
-                if (!v) t.setFilter(""); // cleared: every row again, without a press of Enter
-              }}
-              onEnter={() => t.setFilter(t.draft.trim())}
-              hasClear
-              hasSpellCheck={false}
-              autoComplete="off"
-              autoCapitalize="off"
-              isLoading={asked.loading}
-              status={asked.error ? { type: "error" } : t.draft.trim() !== filter ? { type: "warning" } : undefined}
-              containerXstyle={styles.askInput}
-            />
+            <div
+              {...stylex.props(
+                styles.askInput,
+                styles.condition,
+                asked.error ? styles.conditionError : t.draft.trim() !== filter && styles.conditionChanged,
+              )}
+            >
+              <CodeEditor
+                value={t.draft}
+                onChange={(v) => {
+                  t.setDraft(v);
+                  if (!v.trim()) t.setFilter(""); // cleared: every row again, without a press of Enter
+                }}
+                onEnter={() => t.setFilter(t.draft.trim())}
+                placeholder={`Filter: a SQL condition, e.g. ${example ? `${example.name} > 0` : `${p.columns[0]?.name ?? "column"} = '…'`} (Enter)`}
+                dark={dark}
+                extensions={condition}
+              />
+              {asked.loading && <Spinner size="sm" />}
+              {t.draft && (
+                <IconButton
+                  size="sm"
+                  variant="ghost"
+                  label="Clear the filter"
+                  tooltip="Clear the filter"
+                  icon={<IconClose size={12} />}
+                  onClick={() => {
+                    t.setDraft("");
+                    t.setFilter("");
+                  }}
+                />
+              )}
+            </div>
           )}
           <IconButton
             size="sm"
@@ -439,6 +457,23 @@ const styles = stylex.create({
   askSql: { flexDirection: "column", alignItems: "stretch" },
   // The box takes the room the controls beside it leave, and stays on their line.
   askInput: { flexGrow: 1, flexBasis: 0, minWidth: "120px" },
+  // The SQL condition: one line of code editor, framed as an input.
+  condition: {
+    display: "flex",
+    alignItems: "center",
+    gap: spacingVars["--spacing-1"],
+    height: "32px",
+    paddingInlineStart: spacingVars["--spacing-2"],
+    paddingInlineEnd: spacingVars["--spacing-1"],
+    overflow: "hidden",
+    backgroundColor: "var(--exuvia-code-background)",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: { default: colorVars["--color-border-emphasized"], ":focus-within": colorVars["--color-accent"] },
+    borderRadius: radiusVars["--radius-element"],
+  },
+  conditionChanged: { borderColor: { default: colorVars["--color-border-warning"], ":focus-within": colorVars["--color-accent"] } },
+  conditionError: { borderColor: colorVars["--color-border-error"] },
   // The condition a prompt became, on a line of its own under the box.
   askWhere: { flexBasis: "100%", minWidth: 0 },
   // The columns filtered, as tokens.

@@ -297,8 +297,9 @@ with SQL, a page at a time like the rest:
   group by 1`). Its result is the table, sortable like any other. Up to
   10,000 rows are one read; a longer result whose order is not fixed should
   be sorted, by an `order by` of its own or by a column's name.
-- **Completion.** Every SQL editor (this one, the query box, a SQL node's
-  code, a `.sql` file) completes from DuckDB, as the DuckDB UI does: tables
+- **Completion.** Everywhere SQL is typed (the filter box, this editor,
+  Query outputs, a SQL node's code, a `.sql` file) completes from DuckDB,
+  as the DuckDB UI does: the filter box this output's columns first, tables
   after `from` and `join`, the columns of the tables the statement reads
   first in an expression (`p.` offers the columns of the table `from prices
   p` names), types after `::`, and DuckDB's functions with their signatures

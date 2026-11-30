@@ -18,6 +18,10 @@ from typing import Any
 # A function the editor offers by name: operators (``+``, ``~~``) and
 # DuckDB's internal helpers (``__internal_…``) are left out.
 _NAMED = re.compile(r"^[a-z][a-z0-9_]*$")
+# One collation function per locale (``collate_nb_no``, ``icu_collate_zh_mo``):
+# about a hundred names that would crowd every list, and are written as
+# ``COLLATE nb_no`` anyway.
+_COLLATIONS = re.compile(r"^(icu_)?collate_")
 # Overloads shown for one function; DuckDB has dozens for some (``sum``).
 _SIGNATURES = 4
 # Arguments shown in one signature.
@@ -43,7 +47,7 @@ def dictionary() -> dict[str, Any]:
         ).fetchall()
         functions: dict[str, dict[str, Any]] = {}
         for name, kind, params, types, varargs, returns, description, examples in rows:
-            if not _NAMED.match(name):
+            if not _NAMED.match(name) or _COLLATIONS.match(name):
                 continue
             f = functions.setdefault(
                 name,

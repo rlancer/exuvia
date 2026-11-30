@@ -483,16 +483,26 @@ async function catalog(): Promise<SqlCatalog> {
 
 const EMPTY: SqlDictionary = { functions: [], keywords: [], reserved: [], types: [] };
 
-async function source(ctx: CompletionContext): Promise<CompletionResult | null> {
-  const doc = ctx.state.doc.toString();
-  // Decide whether to open before asking the server.
-  if (!sqlCompletions(doc, ctx.pos, ctx.explicit, { tables: [], dictionary: EMPTY })) return null;
-  const cat = await catalog();
-  if (ctx.aborted) return null;
-  return sqlCompletions(doc, ctx.pos, ctx.explicit, cat);
+/** The completion source; `before` is SQL the editor's text is read after (see `duckdbSql`). */
+function source(before: string) {
+  return async (ctx: CompletionContext): Promise<CompletionResult | null> => {
+    const doc = before + ctx.state.doc.toString();
+    const pos = before.length + ctx.pos;
+    // Decide whether to open before asking the server.
+    if (!sqlCompletions(doc, pos, ctx.explicit, { tables: [], dictionary: EMPTY })) return null;
+    const cat = await catalog();
+    if (ctx.aborted) return null;
+    const r = sqlCompletions(doc, pos, ctx.explicit, cat);
+    return r && { ...r, from: r.from - before.length };
+  };
 }
 
-/** DuckDB SQL for an editor: highlighting (PostgreSQL's, the closest dialect) and this completion. */
-export function duckdbSql(): LanguageSupport {
-  return new LanguageSupport(PostgreSQL.language, PostgreSQL.language.data.of({ autocomplete: source }));
+/**
+ * DuckDB SQL for an editor: highlighting (PostgreSQL's, the closest
+ * dialect) and this completion. `before` is SQL the editor's text continues,
+ * for an editor that holds part of a statement: the filter box holds a
+ * condition, completed as `select * from <its table> where <the condition>`.
+ */
+export function duckdbSql(before = ""): LanguageSupport {
+  return new LanguageSupport(PostgreSQL.language, PostgreSQL.language.data.of({ autocomplete: source(before) }));
 }
