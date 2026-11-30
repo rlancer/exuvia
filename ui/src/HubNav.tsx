@@ -10,10 +10,17 @@ import { IconHome, IconPlus, IconSliders } from "./icons";
 import { sortProjects } from "./projectOrder";
 import { useMe } from "./useMe";
 
-/** Where on the hub the page is: its home, its admin page (whose sections are the admin panel's own links, AdminPage.tsx), or a project's workbench. */
-export type HubPlace = { page: "home" } | { page: "admin" } | { page: "project"; id: string };
+/**
+ * Where on the hub the page is: its home (with the group open on it, if any),
+ * its admin page (whose sections are the admin panel's own links,
+ * AdminPage.tsx), or a project's workbench.
+ */
+export type HubPlace = { page: "home"; group?: string | null } | { page: "admin" } | { page: "project"; id: string };
 
 export const workbenchUrl = (id: string) => `/p/${encodeURIComponent(id)}/`;
+
+/** A group's page: the home page with the group open on it. */
+export const groupUrl = (gid: string) => `/?group=${encodeURIComponent(gid)}`;
 
 /** Under this width (where the bars give up their words) the nav is always its rail of icons. */
 const RAIL_ONLY = "(max-width: 900px)";
@@ -61,17 +68,28 @@ function useListing(given: HubListing | null | undefined): HubListing | null {
 }
 
 /**
- * The hub's left nav, on every page of the hub: its home, then every project
- * you can open (the one you used last first, by name alone), and last, at its
- * foot, the admin page (for an admin). It folds to a rail of Home's and
- * Admin's icons; the projects show when it is open.
+ * The hub's left nav, on every page of the hub: its home, then the groups you
+ * have a role on (by name), then every project you can open (the one you used
+ * last first, by name alone), and last, at its foot, the admin page (for an
+ * admin). It folds to a rail of Home's and Admin's icons; the groups and
+ * projects show when it is open.
  *
  * `listing` is the page's own when it has loaded one (the home and admin
  * pages); left out, the nav asks for it (the workbench), and shows nothing to
  * someone who may not list the hub's projects (a share link, a token not yet
  * entered).
+ *
+ * On the home page `onNewProject`, `onNewGroup` and `onOpenGroup` open the
+ * page's own dialogs; elsewhere the same items are links to the home page
+ * that open them there (`/?new`, `/?newgroup`, `/?group=<id>`).
  */
-export function HubNav(props: { place: HubPlace; listing?: HubListing | null; onNewProject?: () => void }) {
+export function HubNav(props: {
+  place: HubPlace;
+  listing?: HubListing | null;
+  onNewProject?: () => void;
+  onNewGroup?: () => void;
+  onOpenGroup?: (gid: string) => void;
+}) {
   const { place } = props;
   const listing = useListing(props.listing);
   const who = useMe();
@@ -83,6 +101,9 @@ export function HubNav(props: { place: HubPlace; listing?: HubListing | null; on
   const isAdmin = !!listing.hub_env?.can_edit || who?.user?.role === "admin";
   const projects = sortProjects(listing.projects, "used");
   const current = place.page === "project" ? place.id : null;
+  const groups = [...(listing.groups ?? [])].sort((a, b) => a.name.localeCompare(b.name));
+  const openGroup = place.page === "home" ? (place.group ?? null) : null;
+  const { onOpenGroup } = props;
 
   return (
     <SideNav
@@ -98,6 +119,28 @@ export function HubNav(props: { place: HubPlace; listing?: HubListing | null; on
     >
       <SideNavSection title="Home" isHeaderHidden>
         <SideNavItem label="Home" icon={<IconHome />} href="/" isSelected={place.page === "home"} />
+      </SideNavSection>
+      <SideNavSection
+        title="Groups"
+        endContent={
+          <IconButton
+            variant="ghost"
+            size="sm"
+            label="New group"
+            tooltip="New group"
+            icon={<IconPlus />}
+            {...(props.onNewGroup ? { onClick: props.onNewGroup } : { href: "/?newgroup" })}
+          />
+        }
+      >
+        {groups.map((g) => (
+          <SideNavItem
+            key={g.id}
+            label={g.name}
+            isSelected={g.id === openGroup}
+            {...(onOpenGroup ? { onClick: () => onOpenGroup(g.id) } : { href: groupUrl(g.id) })}
+          />
+        ))}
       </SideNavSection>
       <SideNavSection
         title="Projects"

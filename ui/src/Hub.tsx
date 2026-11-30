@@ -101,7 +101,8 @@ export default function Hub() {
   const [dataKeys, setDataKeys] = useState(false);
   // The group open on its page: from a row, or `/?group=<id>` (the Environment dialog's link).
   const [openGroup, setOpenGroup] = useState<string | null>(() => new URLSearchParams(location.search).get("group"));
-  const [newGroup, setNewGroup] = useState(false);
+  // `/?newgroup`, the left nav's New group from another page, opens its dialog at once.
+  const [newGroup, setNewGroup] = useState(() => new URLSearchParams(location.search).has("newgroup"));
   // `/?env=hub`, the Environment dialog's link to the hub's variables: an admin goes on to the admin
   // page's section for them, anyone else sees them read-only here.
   const [hubEnvOpen, setHubEnvOpen] = useState(() => new URLSearchParams(location.search).get("env") === "hub");
@@ -181,10 +182,11 @@ export default function Hub() {
   const someDeletable = projects.some(canDelete);
   useEffect(() => {
     document.title = "Projects · exuvia";
-    // `?new` has done its work once the dialog is open: a reload doesn't open it again.
+    // `?new` and `?newgroup` have done their work once the dialog is open: a reload doesn't open it again.
     const url = new URL(location.href);
-    if (url.searchParams.has("new")) {
+    if (url.searchParams.has("new") || url.searchParams.has("newgroup")) {
       url.searchParams.delete("new");
+      url.searchParams.delete("newgroup");
       history.replaceState(null, "", url);
     }
   }, []);
@@ -327,7 +329,13 @@ export default function Hub() {
       </header>
 
       <div {...stylex.props(styles.body)}>
-        <HubNav place={{ page: "home" }} listing={listing} onNewProject={() => setNewIn("")} />
+        <HubNav
+          place={{ page: "home", group: openGroup }}
+          listing={listing}
+          onNewProject={() => setNewIn("")}
+          onNewGroup={() => setNewGroup(true)}
+          onOpenGroup={showGroup}
+        />
         <div {...stylex.props(styles.scroll)}>
           <main {...stylex.props(styles.main)}>
             {needToken ? (
