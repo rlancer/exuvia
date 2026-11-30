@@ -58,8 +58,9 @@ def test_dictionary_is_duckdbs_functions_keywords_and_types(tmp_path):
     assert fns["date_trunc"]["kind"] == "scalar"
     assert any(s.startswith("date_trunc(part VARCHAR") for s in fns["date_trunc"]["signatures"])
     assert fns["range"]["kind"] == "table" and fns["row_number"]["kind"] == "window"
-    # Operators and pragmas are not offered by name.
+    # Operators, pragmas and the per-locale collations are not offered by name.
     assert "+" not in fns and "~~" not in fns and "show_tables" not in fns
+    assert not [n for n in fns if "collate_" in n]
     assert all(len(f["signatures"]) <= 4 for f in fns.values())
     assert "select" in got["keywords"] and "qualify" in got["keywords"]
     assert "select" in got["reserved"] and "qualify" in got["reserved"] and "close" not in got["reserved"]
