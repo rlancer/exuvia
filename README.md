@@ -1177,6 +1177,18 @@ node's cell.
 - Cells load as they scroll into view, each output's rows with them.
   A viewer of a shared project reads the notebook without Run and Edit.
 
+### The command menu: Ctrl+K
+
+Ctrl+K (⌘K on a Mac) opens a search box over the workbench from anywhere,
+even while typing in an editor. Type part of a name and press Enter to go
+to a node, a view, a document or a shared helper, or to do what the bars
+and the side panel do: New node, Run stale, run the node picked, Packages,
+Environment variables, Share, the theme, the notebook or canvas, Views,
+Docs, Code history, Schedule, Storage, and each tab of the side panel.
+Nodes are found by their description and tags as well, with their state's
+dot beside them. With the agent on, the last line sends what was typed to
+the agent as a message. The Help menu names the shortcut and opens it too.
+
 ## Documents: the project's README and its plan
 
 A project keeps its own Markdown for people, beside its code: a

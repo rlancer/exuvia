@@ -6,6 +6,7 @@ import { Divider } from "@astryxdesign/core/Divider";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
 import { IconButton } from "@astryxdesign/core/IconButton";
+import { Kbd } from "@astryxdesign/core/Kbd";
 import { Link } from "@astryxdesign/core/Link";
 import { Popover } from "@astryxdesign/core/Popover";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
@@ -29,6 +30,7 @@ const styles = stylex.create({
   },
   baseline: { alignItems: "baseline" },
   grow: { flexGrow: 1, minWidth: 0 },
+  start: { alignSelf: "flex-start" },
 });
 
 const SEEN_KEY = "exuvia-update-seen";
@@ -65,8 +67,9 @@ const INSTALL: Record<About["install"], string> = {
  * menu has been opened once for that release, and the menu says how to
  * update. What it says depends on the install: a command for someone's own
  * install, or, on a deployed server, that whoever runs it updates it.
+ * In a project, it also names the command menu's shortcut (Ctrl/⌘K) and opens it.
  */
-export function HelpMenu() {
+export function HelpMenu(props: { onCommands?: () => void } = {}) {
   const [info, setInfo] = useState<About | null>(null);
   const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState(false);
@@ -131,6 +134,22 @@ export function HelpMenu() {
             </Text>
           )}
           <Divider />
+          {props.onCommands && (
+            <>
+              <Button
+                variant="ghost"
+                size="sm"
+                label="Search and commands"
+                endContent={<Kbd keys="mod+k" />}
+                xstyle={styles.start}
+                onClick={() => {
+                  setOpen(false);
+                  props.onCommands?.();
+                }}
+              />
+              <Divider />
+            </>
+          )}
           <VStack as="nav" gap={1.5}>
             <Link isExternalLink href={info?.docs_url ?? "https://exuvia.lobster.mp/"}>
               Documentation
