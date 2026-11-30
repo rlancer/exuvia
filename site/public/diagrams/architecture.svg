@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 352" width="800" height="352" role="img" aria-labelledby="title desc">
+  <title id="title">exuvia architecture: control plane and executors</title>
+  <desc id="desc">The UI and API talk to the control plane (exuvia serve), which holds the graph, freshness, scheduler, run history, agent and the artifacts in .exuvia/. Through the Executor interface it runs nodes on a LocalExecutor (the default, a warm subprocess pool) or a RemoteExecutor, which sends them over HTTP to exuvia executor, a stateless container.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#a8a69c"/>
+    </marker>
+    <style>
+      text { font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: #e9e7e1; }
+      .mono { font-family: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace; }
+      .title { font-size: 15px; font-weight: 700; }
+      .muted { fill: #a8a69c; font-size: 12.5px; }
+      .faint { fill: #7d7b74; font-size: 12px; }
+      .chip-text { font-size: 13px; text-anchor: middle; }
+      .chip { fill: #1e2024; stroke: #3a3d44; }
+      .box { fill: #17181b; stroke: #3a3d44; }
+      .wire { stroke: #a8a69c; stroke-width: 1.5; fill: none; }
+      .mid { text-anchor: middle; }
+    </style>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="799" height="351" rx="12" fill="#111214" stroke="#2a2c31"/>
+
+  <!-- UI / API -->
+  <rect class="box" x="24" y="70" width="112" height="44" rx="8"/>
+  <text class="title mid" x="80" y="97">UI / API</text>
+  <line class="wire" x1="136" y1="92" x2="198" y2="92" marker-end="url(#arrow)"/>
+
+  <!-- Control plane -->
+  <rect x="200" y="28" width="576" height="130" rx="10" fill="#17181b" stroke="#6f9bff" stroke-width="1.5"/>
+  <text class="title" x="222" y="57">control plane</text>
+  <text class="mono muted" x="334" y="57">exuvia serve</text>
+  <text class="faint" x="754" y="57" text-anchor="end">the only stateful part</text>
+
+  <rect class="chip" x="222" y="74" width="60" height="28" rx="6"/>
+  <text class="chip-text" x="252" y="93">graph</text>
+  <rect class="chip" x="292" y="74" width="90" height="28" rx="6"/>
+  <text class="chip-text" x="337" y="93">freshness</text>
+  <rect class="chip" x="392" y="74" width="90" height="28" rx="6"/>
+  <text class="chip-text" x="437" y="93">scheduler</text>
+  <rect class="chip" x="492" y="74" width="102" height="28" rx="6"/>
+  <text class="chip-text" x="543" y="93">run history</text>
+  <rect class="chip" x="604" y="74" width="60" height="28" rx="6"/>
+  <text class="chip-text" x="634" y="93">agent</text>
+
+  <rect class="chip" x="222" y="112" width="180" height="28" rx="6"/>
+  <text class="chip-text" x="312" y="131">artifacts <tspan class="mono" fill="#a8a69c">.exuvia/</tspan></text>
+
+  <!-- Executor interface -->
+  <line class="wire" x1="488" y1="158" x2="488" y2="212"/>
+  <text class="muted" x="498" y="190">Executor interface</text>
+  <path class="wire" d="M250 212 H500"/>
+  <line class="wire" x1="250" y1="212" x2="250" y2="238" marker-end="url(#arrow)"/>
+  <line class="wire" x1="500" y1="212" x2="500" y2="238" marker-end="url(#arrow)"/>
+
+  <!-- LocalExecutor -->
+  <rect class="box" x="120" y="240" width="260" height="84" rx="10"/>
+  <text class="title mid" x="250" y="274">LocalExecutor <tspan class="faint" font-weight="400">(default)</tspan></text>
+  <text class="muted mid" x="250" y="298">warm subprocess pool, same machine</text>
+
+  <!-- RemoteExecutor -->
+  <rect class="box" x="420" y="240" width="160" height="84" rx="10"/>
+  <text class="title mid" x="500" y="274">RemoteExecutor</text>
+  <text class="muted mid" x="500" y="298">sends each run</text>
+
+  <line class="wire" x1="580" y1="282" x2="632" y2="282" marker-end="url(#arrow)"/>
+  <text class="faint mid" x="606" y="273">HTTP</text>
+
+  <!-- exuvia executor -->
+  <rect x="634" y="240" width="142" height="84" rx="10" fill="#17181b" stroke="#a8a69c" stroke-dasharray="5 4"/>
+  <text class="mono mid" x="705" y="274" font-size="13" font-weight="600">exuvia executor</text>
+  <text class="muted mid" x="705" y="298">stateless container</text>
+</svg>

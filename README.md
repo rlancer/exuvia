@@ -2123,16 +2123,7 @@ version and uses the database as it is.
 
 ## Architecture: control plane + executors
 
-```
-            ┌──────────── control plane (exuvia serve) ────────────┐
- UI / API ──►  graph · freshness · scheduler · run history · agent │
-            │  artifacts (.exuvia/)                                 │
-            └───────────────┬──────────────────────────────────────┘
-                            │ Executor interface
-              ┌─────────────┴──────────────┐
-     LocalExecutor (default)        RemoteExecutor ──HTTP──► exuvia executor
-     warm subprocess pool                                   (stateless container)
-```
+![The UI and API talk to the control plane (exuvia serve): graph, freshness, scheduler, run history, agent and the artifacts in .exuvia/. Through the Executor interface it runs nodes on a LocalExecutor (default, a warm subprocess pool) or a RemoteExecutor, which sends them over HTTP to exuvia executor, a stateless container.](https://exuvia.lobster.mp/diagrams/architecture.svg)
 
 The **control plane** is the only stateful part. **Executors** run one node
 at a time and return a content-addressed artifact; they hold no project state.

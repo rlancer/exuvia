@@ -794,7 +794,13 @@ async function build(): Promise<DocPage[]> {
           if (token.href.startsWith("shot:") || token.href.startsWith("video:")) {
             throw new Error(`"${spec.slug}" has a ${token.href.split(":")[0]}: image inside a paragraph. Give it a paragraph of its own.`);
           }
-          return `<img src="${escapeHtml(token.href)}" alt="${escapeHtml(token.text)}">`;
+          // The README points at diagrams on this site by full URL so PyPI and
+          // GitHub show them too; here they load from the build itself.
+          const href = token.href.startsWith(`${SITE}/`) ? url(token.href.slice(SITE.length)) : token.href;
+          if (href !== token.href && !existsSync(path.join(SITE_ROOT, "public", token.href.slice(SITE.length)))) {
+            throw new Error(`"${spec.slug}" shows ${token.href}, but site/public${token.href.slice(SITE.length)} does not exist.`);
+          }
+          return `<img class="diagram" src="${escapeHtml(href)}" alt="${escapeHtml(token.text)}">`;
         },
         code(token) {
           const [lang, ...meta] = (token.lang ?? "").split(/\s+/);
