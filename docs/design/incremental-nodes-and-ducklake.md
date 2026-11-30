@@ -297,15 +297,19 @@ the wiring in `exuvia/workspace.py`, close to the prototype:
   date: its first run backfills since 2025 in one write (two files, a year
   each), later runs add only new business days, and a run with nothing new
   changes nothing downstream.
-- **Still open:** merging on a key finer than the partition; schema changes
-  between partitions beyond what `union_by_name` combines; point-in-time
-  reads for a downstream node with `as_of`; deleting chunks no manifest
-  uses.
+- **Merge by key, built later.** `merge=True` with a `key` updates or
+  inserts a run's rows into the stored rows of the partitions it returns,
+  reading only the files that hold them; stored rows whose key the run
+  didn't return stay. A merge never removes a row: deletes take a full
+  refresh.
+- **Still open:** schema changes between partitions beyond what
+  `union_by_name` combines; point-in-time reads for a downstream node with
+  `as_of`; deleting chunks no manifest uses.
 
-**Against DuckLake** it gives up row-level merge, inlining small writes, a
-row-level change feed, several writers and outside DuckDB attach. Merge at
-partition granularity, compaction and manifest diffs stand in for the first
-three. The others aren't needed now. In return it needs no extensions, no
+**Against DuckLake** it gives up inlining small writes, a row-level change
+feed, several writers and outside DuckDB attach. Merge by key (rewriting
+only the partitions it touches), compaction and manifest diffs stand in for
+the first two. The others aren't needed now. In return it needs no extensions, no
 Quack, no catalog migrations and no read-only policy, and ordinary and
 incremental outputs share one model.
 
