@@ -1,0 +1,41 @@
+{
+ "intro": {
+  "duration": 14.106
+ },
+ "tab": {
+  "duration": 8.333
+ },
+ "links": {
+  "duration": 11.651
+ },
+ "plan": {
+  "duration": 11.624
+ },
+ "new": {
+  "duration": 5.59
+ },
+ "write": {
+  "duration": 7.471
+ },
+ "read": {
+  "duration": 3.866
+ },
+ "ask": {
+  "duration": 5.224
+ },
+ "agentwork": {
+  "duration": 5.198
+ },
+ "result": {
+  "duration": 2.09
+ },
+ "history": {
+  "duration": 13.14
+ },
+ "notebook": {
+  "duration": 8.699
+ },
+ "outro": {
+  "duration": 6.635
+ }
+}

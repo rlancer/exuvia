@@ -1,0 +1,22 @@
+{
+  "title": "Project documents",
+  "docs": "documents",
+  "voice": "The narration, one segment per beat of video.mjs, in order. `chapter` starts a YouTube chapter there; `pad` is the silence after the line before the next beat may start; a beat also waits for its actions to finish.",
+  "music": false,
+  "tail": 2,
+  "segments": [
+    {"id": "intro", "chapter": "Introduction", "pad": 0.5, "text": "A project can keep its own documents now: a README that says what it's for, and a plan and a decision log beside the code. Here's the Docs tab, links into the graph, versions, and the agent keeping the plan current."},
+    {"id": "tab", "chapter": "The Docs tab", "pad": 0.4, "text": "Docs sits next to Graph and Views. It opens on the README, rendered with the same Markdown and maths as a node's docstring."},
+    {"id": "links", "pad": 0.4, "text": "Double square brackets link into the graph: to a node, a view, or another document. Click rolling vol, and the node opens on the graph, with its code in the inspector."},
+    {"id": "plan", "pad": 0.5, "text": "Back in Docs, the plan lives in the docs folder. Task lists and tables render, and a link to a node that isn't built yet stays plain text, so a plan can name what's coming."},
+    {"id": "new", "chapter": "Write one", "pad": 0.3, "text": "The plus button makes a new document. Call it caveats, and it opens in the editor."},
+    {"id": "write", "pad": 0.4, "text": "Write it in Markdown, link a node or two, and press Create. A link that names nothing is reported as you save."},
+    {"id": "read", "pad": 0.4, "text": "Read shows it rendered, with the broken link in plain text."},
+    {"id": "ask", "chapter": "The agent", "pad": 0.3, "text": "The agent has tools for documents too. Ask it to log a decision in the plan."},
+    {"id": "agentwork", "pad": 0.4, "text": "It reads the plan, then changes only the decision log, the way it edits a node."},
+    {"id": "result", "pad": 0.5, "text": "And the new row is in the plan."},
+    {"id": "history", "chapter": "Versions", "pad": 0.5, "text": "Every save is a version, like code. History shows the agent's edit against the version before it, and can restore either. And exuvia mirror copies the documents into git with everything else."},
+    {"id": "notebook", "chapter": "README first", "pad": 0.5, "text": "The README also opens the Notebook layout, above the first stage. And on a hub, its first paragraph shows under the project's name."},
+    {"id": "outro", "chapter": "Where to go next", "pad": 0.8, "text": "The docs page on documents has the rest: where they live, how links work, and the agent's tools."}
+  ]
+}
