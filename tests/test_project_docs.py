@@ -232,3 +232,41 @@ def test_the_hub_lists_a_project_with_its_readme_summary(tmp_path):
     assert listed["bare"]["description"] == ""
     text = hub_instructions("http://hub", list(listed.values()))
     assert "- desk: desk (0 nodes): Risk signals for the desk." in text
+
+
+# -- the file watcher ----------------------------------------------------------
+def test_hand_edits_to_root_files_and_docs_are_seen_as_made(tmp_path):
+    """The README, AGENTS.md and exuvia.json at the root are watched (not
+    recursively, so .exuvia/ is not), and docs/ like the code folders: a
+    hand edit is recorded at once, as one made on disk."""
+    import time
+
+    node(tmp_path, "prices", PRICES)
+    ws = Workspace(tmp_path)
+
+    async def until(paths):
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            seen = {r["path"]: r["origin"] for r in ws.code_revisions()}
+            if paths <= set(seen):
+                break
+            await asyncio.sleep(0.1)
+        return {r["path"]: r["origin"] for r in ws.code_revisions()}
+
+    async def go():
+        await ws.start()
+        try:
+            await asyncio.sleep(0.5)  # let the watchers start
+            # The root files alone first: no other change would reload the project for them.
+            (tmp_path / "README.md").write_text("# Desk\n\nEdited by hand.\n", encoding="utf-8")
+            (tmp_path / "AGENTS.md").write_text("Use the vendor's calendar.\n", encoding="utf-8")
+            first = await until({"README.md", "AGENTS.md"})
+            (tmp_path / "docs" / "plan.md").write_text("# Plan\n", encoding="utf-8")
+            return first, await until({"docs/plan.md"})
+        finally:
+            await ws.stop()
+
+    first, then = asyncio.run(go())
+    assert (first.get("README.md"), first.get("AGENTS.md")) == ("file", "file")
+    assert then.get("docs/plan.md") == "file"
+    assert "Use the vendor's calendar." in Agent(ws).instructions()

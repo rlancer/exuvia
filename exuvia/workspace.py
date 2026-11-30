@@ -101,6 +101,9 @@ RETRY = "retry"
 OK = ("success", "cached")
 # Project files besides nodes/ whose versions are kept as code revisions.
 VERSIONED_FILES = ("exuvia.json", "AGENTS.md", "pyproject.toml", "package.json")
+# The root files a change on disk reloads the project for, as soon as it is
+# made (Workspace._watch_files); the others are seen at the next reload.
+WATCHED_ROOT_FILES = frozenset({"README.md", "AGENTS.md", "exuvia.json"})
 # A code tag's name: what git takes as a tag (`exuvia mirror` makes one of
 # each), kept short and plain: v1, v1.2.0, q3-review, before_refactor.
 TAG_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9_])?")
@@ -478,37 +481,59 @@ class Workspace:
         of the 40 tokens that every sync route and streamed answer of the
         server shares, and with 40 projects loaded each of those would wait
         for a watcher's 5 seconds to run out."""
-        from watchfiles import watch
+        from watchfiles import Change, watch
 
         # Helpers count too: an edit in lib/ changes the code hash of every
         # node that imports it.
         # Views too: their files are versioned like node files.
-        # Documents too (docs/; a README.md at the root is seen on the next reload, as exuvia.json is).
+        # Documents too (docs/).
         dirs = (self.project.nodes_dir, self.project.lib_dir, self.project.views_dir, self.project.docs_dir)
+        root = self.project.root
+
+        # And the files at the root that people edit by hand: the README,
+        # AGENTS.md and exuvia.json. The root is watched on its own and not
+        # recursively, since under it .exuvia/ (run history, outputs) changes
+        # all the time. pyproject.toml and package.json are left to the
+        # reload that follows exuvia's own edits of them: `uv add` rewrites
+        # pyproject.toml while it resolves (and puts it back on a failure),
+        # without the edit lock, so a watcher would record those steps as
+        # hand edits.
+        def at_root(change: Change, path: str) -> bool:
+            p = Path(path)
+            return p.parent == root and p.name in WATCHED_ROOT_FILES
+
         loop = asyncio.get_running_loop()
-        done: asyncio.Future[None] = loop.create_future()
 
-        def ended(error: BaseException | None) -> None:
-            if done.done():
-                return
-            if error is None:
-                done.set_result(None)
-            else:
-                done.set_exception(error)
+        def watching(paths: tuple[Path, ...], name: str, **options: Any) -> asyncio.Future[None]:
+            done: asyncio.Future[None] = loop.create_future()
 
-        def run() -> None:
-            error: BaseException | None = None
-            try:
-                # The reload runs on this thread: it may wait for an API or
-                # agent edit to finish.
-                for _ in watch(*dirs, debounce=200, stop_event=stop, raise_interrupt=False):
-                    self.reload()
-            except BaseException as e:  # noqa: BLE001 - handed to the task that awaits it
-                error = e
-            with suppress(RuntimeError):  # the loop closed first
-                loop.call_soon_threadsafe(ended, error)
+            def ended(error: BaseException | None) -> None:
+                if done.done():
+                    return
+                if error is None:
+                    done.set_result(None)
+                else:
+                    done.set_exception(error)
 
-        threading.Thread(target=run, daemon=True, name=f"exuvia-watch-{self.project.root.name}").start()
+            def run() -> None:
+                error: BaseException | None = None
+                try:
+                    # The reload runs on this thread: it may wait for an API
+                    # or agent edit to finish.
+                    for _ in watch(*paths, debounce=200, stop_event=stop, raise_interrupt=False, **options):
+                        self.reload()
+                except BaseException as e:  # noqa: BLE001 - handed to the task that awaits it
+                    error = e
+                with suppress(RuntimeError):  # the loop closed first
+                    loop.call_soon_threadsafe(ended, error)
+
+            threading.Thread(target=run, daemon=True, name=f"exuvia-{name}-{root.name}").start()
+            return done
+
+        done = asyncio.gather(
+            watching(dirs, "watch"),
+            watching((root,), "watch-root", recursive=False, watch_filter=at_root),
+        )
         try:
             await asyncio.shield(done)
         except asyncio.CancelledError:

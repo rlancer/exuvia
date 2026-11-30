@@ -1227,8 +1227,9 @@ instead of a file on someone's laptop that drifts from the graph.
   read the plan before a change and keep it current.
 - Each is a `.md` file of at most 512 KB, under `docs/` (letters, digits,
   `_`, `-` and `.`; no hidden files, nothing outside the folder) or the
-  `README.md` at the root. An edit made on disk shows up like any other
-  (`docs/` is watched; the README is picked up at the next reload).
+  `README.md` at the root. An edit made on disk shows up at once, recorded as
+  one made on disk: `docs/` is watched like the code folders, and the
+  README, `AGENTS.md` and `exuvia.json` at the root are watched too.
 
 ## Downloads
 
