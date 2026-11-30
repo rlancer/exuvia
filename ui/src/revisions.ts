@@ -1,4 +1,5 @@
 import type { CodeRevision } from "./api";
+import { isDocPath } from "./route";
 
 /*
  * Reading a list of code revisions (newest first, as GET /api/code/revisions
@@ -44,12 +45,16 @@ export function paths(revs: CodeRevision[]): string[] {
   return [...new Set(revs.map((r) => r.path))];
 }
 
-/** How a version can be made current again: a node's, a view file's, or not from the workbench. */
-export type RestoreTarget = { kind: "node"; name: string } | { kind: "view"; name: string; path: string };
+/** How a version can be made current again: a node's, a view file's, a document's, or not from the workbench. */
+export type RestoreTarget =
+  | { kind: "node"; name: string }
+  | { kind: "view"; name: string; path: string }
+  | { kind: "doc"; path: string };
 
 /** For a saved version, or a file of a tag (anything that says its path and the node or view it is of). */
 export function restoreTarget(rev: Pick<CodeRevision, "node" | "view" | "path">): RestoreTarget | null {
   if (rev.node) return { kind: "node", name: rev.node };
+  if (!rev.view && isDocPath(rev.path)) return { kind: "doc", path: rev.path };
   const prefix = `views/${rev.view}/`;
   if (rev.view && rev.path.startsWith(prefix)) return { kind: "view", name: rev.view, path: rev.path.slice(prefix.length) };
   return null;

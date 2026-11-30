@@ -43,7 +43,10 @@ describe("landing", () => {
     expect(landing(parse("#files/nodes/sector_summary.sql"))).toEqual({ mode: "graph", node: "sector_summary" });
     expect(landing(parse("#files/views/board/App.tsx"))).toEqual({ mode: "views", view: { view: "board", file: "App.tsx" } });
     expect(landing(parse("#files/lib/util.py"))).toEqual({ mode: "helper", helper: "lib/util.py" });
-    expect(landing(parse("#files/README.md"))).toEqual({ mode: "graph" });
+    expect(landing(parse("#files/README.md"))).toEqual({ mode: "doc", helper: "README.md" });
+    expect(landing(parse("#files/docs/research/notes.md"))).toEqual({ mode: "doc", helper: "docs/research/notes.md" });
+    expect(landing(parse("#files/AGENTS.md"))).toEqual({ mode: "graph" });
+    expect(landing(parse("#files/docs/../x.md"))).toEqual({ mode: "graph" });
   });
 
   it("opens the notebook on a cell, a view rendered, and the other pages", () => {
@@ -65,6 +68,7 @@ describe("landing", () => {
     expect(format(routeOf("storage", null))).toBe("#storage");
     expect(format(routeOf("helper", "lib/a b.py"))).toBe("#files/lib/a%20b.py");
     expect(format(routeOf("helper", null))).toBe("");
+    expect(format(routeOf("doc", "docs/plan.md"))).toBe("#files/docs/plan.md");
     expect(format(routeOf("graph", "lib/x.py"))).toBe("");
   });
 });

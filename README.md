@@ -1146,6 +1146,8 @@ node; switch layouts and the node stays selected and in view. The browser
 remembers the layout per project, and `#notebook/<node>` is the address of a
 node's cell.
 
+- **The README** (see "Documents") comes first, when the project has one,
+  with **Open** to its page.
 - **Sections** are the stages, in the order written: each a heading with
   its description and how many of its nodes are in each state. Nodes in no
   stage come in an untitled section, placed by what they read.
@@ -1175,6 +1177,55 @@ node's cell.
 - Cells load as they scroll into view, each output's rows with them.
   A viewer of a shared project reads the notebook without Run and Edit.
 
+## Documents: the project's README and its plan
+
+A project keeps its own Markdown for people, beside its code: a
+`README.md` next to `exuvia.json` (what the project is for, who owns it, its
+data sources, which views to open first) and any number of files under
+`docs/` (the working plan, a decision log, open caveats, research notes,
+in folders if you like: `docs/research/notes.md`). They are the project's
+plan and history in one place, which teammates and agents read and update,
+instead of a file on someone's laptop that drifts from the graph.
+
+| File | For | Changes |
+|---|---|---|
+| `README.md` | people: what the project is, where to start | rarely |
+| `docs/*.md` | people: the plan, decisions, caveats | often |
+| `AGENTS.md` | the agent: conventions and instructions, appended to its system prompt (see "The agent") | as needed |
+
+- **In the workbench** they are in the side panel's **Files** tab: the
+  README first, `docs/` after the views. One opens on its own page
+  (`#files/docs/plan.md`): **Read** renders it with the same Markdown and
+  maths as node docstrings (tables, task lists, `$…$`), **Edit** is its
+  Markdown in an editor (Ctrl/⌘S saves), **History** its saved versions.
+  **+** beside the filter makes a new one: name it (`plan`,
+  `research/notes`, or `README`) and it opens on Edit; the first save
+  creates the file. A viewer of a shared project reads them and can't edit.
+- **The README comes first in the Notebook layout**, above the first stage,
+  and the hub's home page shows its first paragraph under the project's
+  name.
+- **Links to the graph:** `[[node:risk_model]]`, `[[view:status_board]]` and
+  `[[doc:plan]]` in a document open that node (selected, in the inspector),
+  view or document; `[[node:risk_model|the risk model]]` shows other words.
+  A link that names nothing reads as plain text and says so on hover, and
+  a save reports it (`broken_links`), so a plan can name a node before it
+  is built.
+- **Versioned like code:** every save is a revision, a deletion too, with
+  who saved it; a tag holds them, any version can be restored (from the
+  document's History tab, or `restore_doc`), the code `.zip` includes them,
+  and `exuvia mirror` writes them at the same paths, so a mirror on GitHub
+  renders the README.
+- **The agent** reads and writes them with `list_docs`, `read_doc`,
+  `write_doc`, `edit_doc` (exact string replacement, to tick off a step or
+  add a decision without resending the file), `delete_doc` and
+  `restore_doc`. Its guide holds the README (or, over 6000 characters, its
+  first paragraph) and lists the documents under `docs/`, and tells it to
+  read the plan before a change and keep it current.
+- Each is a `.md` file of at most 512 KB, under `docs/` (letters, digits,
+  `_`, `-` and `.`; no hidden files, nothing outside the folder) or the
+  `README.md` at the root. An edit made on disk shows up like any other
+  (`docs/` is watched; the README is picked up at the next reload).
+
 ## Downloads
 
 Anything you can see in the workbench you can save as a file. Every table
@@ -1196,7 +1247,7 @@ JSON output downloads as `.json`.
 - **Code, as a .zip:** the whole project (the download button in the top bar,
   or the one beside the Files tab's filter), one node with the `lib/`
   helpers it imports (the node's header), or one view (the view's header).
-  The archive holds the nodes, helpers and views with `exuvia.json`,
+  The archive holds the nodes, helpers, views and documents (`docs/`) with `exuvia.json`,
   `pyproject.toml`, `uv.lock`, `package.json`, `AGENTS.md` and `README.md` when present;
   never `.env`, run history or outputs.
 
@@ -1727,7 +1778,7 @@ it at start.
   schedules. By default that is `.exuvia/exuvia.db` (SQLite) inside the
   project; see "Records: SQLite, Postgres, or your own adapter".
 - **Every version of the code is kept.** Each time a node file, a `lib/` helper,
-  a view file, `exuvia.json`, `AGENTS.md` or `pyproject.toml` changes, by any
+  a view file, a document (`README.md`, `docs/`), `exuvia.json`, `AGENTS.md` or `pyproject.toml` changes, by any
   route (UI, API, agent, an editor, a template), the new text is saved as a
   revision with who saved it (`agent`, `ui` for the workbench, `api` or the
   caller's `X-Exuvia-Origin`, `file`,
@@ -1735,7 +1786,7 @@ it at start.
   Revisions are keyed by the same hash each run records, so every output can
   show the exact code that produced it, and any version can be restored (a
   restore is itself a revision). The agent has `list_revisions`,
-  `read_revision`, `restore_node` and `restore_view_file`. A
+  `read_revision`, `restore_node`, `restore_view_file` and `restore_doc`. A
   [tag](#tags-a-name-for-one-version-of-the-whole-project) names the whole
   project's code at one save.
 
@@ -1755,11 +1806,12 @@ several files are listed, the path; a file picker narrows the list to one
 file. Picking a version shows its text as a diff against the version before
 it (**vs previous**: what that save changed) or against the file now (**vs
 current**: what restoring it would change). **Restore** (with a
-confirmation) makes a node's or a view file's version current again through
-`POST /api/nodes/{name}/restore` or `POST /api/views/{name}/restore`, which
-also brings back a deleted node, file or view. Other files (`lib/`,
-`exuvia.json`, `AGENTS.md`, `pyproject.toml`) can be read and compared there
-but not restored from the workbench.
+confirmation) makes a node's, a view file's or a document's version current
+again through `POST /api/nodes/{name}/restore`, `POST /api/views/{name}/restore`
+or `POST /api/docs-restore/{path}`, which also brings back a deleted node,
+file, view or document. Other files (`lib/`, `exuvia.json`, `AGENTS.md`,
+`pyproject.toml`) can be read and compared there but not restored from the
+workbench.
 
 ### Tags: a name for one version of the whole project
 
@@ -3054,7 +3106,9 @@ The agent runs a tool loop over the live workspace: `list_nodes`, `read_node`,
 `write_node`, `edit_node`, `delete_node`, `list_files` / `read_file` /
 `write_file` / `edit_file` / `delete_file` (shared helpers under `lib/`;
 the two `edit_` tools change part of a file by exact string replacement and
-return the diff, so a one-line fix doesn't resend the whole file), `list_views` / `read_view` /
+return the diff, so a one-line fix doesn't resend the whole file), `list_docs` /
+`read_doc` / `write_doc` / `edit_doc` / `delete_doc` / `restore_doc` (the
+project's README and `docs/`, see "Documents"), `list_views` / `read_view` /
 `write_view` / `write_view_file` / `delete_view_file` / `delete_view` (see
 "Views"), `set_stage` / `delete_stage` (see "The canvas"),
 `list_revisions` / `read_revision` / `restore_node` / `restore_view_file`
@@ -3136,6 +3190,9 @@ def note(figures):
 string in it) to tell the agent about this project's data sources, helpers
 and conventions. It is appended to the system prompt on every turn, which is
 how a host app teaches the agent its own data without changing exuvia.
+What is for people (what the project is for, the plan, the decisions) goes
+in the project's README and `docs/` instead (see "Documents"): the guide
+holds the README and lists the rest.
 
 **Sessions.** A conversation is stored with the project
 (`GET /api/agent/{session_id}` returns its transcript and whether a turn is
@@ -3473,7 +3530,8 @@ agent's machine, which can differ.
 
 `exuvia hub <dir>` serves every project under one directory, each with the
 full API under its own prefix and the web UI at `/p/<project>/`. `/` is the
-hub's home page: it lists the projects, creates one (from a template, when
+hub's home page: it lists the projects (each with the first paragraph of
+its README.md under its name, when it has one), creates one (from a template, when
 the hub has any) and opens its workbench, and deletes one. Every page of
 the hub, the workbench included, has the hub's left nav: **Home**, then every
 project you can open, the one you used last first, with **+** for a new one,
@@ -3853,6 +3911,8 @@ headlessly or iframe the UI:
 | `GET /api/views/{name}/packages` | the npm modules a view imports, for the page to post into its frame: `entries` (import to module id), `modules` (module id to source), `errors` (import to why it could not be fetched) and `declared` |
 | `GET/PUT/DELETE /api/nodes/{name}` | read / write / delete a node file |
 | `GET /api/files`, `GET/PUT/DELETE /api/files/lib/{path}.py` | list / read / write (`{"source"}`) / delete shared helper modules; each answer names the nodes that import the file (`used_by`). Paths outside `lib/`, other extensions and `..` are rejected (400) |
+| `GET /api/docs`, `GET/PUT/DELETE /api/docs/{path}` | list (path, short name, title, size) / read / write (`{"source"}`) / delete the project's documents: `README.md` and Markdown under `docs/`; `{path}` is the full path or short (`plan` is `docs/plan.md`). A write answers with `broken_links`, its `[[…]]` links that name nothing. Other paths are rejected (400) |
+| `POST /api/docs-restore/{path}` | make a saved version (`{hash}`) of a document current again; brings back a deleted one |
 | `GET /api/stages`, `PUT/DELETE /api/stages/{name}` | the graph's stages (see "The canvas") / create or change one (`{"nodes", "title", "description"}`; its nodes move out of any other stage) / remove one, keeping its nodes |
 | `GET /api/views` | every view with its state (`?params=`), as in `/api/project` |
 | `GET/PUT/DELETE /api/views/{name}` | one view with its parsed manifest and every file's source / create it or replace its `view.json` (body: the manifest) / delete the folder |
@@ -3877,7 +3937,7 @@ headlessly or iframe the UI:
 | `GET/HEAD /api/artifacts/{node}/{artifact_id}.parquet` (or `.json`, `.zip`) | the stored file of one output, byte for byte, with `Range` support (see "Binary data") |
 | `GET/HEAD /api/artifacts/{node}/{artifact_id}/{part}.parquet` (or `.json`) | one output of a node with several, as a file of its own |
 | `GET /api/nodes/{name}/history` | the node's stored output per parameter set (with the `code_hash` each was computed with) |
-| `GET /api/code/revisions` | saved versions of the code, newest first (`?node=` for one node, `?view=` for one view's files, deleted ones included); each says how it was saved (`origin`), by whom (`author`, with `EXUVIA_AUTH=headers`) and whether it is current. `?after=<revision id>` instead pages through every revision oldest first from the one after it (`?after=` with no id: from the first; `limit` up to 1000), as `exuvia mirror` reads them |
+| `GET /api/code/revisions` | saved versions of the code, newest first (`?node=` for one node, `?view=` for one view's files, deleted ones included, `?path=` for one file); each says how it was saved (`origin`), by whom (`author`, with `EXUVIA_AUTH=headers`) and whether it is current. `?after=<revision id>` instead pages through every revision oldest first from the one after it (`?after=` with no id: from the first; `limit` up to 1000), as `exuvia mirror` reads them |
 | `GET /api/code/blobs/{hash}` | the text of one saved version |
 | `GET /api/code/tags` | every tag, newest first: `name`, `revision`, `message`, `author`, `created_at`, how many `files` it holds and how many of them differ from the code now (`changed_since`) |
 | `POST /api/code/tags` | tag the code as it is now: `{"name", "message"}`, or an earlier save with `"revision"`; 409 when the name is taken |

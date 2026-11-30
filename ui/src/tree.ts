@@ -1,15 +1,17 @@
-import type { GraphNode, HelperFile, ProjectView } from "./api";
+import type { GraphNode, HelperFile, ProjectDoc, ProjectView } from "./api";
 
 /*
  * The Files mode's tree: every file the workbench can read and write (node
- * files under nodes/, helpers under lib/, view files under views/<name>/), as
- * folders and files keyed by their project-relative paths.
+ * files under nodes/, helpers under lib/, view files under views/<name>/,
+ * documents: README.md and docs/), as folders and files keyed by their
+ * project-relative paths.
  */
 
 /** One file of the project, and how the API reads and writes it. */
 export type FileRef =
   | { kind: "node"; path: string; node: string }
   | { kind: "lib"; path: string }
+  | { kind: "doc"; path: string }
   /** `file` is relative to the view's folder; `entry` marks the view's component file. */
   | { kind: "view"; path: string; view: string; file: string; entry: boolean };
 
@@ -32,14 +34,15 @@ export interface TreeFile {
 
 export type TreeEntry = TreeDir | TreeFile;
 
-/** Every file of the graph and the views, nodes first, then helpers, then views. */
-export function projectFiles(nodes: GraphNode[], views: ProjectView[], helpers: HelperFile[]): FileRef[] {
+/** Every file of the graph, the views and the documents: nodes first, then helpers, views, documents. */
+export function projectFiles(nodes: GraphNode[], views: ProjectView[], helpers: HelperFile[], docs: ProjectDoc[] = []): FileRef[] {
   return [
     ...nodes.map((n): FileRef => ({ kind: "node", path: n.path, node: n.name })),
     ...helpers.map((h): FileRef => ({ kind: "lib", path: h.path })),
     ...views.flatMap((v) =>
       v.files.map((f): FileRef => ({ kind: "view", path: `${v.path}/${f}`, view: v.name, file: f, entry: f === v.entry })),
     ),
+    ...docs.map((d): FileRef => ({ kind: "doc", path: d.path })),
   ];
 }
 
@@ -61,14 +64,17 @@ function sortDir(d: TreeDir): TreeDir {
 
 /**
  * The files as folders. `nodes/` and `views/` are always there (empty without
- * a filter); `lib/` only when it holds a helper. `filter` keeps the files whose
- * path contains it (any case), and the folders on the way to them.
+ * a filter); `lib/` and `docs/` only when they hold a file. A file at the
+ * project's root (README.md) comes first, the place to start. `filter` keeps
+ * the files whose path contains it (any case), and the folders on the way to
+ * them.
  */
-export function buildTree(files: FileRef[], filter = ""): TreeDir[] {
+export function buildTree(files: FileRef[], filter = ""): TreeEntry[] {
   const q = filter.trim().toLowerCase();
   const roots = new Map<string, TreeDir>();
   if (!q) for (const r of ["nodes", "views"]) roots.set(r, { type: "dir", name: r, path: r, children: [] });
   const dirs = new Map<string, TreeDir>();
+  const top: TreeFile[] = [];
 
   for (const ref of files) {
     if (q && !ref.path.toLowerCase().includes(q)) continue;
@@ -89,11 +95,13 @@ export function buildTree(files: FileRef[], filter = ""): TreeDir[] {
     }
     const file: TreeFile = { type: "file", name: parts[parts.length - 1], path: ref.path, ref };
     if (parent) parent.children.push(file);
+    else top.push(file);
   }
 
-  const order = ["nodes", "lib", "views"];
+  const order = ["nodes", "lib", "views", "docs"];
   const pos = (p: string) => (order.includes(p) ? order.indexOf(p) : order.length);
-  return [...roots.values()].sort((a, b) => pos(a.path) - pos(b.path) || a.path.localeCompare(b.path)).map(sortDir);
+  const dirsOut = [...roots.values()].sort((a, b) => pos(a.path) - pos(b.path) || a.path.localeCompare(b.path)).map(sortDir);
+  return [...top.sort((a, b) => a.name.localeCompare(b.name)), ...dirsOut];
 }
 
 /** The number of files under a folder, at any depth. */

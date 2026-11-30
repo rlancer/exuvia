@@ -12,15 +12,16 @@ import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Token } from "@astryxdesign/core/Token";
 import { useTreeFocus } from "@astryxdesign/core/hooks";
-import { api, type GraphNode, type HelperFile, type Project, type ProjectView } from "./api";
+import { api, type GraphNode, type HelperFile, type Project, type ProjectDoc, type ProjectView } from "./api";
 import { buildTree, countFiles, parents, projectFiles, type FileRef, type TreeDir, type TreeEntry, type TreeFile } from "./tree";
 import { HistoryBrowser } from "./History";
 import { language } from "./lang";
-import { IconChevronRight, IconClose, IconDownload, IconFile, IconFolder, MOD } from "./icons";
+import { IconChevronRight, IconClose, IconDoc, IconDownload, IconFile, IconFolder, IconPlus, MOD } from "./icons";
 import { codeArchiveUrl, saveUrl } from "./download";
 import { useAccess } from "./Access";
 import { CodeEditor } from "./ui/CodeEditor";
 import { StateDot } from "./ui/state";
+import { NewDocDialog, useDocs } from "./Doc";
 
 // Kept outside the components, so closing the panel or switching its tab
 // keeps the folded folders, and closing a helper keeps its unsaved edits.
@@ -29,10 +30,11 @@ let keptFilter = "";
 const helperDrafts: Record<string, string> = {};
 
 /**
- * The Files tab of the side panel: every file of the graph (nodes/, lib/) and
- * of the views (views/<name>/) as a tree. It only finds files: picking one
- * opens it where it is edited (the node in the inspector, the view's Code tab,
- * a helper in the main area).
+ * The Files tab of the side panel: every file of the graph (nodes/, lib/), of
+ * the views (views/<name>/) and the documents (README.md, docs/) as a tree.
+ * It only finds files: picking one opens it where it is edited (the node in
+ * the inspector, the view's Code tab, a helper in the editor and a document
+ * on its page, both in the main area).
  *
  * The tree is the app's own rows on Astryx's tree keyboard model
  * (`useTreeFocus`): the arrows walk the rows and fold the folders, Enter opens.
@@ -47,7 +49,10 @@ export function FileTree(props: {
   onOpen: (ref: FileRef) => void;
 }) {
   const { project, current } = props;
+  const { canEdit } = useAccess();
   const [helpers, setHelpers] = useState<HelperFile[] | null>(null);
+  const docs = useDocs(project);
+  const [newDoc, setNewDoc] = useState(false);
   const [filter, setFilterState] = useState(keptFilter);
   const setFilter = (f: string) => setFilterState((keptFilter = f));
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(keptCollapsed));
@@ -67,7 +72,7 @@ export function FileTree(props: {
 
   const nodes = useMemo(() => project?.nodes ?? [], [project]);
   const views = useMemo(() => project?.views ?? [], [project]);
-  const refs = useMemo(() => projectFiles(nodes, views, helpers ?? []), [nodes, views, helpers]);
+  const refs = useMemo(() => projectFiles(nodes, views, helpers ?? [], docs ?? []), [nodes, views, helpers, docs]);
   const tree = useMemo(() => buildTree(refs, filter), [refs, filter]);
 
   // Show the open file: unfold the folders on the way to it.
@@ -88,6 +93,7 @@ export function FileTree(props: {
     nodes: new Map(nodes.map((n) => [n.name, n])),
     views: new Map(views.map((v) => [v.name, v])),
     helpers: new Map((helpers ?? []).map((h) => [h.path, h])),
+    docs: new Map((docs ?? []).map((d) => [d.path, d])),
     toggle: (path) =>
       setCollapsed((c) => {
         const next = new Set(c);
@@ -135,7 +141,27 @@ export function FileTree(props: {
           icon={<IconDownload />}
           onClick={() => saveUrl(codeArchiveUrl())}
         />
+        {canEdit && (
+          <IconButton
+            size="sm"
+            variant="ghost"
+            label="New document"
+            tooltip="New document: a plan, a decision log or the README, in Markdown"
+            icon={<IconPlus />}
+            onClick={() => setNewDoc(true)}
+          />
+        )}
       </div>
+      {newDoc && (
+        <NewDocDialog
+          docs={docs}
+          onClose={() => setNewDoc(false)}
+          onCreate={(path) => {
+            setNewDoc(false);
+            props.onOpen({ kind: "doc", path });
+          }}
+        />
+      )}
       <div {...stylex.props(styles.scroll)}>
         <div ref={treeRef} role="tree" aria-label="Project files" onKeyDown={handleKeyDown} onFocus={handleFocus} {...stylex.props(styles.tree)}>
           {rows.map((r) =>
@@ -175,6 +201,7 @@ interface TreeCtx {
   nodes: Map<string, GraphNode>;
   views: Map<string, ProjectView>;
   helpers: Map<string, HelperFile>;
+  docs: Map<string, ProjectDoc>;
   toggle: (path: string) => void;
   open: (ref: FileRef) => void;
 }
@@ -194,11 +221,13 @@ function FileRow({ file, depth, ctx }: { file: TreeFile; depth: number; ctx: Tre
   const r = file.ref;
   const node = r.kind === "node" ? ctx.nodes.get(r.node) : undefined;
   const helper = r.kind === "lib" ? ctx.helpers.get(r.path) : undefined;
+  const doc = r.kind === "doc" ? ctx.docs.get(r.path) : undefined;
   const on = ctx.current === file.path;
   const dirty = file.path in helperDrafts;
-  const where = r.kind === "node" ? "on the graph" : r.kind === "view" ? "in the view's Code tab" : "in the editor";
+  const where = r.kind === "node" ? "on the graph" : r.kind === "view" ? "in the view's Code tab" : r.kind === "doc" ? "to read" : "in the editor";
   const about = [
     node && `${node.name} · ${node.state}${node.reason ? ` · ${node.reason}` : ""}`,
+    doc && doc.title,
     node?.parse_error,
     helper && (helper.used_by.length ? `Used by ${helper.used_by.join(", ")}` : "No node imports it"),
     dirty && "Unsaved changes",
@@ -216,7 +245,7 @@ function FileRow({ file, depth, ctx }: { file: TreeFile; depth: number; ctx: Tre
       {...stylex.props(styles.row, styles.rowLive, on && styles.rowOn, indent(depth))}
     >
       <span {...stylex.props(styles.twist)} />
-      <span {...stylex.props(styles.sign)}>{node ? <StateDot state={node.state} /> : <IconFile />}</span>
+      <span {...stylex.props(styles.sign)}>{node ? <StateDot state={node.state} /> : r.kind === "doc" ? <IconDoc /> : <IconFile />}</span>
       <Text type="code" maxLines={1} hasTruncateTooltip={false} xstyle={styles.name}>
         {file.name}
       </Text>

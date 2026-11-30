@@ -27,6 +27,7 @@ import { HistoryBrowser, HistoryRail } from "./History";
 import { TagBrowser } from "./Tags";
 import type { OpenView } from "./Views";
 import { FileTree, HelperEditor } from "./Files";
+import { DocPage } from "./Doc";
 import { codeGroup, DownloadMenu } from "./Export";
 import type { FileRef } from "./tree";
 import { SignedInAs } from "./Me";
@@ -324,7 +325,8 @@ function Workbench() {
     } else if (ref.kind === "view") {
       setMode("views");
       setViewOpen((o) => ({ view: ref.view, file: ref.file, seq: (o?.seq ?? 1) + 1 }));
-    } else setMode("helper", ref.path);
+    } else if (ref.kind === "doc") setMode("doc", ref.path);
+    else setMode("helper", ref.path);
     // The panel is a sheet over the main area there: get it out of the way.
     if (narrow()) setAgentOpen(false);
   };
@@ -352,7 +354,7 @@ function Workbench() {
   };
   const toGraph = () => setMode("graph");
   const treeCurrent =
-    mode === "graph" ? (sel?.path ?? null) : mode === "helper" ? helper : mode === "history" ? (tag ? null : (rev?.path ?? null)) : treePath?.startsWith("views/") ? treePath : null;
+    mode === "graph" ? (sel?.path ?? null) : mode === "helper" || mode === "doc" ? helper : mode === "history" ? (tag ? null : (rev?.path ?? null)) : treePath?.startsWith("views/") ? treePath : null;
 
   const askAI = (prompt: string) => {
     setSideTab("agent");
@@ -506,7 +508,20 @@ function Workbench() {
                 </>)}
               </div>
 
-              {mode === "helper" && helper && project ? (
+              {mode === "doc" && helper && project ? (
+                <section {...stylex.props(styles.wide)}>
+                  <DocPage
+                    key={helper}
+                    path={helper}
+                    project={project}
+                    dark={dark}
+                    onClose={toGraph}
+                    onOpenNode={openNode}
+                    onOpenView={openView}
+                    onOpenDoc={(path) => setMode("doc", path)}
+                  />
+                </section>
+              ) : mode === "helper" && helper && project ? (
                 <section {...stylex.props(styles.wide)}>
                   <HelperEditor key={helper} path={helper} project={project} dark={dark} onClose={toGraph} onOpenNode={(name) => { openNode(name); setShowCode((n) => n + 1); }} />
                 </section>
@@ -563,6 +578,7 @@ function Workbench() {
                             dark={dark}
                             onSelect={setSelected}
                             onOpenView={openView}
+                            onOpenDoc={(path) => setMode("doc", path)}
                             onEdit={editNode}
                             aiEnabled={aiOn}
                           />

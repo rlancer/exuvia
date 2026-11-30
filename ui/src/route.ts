@@ -9,7 +9,8 @@
  *   #schedule            when the graph runs by itself
  *   #storage             what the project keeps on disk
  *   #files/<path>        a file where it lives: a node on the graph, a view's
- *                        file in its Code tab, a helper (lib/…) in the editor
+ *                        file in its Code tab, a helper (lib/…) in the editor,
+ *                        a document (README.md, docs/…) read on its page
  *   #env, #env=<NAME>    the Environment dialog (on that variable)
  */
 export type Route =
@@ -64,12 +65,17 @@ export function format(r: Route): string {
   }
 }
 
-/** What the main area shows: the graph, the views, the schedule, storage, a shared helper, or the code's history. */
-export type Mode = "graph" | "views" | "schedule" | "storage" | "helper" | "history";
+/** What the main area shows: the graph, the views, the schedule, storage, a shared helper, a document, or the code's history. */
+export type Mode = "graph" | "views" | "schedule" | "storage" | "helper" | "doc" | "history";
+
+/** A project document: README.md at the root, or Markdown under docs/ (exuvia/project.py `doc_path`). */
+export function isDocPath(path: string): boolean {
+  return path === "README.md" || /^docs\/(?:[A-Za-z0-9_][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\.md$/.test(path);
+}
 /** How Graph mode shows the graph: drawn on the canvas, or read as a notebook. */
 export type Layout = "canvas" | "notebook";
 
-/** Where the workbench opens for a route: its mode, and the node, view (and file) or helper it opens on. */
+/** Where the workbench opens for a route: its mode, and the node, view (and file), helper or document (`helper`) it opens on. */
 export interface Landing {
   mode: Mode;
   layout?: Layout;
@@ -94,6 +100,7 @@ export function landing(r: Route): Landing {
       const view = /^views\/([^/]+)\/(.+)$/.exec(r.path);
       if (view) return { mode: "views", view: { view: view[1], file: view[2] } };
       if (r.path.startsWith("lib/")) return { mode: "helper", helper: r.path };
+      if (isDocPath(r.path)) return { mode: "doc", helper: r.path };
       return { mode: "graph" };
     }
     default:
@@ -110,6 +117,7 @@ export function routeOf(mode: Mode, helper: string | null): Route {
     case "storage":
       return mode === "views" ? { page: "views", view: null } : { page: mode };
     case "helper":
+    case "doc":
       return helper ? { page: "file", path: helper } : { page: "graph" };
     default:
       return { page: "graph" };

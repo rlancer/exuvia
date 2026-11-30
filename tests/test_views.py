@@ -381,7 +381,7 @@ def test_agent_view_tools(tmp_path):
     ok, _, _ = call(agent, "restore_view_file", {"name": "board", "path": "App.tsx", "hash": first})
     assert ok and agent.ws.project.read_view_file("board", "App.tsx") == APP
     ok, text, _ = call(agent, "list_revisions", {})
-    assert not ok and "either" in text
+    assert not ok and "give one of" in text
     ok, text, _ = call(agent, "list_revisions", {"name": "prices"})
     assert ok  # nodes as before
 

@@ -233,9 +233,17 @@ export default function Hub() {
         </HStack>
       }
       description={
-        <Text type="supporting" color="secondary" maxLines={1} hasTruncateTooltip={false}>
-          {meta(p, when)}
-        </Text>
+        // What it is for, from its README, over the id, size and who has it.
+        <VStack gap={0}>
+          {p.description ? (
+            <Text type="supporting" maxLines={1}>
+              {p.description}
+            </Text>
+          ) : null}
+          <Text type="supporting" color="secondary" maxLines={1} hasTruncateTooltip={false}>
+            {meta(p, when)}
+          </Text>
+        </VStack>
       }
       endContent={
         listing?.sharing || canDelete(p) ? (

@@ -19,7 +19,8 @@ import { PAGE_ROWS } from "./rowWindow";
 import { notebook, type Cell, type Section } from "./notebookOrder";
 import { ago, fmtNum } from "./util";
 import { failed } from "./toast";
-import { IconChevronRight, IconCode, IconContents, IconLayers, IconPlay, IconWindow } from "./icons";
+import { IconChevronRight, IconCode, IconContents, IconDoc, IconLayers, IconPlay, IconWindow } from "./icons";
+import { DocMarkdown, useDocs } from "./Doc";
 import { ContentsPanel, entryIds, sectionId, type Entry } from "./Contents";
 import { oneOf, usePersisted } from "./ui/usePersisted";
 import { Markdown } from "./ui/Markdown";
@@ -72,6 +73,8 @@ export function Notebook(props: {
   dark: boolean;
   onSelect: (name: string | null) => void;
   onOpenView: (name: string) => void;
+  /** Open a project document on its page (the README's Open, a `[[doc:…]]` link). */
+  onOpenDoc: (path: string) => void;
   /** Show the node's code in the inspector, to change it. */
   onEdit: (name: string) => void;
   /** A model is set up: a cell's rows can be filtered from a prompt. */
@@ -202,6 +205,7 @@ export function Notebook(props: {
             The graph in reading order: each node after what it reads, chains kept together, stages as sections. Reading order is not run order: a node
             runs when what it reads changes, wherever it is on the page.
           </Text>
+          <Readme project={project} onSelect={pick} onOpenView={props.onOpenView} onOpenDoc={props.onOpenDoc} />
           {sections.map((s) => (
             <SectionBlock key={s.key} section={s} sectionRef={register(sectionId(s))}>
               {s.cells.map((c) =>
@@ -272,6 +276,49 @@ function NotebookContents(props: {
     };
   }, [scroller, order, cells]);
   return <ContentsPanel sections={props.sections} current={current} onPick={props.onPick} onClose={props.onClose} />;
+}
+
+/** The project's README.md, first: what the project is for and where to start. Nothing without one. */
+function Readme(props: { project: Project; onSelect: (name: string) => void; onOpenView: (name: string) => void; onOpenDoc: (path: string) => void }) {
+  const { project } = props;
+  const docs = useDocs(project);
+  const has = !!docs?.some((d) => d.path === "README.md");
+  const [text, setText] = useState<string | null>(null);
+  useEffect(() => {
+    if (!has) return setText(null);
+    let live = true;
+    api.doc("README.md").then(
+      (d) => live && setText(d.source),
+      () => live && setText(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, [has, project]);
+  if (!has || !text?.trim()) return null;
+  return (
+    <section {...stylex.props(styles.section)}>
+      <header {...stylex.props(styles.sectionHead)}>
+        <HStack gap={2} vAlign="center">
+          <IconDoc />
+          <Text type="supporting" color="secondary">
+            README.md
+          </Text>
+          <span {...stylex.props(styles.grow)} />
+          <Button size="sm" variant="ghost" label="Open" tooltip="Open the README on its page, to edit it or see its history" onClick={() => props.onOpenDoc("README.md")} />
+        </HStack>
+      </header>
+      <DocMarkdown
+        text={text}
+        project={project}
+        docs={docs}
+        headingLevelStart={3}
+        onOpenNode={props.onSelect}
+        onOpenView={props.onOpenView}
+        onOpenDoc={props.onOpenDoc}
+      />
+    </section>
+  );
 }
 
 /** A section: a stage's title, what it is for and its states, or a quiet line over nodes in no stage. */
