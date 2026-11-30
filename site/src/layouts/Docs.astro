@@ -417,6 +417,16 @@ const icon = (d: string) => `<svg viewBox="0 0 16 16" width="16" height="16" ari
     gap: 1.25rem;
     margin: 1.75rem 0;
   }
+  /* The Videos page: two to a row, so a group's last video is not wider
+     than the rest. */
+  .prose :global(.video-row.video-grid) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  @media (max-width: 560px) {
+    .prose :global(.video-row.video-grid) {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
   .prose :global(.video-row figure.video-figure) {
     margin: 0;
   }

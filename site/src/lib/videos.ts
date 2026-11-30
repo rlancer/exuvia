@@ -20,21 +20,83 @@ export type Video = {
   title: string;
   /** As YouTube's player shows it. */
   length: string;
-  /** The docs page it walks through, which plays it near the top (see PAGE_VIDEOS in lib/docs.ts). */
+  /** What it shows, for the docs Videos page. */
+  summary: string;
+  /** The docs page it walks through, which plays it near the top (see PAGE_VIDEOS in lib/docs.ts). The docs
+   * Videos page shows it under that page's group; one with none (the overview) goes on top. */
   docs?: string;
 };
 
 export const VIDEOS = {
-  "exuvia-overview": { id: "umKwE1bLPIU", title: "exuvia: the notebook for the AI era", length: "2:22" },
-  "getting-started": { id: "8K_UnMj2qSo", title: "Getting started with exuvia", length: "5:30", docs: "getting-started" },
-  "own-agent": { id: "n7oHYUviErw", title: "Build with your own agent: Claude Code and MCP", length: "2:26", docs: "agent-setup" },
-  "exploring-data": { id: "gNZc5SuTq50", title: "Exploring a node's data", length: "3:10", docs: "canvas" },
-  views: { id: "cWMWF9QFfLo", title: "Building a view", length: "3:04", docs: "views" },
-  schedules: { id: "HVYO4pXs7nU", title: "Schedules and backfills", length: "2:58", docs: "run-parameters" },
-  history: { id: "vGsrCefQ6oI", title: "History and versions", length: "1:59", docs: "execution-model" },
-  "deploy-hub": { id: "f-HWV5B7a8o", title: "Deploy an exuvia hub with Docker Compose", length: "3:09", docs: "deploying" },
-  team: { id: "VY_DhVtJ8SA", title: "Share exuvia with your team", length: "3:01", docs: "hub" },
-  "data-api": { id: "VaXhQBbXBvo", title: "Read exuvia data from your own apps", length: "2:38", docs: "hub" },
+  "exuvia-overview": {
+    id: "umKwE1bLPIU",
+    title: "exuvia: the notebook for the AI era",
+    length: "2:22",
+    summary: "Why a graph of steps and views beats cells that do both, and what comes with it: plain Python and SQL files, every output kept, schedules per node and an agent that works in the graph.",
+  },
+  "getting-started": {
+    id: "8K_UnMj2qSo",
+    title: "Getting started with exuvia",
+    length: "5:30",
+    summary: "The tutorial as a video: install exuvia, build a three-node graph, put a view on it and turn on the agent.",
+    docs: "getting-started",
+  },
+  "own-agent": {
+    id: "n7oHYUviErw",
+    title: "Build with your own agent: Claude Code and MCP",
+    length: "2:26",
+    summary: "Claude Code sets exuvia up from one prompt, builds in the workbench and connects over MCP.",
+    docs: "agent-setup",
+  },
+  "exploring-data": {
+    id: "gNZc5SuTq50",
+    title: "Exploring a node's data",
+    length: "3:10",
+    summary: "A node's data: quick insights, sorting and filtering, the chart, SQL, a filter in plain words and downloads.",
+    docs: "canvas",
+  },
+  views: {
+    id: "cWMWF9QFfLo",
+    title: "Building a view",
+    length: "3:04",
+    summary: "The agent writes a view, it is edited by hand, reads a live node and opens as an app.",
+    docs: "views",
+  },
+  schedules: {
+    id: "HVYO4pXs7nU",
+    title: "Schedules and backfills",
+    length: "2:58",
+    summary: "A schedule, a partitioned node, run parameters and replaying a range of dates.",
+    docs: "run-parameters",
+  },
+  history: {
+    id: "vGsrCefQ6oI",
+    title: "History and versions",
+    length: "1:59",
+    summary: "Every save kept, a version named with a tag, going back, and the history mirrored into git.",
+    docs: "execution-model",
+  },
+  "deploy-hub": {
+    id: "f-HWV5B7a8o",
+    title: "Deploy an exuvia hub with Docker Compose",
+    length: "3:09",
+    summary: "A hub from the Compose file: start it, open it and sign in.",
+    docs: "deploying",
+  },
+  team: {
+    id: "VY_DhVtJ8SA",
+    title: "Share exuvia with your team",
+    length: "3:01",
+    summary: "Share projects, groups and the admin pages.",
+    docs: "hub",
+  },
+  "data-api": {
+    id: "VaXhQBbXBvo",
+    title: "Read exuvia data from your own apps",
+    length: "2:38",
+    summary: "A data API key, queries over HTTP, Arrow from Python and caching.",
+    docs: "hub",
+  },
 } satisfies Record<string, Video>;
 
 export type VideoName = keyof typeof VIDEOS;

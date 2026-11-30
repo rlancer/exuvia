@@ -7,6 +7,7 @@ import { videoList } from "../../lib/videos";
 const docs = await getDocs();
 const start = docs[0];
 const titles = new Map(docs.map((d) => [d.slug, d.title]));
+const videos = docs.find((d) => d.slug === "videos")!;
 const about: Record<string, string> = {
   Build: "What goes in a project: nodes, parameters, views and the agent.",
   Run: "How exuvia decides what to run, and where it runs and stores things.",
@@ -57,13 +58,16 @@ const about: Record<string, string> = {
   }
 
   <section class="group" id="videos">
-    <h2>Videos</h2>
-    <p class="about">Short walkthroughs recorded in the real app, each played on the page it covers.</p>
+    <h2><a href={url(`/docs/${videos.slug}/`)}>Videos</a></h2>
+    <p class="about">
+      Short walkthroughs recorded in the real app. <a href={url(`/docs/${videos.slug}/`)}>The Videos page</a> plays
+      them all, and each also plays on the page it covers.
+    </p>
     <ul class="videos">
       {
-        videoList().map(([, video]) => (
+        videoList().map(([name, video]) => (
           <li>
-            <a href={video.docs ? url(`/docs/${video.docs}/`) : url("/#film")}>
+            <a href={url(`/docs/${videos.slug}/#${name}`)}>
               <span class="play" aria-hidden="true">
                 <svg viewBox="0 0 24 24" width="16" height="16"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor" /></svg>
               </span>
@@ -71,7 +75,7 @@ const about: Record<string, string> = {
                 <b>{video.title}</b>
                 <span class="where">
                   <span class="length">{video.length}</span> ·{" "}
-                  {video.docs ? `${titles.get(video.docs)!.replace(/^The /, "")} page` : "home page"}
+                  {video.docs ? `${titles.get(video.docs)!.replace(/^The /, "")} page` : "overview"}
                 </span>
               </span>
             </a>
@@ -144,6 +148,20 @@ const about: Record<string, string> = {
   section.group {
     margin-top: 2.75rem;
   }
+  .group h2 a {
+    color: inherit;
+    text-decoration: none;
+  }
+  .group h2 a:hover {
+    text-decoration: underline;
+    text-decoration-color: var(--accent);
+    text-decoration-thickness: 2px;
+  }
+  .about a {
+    color: var(--text);
+    text-decoration-color: var(--accent);
+    text-decoration-thickness: 2px;
+  }
   .group h2 {
     margin-top: 0;
     padding-top: 0;
@@ -178,8 +196,8 @@ const about: Record<string, string> = {
     color: var(--muted);
   }
   /* The videos are tiles with a play button, so the section reads as videos
-     and stands out from the lists of pages above it. Each tile goes to the
-     page that plays the video. */
+     and stands out from the lists of pages above it. Each tile goes to its
+     video on the Videos page. */
   .group ul.videos {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
