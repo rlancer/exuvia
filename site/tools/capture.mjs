@@ -419,7 +419,8 @@ async function tutorial() {
   await shot(page, "tutorial-graph");
 
   await page.getByRole("tab", { name: /Views/ }).click();
-  await page.frameLocator("iframe").locator("li").first().waitFor({ timeout: 30_000 });
+  // The view is mounted twice (one hidden), so wait on the one that shows.
+  await page.locator("iframe").filter({ visible: true }).contentFrame().locator("li").first().waitFor({ timeout: 30_000 });
   await page.waitForTimeout(1000);
   await shot(page, "tutorial-view");
 }
