@@ -68,6 +68,7 @@ from .executor import CappedLog, ExecRequest, ExecResult, LocalExecutor, make_ex
 from .pool import WarmPool
 from .notify import failure_webhook, payload, send
 from .npm import Npm, bare_imports
+from . import sqlcatalog
 from .packages import Packages, missing_package
 from .keys import KeyViolation, enforce_file
 from .partitioned import Manifest, PartitionError, Writer, commit, in_range, prune, sort_values
@@ -155,6 +156,9 @@ class Workspace:
         self.inherited_env: Callable[[], dict[str, Any] | None] | None = None
         self._seal_env_vars()
         self.bus = EventBus()
+        # sql_tables' last answer, with the (bus version, params) it is for.
+        self._sql_tables: tuple[tuple[int, str], list[dict[str, Any]]] | None = None
+        self._sql_tables_lock = threading.Lock()
         self.graph: Graph = self.project.load()
         self.record_code(origin)
         self._node_locks: dict[tuple[str, str], asyncio.Lock] = {}
@@ -2459,6 +2463,24 @@ class Workspace:
         """outputs.outputs_db for this project: the locked DuckDB sandbox
         with every table output (or only ``only``'s) as a view."""
         return outputs.outputs_db(self, params, only)
+
+    def sql_tables(self, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+        """``sqlcatalog.tables`` of the outputs ``query`` reads for
+        ``params``: what the SQL editors complete. Kept until the next
+        change the event bus counts (a run, an edit), as the editors ask
+        again each time they start completing."""
+        key = (self.bus.version, json.dumps(self.resolve_params(params), sort_keys=True, default=str))
+        with self._sql_tables_lock:
+            if self._sql_tables is not None and self._sql_tables[0] == key:
+                return self._sql_tables[1]
+        con = self._outputs_db(params)
+        try:
+            found = sqlcatalog.tables(con)
+        finally:
+            con.close()
+        with self._sql_tables_lock:
+            self._sql_tables = (key, found)
+        return found
 
     def add_output_views(
         self, con: Any, params: dict[str, Any] | None, only: list[str] | None = None, catalog: str | None = None

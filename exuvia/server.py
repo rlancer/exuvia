@@ -33,7 +33,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import _STARTED, __version__, about as about_mod, auth, dataapi, llm, mcp_http, rowfilter, serving
+from . import _STARTED, __version__, about as about_mod, auth, dataapi, llm, mcp_http, rowfilter, serving, sqlcatalog
 from .activity import ActivityStore
 from .datakeys import DataKeyStore
 from .agent import READ_TOOLS, TOOLS, Agent
@@ -1303,6 +1303,23 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
             return FastJSON(ctx.ws.query(body.sql, limit=rows, params=body.params, offset=body.offset, raw=True))
         except Exception as e:
             raise HTTPException(400, f"{type(e).__name__}: {e}") from e
+
+    @r.get("/sql/tables")
+    def sql_tables(params: str | None = None, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """The tables ``POST /query`` can read for ``params`` (JSON), with
+        their columns: ``{"tables": [{schema, name, columns: [{name,
+        type}]}]}``, for the SQL editors to complete."""
+        try:
+            return {"tables": ctx.ws.sql_tables(query_params(params))}
+        except Exception as e:
+            raise HTTPException(400, f"{type(e).__name__}: {e}") from e
+
+    @r.get("/sql/dictionary")
+    def sql_dictionary(ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """DuckDB's functions (with their signatures and documentation),
+        keywords and type names, for the SQL editors to complete. The same
+        for every project of this server."""
+        return sqlcatalog.dictionary()
 
     @r.post("/query/export", response_model=None)
     def query_export(body: QueryExport, ctx: Ctx = Depends(get_ctx)) -> Any:

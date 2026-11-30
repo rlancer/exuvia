@@ -1,3 +1,4 @@
+import type { SqlDictionary, SqlTable } from "./sqlComplete";
 import { ARROW_STREAM, arrowMeta, isArrow, readArrow, toGrid } from "./arrow";
 import type { SavedEvent } from "./chat";
 import type { PackageModules } from "./views/protocol";
@@ -653,6 +654,11 @@ export const api = {
   cancel: (id: string) => req("POST", `/api/runs/${id}/cancel`),
   /** `limit` rows of a query's result (500 unless given), from row `offset` on. */
   query: (sql: string, limit?: number, offset?: number) => queryRows(sql, limit, offset),
+  /** The tables `query` reads for the graph's parameters, with their columns: what the SQL editors complete. */
+  sqlTables: () =>
+    req<{ tables: SqlTable[] }>("GET", `/api/sql/tables${paramsQuery(graphParamsBody() ?? undefined)}`).then((r) => r.tables),
+  /** DuckDB's functions (signatures and documentation), keywords and types: the same for every project. */
+  sqlDictionary: () => req<SqlDictionary>("GET", "/api/sql/dictionary"),
   resetAgent: (id: string) => req("DELETE", `/api/agent/${id}`),
   /** The saved conversations, the latest first (a signed-in person's own). */
   agentChats: (limit = 50) => req<{ sessions: AgentChat[] }>("GET", `/api/agent?limit=${limit}`).then((r) => r.sessions),

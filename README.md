@@ -297,6 +297,12 @@ with SQL, a page at a time like the rest:
   group by 1`). Its result is the table, sortable like any other. Up to
   10,000 rows are one read; a longer result whose order is not fixed should
   be sorted, by an `order by` of its own or by a column's name.
+- **Completion.** Every SQL editor (this one, the query box, a SQL node's
+  code, a `.sql` file) completes from DuckDB, as the DuckDB UI does: tables
+  after `from` and `join`, the columns of the tables the statement reads
+  first in an expression (`p.` offers the columns of the table `from prices
+  p` names), types after `::`, and DuckDB's functions with their signatures
+  and documentation beside the list. Ctrl-Space opens it anywhere.
 
 Download then saves the rows shown, all of them, not the output.
 
@@ -3881,6 +3887,7 @@ headlessly or iframe the UI:
 | `GET /api/runs/{run_id}/source` | the exact code a run executed |
 | `POST /api/nodes/{name}/filter` | the SQL condition that keeps the rows `prompt` describes of a table output (`{prompt, part, params}`; `part` picks one output of a node with several): `{"where": ...}`, written by the configured model from the table's columns, first rows and the values of its text columns that have few, and checked against the table (asked once more with DuckDB's error when it does not run). Filter with it in `POST /api/query`: `select * from <node> where (<where>)`. 400 with no model configured, 422 when the request is not a filter or the condition does not run, 502 when the model fails or takes over a minute. For editors |
 | `POST /api/query` | DuckDB SQL over all outputs (`{sql, limit, offset, params}`): JSON rows, or an Arrow stream (see "Binary data"). `offset` skips rows first, to read a result a page at a time; each page runs the query again, so give it an order that leaves no ties. It cannot open other files or the network (see "Execution model") |
+| `GET /api/sql/tables`, `GET /api/sql/dictionary` | what the SQL editors complete: the tables `/api/query` reads (`?params=` JSON) with their columns, and DuckDB's functions (signatures and documentation), keywords and types |
 | `POST /api/query/export` | the whole result of `{sql, params, format, filename}` as a file to save, in `csv`, `xlsx`, `parquet` or `json` |
 | `POST /api/nodes/{name}/schedule` | set, clear, pause or resume a schedule |
 | `POST /api/schedule/tick` | evaluate schedules now (for external schedulers) |
