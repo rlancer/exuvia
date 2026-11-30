@@ -83,7 +83,8 @@ const keepSort = (s: ProjectSort) => {
  * The top bar is the workbench's app bar: where you are, then the hub's own
  * menus. Under it, the hub's left nav (src/HubNav.tsx) and the page, a
  * document that scrolls, one column wide: its title with the one thing to do
- * here (New project), then the projects as rows.
+ * here (New project, and New group beside it), then the projects as rows
+ * and the groups.
  */
 export default function Hub() {
   const [listing, setListing] = useState<Listing | null>(null);
@@ -349,7 +350,12 @@ export default function Hub() {
                 title="No projects yet"
                 headingLevel={1}
                 description="A project is one graph of Python and SQL nodes, with its own runs, outputs and views."
-                actions={<Button variant="primary" label="New project" icon={<IconPlus />} onClick={() => setNewIn("")} />}
+                actions={
+                  <>
+                    <Button variant="primary" label="New project" icon={<IconPlus />} onClick={() => setNewIn("")} />
+                    <Button label="New group" icon={<IconPlus />} onClick={() => setNewGroup(true)} />
+                  </>
+                }
               />
             ) : all.length === 0 ? (
               <VStack gap={8}>
@@ -358,9 +364,14 @@ export default function Hub() {
                   title="No projects yet"
                   headingLevel={1}
                   description="A project is one graph of Python and SQL nodes, with its own runs, outputs and views."
-                  actions={<Button variant="primary" label="New project" icon={<IconPlus />} onClick={() => setNewIn("")} />}
+                  actions={
+                    <>
+                      <Button variant="primary" label="New project" icon={<IconPlus />} onClick={() => setNewIn("")} />
+                      <Button label="New group" icon={<IconPlus />} onClick={() => setNewGroup(true)} />
+                    </>
+                  }
                 />
-                <Groups groups={groups} onOpen={showGroup} onNew={() => setNewGroup(true)} people={people} />
+                <Groups groups={groups} onOpen={showGroup} people={people} />
               </VStack>
             ) : (
               <VStack gap={4}>
@@ -372,6 +383,7 @@ export default function Hub() {
                     </Text>
                   </div>
                   <span {...stylex.props(styles.grow)} />
+                  <Button label="New group" icon={<IconPlus />} onClick={() => setNewGroup(true)} />
                   <Button variant="primary" label="New project" icon={<IconPlus />} onClick={() => setNewIn("")} />
                 </HStack>
                 {showRecent && (
@@ -420,7 +432,7 @@ export default function Hub() {
                     </List>
                   </div>
                 )}
-                <Groups groups={groups} onOpen={showGroup} onNew={() => setNewGroup(true)} people={people} />
+                <Groups groups={groups} onOpen={showGroup} people={people} />
               </VStack>
             )}
           </main>
@@ -507,9 +519,10 @@ const GROUP_ROLE_WORD = { viewer: "you can view", editor: "you can edit", owner:
 
 /**
  * The hub's groups the person has a role on, under the projects: each opens
- * its page (projects, variables, people). Anyone signed in can create one.
+ * its page (projects, variables, people). Anyone signed in can create one,
+ * with New group at the top of the page beside New project.
  */
-function Groups(props: { groups: HubGroup[]; people: boolean; onOpen: (gid: string) => void; onNew: () => void }) {
+function Groups(props: { groups: HubGroup[]; people: boolean; onOpen: (gid: string) => void }) {
   const { groups } = props;
   return (
     <VStack gap={3}>
@@ -520,8 +533,6 @@ function Groups(props: { groups: HubGroup[]; people: boolean; onOpen: (gid: stri
             {groups.length}
           </Text>
         </div>
-        <span {...stylex.props(styles.grow)} />
-        <Button label="New group" icon={<IconPlus />} onClick={props.onNew} />
       </HStack>
       <Text type="supporting" color="secondary">
         {props.people
