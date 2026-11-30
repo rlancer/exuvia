@@ -3,8 +3,9 @@
  *
  * Each `## ` section listed in PAGES becomes one page. A section that is in
  * neither PAGES nor OMITTED fails the build, so a section added to the README
- * is published or left out on purpose, never dropped by accident. The one page
- * that is not a README section is the tutorial in `src/docs/getting-started.md`.
+ * is published or left out on purpose, never dropped by accident. Two pages
+ * are not README sections: the tutorial in `src/docs/getting-started.md`, and
+ * the Videos page, written here from VIDEOS (see videosMarkdown).
  *
  * Screenshots of the app (`src/assets/shots/`, taken by `tools/capture.mjs`)
  * go into README pages through FIGURES, so the README itself stays text for
@@ -21,15 +22,15 @@ import { codeFigure, escapeHtml, getHighlighter } from "./highlight";
 import { absolute, markdownPath, url } from "./paths";
 import { SITE } from "./project";
 import { DEPLOY_TARGETS, EXAMPLE_HOSTNAME } from "./targets";
-import { VIDEOS, isVideoName, watchUrl, type VideoName } from "./videos";
+import { CHANNEL, VIDEOS, isVideoName, videoList, watchUrl, type VideoName } from "./videos";
 
 export { DEPLOY_TARGETS, EXAMPLE_HOSTNAME };
 
 type PageSpec = {
   slug: string;
   group: string;
-  /** README `## ` heading this page is cut from, or a file under src/docs/. */
-  source: { heading: string } | { file: string };
+  /** README `## ` heading this page is cut from, a file under src/docs/, or the Videos page. */
+  source: { heading: string } | { file: string } | { videos: true };
   /** Shorter name for the sidebar and the page title. Defaults to the heading. */
   title?: string;
   summary: string;
@@ -54,6 +55,13 @@ const PAGES: PageSpec[] = [
     group: "Start",
     source: { heading: AGENT_SETUP },
     summary: "A prompt to paste into Claude Code, Cursor or any coding agent: it installs exuvia, starts the workbench and connects itself to the graph.",
+  },
+  {
+    slug: "videos",
+    group: "Start",
+    source: { videos: true },
+    title: "Videos",
+    summary: "Every exuvia video in one place: short walkthroughs recorded in the real app, from a two-minute overview to deploying a hub.",
   },
   {
     slug: "nodes",
@@ -407,21 +415,67 @@ function withFigures(slug: string, markdown: string): string {
 
 const VIDEO_IMAGE = /^!\[([^\]]*)\]\(video:([\w-]+) "([^"]*)"\)$/;
 
-/** A `video:` image as the docs page shows it. The page puts the player in place of the `data-video-name` div. */
+/** A `video:` image as the docs page shows it. The page puts the player in place of the `data-video-name` div.
+ * On the Videos page each figure has the video's name as its id, so /docs/videos/#<name> goes to it. */
 function videoFigure(slug: string, name: string, caption: string, small = false): string {
   if (!isVideoName(name)) throw new Error(`"${slug}" shows the video ${name}, which is not in VIDEOS in src/lib/videos.ts.`);
   const size = small ? ` data-video-size="small"` : "";
-  return `<figure class="video-figure"><div data-video-name="${name}"${size}></div><figcaption>${caption}</figcaption></figure>\n`;
+  const id = slug === "videos" ? ` id="${name}"` : "";
+  return `<figure class="video-figure"${id}><div data-video-name="${name}"${size}></div><figcaption>${caption}</figcaption></figure>\n`;
 }
 
-/** A paragraph that is only `video:` images, one a line, or null. Two or more sit side by side. */
+/**
+ * The Videos page's Markdown, from VIDEOS in src/lib/videos.ts: a video that
+ * walks through no docs page (the overview) on top, full width, then the rest
+ * under the docs group of the page each one walks through, two to a row.
+ * Each caption links to that page.
+ */
+function videosMarkdown(): string {
+  const videos = videoList();
+  const caption = (summary: string) => {
+    if (/["\]]/.test(summary)) throw new Error(`VIDEOS in site/src/lib/videos.ts: a summary can't hold " or ].`);
+    return summary;
+  };
+  const line = (name: VideoName, text: string) => `![${VIDEOS[name].title}](video:${name} "${text}")`;
+  const parts = [
+    "Short walkthroughs of exuvia, each a few minutes long and recorded in the real app. " +
+      "Each one also plays on the docs page it walks through, linked under it. " +
+      `They are on YouTube too, on the [@lobstermp](${CHANNEL}) channel.`,
+    ...videos.filter(([, v]) => !v.docs).map(([name, v]) => line(name, caption(v.summary))),
+  ];
+  const pages = new Map(PAGES.map((p) => [p.slug, p]));
+  for (const group of GROUPS) {
+    const shown = videos.filter(([, v]) => v.docs && pages.get(v.docs)?.group === group);
+    if (!shown.length) continue;
+    parts.push(`## ${group}`);
+    parts.push(
+      shown
+        .map(([name, v]) => {
+          const page = pages.get(v.docs!)!;
+          const title = page.title ?? ("heading" in page.source ? page.source.heading : page.slug);
+          return line(name, `${caption(v.summary)} On [${title}](/docs/${page.slug}/).`);
+        })
+        .join("\n"),
+    );
+  }
+  for (const [name, v] of videos) {
+    if (v.docs && !pages.has(v.docs)) {
+      throw new Error(`VIDEOS in site/src/lib/videos.ts: ${name} walks through the docs page "${v.docs}", which does not exist.`);
+    }
+  }
+  return parts.join("\n\n") + "\n";
+}
+
+/** A paragraph that is only `video:` images, one a line, or null. Two or more sit side by side;
+ * on the Videos page, two to a row (`.video-grid`). */
 function videoParagraph(slug: string, raw: string, inline: (text: string) => string): string | null {
   const lines = raw.trim().split("\n").map((line) => line.trim());
   const videos = lines.map((line) => VIDEO_IMAGE.exec(line));
   if (!videos.every((v) => v)) return null;
   const small = videos.length > 1;
   const figures = videos.map((v) => videoFigure(slug, v![2], inline(v![3]), small)).join("");
-  return small ? `<div class="video-row">\n${figures}</div>\n` : figures;
+  const grid = slug === "videos" ? " video-grid" : "";
+  return small ? `<div class="video-row${grid}">\n${figures}</div>\n` : figures;
 }
 
 /** A `shot:` image as the docs page shows it. The page puts the real image in place of the `data-shot` one. */
@@ -619,8 +673,9 @@ function agentMarkdown(spec: PageSpec, title: string, markdown: string, anchors:
   markdown = markdown
     .replace(/\r\n/g, "\n")
     .replace(/^!\[[^\]]*\]\(shot:.*\)\n\n?/gm, "")
-    .replace(/^!\[([^\]]*)\]\(video:([\w-]+) "[^"]*"\)$/gm, (line, title: string, name: string) =>
-      isVideoName(name) ? `Video: [${title}](${watchUrl(name)}) (${VIDEOS[name].length})` : line,
+    .replace(/^!\[([^\]]*)\]\(video:([\w-]+) "([^"]*)"\)$/gm, (line, title: string, name: string, caption: string) =>
+      // A blank line after each, so videos side by side stay one paragraph apiece.
+      isVideoName(name) ? `Video: [${title}](${watchUrl(name)}) (${VIDEOS[name].length}). ${caption}\n` : line,
     );
   let fenced = false;
   const body = markdown
@@ -631,7 +686,9 @@ function agentMarkdown(spec: PageSpec, title: string, markdown: string, anchors:
       if (fence) fenced = !fenced;
       if (fenced || fence) return line;
       if (fromReadme) line = line.replace(/^#(#{2,5}) /, "$1 ");
-      // The HTML renderer has already failed the build on an anchor no page holds.
+      // The HTML renderer has already failed the build on an anchor or a
+      // /docs/<slug>/ link no page holds.
+      line = line.replace(/\]\(\/docs\/([\w-]+)\/(#[^)\s]+)?\)/g, (_, slug: string, hash = "") => `](${absolute(markdownPath(slug))}${hash})`);
       return line.replace(/\]\(#([^)\s]+)\)/g, (_, id: string) => {
         const [page, hash] = anchors.get(id)!.split("#");
         if (page === `/docs/${spec.slug}/`) return `](#${id})`;
@@ -691,7 +748,9 @@ async function build(): Promise<DocPage[]> {
     const markdown =
       "heading" in spec.source
         ? sections.get(spec.source.heading)!
-        : readFileSync(path.join(SITE_ROOT, "src", "docs", spec.source.file), "utf8");
+        : "file" in spec.source
+          ? readFileSync(path.join(SITE_ROOT, "src", "docs", spec.source.file), "utf8")
+          : videosMarkdown();
     if ("heading" in spec.source) anchors.set(slugify(spec.source.heading), `/docs/${spec.slug}/`);
     for (const m of markdown.matchAll(/^#{2,4} (.+?)\s*$/gm)) {
       const id = slugify(m[1].replace(/`/g, ""));
@@ -743,6 +802,12 @@ async function build(): Promise<DocPage[]> {
               throw new Error(`"${spec.slug}" links to ${href}, which is not on any published docs page.`);
             }
             href = target.startsWith(`/docs/${spec.slug}/#`) ? target.slice(target.indexOf("#")) : url(target);
+          } else if (href.startsWith("/docs/")) {
+            const slug = /^\/docs\/([\w-]+)\/(#.*)?$/.exec(href)?.[1];
+            if (!slug || !PAGES.some((p) => p.slug === slug)) {
+              throw new Error(`"${spec.slug}" links to ${href}, which is not a docs page.`);
+            }
+            href = url(href);
           }
           const external = /^https?:/.test(href);
           const inner = this.parser.parseInline(token.tokens);
