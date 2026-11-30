@@ -522,6 +522,12 @@ select * from source where $last_partition is null or date > $last_partition
   its rows, so a run that returns the same rows for a day writes nothing, the
   output keeps its `artifact_id`, and downstream nodes don't run again. When
   a day does change, they do.
+- **Late corrections: fetch a few days back.** The examples above fetch only
+  days after the newest stored one, so a source that revises a day after
+  sending it is never asked again. Since unchanged days write nothing,
+  refetching a short window costs little: start from a few days before
+  `have[-1]` (SQL: `date > cast($last_partition as date) - 5`), and only the
+  days that changed are rewritten.
 - **Parameters.** A partitioned node may read `as_of` (`params=["as_of"]`)
   to know which day to fetch, but its own parameters don't split its output:
   each `as_of` run, and a backfill over `as_of` (`POST /api/backfill`), fills
@@ -533,11 +539,18 @@ select * from source where $last_partition is null or date > $last_partition
   with.
 - **Full refresh.** A code change marks the node stale, but its next run still
   adds to what is there: a source that only reports "now" never loses its
-  history by accident. To rebuild from nothing, run it with a full refresh
+  history by accident. The same holds when an upstream node's output changes:
+  the node runs again, but `exuvia.partitions()` still lists every stored
+  day, so a node that fetches only new days leaves the old ones as they were
+  built from the old input. A partitioned node that transforms an upstream
+  table doesn't pick up a correction to a past day that way, and one that
+  reads a list (of tickers, say) doesn't fill in history for an entry added
+  to it. To rebuild from nothing, run it with a full refresh
   (`POST /api/nodes/{name}/run` with `"full_refresh": true`, `exuvia run
   my-project prices --full-refresh`, or `run_node` with `full_refresh`):
   `exuvia.partitions()` is empty for that run, and what it returns becomes
-  the whole output. Changing `partition_by` itself needs one.
+  the whole output, so a full refresh that returns no rows empties it.
+  Changing `partition_by` itself needs one.
 - **Sources that send part of a day: `merge=True`.** With a `key` (see
   [Keys](#keys-no-row-twice)), `merge=True` (SQL: `-- merge: true`) makes a
   run update or insert rows by key into the partitions it returns instead of
@@ -551,6 +564,16 @@ select * from source where $last_partition is null or date > $last_partition
   removes a row**: to delete rows, or to move a row to another partition, run
   a full refresh, which doesn't merge: what that run returns becomes the
   whole output.
+- **Columns that change.** The files are read together by column name, so a
+  column added in a later run reads as null in the partitions stored before
+  it, until a run rewrites them or a full refresh. A column whose type
+  changes is read as a type both fit (a number and text become text) or, when
+  there is none, fails to read: rebuild with a full refresh.
+- **Pick a coarse partition column.** Each distinct value (cast to text) is
+  a partition, so partitioning by a timestamp makes one partition per
+  instant: use its date. Date-like values compact by year; any other values
+  (tickers, ids) compact into a single file, and once they have, a change
+  to any one partition rewrites that whole file.
 - One partition column per node, and one table: a node with several outputs
   can't be partitioned. A push node can (`push=True, partition_by="date"`):
   each push replaces the partitions it holds (or, with `merge=True`, merges
@@ -1999,8 +2022,8 @@ copies results somewhere they can be queried.
   to `.exuvia/artifacts/<node>/<digest>.parquet` (a JSON value as `.json`,
   several outputs as one `.zip` with a member each). The name is a hash of
   the bytes, so a file never changes once written, and a run that returns
-  the same rows writes the same file: nothing new is stored, and nothing
-  downstream runs again (see "Execution model").
+  the same rows in the same order writes the same file: nothing new is
+  stored, and nothing downstream runs again (see "Execution model").
 - **Nothing is overwritten, and exuvia never deletes an output.** A new
   run's output is a new file beside the last, and every earlier one stays
   readable: `?run_id=` on `GET /api/nodes/{name}/data` and `/export`, a
@@ -2049,7 +2072,8 @@ than an unsorted one, and the sorted file was 30% smaller.
 S3, Cloudflare R2, MinIO, ...) becomes the durable copy: each output is
 uploaded when its run finishes, under
 `<prefix>/<project>/<node>/<digest>.<ext>`, and the local folder becomes a
-cache that a fresh container fills as it reads. The bucket can be one you
+cache that a fresh container fills as it reads (`EXUVIA_ARTIFACT_CACHE_MB`
+caps it, the least recently read going first). The bucket can be one you
 already use: [Outputs in an existing bucket](#outputs-in-an-existing-bucket)
 says what exuvia touches in it and how to limit its credentials to its
 prefix, and [Schedules, auth and settings](#schedules-auth-and-settings)
@@ -4271,7 +4295,7 @@ the package to public once (package settings → Change visibility).
 
 Prototype. Not yet: SSO in exuvia itself (people are identified only by a sign-in
 proxy's headers, or share a token), sharing one project with several
-groups (a project is in at most one), notifications when someone asks for access, executor autoscaling, merging rows on a key finer than a partition, non-Python runtimes, reading secrets from an external secret manager (Vault, a cloud's).
+groups (a project is in at most one), notifications when someone asks for access, executor autoscaling, non-Python runtimes, reading secrets from an external secret manager (Vault, a cloud's).
 
 Found a bug, or something missing? Open an issue at
 [github.com/rlancer/exuvia/issues](https://github.com/rlancer/exuvia/issues). Your agent can draft one
