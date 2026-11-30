@@ -1193,14 +1193,18 @@ instead of a file on someone's laptop that drifts from the graph.
 | `docs/*.md` | people: the plan, decisions, caveats | often |
 | `AGENTS.md` | the agent: conventions and instructions, appended to its system prompt (see "The agent") | as needed |
 
-- **In the workbench** they are in the side panel's **Files** tab: the
-  README first, `docs/` after the views. One opens on its own page
-  (`#files/docs/plan.md`): **Read** renders it with the same Markdown and
-  maths as node docstrings (tables, task lists, `$…$`), **Edit** is its
-  Markdown in an editor (Ctrl/⌘S saves), **History** its saved versions.
-  **+** beside the filter makes a new one: name it (`plan`,
+- **In the workbench** they have a mode of their own, **Docs**, beside
+  Graph and Views in the project's bar (`#docs`, `#docs/plan`): the list
+  (the README first, then `docs/` by path) and the one picked beside it,
+  the README until you pick another. **Read** renders it with the same
+  Markdown and maths as node docstrings (tables, task lists, `$…$`),
+  **Edit** is its Markdown in an editor (Ctrl/⌘S saves), **History** its
+  saved versions. **+** makes a new one: name it (`plan`,
   `research/notes`, or `README`) and it opens on Edit; the first save
-  creates the file. A viewer of a shared project reads them and can't edit.
+  creates the file. A project with none offers **Write a README**. They
+  are in the side panel's **Files** tab too (the README first, `docs/`
+  after the views), with the same **+**. A viewer of a shared project
+  reads them and can't edit.
 - **The README comes first in the Notebook layout**, above the first stage,
   and the hub's home page shows its first paragraph under the project's
   name.

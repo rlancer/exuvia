@@ -6,6 +6,8 @@ import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading } from "@astryxdesign/core/Heading";
+import { HStack } from "@astryxdesign/core/HStack";
+import { List, ListItem } from "@astryxdesign/core/List";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { Link } from "@astryxdesign/core/Link";
 import type { MarkdownComponents } from "@astryxdesign/core/Markdown";
@@ -18,7 +20,8 @@ import { api, type Project, type ProjectDoc } from "./api";
 import { useAccess } from "./Access";
 import { docLinkOf, docNameOf, docPathOf, withDocLinks, type DocLink } from "./docLinks";
 import { HistoryBrowser } from "./History";
-import { IconClose, IconDoc, IconTrash, MOD } from "./icons";
+import { IconClose, IconDoc, IconPlus, IconTrash, MOD } from "./icons";
+import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { AppDialog } from "./ui/AppDialog";
 import { CodeEditor } from "./ui/CodeEditor";
 import { Markdown } from "./ui/Markdown";
@@ -124,7 +127,10 @@ export function DocPage(props: {
   path: string;
   project: Project;
   dark: boolean;
-  onClose: () => void;
+  /** Where the page has a close button (not under Docs, whose list is beside it). */
+  onClose?: () => void;
+  /** After the document is deleted. */
+  onDeleted?: () => void;
 } & DocLinkHandlers) {
   const { path, project } = props;
   const { canEdit } = useAccess();
@@ -217,7 +223,7 @@ export function DocPage(props: {
       await api.deleteDoc(path);
       setDraft(null);
       setDeleting(false);
-      props.onClose();
+      (props.onDeleted ?? props.onClose)?.();
     } catch (e) {
       setDeleting(false);
       setErr((e as Error).message);
@@ -258,7 +264,9 @@ export function DocPage(props: {
           {canEdit && !missing && (
             <IconButton size="sm" variant="ghost" label="Delete the document" tooltip="Delete this document (its versions stay in the history)" icon={<IconTrash />} onClick={() => setDeleting(true)} />
           )}
-          <IconButton size="sm" variant="ghost" label="Close the document" tooltip="Close and go back to the graph" icon={<IconClose />} onClick={props.onClose} />
+          {props.onClose && (
+            <IconButton size="sm" variant="ghost" label="Close the document" tooltip="Close and go back to the graph" icon={<IconClose />} onClick={props.onClose} />
+          )}
         </div>
         <TabList value={tab} onChange={(t) => setTab(t as DocTab)} aria-label={`${path}: read it, edit it, or its history`}>
           <Tab value="read" label="Read" />
@@ -329,6 +337,133 @@ export function DocPage(props: {
   );
 }
 
+/**
+ * Docs, the project's documents as a mode beside Graph and Views (`#docs`,
+ * `#docs/plan`): the list (README first, then docs/ by path), and the one
+ * picked beside it. With none picked, the README, else the first. A
+ * document that is not there yet (just named in New document) shows too,
+ * on Edit, until it is saved.
+ */
+export function DocsPage(props: {
+  project: Project;
+  dark: boolean;
+  /** The document picked (its path), or null for the README or the first. */
+  open: string | null;
+  onPick: (path: string | null) => void;
+} & DocLinkHandlers) {
+  const { project, open, onPick } = props;
+  const { canEdit } = useAccess();
+  const docs = useDocs(project);
+  const [newDoc, setNewDoc] = useState(false);
+  const narrow = useMediaQuery("(max-width: 1100px)");
+  const current = open ?? docs?.[0]?.path ?? null;
+  // A document named but not saved yet is listed too, so the list says where you are.
+  const listed: ProjectDoc[] = docs && current && !docs.some((d) => d.path === current)
+    ? [...docs, { path: current, name: docNameOf(current), title: docNameOf(current).split("/").pop() ?? current, bytes: 0 }]
+    : (docs ?? []);
+  const unsaved = (path: string) => (path in docDrafts ? <StatusDot variant="accent" label="Unsaved changes" tooltip="Unsaved changes" /> : undefined);
+  const add = canEdit ? (
+    <IconButton size="sm" variant="ghost" label="New document" tooltip="New document: a plan, a decision log or the README, in Markdown" icon={<IconPlus />} onClick={() => setNewDoc(true)} />
+  ) : null;
+
+  return (
+    <div {...stylex.props(styles.docs, !listed.length && styles.docsAlone)}>
+      {!listed.length ? null : narrow ? (
+        <HStack gap={1} vAlign="center" xstyle={styles.strip}>
+          <TabList value={current ?? ""} onChange={(p) => onPick(p)} aria-label="Documents" hasDivider xstyle={styles.grow}>
+            {listed.map((d) => (
+              <Tab key={d.path} value={d.path} label={d.title} icon={<IconDoc />} endContent={unsaved(d.path)} />
+            ))}
+          </TabList>
+          {add}
+        </HStack>
+      ) : (
+        <aside {...stylex.props(styles.list)} aria-label="Documents">
+          <List
+            density="compact"
+            header={
+              <HStack gap={1} vAlign="center" xstyle={styles.listTitle}>
+                <Heading level={5} accessibilityLevel={2} color="secondary">
+                  Docs
+                </Heading>
+                <span {...stylex.props(styles.grow)} />
+                {add}
+              </HStack>
+            }
+          >
+            {listed.map((d) => (
+              <ListItem
+                key={d.path}
+                isSelected={d.path === current}
+                onClick={() => onPick(d.path)}
+                align="first-line"
+                startContent={<IconDoc />}
+                label={
+                  <HStack gap={1.5} vAlign="center">
+                    <Text weight="medium" maxLines={1}>
+                      {d.title}
+                    </Text>
+                    {unsaved(d.path)}
+                  </HStack>
+                }
+                description={
+                  <Text type="supporting" color="secondary" maxLines={1}>
+                    {docs?.some((x) => x.path === d.path) ? d.path : `${d.path} · not saved yet`}
+                  </Text>
+                }
+              />
+            ))}
+          </List>
+        </aside>
+      )}
+      <section {...stylex.props(styles.main)}>
+        {current ? (
+          <DocPage
+            key={current}
+            path={current}
+            project={project}
+            dark={props.dark}
+            onDeleted={() => onPick(null)}
+            onOpenNode={props.onOpenNode}
+            onOpenView={props.onOpenView}
+            onOpenDoc={props.onOpenDoc}
+          />
+        ) : docs === null ? null : (
+          <div {...stylex.props(styles.placeholder)}>
+            <EmptyState
+              icon={<IconDoc />}
+              title="No documents yet"
+              description={
+                canEdit
+                  ? "Keep the project's README (what it is for, where to start) and its plan, decisions and notes here, in Markdown. Teammates and the agent read them."
+                  : "This project has no README or documents yet."
+              }
+              actions={
+                canEdit ? (
+                  <>
+                    <Button variant="primary" label="Write a README" onClick={() => onPick("README.md")} />
+                    <Button variant="secondary" label="New document" icon={<IconPlus />} onClick={() => setNewDoc(true)} />
+                  </>
+                ) : undefined
+              }
+            />
+          </div>
+        )}
+      </section>
+      {newDoc && (
+        <NewDocDialog
+          docs={docs}
+          onClose={() => setNewDoc(false)}
+          onCreate={(path) => {
+            setNewDoc(false);
+            onPick(path);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
 /** New document: a name under docs/ (or README), opened on its page to be written and saved. */
 export function NewDocDialog(props: { docs: ProjectDoc[] | null; onClose: () => void; onCreate: (path: string) => void }) {
   const [name, setName] = useState("");
@@ -357,7 +492,31 @@ export function NewDocDialog(props: { docs: ProjectDoc[] | null; onClose: () => 
   );
 }
 
+const NARROW = "@media (max-width: 1100px)";
+
 const styles = stylex.create({
+  docs: {
+    display: "grid",
+    gridTemplateColumns: { default: "240px minmax(0, 1fr)", [NARROW]: "minmax(0, 1fr)" },
+    gridTemplateRows: { default: "minmax(0, 1fr)", [NARROW]: "auto minmax(0, 1fr)" },
+    flexGrow: 1,
+    minWidth: 0,
+    minHeight: 0,
+  },
+  docsAlone: { gridTemplateColumns: "minmax(0, 1fr)", gridTemplateRows: "minmax(0, 1fr)" },
+  list: {
+    borderInlineEndWidth: "1px",
+    borderInlineEndStyle: "solid",
+    borderInlineEndColor: colorVars["--color-border"],
+    minHeight: 0,
+    overflow: "auto",
+    padding: spacingVars["--spacing-2"],
+    backgroundColor: colorVars["--color-background-surface"],
+  },
+  listTitle: { paddingInlineStart: spacingVars["--spacing-2"], paddingBlock: spacingVars["--spacing-0-5"] },
+  strip: { minWidth: 0, paddingInline: spacingVars["--spacing-1"], backgroundColor: colorVars["--color-background-surface"] },
+  main: { display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0 },
+  placeholder: { display: "grid", placeItems: "center", flexGrow: 1, minHeight: 0, padding: spacingVars["--spacing-6"] },
   page: { display: "flex", flexDirection: "column", flexGrow: 1, minWidth: 0, minHeight: 0 },
   head: {
     display: "flex",

@@ -5,23 +5,28 @@
  *   (none)               the graph
  *   #notebook            the graph read as a notebook; #notebook/<node> on that node's cell
  *   #views               the views; #views/<name> that view, rendered
+ *   #docs                the documents; #docs/<name> one (README, plan, research/notes)
  *   #history             the code's history
  *   #schedule            when the graph runs by itself
  *   #storage             what the project keeps on disk
  *   #files/<path>        a file where it lives: a node on the graph, a view's
  *                        file in its Code tab, a helper (lib/…) in the editor,
- *                        a document (README.md, docs/…) read on its page
+ *                        a document (README.md, docs/…) under Docs
  *   #env, #env=<NAME>    the Environment dialog (on that variable)
  */
 export type Route =
   | { page: "graph" }
   | { page: "notebook"; node: string | null }
   | { page: "views"; view: string | null }
+  /** `doc` is the document's short name: `README`, `plan`, `research/notes`. */
+  | { page: "docs"; doc: string | null }
   | { page: "history" }
   | { page: "schedule" }
   | { page: "storage" }
   | { page: "file"; path: string }
   | { page: "env"; name: string | null };
+
+import { docNameOf, docPathOf } from "./docLinks";
 
 const NAME = "[a-z_][a-z0-9_]*";
 
@@ -31,6 +36,15 @@ export function parse(hash: string): Route {
   let m: RegExpExecArray | null;
   if ((m = new RegExp(`^#notebook(?:/(${NAME}))?$`).exec(h))) return { page: "notebook", node: m[1] ?? null };
   if ((m = new RegExp(`^#views(?:/(${NAME}))?$`).exec(h))) return { page: "views", view: m[1] ?? null };
+  if (h === "#docs") return { page: "docs", doc: null };
+  if ((m = /^#docs\/(.+)$/.exec(h))) {
+    try {
+      const path = docPathOf(decodeURI(m[1]));
+      if (path) return { page: "docs", doc: docNameOf(path) };
+    } catch {
+      /* a malformed address */
+    }
+  }
   if (h === "#history") return { page: "history" };
   if (h === "#schedule") return { page: "schedule" };
   if (h === "#storage") return { page: "storage" };
@@ -54,6 +68,8 @@ export function format(r: Route): string {
       return r.node ? `#notebook/${r.node}` : "#notebook";
     case "views":
       return r.view ? `#views/${r.view}` : "#views";
+    case "docs":
+      return r.doc ? `#docs/${encodeURI(r.doc)}` : "#docs";
     case "history":
     case "schedule":
     case "storage":
@@ -65,7 +81,7 @@ export function format(r: Route): string {
   }
 }
 
-/** What the main area shows: the graph, the views, the schedule, storage, a shared helper, a document, or the code's history. */
+/** What the main area shows: the graph, the views, the documents, the schedule, storage, a shared helper, or the code's history. */
 export type Mode = "graph" | "views" | "schedule" | "storage" | "helper" | "doc" | "history";
 
 /** A project document: README.md at the root, or Markdown under docs/ (exuvia/project.py `doc_path`). */
@@ -75,13 +91,14 @@ export function isDocPath(path: string): boolean {
 /** How Graph mode shows the graph: drawn on the canvas, or read as a notebook. */
 export type Layout = "canvas" | "notebook";
 
-/** Where the workbench opens for a route: its mode, and the node, view (and file), helper or document (`helper`) it opens on. */
+/** Where the workbench opens for a route: its mode, and the node, view (and file), helper or document (its path) it opens on. */
 export interface Landing {
   mode: Mode;
   layout?: Layout;
   node?: string;
   view?: { view: string; file?: string };
   helper?: string;
+  doc?: string;
 }
 
 export function landing(r: Route): Landing {
@@ -90,6 +107,10 @@ export function landing(r: Route): Landing {
       return { mode: "graph", layout: "notebook", ...(r.node ? { node: r.node } : {}) };
     case "views":
       return r.view ? { mode: "views", view: { view: r.view } } : { mode: "views" };
+    case "docs": {
+      const doc = r.doc ? docPathOf(r.doc) : null;
+      return doc ? { mode: "doc", doc } : { mode: "doc" };
+    }
     case "history":
     case "schedule":
     case "storage":
@@ -100,7 +121,7 @@ export function landing(r: Route): Landing {
       const view = /^views\/([^/]+)\/(.+)$/.exec(r.path);
       if (view) return { mode: "views", view: { view: view[1], file: view[2] } };
       if (r.path.startsWith("lib/")) return { mode: "helper", helper: r.path };
-      if (isDocPath(r.path)) return { mode: "doc", helper: r.path };
+      if (isDocPath(r.path)) return { mode: "doc", doc: r.path };
       return { mode: "graph" };
     }
     default:
@@ -108,8 +129,8 @@ export function landing(r: Route): Landing {
   }
 }
 
-/** The address a mode is left at: the views and history lists, the schedule, the open helper, or the graph's. */
-export function routeOf(mode: Mode, helper: string | null): Route {
+/** The address a mode is left at: the views and history lists, the schedule, the open helper or document, or the graph's. */
+export function routeOf(mode: Mode, helper: string | null, doc: string | null = null): Route {
   switch (mode) {
     case "views":
     case "history":
@@ -117,8 +138,9 @@ export function routeOf(mode: Mode, helper: string | null): Route {
     case "storage":
       return mode === "views" ? { page: "views", view: null } : { page: mode };
     case "helper":
-    case "doc":
       return helper ? { page: "file", path: helper } : { page: "graph" };
+    case "doc":
+      return { page: "docs", doc: doc ? docNameOf(doc) : null };
     default:
       return { page: "graph" };
   }
