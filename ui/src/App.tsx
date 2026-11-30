@@ -12,10 +12,10 @@ import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/Segme
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Text } from "@astryxdesign/core/Text";
-import { useMediaQuery } from "@astryxdesign/core/hooks";
+import { useHotkeys, useMediaQuery } from "@astryxdesign/core/hooks";
 import { percent, ResizeHandle, useResizable } from "@astryxdesign/core/Resizable";
 import { pixel } from "@astryxdesign/core/Resizable/utils";
-import { access, api, apiUrl, HUB_PROJECT, setGraphParams, type Access, type Backfill, type CodeRevision, type EnvState, type PackagesState, type Project } from "./api";
+import { access, api, apiUrl, HUB_PROJECT, setGraphParams, type Access, type Backfill, type CodeRevision, type EnvState, type HelperFile, type PackagesState, type Project } from "./api";
 import { GraphParams } from "./GraphParams";
 import { useParamChange } from "./views/params";
 import type { Params } from "./views/protocol";
@@ -35,7 +35,8 @@ import { HelpMenu } from "./Help";
 import { HubNav } from "./HubNav";
 import { useColorMode } from "./theme/colorMode";
 import { Brand, Mark } from "./Brand";
-import { IconChevronRight, IconClock, IconClose, IconGraph, IconNotebook, IconTag, IconMoon, IconPlay, IconPlus, IconShare, IconSun } from "./icons";
+import { IconChevronRight, IconClock, IconClose, IconCode, IconDisk, IconDoc, IconFolder, IconGraph, IconKey, IconLayers, IconNotebook, IconPackage, IconSliders, IconSpark, IconTag, IconMoon, IconPlay, IconPlus, IconShare, IconSun, IconWindow } from "./icons";
+import type { Command } from "./commands";
 import { StateDot } from "./ui/state";
 import { failed, Toasts } from "./toast";
 import { appViewOf } from "./appMode";
@@ -63,6 +64,7 @@ const Schedule = lazy(() => import("./Schedule").then((m) => ({ default: m.Sched
 const ProjectSettings = lazy(() => import("./ProjectSettings").then((m) => ({ default: m.ProjectSettings })));
 const Notebook = lazy(() => import("./Notebook").then((m) => ({ default: m.Notebook })));
 const ViewCheck = lazy(() => import("./ViewCheck"));
+const CommandMenu = lazy(() => import("./CommandMenu").then((m) => ({ default: m.CommandMenu })));
 
 const embed = new URLSearchParams(location.search).has("embed");
 /** `?app=<view>`: that one view as an app, without the workbench (AppView.tsx). */
@@ -404,6 +406,87 @@ function Workbench() {
     [setMode],
   );
 
+  // The command menu (CommandMenu.tsx): Ctrl+K, or ⌘K on a Mac, anywhere, even while typing.
+  const [menuOpen, setMenuOpen] = useState(false);
+  useHotkeys([{ keys: "mod+k", allowInInputs: true, onPress: () => setMenuOpen((o) => !o) }]);
+  // The shared helpers (lib/), read when the menu opens: the project's own list doesn't hold them.
+  const [helpers, setHelpers] = useState<HelperFile[]>([]);
+  useEffect(() => {
+    if (menuOpen) api.helpers().then((r) => setHelpers(r.files), () => {});
+  }, [menuOpen]);
+  /** What the command menu lists: what can be done here, then every node, view, document and helper. */
+  const commands = (): Command[] => {
+    const out: Command[] = [];
+    const add = (c: Command | false) => c && out.push(c);
+    const sideIs = (t: SideTab) => agentOpen && sideTab === t;
+    if (canEdit) {
+      add({ id: "new-node", label: "New node", group: "Actions", icon: <IconPlus />, keywords: ["add", "create"], run: () => setNewOpen(true) });
+      add(
+        staleCount > 0 && {
+          id: "run-stale",
+          label: "Run stale",
+          group: "Actions",
+          detail: `${staleCount} stale, new or failed`,
+          icon: <IconPlay />,
+          run: () => void api.runStale().catch(failed("Couldn't start the run")),
+        },
+      );
+      add(
+        !!sel && {
+          id: "run-selected",
+          label: `Run ${sel.name}`,
+          group: "Actions",
+          detail: "the node picked",
+          icon: <IconPlay />,
+          run: () => void api.run(sel.name).catch(failed(`Couldn't run ${sel.name}`)),
+        },
+      );
+      add({ id: "packages", label: "Packages", group: "Actions", icon: <IconPackage />, keywords: ["install", "pip", "dependencies"], run: () => setPkgOpen(true) });
+      add({ id: "environment", label: "Environment variables", group: "Actions", icon: <IconKey />, keywords: ["env", "secrets", "keys"], run: () => setEnvOpen({}) });
+    }
+    add(canShare && { id: "share", label: "Share", group: "Actions", icon: <IconShare />, keywords: ["access", "invite"], run: () => setSharing(true) });
+    add({ id: "theme", label: dark ? "Light theme" : "Dark theme", group: "Actions", icon: dark ? <IconSun /> : <IconMoon />, keywords: ["theme", "dark", "light", "mode"], run: toggleTheme });
+    add(
+      agentOpen
+        ? { id: "side-close", label: "Hide the side panel", group: "Actions", icon: <IconClose />, run: () => setAgentOpen(false) }
+        : { id: "side-open", label: "Show the side panel", group: "Actions", icon: <IconLayers />, run: () => setAgentOpen(true) },
+    );
+    if (nodes.length) {
+      add(!(mode === "graph" && layout === "canvas") && { id: "go:canvas", label: "Graph as a canvas", group: "Go to", icon: <IconGraph />, keywords: ["graph"], run: () => { setMode("graph"); setLayout("canvas"); } });
+      add(!(mode === "graph" && layout === "notebook") && { id: "go:notebook", label: "Graph as a notebook", group: "Go to", icon: <IconNotebook />, keywords: ["graph"], run: () => { setMode("graph"); setLayout("notebook"); } });
+    } else add(mode !== "graph" && { id: "go:graph", label: "Graph", group: "Go to", icon: <IconGraph />, run: toGraph });
+    add(mode !== "views" && { id: "go:views", label: "Views", group: "Go to", icon: <IconWindow />, run: () => setMode("views") });
+    add(mode !== "doc" && { id: "go:docs", label: "Docs", group: "Go to", icon: <IconDoc />, keywords: ["documents", "readme"], run: () => setMode("doc") });
+    add(mode !== "history" && { id: "go:history", label: "Code history", group: "Go to", icon: <IconClock />, keywords: ["versions", "revisions", "restore"], run: () => { setTag(null); setRev(null); setMode("history"); } });
+    add(mode !== "schedule" && { id: "go:schedule", label: "Schedule", group: "Go to", icon: <IconClock />, keywords: ["cron"], run: () => openPage("schedule") });
+    add(mode !== "storage" && { id: "go:storage", label: "Storage", group: "Go to", icon: <IconDisk />, keywords: ["disk", "outputs"], run: () => openPage("storage") });
+    add(canEdit && aiOn && !sideIs("agent") && { id: "side:agent", label: "Agent", group: "Go to", icon: <IconSpark />, keywords: ["chat", "ai", "side panel"], run: () => openSide("agent") });
+    add(!sideIs("files") && { id: "side:files", label: "Files", group: "Go to", icon: <IconFolder />, keywords: ["side panel"], run: () => openSide("files") });
+    add(!sideIs("history") && { id: "side:history", label: "History and tags", group: "Go to", icon: <IconTag />, keywords: ["side panel"], run: () => openSide("history") });
+    add(!sideIs("settings") && { id: "side:settings", label: "Settings", group: "Go to", icon: <IconSliders />, keywords: ["side panel", "packages", "environment"], run: () => openSide("settings") });
+    for (const n of nodes) {
+      add({
+        id: `node:${n.name}`,
+        label: n.name,
+        group: "Nodes",
+        detail: n.description || undefined,
+        keywords: [n.kind, n.path, n.stage ?? "", ...n.tags],
+        state: n.state,
+        run: () => openNode(n.name),
+      });
+    }
+    for (const v of project?.views ?? []) {
+      add({ id: `view:${v.name}`, label: v.title || v.name, group: "Views", detail: v.title && v.title !== v.name ? v.name : undefined, keywords: [v.name, v.description], icon: <IconWindow />, run: () => openView(v.name) });
+    }
+    for (const d of docs ?? []) {
+      add({ id: `doc:${d.path}`, label: d.title, group: "Docs", detail: d.path, keywords: [d.name], icon: <IconDoc />, run: () => setMode("doc", d.path) });
+    }
+    for (const h of helpers) {
+      add({ id: `lib:${h.path}`, label: h.path, group: "Helpers", detail: h.used_by.length ? `used by ${h.used_by.join(", ")}` : undefined, icon: <IconCode />, run: () => setMode("helper", h.path) });
+    }
+    return out;
+  };
+
   return (
     <div {...stylex.props(styles.app, embed && styles.appEmbed)}>
       {/* The app bar: where you are, what you do with the project as a whole, and the app's own menus. */}
@@ -426,7 +509,7 @@ function Workbench() {
           <span {...stylex.props(styles.grow)} />
           {/* The app: help, the theme, and who is signed in. */}
           <HStack gap={0.5} vAlign="center">
-            <HelpMenu />
+            <HelpMenu onCommands={() => setMenuOpen(true)} />
             <IconButton
               variant="ghost"
               label={dark ? "Light theme" : "Dark theme"}
@@ -757,6 +840,11 @@ function Workbench() {
           />
         )}
       </Suspense>
+      {menuOpen && (
+        <Suspense fallback={null}>
+          <CommandMenu isOpen onOpenChange={setMenuOpen} commands={commands} onAsk={canEdit && aiOn ? askAI : undefined} />
+        </Suspense>
+      )}
       <Toasts />
     </div>
   );
