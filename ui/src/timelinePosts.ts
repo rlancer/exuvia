@@ -1,7 +1,7 @@
 /**
  * The timeline's pure parts (exuvia/timeline.py on the server): posts grouped
  * by the day they were made, and what a run's trigger reads as. Tested in
- * timeline.test.ts.
+ * timelinePosts.test.ts.
  */
 import type { Post } from "./api";
 

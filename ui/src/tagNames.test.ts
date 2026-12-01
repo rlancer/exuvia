@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { tagNameProblem } from "./tags";
+import { tagNameProblem } from "./tagNames";
 
 describe("tagNameProblem", () => {
   it("takes the names git takes", () => {

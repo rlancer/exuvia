@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Post } from "./api";
-import { byDay, hiddenText, triggerText } from "./timeline";
+import { byDay, hiddenText, triggerText } from "./timelinePosts";
 
 const post = (id: string, at: Date): Post => ({
   id, run_id: "r", node: "n", seq: 0, trigger: "schedule", params: {}, started_by: null,
