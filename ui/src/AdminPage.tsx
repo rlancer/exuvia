@@ -223,7 +223,7 @@ export default function AdminPage() {
         </HStack>
       </header>
       <div {...stylex.props(styles.body)}>
-        <HubNav place={{ page: "admin" }} listing={listing} />
+        <HubNav place={{ page: "admin" }} listing={listing} onChanged={load} />
         {/* The admin panel: its own nav of sections (tabs on a narrow screen), then the section. */}
         {listing && isAdmin && !tabbed && (
           <nav aria-label="Admin" {...stylex.props(styles.panelNav)}>

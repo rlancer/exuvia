@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import * as stylex from "@stylexjs/stylex";
-import { colorVars } from "@astryxdesign/core/theme/tokens.stylex";
+import { colorVars, radiusVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { Badge } from "@astryxdesign/core/Badge";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { SideNav, SideNavItem, SideNavSection } from "@astryxdesign/core/SideNav";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
-import { HStack } from "@astryxdesign/core/HStack";
-import { hubApi, type HubListing, type HubProject } from "./api";
+import { groupApi, hubApi, type HubListing, type HubProject } from "./api";
+import { notifyError } from "./toast";
 import { IconHome, IconPlus, IconSliders } from "./icons";
 import { sortProjects } from "./projectOrder";
 import { useMe } from "./useMe";
@@ -15,9 +15,6 @@ import { useMe } from "./useMe";
 export type HubPlace = { page: "home" } | { page: "admin" } | { page: "project"; id: string };
 
 export const workbenchUrl = (id: string) => `/p/${encodeURIComponent(id)}/`;
-
-/** A group's page: the home page with the group open on it. */
-export const groupUrl = (gid: string) => `/?group=${encodeURIComponent(gid)}`;
 
 /** Under this width (where the bars give up their words) the nav is always its rail of icons. */
 const RAIL_ONLY = "(max-width: 900px)";
@@ -49,26 +46,39 @@ function useFolded(place: HubPlace): [boolean, (folded: boolean) => void] {
   return [folded, keep];
 }
 
-/** The hub's listing for the nav: the one the page has already loaded, or its own `GET /api/projects` (null when this page may not list them). */
-function useListing(given: HubListing | null | undefined): HubListing | null {
+/**
+ * The hub's listing for the nav: the one the page has already loaded, or its
+ * own `GET /api/projects` (null when this page may not list them); and how to
+ * load it again after the nav changed it (the page's own `onChanged`, or the
+ * nav's own request).
+ */
+function useListing(given: HubListing | null | undefined, onChanged?: () => void): [HubListing | null, () => void] {
   const [own, setOwn] = useState<HubListing | null>(null);
   const asked = useRef(false);
+  const ask = useCallback(
+    () =>
+      hubApi
+        .projects()
+        .then(setOwn)
+        .catch(() => setOwn(null)),
+    [],
+  );
   useEffect(() => {
     if (given !== undefined || asked.current) return;
     asked.current = true;
-    hubApi
-      .projects()
-      .then(setOwn)
-      .catch(() => setOwn(null));
-  }, [given]);
-  return given !== undefined ? given : own;
+    ask();
+  }, [given, ask]);
+  return given !== undefined ? [given, () => onChanged?.()] : [own, ask];
 }
+
+/** The drag's type: a project's id, dragged in the nav to another group. */
+const PROJECT_DRAG = "application/x-exuvia-project";
 
 /**
  * The hub's left nav, on every page of the hub: its home, then the projects
  * you can open by category, the one you used last first in each, by name
  * alone. The categories are the groups you have a role on, by name, each
- * headed by its name with buttons to open it and to start a project in it;
+ * headed by its name and a button to start a project in it;
  * the projects in no group (or in one you have no role on) come after them,
  * then New group. Last, at its foot, the admin page (for an admin). It folds
  * to a rail of Home's and Admin's icons; the projects show when it is open.
@@ -78,20 +88,23 @@ function useListing(given: HubListing | null | undefined): HubListing | null {
  * someone who may not list the hub's projects (a share link, a token not yet
  * entered).
  *
- * On the home page `onNewProject`, `onNewGroup` and `onOpenGroup` open the
- * page's own dialogs; elsewhere the same items are links to the home page
- * that open them there (`/?new`, `/?new=<group id>`, `/?newgroup`,
- * `/?group=<id>`).
+ * On the home page `onNewProject` and `onNewGroup` open the page's own
+ * dialogs; elsewhere the same items are links to the home page that open
+ * them there (`/?new`, `/?new=<group id>`, `/?newgroup`).
  */
 export function HubNav(props: {
   place: HubPlace;
   listing?: HubListing | null;
   onNewProject?: (group: string) => void;
   onNewGroup?: () => void;
-  onOpenGroup?: (gid: string) => void;
+  /** The nav moved a project to another group: the page loads its listing again. */
+  onChanged?: () => void;
 }) {
   const { place } = props;
-  const listing = useListing(props.listing);
+  const [listing, reload] = useListing(props.listing, props.onChanged);
+  // The project being dragged to another group, and the category it is over ("" for none).
+  const [dragging, setDragging] = useState<HubProject | null>(null);
+  const [over, setOver] = useState<string | null>(null);
   const who = useMe();
   const [folded, setFolded] = useFolded(place);
   const railOnly = useMediaQuery(RAIL_ONLY);
@@ -110,16 +123,80 @@ export function HubNav(props: {
     const category = p.group ? inGroup.get(p.group.id) : undefined;
     (category ?? ungrouped).push(p);
   }
-  const { onOpenGroup, onNewProject } = props;
+  const { onNewProject } = props;
+
+  /** Without sharing everyone owns every project; with it, the owner does (admins are owners everywhere). */
+  const owns = (p: HubProject) => !listing.sharing || p.access === "owner";
+  const edits = (gid: string) => groups.some((g) => g.id === gid && g.access !== "viewer");
+  /**
+   * Whether a project can be dropped on a category (a group's id, "" for
+   * none), as the projects page's Group dialog allows: its owner puts it in a
+   * group they edit or in none, a group's editor takes it out of their group.
+   */
+  const canDrop = (p: HubProject, to: string) => {
+    const from = p.group?.id ?? "";
+    if (to === from) return false;
+    if (to === "") return owns(p) || edits(from);
+    return owns(p) && edits(to);
+  };
+  const move = async (p: HubProject, to: string) => {
+    try {
+      await groupApi.setProjectGroup(p.id, to || null);
+      reload();
+    } catch (e) {
+      notifyError(`Couldn't move ${p.name || p.id}`, e);
+    }
+  };
+  const endDrag = () => {
+    setDragging(null);
+    setOver(null);
+  };
+  /** A category the dragged project can be dropped on: it lights up while the project is over it. */
+  const dropZone = (to: string, section: ReactNode) => {
+    const open = !!dragging && canDrop(dragging, to);
+    return (
+      <div
+        key={to || "none"}
+        {...stylex.props(styles.zone, open && over === to && styles.over)}
+        onDragOver={(e) => {
+          if (!open || !e.dataTransfer.types.includes(PROJECT_DRAG)) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+          setOver(to);
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver((o) => (o === to ? null : o));
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          const p = dragging;
+          endDrag();
+          if (p && canDrop(p, to)) move(p, to);
+        }}
+      >
+        {section}
+      </div>
+    );
+  };
 
   const item = (p: HubProject) => (
-    <SideNavItem
+    // The link drags as a project; dropped anywhere else it is still its URL.
+    <div
       key={p.id}
-      label={p.name || p.id}
-      href={workbenchUrl(p.id)}
-      isSelected={p.id === current}
-      endContent={p.requests ? <Badge variant="info" label={p.requests} /> : undefined}
-    />
+      onDragStart={(e) => {
+        e.dataTransfer.setData(PROJECT_DRAG, p.id);
+        e.dataTransfer.effectAllowed = "copyMove";
+        setDragging(p);
+      }}
+      onDragEnd={endDrag}
+    >
+      <SideNavItem
+        label={p.name || p.id}
+        href={workbenchUrl(p.id)}
+        isSelected={p.id === current}
+        endContent={p.requests ? <Badge variant="info" label={p.requests} /> : undefined}
+      />
+    </div>
   );
   /** New project, in a group (its id) or in none (""). */
   const newProject = (label: string, group: string) => (
@@ -148,30 +225,20 @@ export function HubNav(props: {
       <SideNavSection title="Home" isHeaderHidden>
         <SideNavItem label="Home" icon={<IconHome />} href="/" isSelected={place.page === "home"} />
       </SideNavSection>
-      {groups.map((g) => (
-        <SideNavSection
-          key={g.id}
-          title={g.name}
-          endContent={
-            <HStack gap={0} vAlign="center">
-              <IconButton
-                variant="ghost"
-                size="sm"
-                label={`Open ${g.name}`}
-                tooltip="Projects, variables and people"
-                icon={<IconSliders />}
-                {...(onOpenGroup ? { onClick: () => onOpenGroup(g.id) } : { href: groupUrl(g.id) })}
-              />
-              {g.access !== "viewer" && newProject(`New project in ${g.name}`, g.id)}
-            </HStack>
-          }
-        >
-          {(inGroup.get(g.id) ?? []).map(item)}
-        </SideNavSection>
-      ))}
-      <SideNavSection title={groups.length ? "Other projects" : "Projects"} endContent={newProject("New project", "")}>
-        {ungrouped.map(item)}
-      </SideNavSection>
+      {groups.map((g) =>
+        dropZone(
+          g.id,
+          <SideNavSection title={g.name} endContent={g.access !== "viewer" && newProject(`New project in ${g.name}`, g.id)}>
+            {(inGroup.get(g.id) ?? []).map(item)}
+          </SideNavSection>,
+        ),
+      )}
+      {dropZone(
+        "",
+        <SideNavSection title={groups.length ? "Other projects" : "Projects"} endContent={newProject("New project", "")}>
+          {ungrouped.map(item)}
+        </SideNavSection>,
+      )}
       {/* Not on the rail, where a bare + wouldn't say what it makes. */}
       {!collapsed && (
         <SideNavSection title="New group" isHeaderHidden>
@@ -188,6 +255,18 @@ export function HubNav(props: {
 }
 
 const styles = stylex.create({
+  // A category the dragged project can go to, lit while it is over it.
+  zone: {
+    borderRadius: radiusVars["--radius-container"],
+    outlineWidth: "2px",
+    outlineStyle: "solid",
+    outlineColor: "transparent",
+    outlineOffset: "-2px",
+  },
+  over: {
+    backgroundColor: colorVars["--color-accent-muted"],
+    outlineColor: colorVars["--color-accent"],
+  },
   // The nav stands on the bars' surface and scrolls on its own, as tall as the page under the app bar.
   nav: {
     flexShrink: 0,

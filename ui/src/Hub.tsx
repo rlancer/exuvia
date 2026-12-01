@@ -334,7 +334,7 @@ export default function Hub() {
           listing={listing}
           onNewProject={setNewIn}
           onNewGroup={() => setNewGroup(true)}
-          onOpenGroup={showGroup}
+          onChanged={load}
         />
         <div {...stylex.props(styles.scroll)}>
           <main {...stylex.props(styles.main)}>
