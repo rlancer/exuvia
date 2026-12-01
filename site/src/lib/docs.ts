@@ -242,7 +242,7 @@ const FIGURES: Record<string, Figure[]> = {
     {
       shot: "data",
       after: "Download then saves the rows shown",
-      alt: "rolling_vol's Data tab after a prompt filter: the words AAPL, MSFT and NVDA since July 2026 in the box, the SQL condition the model wrote under it, the chart drawing those three tickers since July, and 324 of 3,824 rows.",
+      alt: "rolling_vol's Data tab after a prompt filter: the words AAPL, MSFT and NVDA since July 2026 in the box, the SQL condition the model wrote under it, the chart drawing those three tickers since July, and 327 of 3,832 rows.",
       caption: "A filter in words. The model writes the SQL condition, shown under the box, and the chart and the rows follow it.",
     },
     {
@@ -302,8 +302,8 @@ const FIGURES: Record<string, Figure[]> = {
     {
       shot: "agent",
       after: "The agent runs a tool loop over the live workspace",
-      alt: "The workbench after an agent turn. The agent panel shows the request, the run of drawdown, the agent fixing a stray index column it noticed in the output, then a summary. The new drawdown node is selected in its stage on the canvas, with its chart over its rows.",
-      caption: "Asked for a drawdown node, the agent wrote it, ran it, fixed what it saw wrong in the output, and said what it made.",
+      alt: "The workbench after an agent turn. The agent panel shows the request, its six tool calls folded under the last one, set_stage, then a summary of the node it made. The new drawdown node is selected in its stage on the canvas, with its chart over its rows.",
+      caption: "Asked for a drawdown node, the agent wrote it, ran it, put it in its stage, and said what it made.",
     },
   ],
   "execution-model": [

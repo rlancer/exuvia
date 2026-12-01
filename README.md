@@ -1170,7 +1170,7 @@ remembers the layout per project, and `#notebook/<node>` is the address of a
 node's cell.
 
 - **The README** (see "Documents") comes first, when the project has one,
-  with **Open** to its page.
+  in a card with **Open** to its page, and first in the contents.
 - **Sections** are the stages, in the order written: each a heading with
   its description and how many of its nodes are in each state. Nodes in no
   stage come in an untitled section, placed by what they read.
@@ -1197,6 +1197,13 @@ node's cell.
   rail with one button; the browser remembers which, and on a notebook
   wider than 1000px they start open. Where the notebook is narrower than
   600px they open over it and close after a pick.
+- **Folding.** The README, every cell and every pinned view has a chevron
+  that folds it to its head; a folded cell loads nothing (no output, no
+  live view). A stage folds to its title. **Fold all** over the page folds
+  every cell and the README, so the graph reads as a list; **Unfold all**
+  opens everything, stages too. Going to a cell (from the contents, the
+  canvas, the inspector or a "reads" link) opens it. The browser keeps what
+  is folded, per project, and the contents show folded entries dimmed.
 - Cells load as they scroll into view, each output's rows with them.
   A viewer of a shared project reads the notebook without Run and Edit.
 
@@ -1205,12 +1212,14 @@ node's cell.
 Ctrl+K (⌘K on a Mac) opens a search box over the workbench from anywhere,
 even while typing in an editor. Type part of a name and press Enter to go
 to a node, a view, a document or a shared helper, or to do what the bars
-and the side panel do: New node, Run stale, run the node picked, Packages,
-Environment variables, Share, the theme, the notebook or canvas, Views,
-Docs, Code history, Schedule, Storage, and each tab of the side panel.
-Nodes are found by their description and tags as well, with their state's
-dot beside them. With the agent on, the last line sends what was typed to
-the agent as a message. The Help menu names the shortcut and opens it too.
+and the side panel do: New node, Run stale, Run all, run the node picked,
+Packages, Environment variables, Share, the theme, the notebook or canvas,
+Views, Docs, Timeline, Code history, Schedule, Storage, and each tab of the
+side panel. Nodes are found by their description and tags as well, with
+their state's dot beside them. With the agent on, the last line sends what
+was typed to the agent as a message. **Search** in the app bar, beside
+Help, opens it too and shows the shortcut (on a narrow window it is the
+icon alone), as does the Help menu.
 
 ## Documents: the project's README and its plan
 
@@ -1810,6 +1819,11 @@ it at start.
   its latest attempt (a run that succeeded or failed) failed; runs that were
   cached or skipped don't clear it. Refreshing everything stale
   (`POST /api/run-stale`, `exuvia run`) retries failed nodes.
+- **Run stale or Run all.** **Run stale** in the project's bar runs what is
+  stale, new or failed. Its chevron opens a menu with **Run all**, which
+  re-runs every node, fresh ones too (`POST /api/run` with
+  `{"force": true}`, `exuvia run --force`). When every node is fresh, Run
+  stale is greyed out and the chevron still reaches Run all.
 - **Subprocess isolation.** Every node runs in its own Python process: crash
   isolation, clean per-run logs (stdout and stderr in the order printed,
   streamed live to the UI and readable with `read_run` while the run goes
@@ -3634,10 +3648,14 @@ full API under its own prefix and the web UI at `/p/<project>/`. `/` is the
 hub's home page: it lists the projects (each with the first paragraph of
 its README.md under its name, when it has one), creates one (from a template, when
 the hub has any) and opens its workbench, and deletes one. Every page of
-the hub, the workbench included, has the hub's left nav: **Home**, then every
-project you can open, the one you used last first, with **+** for a new one,
-and last, at its foot, **Admin** (for an admin, with the admin page's
-sections under it). It folds to a rail of Home's and Admin's icons; the browser keeps
+the hub, the workbench included, has the hub's left nav: **Home**, then
+**Projects** as a tree, each [group](#groups-shared-access-and-secrets) you
+have a role on a folder that opens and shuts on its projects, then the
+projects in no group. Its **+** is a menu (New project, New group), and a
+folder's own **+** (on hover) starts a project in that group. Drag a
+project onto a folder, or out to the end of the list, to move it, where
+you could move it from its row on the home page. Last, at its foot, comes
+**Admin** (for an admin, with the admin page's sections under it). It folds to a rail of Home's and Admin's icons; the browser keeps
 whether it is folded, separately for the hub's pages and for the workbench,
 which starts folded unless the window is wide. Its **Connect
 agent** button gives the [MCP](#mcp-the-agents-tools-in-your-own-agent) setup
@@ -3770,8 +3788,8 @@ group's people and the group's environment variables and secrets, so an API
 key many projects need is set once, and a team gets access to all of its
 projects at once.
 
-- **Anyone signed in can create one** (**Groups** on the hub's home page)
-  and owns it. The owner adds people as a **viewer** or an **editor**, by
+- **Anyone signed in can create one** (**New group** beside New project on
+  the hub's home page, or under the left nav's **+**) and owns it. The owner adds people as a **viewer** or an **editor**, by
   name or by email, as in a project's Share dialog, and can hand the group
   over (the old owner stays on as an editor), rename it or delete it.
   Deleting a group deletes its variables; its projects stay, outside any
@@ -3815,7 +3833,8 @@ lists its projects, so its people can see where its secrets go.
 group's page (**New project**), or pick the group in the New project dialog;
 whoever creates it owns it, so it goes straight in. **Add a project** on the
 group's page puts in one of your projects that is already there, and a
-project's own row on the home page moves it between groups or takes it out.
+project's own row on the home page moves it between groups or takes it out,
+as does dragging it in the left nav.
 
 Hub admins and the hub's API token own every group. The groups are kept
 beside the sharing settings (the hub's `.exuvia/hub.db`, or the shared
@@ -4027,7 +4046,7 @@ headlessly or iframe the UI:
 | `POST /api/nodes` | create from a template |
 | `POST /api/nodes/{name}/run` | run a node; `{"wait": seconds}` waits and returns the same report the agent's `run_node` gets (status, error + log tail, or schema, rows and first rows; `running: true` if still going) |
 | `POST /api/nodes/{name}/push` | upload a push node's output: Parquet or JSON as the body, `?params=` a JSON object, `?note=` a line for the log (see [Push nodes](#push-nodes-data-from-someones-desktop)); 422 when the data can't be read |
-| `POST /api/run` | bring the graph (or named nodes) up to date for a parameter set (`wait` as above: per-node status and each failure's error + log tail) |
+| `POST /api/run` | bring the graph (or named nodes) up to date for a parameter set (`wait` as above: per-node status and each failure's error + log tail); `force: true` re-runs them even when fresh |
 | `GET /api/guide` | the agent's instructions for this project (conventions, parameters, project notes) and its tools with their input schemas, for an outside agent writing nodes over HTTP |
 | `POST /api/tools/{name}` | run one of those tools with the body as its input, as the agent would: `{"ok", "text", ...}`. A failed tool or a rejected input is still a 200 with `ok: false` and `text` saying why; an unknown tool is a 404. `exuvia mcp --url` relays MCP tool calls here (see "MCP") |
 | `POST /api/run-stale` | refresh everything stale |

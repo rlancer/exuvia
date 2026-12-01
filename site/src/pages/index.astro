@@ -304,7 +304,7 @@ const steps = [
         <div class="clip">
           <Image
             src={agentPanel}
-            alt="An agent conversation. The request: add a drawdown node per ticker with a chart. The agent ran drawdown for 3,984 rows, saw a stray index column in the output and fixed it, put the node in the features stage, then summarized it: what it depends on, the formula, the rows and the chart."
+            alt="An agent conversation. The request: add a drawdown node per ticker with a chart. Six tool calls, folded under the last, set_stage, which put the node in the features stage; then a summary: what it reads, what it computes, its 3,992 rows across eight tickers and its chart."
             widths={[340, 678]}
             sizes="340px"
             loading="lazy"
