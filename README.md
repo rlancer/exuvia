@@ -1327,16 +1327,17 @@ def vol_alerts(rolling_vol, sector_summary):  # every node vol_board reads: it r
   whole picture. The view's npm packages are the project's current ones.
 - **The Timeline mode** (`#timeline`, `#timeline/<node>`), beside Graph,
   Views and Docs, lists the posts newest first, grouped by day, each with
-  its node, the time, what started its run and its view (the newest
-  shown, the others on **Show**; **Current version** opens the view as it
-  is now). The filters pick a node or a stage. Posts from runs someone
-  asked for (by hand, the agent, `exuvia run`, the API) are kept but
-  hidden unless **Runs started by someone too** is ticked, so trying a
-  node out doesn't post to everyone; those from a schedule, a cascade, a
-  live refresh or a backfill always show. The tab counts the posts this
-  browser hasn't seen, and on the canvas a node that has posted says when
-  on its card, a link to its posts. A viewer of a shared project reads
-  the timeline too.
+  its node, the time, what started its run, the run's parameters
+  (`as_of=2026-11-25`: a replay posts once per value, moments apart) and
+  its view (the newest shown, the others on **Show**; **Current version**
+  opens the view as it is now). The filters pick a node or a stage. Posts
+  from runs someone asked for (by hand, the agent, `exuvia run`, the API)
+  are kept but hidden unless **Runs started by someone too** is ticked, so
+  trying a node out doesn't post to everyone; those from a schedule, a
+  cascade, a live refresh or a replay (a backfill) always show. The tab
+  counts the posts this browser hasn't seen, and on the canvas a node that
+  has posted says when on its card, a link to its posts. A viewer of a
+  shared project reads the timeline too.
 - **The agent** reads it with `read_timeline` (by node, stage or time),
   so "what changed this week?" is answered from what the project said,
   not guessed from today's outputs. Its guide tells it how to post and

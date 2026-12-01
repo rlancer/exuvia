@@ -10,6 +10,15 @@
   const SVG =
     '<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 26 26">' +
     '<path d="M3 2 L3 21 L8 16.5 L11.5 24 L15 22.5 L11.5 15 L18 15 Z" fill="#fff" stroke="#111" stroke-width="1.6" stroke-linejoin="round"/></svg>';
+  // What the documents of a page say to each other about the pointer (see mount). Listened for from the
+  // start, before any script of the page, so that the page never reads one.
+  const OVER = "__helpCursorOver", PARK = "__helpCursorPark";
+  let onMessage = null;
+  addEventListener("message", (e) => {
+    if (e.data !== OVER && e.data !== PARK) return;
+    e.stopImmediatePropagation();
+    onMessage?.(e);
+  }, true);
   function mount() {
     const root = document.createElement("div");
     root.setAttribute("aria-hidden", "true");
@@ -23,7 +32,28 @@
     document.documentElement.appendChild(root);
     let x = -100, y = -100;
     const place = () => (arrow.style.transform = `translate(${x - 3}px, ${y - 2}px)`);
-    addEventListener("mousemove", (e) => { x = e.clientX; y = e.clientY; place(); }, true);
+    // One pointer on screen. This script runs in every frame, a view's sandboxed frame included, and each
+    // draws its own, so the document the mouse is in tells the others to put theirs away. Chrome tells
+    // nobody: with a sandboxed frame the page sees no mouseover as the mouse goes in, and the frame no
+    // mouseleave as it goes out.
+    let mine = false; // the mouse is in this document
+    const park = () => { mine = false; x = -100; y = -100; place(); };
+    const parkFrames = (except) => {
+      for (const f of document.querySelectorAll("iframe")) if (f.contentWindow !== except) f.contentWindow?.postMessage(PARK, "*");
+    };
+    addEventListener("mousemove", (e) => {
+      if (e.target instanceof HTMLIFrameElement) return;
+      x = e.clientX; y = e.clientY; place();
+      if (mine) return;
+      mine = true;
+      if (parent !== window) parent.postMessage(OVER, "*");
+      parkFrames();
+    }, true);
+    onMessage = (e) => {
+      park();
+      if (e.data === OVER && parent !== window) parent.postMessage(OVER, "*");
+      parkFrames(e.data === OVER ? e.source : undefined);
+    };
     addEventListener("mousedown", (e) => {
       const ring = document.createElement("div");
       ring.style.cssText =

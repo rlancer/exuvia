@@ -186,6 +186,13 @@ A new video is a folder in `help/` with a `script.json` and a `video.mjs`
 that exports `async function film(studio, { stage })`; `getting-started`
 shows the pieces.
 
+A video of a change that isn't released yet runs the checkout instead of
+`uvx exuvia`: `project-docs` and `timeline` read the command from `EXUVIA`
+(`EXUVIA="uv run --project /path/to/exuvia exuvia"`, after `mise run
+ui-build` there). Those two start the workbench off camera and show no
+terminal, so they also record on Windows; the terminal is bash in a
+pseudo-terminal, which Windows doesn't have.
+
 Two people signed in at once each get a browser window of their own:
 `studio.window({ label })` is a context with its own cookies, its pages
 made with `newPage(url, { context })`, and the label names whose window

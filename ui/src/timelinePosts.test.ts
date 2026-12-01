@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Post } from "./api";
-import { byDay, hiddenText, triggerText } from "./timelinePosts";
+import { byDay, hiddenText, paramsText, triggerText } from "./timelinePosts";
 
 const post = (id: string, at: Date): Post => ({
   id, run_id: "r", node: "n", seq: 0, trigger: "schedule", params: {}, started_by: null,
@@ -33,6 +33,7 @@ describe("byDay", () => {
 test("triggers read as words", () => {
   expect(triggerText("schedule")).toBe("scheduled");
   expect(triggerText("manual")).toBe("by hand");
+  expect(triggerText("backfill")).toBe("replay");
   expect(triggerText("something_new")).toBe("something_new");
 });
 
@@ -40,4 +41,11 @@ test("the hidden note", () => {
   expect(hiddenText(0)).toBeNull();
   expect(hiddenText(1)).toContain("1 post from");
   expect(hiddenText(3)).toContain("3 posts from");
+});
+
+test("a run's parameters in a line", () => {
+  expect(paramsText({})).toBeNull();
+  expect(paramsText(null)).toBeNull();
+  expect(paramsText({ as_of: "2026-11-25" })).toBe("as_of=2026-11-25");
+  expect(paramsText({ as_of: "2026-11-25", top: 5, live: true })).toBe("as_of=2026-11-25, top=5, live=true");
 });

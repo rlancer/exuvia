@@ -120,8 +120,13 @@ function BackfillProgress({ backfill: b, canEdit }: { backfill: Backfill; canEdi
   );
 }
 
-const today = () => new Date().toISOString().slice(0, 10);
-const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
+// The day here, not in UTC: in the evening west of Greenwich, UTC's date is already tomorrow's.
+const daysAgo = (n: number) => {
+  const d = new Date();
+  d.setDate(d.getDate() - n);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+const today = () => daysAgo(0);
 
 /**
  * Replay the graph over one parameter's values: a date range (weekdays only

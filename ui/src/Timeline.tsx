@@ -15,7 +15,7 @@ import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { api, HUB_PROJECT, type Post, type PostView, type Project, type ProjectView, type TimelinePage as Page } from "./api";
 import { DocMarkdown, useDocs, type DocLinkHandlers } from "./Doc";
 import { IconExpand, IconPost, IconWindow } from "./icons";
-import { byDay, hiddenText, timeOf, triggerText } from "./timelinePosts";
+import { byDay, hiddenText, paramsText, timeOf, triggerText } from "./timelinePosts";
 import { notifyError } from "./toast";
 import { StateDot } from "./ui/state";
 import { ViewFrame } from "./views/frame";
@@ -47,7 +47,8 @@ function writeSeen(project: string, at: number): void {
 /**
  * How many posts the timeline has that this browser has not seen, for the
  * Timeline tab. Read again when a node's newest post changes (the project's
- * `posted`); a project never looked at before counts nothing as new.
+ * `posted`); a project never looked at before counts nothing it already has
+ * as new, and every post after that first look.
  */
 export function useNewPosts(project: Project | null, open: boolean): number {
   const latest = useMemo(() => Math.max(0, ...(project?.nodes ?? []).map((n) => n.posted?.at ?? 0)), [project]);
@@ -62,7 +63,8 @@ export function useNewPosts(project: Project | null, open: boolean): number {
     }
     const seen = readSeen(name);
     if (seen === null) {
-      if (latest) writeSeen(name, latest);
+      // The first look: what is there is not news, and with nothing there yet the first post will be.
+      writeSeen(name, latest || 1);
       return setCount(0);
     }
     if (latest <= seen) return setCount(0);
@@ -186,7 +188,7 @@ export function TimelinePage(props: {
           value={byHand}
           onChange={setByHand}
           size="sm"
-          description={hidden ?? "Posts from scheduled, cascade, live and backfill runs always show."}
+          description={hidden ?? "Posts from scheduled, cascade, live and replay runs always show."}
         />
       </div>
     </aside>
@@ -255,7 +257,7 @@ export function TimelinePage(props: {
   );
 }
 
-/** One post: its node, when and how its run started, its Markdown, and its view as it was. */
+/** One post: its node, when and how its run started and with which parameters, its Markdown, and its view as it was. */
 function PostRow(props: {
   post: Post;
   project: Project;
@@ -267,8 +269,10 @@ function PostRow(props: {
 } & DocLinkHandlers) {
   const { post: p } = props;
   const when = new Date(p.created_at * 1000).toLocaleString();
+  // Which run of the node: a replay posts once per value, all within the same minute.
+  const params = paramsText(p.params);
   return (
-    <article {...stylex.props(styles.post)} aria-label={`${p.node} at ${timeOf(p)}`}>
+    <article {...stylex.props(styles.post)} aria-label={`${p.node} at ${timeOf(p)}${params ? `, ${params}` : ""}`}>
       <HStack gap={2} vAlign="center" xstyle={styles.postHead}>
         <HStack gap={1.5} vAlign="center">
           <StateDot state={props.state} />
@@ -287,7 +291,7 @@ function PostRow(props: {
         </HStack>
         <Tooltip content={when}>
           <Text type="supporting" color="secondary">
-            {[timeOf(p), triggerText(p.trigger), p.started_by, props.stage].filter(Boolean).join(" · ")}
+            {[timeOf(p), triggerText(p.trigger), p.started_by, params, props.stage].filter(Boolean).join(" · ")}
           </Text>
         </Tooltip>
         <span {...stylex.props(styles.grow)} />
