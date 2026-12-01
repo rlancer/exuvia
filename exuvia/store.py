@@ -163,6 +163,21 @@ TABLES = {
     until integer,
     primary key (project, node, params_key, file, since)
 )""",
+    "posts": """create table if not exists posts (
+    project text not null default '',
+    id text not null,
+    run_id text not null,         -- the run that posted it (timeline.py): kept only when that run succeeded
+    node text not null,
+    seq integer not null,         -- its place among the run's posts
+    trigger text not null,        -- the run's: manual and cli are hidden from the timeline unless asked for
+    params text,                  -- json {name: value}: the run's parameters
+    params_key text not null default '',
+    started_by text,
+    created_at double precision not null,
+    body text not null,           -- Markdown
+    view text,                    -- json: the view it shows, pinned (timeline.snapshot_view), or null
+    primary key (project, id)
+)""",
 }
 
 INDEXES = (
@@ -174,6 +189,8 @@ INDEXES = (
     "create index if not exists output_partitions_version on output_partitions(project, node, params_key, since)",
     "create index if not exists output_files_version on output_files(project, node, params_key, since)",
     "create index if not exists output_files_file on output_files(project, file)",
+    "create index if not exists posts_time on posts(project, created_at)",
+    "create index if not exists posts_node on posts(project, node, created_at)",
 )
 
 # Columns each table had before scopes existed, in order (for the rebuild).
@@ -343,7 +360,15 @@ def _upgrade_legacy(db: Database) -> None:
 # first (a new one already has it), e.g.
 #   def _runs_add_note(db): "note" in db.columns("runs") or db.query("alter table runs add column note text")
 # A new table or index is one ``create ... if not exists`` from TABLES/INDEXES.
-STEPS: tuple[Migration, ...] = (_baseline,)
+def _add_posts(db: Database) -> None:
+    """Step 2: the timeline's posts (timeline.py)."""
+    db.query(TABLES["posts"])
+    for ddl in INDEXES:
+        if " on posts(" in ddl:
+            db.query(ddl)
+
+
+STEPS: tuple[Migration, ...] = (_baseline, _add_posts)
 
 
 def open_store(project: "Project") -> "Store":
@@ -508,14 +533,16 @@ class Store:
         )
         return _row(rows[0]) if rows else None
 
-    def history(self, node: str, limit: int = 400) -> list[dict[str, Any]]:
+    def history(self, node: str, limit: int = 400, until: float | None = None) -> list[dict[str, Any]]:
         """The current output of ``node`` for every parameter set it has run
-        with: one row per ``params_key``, most recent first."""
+        with: one row per ``params_key``, most recent first. ``until``: as
+        it was at that time (no run that finished after it)."""
+        cut, args = ("and finished_at <= ?", (until,)) if until is not None else ("", ())
         rows = self._q(
             "select * from (select runs.*, row_number() over (partition by params_key order by finished_at desc) rn "
-            "from runs where project=? and node=? and status='success') latest where rn=1 "
+            f"from runs where project=? and node=? and status='success' {cut}) latest where rn=1 "
             "order by finished_at desc limit ?",
-            (self.scope, node, limit),
+            (self.scope, node, *args, limit),
         )
         out = []
         for r in rows:
@@ -525,6 +552,102 @@ class Store:
             d.pop("project", None)
             out.append(d)
         return out
+
+    # -- timeline (timeline.py) ----------------------------------------------
+    def add_posts(self, rows: list[dict[str, Any]]) -> None:
+        with self.db.transaction():
+            for r in rows:
+                self._q(
+                    "insert into posts (project, id, run_id, node, seq, trigger, params, params_key, started_by, "
+                    "created_at, body, view) values (?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        self.scope, r["id"], r["run_id"], r["node"], r["seq"], r["trigger"],
+                        json.dumps(r.get("params") or {}, sort_keys=True), r.get("params_key") or "",
+                        r.get("started_by"), r["created_at"], r["body"],
+                        json.dumps(r["view"]) if r.get("view") is not None else None,
+                    ),
+                )
+
+    def posts(
+        self,
+        *,
+        nodes: list[str] | None = None,
+        triggers: Iterable[str] | None = None,
+        run_id: str | None = None,
+        before: float | None = None,
+        since: float | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """Posts newest first (a run's own in the order it posted them)."""
+        where, args = ["project=?"], [self.scope]
+        if nodes is not None:
+            if not nodes:
+                return []
+            where.append(f"node in ({','.join('?' * len(nodes))})")
+            args.extend(nodes)
+        if triggers is not None:
+            only = list(triggers)
+            marks = ",".join("?" * len(only)) or "''"
+            where.append(f"trigger in ({marks})")
+            args.extend(only)
+        if run_id is not None:
+            where.append("run_id=?")
+            args.append(run_id)
+        if before is not None:
+            where.append("created_at < ?")
+            args.append(before)
+        if since is not None:
+            where.append("created_at >= ?")
+            args.append(since)
+        rows = self._q(
+            f"select * from posts where {' and '.join(where)} order by created_at desc, seq asc limit ?",
+            (*args, limit),
+        )
+        return [_post(r) for r in rows]
+
+    def post(self, post_id: str) -> dict[str, Any] | None:
+        rows = self._q("select * from posts where project=? and id=?", (self.scope, post_id))
+        return _post(rows[0]) if rows else None
+
+    def post_counts(self, automatic: Iterable[str]) -> dict[str, Any]:
+        """``nodes``: each node's number of posts, whoever started the run;
+        ``by_hand``: how many came from runs without one of the
+        ``automatic`` triggers, and ``nodes_by_hand`` how many of each
+        node's did."""
+        auto = list(automatic)
+        marks = ",".join("?" * len(auto)) or "''"
+        rows = self._q(
+            f"select node, count(*) n, sum(case when trigger in ({marks}) then 0 else 1 end) h "
+            "from posts where project=? group by node",
+            (*auto, self.scope),
+        )
+        return {
+            "nodes": {r["node"]: int(r["n"]) for r in rows},
+            "nodes_by_hand": {r["node"]: int(r["h"] or 0) for r in rows if r["h"]},
+            "by_hand": sum(int(r["h"] or 0) for r in rows),
+            "total": sum(int(r["n"]) for r in rows),
+        }
+
+    def latest_posts(self, automatic: Iterable[str]) -> dict[str, dict[str, Any]]:
+        """Per node, when its newest post from a run with one of the
+        ``automatic`` triggers was made (``at``) and how many such posts it
+        has (``count``)."""
+        auto = list(automatic)
+        marks = ",".join("?" * len(auto)) or "''"
+        rows = self._q(
+            "select node, max(created_at) at, count(*) n from posts "
+            f"where project=? and trigger in ({marks}) group by node",
+            (self.scope, *auto),
+        )
+        return {r["node"]: {"at": r["at"], "count": int(r["n"])} for r in rows}
+
+    def keep_blob(self, digest: str, source: str) -> None:
+        """Keep ``source`` under its hash (``code_source``), as a saved
+        version's is: what a timeline post's view pins."""
+        self._q(
+            "insert into code_blobs(project, hash, source) values(?,?,?) on conflict(project, hash) do nothing",
+            (self.scope, digest, source),
+        )
 
     # -- remote artifact store ------------------------------------------------
     def mark_stored(self, path: str) -> None:
@@ -988,6 +1111,14 @@ def _row(r: dict[str, Any]) -> dict[str, Any]:
     for k in ("inputs", "schema", "params"):
         if d.get(k):
             d[k] = json.loads(d[k])
+    return d
+
+
+def _post(r: dict[str, Any]) -> dict[str, Any]:
+    d = dict(r)
+    d.pop("project", None)
+    d["params"] = json.loads(d["params"]) if d.get("params") else {}
+    d["view"] = json.loads(d["view"]) if d.get("view") else None
     return d
 
 

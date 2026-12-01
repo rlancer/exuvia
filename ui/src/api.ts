@@ -175,6 +175,8 @@ export interface GraphNode {
   merge?: boolean;
   /** The last run failed importing something not installed: the package that likely provides it. */
   missing_package?: { module: string; package: string } | null;
+  /** Its newest post to the timeline from a run exuvia started (`at`, epoch seconds) and how many it has; null: none. */
+  posted?: { at: number; count: number } | null;
 }
 
 export interface HelperFile {
@@ -383,6 +385,61 @@ export interface Project {
 export interface ViewSources extends ProjectView {
   manifest: Record<string, unknown> | null;
   sources: { path: string; source: string }[];
+}
+
+/** A post's view, as it was posted (`GET /api/timeline/{id}`, exuvia/timeline.py `public`). */
+export interface PostViewSummary {
+  name: string;
+  title: string;
+  /** Why it can't be shown: no such view then, or a broken manifest. */
+  problem: string | null;
+  /** Per node it reads, the run it shows and that node's state when it was posted. */
+  outputs: Record<string, { run_id: string | null; state: State | null }>;
+  /** Read nodes that were not fresh (or had no output) when it was posted. */
+  not_fresh: string[];
+}
+
+/** What a node published with `exuvia.post` (exuvia/timeline.py). */
+export interface Post {
+  id: string;
+  run_id: string;
+  node: string;
+  seq: number;
+  trigger: string;
+  params: Record<string, unknown>;
+  started_by: string | null;
+  /** Epoch seconds. */
+  created_at: number;
+  markdown: string;
+  /** From a run someone asked for (by hand, the agent, the API), hidden unless asked for. */
+  by_hand: boolean;
+  view: PostViewSummary | null;
+  /** The stage its node is in, when it is in one. */
+  stage?: string | null;
+}
+
+/** `GET /api/timeline`: a page of posts, newest first. */
+export interface TimelinePage {
+  posts: Post[];
+  more: boolean;
+  /** Each node's number of posts, and how many are hidden for coming from runs someone asked for. */
+  counts: { nodes: Record<string, number>; nodes_by_hand: Record<string, number>; by_hand: number; total: number } | null;
+}
+
+/** `GET /api/timeline/{id}/view`: a post's view at its pinned files and runs. */
+export interface PostView {
+  post: string;
+  name: string;
+  title: string;
+  description: string;
+  entry: string;
+  reads: string[];
+  hash: string;
+  outputs: (ViewOutput & { run_id: string | null })[];
+  params: Record<string, unknown>;
+  sources: { path: string; source: string }[];
+  problem: string | null;
+  created_at: number;
 }
 
 /** A node's output as a view reads it: Arrow bytes of a table, or a JSON value. */
@@ -600,6 +657,17 @@ async function viewData(view: string, node: string, params?: Record<string, unkn
   return { kind: null };
 }
 
+/** A node's output at the run a post's view pinned. */
+async function postData(post: string, node: string, part?: string): Promise<ViewData> {
+  const q = part ? `?part=${encodeURIComponent(part)}` : "";
+  const res = await send("GET", `/api/timeline/${post}/data/${encodeURIComponent(node)}${q}`, undefined, `${ARROW_STREAM}, application/json`);
+  if (isArrow(res)) return { kind: "table", arrow: await res.arrayBuffer() };
+  const body = (await res.json()) as Preview;
+  if (body.kind === "json") return { kind: "json", value: body.value };
+  if (body.kind === "table") throw new Error("expected an Arrow answer");
+  return { kind: null };
+}
+
 export const api = {
   config: () => req<{ ai_enabled: boolean; model: string; project: string }>("GET", "/api/config"),
   project: (params?: Record<string, unknown>) => req<Project>("GET", `/api/project${paramsQuery(params)}`),
@@ -621,6 +689,23 @@ export const api = {
   /** DuckDB SQL that sees only the view's `reads`; the whole result as Arrow bytes. */
   viewQuery: async (view: string, sql: string, params?: Record<string, unknown>) =>
     (await send("POST", `/api/views/${view}/query`, { sql, params: params ?? null }, ARROW_STREAM)).arrayBuffer(),
+  /** The timeline: posts newest first, filtered by node or stage; `by_hand` adds posts from runs someone asked for. */
+  timeline: (f: { nodes?: string[]; stage?: string | null; run?: string; byHand?: boolean; before?: number; limit?: number } = {}) => {
+    const q = new URLSearchParams();
+    for (const n of f.nodes ?? []) q.append("node", n);
+    if (f.stage) q.set("stage", f.stage);
+    if (f.run) q.set("run", f.run);
+    if (f.byHand) q.set("by_hand", "true");
+    if (f.before !== undefined) q.set("before", String(f.before));
+    if (f.limit) q.set("limit", String(f.limit));
+    const qs = q.toString();
+    return req<TimelinePage>("GET", `/api/timeline${qs ? `?${qs}` : ""}`);
+  },
+  postView: (id: string) => req<PostView>("GET", `/api/timeline/${id}/view`),
+  postData,
+  /** DuckDB SQL over a post's view's reads, at the runs it pinned; the whole result as Arrow bytes. */
+  postQuery: async (id: string, sql: string) =>
+    (await send("POST", `/api/timeline/${id}/query`, { sql }, ARROW_STREAM)).arrayBuffer(),
   node: (name: string) => req<{ name: string; source: string }>("GET", `/api/nodes/${name}`),
   helpers: () => req<{ files: HelperFile[] }>("GET", "/api/files"),
   helper: (path: string) =>

@@ -27,7 +27,13 @@ if TYPE_CHECKING:
 HISTORY_VIEW_LIMIT = 400  # parameter sets unioned into a `<node>__runs` view
 
 
-def outputs_db(ws: Workspace, params: dict[str, Any] | None, only: list[str] | None = None) -> Any:
+def outputs_db(
+    ws: Workspace,
+    params: dict[str, Any] | None,
+    only: list[str] | None = None,
+    pinned: dict[str, dict[str, Any]] | None = None,
+    until: float | None = None,
+) -> Any:
     """A DuckDB connection with every table output as a view.
 
     ``<node>`` is the node's current table for ``params`` (the defaults
@@ -47,15 +53,26 @@ def outputs_db(ws: Workspace, params: dict[str, Any] | None, only: list[str] | N
     ``ATTACH`` of a file, ``INSTALL`` all fail) nor undo the lock. With
     ``only`` it has just those nodes' views (a view's ``reads``), and
     ``read_parquet`` of another node's output fails too.
+
+    ``pinned`` (a timeline post's view, timeline.py) gives the run each node
+    shows instead of its current one; a node it leaves out has no view.
+    ``until`` ends the ``__runs`` history at that time, so a post's view
+    does not see runs that came after it.
     """
     con = outputs_connection()
-    files = add_output_views(ws, con, params, only=only)
+    files = add_output_views(ws, con, params, only=only, pinned=pinned, until=until)
     lock_outputs(con, files)
     return con
 
 
 def add_output_views(
-    ws: Workspace, con: Any, params: dict[str, Any] | None, only: list[str] | None = None, catalog: str | None = None
+    ws: Workspace,
+    con: Any,
+    params: dict[str, Any] | None,
+    only: list[str] | None = None,
+    catalog: str | None = None,
+    pinned: dict[str, dict[str, Any]] | None = None,
+    until: float | None = None,
 ) -> list[str]:
     """Create ``outputs_db``'s views on ``con``, in the attached
     in-memory database ``catalog`` when given (the data API puts each
@@ -89,7 +106,10 @@ def add_output_views(
 
     schemas: set[str] = set()
     for name in names:
-        ls = ws.store.last_success(name, ws.node_params(name, resolved)[1])
+        if pinned is not None:
+            ls = pinned.get(name)
+        else:
+            ls = ws.store.last_success(name, ws.node_params(name, resolved)[1])
         if ws.is_partitioned(ls):
             # Exactly the manifest's files: no chunk of another version is readable.
             paths = ws.table_files(ls)  # type: ignore[arg-type]
@@ -105,7 +125,7 @@ def add_output_views(
                 aliases.append((f"{name}.{part}", (name, part)))
         if not ws.graph.effective_params(name):
             continue
-        history = ws.store.history(name, HISTORY_VIEW_LIMIT)
+        history = ws.store.history(name, HISTORY_VIEW_LIMIT, until=until)
         outputs: dict[tuple[str | None, str], list[tuple[str, dict[str, Any]]]] = {}  # view -> [(file, run params)]
         for run in history:
             params = run.get("params") or {}

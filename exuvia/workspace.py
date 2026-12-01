@@ -77,7 +77,7 @@ from .project import (
     NODE_SUFFIXES, VIEW_DIR, VIEW_MANIFEST, Graph, Node, Project, View, _hash, _validate_cron, check_stage, doc_links,
     doc_name, doc_path, doc_title, same_code,
 )
-from . import outputs
+from . import outputs, timeline
 from .outputs import jsonable, lock_outputs, output_parts, outputs_connection  # noqa: F401 - lock_outputs, outputs_connection: re-exported
 from .runner import PART_EXT, PART_NAME, finite
 from .runners import Broker
@@ -895,13 +895,16 @@ class Workspace:
     def snapshot(self, params: dict[str, Any] | None = None) -> dict[str, Any]:
         resolved = self.resolve_params(params)
         st = self.status(resolved)
+        posted = timeline.latest_per_node(self)  # each node's newest post, for its card
         return {
             "name": self.project.name,
             "root": str(self.project.root),
             "timezone": self.project.config.get("timezone"),
             "params": [{"name": n, **spec, "value": resolved.get(n)} for n, spec in self.project.params.items()],
             "backfill": self.backfill_status(),
-            "nodes": [{**n.to_dict(), **st.get(n.name, {})} for n in self.graph.nodes.values()],
+            "nodes": [
+                {**n.to_dict(), **st.get(n.name, {}), "posted": posted.get(n.name)} for n in self.graph.nodes.values()
+            ],
             "views": [self._view_dict(v, st) for v in self.graph.views.values()],
             "stages": [g.to_dict() for g in self.graph.stages.values()],
         }
@@ -1879,7 +1882,10 @@ class Workspace:
                     error = redact(f"{type(e).__name__}: {e}") or ""
                     on_log(f"exuvia: the output was not stored: {error}\n")
                     return self._finish(run_id, name, key, status="failed", error=error)
-                return self._finish(run_id, name, key, status="success", **fields)
+                status = self._finish(run_id, name, key, status="success", **fields)
+                if res.posts:
+                    await asyncio.to_thread(timeline.record, self, run_id, res.posts, params)
+                return status
         finally:
             if node.partition_by:
                 shutil.rmtree(self._staging(run_id), ignore_errors=True)
@@ -1903,7 +1909,7 @@ class Workspace:
                 res.artifact_path, res.artifact_id, res.rows = keyed
         rel = self._rel(res.artifact_path)
         await asyncio.to_thread(self._upload, rel)
-        return self._finish(
+        status = self._finish(
             run_id,
             name,
             key,
@@ -1914,6 +1920,9 @@ class Workspace:
             rows=res.rows,
             schema=res.schema,
         )
+        if res.posts:  # what the node published: kept now that its run succeeded (timeline.py)
+            await asyncio.to_thread(timeline.record, self, run_id, res.posts, params)
+        return status
 
     def _on_runner(self, node: Node, req: ExecRequest, on_log: Callable[[str], None]) -> ExecResult:
         """Hand a runs_on node's run to a runner (runners.py) and wait for it."""
@@ -2614,6 +2623,20 @@ class Workspace:
         self, view: str, sql: str, limit: int | None = None, params: dict[str, Any] | None = None
     ) -> ArrowStream:
         return outputs.query_arrow(self._outputs_db(params, only=self._view_reads(view)), sql, limit)
+
+    def post_query(self, post_id: str, sql: str, limit: int = 500) -> dict[str, Any]:
+        """``view_query`` for a timeline post's view: the nodes it reads, each
+        at the run the post pinned, and their history up to the post."""
+        return outputs.query_json(self._post_db(post_id), sql, limit)
+
+    def post_query_arrow(self, post_id: str, sql: str, limit: int | None = None) -> ArrowStream:
+        return outputs.query_arrow(self._post_db(post_id), sql, limit)
+
+    def _post_db(self, post_id: str) -> Any:
+        runs, at = timeline.pinned_runs(self, post_id)
+        snap = timeline.view_snapshot(self, post_id)
+        reads = [n for n in snap["reads"] if n in self.graph.nodes]
+        return outputs.outputs_db(self, snap["params"], only=reads, pinned=runs, until=at)
 
     def query(
         self, sql: str, limit: int = 500, params: dict[str, Any] | None = None, offset: int = 0, raw: bool = False

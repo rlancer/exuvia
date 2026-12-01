@@ -1,0 +1,323 @@
+"""The project's timeline: what nodes published with ``exuvia.post``, run by run.
+
+A node calls ``exuvia.post(markdown, view=...)`` while it runs. The runner
+hands the posts back with the run's result (``ExecResult.posts``), and the
+workspace keeps them only when the run succeeds (``record``), one row per
+post in the store's ``posts`` table. So a post belongs to its run: a failed
+or cancelled run posts nothing, and a node served from cache, which does not
+run, posts nothing new.
+
+A post that names a view keeps a *snapshot* of it: for each node the view
+reads, the run whose output was current for the run's parameters when the
+run ended, and the content hash of each of the view's files (kept in
+``code_blobs`` like every saved version). Opening the post renders the view
+from those runs and that code, so it shows what it showed then, however the
+outputs and the view change after.
+
+The timeline shows posts newest first. Posts from runs exuvia started on its
+own (a schedule, a cascade, a live refresh, a backfill) always show; posts
+from runs someone asked for (by hand in the workbench, the agent, ``exuvia
+run``, the API) are kept but left out unless asked for, so trying a node out
+does not fill the timeline.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import time
+import uuid
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .workspace import Workspace
+
+# Per run, and per post. Checked in the node (exuvia.post) and again here,
+# where what a runner on someone's machine sends is not trusted.
+MAX_POSTS = 10
+MAX_CHARS = 64 * 1024
+# Runs exuvia starts on its own. Posts from any other run (someone asked for
+# it) are hidden from the timeline unless asked for.
+AUTOMATIC = ("schedule", "cascade", "live", "backfill")
+PAGE = 50
+PAGE_MAX = 200
+
+_VIEW_NAME = re.compile(r"^[a-z_][a-z0-9_]*$")
+
+
+def check_view_name(view: Any) -> str:
+    if not isinstance(view, str) or not _VIEW_NAME.match(view):
+        raise ValueError(f"exuvia.post: view must be a view's name (snake_case), not {view!r}")
+    return view
+
+
+def clean(raw: Any) -> list[dict[str, Any]]:
+    """The posts a run reported, as ``[{markdown, view}]``: at most
+    MAX_POSTS, each non-empty text of at most MAX_CHARS with a valid view
+    name or none. Anything else is dropped."""
+    out: list[dict[str, Any]] = []
+    for p in raw if isinstance(raw, list) else []:
+        if len(out) >= MAX_POSTS:
+            break
+        if not isinstance(p, dict):
+            continue
+        text = p.get("markdown")
+        if not isinstance(text, str) or not text.strip():
+            continue
+        view = p.get("view")
+        try:
+            view = check_view_name(view) if view is not None else None
+        except ValueError:
+            view = None
+        out.append({"markdown": text[:MAX_CHARS], "view": view})
+    return out
+
+
+def _digest(text: str) -> str:
+    # The same hash code revisions record (project._hash), so a pinned
+    # file's source is read with Store.code_source.
+    from .project import _hash
+
+    return _hash(text)
+
+
+def snapshot_view(ws: "Workspace", name: str, params: dict[str, Any]) -> dict[str, Any]:
+    """View ``name`` as it is now for ``params``: its manifest's title,
+    entry and reads, each file's content hash, and for each node it reads
+    the run whose output it shows (``run_id``, ``artifact_id``, ``kind``,
+    ``parts``, ``state``). ``problem`` says why it can't be shown (no such
+    view, a broken manifest)."""
+    view = ws.graph.views.get(name)
+    if view is None:
+        return {"name": name, "problem": f"there is no view named {name}"}
+    files: dict[str, str] = {}
+    for rel in view.files:
+        try:
+            text = ws.project.read_view_file(name, rel)
+        except (KeyError, OSError, UnicodeDecodeError, ValueError):
+            continue
+        digest = _digest(text)
+        ws.store.keep_blob(digest, text)  # usually there already, as a saved version
+        files[rel] = digest
+    status = ws.status(params)
+    outputs: dict[str, dict[str, Any]] = {}
+    for n in view.reads:
+        if n not in ws.graph.nodes:
+            continue
+        ls = ws.store.last_success(n, ws.node_params(n, params)[1])
+        st = status.get(n) or {}
+        out: dict[str, Any] = {
+            "run_id": ls["id"] if ls else None,
+            "artifact_id": ls["artifact_id"] if ls else None,
+            "kind": ls["kind"] if ls else None,
+            "state": st.get("state"),
+        }
+        if ls and ls.get("kind") == "multi":
+            from .outputs import output_parts
+
+            out["parts"] = output_parts(ls.get("schema"))
+        outputs[n] = out
+    return {
+        "name": name,
+        "title": view.title or name,
+        "description": view.description,
+        "entry": view.entry,
+        "reads": list(view.reads),
+        "hash": view.hash,
+        "files": files,
+        "outputs": outputs,
+        "params": params,
+        "problem": view.parse_error,
+    }
+
+
+def record(ws: "Workspace", run_id: str, raw: Any, params: dict[str, Any]) -> int:
+    """Keep what a successful run posted. Never raises: a post that can't
+    be kept is noted in the run's log, and the run stays a success."""
+    try:
+        posts = clean(raw)
+        if not posts:
+            return 0
+        run = ws.store.run(run_id)
+        if run is None:
+            return 0
+        now = time.time()
+        snaps: dict[str, dict[str, Any]] = {}
+        rows = []
+        for seq, p in enumerate(posts):
+            view = p["view"]
+            if view and view not in snaps:
+                snaps[view] = snapshot_view(ws, view, params)
+            rows.append({
+                "id": uuid.uuid4().hex[:12],
+                "run_id": run_id,
+                "node": run["node"],
+                "seq": seq,
+                "trigger": run["trigger"],
+                "params": run.get("params") or {},
+                "params_key": run.get("params_key") or "",
+                "started_by": run.get("started_by"),
+                "created_at": now,
+                "body": p["markdown"],
+                "view": snaps[view] if view else None,
+            })
+        ws.store.add_posts(rows)
+        ws.store.append_log(run_id, f"exuvia: posted {len(rows)} to the timeline\n")
+        ws.bus.publish({"type": "timeline", "node": run["node"], "run_id": run_id, "posts": len(rows)})
+        return len(rows)
+    except Exception as e:  # noqa: BLE001 - the run succeeded; its posts are not the run
+        try:
+            ws.store.append_log(run_id, f"exuvia: the run's posts were not kept: {type(e).__name__}: {e}\n")
+        except Exception:  # noqa: BLE001
+            pass
+        return 0
+
+
+def public(row: dict[str, Any]) -> dict[str, Any]:
+    """A post as the API and the agent see it. The view snapshot keeps its
+    summary (name, title, the runs it shows and their state) but not its
+    file hashes: ``view_snapshot`` serves the files."""
+    view = row.get("view")
+    out = {k: row.get(k) for k in ("id", "run_id", "node", "seq", "trigger", "params", "started_by", "created_at")}
+    out["markdown"] = row.get("body")
+    out["by_hand"] = row.get("trigger") not in AUTOMATIC
+    if view:
+        outputs = view.get("outputs") or {}
+        out["view"] = {
+            "name": view.get("name"),
+            "title": view.get("title") or view.get("name"),
+            "problem": view.get("problem"),
+            "outputs": {n: {"run_id": o.get("run_id"), "state": o.get("state")} for n, o in outputs.items()},
+            "not_fresh": sorted(n for n, o in outputs.items() if o.get("state") not in ("fresh", None) or not o.get("run_id")),
+        }
+    else:
+        out["view"] = None
+    return out
+
+
+def listing(
+    ws: "Workspace",
+    *,
+    nodes: list[str] | None = None,
+    stage: str | None = None,
+    by_hand: bool = False,
+    before: float | None = None,
+    since: float | None = None,
+    limit: int = PAGE,
+) -> dict[str, Any]:
+    """Posts newest first, ``limit`` at a time (``before``: older than that
+    time, for the next page), filtered to ``nodes`` or a ``stage``'s nodes,
+    and without posts from runs started by hand unless ``by_hand``.
+    ``counts`` says how many posts each node has and how many are hidden
+    for having been started by hand, for the filters."""
+    if stage is not None:
+        st = ws.graph.stages.get(stage)
+        if st is None:
+            raise KeyError(stage)
+        nodes = [*(nodes or []), *st.nodes]
+    limit = max(1, min(int(limit), PAGE_MAX))
+    rows = ws.store.posts(
+        nodes=nodes, triggers=None if by_hand else AUTOMATIC, before=before, since=since, limit=limit + 1
+    )
+    more = len(rows) > limit
+    rows = rows[:limit]
+    counts = ws.store.post_counts(AUTOMATIC)
+    stage_of = {n: s.name for s in ws.graph.stages.values() for n in s.nodes if n in ws.graph.nodes}
+    return {
+        "posts": [{**public(r), "stage": stage_of.get(r["node"])} for r in rows],
+        "more": more,
+        "counts": counts,
+    }
+
+
+def latest_per_node(ws: "Workspace") -> dict[str, dict[str, Any]]:
+    """Each node's newest post from a run exuvia started (``AUTOMATIC``):
+    when, and how many it has, for the canvas's node cards."""
+    return ws.store.latest_posts(AUTOMATIC)
+
+
+def post(ws: "Workspace", post_id: str) -> dict[str, Any]:
+    row = ws.store.post(post_id)
+    if row is None:
+        raise KeyError(post_id)
+    return row
+
+
+def view_snapshot(ws: "Workspace", post_id: str) -> dict[str, Any]:
+    """What the page needs to render a post's view as it was: the view's
+    files at their pinned versions (``sources``), and per node it reads the
+    pinned run (``outputs``, shaped like a view's ``outputs`` in
+    ``GET /project``), and the run's parameters."""
+    row = post(ws, post_id)
+    snap = row.get("view")
+    if not snap:
+        raise KeyError(f"post {post_id} has no view")
+    if snap.get("problem") and not snap.get("files"):
+        raise ValueError(snap["problem"])
+    sources = []
+    for rel, digest in sorted((snap.get("files") or {}).items()):
+        text = ws.store.code_source(digest)
+        if text is not None:
+            sources.append({"path": rel, "source": text})
+    outputs = []
+    for n in snap.get("reads") or []:
+        o = (snap.get("outputs") or {}).get(n)
+        if o is None:
+            continue
+        entry = {
+            "node": n, "state": o.get("state"), "artifact_id": o.get("artifact_id"), "kind": o.get("kind"),
+            "run_id": o.get("run_id"),
+        }
+        if o.get("parts") is not None:
+            entry["parts"] = o["parts"]
+        outputs.append(entry)
+    hashed = hashlib.sha256(json.dumps(snap.get("files") or {}, sort_keys=True).encode()).hexdigest()[:16]
+    return {
+        "post": row["id"],
+        "name": snap.get("name"),
+        "title": snap.get("title") or snap.get("name"),
+        "description": snap.get("description") or "",
+        "entry": snap.get("entry"),
+        "reads": snap.get("reads") or [],
+        "hash": hashed,
+        "outputs": outputs,
+        "params": snap.get("params") or {},
+        "sources": sources,
+        "problem": snap.get("problem"),
+        "created_at": row.get("created_at"),
+    }
+
+
+def pinned_run(ws: "Workspace", post_id: str, node: str) -> str:
+    """The run whose output a post's view shows for ``node``. Raises
+    KeyError (no such post, or a post without a view) and PermissionError
+    (the view does not read ``node``), LookupError (no output then)."""
+    row = post(ws, post_id)
+    snap = row.get("view") or {}
+    if not snap:
+        raise KeyError(f"post {post_id} has no view")
+    if node not in (snap.get("reads") or []):
+        raise PermissionError(f"view {snap.get('name')} does not read {node}")
+    run_id = ((snap.get("outputs") or {}).get(node) or {}).get("run_id")
+    if not run_id:
+        raise LookupError(f"{node} had no output when this was posted")
+    return run_id
+
+
+def pinned_runs(ws: "Workspace", post_id: str) -> tuple[dict[str, dict[str, Any]], float]:
+    """Per node a post's view reads, its pinned run (as the store has it),
+    and when the post was made: what ``outputs.outputs_db`` reads instead
+    of each node's current output, and where its history ends."""
+    row = post(ws, post_id)
+    snap = row.get("view") or {}
+    if not snap:
+        raise KeyError(f"post {post_id} has no view")
+    runs: dict[str, dict[str, Any]] = {}
+    for n in snap.get("reads") or []:
+        run_id = ((snap.get("outputs") or {}).get(n) or {}).get("run_id")
+        run = ws.store.run(run_id) if run_id else None
+        if run is not None and run.get("status") == "success":
+            run.pop("log", None)
+            runs[n] = run
+    return runs, float(row.get("created_at") or 0)

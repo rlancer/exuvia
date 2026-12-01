@@ -7,7 +7,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { useAccess } from "../Access";
 import { api, type ProjectView } from "../api";
-import { ViewBridge, frameDocument, type FrameStatus } from "./host";
+import { ViewBridge, frameDocument, type FrameStatus, type ViewSource } from "./host";
 import type { Params, ParamsState } from "./protocol";
 
 /*
@@ -113,6 +113,8 @@ export function ViewFrame(props: {
   refreshing?: string[];
   onParams: (p: Params) => Promise<ParamsState>;
   onStatus: (s: FrameStatus) => void;
+  /** Files and data from elsewhere: a timeline post's view, pinned. Its renders are not reported (they are not the view's current version). */
+  source?: ViewSource;
 }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const bridge = useRef<ViewBridge | null>(null);
@@ -131,9 +133,10 @@ export function ViewFrame(props: {
     const b = new ViewBridge(ref.current!, p.view, p.params, p.dark, {
       setParams: (x) => latest.current.onParams(x),
       onStatus: (s) => {
-        if (report.current) tell(s);
+        if (report.current && !p.source) tell(s);
         latest.current.onStatus(s);
       },
+      source: p.source,
     });
     bridge.current = b;
     b.setRefreshing(p.refreshing ?? []);

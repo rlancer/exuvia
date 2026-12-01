@@ -6,6 +6,7 @@
  *   #notebook            the graph read as a notebook; #notebook/<node> on that node's cell
  *   #views               the views; #views/<name> that view, rendered
  *   #docs                the documents; #docs/<name> one (README, plan, research/notes)
+ *   #timeline            what the nodes posted; #timeline/<node> one node's posts
  *   #history             the code's history
  *   #schedule            when the graph runs by itself
  *   #storage             what the project keeps on disk
@@ -20,6 +21,7 @@ export type Route =
   | { page: "views"; view: string | null }
   /** `doc` is the document's short name: `README`, `plan`, `research/notes`. */
   | { page: "docs"; doc: string | null }
+  | { page: "timeline"; node: string | null }
   | { page: "history" }
   | { page: "schedule" }
   | { page: "storage" }
@@ -45,6 +47,7 @@ export function parse(hash: string): Route {
       /* a malformed address */
     }
   }
+  if ((m = new RegExp(`^#timeline(?:/(${NAME}))?$`).exec(h))) return { page: "timeline", node: m[1] ?? null };
   if (h === "#history") return { page: "history" };
   if (h === "#schedule") return { page: "schedule" };
   if (h === "#storage") return { page: "storage" };
@@ -70,6 +73,8 @@ export function format(r: Route): string {
       return r.view ? `#views/${r.view}` : "#views";
     case "docs":
       return r.doc ? `#docs/${encodeURI(r.doc)}` : "#docs";
+    case "timeline":
+      return r.node ? `#timeline/${r.node}` : "#timeline";
     case "history":
     case "schedule":
     case "storage":
@@ -81,8 +86,8 @@ export function format(r: Route): string {
   }
 }
 
-/** What the main area shows: the graph, the views, the documents, the schedule, storage, a shared helper, or the code's history. */
-export type Mode = "graph" | "views" | "schedule" | "storage" | "helper" | "doc" | "history";
+/** What the main area shows: the graph, the views, the documents, the timeline, the schedule, storage, a shared helper, or the code's history. */
+export type Mode = "graph" | "views" | "schedule" | "storage" | "helper" | "doc" | "timeline" | "history";
 
 /** A project document: README.md at the root, or Markdown under docs/ (exuvia/project.py `doc_path`). */
 export function isDocPath(path: string): boolean {
@@ -99,6 +104,8 @@ export interface Landing {
   view?: { view: string; file?: string };
   helper?: string;
   doc?: string;
+  /** The node the timeline is filtered to. */
+  timelineNode?: string;
 }
 
 export function landing(r: Route): Landing {
@@ -111,6 +118,8 @@ export function landing(r: Route): Landing {
       const doc = r.doc ? docPathOf(r.doc) : null;
       return doc ? { mode: "doc", doc } : { mode: "doc" };
     }
+    case "timeline":
+      return r.node ? { mode: "timeline", timelineNode: r.node } : { mode: "timeline" };
     case "history":
     case "schedule":
     case "storage":
@@ -130,7 +139,7 @@ export function landing(r: Route): Landing {
 }
 
 /** The address a mode is left at: the views and history lists, the schedule, the open helper or document, or the graph's. */
-export function routeOf(mode: Mode, helper: string | null, doc: string | null = null): Route {
+export function routeOf(mode: Mode, helper: string | null, doc: string | null = null, timelineNode: string | null = null): Route {
   switch (mode) {
     case "views":
     case "history":
@@ -141,6 +150,8 @@ export function routeOf(mode: Mode, helper: string | null, doc: string | null = 
       return helper ? { page: "file", path: helper } : { page: "graph" };
     case "doc":
       return { page: "docs", doc: doc ? docNameOf(doc) : null };
+    case "timeline":
+      return { page: "timeline", node: timelineNode };
     default:
       return { page: "graph" };
   }

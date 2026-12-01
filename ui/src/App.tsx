@@ -30,6 +30,7 @@ import { TagBrowser } from "./Tags";
 import type { OpenView } from "./Views";
 import { FileTree, HelperEditor } from "./Files";
 import { DocsPage, useDocs } from "./Doc";
+import { TimelinePage, useNewPosts, type TimelineFilter } from "./Timeline";
 import { codeGroup, DownloadMenu } from "./Export";
 import type { FileRef } from "./tree";
 import { SignedInAs } from "./Me";
@@ -38,7 +39,7 @@ import { SearchField } from "./SearchField";
 import { HubNav } from "./HubNav";
 import { useColorMode } from "./theme/colorMode";
 import { Brand, Mark } from "./Brand";
-import { IconChevronDown, IconChevronRight, IconRerun, IconClock, IconClose, IconCode, IconDisk, IconDoc, IconFolder, IconGraph, IconKey, IconLayers, IconNotebook, IconPackage, IconSliders, IconSpark, IconTag, IconMoon, IconPlay, IconPlus, IconShare, IconSun, IconWindow } from "./icons";
+import { IconChevronDown, IconChevronRight, IconRerun, IconClock, IconClose, IconCode, IconDisk, IconDoc, IconFolder, IconGraph, IconKey, IconLayers, IconNotebook, IconPackage, IconSliders, IconSpark, IconTag, IconMoon, IconPlay, IconPlus, IconPost, IconShare, IconSun, IconWindow } from "./icons";
 import type { Command } from "./commands";
 import { StateDot } from "./ui/state";
 import { failed, Toasts } from "./toast";
@@ -163,6 +164,8 @@ function Workbench() {
   const inspectorOpen = inspectorKept === "open";
   const [conn, setConn] = useState(true);
   const [mode, setModeState] = useState<Mode>(start.mode);
+  // Posts this browser has not seen, for the Timeline tab.
+  const newPosts = useNewPosts(project, mode === "timeline");
   // The graph's layout: as the address says, else as this browser left it for the project, else the canvas.
   const [layoutPicked, setLayoutPicked] = useState<Layout | null>(start.layout ?? null);
   const [helper, setHelper] = useState<string | null>(start.helper ?? null);
@@ -172,15 +175,25 @@ function Workbench() {
   const [docPath, setDocPath] = useState<string | null>(start.doc ?? null);
   const docRef = useRef(docPath);
   docRef.current = docPath;
+  // What the timeline is filtered to: a node (in the address) or a stage.
+  const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>({ node: start.timelineNode ?? null, stage: null });
+  const timelineNodeRef = useRef(timelineFilter.node);
+  timelineNodeRef.current = timelineFilter.node;
   const setMode = useCallback((m: Mode, path?: string | null) => {
     if (m === "doc" && path !== undefined) setDocPath((docRef.current = path));
-    else if (path) setHelper((helperRef.current = path));
+    else if (path && m !== "timeline") setHelper((helperRef.current = path));
     setModeState(m);
     // The notebook's address (with the cell picked) is kept by the effect
     // below: going to the graph from the notebook itself leaves it as it is.
     if (m === "graph" && parse(location.hash).page === "notebook") return;
-    goTo(routeOf(m, helperRef.current, docRef.current));
+    goTo(routeOf(m, helperRef.current, docRef.current, timelineNodeRef.current));
   }, []);
+  /** The timeline, filtered to what it is given (every node when nothing is). */
+  const openTimeline = useCallback((f: TimelineFilter = { node: null, stage: null }) => {
+    timelineNodeRef.current = f.node;
+    setTimelineFilter(f);
+    setMode("timeline");
+  }, [setMode]);
   // What the side panel's Files and History tabs opened last.
   const [viewOpen, setViewOpen] = useState<OpenView | null>(start.view ? { ...start.view, seq: 1 } : null);
   // The view Views mode shows: what Share offers as an app first.
@@ -250,7 +263,7 @@ function Workbench() {
     es.onerror = () => setConn(false);
     es.onmessage = (m) => {
       const e = JSON.parse(m.data);
-      if (e.type === "graph" || e.type === "run" || e.type === "hello") refreshSoon();
+      if (e.type === "graph" || e.type === "run" || e.type === "timeline" || e.type === "hello") refreshSoon();
       if (e.type === "log") setLogs((l) => ({ ...l, [e.run_id]: (l[e.run_id] ?? "") + e.text }));
       if (e.type === "packages" || e.type === "hello") refreshPkgs();
       if (e.type === "env" || e.type === "hello") refreshEnv();
@@ -471,6 +484,7 @@ function Workbench() {
     } else add(mode !== "graph" && { id: "go:graph", label: "Graph", group: "Go to", icon: <IconGraph />, run: toGraph });
     add(mode !== "views" && { id: "go:views", label: "Views", group: "Go to", icon: <IconWindow />, run: () => setMode("views") });
     add(mode !== "doc" && { id: "go:docs", label: "Docs", group: "Go to", icon: <IconDoc />, keywords: ["documents", "readme"], run: () => setMode("doc") });
+    add(mode !== "timeline" && { id: "go:timeline", label: "Timeline", group: "Go to", icon: <IconPost />, keywords: ["posts", "feed", "news", "exuvia.post"], run: () => openTimeline() });
     add(mode !== "history" && { id: "go:history", label: "Code history", group: "Go to", icon: <IconClock />, keywords: ["versions", "revisions", "restore"], run: () => { setTag(null); setRev(null); setMode("history"); } });
     add(mode !== "schedule" && { id: "go:schedule", label: "Schedule", group: "Go to", icon: <IconClock />, keywords: ["cron"], run: () => openPage("schedule") });
     add(mode !== "storage" && { id: "go:storage", label: "Storage", group: "Go to", icon: <IconDisk />, keywords: ["disk", "outputs"], run: () => openPage("storage") });
@@ -546,10 +560,11 @@ function Workbench() {
             <div {...stylex.props(styles.main)}>
               {/* The project's bar: its two faces, and what the graph is doing and can be told to do. */}
               <div ref={barRef} {...stylex.props(styles.bar, styles.workBar)}>
-                <TabList role="tablist" value={mode === "views" || mode === "graph" || mode === "doc" ? mode : ""} onChange={(v) => setMode(v as Mode)} xstyle={[styles.modes, phone && styles.modesScroll]}>
+                <TabList role="tablist" value={mode === "views" || mode === "graph" || mode === "doc" || mode === "timeline" ? mode : ""} onChange={(v) => (v === "timeline" ? openTimeline(timelineFilter) : setMode(v as Mode))} xstyle={[styles.modes, phone && styles.modesScroll]}>
                   <Tab value="graph" label="Graph" />
                   <Tab value="views" label="Views" endContent={project?.views.length && !phone ? <Badge label={project.views.length} /> : undefined} />
                   <Tab value="doc" label="Docs" endContent={docs?.length && !phone ? <Badge label={docs.length} /> : undefined} />
+                  <Tab value="timeline" label="Timeline" endContent={newPosts && !phone ? <Badge variant="info" label={`${newPosts} new`} /> : undefined} />
                 </TabList>
                 {/* Two ways to read the same graph: drawn, or top to bottom as a notebook. On a phone, one button that switches. */}
                 {mode === "graph" && nodes.length > 0 &&
@@ -647,7 +662,17 @@ function Workbench() {
                 </>)}
               </div>
 
-              {mode === "doc" && project ? (
+              {mode === "timeline" && project ? (
+                <TimelinePage
+                  project={project}
+                  dark={dark}
+                  filter={timelineFilter}
+                  onFilter={openTimeline}
+                  onOpenNode={openNode}
+                  onOpenView={openView}
+                  onOpenDoc={(path) => setMode("doc", path)}
+                />
+              ) : mode === "doc" && project ? (
                 <DocsPage
                   project={project}
                   dark={dark}
@@ -722,7 +747,7 @@ function Workbench() {
                       </Suspense>
                     ) : (
                       <ReactFlowProvider>
-                        {project && <Canvas project={project} selected={selected} flash={flash} dark={dark} onSelect={setSelected} onOpenView={openView} />}
+                        {project && <Canvas project={project} selected={selected} flash={flash} dark={dark} onSelect={setSelected} onOpenView={openView} onOpenPosts={(node) => openTimeline({ node, stage: null })} />}
                       </ReactFlowProvider>
                     )}
                     {project && nodes.length === 0 && (
