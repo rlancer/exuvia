@@ -34,6 +34,7 @@ import { codeGroup, DownloadMenu } from "./Export";
 import type { FileRef } from "./tree";
 import { SignedInAs } from "./Me";
 import { HelpMenu } from "./Help";
+import { SearchField } from "./SearchField";
 import { HubNav } from "./HubNav";
 import { useColorMode } from "./theme/colorMode";
 import { Brand, Mark } from "./Brand";
@@ -520,8 +521,9 @@ function Workbench() {
             <DownloadMenu title="Download the project's code" groups={[codeGroup({ title: "Project" })]} />
           </HStack>
           <span {...stylex.props(styles.grow)} />
-          {/* The app: help, the theme, and who is signed in. */}
+          {/* The app: search and commands, help, the theme, and who is signed in. */}
           <HStack gap={0.5} vAlign="center">
+            <SearchField onOpen={() => setMenuOpen(true)} isIconOnly={compact} />
             <HelpMenu onCommands={() => setMenuOpen(true)} />
             <IconButton
               variant="ghost"
