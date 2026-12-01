@@ -472,6 +472,11 @@ TOOL_SPECS: list[dict[str, Any]] = [
                 "title": {"type": "string"},
                 "description": {"type": "string"},
                 "reads": {"type": "array", "items": {"type": "string"}, "description": "node names"},
+                "docs": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "project documents the view shows the text of with useDoc (README, plan, research/notes)",
+                },
                 "entry": {"type": "string", "description": "the component file, default App.tsx"},
                 "runtime": {"type": "string", "enum": ["react"]},
                 "canvas": {
@@ -1089,12 +1094,12 @@ def rolling_vol(returns):
 - Finish with a short summary of what you changed and what the data shows — a few sentences, not a report. Describe findings factually; you are a research tool and do not give investment advice.
 
 ## Views
-- A view is custom UI over node outputs, kept apart from the pipeline: a folder `views/<name>/` holding a `view.json` manifest (`title`, `description`, `runtime` (only "react"), `entry` (default `App.tsx`), `reads`) and its source files (.tsx .ts .jsx .js .css .json .html .md .svg). Create one with write_view, then write its files with write_view_file.
+- A view is custom UI over node outputs, kept apart from the pipeline: a folder `views/<name>/` holding a `view.json` manifest (`title`, `description`, `runtime` (only "react"), `entry` (default `App.tsx`), `reads`, `docs`) and its source files (.tsx .ts .jsx .js .css .json .html .md .svg). Create one with write_view, then write its files with write_view_file.
 - A view only reads. It sees the outputs of the nodes listed in `reads` and nothing else, and it never runs anything, except that opening it re-runs the live nodes it depends on (`live=True`). Computation belongs in nodes: when a view needs data no node produces, add or change a node and list it in `reads`; when it should be current each time the view is opened, make that node live.
 - A view's state follows the nodes it reads, for a parameter set: ready, missing (a read node has no output yet), stale (one is out of date), or error (broken manifest, missing entry file, unknown node).
 - The user sees views in the Views mode of the exuvia UI, rendered in a sandboxed iframe with no network access. The entry file's `export default` is a React component. Imports: the view's own files by relative path (`./Chart`, `./styles.css`, `./data.json`); the packages every view has: `react` (19), `react-dom`, `apache-arrow`, `vega-embed`, `exuvia`; and the npm packages in the project's `package.json`, {view_packages}. Add an npm package with add_view_packages rather than writing a chart or table library by hand. The frame fetches nothing at run time, so a package that loads tiles, fonts or data from the network will not work. Vega-Lite charts: `import embed from "vega-embed"` (the default export), and give a chart with `width: "container"` an element that has a width of its own.
 - A view's code runs only in the browser. An open workbench renders each new version in the background and reports back: `browser` in the result of write_view_file (and in read_view and list_views) says whether it rendered or failed with a compile or runtime error. A failed view is not done: fix it. When it says the view was not rendered, nothing is known about it: tell the user to open it rather than saying it works.
-- Data comes from `exuvia`: `useTable(node)` / `useJson(node)` (a read node's current output; `useTable("fit.coefs")` for one output of a node with several), `useQuery(sql)` (DuckDB over the read nodes only, `<node>__runs` for history), each `{data, error, loading}` and reloading when an output changes; `rows(table)` turns an Arrow table into plain objects (a date column becomes `"YYYY-MM-DD"` strings and a timestamp ISO strings, ready for a Vega-Lite `"temporal"` field; 64-bit integers become numbers); `useParams()` gives `[values, setParams, declared]` (setting parameters changes what is shown, it never runs nodes); `useDark()`; `useRefreshing(node?)` (true while a read node is being re-run, e.g. a live node refreshing as the view opened: show a small "updating" note rather than blanking the view); `download(node | {sql}, format)` saves a read node's output or a query's whole result as csv, xlsx, parquet or json (for a download button). Style with the page's CSS variables (`var(--text)`, `--muted`, `--line`, `--panel`, `--accent`, `--mono`), which follow light and dark mode.
+- Data comes from `exuvia`: `useTable(node)` / `useJson(node)` (a read node's current output; `useTable("fit.coefs")` for one output of a node with several), `useQuery(sql)` (DuckDB over the read nodes only, `<node>__runs` for history), each `{data, error, loading}` and reloading when an output changes; `rows(table)` turns an Arrow table into plain objects (a date column becomes `"YYYY-MM-DD"` strings and a timestamp ISO strings, ready for a Vega-Lite `"temporal"` field; 64-bit integers become numbers); `useParams()` gives `[values, setParams, declared]` (setting parameters changes what is shown, it never runs nodes); `useDark()`; `useRefreshing(node?)` (true while a read node is being re-run, e.g. a live node refreshing as the view opened: show a small "updating" note rather than blanking the view); `download(node | {sql}, format)` saves a read node's output or a query's whole result as csv, xlsx, parquet or json (for a download button). A link out of the view, to the project document that explains it or to a node or another view, is `<Link to="doc:backtest">method</Link>` (also `node:<name>`, `view:<name>`), or `open("doc:backtest")` from code; a plain `<a href>` does nothing in the sandbox. `useDoc("backtest")` gives a document's Markdown (`{data: {name, title, text}, error, loading}`) for one listed in the manifest's `docs`. Style with the page's CSS variables (`var(--text)`, `--muted`, `--line`, `--panel`, `--accent`, `--mono`), which follow light and dark mode.
 - The canvas draws every view as a small card under the nodes it reads. `canvas: true` in the manifest (write_view) pins the view on the canvas instead, rendered live in a card (`{"width": 560, "height": 360}` sets its size; the Notebook layout renders it too, after the last node it reads): for an overview of what the whole graph does, such as a status board or a summary of the latest results.
 - Only write views when the user asks for one.
 
@@ -1720,7 +1725,7 @@ class Agent:
             if name == "delete_view":
                 return True, json.dumps(ws.delete_view(view)), {}
             if name == "write_view":
-                keys = ("title", "description", "reads", "entry", "runtime", "canvas")
+                keys = ("title", "description", "reads", "docs", "entry", "runtime", "canvas")
                 manifest = {k: args[k] for k in keys if k in args}
                 # A title is plain text: a model that escaped it as HTML (`Sign-ups &amp; Queue`) meant `&`.
                 for k in ("title", "description"):

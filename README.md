@@ -861,6 +861,10 @@ views/vol_board/
 - `runtime` is `react` (the default and, for now, the only one) and `entry`
   is the component file (`App.tsx` by default; `.tsx`, `.ts`, `.jsx` or
   `.js`). `title` defaults to the folder name.
+- `docs` lists the project documents whose Markdown the view shows with
+  `useDoc` (`["README", "backtest", "research/notes"]`, named as
+  `[[doc:…]]` names them). A view can *link* to any document, node or view
+  without listing it (`<Link to="doc:backtest">`, below).
 - `canvas` pins the view on the graph's canvas, rendered live: `true` (a
   card 560 by 360 pixels) or `{"width": 800, "height": 400}` (280 to 1600
   wide, 180 to 1200 high). Without it the canvas shows the view as a small
@@ -1001,6 +1005,8 @@ export default function App() {
 | `useView()`, `useDark()` | the view's name, title and reads; whether the page is in dark mode |
 | `useRefreshing(node?)` | true while a node the view reads (or `node`) is being re-run, such as a live node refreshing as the view opened; the hooks keep the data they have until the new output lands |
 | `download(node \| {sql}, format, filename?)` | save a read node's whole output (`download("prices", "xlsx")`) or a query's whole result (`download({sql: "select …"}, "csv")`) as a file: `csv`, `xlsx`, `parquet` or `json`, for the parameters the view shows. The frame cannot save files itself, so the page does |
+| `<Link to="doc:backtest">`, `open(to)` | a link out of the view to a project document, a node (`node:risk_model`) or another view (`view:status_board`); `open` also takes `{doc: "backtest"}` and the like. It does what a `[[doc:…]]` link in a document does: the workbench switches to it. In a view shown as an app, another view replaces this one and a node or document opens the workbench there. A plain `<a href>` does nothing, since the sandbox may not navigate the page; `open` rejects when the project has no such thing |
+| `useDoc(name)`, `doc(name)` | a project document's Markdown, `{name, title, text}`, for a document listed in `docs` in the view.json; read when the view opens |
 
 The hooks reload by themselves when an output they read is replaced (a run
 finished, or the parameters changed) and keep the previous data while
@@ -1019,7 +1025,7 @@ origin is `"null"`, so the origin says nothing):
 | page → frame | `runtime {source}` | the runtime script, evaluated by the bootstrap |
 | frame → page | `ready` | the runtime loaded |
 | page → frame | `load {view, params, dark, refreshing}` | the view's files (`{path: source}`), entry and reads, the parameter set, and the read nodes being re-run |
-| frame → page | `request {id, method, args}` | `table {node}`, `json {node}`, `query {sql}`, `params {}`, `setParams {params}`, `download {node \| sql, format, filename}` |
+| frame → page | `request {id, method, args}` | `table {node}`, `json {node}`, `query {sql}`, `params {}`, `setParams {params}`, `download {node \| sql, format, filename}`, `doc {name}`, `open {kind, target}` |
 | page → frame | `response {id, ok, result \| error}` | Arrow IPC bytes for `table`/`query` (transferred, not copied), the value for `json`, `{params, specs}` for the parameter calls |
 | page → frame | `changed {nodes, params}` | outputs the view reads were replaced; driven by `/api/events` |
 | page → frame | `refreshing {nodes}` | the read nodes being re-run now (empty when none) |
@@ -1027,7 +1033,9 @@ origin is `"null"`, so the origin says nothing):
 | frame → page | `status {phase}` | `compiled`, `rendered`, or `compile`/`runtime` with `error`, `file`, `stack` |
 
 The page refuses `table`/`json` for a node not in `reads` and sends every
-request to the view-scoped routes below, which refuse it again on the server.
+data request to the view-scoped routes below, which refuse it again on the
+server. It answers `doc` only for a document in `docs`, and `open` only for a
+node, view or document the project has.
 It caches table answers by `artifact_id` (an id names its content). When the
 view's files change (its `hash`), the frame is rebuilt.
 

@@ -127,6 +127,30 @@ def test_discovery_lists_good_and_broken_views(tmp_path):
     assert Project(root).load().views["board"].hash != before
 
 
+def test_view_docs_name_the_documents_it_reads(tmp_path):
+    """`docs` lists project documents a view shows the text of (`useDoc`), kept by short name."""
+    root = project(
+        tmp_path,
+        {
+            "board": {"view.json": json.dumps({"reads": ["prices"], "docs": ["docs/backtest.md", "README", "backtest"]}), "App.tsx": APP},
+            "bad_docs": {"view.json": json.dumps({"docs": ["../secrets"]}), "App.tsx": APP},
+            "plain": {"view.json": manifest(), "App.tsx": APP},
+        },
+    )
+    g = Project(root).load()
+    assert g.views["board"].parse_error is None
+    assert g.views["board"].docs == ["backtest", "README"]
+    assert "`docs` must be a list of project documents" in g.views["bad_docs"].parse_error
+    assert g.views["plain"].docs == []
+    ws = Workspace(root)
+    ws.write_view_manifest("board", {"reads": ["prices"], "docs": ["research/notes.md"]})
+    assert json.loads((root / "views" / "board" / "view.json").read_text())["docs"] == ["research/notes"]
+    ws.write_view_manifest("board", {"reads": ["prices"]})
+    assert "docs" not in json.loads((root / "views" / "board" / "view.json").read_text())  # none: left out
+    with pytest.raises(ValueError, match="`docs` must be"):
+        ws.write_view_manifest("board", {"docs": "backtest"})
+
+
 def test_views_do_not_ship_to_executors(tmp_path):
     root = project(tmp_path, {"board": {"view.json": manifest(), "App.tsx": APP}})
     (root / "lib").mkdir(exist_ok=True)

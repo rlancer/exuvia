@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { ViewError, compile, createLoader, packageOf, resolveImport, resolvePackageImport } from "./loader";
-import { CHANNEL, NO_PACKAGES, isToFrame, isToHost } from "./protocol";
-import { ViewBridge, frameDocument, refusal, resolveOutput, splitOutput } from "./host";
+import { CHANNEL, NO_PACKAGES, isToFrame, isToHost, openTarget } from "./protocol";
+import { ViewBridge, docOf, frameDocument, refusal, resolveOutput, splitOutput } from "./host";
+import { api } from "../api";
 import { fileOrder, missingNpmPackage } from "./files";
 
 const files = {
@@ -131,6 +132,13 @@ describe("protocol", () => {
     expect(dl({ format: "csv" })).toBe(false);
     expect(dl({ node: "prices", format: "docx" })).toBe(false);
     expect(dl({ node: "prices", format: "csv", filename: 3 })).toBe(false);
+    const req = (method: string, args: unknown) => isToHost({ channel: CHANNEL, type: "request", id: 1, method, args });
+    expect(req("doc", { name: "backtest" })).toBe(true);
+    expect(req("doc", {})).toBe(false);
+    expect(req("open", { kind: "doc", target: "backtest" })).toBe(true);
+    expect(req("open", { kind: "view", target: "board" })).toBe(true);
+    expect(req("open", { kind: "url", target: "https://example.com" })).toBe(false);
+    expect(req("open", { kind: "node" })).toBe(false);
     expect(isToHost(null)).toBe(false);
     expect(isToFrame({ channel: CHANNEL, type: "changed", nodes: [], params: { params: {}, specs: [] } })).toBe(true);
     expect(isToFrame({ channel: CHANNEL, type: "refreshing", nodes: ["prices"] })).toBe(true);
@@ -145,7 +153,7 @@ describe("live refresh", () => {
   it("tells the frame which read nodes are being re-run, once per change", () => {
     const sent: unknown[] = [];
     const frame = { contentWindow: { postMessage: (m: unknown) => sent.push(m) } } as unknown as HTMLIFrameElement;
-    const b = new ViewBridge(frame, view, params, false, { setParams: async () => params, onStatus: () => {} });
+    const b = new ViewBridge(frame, view, params, false, { setParams: async () => params, onStatus: () => {}, open: async () => {} });
     b.setRefreshing(["prices"]);
     b.setRefreshing(["prices"]);
     b.setRefreshing([]);
@@ -179,6 +187,65 @@ describe("host", () => {
   it("a new nonce for every frame", () => {
     const n = (d: string) => /nonce-([^']+)'/.exec(d)?.[1];
     expect(n(frameDocument())).not.toBe(n(frameDocument()));
+  });
+});
+
+describe("links and documents", () => {
+  it("reads what a view opens, written either way", () => {
+    expect(openTarget("doc:backtest")).toEqual({ kind: "doc", target: "backtest" });
+    expect(openTarget(" node: risk_model ")).toEqual({ kind: "node", target: "risk_model" });
+    expect(openTarget("doc:research/notes")).toEqual({ kind: "doc", target: "research/notes" });
+    expect(openTarget({ view: "status_board" })).toEqual({ kind: "view", target: "status_board" });
+    for (const bad of ["backtest", "doc:", "url:https://x", { doc: "a", node: "b" }, {}, null] as never[])
+      expect(() => openTarget(bad)).toThrow(/write "doc:<name>"/);
+  });
+
+  it("reads a document only when the view lists it in docs", () => {
+    const view = { name: "board", docs: ["backtest", "README"] };
+    expect(docOf(view, "backtest")).toBe("docs/backtest.md");
+    expect(docOf(view, "docs/backtest.md")).toBe("docs/backtest.md");
+    expect(docOf(view, "readme")).toBe("README.md");
+    expect(() => docOf(view, "plan")).toThrow(/does not read the document plan: add it to "docs"/);
+    expect(() => docOf({ name: "board" }, "backtest")).toThrow(/add it to "docs"/);
+    expect(() => docOf(view, "../secrets")).toThrow(/not a document name/);
+  });
+
+  it("asks the page to open a link, and answers a document request with its text", async () => {
+    const sent: { type: string; id?: number; ok?: boolean; result?: unknown; error?: string }[] = [];
+    const frameWindow = { postMessage: (m: never) => sent.push(m) };
+    const frame = { contentWindow: frameWindow } as unknown as HTMLIFrameElement;
+    const opened: string[] = [];
+    const view = { name: "board", reads: [], docs: ["backtest"], outputs: [] } as never;
+    const b = new ViewBridge(frame, view, { params: {}, specs: [] }, false, {
+      setParams: async () => ({ params: {}, specs: [] }),
+      onStatus: () => {},
+      open: async (kind, target) => {
+        if (target === "nope") throw new Error("No document nope in this project.");
+        opened.push(`${kind}:${target}`);
+      },
+    });
+    const doc = vi.spyOn(api, "doc").mockResolvedValue({ path: "docs/backtest.md", name: "backtest", title: "Backtest", source: "# Backtest\n" });
+    // The tests run without a DOM: the page's window is an event target that messages are dispatched on.
+    const page = new EventTarget();
+    vi.stubGlobal("window", page);
+    const stop = b.start();
+    const ask = (id: number, method: string, args: unknown) =>
+      page.dispatchEvent(Object.assign(new Event("message"), { source: frameWindow, data: { channel: CHANNEL, type: "request", id, method, args } }));
+    ask(1, "open", { kind: "doc", target: "backtest" });
+    ask(2, "open", { kind: "doc", target: "nope" });
+    ask(3, "doc", { name: "backtest" });
+    ask(4, "doc", { name: "plan" });
+    await vi.waitFor(() => expect(sent).toHaveLength(4));
+    stop();
+    vi.unstubAllGlobals();
+    expect(doc).toHaveBeenCalledTimes(1);
+    doc.mockRestore();
+    const by = Object.fromEntries(sent.map((m) => [m.id, m]));
+    expect(opened).toEqual(["doc:backtest"]);
+    expect(by[1]).toMatchObject({ ok: true, result: null });
+    expect(by[2]).toMatchObject({ ok: false, error: "No document nope in this project." });
+    expect(by[3]).toMatchObject({ ok: true, result: { name: "backtest", title: "Backtest", text: "# Backtest\n" } });
+    expect(by[4]).toMatchObject({ ok: false, error: expect.stringMatching(/does not read the document plan/) });
   });
 });
 
