@@ -19,7 +19,7 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any, AsyncIterator
 
-from . import auth, docs, feedback
+from . import auth, docs, feedback, timeline
 from .agent_mcp import McpServers, Toolbox
 from .agent_mcp import enabled as mcp_enabled
 from .llm import Provider, resolve_provider
@@ -194,6 +194,30 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {"path": {"type": "string"}},
             "required": ["path"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "read_timeline",
+        "read_only": True,
+        "handler": "_tool_read_timeline",
+        "description": (
+            "What nodes published to the project's timeline with `exuvia.post`, newest first: each post's "
+            "Markdown, node, run, trigger and time (UTC), and the view it shows (pinned to the runs current "
+            "when it was posted; `not_fresh` lists read nodes that were out of date then). The project's "
+            "record of what its analysis said, run by run: read it before answering what changed or what the "
+            "project reported. Posts from runs someone asked for (by hand, the agent, the API) are left out "
+            "unless `by_hand`."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "node": {"type": "string", "description": "only this node's posts"},
+                "stage": {"type": "string", "description": "only posts of this stage's nodes"},
+                "since": {"type": "string", "description": "only posts from this time on: an ISO date or date and time (UTC)"},
+                "by_hand": {"type": "boolean", "description": "include posts from runs someone asked for"},
+                "limit": {"type": "integer", "description": "how many posts, default 20, at most 100"},
+            },
             "additionalProperties": False,
         },
     },
@@ -1080,6 +1104,13 @@ def rolling_vol(returns):
 - Teammates read documents in the workbench (the side panel's Files, and the top of the Notebook layout for the README), rendered with the same Markdown and maths as node docstrings, and edit them there. Every save is a revision, mirrored with the code: list_revisions with `path`, restore_doc.
 - Link a document to the graph with `[[node:<name>]]`, `[[view:<name>]]` and `[[doc:<name>]]` (`[[node:risk_model|the risk model]]` for other words): each opens what it names. write_doc and edit_doc list `broken_links` that name nothing.
 
+## Timeline
+- A node can publish to the project's timeline while it runs: `exuvia.post(markdown, view="<view>")`, from Python nodes (SQL nodes can't post). Use it for what a person should hear about a run: a threshold crossed, a data problem worked around, a weekly summary. Post only when there is something to say (an `if` around the call), not on every run: a scheduled node that posts each time fills the timeline with noise.
+- A post belongs to its run: it is kept only if the run succeeds, and a node served from cache posts nothing new. At most 10 posts per run, 64 KB of Markdown each; `[[node:<name>]]` and `[[view:<name>]]` links work as in documents.
+- `view=` shows a view under the post as it is when the run ends: pinned to the runs of the nodes it reads and to its code then, so the post keeps showing what it showed. Name a view that reads what the post is about, and give the posting node every node that view reads as a parameter: it then runs after them, and the view is pinned to their outputs from the same run rather than ones still being made.
+- Teammates read the timeline in the workbench's Timeline mode. Posts from runs someone asked for (by hand, you, the API) are kept but hidden there by default, so trying a node out does not post to everyone: to see what a node posts, run it and read_timeline with `by_hand`.
+- read_timeline reads it: before answering what changed or what the project reported lately, read it rather than guessing from the current outputs.
+
 ## Stages
 - A stage is one step of the graph (ingest, features, models, reports): one labelled region on the canvas that the user can collapse into a single card with the stage's combined state, so a large graph reads as a few steps. Stages are also the sections of the Notebook layout, which reads the graph top to bottom as a document of cells (each node's docstring, code and output); a stage's `description` is its section's text. Stages are stored in exuvia.json and change no node file, so arranging nodes in stages never makes an output stale.
 - set_stage sets a stage's whole list of nodes (a node is in at most one stage, and moves out of any other); delete_stage removes the stage and keeps its nodes. When a graph grows past about ten nodes, or the user asks to organise it, split the nodes into stages by what each step is for, and put each new node in its stage.
@@ -1478,6 +1509,31 @@ class Agent:
         if readers:
             out["still_declared_by"] = readers
         return True, json.dumps(out), {}
+
+    def _tool_read_timeline(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
+        ws = self.ws
+        node = args.get("node")
+        if node and node not in ws.graph.nodes and ws.project.path_for(node) is None:
+            return False, f"no node named {node}", {}
+        since = None
+        if args.get("since"):
+            try:
+                when = datetime.fromisoformat(str(args["since"]).replace("Z", "+00:00"))
+            except ValueError:
+                return False, f"since: {args['since']!r} is not an ISO date or date and time", {}
+            since = (when if when.tzinfo else when.replace(tzinfo=UTC)).timestamp()
+        try:
+            got = timeline.listing(
+                ws, nodes=[node] if node else None, stage=args.get("stage"), by_hand=bool(args.get("by_hand")),
+                since=since, limit=min(args.get("limit") or 20, 100),
+            )
+        except KeyError:
+            return False, f"no stage named {args.get('stage')}", {}
+        posts = [{**p, "created_at": _utc(p["created_at"])} for p in got["posts"]]
+        out = {"posts": posts, "more": got["more"], "hidden_by_hand": 0 if args.get("by_hand") else got["counts"]["by_hand"]}
+        if not posts:
+            out["note"] = "nothing posted yet: a node posts with exuvia.post(markdown, view=...) while it runs"
+        return True, json.dumps(out, default=str), {"node": node} if node else {}
 
     def _tool_list_runs(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
         ws = self.ws

@@ -11,6 +11,8 @@ const ROUTES: Route[] = [
   { page: "docs", doc: "plan" },
   { page: "docs", doc: "README" },
   { page: "docs", doc: "research/notes" },
+  { page: "timeline", node: null },
+  { page: "timeline", node: "vol_alerts" },
   { page: "history" },
   { page: "schedule" },
   { page: "storage" },
@@ -27,12 +29,12 @@ describe("route", () => {
   });
 
   it("writes back every address it reads, as written", () => {
-    for (const h of ["#notebook", "#notebook/prices", "#views", "#views/board", "#docs", "#docs/plan", "#docs/research/notes", "#history", "#schedule", "#storage", "#files/nodes/a.sql", "#files/lib/x%20y.py", "#env", "#env=TOKEN"])
+    for (const h of ["#notebook", "#notebook/prices", "#views", "#views/board", "#docs", "#docs/plan", "#docs/research/notes", "#timeline", "#timeline/vol_alerts", "#history", "#schedule", "#storage", "#files/nodes/a.sql", "#files/lib/x%20y.py", "#env", "#env=TOKEN"])
       expect(format(parse(h))).toBe(h);
   });
 
   it("takes anything else as the graph", () => {
-    for (const h of ["", "#", "#nope", "#notebook/Bad-Name", "#views/a/b", "#files/%E0%A4%A", "#env=1X", "#files/", "#docs/../x", "#docs/a b"]) expect(parse(h)).toEqual({ page: "graph" });
+    for (const h of ["", "#", "#nope", "#notebook/Bad-Name", "#views/a/b", "#files/%E0%A4%A", "#env=1X", "#files/", "#docs/../x", "#docs/a b", "#timeline/Bad-Name"]) expect(parse(h)).toEqual({ page: "graph" });
     expect(format({ page: "graph" })).toBe("");
   });
 
@@ -52,6 +54,9 @@ describe("landing", () => {
     expect(landing(parse("#docs/plan"))).toEqual({ mode: "doc", doc: "docs/plan.md" });
     expect(landing(parse("#docs/README"))).toEqual({ mode: "doc", doc: "README.md" });
     expect(landing(parse("#docs"))).toEqual({ mode: "doc" });
+    expect(landing(parse("#timeline"))).toEqual({ mode: "timeline" });
+    expect(landing(parse("#timeline/vol_alerts"))).toEqual({ mode: "timeline", timelineNode: "vol_alerts" });
+    expect(routeOf("timeline", null, null, "vol_alerts")).toEqual({ page: "timeline", node: "vol_alerts" });
     expect(landing(parse("#files/AGENTS.md"))).toEqual({ mode: "graph" });
     expect(landing(parse("#files/docs/../x.md"))).toEqual({ mode: "graph" });
   });

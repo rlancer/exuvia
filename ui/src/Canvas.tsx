@@ -28,7 +28,7 @@ import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { usePersisted } from "./ui/usePersisted";
 import type { GraphNode, NodeStage, Project, ProjectView } from "./api";
 import { ago, fmtNum, summary, until } from "./util";
-import { IconClock, IconCollapse, IconContents, IconLayers, IconUncollapse, IconWindow } from "./icons";
+import { IconClock, IconCollapse, IconContents, IconLayers, IconPost, IconUncollapse, IconWindow } from "./icons";
 import { StateDot, statusOf, statusText } from "./ui/state";
 import { lineage, stageId, visible, worstState, type Item, type Visible } from "./canvasGraph";
 import { ActivityPanel } from "./CanvasActivity";
@@ -50,11 +50,11 @@ const FRAME_HEAD = 30;
 /** The narrowest canvas the Activity panel opens over by itself, and the graph is fitted beside: the panel's 340px and room for a graph. */
 const ROOM_FOR_ACTIVITY = 900;
 
-type CardData = { g: GraphNode; selected: boolean; flash: number; dim: boolean };
+type CardData = { g: GraphNode; selected: boolean; flash: number; dim: boolean; onPosts?: (node: string) => void };
 
 /** A node of the graph: its state (stripe, dot, word), its name and kind, what it is for and what it last made. */
 const Card = memo(function Card({ data }: NodeProps<Node<CardData>>) {
-  const { g, selected, flash, dim } = data;
+  const { g, selected, flash, dim, onPosts } = data;
   const busy = g.state === "running" || g.state === "queued";
   const status = statusOf(g.state);
   return (
@@ -83,6 +83,20 @@ const Card = memo(function Card({ data }: NodeProps<Node<CardData>>) {
           </span>
         )}
         {!g.schedule && g.finished_at && !busy && <span>{ago(g.finished_at)}</span>}
+        {g.posted && onPosts && (
+          <button
+            type="button"
+            {...stylex.props(styles.posted)}
+            title={`Posted ${ago(g.posted.at)}, ${g.posted.count} post${g.posted.count === 1 ? "" : "s"}: open its timeline`}
+            aria-label={`${g.name}'s posts on the timeline`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onPosts(g.name);
+            }}
+          >
+            <IconPost size={11} /> {g.posted.count}
+          </button>
+        )}
       </div>
       {busy && <div {...stylex.props(nodeCard.busyBar)} />}
       <Handle type="source" position={Position.Bottom} isConnectable={false} />
@@ -240,8 +254,10 @@ export function Canvas(props: {
   dark: boolean;
   onSelect: (name: string | null) => void;
   onOpenView: (name: string) => void;
+  /** A node's posts on the timeline, from the mark on its card. */
+  onOpenPosts?: (node: string) => void;
 }) {
-  const { project, selected, flash, dark, onSelect, onOpenView } = props;
+  const { project, selected, flash, dark, onSelect, onOpenView, onOpenPosts } = props;
   const nodes = project.nodes;
   const views = project.views;
   const stages = useMemo(() => project.stages ?? [], [project.stages]);
@@ -336,7 +352,7 @@ export function Canvas(props: {
       const base = { id: it.id, position: pos(it.id) };
       switch (it.kind) {
         case "node":
-          return { ...base, type: "card", data: { g: it.node, selected: it.id === selected, flash: flash[it.id] ?? 0, dim: dim(it.id) } };
+          return { ...base, type: "card", data: { g: it.node, selected: it.id === selected, flash: flash[it.id] ?? 0, dim: dim(it.id), onPosts: onOpenPosts } };
         case "stage":
           return { ...base, type: "stage", data: { stage: it.stage, members: it.members, flash: flashOf(it), dim: dim(it.id), selected: !!selected && shown.at[selected] === it.id } };
         case "view":
@@ -379,7 +395,7 @@ export function Canvas(props: {
         };
       }),
     );
-  }, [shown, nodes, positions, selected, flash, dark, project, moved, fold, onOpenView, setRfNodes, setRfEdges]);
+  }, [shown, nodes, positions, selected, flash, dark, project, moved, fold, onOpenView, onOpenPosts, setRfNodes, setRfEdges]);
 
   // Fit once React Flow has measured the nodes, and again on structural
   // change: once for each shape of the graph, so a status update, a selection
@@ -613,6 +629,20 @@ const styles = stylex.create({
   },
   state: { fontWeight: fontWeightVars["--font-weight-semibold"] },
   sched: { display: "inline-flex", alignItems: "center", gap: spacingVars["--spacing-1"] },
+  // The mark of a node that has posted to the timeline: opens its posts.
+  posted: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: spacingVars["--spacing-1"],
+    marginInlineStart: "auto",
+    paddingInline: spacingVars["--spacing-1"],
+    borderWidth: 0,
+    borderRadius: radiusVars["--radius-element"],
+    backgroundColor: { default: "transparent", ":hover": colorVars["--color-background-muted"] },
+    color: colorVars["--color-text-accent"],
+    font: "inherit",
+    cursor: "pointer",
+  },
   paused: { textDecorationLine: "line-through" },
 
   // An open stage: a tinted region with its name, what it is for and its states along the top.

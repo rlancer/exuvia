@@ -86,6 +86,8 @@ export const IconCopy = icon(<path d="M5.5 5.5V3a.5.5 0 0 1 .5-.5h7a.5.5 0 0 1 .
 /** Stages: layers stacked, for stages of nodes. */
 export const IconLayers = icon(<path d="M8 2.2 1.8 5.4 8 8.6l6.2-3.2L8 2.2zM1.8 8.2 8 11.4l6.2-3.2M1.8 10.9 8 14.1l6.2-3.2" />);
 /** A view: a window with its bar. */
+/** A post to the timeline: a megaphone. */
+export const IconPost = icon(<path d="M2 6.2v3.6h2.6L9.5 13V3L4.6 6.2zM12 5.6a3.3 3.3 0 0 1 0 4.8" />);
 export const IconWindow = icon(<path d="M2.5 3.2h11a.7.7 0 0 1 .7.7v8.2a.7.7 0 0 1-.7.7h-11a.7.7 0 0 1-.7-.7V3.9a.7.7 0 0 1 .7-.7zM1.8 6h12.4" />);
 /** What the graph is doing: a pulse line. */
 export const IconActivity = icon(<path d="M1.5 8.5h3l1.8-4.5 3.4 8 1.8-3.5h3" />);

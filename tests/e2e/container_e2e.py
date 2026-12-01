@@ -53,7 +53,7 @@ from typing import Any, Callable
 
 REPO = Path(__file__).resolve().parents[2]
 TEMPLATE = REPO / "examples" / "markets"
-MARKETS_NODES = {"universe", "prices", "returns", "rolling_vol", "sector_summary"}
+MARKETS_NODES = {"universe", "prices", "returns", "rolling_vol", "sector_summary", "vol_alerts"}
 SKIP_PARTS = {".exuvia", "__pycache__", "node_modules"}
 CONTAINER_PORT = 7420
 TEMPLATES_DIR = "/tmp/exuvia-templates"
@@ -203,6 +203,11 @@ def exercise(http: Http, demo: str, scratch: str, from_template: bool) -> None:
     states = {n["name"]: n["state"] for n in graph["nodes"]}
     check(set(states.values()) == {"fresh"}, "every node is fresh afterwards", states)
     check(graph["views"][0]["state"] == "ready", "the view is ready", graph["views"][0])
+
+    # vol_alerts posts when a ticker's vol is high, which depends on the day's synthetic data, so
+    # none is fine; what came back through the executor is vol_alerts' alone.
+    posts = http.json("GET", f"{api}/timeline?by_hand=true")["posts"]
+    check(all(p["node"] == "vol_alerts" for p in posts), "only vol_alerts posts to the timeline", posts)
 
     data = http.json("GET", f"{api}/nodes/sector_summary/data")
     cols = [c["name"] for c in data["columns"]]

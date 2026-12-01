@@ -83,7 +83,7 @@ const styles = stylex.create({
 - **Two bars, from the outside in.** The app bar is the project as a whole
   on the left (its name, then Share and download beside it) and the app
   itself on the right (help, theme, account). The project's bar under it is
-  Graph, Views and Docs, and what the graph is doing and can be told to do (state
+  Graph, Views, Docs and Timeline, and what the graph is doing and can be told to do (state
   counts, New node, Run stale). A control goes in the bar of the thing it
   acts on.
 - **The side panel** is Agent, Files, History and Settings. Settings is how

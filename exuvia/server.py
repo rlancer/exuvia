@@ -33,7 +33,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import _STARTED, __version__, about as about_mod, auth, dataapi, llm, mcp_http, rowfilter, serving, sqlcatalog
+from . import _STARTED, __version__, about as about_mod, auth, dataapi, llm, mcp_http, rowfilter, serving, sqlcatalog, timeline
 from .activity import ActivityStore
 from .datakeys import DataKeyStore
 from .agent import READ_TOOLS, TOOLS, Agent
@@ -894,6 +894,89 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
         except Exception as e:
             raise HTTPException(400, f"{type(e).__name__}: {e}") from e
         return _table_export(stream, fmt, body.filename or f"{name}-query")
+
+    # -- timeline (timeline.py) -------------------------------------------------
+    @r.get("/timeline")
+    def timeline_list(
+        node: list[str] | None = Query(None),
+        stage: str | None = None,
+        run: str | None = None,
+        by_hand: bool = False,
+        before: float | None = None,
+        since: float | None = None,
+        limit: int = Query(timeline.PAGE, ge=1, le=timeline.PAGE_MAX),
+        ctx: Ctx = Depends(get_ctx),
+    ) -> dict[str, Any]:
+        """What nodes published with ``exuvia.post``, newest first, ``limit``
+        at a time (``before``: the ``created_at`` of the last post of the
+        page before, while ``more`` is true). ``node`` (repeatable) or
+        ``stage`` filters by node; posts from runs someone asked for (any
+        trigger but schedule, cascade, live and backfill) are left out
+        unless ``by_hand``. ``run``: the
+        posts of one run, by hand or not. ``counts`` has each node's number
+        of posts and how many are hidden for being by hand."""
+        if run is not None:
+            rows = ctx.ws.store.posts(run_id=run, limit=timeline.MAX_POSTS)
+            return {"posts": [timeline.public(r) for r in rows], "more": False, "counts": None}
+        try:
+            return timeline.listing(
+                ctx.ws, nodes=node, stage=stage, by_hand=by_hand, before=before, since=since, limit=limit
+            )
+        except KeyError as e:
+            raise HTTPException(404, f"no stage named {e.args[0]}") from e
+
+    def _post_call(fn: Callable[..., Any], *args: Any) -> Any:
+        try:
+            return fn(*args)
+        except KeyError as e:
+            raise HTTPException(404, f"not found: {e.args[0]}") from e
+        except PermissionError as e:
+            raise HTTPException(403, str(e)) from e
+        except (ValueError, LookupError) as e:
+            raise HTTPException(404 if isinstance(e, LookupError) else 400, str(e)) from e
+
+    @r.get("/timeline/{post_id}")
+    def timeline_post(post_id: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        return timeline.public(_post_call(timeline.post, ctx.ws, post_id))
+
+    @r.get("/timeline/{post_id}/view")
+    def timeline_view(post_id: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """A post's view as it was posted: its files at their pinned
+        versions (``sources``) and, per node it reads, the pinned run
+        (``outputs``), for the page to render it with."""
+        return _post_call(timeline.view_snapshot, ctx.ws, post_id)
+
+    @r.get("/timeline/{post_id}/data/{node}", response_model=None)
+    def timeline_data(
+        request: Request,
+        post_id: str,
+        node: str,
+        limit: int | None = Query(None, ge=0),
+        offset: int = Query(0, ge=0),
+        part: str | None = None,
+        partitions: str | None = None,
+        ctx: Ctx = Depends(get_ctx),
+    ) -> Any:
+        """``GET /nodes/{node}/data`` for a post's view, at the run it pinned:
+        403 unless the view reads ``node``."""
+        run_id = _post_call(timeline.pinned_run, ctx.ws, post_id, node)
+        return data(
+            request, node, limit=limit, offset=offset, params=None, run_id=run_id, part=part,
+            partitions=partitions, ctx=ctx,
+        )
+
+    @r.post("/timeline/{post_id}/query", response_model=None)
+    def timeline_query(post_id: str, body: QueryReq, request: Request, ctx: Ctx = Depends(get_ctx)) -> Any:
+        """``POST /views/{name}/query`` for a post's view: the nodes it
+        reads at the runs it pinned, and their ``__runs`` up to the post."""
+        _post_call(timeline.pinned_runs, ctx.ws, post_id)
+        try:
+            if wants_arrow(request.headers.get("accept")):
+                return arrow_response(ctx.ws.post_query_arrow(post_id, body.sql, limit=body.limit))
+            rows = 500 if body.limit is None else min(body.limit, 5000)
+            return ctx.ws.post_query(post_id, body.sql, limit=rows)
+        except Exception as e:
+            raise HTTPException(400, f"{type(e).__name__}: {e}") from e
 
     @r.post("/nodes/{name}/run")
     async def run_node(name: str, body: RunReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
@@ -2108,7 +2191,7 @@ def create_app(root: str | Path) -> FastAPI:
 _PROJECT_API_REST = re.compile(r"^/p/[^/]+/api(/.*)?$")
 # POSTs that read and change nothing: SQL over outputs (DuckDB, read-only),
 # and the same result as a download.
-_READ_POSTS = re.compile(r"^/(query|views/[^/]+/query)(/export)?$")
+_READ_POSTS = re.compile(r"^/(query|views/[^/]+/query|timeline/[^/]+/query)(/export)?$")
 # Opening a view re-runs its live nodes (see Workspace.refresh_view): their
 # author made them live so whoever looks at the view sees current data.
 _VIEW_REFRESH = re.compile(r"^/views/[^/]+/refresh$")

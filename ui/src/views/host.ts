@@ -5,7 +5,7 @@
  * request to the view-scoped routes (`/api/views/{name}/data/{node}`,
  * `/api/views/{name}/query`), which refuse other nodes on the server too.
  */
-import { api, apiUrl, type ProjectView } from "../api";
+import { api, apiUrl, type ProjectView, type ViewData } from "../api";
 import { saveQuery, saveUrl, viewExportUrl } from "../download";
 import {
   CHANNEL,
@@ -105,6 +105,17 @@ export interface BridgeOptions {
   /** Change the parameter set the view shows; resolves with the new state. */
   setParams: (params: Params) => Promise<ParamsState>;
   onStatus: (s: FrameStatus) => void;
+  /** Where the view's files and data come from instead of the view as it is now: a timeline post's view, pinned. */
+  source?: ViewSource;
+}
+
+/** A view's files and data from somewhere other than the live view routes (a timeline post, pinned). */
+export interface ViewSource {
+  files: () => Promise<{ name: string; title: string; entry: string; reads: string[]; files: Record<string, string> }>;
+  data: (node: string, part: string | null) => Promise<ViewData>;
+  query: (sql: string) => Promise<ArrayBuffer>;
+  /** What the view is told when it asks to change its parameters or download: it shows one fixed moment. */
+  fixed: string;
 }
 
 /** `fit.coefs` names the `coefs` output of a node `fit` that returns several; `fit` names the node's only output. */
@@ -214,15 +225,20 @@ export class ViewBridge {
       this.opts.onStatus({ phase: "loading" });
       try {
         // The npm modules come with the files: the frame fetches nothing itself.
+        const source = this.opts.source;
         const [got, packages] = await Promise.all([
-          api.view(this.view.name),
+          source
+            ? source.files()
+            : api.view(this.view.name).then((v) => {
+                const files: Record<string, string> = {};
+                v.sources.forEach((f) => (files[f.path] = f.source));
+                return { name: v.name, title: v.title, entry: v.entry, reads: v.reads, files };
+              }),
           api.viewPackages(this.view.name).catch((e: Error): PackageModules => ({ ...NO_PACKAGES, error: e.message })),
         ]);
-        const files: Record<string, string> = {};
-        got.sources.forEach((f) => (files[f.path] = f.source));
         this.post({
           type: "load",
-          view: { name: got.name, title: got.title, entry: got.entry, reads: got.reads, files, packages },
+          view: { ...got, packages },
           params: this.params,
           dark: this.dark,
           refreshing: this.refreshing,
@@ -249,14 +265,18 @@ export class ViewBridge {
 
   private async answer<M extends Method>(method: M, args: RequestArgs[M]): Promise<ResultOf[Method]> {
     const name = this.view.name;
+    const source = this.opts.source;
     switch (method) {
       case "params":
         return this.params;
       case "setParams":
+        if (source) throw new Error(source.fixed);
         return this.opts.setParams((args as RequestArgs["setParams"]).params);
       case "query":
+        if (source) return source.query((args as RequestArgs["query"]).sql);
         return api.viewQuery(name, (args as RequestArgs["query"]).sql, this.params.params);
       case "download": {
+        if (source) throw new Error(source.fixed);
         const a = args as RequestArgs["download"];
         // The frame cannot save files (its sandbox has no allow-downloads): the page does.
         if (a.sql !== undefined) {
@@ -287,7 +307,8 @@ export class ViewBridge {
         const key = `${asked}@${artifact_id}`;
         let hit = this.cache.get(key);
         if (!hit) {
-          hit = api.viewData(name, node, this.params.params, part ?? undefined).then((d) => {
+          const got = source ? source.data(node, part) : api.viewData(name, node, this.params.params, part ?? undefined);
+          hit = got.then((d) => {
             if (d.kind === "table") return d.arrow;
             if (d.kind === "json") return d.value;
             throw new Error(`${asked} has no output yet for these parameters.`);

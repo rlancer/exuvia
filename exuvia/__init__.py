@@ -182,6 +182,37 @@ def partitions() -> list[str]:
     return list(rt["partitions"])
 
 
+def post(markdown: str, *, view: str | None = None) -> None:
+    """Publish ``markdown`` to the project's timeline from a running node,
+    with ``view`` (a view's name) shown under it as it is when the run ends:
+    pinned to the outputs it reads then and to its code then.
+
+    A post belongs to its run: it is kept only if the run succeeds, so a
+    failed or cancelled run posts nothing, and a node served from cache
+    posts nothing new. Call it only when there is something to say. At most
+    ``timeline.MAX_POSTS`` posts per run, ``timeline.MAX_CHARS`` characters
+    each. Outside a node run (a REPL, a unit test) the post is printed and
+    nothing else happens."""
+    from .timeline import MAX_CHARS, MAX_POSTS, check_view_name
+
+    if not isinstance(markdown, str):
+        raise TypeError(f"exuvia.post takes Markdown text, not {type(markdown).__name__}")
+    if not markdown.strip():
+        raise ValueError("exuvia.post: the post is empty")
+    if len(markdown) > MAX_CHARS:
+        raise ValueError(f"exuvia.post: a post is at most {MAX_CHARS:,} characters; this one is {len(markdown):,}")
+    if view is not None:
+        check_view_name(view)
+    rt = _runtime
+    if rt is None:
+        print(f"exuvia.post (not in a node run, so not kept){f' with view {view}' if view else ''}:\n{markdown}")
+        return
+    posts = rt.setdefault("posts", [])
+    if len(posts) >= MAX_POSTS:
+        raise RuntimeError(f"exuvia.post: a run posts at most {MAX_POSTS} times")
+    posts.append({"markdown": markdown, "view": view})
+
+
 def param(name: str, default: Any = _MISSING) -> Any:
     """The value of run parameter ``name`` inside a running node.
 

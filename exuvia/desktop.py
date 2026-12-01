@@ -345,7 +345,7 @@ class DesktopRunner:
         res = self.executor.execute(req, beat.write)
         result: dict[str, Any] = {
             "ok": res.ok, "error": res.error, "kind": res.kind, "artifact_id": res.artifact_id,
-            "rows": res.rows, "schema": res.schema,
+            "rows": res.rows, "schema": res.schema, "posts": res.posts,
         }
         if res.ok and res.kind not in (None, "none") and res.artifact_path:
             result["_output"] = res.artifact_path

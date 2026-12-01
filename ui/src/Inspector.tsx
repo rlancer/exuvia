@@ -16,7 +16,7 @@ import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { Text } from "@astryxdesign/core/Text";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
-import { api, type Column, type GraphNode, type RunRow } from "./api";
+import { api, type Column, type GraphNode, type Post, type RunRow } from "./api";
 import { ago, dur, fmtNum, until } from "./util";
 import { IconChevronRight, IconClock, IconPlay, IconSpark, IconTrash, MOD } from "./icons";
 import { failed } from "./toast";
@@ -483,6 +483,15 @@ function DataTab({ node, dark, canPrompt }: { node: GraphNode; dark: boolean; ca
   );
 }
 
+/** A run's posts in one line: the first's opening words, how many more, and whether it shows a view. */
+function postedText(posts: Post[]): string {
+  const first = posts[0].markdown.replace(/[*_`#>[\]]/g, "").split("\n").find((l) => l.trim()) ?? "";
+  const more = posts.length > 1 ? ` and ${posts.length - 1} more` : "";
+  const view = posts.some((p) => p.view) ? ", with a view" : "";
+  const hidden = posts[0].by_hand ? " (by hand: hidden from the timeline unless asked for)" : "";
+  return `Posted “${first.trim().slice(0, 80)}”${more}${view}${hidden}`;
+}
+
 function RunsTab({ node, logs }: { node: GraphNode; logs: Record<string, string> }) {
   const [runs, setRuns] = useState<RunRow[]>([]);
   const [sel, setSel] = useState<string | null>(null);
@@ -494,6 +503,24 @@ function RunsTab({ node, logs }: { node: GraphNode; logs: Record<string, string>
       setSel((s) => (s && r.some((x) => x.id === s) ? s : r[0]?.id ?? null));
     });
   }, [node.name, tick]);
+  // What each run posted to the timeline (exuvia.post), by hand or not.
+  const [posts, setPosts] = useState<Map<string, Post[]>>(new Map());
+  const postTick = `${node.posted?.at ?? ""}:${tick}`;
+  useEffect(() => {
+    let live = true;
+    api.timeline({ nodes: [node.name], byHand: true, limit: 100 }).then(
+      (p) => {
+        if (!live) return;
+        const m = new Map<string, Post[]>();
+        for (const x of p.posts) m.set(x.run_id, [...(m.get(x.run_id) ?? []), x]);
+        setPosts(m);
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [node.name, postTick]);
   useEffect(() => {
     if (sel) api.runDetail(sel).then(setDetail);
     else setDetail(null);
@@ -531,6 +558,10 @@ function RunsTab({ node, logs }: { node: GraphNode; logs: Record<string, string>
                 r.error ? (
                   <Text type="supporting" maxLines={1} xstyle={statusText.error}>
                     {r.error}
+                  </Text>
+                ) : posts.get(r.id) ? (
+                  <Text type="supporting" color="accent" maxLines={1}>
+                    {postedText(posts.get(r.id)!)}
                   </Text>
                 ) : undefined
               }

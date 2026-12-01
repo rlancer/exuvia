@@ -174,6 +174,9 @@ class ExecResult:
     kind: str | None = None
     rows: int | None = None
     schema: list[dict[str, str]] | None = None
+    # What the node published with exuvia.post ({markdown, view} each), for
+    # the timeline (timeline.py); checked again where they are kept.
+    posts: list[dict[str, Any]] | None = None
 
     @classmethod
     def from_runner(cls, d: dict[str, Any]) -> "ExecResult":
@@ -185,6 +188,7 @@ class ExecResult:
             kind=d.get("kind"),
             rows=d.get("rows"),
             schema=d.get("schema"),
+            posts=d.get("posts") if isinstance(d.get("posts"), list) else None,
         )
 
 
