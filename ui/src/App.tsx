@@ -4,6 +4,8 @@ import { colorVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { ReactFlowProvider } from "@xyflow/react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
+import { ButtonGroup } from "@astryxdesign/core/ButtonGroup";
+import { DropdownMenu } from "@astryxdesign/core/DropdownMenu";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
@@ -35,7 +37,7 @@ import { HelpMenu } from "./Help";
 import { HubNav } from "./HubNav";
 import { useColorMode } from "./theme/colorMode";
 import { Brand, Mark } from "./Brand";
-import { IconChevronRight, IconClock, IconClose, IconCode, IconDisk, IconDoc, IconFolder, IconGraph, IconKey, IconLayers, IconNotebook, IconPackage, IconSliders, IconSpark, IconTag, IconMoon, IconPlay, IconPlus, IconShare, IconSun, IconWindow } from "./icons";
+import { IconChevronDown, IconChevronRight, IconRerun, IconClock, IconClose, IconCode, IconDisk, IconDoc, IconFolder, IconGraph, IconKey, IconLayers, IconNotebook, IconPackage, IconSliders, IconSpark, IconTag, IconMoon, IconPlay, IconPlus, IconShare, IconSun, IconWindow } from "./icons";
 import type { Command } from "./commands";
 import { StateDot } from "./ui/state";
 import { failed, Toasts } from "./toast";
@@ -432,6 +434,17 @@ function Workbench() {
         },
       );
       add(
+        nodes.length > 0 && {
+          id: "run-all",
+          label: "Run all",
+          group: "Actions",
+          detail: `all ${nodes.length} nodes, fresh ones too`,
+          icon: <IconRerun />,
+          keywords: ["rerun", "force", "everything"],
+          run: () => void api.runAll().catch(failed("Couldn't start the run")),
+        },
+      );
+      add(
         !!sel && {
           id: "run-selected",
           label: `Run ${sel.name}`,
@@ -584,16 +597,49 @@ function Workbench() {
                 {canEdit && (
                   <HStack gap={1} vAlign="center">
                     <Button label="New node" icon={<IconPlus />} isIconOnly={!fit.buttonLabels} tooltip="Add a node to the graph" onClick={() => setNewOpen(true)} />
-                    <Button
-                      label="Run stale"
-                      variant={staleCount ? "primary" : "secondary"}
-                      icon={<IconPlay />}
-                      isIconOnly={!fit.buttonLabels}
-                      isDisabled={!staleCount}
-                      tooltip={staleCount ? "Run every stale, new, or failed node" : "Every node is up to date"}
-                      endContent={staleCount ? <Badge label={staleCount} /> : undefined}
-                      onClick={() => api.runStale().catch(failed("Couldn't start the run"))}
-                    />
+                    <ButtonGroup label="Run">
+                      <Button
+                        label="Run stale"
+                        variant={staleCount ? "primary" : "secondary"}
+                        icon={<IconPlay />}
+                        isIconOnly={!fit.buttonLabels}
+                        isDisabled={!staleCount}
+                        tooltip={staleCount ? "Run every stale, new, or failed node" : "Every node is up to date"}
+                        endContent={staleCount ? <Badge label={staleCount} /> : undefined}
+                        onClick={() => api.runStale().catch(failed("Couldn't start the run"))}
+                      />
+                      <DropdownMenu
+                        alignment="end"
+                        menuWidth={260}
+                        items={[
+                          {
+                            id: "run-stale",
+                            label: "Run stale",
+                            description: staleCount ? `${staleCount} stale, new or failed` : "Every node is up to date",
+                            icon: <IconPlay />,
+                            isDisabled: !staleCount,
+                            onClick: () => void api.runStale().catch(failed("Couldn't start the run")),
+                          },
+                          {
+                            id: "run-all",
+                            label: "Run all",
+                            description: `Re-run all ${nodes.length} nodes, fresh ones too`,
+                            icon: <IconRerun />,
+                            isDisabled: !nodes.length,
+                            onClick: () => void api.runAll().catch(failed("Couldn't start the run")),
+                          },
+                        ]}
+                        renderTrigger={(trigger) => (
+                          <IconButton
+                            {...trigger}
+                            variant={staleCount ? "primary" : "secondary"}
+                            label="More ways to run"
+                            tooltip="Run stale or run all"
+                            icon={<IconChevronDown />}
+                          />
+                        )}
+                      />
+                    </ButtonGroup>
                   </HStack>
                 )}
                 </>)}
