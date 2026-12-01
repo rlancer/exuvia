@@ -91,8 +91,8 @@ export default function Hub() {
   const [needToken, setNeedToken] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   // The New project dialog, and the group it starts in ("" for none).
-  // `/?new`, the left nav's New project from another page, opens it at once.
-  const [newIn, setNewIn] = useState<string | null>(() => (new URLSearchParams(location.search).has("new") ? "" : null));
+  // `/?new` (or `/?new=<group id>`), the left nav's New project from another page, opens it at once.
+  const [newIn, setNewIn] = useState<string | null>(() => new URLSearchParams(location.search).get("new"));
   const [deleting, setDeleting] = useState<HubProject | null>(null);
   const [sharing, setSharing] = useState<HubProject | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
@@ -330,11 +330,11 @@ export default function Hub() {
 
       <div {...stylex.props(styles.body)}>
         <HubNav
-          place={{ page: "home", group: openGroup }}
+          place={{ page: "home" }}
           listing={listing}
-          onNewProject={() => setNewIn("")}
+          onNewProject={setNewIn}
           onNewGroup={() => setNewGroup(true)}
-          onOpenGroup={showGroup}
+          onChanged={load}
         />
         <div {...stylex.props(styles.scroll)}>
           <main {...stylex.props(styles.main)}>
