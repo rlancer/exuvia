@@ -137,6 +137,13 @@ const PAGES: PageSpec[] = [
     summary: "A README, a plan, a decision log and notes kept with the project: the Docs tab, links into the graph, versions, and the agent's tools for them.",
   },
   {
+    slug: "timeline",
+    group: "Build",
+    source: { heading: "Timeline: what the analysis said, run by run" },
+    title: "Timeline",
+    summary: "Nodes post Markdown with exuvia.post, each with a view pinned to the data it showed then: the Timeline tab, who sees what, and the agent's read_timeline.",
+  },
+  {
     slug: "downloads",
     group: "Build",
     source: { heading: "Downloads" },
