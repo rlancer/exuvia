@@ -23,7 +23,7 @@ const tabs = [
     id: "data",
     label: "Ask the rows",
     image: data,
-    alt: "rolling_vol's Data tab after a filter in words: AAPL, MSFT and NVDA since July 2026. Under the box, the SQL condition the model wrote; the chart draws those three tickers since July, and the table holds 324 of 3,824 rows.",
+    alt: "rolling_vol's Data tab after a filter in words: AAPL, MSFT and NVDA since July 2026. Under the box, the SQL condition the model wrote; the chart draws those three tickers since July, and the table holds 327 of 3,832 rows.",
     caption:
       "Say which rows you want and the model writes the SQL condition, in plain sight under the box. Or type SQL, filter a column, sort, or brush the chart: each reads the whole output, not a preview.",
   },
@@ -39,9 +39,9 @@ const tabs = [
     id: "agent",
     label: "The agent at work",
     image: agent,
-    alt: "The workbench after an agent turn. The agent panel shows the request, the run of drawdown, the agent noticing a stray index column and fixing it, then a summary. The new drawdown node is selected in the Features stage, with its chart of each ticker's drawdown over its rows.",
+    alt: "The workbench after an agent turn. The agent panel shows the request, its six tool calls folded under the last one, set_stage, then a summary: what drawdown reads, what it computes, its rows and its chart. The new drawdown node is selected in the Features stage, with its chart of each ticker's drawdown over its rows.",
     caption:
-      "Asked for a drawdown node, the agent wrote it, ran it, noticed a stray index column in the output and fixed it, then put the node in its stage. It is on the canvas with its chart.",
+      "Asked for a drawdown node, the agent wrote it, ran it, put it in its stage and said what it made. It is on the canvas with its chart.",
   },
   {
     id: "views",
