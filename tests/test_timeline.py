@@ -186,7 +186,9 @@ def test_a_post_naming_a_view_that_does_not_exist_keeps_its_text(tmp_path):
         timeline.view_snapshot(ws, post["id"])
 
 
-def test_post_outside_a_run_prints(capsys):
+def test_post_outside_a_run_prints(capsys, monkeypatch):
+    # Outside a run: a test that ran a node in this process may have left its runtime set.
+    monkeypatch.setattr(exuvia, "_runtime", None)
     exuvia.post("hello *there*", view="board")
     assert "not in a node run" in capsys.readouterr().out
     with pytest.raises(ValueError):
@@ -199,16 +201,13 @@ def test_post_outside_a_run_prints(capsys):
         exuvia.post("x" * (timeline.MAX_CHARS + 1))
 
 
-def test_post_inside_a_run_is_capped():
-    exuvia._runtime = {"node": "n", "params": {}}
-    try:
-        for i in range(timeline.MAX_POSTS):
-            exuvia.post(f"post {i}")
-        with pytest.raises(RuntimeError):
-            exuvia.post("one too many")
-        assert len(exuvia._runtime["posts"]) == timeline.MAX_POSTS
-    finally:
-        exuvia._runtime = None
+def test_post_inside_a_run_is_capped(monkeypatch):
+    monkeypatch.setattr(exuvia, "_runtime", {"node": "n", "params": {}})
+    for i in range(timeline.MAX_POSTS):
+        exuvia.post(f"post {i}")
+    with pytest.raises(RuntimeError):
+        exuvia.post("one too many")
+    assert len(exuvia._runtime["posts"]) == timeline.MAX_POSTS
 
 
 def test_what_a_runner_sends_is_checked_again():
