@@ -5,17 +5,14 @@ import { Badge } from "@astryxdesign/core/Badge";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { SideNav, SideNavItem, SideNavSection } from "@astryxdesign/core/SideNav";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
-import { hubApi, type HubListing } from "./api";
+import { HStack } from "@astryxdesign/core/HStack";
+import { hubApi, type HubListing, type HubProject } from "./api";
 import { IconHome, IconPlus, IconSliders } from "./icons";
 import { sortProjects } from "./projectOrder";
 import { useMe } from "./useMe";
 
-/**
- * Where on the hub the page is: its home (with the group open on it, if any),
- * its admin page (whose sections are the admin panel's own links,
- * AdminPage.tsx), or a project's workbench.
- */
-export type HubPlace = { page: "home"; group?: string | null } | { page: "admin" } | { page: "project"; id: string };
+/** Where on the hub the page is: its home, its admin page (whose sections are the admin panel's own links, AdminPage.tsx), or a project's workbench. */
+export type HubPlace = { page: "home" } | { page: "admin" } | { page: "project"; id: string };
 
 export const workbenchUrl = (id: string) => `/p/${encodeURIComponent(id)}/`;
 
@@ -68,11 +65,13 @@ function useListing(given: HubListing | null | undefined): HubListing | null {
 }
 
 /**
- * The hub's left nav, on every page of the hub: its home, then the groups you
- * have a role on (by name), then every project you can open (the one you used
- * last first, by name alone), and last, at its foot, the admin page (for an
- * admin). It folds to a rail of Home's and Admin's icons; the groups and
- * projects show when it is open.
+ * The hub's left nav, on every page of the hub: its home, then the projects
+ * you can open by category, the one you used last first in each, by name
+ * alone. The categories are the groups you have a role on, by name, each
+ * headed by its name with buttons to open it and to start a project in it;
+ * the projects in no group (or in one you have no role on) come after them,
+ * then New group. Last, at its foot, the admin page (for an admin). It folds
+ * to a rail of Home's and Admin's icons; the projects show when it is open.
  *
  * `listing` is the page's own when it has loaded one (the home and admin
  * pages); left out, the nav asks for it (the workbench), and shows nothing to
@@ -81,12 +80,13 @@ function useListing(given: HubListing | null | undefined): HubListing | null {
  *
  * On the home page `onNewProject`, `onNewGroup` and `onOpenGroup` open the
  * page's own dialogs; elsewhere the same items are links to the home page
- * that open them there (`/?new`, `/?newgroup`, `/?group=<id>`).
+ * that open them there (`/?new`, `/?new=<group id>`, `/?newgroup`,
+ * `/?group=<id>`).
  */
 export function HubNav(props: {
   place: HubPlace;
   listing?: HubListing | null;
-  onNewProject?: () => void;
+  onNewProject?: (group: string) => void;
   onNewGroup?: () => void;
   onOpenGroup?: (gid: string) => void;
 }) {
@@ -96,19 +96,47 @@ export function HubNav(props: {
   const [folded, setFolded] = useFolded(place);
   const railOnly = useMediaQuery(RAIL_ONLY);
   if (!listing) return null;
+  const collapsed = railOnly || folded;
 
   // An admin, or the operator (the API token, or a hub nobody signs in to): as the home page decides.
   const isAdmin = !!listing.hub_env?.can_edit || who?.user?.role === "admin";
   const projects = sortProjects(listing.projects, "used");
   const current = place.page === "project" ? place.id : null;
+  // The groups are the nav's categories, by name, each with its projects; the rest come after them.
   const groups = [...(listing.groups ?? [])].sort((a, b) => a.name.localeCompare(b.name));
-  const openGroup = place.page === "home" ? (place.group ?? null) : null;
-  const { onOpenGroup } = props;
+  const inGroup = new Map<string, HubProject[]>(groups.map((g) => [g.id, []]));
+  const ungrouped: HubProject[] = [];
+  for (const p of projects) {
+    const category = p.group ? inGroup.get(p.group.id) : undefined;
+    (category ?? ungrouped).push(p);
+  }
+  const { onOpenGroup, onNewProject } = props;
+
+  const item = (p: HubProject) => (
+    <SideNavItem
+      key={p.id}
+      label={p.name || p.id}
+      href={workbenchUrl(p.id)}
+      isSelected={p.id === current}
+      endContent={p.requests ? <Badge variant="info" label={p.requests} /> : undefined}
+    />
+  );
+  /** New project, in a group (its id) or in none (""). */
+  const newProject = (label: string, group: string) => (
+    <IconButton
+      variant="ghost"
+      size="sm"
+      label={label}
+      tooltip={label}
+      icon={<IconPlus />}
+      {...(onNewProject ? { onClick: () => onNewProject(group) } : { href: group ? `/?new=${encodeURIComponent(group)}` : "/?new" })}
+    />
+  );
 
   return (
     <SideNav
       xstyle={styles.nav}
-      collapsible={{ isCollapsed: railOnly || folded, onCollapsedChange: setFolded, hasButton: !railOnly }}
+      collapsible={{ isCollapsed: collapsed, onCollapsedChange: setFolded, hasButton: !railOnly }}
       footer={
         isAdmin && (
           <SideNavSection title="Hub" isHeaderHidden>
@@ -120,51 +148,41 @@ export function HubNav(props: {
       <SideNavSection title="Home" isHeaderHidden>
         <SideNavItem label="Home" icon={<IconHome />} href="/" isSelected={place.page === "home"} />
       </SideNavSection>
-      <SideNavSection
-        title="Groups"
-        endContent={
-          <IconButton
-            variant="ghost"
-            size="sm"
+      {groups.map((g) => (
+        <SideNavSection
+          key={g.id}
+          title={g.name}
+          endContent={
+            <HStack gap={0} vAlign="center">
+              <IconButton
+                variant="ghost"
+                size="sm"
+                label={`Open ${g.name}`}
+                tooltip="Projects, variables and people"
+                icon={<IconSliders />}
+                {...(onOpenGroup ? { onClick: () => onOpenGroup(g.id) } : { href: groupUrl(g.id) })}
+              />
+              {g.access !== "viewer" && newProject(`New project in ${g.name}`, g.id)}
+            </HStack>
+          }
+        >
+          {(inGroup.get(g.id) ?? []).map(item)}
+        </SideNavSection>
+      ))}
+      <SideNavSection title={groups.length ? "Other projects" : "Projects"} endContent={newProject("New project", "")}>
+        {ungrouped.map(item)}
+      </SideNavSection>
+      {/* Not on the rail, where a bare + wouldn't say what it makes. */}
+      {!collapsed && (
+        <SideNavSection title="New group" isHeaderHidden>
+          <SideNavItem
             label="New group"
-            tooltip="New group"
             icon={<IconPlus />}
+            size="sm"
             {...(props.onNewGroup ? { onClick: props.onNewGroup } : { href: "/?newgroup" })}
           />
-        }
-      >
-        {groups.map((g) => (
-          <SideNavItem
-            key={g.id}
-            label={g.name}
-            isSelected={g.id === openGroup}
-            {...(onOpenGroup ? { onClick: () => onOpenGroup(g.id) } : { href: groupUrl(g.id) })}
-          />
-        ))}
-      </SideNavSection>
-      <SideNavSection
-        title="Projects"
-        endContent={
-          <IconButton
-            variant="ghost"
-            size="sm"
-            label="New project"
-            tooltip="New project"
-            icon={<IconPlus />}
-            {...(props.onNewProject ? { onClick: props.onNewProject } : { href: "/?new" })}
-          />
-        }
-      >
-        {projects.map((p) => (
-          <SideNavItem
-            key={p.id}
-            label={p.name || p.id}
-            href={workbenchUrl(p.id)}
-            isSelected={p.id === current}
-            endContent={p.requests ? <Badge variant="info" label={p.requests} /> : undefined}
-          />
-        ))}
-      </SideNavSection>
+        </SideNavSection>
+      )}
     </SideNav>
   );
 }
