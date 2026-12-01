@@ -15,7 +15,7 @@ import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { api, HUB_PROJECT, type Post, type PostView, type Project, type ProjectView, type TimelinePage as Page } from "./api";
 import { DocMarkdown, useDocs, type DocLinkHandlers } from "./Doc";
 import { IconExpand, IconPost, IconWindow } from "./icons";
-import { byDay, hiddenText, timeOf, triggerText } from "./timeline";
+import { byDay, hiddenText, timeOf, triggerText } from "./timelinePosts";
 import { notifyError } from "./toast";
 import { StateDot } from "./ui/state";
 import { ViewFrame } from "./views/frame";

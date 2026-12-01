@@ -15,7 +15,7 @@ import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { api, type CodeTag, type TagFile } from "./api";
-import { tagNameProblem, tagStatusLabel } from "./tags";
+import { tagNameProblem, tagStatusLabel } from "./tagNames";
 import { language } from "./lang";
 import { ago } from "./util";
 import { useAccess } from "./Access";
