@@ -362,13 +362,23 @@ function NotebookContents(props: {
 }) {
   const { order, cells, scroller } = props;
   const [current, setCurrent] = useState<string | null>(null);
+  // The entry picked here stays the current one until the page is scrolled by
+  // hand: one near the end cannot come up to the line, and would lose to one above it.
+  const held = useRef<string | null>(null);
   useEffect(() => {
     if (!scroller) return;
     let frame = 0;
     const spy = () => {
       frame = 0;
+      if (held.current) return setCurrent(held.current);
       const box = scroller.getBoundingClientRect();
-      const line = box.top + Math.min(120, box.height / 3);
+      // The cells of the last screen can never come up to the line, so over
+      // that last screen of scrolling the line goes down to the foot, and each has its turn.
+      const base = box.top + Math.min(120, box.height / 3);
+      const furthest = scroller.scrollHeight - scroller.clientHeight;
+      const span = Math.min(box.height, furthest);
+      const toFoot = span > 0 ? Math.min(1, Math.max(0, 1 - (furthest - scroller.scrollTop) / span)) : 0;
+      const line = base + toFoot * (box.bottom - 1 - base);
       let at: string | null = null;
       for (const id of order) {
         const el = cells.current.get(id);
@@ -381,14 +391,30 @@ function NotebookContents(props: {
     const onScroll = () => {
       if (!frame) frame = requestAnimationFrame(spy);
     };
+    const byHand = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+    const letGo = () => {
+      held.current = null;
+      onScroll();
+    };
     spy();
     scroller.addEventListener("scroll", onScroll, { passive: true });
+    byHand.forEach((t) => scroller.addEventListener(t, letGo, { passive: true }));
     return () => {
       scroller.removeEventListener("scroll", onScroll);
+      byHand.forEach((t) => scroller.removeEventListener(t, letGo));
       cancelAnimationFrame(frame);
     };
   }, [scroller, order, cells]);
-  return <ContentsPanel sections={props.sections} readme={props.readme} folded={props.folded} current={current} onPick={props.onPick} onClose={props.onClose} />;
+  const { onPick } = props;
+  const pick = useCallback(
+    (e: Entry) => {
+      held.current = e.id;
+      setCurrent(e.id);
+      onPick(e);
+    },
+    [onPick],
+  );
+  return <ContentsPanel sections={props.sections} readme={props.readme} folded={props.folded} current={current} onPick={pick} onClose={props.onClose} />;
 }
 
 /** The project's README.md and its documents, while it has one with something in it; else null. */
