@@ -20,11 +20,12 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { launch } from "../../tools/browser.mjs";
 import { SCALE, Studio, VIEWPORT } from "./studio.mjs";
 
 const VIDEO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const PYTHON = process.platform === "win32" ? "python" : "python3"; // Windows has no python3
 const args = process.argv.slice(2);
 const name = args.find((a, i) => !a.startsWith("--") && !["--scale", "--slow"].includes(args[i - 1]));
 if (!name || !fs.existsSync(path.join(VIDEO, "help", name, "video.mjs"))) {
@@ -63,7 +64,7 @@ fs.rmSync(stage, { recursive: true, force: true });
 fs.mkdirSync(frames, { recursive: true });
 fs.mkdirSync(stage, { recursive: true });
 
-const { default: film } = await import(path.join(dir, "video.mjs"));
+const { default: film } = await import(pathToFileURL(path.join(dir, "video.mjs")).href); // a URL: on Windows a path is no module specifier
 // Headless Chrome's screencast sends frames at the layout's size (1280x720) whatever the page's
 // device scale factor, unless the whole browser is told the scale: hence the flag.
 const browser = await launch({ args: [`--force-device-scale-factor=${scale}`] });
@@ -115,7 +116,7 @@ if (draft || failed) {
 } else {
   // The captions are timed from this take's beats, so each size's take has its own file beside its video.
   const captions = path.join(out, `${base}.srt`);
-  execFileSync("python3", [path.join(VIDEO, "tools", "audio.py"), "--script", scriptPath, "--timeline", path.join(work, "timeline.json"), "--captions", captions, "mix"], { stdio: "inherit" });
+  execFileSync(PYTHON, [path.join(VIDEO, "tools", "audio.py"), "--script", scriptPath, "--timeline", path.join(work, "timeline.json"), "--captions", captions, "mix"], { stdio: "inherit" });
   const target = path.join(out, `${base}.mp4`);
   execFileSync("ffmpeg", [
     "-v", "error", "-y", "-i", silent, "-i", path.join(dir, "audio", "mix.wav"),

@@ -48,7 +48,7 @@ export function triggerText(trigger: string): string {
       schedule: "scheduled",
       cascade: "cascade",
       live: "live refresh",
-      backfill: "backfill",
+      backfill: "replay", // what the workbench calls a backfill: Replay… under Parameters
       manual: "by hand",
       agent: "by the agent",
       mcp: "over MCP",
@@ -56,6 +56,12 @@ export function triggerText(trigger: string): string {
       cli: "exuvia run",
     }[trigger] ?? trigger
   );
+}
+
+/** A run's parameter values in a line, "as_of=2026-11-25, region=EU": which run of the node a post is from. Null when it had none. */
+export function paramsText(params: Record<string, unknown> | null | undefined): string | null {
+  const parts = Object.entries(params ?? {}).map(([name, value]) => `${name}=${typeof value === "string" ? value : JSON.stringify(value)}`);
+  return parts.length ? parts.join(", ") : null;
 }
 
 /** "3 posts from runs someone asked for are hidden." for the filter's note; null when none are. */

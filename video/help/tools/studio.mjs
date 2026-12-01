@@ -18,7 +18,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const HELP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CURSOR = fs.readFileSync(path.join(HELP, "tools", "cursor.js"), "utf8");
@@ -89,9 +89,12 @@ export class Studio {
   }
 
   videoTime(wallMs) {
+    // The opening card is on camera before start(), and a card that doesn't move sends no frame after it:
+    // a frame from before the video is what the video opens on.
+    if (!this.breaks.length) return 0;
     let at = this.breaks[0];
     for (const b of this.breaks) if (b[0] <= wallMs) at = b;
-    return at[1] + (wallMs - at[0]) / 1000 / at[2];
+    return Math.max(0, at[1] + (wallMs - at[0]) / 1000 / at[2]);
   }
 
   duration(id) {
@@ -186,7 +189,7 @@ export class Studio {
 
   /** A title card (card.html): the help video's name and its docs page. */
   async card(params) {
-    const url = new URL(`file://${path.join(HELP, "tools", "card.html")}`);
+    const url = pathToFileURL(path.join(HELP, "tools", "card.html"));
     for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
     const page = await this.newPage(url.href);
     await page.evaluate(() => document.fonts.ready);
