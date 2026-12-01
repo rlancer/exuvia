@@ -380,6 +380,7 @@ function PinnedPostView(props: { post: string; dark: boolean; tall: boolean }) {
         runtime: "react",
         entry: snap.entry,
         reads: snap.reads,
+        docs: snap.docs ?? [],
         files: snap.sources.map((s) => s.path),
         hash: snap.hash,
         parse_error: snap.problem,

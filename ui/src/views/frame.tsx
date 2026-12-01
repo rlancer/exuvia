@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { colorVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { HStack } from "@astryxdesign/core/HStack";
@@ -6,9 +6,13 @@ import { Spinner } from "@astryxdesign/core/Spinner";
 import { Text } from "@astryxdesign/core/Text";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { useAccess } from "../Access";
-import { api, type ProjectView } from "../api";
+import { api, HUB_PROJECT, type Project, type ProjectView } from "../api";
+import { projectRoot } from "../appMode";
+import type { DocLinkHandlers } from "../Doc";
+import { docNameOf, docPathOf } from "../docLinks";
+import { format, type Route } from "../route";
 import { ViewBridge, frameDocument, type FrameStatus, type ViewSource } from "./host";
-import type { Params, ParamsState } from "./protocol";
+import type { OpenKind, Params, ParamsState } from "./protocol";
 
 /*
  * Where a view runs, wherever it is shown: Views mode, a view as an app
@@ -60,6 +64,58 @@ export function useLiveRefresh(view: ProjectView | null, params: Params | null):
     return view.outputs.filter((o) => busy(o.state)).map((o) => o.node);
   }, [view, waiting]);
 }
+
+/** Opens what a view links to (`open`, `<Link>`); rejects with why when there is nothing by that name. */
+export type ViewOpener = (kind: OpenKind, target: string) => Promise<void>;
+
+/**
+ * How the page around a view opens its links: the workbench switches to the
+ * node, view or document, as a `[[doc:…]]` link in a document does. Where
+ * nothing provides one, a link leaves for the workbench at that address.
+ */
+export const ViewOpenContext = createContext<ViewOpener | null>(null);
+
+/** An opener that checks `project` has what is named, then hands it to `to`. */
+export function projectOpener(project: Pick<Project, "nodes" | "views">, to: DocLinkHandlers): ViewOpener {
+  return async (kind, target) => {
+    if (kind === "node") {
+      if (!project.nodes.some((n) => n.name === target)) throw new Error(`No node ${target} in this project.`);
+      return to.onOpenNode(target);
+    }
+    if (kind === "view") {
+      if (!(project.views ?? []).some((v) => v.name === target)) throw new Error(`No view ${target} in this project.`);
+      return to.onOpenView(target);
+    }
+    const path = docPathOf(target);
+    if (!path) throw new Error(`${target} is not a document name: README, plan or research/notes.`);
+    const { docs } = await api.docs();
+    if (!docs.some((d) => d.path === path)) throw new Error(`No document ${docNameOf(path)} in this project.`);
+    to.onOpenDoc(path);
+  };
+}
+
+/** The workbench's address for what a view links to (`#docs/plan`, `#files/nodes/prices.py`, `#views/board`). */
+export function workbenchAddress(kind: OpenKind, target: string, nodeKind: "python" | "sql" = "python"): string {
+  const route: Route =
+    kind === "doc"
+      ? { page: "docs", doc: docNameOf(docPathOf(target) ?? target) }
+      : kind === "view"
+        ? { page: "views", view: target }
+        : { page: "file", path: `nodes/${target}.${nodeKind === "sql" ? "sql" : "py"}` };
+  return projectRoot(HUB_PROJECT) + format(route);
+}
+
+/** Link handlers that leave for the workbench, on what is opened: a view shown as an app (`?app=`). */
+export function workbenchLinks(project: Pick<Project, "nodes">): DocLinkHandlers {
+  const go = (kind: OpenKind, target: string) => {
+    const node = project.nodes.find((n) => n.name === target);
+    location.assign(workbenchAddress(kind, target, node?.kind));
+  };
+  return { onOpenNode: (n) => go("node", n), onOpenView: (v) => go("view", v), onOpenDoc: (path) => go("doc", path) };
+}
+
+/** Without an opener: the workbench at the address, unchecked. */
+const leave: ViewOpener = async (kind, target) => location.assign(workbenchAddress(kind, target));
 
 /** A read node being re-run: its output is on its way. */
 export const busy = (state: string) => state === "running" || state === "queued";
@@ -120,6 +176,8 @@ export function ViewFrame(props: {
   const bridge = useRef<ViewBridge | null>(null);
   const latest = useRef(props);
   latest.current = props;
+  const opener = useRef<ViewOpener>(leave);
+  opener.current = useContext(ViewOpenContext) ?? leave;
   // Someone who can change the project tells the server what the view did:
   // its code runs only here, so this is how the agent learns it crashed.
   const { canEdit } = useAccess();
@@ -137,6 +195,7 @@ export function ViewFrame(props: {
         latest.current.onStatus(s);
       },
       source: p.source,
+      open: (kind, target) => opener.current(kind, target),
     });
     bridge.current = b;
     b.setRefreshing(p.refreshing ?? []);

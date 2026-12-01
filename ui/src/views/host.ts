@@ -4,8 +4,11 @@
  * `table`/`json` only for nodes in the view's `reads`, and sends every data
  * request to the view-scoped routes (`/api/views/{name}/data/{node}`,
  * `/api/views/{name}/query`), which refuse other nodes on the server too.
+ * It reads a document only when the view lists it in `docs`, and opens what
+ * a view links to through the page's own `open` (frame.tsx `ViewOpenContext`).
  */
 import { api, apiUrl, type ProjectView, type ViewData } from "../api";
+import { docNameOf, docPathOf } from "../docLinks";
 import { saveQuery, saveUrl, viewExportUrl } from "../download";
 import {
   CHANNEL,
@@ -14,6 +17,7 @@ import {
   type PackageModules,
   type ErrorPhase,
   type Method,
+  type OpenKind,
   type Params,
   type ParamsState,
   type RequestArgs,
@@ -35,6 +39,7 @@ const BASE_CSS = `
 *{box-sizing:border-box}html,body{margin:0}
 body{background:var(--bg);color:var(--text);font:13px/1.45 var(--sans);-webkit-font-smoothing:antialiased}
 body .vega-embed{display:block}
+a{color:var(--accent)}:where(a.exv-link){text-underline-offset:2px;cursor:pointer}
 .exv-error{margin:16px;padding:10px 12px;border:1px solid var(--failed);border-radius:6px;color:var(--text)}
 .exv-error pre{margin:6px 0 0;font:12px/1.45 var(--mono);white-space:pre-wrap}`;
 
@@ -107,6 +112,8 @@ export interface BridgeOptions {
   onStatus: (s: FrameStatus) => void;
   /** Where the view's files and data come from instead of the view as it is now: a timeline post's view, pinned. */
   source?: ViewSource;
+  /** Open what the view links to (`open`, `<Link>`); rejects with why when there is no such thing. */
+  open: (kind: OpenKind, target: string) => Promise<void>;
 }
 
 /** A view's files and data from somewhere other than the live view routes (a timeline post, pinned). */
@@ -128,6 +135,15 @@ export function splitOutput(name: string): { node: string; part: string | null }
 export function refusal(view: Pick<ProjectView, "name" | "reads">, name: string): string | null {
   const { node } = splitOutput(name);
   return view.reads.includes(node) ? null : `View ${view.name} does not read ${node}: add it to "reads" in view.json.`;
+}
+
+/** The path of a document the view may read (`docs` in view.json), or why it may not. */
+export function docOf(view: Pick<ProjectView, "name" | "docs">, name: string): string {
+  const path = docPathOf(name);
+  if (!path) throw new Error(`${name} is not a document name: README, plan or research/notes.`);
+  if (!(view.docs ?? []).includes(docNameOf(path)))
+    throw new Error(`View ${view.name} does not read the document ${docNameOf(path)}: add it to "docs" in view.json.`);
+  return path;
 }
 
 /** What a `table`/`json` request for `name` reads, or why it cannot. */
@@ -238,7 +254,7 @@ export class ViewBridge {
         ]);
         this.post({
           type: "load",
-          view: { ...got, packages },
+          view: { ...got, docs: this.view.docs ?? [], packages },
           params: this.params,
           dark: this.dark,
           refreshing: this.refreshing,
@@ -272,6 +288,16 @@ export class ViewBridge {
       case "setParams":
         if (source) throw new Error(source.fixed);
         return this.opts.setParams((args as RequestArgs["setParams"]).params);
+      case "open": {
+        const a = args as RequestArgs["open"];
+        await this.opts.open(a.kind, a.target);
+        return null;
+      }
+      case "doc": {
+        // The document as it is now, also in a timeline post's view: documents are not pinned with it.
+        const d = await api.doc(docOf(this.view, (args as RequestArgs["doc"]).name));
+        return { name: d.name, title: d.title, text: d.source };
+      }
       case "query":
         if (source) return source.query((args as RequestArgs["query"]).sql);
         return api.viewQuery(name, (args as RequestArgs["query"]).sql, this.params.params);

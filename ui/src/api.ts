@@ -309,6 +309,8 @@ export interface ProjectView {
   runtime: "react";
   entry: string;
   reads: string[];
+  /** The project documents it shows the text of (`useDoc`), by short name: `README`, `plan`. */
+  docs?: string[];
   /** Pinned on the canvas, rendered live in a card this size; null: a small card under what it reads. */
   canvas?: { width: number; height: number } | null;
   files: string[];
@@ -434,6 +436,7 @@ export interface PostView {
   description: string;
   entry: string;
   reads: string[];
+  docs?: string[];
   hash: string;
   outputs: (ViewOutput & { run_id: string | null })[];
   params: Record<string, unknown>;

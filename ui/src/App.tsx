@@ -29,7 +29,8 @@ import { HistoryBrowser, HistoryRail } from "./History";
 import { TagBrowser } from "./Tags";
 import type { OpenView } from "./Views";
 import { FileTree, HelperEditor } from "./Files";
-import { DocsPage, useDocs } from "./Doc";
+import { DocsPage, useDocs, type DocLinkHandlers } from "./Doc";
+import { projectOpener, ViewOpenContext } from "./views/frame";
 import { TimelinePage, useNewPosts, type TimelineFilter } from "./Timeline";
 import { codeGroup, DownloadMenu } from "./Export";
 import type { FileRef } from "./tree";
@@ -421,6 +422,19 @@ function Workbench() {
     },
     [setMode],
   );
+  // What a view links to (`<Link to="doc:backtest">`) opens here, as a link in a document does.
+  const linkTo = useRef<DocLinkHandlers>(null!);
+  linkTo.current = { onOpenNode: openNode, onOpenView: openView, onOpenDoc: (path) => setMode("doc", path) };
+  const viewOpener = useMemo(
+    () =>
+      project &&
+      projectOpener(project, {
+        onOpenNode: (n) => linkTo.current.onOpenNode(n),
+        onOpenView: (v) => linkTo.current.onOpenView(v),
+        onOpenDoc: (path) => linkTo.current.onOpenDoc(path),
+      }),
+    [project],
+  );
 
   // The command menu (CommandMenu.tsx): Ctrl+K, or ⌘K on a Mac, anywhere, even while typing.
   const [menuOpen, setMenuOpen] = useState(false);
@@ -515,7 +529,7 @@ function Workbench() {
     return out;
   };
 
-  return (
+  const page = (
     <div {...stylex.props(styles.app, embed && styles.appEmbed)}>
       {/* The app bar: where you are, what you do with the project as a whole, and the app's own menus. */}
       {!embed && (
@@ -921,6 +935,7 @@ function Workbench() {
       <Toasts />
     </div>
   );
+  return <ViewOpenContext.Provider value={viewOpener}>{page}</ViewOpenContext.Provider>;
 }
 
 /**

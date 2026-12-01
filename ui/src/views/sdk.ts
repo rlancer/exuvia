@@ -1,18 +1,31 @@
 /**
  * `import { useTable, useQuery, useParams } from "exuvia"` — the API a view's
  * code uses, inside its iframe. Every call is a message to the host page
- * (see protocol.ts); the host answers only for nodes in the view's `reads`.
+ * (see protocol.ts); the host answers only for nodes in the view's `reads`
+ * and documents in its `docs`.
  */
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createElement, useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { DataType, tableFromIPC, type Table } from "apache-arrow";
-import type { DownloadFormat, Method, ParamSpec, Params, ParamsState, RequestArgs, ResultOf, ViewBundle } from "./protocol";
+import {
+  openTarget,
+  type DocText,
+  type DownloadFormat,
+  type Method,
+  type OpenTo,
+  type ParamSpec,
+  type Params,
+  type ParamsState,
+  type RequestArgs,
+  type ResultOf,
+  type ViewBundle,
+} from "./protocol";
 
-export type { Table };
+export type { DocText, OpenTo, Table };
 
 type Call = <M extends Method>(method: M, args: RequestArgs[M]) => Promise<ResultOf[M]>;
 
 interface State {
-  view: { name: string; title: string; reads: string[] };
+  view: { name: string; title: string; reads: string[]; docs: string[] };
   params: ParamsState;
   dark: boolean;
   /** Per read node, bumped when its output is replaced. */
@@ -22,7 +35,7 @@ interface State {
 }
 
 let call: Call = () => Promise.reject(new Error("The view runtime is not connected."));
-let state: State = { view: { name: "", title: "", reads: [] }, params: { params: {}, specs: [] }, dark: false, versions: {}, refreshing: [] };
+let state: State = { view: { name: "", title: "", reads: [], docs: [] }, params: { params: {}, specs: [] }, dark: false, versions: {}, refreshing: [] };
 const listeners = new Set<() => void>();
 const changeListeners = new Set<(nodes: string[]) => void>();
 
@@ -40,7 +53,7 @@ function subscribe(l: () => void): () => void {
 export const internal = {
   connect(fn: Call, view: ViewBundle, params: ParamsState, dark: boolean, refreshing: string[] = []) {
     call = fn;
-    set({ view: { name: view.name, title: view.title, reads: view.reads }, params, dark, refreshing });
+    set({ view: { name: view.name, title: view.title, reads: view.reads, docs: view.docs ?? [] }, params, dark, refreshing });
   },
   refreshing(nodes: string[]) {
     set({ refreshing: nodes });
@@ -86,6 +99,45 @@ export async function query(sql: string): Promise<Table> {
 export async function download(source: string | { sql: string }, format: DownloadFormat = "csv", filename?: string): Promise<void> {
   const what = typeof source === "string" ? { node: source } : { sql: source.sql };
   await call("download", { ...what, format, ...(filename ? { filename } : {}) });
+}
+
+/** A project document's Markdown (`doc("backtest")`), for one the view lists in `docs` in its view.json. */
+export function doc(name: string): Promise<DocText> {
+  return call("doc", { name });
+}
+
+/**
+ * Open a project document, a node or another view, as a `[[doc:…]]` link in
+ * a document does: `open("doc:backtest")`, `open({node: "risk_model"})`.
+ * The page does it (the view's frame cannot leave itself); in a view shown
+ * as an app, it opens the workbench there. Rejects when there is no such thing.
+ */
+export async function open(to: OpenTo): Promise<void> {
+  await call("open", openTarget(to));
+}
+
+/**
+ * A link out of the view: `<Link to="doc:backtest">how this is computed</Link>`,
+ * also `node:<name>` and `view:<name>`. Shows the name when it has no children.
+ * A plain `<a href>` can't do this: the view's sandbox may not navigate the page.
+ */
+export function Link(props: { to: OpenTo; children?: ReactNode; title?: string; className?: string; style?: CSSProperties }) {
+  const { kind, target } = openTarget(props.to);
+  const what = kind === "doc" ? "document" : kind;
+  return createElement(
+    "a",
+    {
+      href: `#${kind}/${encodeURIComponent(target)}`,
+      className: props.className ? `exv-link ${props.className}` : "exv-link",
+      style: props.style,
+      title: props.title ?? `Open the ${what} ${target}`,
+      onClick: (e: { preventDefault(): void }) => {
+        e.preventDefault();
+        void open({ [kind]: target } as OpenTo);
+      },
+    },
+    props.children ?? target,
+  );
 }
 
 /** The run parameters the view is showing, and the declared ones. */
@@ -191,6 +243,11 @@ export function useQuery(sql: string): Loaded<Table> {
   return useLoad(`${sql}|${v}`, () => query(sql));
 }
 
+/** A project document's Markdown, `{name, title, text}`, for one listed in `docs` in the view.json; read when the view opens. */
+export function useDoc(name: string): Loaded<DocText> {
+  return useLoad(`doc|${name}`, () => doc(name));
+}
+
 /** `[values, setParams, declared]` for the run parameters the view shows. */
 export function useParams(): [Params, (p: Params) => Promise<ParamsState>, ParamSpec[]] {
   const s = useStore();
@@ -198,7 +255,7 @@ export function useParams(): [Params, (p: Params) => Promise<ParamsState>, Param
   return [s.params.params, update, s.params.specs];
 }
 
-/** The view's name, title and reads. */
+/** The view's name, title, reads and docs. */
 export function useView(): State["view"] {
   return useStore().view;
 }
