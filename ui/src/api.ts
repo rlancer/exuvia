@@ -646,6 +646,8 @@ export const api = {
     req("POST", "/api/run", { targets, force: false, params: Object.keys(params).length ? params : null }),
   /** Run every stale, new or failed node, at the graph's parameters. */
   runStale: () => req<{ targets: string[] }>("POST", "/api/run", { force: false, params: graphParamsBody() }),
+  /** Run every node, fresh ones too, at the graph's parameters. */
+  runAll: () => req<{ targets: string[] }>("POST", "/api/run", { force: true, params: graphParamsBody() }),
   /** Replay the graph for a list (or date range) of one parameter's values (`POST /api/backfill`). */
   backfill: (b: { param: string; values?: unknown[]; start?: string; end?: string; weekdays?: boolean; targets?: string[] | null; force?: boolean }) =>
     req<Backfill>("POST", "/api/backfill", { ...b, params: graphParamsBody() }),
