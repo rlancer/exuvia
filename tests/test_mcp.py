@@ -34,7 +34,7 @@ def nums():
 TOTAL = "select sum(n) as s from nums\n"
 TOOL_NAMES = {"guide", *(t["name"] for t in TOOLS)}
 HUB_TOOL_NAMES = {
-    "list_projects", "create_project", "list_people", "list_groups", "get_group", "create_group", "update_group",
+    "list_projects", "create_project", "fork_project", "list_people", "list_groups", "get_group", "create_group", "update_group",
     "delete_group", "set_group_member", "set_project_group", "get_project_sharing", "set_project_member",
     "set_project_access",
 }
@@ -267,6 +267,7 @@ def test_a_hub_url_relays_to_every_project(hub_served):
                 dup = await client.call_tool("create_project", {"id": "books"})
                 wrote = await client.call_tool("write_node", {"project": "books", "name": "nums", "kind": "python", "source": SRC})
                 ran = await client.call_tool("run_node", {"project": "books", "name": "nums"})
+                forked = await client.call_tool("fork_project", {"project": "books", "id": "books2"})
                 other = await client.call_tool("list_nodes", {"project": "other"})
                 no_project = await client.call_tool("list_nodes", {})
                 missing = await client.call_tool("list_nodes", {"project": "nope"})
@@ -292,6 +293,9 @@ def test_a_hub_url_relays_to_every_project(hub_served):
     assert not seen["made"].is_error
     assert json.loads(text(seen["made"])) == {"id": "books", "name": "Books", "workbench": f"{hub_served}/p/books/"}
     assert seen["dup"].is_error and "already exists" in text(seen["dup"])
+    forked = json.loads(text(seen["forked"]))
+    assert forked["name"] == "Copy of Books" and forked["forked_from"]["project"] == "books"
+    assert forked["workbench"] == f"{hub_served}/p/books2/"
     assert not seen["wrote"].is_error
     assert not seen["ran"].is_error and json.loads(text(seen["ran"]))["rows"] == 3
     assert json.loads(text(seen["other"])) == []  # each project is its own
@@ -304,7 +308,7 @@ def test_a_hub_url_relays_to_every_project(hub_served):
     assert "ask the user which one" in seen["hub_guide"] and "never the first one listed" in seen["hub_guide"]
     assert "ask them first" in run_schema["properties"]["project"]["description"]
     assert not seen["book_guide"].is_error and "How exuvia works" in text(seen["book_guide"])
-    assert {p["id"]: p["nodes"] for p in seen["listing"]["projects"]} == {"books": 1, "other": 0}
+    assert {p["id"]: p["nodes"] for p in seen["listing"]["projects"]} == {"books": 1, "books2": 1, "other": 0}
 
 
 def test_a_hub_url_organizes_groups(hub_served):
@@ -450,6 +454,7 @@ def test_a_hub_answers_mcp_over_http(hub_served):
             bad_id = await client.call_tool("create_project", {"id": "no spaces"})
             wrote = await client.call_tool("write_node", {"project": "books", "name": "nums", "kind": "python", "source": SRC})
             ran = await client.call_tool("run_node", {"project": "books", "name": "nums"})
+            forked = await client.call_tool("fork_project", {"project": "books", "id": "books2"})
             no_project = await client.call_tool("list_nodes", {})
             missing = await client.call_tool("list_nodes", {"project": "nope"})
             hub_guide = text(await client.call_tool("guide", {}))
@@ -468,6 +473,9 @@ def test_a_hub_answers_mcp_over_http(hub_served):
     assert "no projects yet" in seen["empty"] and "- books: Books" in seen["later"]
     assert json.loads(text(seen["made"])) == {"id": "books", "name": "Books", "workbench": f"{hub_served}/p/books/"}
     assert seen["dup"].is_error and "already exists" in text(seen["dup"])
+    forked = json.loads(text(seen["forked"]))
+    assert forked["name"] == "Copy of Books" and forked["forked_from"]["project"] == "books"
+    assert forked["workbench"] == f"{hub_served}/p/books2/"
     assert seen["bad_id"].is_error and "project ids are" in text(seen["bad_id"])
     assert not seen["wrote"].is_error
     assert not seen["ran"].is_error and json.loads(text(seen["ran"]))["rows"] == 3
@@ -475,7 +483,7 @@ def test_a_hub_answers_mcp_over_http(hub_served):
     assert seen["missing"].is_error and "no project nope" in text(seen["missing"])
     assert "Every project tool takes the project's id" in seen["hub_guide"]
     assert not seen["book_guide"].is_error and "How exuvia works" in text(seen["book_guide"])
-    assert [p["id"] for p in seen["listing"]["projects"]] == ["books"]
+    assert [p["id"] for p in seen["listing"]["projects"]] == ["books", "books2"]
 
     async def one_project():
         async with http_client(f"{hub_served}/p/books/mcp", "s3cret") as client:
