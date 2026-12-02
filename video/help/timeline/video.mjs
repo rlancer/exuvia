@@ -33,12 +33,16 @@ const FROM = "2026-11-16";
 const TO = "2026-11-27";
 const ALERTS = ["2026-11-25", "2026-11-24", "2026-11-23", "2026-11-20"]; // the days above 45%, newest first
 const OLDEST = ALERTS.at(-1);
+// The run date of every run outside the replay. The example's closes are seeded, a day's never changes, so
+// with the date fixed the video shows the same numbers whenever it is recorded: on this day nothing is
+// above 45% (the first run, off camera, posts nothing) and two tickers are above 40% (the run by hand posts).
+const DAY = "2026-11-30";
 
 const EXUVIA_JSON = `{
   "name": "markets",
   "timezone": "America/New_York",
   "params": {
-    "as_of": {"type": "date", "default": "today", "description": "Run date"}
+    "as_of": {"type": "date", "default": "${DAY}", "description": "Run date"}
   },
   "stages": {
     "ingest": {"title": "Ingest", "description": "The tickers and their daily closes", "nodes": ["universe", "prices"]},
@@ -122,9 +126,12 @@ export default async function film(s, { stage }) {
   fs.appendFileSync(path.join(project, ".env"), `OPENROUTER_API_KEY=sk-or-...\nEXUVIA_MODEL=${MODEL}\n`);
   const began = Date.now();
   execFileSync(EXUVIA[0], [...EXUVIA.slice(1), "run", "markets"], { cwd: home, stdio: "ignore" });
-  // How much faster the replay is played, so that it takes about twelve seconds of video on any machine:
-  // a replayed day runs four of the seven nodes this run just ran, and there are ten days.
-  const speed = Math.max(3, Math.min(30, Math.ceil((((Date.now() - began) / 1000) * (4 / 7) * 10) / 12)));
+  // How much faster the replay is played, so that it takes about six seconds of video on any machine,
+  // which is what its line leaves it: a replayed day runs four of the seven nodes this run just ran, there
+  // are ten days, and with the workbench and the camera on the same machine they take twice as long.
+  const replaySeconds = ((Date.now() - began) / 1000) * (4 / 7) * 10 * 2;
+  const speed = Math.max(3, Math.min(120, Math.ceil(replaySeconds / 6)));
+  console.log(`the replay plays at ${speed}x`);
   // The workbench is started off camera: this video is about the timeline, not how it starts.
   const server = spawn(EXUVIA[0], [...EXUVIA.slice(1), "serve", "markets"], { cwd: home, stdio: "ignore" });
   s.children.push(server);
@@ -214,16 +221,16 @@ export default async function film(s, { stage }) {
   // ---- runs that post: a replay of two weeks ---------------------------------------
   const parameters = () => app.getByRole("button", { name: /^Parameters/ });
   await s.beat("replay", async () => {
-    await s.said("open Parameters");
+    // A little ahead of the words: the dialog and its two dates take longer than the rest of the line.
+    await s.said("To get two weeks");
     await s.click(parameters());
     await s.click(app.getByRole("button", { name: "Replay…" }));
     const dialog = app.getByRole("dialog");
     const dates = dialog.getByPlaceholder("Select a date");
-    await s.said("from the sixteenth");
     for (const [i, day] of [FROM, TO].entries()) {
       await s.click(dates.nth(i));
       await s.press("Control+a");
-      await s.type(day, { cps: 12 });
+      await s.type(day, { cps: 16 });
       await s.press("Tab");
     }
     await s.wait(0.6);

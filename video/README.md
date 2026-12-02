@@ -30,8 +30,10 @@ a scene on a word of its line.
 Needs ffmpeg on the PATH and Chrome or Edge (or `CHROME_PATH` naming a
 Chromium). The sound needs network access to `api.elevenlabs.io` (and
 `openrouter.ai` for the fallback) through a proxy that adds the API keys:
-`audio.py` sends a placeholder and reads no key itself. The narration is
-billed by the character, about 1,600 for the whole script.
+`audio.py` sends a placeholder for it to replace. Without that proxy, put
+the keys in the environment (`ELEVENLABS_API_KEY`, and `OPENROUTER_API_KEY`
+for the fallback) and `audio.py` sends those. The narration is billed by
+the character, about 1,600 for the whole script.
 
 ```bash
 cd video
@@ -147,7 +149,10 @@ left showing, not hidden by the script.
 Needs ffmpeg, a Chrome (or `CHROME_PATH`), `uv` and Python 3, and network
 access to PyPI. A video that turns the agent on uses OpenRouter, and the
 voice uses ElevenLabs, both through a proxy that adds the keys, as for the
-overview.
+overview. Without the proxy, `ELEVENLABS_API_KEY` in the environment voices
+the lines, and `OPENROUTER_API_KEY` in the environment of `record.mjs`
+reaches the workbench the video starts (a project's `.env` never replaces a
+variable that is already set), so the agent answers.
 
 ```bash
 cd video
