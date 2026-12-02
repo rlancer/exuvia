@@ -18,17 +18,23 @@ import { AppDialog } from "./ui/AppDialog";
 const NO_GROUP = "(none)";
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+/** "A", "A and B", "A, B and C". */
+const list = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
-/** What a copy still needs before it does what the original does, one line each; empty when nothing. */
-export function forkNotes(r: Pick<ForkResult, "needs" | "paused" | "no_data">): string[] {
+/** What a copy still needs before it does what the original does, one line each; empty when nothing.
+ * `group` is the original's group, whose variables the copy doesn't get either. */
+export function forkNotes(r: Pick<ForkResult, "needs" | "paused" | "no_data">, group?: string): string[] {
   const out: string[] = [];
   if (r.needs.length)
     out.push(
-      `Set ${r.needs.length === 1 ? "a variable" : `${r.needs.length} variables`} again: ${r.needs.join(", ")}. ` +
-        "Secrets, and what the original's group gave it, aren't copied; they wait in Settings, under Environment.",
+      `Set ${list(r.needs)} in Settings, under Environment: a copy doesn't take secrets` +
+        (group ? `, or the variables the original gets from ${group}.` : "."),
     );
   if (r.paused.length)
-    out.push(`${plural(r.paused.length, "schedule")} paused: ${r.paused.join(", ")}. Resume them under Schedule when the copy should run on its own.`);
+    out.push(
+      `${plural(r.paused.length, "schedule")} paused: ${r.paused.join(", ")}. ` +
+        `Resume ${r.paused.length === 1 ? "it" : "them"} under Schedule when the copy should run on its own.`,
+    );
   if (r.no_data.length)
     out.push(`No data yet for ${r.no_data.join(", ")}: it comes from someone's machine (a push or a runner), not from a run here.`);
   return out;
@@ -65,6 +71,7 @@ export function ForkDialog(props: { project: string; name: string; onClose: () =
   const people = !!listing?.sharing?.people;
   const groups = (listing?.groups ?? []).filter((g) => g.access !== "viewer");
   const taken = listing?.projects.map((p) => p.id) ?? [];
+  const sourceGroup = listing?.projects.find((p) => p.id === props.project)?.group?.name;
   const finalId = idEdited ? id : idFromName(name);
   const problem = !finalId
     ? null
@@ -86,7 +93,7 @@ export function ForkDialog(props: { project: string; name: string; onClose: () =
         access: access ?? undefined,
         group: group || undefined,
       });
-      if (forkNotes(r).length) {
+      if (forkNotes(r, sourceGroup).length) {
         setBusy(false);
         setDone(r);
       } else location.assign(workbenchUrl(r.id));
@@ -110,7 +117,7 @@ export function ForkDialog(props: { project: string; name: string; onClose: () =
         }
       >
         <List hasDividers>
-          {forkNotes(done).map((note) => (
+          {forkNotes(done, sourceGroup).map((note) => (
             <ListItem key={note} label={<Text>{note}</Text>} />
           ))}
         </List>

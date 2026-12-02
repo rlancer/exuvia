@@ -55,7 +55,8 @@ type Listing = HubListing;
 /** Which projects the list shows, on a hub where people sign in. */
 type Filter = "all" | "mine" | "shared";
 
-const ROLE_WORD = { viewer: "can view", editor: "can edit", owner: "owner" } as const;
+// Owner, on a project someone else owns, is what an admin has: everything its owner can do.
+const ROLE_WORD = { viewer: "can view", editor: "can edit", owner: "can manage it" } as const;
 
 /** The project list's order, kept in this browser. */
 const SORT_KEY = "exuvia-hub-sort";

@@ -1,0 +1,35 @@
+{
+ "intro": {
+  "duration": 13.74
+ },
+ "view": {
+  "duration": 16.483
+ },
+ "dialog": {
+  "duration": 13.453
+ },
+ "ready": {
+  "duration": 14.028
+ },
+ "copy": {
+  "duration": 12.487
+ },
+ "secret": {
+  "duration": 11.624
+ },
+ "schedule": {
+  "duration": 10.344
+ },
+ "change": {
+  "duration": 10.658
+ },
+ "ran": {
+  "duration": 8.046
+ },
+ "original": {
+  "duration": 13.453
+ },
+ "outro": {
+  "duration": 8.02
+ }
+}

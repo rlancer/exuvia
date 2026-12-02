@@ -38,6 +38,10 @@ const styles = stylex.create({
 export const asker = (origin: string) =>
   origin === "agent" ? "The agent" : origin === "mcp" ? "Your coding agent" : origin === "api" ? "An API client" : origin;
 
+/** A request's title: who asks for which variable; a copy's (origin `fork`) is a variable the original had. */
+export const requestTitle = (r: { name: string; origin: string }) =>
+  r.origin === "fork" ? `Set ${r.name} for this copy` : `${asker(r.origin)} asks you to set ${r.name}`;
+
 /** The form: a new variable (`editing` null) or a change to `editing`. */
 type Draft = { name: string; value: string; secret: boolean; editing: EnvVar | null };
 const EMPTY: Draft = { name: "", value: "", secret: true, editing: null };
@@ -370,8 +374,12 @@ export function EnvEditor(props: {
           <Banner
             key={r.name}
             status="info"
-            title={`${asker(r.origin)} asks you to set ${r.name}`}
-            description={r.reason ? `${r.reason}. You enter the value here; it never passes through the agent.` : "You enter the value here; it never passes through the agent."}
+            title={requestTitle(r)}
+            description={
+              r.origin === "agent" || r.origin === "mcp"
+                ? `${r.reason ? `${r.reason}. ` : ""}You enter the value here; it never passes through the agent.`
+                : r.reason || undefined
+            }
             endContent={
               <HStack gap={1}>
                 <Button size="sm" label="Set it" isDisabled={!!busy} onClick={() => { setErr(null); setFile(null); setDraft({ ...EMPTY, name: r.name }); }} />

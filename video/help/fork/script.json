@@ -1,0 +1,20 @@
+{
+  "title": "Make a copy",
+  "docs": "hub",
+  "voice": "The narration, one segment per beat of video.mjs, in order. `chapter` starts a YouTube chapter there; `pad` is the silence after the line before the next beat may start; a beat also waits for its actions to finish.",
+  "music": false,
+  "tail": 2,
+  "segments": [
+    {"id": "intro", "chapter": "Introduction", "pad": 0.5, "text": "On a hub, anyone who can open a project can make a copy of it: its code, as a new project of their own. Here's what a copy takes, what it leaves behind, and what it needs before it runs like the original."},
+    {"id": "view", "chapter": "A project you can only view", "pad": 0.4, "text": "This is Ben's browser. Markets is Ana's project, and everyone signed in can view it, so Ben can read all of it but not change it. Ben wants to try a lower threshold for the volatility alerts. That doesn't need edit access: it needs a copy."},
+    {"id": "dialog", "chapter": "Make a copy", "pad": 0.4, "text": "The copy icon beside the project's name opens Make a copy. It's in Control K too. The name starts as Copy of Markets, and the id follows the name. Ben keeps this one private."},
+    {"id": "ready", "chapter": "What the copy still needs", "pad": 0.5, "text": "The copy is made, and it says what it still needs. Markets reads a secret, the market data key, and a copy doesn't take secrets. And its schedules start paused, so the copy doesn't fetch alongside the original."},
+    {"id": "copy", "chapter": "Ben's copy", "pad": 0.4, "text": "This is the copy, and it's Ben's, so Run stale is on. The nodes, the volatility board and the docs came along. The runs and outputs didn't, so every node is new."},
+    {"id": "secret", "chapter": "Set the secret", "pad": 0.4, "text": "Settings shows the key, waiting to be set, and where it came from. Ben sets a key for the copy. The service's address was a plain variable, so it came along as it was."},
+    {"id": "schedule", "chapter": "Resume a schedule", "pad": 0.4, "text": "Under Schedule, both scheduled nodes are paused. Ben resumes prices, so the copy fetches its own closes every weekday evening. The alerts can wait."},
+    {"id": "change", "chapter": "Change it and run it", "pad": 0.3, "text": "Now the change. In vol alerts, lower the threshold from forty percent to thirty, and save. Run stale runs the whole graph, with Ben's key."},
+    {"id": "ran", "pad": 0.5, "text": "Every node ran. Prices' log shows the key only as stars, and vol alerts now finds more tickers above the line."},
+    {"id": "original", "chapter": "The original is untouched", "pad": 0.5, "text": "In Ana's browser, Markets is as it was: forty percent, its schedules running, and none of Ben's runs. A copy keeps no link to the original, so neither sees the other's later changes."},
+    {"id": "outro", "chapter": "Where to go next", "pad": 0.8, "text": "That's making a copy. Copying a project, on the hub page of the docs, has the rest, down to the API call."}
+  ]
+}

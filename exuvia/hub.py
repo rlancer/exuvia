@@ -346,7 +346,7 @@ class Hub:
             self._load_author[project_id] = (auth.current_id(), auth.current_uid())
         copy_ws = (await self.get(project_id)).ws
         needs: list[str] = []
-        why = f"set in {origin['name']}; a copy doesn't take its secrets"
+        why = f"{origin['name']} has it as a secret, and a copy doesn't take secrets"
         for r in src.env.rows():
             if not r["secret"] and r["readable"]:
                 copy_ws.env.set(r["name"], r["value"], False, auth.current_id())
@@ -354,7 +354,7 @@ class Hub:
                 needs.append(r["name"])
         group, inherited = src.inherited_vars()
         if group is not None:
-            why = f"{origin['name']} gets it from group {group['name']}"
+            why = f"{origin['name']} gets it from the group {group['name']}, and a copy doesn't take a group's variables"
             for v in inherited:
                 if v["source"] == "group" and not v["overridden"] and v["name"] not in needs:
                     if copy_ws.request_env_var(v["name"], why, "fork")["status"] == "requested":
