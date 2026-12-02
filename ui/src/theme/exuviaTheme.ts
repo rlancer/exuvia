@@ -113,6 +113,8 @@ export const exuviaTheme = defineTheme({
     "--exuvia-canvas-dot": ["#d6d2c6", "#26282d"],
     /** The accent, pointed at. */
     "--exuvia-accent-hover": pair(BRAND.accentHover),
+    /** A field set into a bar: a faint shadow along its top inside edge. */
+    "--exuvia-shadow-inset": "inset 0 1px 3px light-dark(rgba(20, 20, 20, 0.12), rgba(0, 0, 0, 0.6))",
   },
 
   components: {

@@ -144,12 +144,14 @@ export const exuviaTheme = {
   localTokens: {
     "--exuvia-code-background": "light-dark(#fbfaf7, #141518)",
     "--exuvia-canvas-dot": "light-dark(#d6d2c6, #26282d)",
-    "--exuvia-accent-hover": "light-dark(#2f5fc4, #94b5ff)"
+    "--exuvia-accent-hover": "light-dark(#2f5fc4, #94b5ff)",
+    "--exuvia-shadow-inset": "inset 0 1px 3px light-dark(rgba(20, 20, 20, 0.12), rgba(0, 0, 0, 0.6))"
   },
   __localTokenOwners: {
     "--exuvia-code-background": "exuvia",
     "--exuvia-canvas-dot": "exuvia",
-    "--exuvia-accent-hover": "exuvia"
+    "--exuvia-accent-hover": "exuvia",
+    "--exuvia-shadow-inset": "exuvia"
   },
   __localTokenLineage: ["exuvia"],
   components: {
