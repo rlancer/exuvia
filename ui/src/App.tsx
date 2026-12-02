@@ -142,6 +142,8 @@ function Workbench() {
   const [cfg, setCfg] = useState<{ ai_enabled: boolean; model: string } | null>(null);
   const [selected, setSelected] = useState<string | null>(start.node ?? null);
   const [logs, setLogs] = useState<Record<string, string>>({});
+  // Counts the "timeline" events: a run's posts are kept a moment after the run is seen to finish.
+  const [postTick, setPostTick] = useState(0);
   const [flash, setFlash] = useState<Record<string, number>>({});
   const [newOpen, setNewOpen] = useState(false);
   // The agent panel: as it was left, else open where there is room beside the graph.
@@ -265,6 +267,7 @@ function Workbench() {
     es.onmessage = (m) => {
       const e = JSON.parse(m.data);
       if (e.type === "graph" || e.type === "run" || e.type === "timeline" || e.type === "hello") refreshSoon();
+      if (e.type === "timeline") setPostTick((n) => n + 1);
       if (e.type === "log") setLogs((l) => ({ ...l, [e.run_id]: (l[e.run_id] ?? "") + e.text }));
       if (e.type === "packages" || e.type === "hello") refreshPkgs();
       if (e.type === "env" || e.type === "hello") refreshEnv();
@@ -811,6 +814,7 @@ function Workbench() {
                         node={sel}
                         nodes={nodes}
                         logs={logs}
+                        postTick={postTick}
                         dark={dark}
                         aiEnabled={aiOn}
                         onAskAI={askAI}

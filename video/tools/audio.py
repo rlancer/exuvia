@@ -18,9 +18,11 @@ tools/render.mjs puts under the picture) and out/exuvia-overview.srt
 
 The narration is ElevenLabs text to speech, the music its music endpoint
 (with OpenRouter's Lyria as the fallback when the account has no music). The
-API keys are not read here: the network proxy this runs behind adds them, so
-the requests carry a placeholder. EXUVIA_VIDEO_VOICE_ID picks the voice
-(default Matilda), EXUVIA_VIDEO_VOICE_MODEL the model (default eleven_v4).
+API keys come from the network proxy this runs behind, which adds them to
+requests that carry a placeholder; without that proxy, ELEVENLABS_API_KEY
+and OPENROUTER_API_KEY in the environment are sent instead.
+EXUVIA_VIDEO_VOICE_ID picks the voice (default Matilda),
+EXUVIA_VIDEO_VOICE_MODEL the model (default eleven_v4).
 A help video (help/<name>/script.json, see help/tools/record.mjs) uses the
 same voice: --script names its script, its audio/ folder sits beside it, its
 captions go to out/help/<name>.srt (or wherever --captions says), and it has
@@ -63,9 +65,10 @@ OUT = VIDEO / "out" / "help" if HELP else VIDEO / "out"
 CAPTIONS = option("captions") or OUT / (f"{SCRIPT.parent.name}.srt" if HELP else "exuvia-overview.srt")
 ELEVENLABS = "https://api.elevenlabs.io/v1"
 OPENROUTER = "https://openrouter.ai/api/v1"
-# The proxy replaces these with the real keys; nothing secret is in this file or its environment.
-ELEVENLABS_HEADERS = {"xi-api-key": "proxy-injected"}
-OPENROUTER_HEADERS = {"Authorization": "Bearer proxy-injected"}
+# The proxy replaces the placeholders with the real keys. Where there is no proxy, the keys are read
+# from the environment; none is ever in this file.
+ELEVENLABS_HEADERS = {"xi-api-key": os.environ.get("ELEVENLABS_API_KEY") or "proxy-injected"}
+OPENROUTER_HEADERS = {"Authorization": f"Bearer {os.environ.get('OPENROUTER_API_KEY') or 'proxy-injected'}"}
 VOICE = os.environ.get("EXUVIA_VIDEO_VOICE_ID", "XrExE9yKIg1WjnnlVkGX")  # Matilda
 VOICE_MODEL = os.environ.get("EXUVIA_VIDEO_VOICE_MODEL", "eleven_v4")
 LYRIA = os.environ.get("EXUVIA_VIDEO_MUSIC_MODEL", "google/lyria-3-pro-preview")

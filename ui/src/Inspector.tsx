@@ -44,6 +44,8 @@ export function Inspector(props: {
   node: GraphNode;
   nodes: GraphNode[];
   logs: Record<string, string>;
+  /** Goes up each time a run's posts are kept, which is after the run has finished. */
+  postTick: number;
   dark: boolean;
   onDeleted: () => void;
   onAskAI: (prompt: string) => void;
@@ -58,7 +60,7 @@ export function Inspector(props: {
   onCollapse?: () => void;
   down?: boolean;
 }) {
-  const { node, logs, dark, onDeleted, onAskAI, onInstall, installing } = props;
+  const { node, logs, postTick, dark, onDeleted, onAskAI, onInstall, installing } = props;
   // A viewer of a shared project reads the node but changes nothing (sharing.py).
   const { canEdit } = useAccess();
   const aiEnabled = props.aiEnabled && canEdit;
@@ -344,7 +346,7 @@ export function Inspector(props: {
           </div>
         )}
         {tab === "data" && <DataTab node={node} dark={dark} canPrompt={aiEnabled} />}
-        {tab === "runs" && <RunsTab node={node} logs={logs} />}
+        {tab === "runs" && <RunsTab node={node} logs={logs} postTick={postTick} />}
         {tab === "history" && (
           <HistoryBrowser
             filter={{ node: node.name }}
@@ -492,7 +494,7 @@ function postedText(posts: Post[]): string {
   return `Posted “${first.trim().slice(0, 80)}”${more}${view}${hidden}`;
 }
 
-function RunsTab({ node, logs }: { node: GraphNode; logs: Record<string, string> }) {
+function RunsTab({ node, logs, postTick }: { node: GraphNode; logs: Record<string, string>; postTick: number }) {
   const [runs, setRuns] = useState<RunRow[]>([]);
   const [sel, setSel] = useState<string | null>(null);
   const [detail, setDetail] = useState<RunRow | null>(null);
@@ -503,9 +505,10 @@ function RunsTab({ node, logs }: { node: GraphNode; logs: Record<string, string>
       setSel((s) => (s && r.some((x) => x.id === s) ? s : r[0]?.id ?? null));
     });
   }, [node.name, tick]);
-  // What each run posted to the timeline (exuvia.post), by hand or not.
+  // What each run posted to the timeline (exuvia.post), by hand or not. A run's posts are kept after it
+  // has finished, with a line in its log, so they are read again when that happens (postTick), not only
+  // when the run ends: the node's own "posted" doesn't move for a post of a run by hand.
   const [posts, setPosts] = useState<Map<string, Post[]>>(new Map());
-  const postTick = `${node.posted?.at ?? ""}:${tick}`;
   useEffect(() => {
     let live = true;
     api.timeline({ nodes: [node.name], byHand: true, limit: 100 }).then(
@@ -520,11 +523,11 @@ function RunsTab({ node, logs }: { node: GraphNode; logs: Record<string, string>
     return () => {
       live = false;
     };
-  }, [node.name, postTick]);
+  }, [node.name, tick, postTick]);
   useEffect(() => {
     if (sel) api.runDetail(sel).then(setDetail);
     else setDetail(null);
-  }, [sel, tick]);
+  }, [sel, tick, postTick]);
   if (!runs.length)
     return (
       <div {...stylex.props(styles.center)}>
