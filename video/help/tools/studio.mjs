@@ -162,10 +162,17 @@ export class Studio {
 
   /**
    * Another browser window with its own cookies, for a second person signed in beside the first
-   * (pass it to newPage as `context`). `label` names it in a corner of each of its pages.
+   * (pass it to newPage as `context`). `label` names it in a corner of each of its pages. `headers` go
+   * with each of its requests: who the person is, as a sign-in proxy in front of a hub would say
+   * (EXUVIA_AUTH=headers), for a hub filmed without one.
    */
-  async window({ label } = {}) {
-    const context = await this.browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: this.scale, colorScheme: "dark" });
+  async window({ label, headers } = {}) {
+    const context = await this.browser.newContext({
+      viewport: VIEWPORT,
+      deviceScaleFactor: this.scale,
+      colorScheme: "dark",
+      ...(headers ? { extraHTTPHeaders: headers } : {}),
+    });
     await context.addInitScript(CURSOR);
     if (label) {
       await context.addInitScript((text) => {

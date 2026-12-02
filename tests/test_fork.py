@@ -147,7 +147,7 @@ def test_a_fork_copies_the_code_and_nothing_that_acts_for_the_original(open_hub)
     env = hub.get("/p/mine/api/env").json()
     assert [(v["name"], v["value"], v["secret"]) for v in env["variables"]] == [("REGION", "eu", False)]
     assert [(q["name"], q["origin"]) for q in env["requests"]] == [("FRED_API_KEY", "fork")]
-    assert "Sales" in env["requests"][0]["reason"]
+    assert env["requests"][0]["reason"] == "Sales has it as a secret, and a copy doesn't take secrets"
     ws = hub.app.state.hub._ctxs["mine"].ws
     assert not any(r["name"] == "FRED_API_KEY" for r in ws.store.env_vars())
 
@@ -221,7 +221,8 @@ def test_a_fork_leaves_the_group_and_asks_for_its_variables(people_hub):
     env = hub.get("/p/bobs/api/env", headers=BOB).json()
     assert env["group"] is None and env["inherited"] == []
     assert sorted(q["name"] for q in env["requests"]) == ["SHARED_TOKEN", "WAREHOUSE"]
-    assert "Research" in env["requests"][0]["reason"]
+    reason = {q["name"]: q["reason"] for q in env["requests"]}["SHARED_TOKEN"]
+    assert reason == "Sales gets it from the group Research, and a copy doesn't take a group's variables"
 
     # Into a group needs editor on it, as creating a project there does.
     assert hub.post("/api/projects/src/fork", json={"id": "x", "group": gid}, headers=BOB).status_code == 404

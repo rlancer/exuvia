@@ -192,16 +192,20 @@ that exports `async function film(studio, { stage })`; `getting-started`
 shows the pieces.
 
 A video of a change that isn't released yet runs the checkout instead of
-`uvx exuvia`: `project-docs` and `timeline` read the command from `EXUVIA`
-(`EXUVIA="uv run --project /path/to/exuvia exuvia"`, after `mise run
-ui-build` there). Those two start the workbench off camera and show no
+`uvx exuvia`: `project-docs`, `timeline` and `fork` read the command from
+`EXUVIA` (`EXUVIA="uv run --project /path/to/exuvia exuvia"`, after `mise
+run ui-build` there). Those three start exuvia off camera and show no
 terminal, so they also record on Windows; the terminal is bash in a
 pseudo-terminal, which Windows doesn't have.
 
 Two people signed in at once each get a browser window of their own:
 `studio.window({ label })` is a context with its own cookies, its pages
 made with `newPage(url, { context })`, and the label names whose window
-is on screen. The hub videos (`deploy-hub`, then `team` and `data-api`,
+is on screen. `studio.window({ label, headers })` also sends `headers`
+with each of the window's requests: `fork` runs `exuvia hub` with
+`EXUVIA_AUTH=headers` and no proxy in front, and each window says who
+its person is the way a sign-in proxy would (`fork/hub.mjs`), so it needs
+no Docker. The hub videos (`deploy-hub`, then `team` and `data-api`,
 which start from the hub `deploy-hub` ends with, `deploy-hub/hub.mjs`)
 run `deploy/compose.yaml` for real, so they need a running Docker daemon
 with Compose, and the network to pull the published images.

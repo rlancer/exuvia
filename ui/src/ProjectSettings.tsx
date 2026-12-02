@@ -11,7 +11,7 @@ import { List, ListItem } from "@astryxdesign/core/List";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { api, type EnvState, type GraphNode, type PackagesState, type StorageState } from "./api";
-import { asker } from "./EnvDialog";
+import { asker, requestTitle } from "./EnvDialog";
 import { STATUS } from "./PackagesDialog";
 import { places } from "./Storage";
 import { IconClock, IconDisk, IconKey, IconPackage } from "./icons";
@@ -176,7 +176,7 @@ function EnvSection({ env, onEnv, onManage }: { env: EnvState | null; onEnv: (s:
           <Banner
             key={r.name}
             status="info"
-            title={`${asker(r.origin)} asks you to set ${r.name}`}
+            title={requestTitle(r)}
             description={r.reason || undefined}
             endContent={
               <HStack gap={1}>
@@ -194,7 +194,7 @@ function EnvSection({ env, onEnv, onManage }: { env: EnvState | null; onEnv: (s:
                 label={<Text type="code">{v.name}</Text>}
                 endContent={
                   <Text type="supporting" color="secondary">
-                    {v.secret ? "Secret" : "Value"}
+                    {v.secret ? "Secret" : "Plain"}
                   </Text>
                 }
               />

@@ -18,7 +18,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { api, type Column, type GraphNode, type Post, type RunRow } from "./api";
 import { ago, dur, fmtNum, until } from "./util";
-import { IconChevronRight, IconClock, IconPlay, IconSpark, IconTrash, MOD } from "./icons";
+import { IconChevronRight, IconClock, IconPlay, IconRerun, IconSpark, IconTrash, MOD } from "./icons";
 import { failed } from "./toast";
 import { HistoryBrowser } from "./History";
 import { useAccess } from "./Access";
@@ -191,10 +191,12 @@ export function Inspector(props: {
               />
             )}
             {canEdit && node.partition_by && (
-              <Button
-                variant="secondary"
+              // An icon, so a short name isn't cut to a letter or two beside it in a narrow inspector.
+              <IconButton
+                variant="ghost"
                 label="Full refresh"
-                tooltip="Rebuild the output from nothing: what the run returns becomes all of it"
+                tooltip="Full refresh: rebuild the output from nothing, so what the run returns becomes all of it"
+                icon={<IconRerun />}
                 isDisabled={busy || running || !!node.parse_error}
                 onClick={() => setConfirmRefresh(true)}
               />
