@@ -1325,7 +1325,24 @@ export const hubApi = {
   remove: async (id: string) => {
     await sendTo("DELETE", `/api/projects/${encodeURIComponent(id)}`);
   },
+  /** A copy of `source`'s code as a new project the caller owns (exuvia/hub.py Hub.fork). */
+  fork: async (source: string, b: { id: string; name?: string; access?: GeneralAccess; group?: string }) =>
+    (await sendTo("POST", `/api/projects/${encodeURIComponent(source)}/fork`, b)).json() as Promise<ForkResult>,
 };
+
+/** `POST /api/projects/<id>/fork`: the copy, and what it still needs. */
+export interface ForkResult {
+  id: string;
+  name: string;
+  forked_from: { project: string; name: string; revision: string | null };
+  /** Variables to set again: the original's secrets and what its group gave it (asked for in the copy's Environment). */
+  needs: string[];
+  /** Scheduled nodes, paused in the copy. */
+  paused: string[];
+  /** Push and runs_on nodes: their data comes from someone's machine. */
+  no_data: string[];
+  group?: GroupRef | null;
+}
 
 /** A saved conversation, as the list of past chats shows it. */
 export interface AgentChat {

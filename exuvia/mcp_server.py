@@ -21,7 +21,7 @@ Three ways to reach projects:
   workbench.
 * ``exuvia mcp --url HUB``: a hub's address (its ``/healthz`` says ``"mode":
   "hub"``) relays to every project on it: ``list_projects`` and
-  ``create_project``, the tools that organize the hub (groups, moving a
+  ``create_project`` and ``fork_project``, the tools that organize the hub (groups, moving a
   project between groups, sharing; ORGANIZE_TOOLS), and each project tool
   takes a ``project`` argument.
 
@@ -105,6 +105,30 @@ HUB_TOOLS: list[dict[str, Any]] = [
                 },
             },
             "required": ["id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "fork_project",
+        "description": (
+            "Copy a project's code into a new project the user owns, to change without touching the original. "
+            "Only the code comes along: no run history or outputs, no secrets (their names are asked for in the "
+            "copy's environment), no group or sharing, and every schedule starts paused. Returns what the copy "
+            "still needs. Ask the user before making one they did not ask for."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "project": {"type": "string", "description": "The project to copy, as list_projects shows it."},
+                "id": {"type": "string", "description": "The copy's id: 1-64 letters, digits, `-` or `_`."},
+                "name": {"type": "string", "description": "The copy's display name (default: \"Copy of <name>\")."},
+                "group": {"type": "string", "description": "A group id (list_groups) to start it in; needs editor on the group."},
+                "access": {
+                    "type": "string", "enum": ["private", "view", "edit"],
+                    "description": "On a hub with sharing: what everyone else signed in gets (default: the hub's).",
+                },
+            },
+            "required": ["project", "id"],
             "additionalProperties": False,
         },
     },
@@ -247,7 +271,7 @@ ORGANIZE_TOOLS: list[dict[str, Any]] = [
 ]
 HUB_TOOLS += ORGANIZE_TOOLS
 # The hub tools answered through the hub's HTTP API (hub_api_call).
-HUB_API_TOOLS = {"create_project", *(t["name"] for t in ORGANIZE_TOOLS)}
+HUB_API_TOOLS = {"create_project", "fork_project", *(t["name"] for t in ORGANIZE_TOOLS)}
 HUB_GUIDE_TOOL = {
     "name": "guide",
     "description": (
@@ -382,6 +406,9 @@ async def hub_api_call(name: str, args: dict[str, Any], request: HubRequest, bas
         if name == "create_project":
             method, path = "POST", "/api/projects"
             body = {k: arg(k, k == "id") for k in ("id", "name", "template", "group", "access") if args.get(k) is not None or k == "id"}
+        elif name == "fork_project":
+            method, path = "POST", f"/api/projects/{project()}/fork"
+            body = {k: arg(k, k == "id") for k in ("id", "name", "group", "access") if args.get(k) is not None or k == "id"}
         elif name == "list_people":
             limit = args.get("limit", 20)
             if isinstance(limit, bool) or not isinstance(limit, int):
@@ -432,7 +459,7 @@ async def hub_api_call(name: str, args: dict[str, Any], request: HubRequest, bas
             status, answer = await request(method, path.rsplit("/", 1)[0] + "/" + quote(user_principal(uid), safe=""), None, None)
     if not 200 <= status < 300:
         return False, _api_error(status, answer)
-    if name == "create_project" and isinstance(answer, dict) and "id" in answer:
+    if name in ("create_project", "fork_project") and isinstance(answer, dict) and "id" in answer:
         answer = {**answer, "workbench": f"{base_url}/p/{answer['id']}/"}
     return True, json.dumps(answer, indent=1)
 

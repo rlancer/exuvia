@@ -135,11 +135,12 @@ def params_key(params: dict[str, Any]) -> str:
 class Workspace:
     def __init__(
         self, root: str | Path, origin: str = "load", packages_store: Path | None = None, npm_store: Path | None = None,
-        pool: WarmPool | None = None,
+        pool: WarmPool | None = None, author: tuple[str | None, str | None] = (None, None),
     ):
         """``origin`` labels code found changed since the last recorded
         revision when the project loads (a template applied, an import, edits
-        made while nothing was watching). ``packages_store`` is where a
+        made while nothing was watching), and ``author`` (name, user id) who
+        made it, when someone did (a fork: Hub.fork). ``packages_store`` is where a
         server shared by many projects (a hub) keeps their package installs
         (see packages.py), and ``npm_store`` the modules its views' npm
         packages are made of (npm.py); without them the project keeps its own.
@@ -166,7 +167,7 @@ class Workspace:
         self._sql_tables: tuple[tuple[int, str], list[dict[str, Any]]] | None = None
         self._sql_tables_lock = threading.Lock()
         self.graph: Graph = self.project.load()
-        self.record_code(origin)
+        self.record_code(origin, author=author[0], author_user=author[1])
         self._node_locks: dict[tuple[str, str], asyncio.Lock] = {}
         self._slots = asyncio.Semaphore(MAX_PARALLEL)
         self._inflight: dict[tuple[str, str], str] = {}  # (node, params_key) -> run_id

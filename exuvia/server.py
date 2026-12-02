@@ -271,6 +271,13 @@ class ProjectCreate(BaseModel):
     group: str | None = None
 
 
+class ProjectFork(BaseModel):
+    id: str  # the copy's id
+    name: str | None = None  # default: "Copy of <the original's name>"
+    access: str | None = None  # as ProjectCreate's
+    group: str | None = None  # as ProjectCreate's
+
+
 class SharingPatch(BaseModel):
     general: str | None = None  # private | view | edit
     owner: str | None = None  # a user id: hand the project over
@@ -2777,6 +2784,28 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
 
     hub.visible = visible_projects  # the hub's MCP lists the same projects (mcp_http.py)
 
+    def check_new_group(group: str | None) -> None:
+        """A group to start a new project in. Checked before the project
+        exists, as putting one in the group later would be: the creator owns
+        it, and must edit the group."""
+        if group is None:
+            return
+        role = hub.groups.role(group, auth.current())
+        if role is None:
+            raise HTTPException(404, f"no group {group}")
+        if not at_least(role, "editor"):
+            raise HTTPException(403, f"only an editor of group {hub.groups.describe(group)['name']} can add projects to it")
+
+    async def started(project: str, group: str | None, out: dict[str, Any]) -> dict[str, Any]:
+        """A project just made: noted as its creator's work (it heads their
+        Recently worked on), and put in ``group``."""
+        await asyncio.to_thread(note_use, project, "owner")
+        if group is not None:
+            hub.groups.set_project_group(project, group, by=auth.current_uid())
+            hub.env_changed([project])
+            out["group"] = hub.groups.group_of(project, fresh=True)
+        return out
+
     @app.post("/api/projects")
     async def project_create(body: ProjectCreate) -> dict[str, Any]:
         ident = auth.current()
@@ -2785,28 +2814,37 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
         if body.owner is not None and ident is not None and ident.role != "admin":
             raise HTTPException(403, "only an admin (or the hub's API token) can create a project for someone else")
         group = body.group or None
-        if group is not None:
-            # Checked before the project exists, as putting one in the group
-            # later would be: the creator owns it, and must edit the group.
-            role = hub.groups.role(group, ident)
-            if role is None:
-                raise HTTPException(404, f"no group {group}")
-            if not at_least(role, "editor"):
-                raise HTTPException(
-                    403, f"only an editor of group {hub.groups.describe(group)['name']} can add projects to it")
+        check_new_group(group)
         try:
             await hub.create(body.id, body.name, body.template, access=body.access, owner=body.owner)
         except FileExistsError as e:
             raise HTTPException(409, f"project {body.id} already exists") from e
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
-        out = {"id": body.id, "name": (await hub.get(body.id)).ws.project.name}
-        # Whoever creates it worked on it: it heads their Recently worked on.
-        await asyncio.to_thread(note_use, body.id, "owner")
-        if group is not None:
-            hub.groups.set_project_group(body.id, group, by=auth.current_uid())
-            hub.env_changed([body.id])
-            out["group"] = hub.groups.group_of(body.id, fresh=True)
+        return await started(body.id, group, {"id": body.id, "name": (await hub.get(body.id)).ws.project.name})
+
+    @app.post("/api/projects/{project}/fork")
+    async def project_fork(project: str, body: ProjectFork) -> dict[str, Any]:
+        """A copy of the project's code as a new project, owned by whoever
+        asks (Hub.fork): anyone who can open the project and is signed in."""
+        ident = auth.current()
+        await asyncio.to_thread(require, project, "viewer")
+        if ident is not None and not ident.uid:
+            raise HTTPException(403, "sign in to make a copy: it is a project of your own")
+        group = body.group or None
+        check_new_group(group)
+        try:
+            out = await hub.fork(project, body.id, body.name, access=body.access)
+        except FileExistsError as e:
+            raise HTTPException(409, f"project {body.id} already exists") from e
+        except KeyError as e:
+            raise HTTPException(404, f"no project {project}") from e
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        out = await started(body.id, group, out)
+        if group is not None:  # what the group gives it is no longer needed
+            waiting = {r["name"] for r in (await hub.get(body.id)).ws.env_state()["requests"]}
+            out["needs"] = [n for n in out["needs"] if n in waiting]
         return out
 
     @app.put("/api/projects/{project}/template")

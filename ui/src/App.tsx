@@ -40,7 +40,7 @@ import { SearchField } from "./SearchField";
 import { HubNav } from "./HubNav";
 import { useColorMode } from "./theme/colorMode";
 import { Brand, Mark } from "./Brand";
-import { IconChevronDown, IconChevronRight, IconRerun, IconClock, IconClose, IconCode, IconDisk, IconDoc, IconFolder, IconGraph, IconKey, IconLayers, IconNotebook, IconPackage, IconSliders, IconSpark, IconTag, IconMoon, IconPlay, IconPlus, IconPost, IconShare, IconSun, IconWindow } from "./icons";
+import { IconChevronDown, IconChevronRight, IconRerun, IconClock, IconClose, IconCode, IconCopy, IconDisk, IconDoc, IconFolder, IconGraph, IconKey, IconLayers, IconNotebook, IconPackage, IconSliders, IconSpark, IconTag, IconMoon, IconPlay, IconPlus, IconPost, IconShare, IconSun, IconWindow } from "./icons";
 import type { Command } from "./commands";
 import { StateDot } from "./ui/state";
 import { failed, Toasts } from "./toast";
@@ -60,6 +60,7 @@ function envOf(hash: string): { name?: string } | null {
 // mode, the Settings tab and its pages, and the dialogs.
 const Views = lazy(() => import("./Views").then((m) => ({ default: m.Views })));
 const ShareDialog = lazy(() => import("./Share").then((m) => ({ default: m.ShareDialog })));
+const ForkDialog = lazy(() => import("./ForkDialog").then((m) => ({ default: m.ForkDialog })));
 const NewNodeDialog = lazy(() => import("./NewNodeDialog").then((m) => ({ default: m.NewNodeDialog })));
 const PackagesDialog = lazy(() => import("./PackagesDialog").then((m) => ({ default: m.PackagesDialog })));
 const EnvDialog = lazy(() => import("./EnvDialog").then((m) => ({ default: m.EnvDialog })));
@@ -134,8 +135,11 @@ export default function App() {
 function Workbench() {
   const { canEdit, access: acc } = useAccess();
   const [sharing, setSharing] = useState(false);
+  const [forking, setForking] = useState(false);
   // Sharing is managed through the hub's API, which a share link alone doesn't open.
   const canShare = !!HUB_PROJECT && !!acc?.sharing && !(acc.link && !acc.user);
+  // A copy is a project of your own: anyone who can open this one, but not someone a share link let in.
+  const canFork = !!HUB_PROJECT && !!acc && acc.role !== null && !(acc.link && !acc.user);
   const [project, setProject] = useState<Project | null>(null);
   // The documents, for the Docs tab's count (and read again with every change to the project).
   const docs = useDocs(project);
@@ -489,6 +493,7 @@ function Workbench() {
       add({ id: "environment", label: "Environment variables", group: "Actions", icon: <IconKey />, keywords: ["env", "secrets", "keys"], run: () => setEnvOpen({}) });
     }
     add(canShare && { id: "share", label: "Share", group: "Actions", icon: <IconShare />, keywords: ["access", "invite"], run: () => setSharing(true) });
+    add(canFork && { id: "fork", label: "Make a copy", group: "Actions", icon: <IconCopy />, keywords: ["fork", "duplicate", "clone"], run: () => setForking(true) });
     add({ id: "theme", label: dark ? "Light theme" : "Dark theme", group: "Actions", icon: dark ? <IconSun /> : <IconMoon />, keywords: ["theme", "dark", "light", "mode"], run: toggleTheme });
     add(
       agentOpen
@@ -550,6 +555,15 @@ function Workbench() {
               />
             )}
             <DownloadMenu title="Download the project's code" groups={[codeGroup({ title: "Project" })]} />
+            {canFork && (
+              <IconButton
+                variant="ghost"
+                label="Make a copy"
+                tooltip="Make a copy: its code, as a project of your own"
+                icon={<IconCopy />}
+                onClick={() => setForking(true)}
+              />
+            )}
           </HStack>
           <span {...stylex.props(styles.grow)} />
           {/* The app: search and commands, help, the theme, and who is signed in. */}
@@ -904,6 +918,7 @@ function Workbench() {
             onClose={() => setSharing(false)}
           />
         )}
+        {forking && HUB_PROJECT && <ForkDialog project={HUB_PROJECT} name={project?.name ?? HUB_PROJECT} onClose={() => setForking(false)} />}
         {pkgOpen && <PackagesDialog state={pkgs} onChange={setPkgs} onClose={() => setPkgOpen(false)} />}
         {envOpen && (
           <EnvDialog

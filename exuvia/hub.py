@@ -90,6 +90,8 @@ class Hub:
         self._export_path: Path | None = None
         # How to label code changes found when a project next loads.
         self._load_origin: dict[str, str] = {}
+        # Who made those changes (name, user id), when someone did (fork).
+        self._load_author: dict[str, tuple[str | None, str | None]] = {}
         # Everyone who has signed in (set by create_hub_app when people sign in).
         self.users: Any = None
         # Who can open and change each project (sharing.py; set by
@@ -195,6 +197,7 @@ class Hub:
                 ws = Workspace(
                     self.root / project_id,
                     origin=self._load_origin.pop(project_id, "load"),
+                    author=self._load_author.pop(project_id, (None, None)),
                     packages_store=self.root / HUB_PACKAGES,
                     npm_store=self.root / HUB_NPM,
                     pool=self.pool,
@@ -221,17 +224,7 @@ class Hub:
         """A new project. With sharing on, ``owner`` (a user id; default: the
         signed-in person, nobody for the operator) owns it and ``access`` is
         what everyone else signed in gets (default: sharing.new_project_general)."""
-        from . import auth
-        from .sharing import GENERAL
-
-        if not PROJECT_ID.match(project_id):
-            raise ValueError("project ids are 1-64 letters, digits, `-` or `_`")
-        if access is not None and access not in GENERAL:
-            raise ValueError(f"access must be one of {', '.join(GENERAL)}")
-        if owner is None:
-            owner = auth.current_uid()
-        elif self.users is None or self.users.get(owner) is None:
-            raise ValueError(f"no user {owner} to own the project")
+        owner = self._new_owner(project_id, access, owner)
         target = self.root / project_id
         if target.exists():
             raise FileExistsError(project_id)
@@ -245,11 +238,131 @@ class Hub:
         project = Project(target)  # creates nodes/ and .exuvia/
         if name:
             project.update_config(lambda cfg: cfg.__setitem__("name", name))
+        self._init_access(project_id, owner, access)
+
+    def _new_owner(self, project_id: str, access: str | None, owner: str | None) -> str | None:
+        """Check a new project's id and access; its owner (default: the
+        signed-in person, nobody for the operator)."""
+        from . import auth
+        from .sharing import GENERAL
+
+        if not PROJECT_ID.match(project_id):
+            raise ValueError("project ids are 1-64 letters, digits, `-` or `_`")
+        if access is not None and access not in GENERAL:
+            raise ValueError(f"access must be one of {', '.join(GENERAL)}")
+        if owner is None:
+            return auth.current_uid()
+        if self.users is None or self.users.get(owner) is None:
+            raise ValueError(f"no user {owner} to own the project")
+        return owner
+
+    def _init_access(self, project_id: str, owner: str | None, access: str | None) -> None:
+        """A new project's sharing, and nothing left under its id from one deleted before."""
         if self.sharing is not None:
             self.sharing.init_project(project_id, owner, access)
         if self.groups is not None:  # nor a group membership left under that id
             self.groups.forget_project(project_id)
         self._structural += 1
+
+    async def fork(
+        self, source_id: str, project_id: str, name: str | None = None,
+        access: str | None = None, owner: str | None = None,
+    ) -> dict[str, Any]:
+        """A new project ``project_id`` with a copy of ``source_id``'s code:
+        what its code download holds (exports.code_files), as it is now.
+
+        The copy is the new owner's to change, so it takes nothing that would
+        act for, or reveal more of, the original: no run history or outputs,
+        no sharing, no group (whose secrets its editors could read), no
+        secret (a variable's plain value comes along, which anyone who can
+        open the original can read already), no failure webhook (its
+        failures would be reported as the original's). Every schedule
+        starts paused, so the copy doesn't fetch alongside the original.
+        ``exuvia.json`` records where it came from (``forked_from``). Its
+        code history starts with one save, origin ``fork``, by whoever made
+        it.
+
+        Returns what the copy still needs: ``needs`` (the variables to set
+        again: the original's secrets and what its group gave it, each
+        requested in the copy's Environment), ``paused`` (scheduled nodes)
+        and ``no_data`` (push and runs_on nodes, whose data comes from
+        someone's machine)."""
+        from . import auth
+        from .exports import code_files
+        from .store import open_store
+
+        if not self.exists(source_id):
+            raise KeyError(source_id)
+        owner = self._new_owner(project_id, access, owner)
+        target = self.root / project_id
+        if target.exists():
+            raise FileExistsError(project_id)
+        src = (await self.get(source_id)).ws
+        async with self._lock, self._project_lock(project_id):
+            if target.exists():
+                raise FileExistsError(project_id)
+            if self._ctxs.get(source_id) is None or self._ctxs[source_id].ws is not src:
+                raise KeyError(source_id)  # deleted (or replaced) while this waited
+
+            def copy() -> dict[str, Any]:
+                root = src.project.root.resolve()
+                with src.editing():  # no save lands halfway through the copy
+                    latest = src.store.code_revisions(limit=1)
+                    for rel in dict.fromkeys(code_files(src.project, src.graph)):
+                        path = (src.project.root / rel).resolve()
+                        # A symlink in the project must not carry a file from elsewhere into the copy.
+                        if not path.is_file() or not path.is_relative_to(root):
+                            continue
+                        dest = target / rel
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copyfile(path, dest)
+                return {"project": source_id, "name": src.project.name,
+                        "revision": latest[0]["id"] if latest else None}
+
+            try:
+                origin = await asyncio.to_thread(copy)
+
+                def mutate(cfg: dict[str, Any]) -> None:
+                    cfg.pop("failure_webhook", None)
+                    cfg["name"] = name or f"Copy of {origin['name']}"
+                    cfg["forked_from"] = origin
+
+                project = Project(target)  # creates nodes/ and .exuvia/
+                project.update_config(mutate)
+                graph = project.load()
+                paused = sorted(n.name for n in graph.nodes.values() if n.schedule and not n.parse_error)
+                store = open_store(project)
+                try:
+                    store.delete_all()  # nothing a deleted project of this id left in a shared database
+                    for node in paused:
+                        store.set_paused(node, True)
+                finally:
+                    store.close()
+            except BaseException:
+                await _remove_tree(target)
+                raise
+            self._init_access(project_id, owner, access)
+            self._load_origin[project_id] = "fork"
+            self._load_author[project_id] = (auth.current_id(), auth.current_uid())
+        copy_ws = (await self.get(project_id)).ws
+        needs: list[str] = []
+        why = f"set in {origin['name']}; a copy doesn't take its secrets"
+        for r in src.env.rows():
+            if not r["secret"] and r["readable"]:
+                copy_ws.env.set(r["name"], r["value"], False, auth.current_id())
+            elif copy_ws.request_env_var(r["name"], why, "fork")["status"] == "requested":
+                needs.append(r["name"])
+        group, inherited = src.inherited_vars()
+        if group is not None:
+            why = f"{origin['name']} gets it from group {group['name']}"
+            for v in inherited:
+                if v["source"] == "group" and not v["overridden"] and v["name"] not in needs:
+                    if copy_ws.request_env_var(v["name"], why, "fork")["status"] == "requested":
+                        needs.append(v["name"])
+        copy_ws.bus.publish({"type": "env"})
+        no_data = sorted(n.name for n in copy_ws.graph.nodes.values() if n.push or n.runs_on)
+        return {"id": project_id, "name": copy_ws.project.name, "forked_from": origin,
+                "needs": needs, "paused": paused, "no_data": no_data}
 
     async def apply_template(self, project_id: str, template: str) -> None:
         """Bring an existing project's code in line with a template: its node
@@ -372,6 +485,7 @@ class Hub:
             if self.data_keys is not None:
                 self.data_keys.forget_project(project_id)
             self._load_origin.pop(project_id, None)
+            self._load_author.pop(project_id, None)
         store = artifact_store()
         if store is not None:
             try:

@@ -1913,7 +1913,7 @@ it at start.
   route (UI, API, agent, an editor, a template), the new text is saved as a
   revision with who saved it (`agent`, `ui` for the workbench, `api` or the
   caller's `X-Exuvia-Origin`, `file`,
-  `template`, `import`, `restore`, `load`). A deletion is a revision too.
+  `template`, `import`, `restore`, `load`, `fork`). A deletion is a revision too.
   Revisions are keyed by the same hash each run records, so every output can
   show the exact code that produced it, and any version can be restored (a
   restore is itself a revision). The agent has `list_revisions`,
@@ -3476,7 +3476,8 @@ token from a file (`EXUVIA_API_TOKEN_FILE`).
 
 **A whole hub.** Given a hub's own address (its `/healthz` says `"mode":
 "hub"`), `exuvia mcp --url` serves every project on it: `list_projects`,
-`create_project`, and each project tool with a required `project` argument
+`create_project`, `fork_project` (a [copy](#copying-a-project) of one you
+can open), and each project tool with a required `project` argument
 (the project's id); `guide` with `project` returns that project's
 instructions, and without it describes the hub and lists its projects.
 `docs` and `version` are about exuvia rather than a project, so they take no
@@ -3700,6 +3701,7 @@ exuvia hub ./projects --templates ./templates --scheduler external
 | `GET /api/tools` | the project tools, as each project's `/guide` lists them (for `exuvia mcp --url <hub>`) |
 | `POST /mcp` | MCP over Streamable HTTP for every project (see "MCP"); `POST /p/{project}/mcp` for that one |
 | `POST /api/projects` | create one (`{id, name, template}`; templates come from `--templates` / `EXUVIA_TEMPLATES_DIR`) |
+| `POST /api/projects/{project}/fork` | a copy of its code as a new project the caller owns (`{id, name, access, group}`; see [Copying a project](#copying-a-project)); answers what the copy still needs (`needs`, `paused`, `no_data`) |
 | `PUT /api/projects/{project}/template` | replace its code with a template's (`{template}`): node files and views not in the template are removed (each view folder is replaced whole), the name, run history and stored outputs are kept, and removed files stay restorable from their revisions |
 | `DELETE /api/projects/{project}` | remove one |
 | `ANY /p/{project}/api/...` | that project's API (everything in the table below) |
@@ -3789,6 +3791,49 @@ or put links behind the proxy and share them with people who can sign in
 plus `/p/` if links should work without signing in). That is safe in the
 same way as the MCP routes: exuvia turns away a request to a project without
 a valid sign-in, token or link for that project.
+
+### Copying a project
+
+**Make a copy** (the copy icon beside the project's name in the workbench,
+or Ctrl+K) makes a new project out of one you can open, with its code as it
+is now, owned by you. A viewer can try a change without asking for edit
+access, and any project can serve as a starting point the way a
+[template](#hub-many-projects-from-one-process) does. Anyone who can open the
+project and is signed in can copy it; someone a share link let in can't.
+
+What comes along is what **Download** gives as the project's code: the nodes,
+`lib/` helpers, views, documents (`README.md`, `docs/`), `exuvia.json`,
+`pyproject.toml`, `uv.lock` and the like, never `.env`. The copy takes
+nothing that would act for the original or show more of it than its code:
+
+- **No secrets.** A variable's plain value comes along: anyone who can open
+  the original can read it already. A secret doesn't, nor anything the
+  original gets from its group. Each name waits in the copy's Environment
+  as a request to set it, saying where it came from. Anyone who can edit a
+  project can read its secrets, by writing a node that prints them, so a copy
+  that kept them would hand them to every viewer.
+- **No group, no sharing.** The copy starts outside any group (you can pick
+  one you edit in the dialog) and shared with no one: everyone else signed in
+  gets the hub's default for a new project, or what you pick.
+- **No failure webhook.** `failure_webhook` is dropped from `exuvia.json`, so
+  the copy's failures aren't reported as the original's. The hub's
+  `EXUVIA_FAILURE_WEBHOOK` still applies.
+- **Schedules start paused**, so the copy doesn't fetch from the same sources
+  at the same times as the original. Resume them under **Schedule**.
+- **No runs or outputs.** The copy's nodes are there to run. Push and
+  `runs_on` nodes stay without data until someone pushes it or runs them on
+  their own machine.
+
+The copy's name defaults to "Copy of <name>". Its code history starts with
+one save, origin `fork`, by whoever made the copy, and `exuvia.json` records
+where it came from (`forked_from`: the project's id and name, and the
+revision its code was at). A copy keeps no link to the original after that:
+neither sees the other's later changes.
+
+The API is `POST /api/projects/{project}/fork` with `{id, name, access,
+group}`; the answer says what the copy still needs: `needs` (the variables
+to set), `paused` (the scheduled nodes) and `no_data` (push and `runs_on`
+nodes). The hub's MCP has it as `fork_project`.
 
 ### Groups: shared access and secrets
 
