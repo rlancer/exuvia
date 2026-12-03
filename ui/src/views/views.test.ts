@@ -196,7 +196,7 @@ describe("host", () => {
   });
 
   it("builds a frame document that names no URL and runs only its bootstrap", () => {
-    const doc = frameDocument("abc123");
+    const doc = frameDocument(false, "abc123");
     const csp = /Content-Security-Policy" content="([^"]+)"/.exec(doc)?.[1] ?? "";
     expect(csp).toContain("default-src 'none'");
     expect(csp).toContain("connect-src 'none'");
@@ -211,6 +211,11 @@ describe("host", () => {
   it("a new nonce for every frame", () => {
     const n = (d: string) => /nonce-([^']+)'/.exec(d)?.[1];
     expect(n(frameDocument())).not.toBe(n(frameDocument()));
+  });
+
+  it("paints its first frame in the page's theme", () => {
+    expect(frameDocument(true)).toMatch(/<html data-theme="dark" style="color-scheme:dark">/);
+    expect(frameDocument(false)).toMatch(/<html data-theme="light" style="color-scheme:light">/);
   });
 });
 
