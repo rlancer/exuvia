@@ -94,6 +94,9 @@ def _runs() -> list[dict[str, Any]]:
         _secret("Failed runs reported to", "EXUVIA_FAILURE_WEBHOOK", "Projects with their own webhook use theirs."),
         _item("Failures reported", "EXUVIA_FAILURE_TRIGGERS", _env("EXUVIA_FAILURE_TRIGGERS") or "schedule, cascade"),
         _url("This server's address", "EXUVIA_PUBLIC_URL", "not set", "For run links in failure reports."),
+        _item("Views as apps at", "EXUVIA_APPS_DOMAIN",
+              f"<name>.{_env('EXUVIA_APPS_DOMAIN').removeprefix('*.')}" if _env("EXUVIA_APPS_DOMAIN") else "the hub's own address only",
+              note="Owners name a view's address in the Share dialog."),
     ]
 
 

@@ -396,4 +396,4 @@ class HubRecordStore:
 
 # Every store a hub export carries in its hub.db (Hub.export / Hub.restore),
 # by the attribute that holds it on the hub, in the order they are written.
-HUB_STORES = ("users", "sharing", "groups", "data_keys")
+HUB_STORES = ("users", "sharing", "groups", "data_keys", "apps")

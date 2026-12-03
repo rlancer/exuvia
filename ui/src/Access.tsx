@@ -11,6 +11,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { VStack } from "@astryxdesign/core/VStack";
 import { HUB_PROJECT, sharingApi, type Access, type Role } from "./api";
+import { HUB_HOME } from "./appHost";
 import { Mark } from "./Brand";
 import { notifyError } from "./toast";
 
@@ -130,7 +131,7 @@ export function NoAccess(props: { access: Access | null; error?: string }) {
             {sent && <Banner role="status" status="success" title="Request sent" description="The owner sees it in the project's Share dialog." />}
             {err && <Banner role="alert" status="error" title={err} />}
             <HStack gap={2} hAlign="end">
-              <Button variant={canAsk ? "ghost" : "secondary"} href="/" label="All projects" />
+              <Button variant={canAsk ? "ghost" : "secondary"} href={HUB_HOME} label="All projects" />
               {canAsk && <Button type="submit" variant="primary" label="Request access" isDisabled={busy} />}
             </HStack>
           </VStack>

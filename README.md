@@ -3274,7 +3274,8 @@ empty file, stops exuvia with an error.
 | `EXUVIA_SECRETS_KEY` | a key per project | the key (or `new,old` keys) that encrypts the projects' secrets; make one with `exuvia secrets-key` (see "Environment variables and secrets") |
 | `EXUVIA_FAILURE_WEBHOOK` | off | URL that failed runs are POSTed to, for projects without their own `failure_webhook` |
 | `EXUVIA_FAILURE_TRIGGERS` | `schedule,cascade` | which failed runs the env webhook reports (`all`, or any of `schedule`, `cascade`, `manual`, `backfill`) |
-| `EXUVIA_PUBLIC_URL` | — | where this server is reachable (e.g. `https://exuvia.example.com`), for run links in failure webhooks |
+| `EXUVIA_PUBLIC_URL` | — | where this server is reachable (e.g. `https://exuvia.example.com`), for run links in failure webhooks; on a hub with `EXUVIA_APPS_DOMAIN`, where its apps link back to the workbench |
+| `EXUVIA_APPS_DOMAIN` | off | on a hub: the domain whose subdomains open views as apps (`apps.example.com` gives `https://<name>.apps.example.com/`); needs `EXUVIA_PUBLIC_URL` (see "Apps at addresses of their own" under [Hub](#hub-many-projects-from-one-process)) |
 | `EXUVIA_MAX_PARALLEL` | 4 | concurrent node runs (control plane and executor) |
 | `EXUVIA_HUB_WARM_RUNNERS` | `EXUVIA_MAX_PARALLEL` | on a hub: runners kept warm for all its projects together (about 55 MB each; see "Architecture: control plane + executors") |
 | `EXUVIA_RUN_TIMEOUT` | 1800 | seconds before a node run is killed |
@@ -3923,6 +3924,51 @@ or put links behind the proxy and share them with people who can sign in
 plus `/p/` if links should work without signing in). That is safe in the
 same way as the MCP routes: exuvia turns away a request to a project without
 a valid sign-in, token or link for that project.
+
+### Apps at addresses of their own
+
+A view opens as an app at `/p/<project>/?app=<view>` on the hub's address.
+With `EXUVIA_APPS_DOMAIN` set, the project's owner can also give a view a
+hostname of its own: `https://board.apps.example.com/` opens the view as an
+app, its parameters ride along as usual (`/?p.as_of=2026-11-06`) and
+`?app=<other>` switches to another of the project's views.
+
+```bash
+EXUVIA_APPS_DOMAIN=apps.example.com
+EXUVIA_PUBLIC_URL=https://exuvia.example.com   # required with it: apps link back to the workbench here
+```
+
+- **Naming one.** In the Share dialog, under "Open a view as an app", pick
+  the view and type a name (`a-z`, `0-9`, `-`; a few like `www` and `api` are
+  reserved). Names are unique on the hub, a project can have several, and
+  the owner (or an admin) adds and removes them; everyone who can open the
+  project sees them. `PUT /api/projects/<id>/apps/<name>` with
+  `{"view": "<view>"}`, `GET /api/projects/<id>/apps` and
+  `DELETE /api/projects/<id>/apps/<name>` do the same over the API. A name
+  goes when its project is deleted, travels in hub exports, and keeps
+  pointing at its view's name: a view renamed or deleted under it shows as
+  missing.
+- **Who gets in** is exactly who can open the project: an app address is a
+  second way to the same project, not a way to publish it. The host is a
+  browser origin of its own, so the browser signs in there separately:
+  behind a sign-in proxy, its cookie has to cover the apps domain
+  (oauth2-proxy: `--cookie-domain=.example.com --whitelist-domain=.example.com`);
+  with the API token, open `https://board.apps.example.com/?token=<token>`
+  once. A share link works on the app's address too:
+  `https://board.apps.example.com/s/<token>`, which the Share dialog gives
+  when a new link opens a view that has an address.
+- **What the host serves** is the app at `/`, its project's API
+  (`/p/<project>/api`, `/p/<project>/mcp`), the hub's `/api` (who is signed
+  in, sharing), `/assets` and `/s/<token>`. Every other path is a 404: the
+  workbench and the other projects stay on the hub's own address, where
+  the app's Tools button links. With several replicas a new name can take up
+  to a minute to reach the others.
+- **The proxy** sends every `*.apps.example.com` to the hub, on the same
+  port as `EXUVIA_PUBLIC_URL`, with the `Host` header as the browser sent it
+  (Traefik and nginx do by default). That takes a wildcard DNS record and a
+  wildcard certificate; Let's Encrypt issues wildcards only through the
+  DNS-01 challenge, so the certificate resolver needs your DNS provider's
+  API. `deploy/swarm.yaml` and `deploy/compose.yaml` have the Traefik labels.
 
 ### Who else is here, and two people saving one node
 
