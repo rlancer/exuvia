@@ -21,6 +21,8 @@
  *   host → iframe   session {session}           who is looking, where, and what the view may ask for
  *   iframe → host   status {phase, ...}         compiled / rendered / an error with its file and line
  *   iframe → host   console {level, text, ...}  what the view wrote to its console, with the file and line when known
+ *   host → iframe   script {id, steps}          replay a person's actions in the view (script.ts)
+ *   iframe → host   scripted {id, steps, requests}   what each step did, and what the view asked the page for meanwhile
  *
  * Every message carries `channel: CHANNEL`; each side also checks the
  * sender (`event.source`), since the iframe's origin is the string "null".
@@ -196,12 +198,56 @@ export type ErrorPhase = "compile" | "runtime";
 export type ConsoleLevel = "debug" | "log" | "info" | "warn" | "error";
 export const CONSOLE_LEVELS: readonly ConsoleLevel[] = ["debug", "log", "info", "warn", "error"];
 
+/** A place along an element's width or height: pixels from its left or top edge, or a share of it (`"25%"`). */
+export type Coord = number | string;
+
+/**
+ * One step of a script replayed in a view's frame (script.ts): what a person
+ * would do there, or a look at what the view then shows. A selector is CSS,
+ * or `text=Run` for the innermost element that says so.
+ */
+export type ViewStep =
+  | { click: string; at?: [Coord, Coord] }
+  | { hover: string; at?: [Coord, Coord] }
+  | { fill: string; value: string }
+  | { press: string; on?: string }
+  | { drag: string; from: [Coord, Coord]; to: [Coord, Coord]; moves?: number }
+  | { wait_for: string; timeout?: number }
+  | { wait_ms: number }
+  | { eval: string }
+  | { read: string };
+
+/** What one step did: `said` in words, `value` for an `eval` or a `read` (as text), `error` when it could not be done. `ms` is when it started, since the frame loaded. */
+export interface StepResult {
+  ok: boolean;
+  ms: number;
+  said?: string;
+  value?: string;
+  error?: string;
+}
+
+/** Something the view asked the page for (`useQuery`, `useTable`, `setParams`…): the method, what for, when, and why it was refused. */
+export interface RequestSeen {
+  method: string;
+  what: string;
+  ms: number;
+  error?: string;
+}
+
+/** A script's outcome: a result for each step that ran (the first that fails is the last), and the requests made from when it started. */
+export interface ScriptOutcome {
+  steps: StepResult[];
+  requests: RequestSeen[];
+}
+
 /** One thing a view wrote to its console: the text as the console would print it, and the view file and line that wrote it when the stack names one. */
 export interface ConsoleMessage {
   level: ConsoleLevel;
   text: string;
   file?: string;
   line?: number;
+  /** When, by the frame's clock: milliseconds since it loaded (the clock a script's steps are timed by). */
+  ms?: number;
 }
 
 export type ToHost =
@@ -209,8 +255,9 @@ export type ToHost =
   | { channel: typeof CHANNEL; type: "ready" }
   | { [M in Method]: { channel: typeof CHANNEL; type: "request"; id: number; method: M; args: RequestArgs[M] } }[Method]
   | { channel: typeof CHANNEL; type: "status"; phase: "compiled" | "rendered" }
-  | { channel: typeof CHANNEL; type: "status"; phase: ErrorPhase; error: string; file?: string; line?: number; stack?: string }
-  | ({ channel: typeof CHANNEL; type: "console" } & ConsoleMessage);
+  | { channel: typeof CHANNEL; type: "status"; phase: ErrorPhase; error: string; file?: string; line?: number; stack?: string; ms?: number }
+  | ({ channel: typeof CHANNEL; type: "console" } & ConsoleMessage)
+  | ({ channel: typeof CHANNEL; type: "scripted"; id: number } & ScriptOutcome);
 
 export type ToFrame =
   | { channel: typeof CHANNEL; type: "runtime"; source: string }
@@ -220,7 +267,8 @@ export type ToFrame =
   | { channel: typeof CHANNEL; type: "changed"; nodes: string[]; params: ParamsState }
   | { channel: typeof CHANNEL; type: "refreshing"; nodes: string[] }
   | { channel: typeof CHANNEL; type: "theme"; dark: boolean }
-  | { channel: typeof CHANNEL; type: "session"; session: ViewSession };
+  | { channel: typeof CHANNEL; type: "session"; session: ViewSession }
+  | { channel: typeof CHANNEL; type: "script"; id: number; steps: ViewStep[] };
 
 /** Distributes `Omit` over a union, so each member keeps its own fields. */
 type Bare<T> = T extends unknown ? Omit<T, "channel"> : never;
@@ -245,6 +293,8 @@ export function isToHost(data: unknown): data is ToHost {
       return typeof d.phase === "string";
     case "console":
       return (CONSOLE_LEVELS as readonly unknown[]).includes(d.level) && typeof d.text === "string";
+    case "scripted":
+      return Number.isInteger(d.id) && Array.isArray(d.steps) && Array.isArray(d.requests);
     case "request": {
       if (!Number.isInteger(d.id) || typeof d.method !== "string" || !METHODS.has(d.method)) return false;
       const a = d.args as Record<string, unknown> | null;
@@ -269,5 +319,5 @@ export function isToHost(data: unknown): data is ToHost {
 }
 
 export function isToFrame(data: unknown): data is ToFrame {
-  return tagged(data) && ["runtime", "load", "response", "changed", "refreshing", "theme", "session"].includes(data.type);
+  return tagged(data) && ["runtime", "load", "response", "changed", "refreshing", "theme", "session", "script"].includes(data.type);
 }

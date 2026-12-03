@@ -116,6 +116,14 @@ VIEW_LOG_LEVELS = ("debug", "log", "info", "warn", "error")
 VIEW_LOG_MAX = 300
 VIEW_LOG_TEXT_CHARS = 2000
 VIEW_LOG_RENDERS = 4
+# A script replayed in a view by an open workbench (Workspace.run_view_script):
+# how long it waits for a page to take it, how long the page then has, how
+# many steps one may hold, and the frame it runs in.
+VIEW_TASK_CLAIM_S = 6.0
+VIEW_TASK_RUN_S = 70.0
+VIEW_STEPS_MAX = 40
+VIEW_STEP_ACTIONS = ("click", "hover", "fill", "press", "drag", "wait_for", "wait_ms", "eval", "read")
+VIEW_TASK_SIZE = (1024, 720)
 
 # Who is changing the code right now (the agent, an API caller, ...). Code
 # revisions record it; a change nobody claimed came from editing the files.
@@ -152,6 +160,76 @@ def _log_entry(e: dict[str, Any]) -> dict[str, Any]:
         "ms": max(0, int(ms)) if isinstance(ms, (int, float)) else None,
         "phase": phase,
     }
+
+
+def _place(value: Any, what: str) -> list[Any]:
+    """A point of an element, `[x, y]`: each a number of pixels from its left
+    or top edge, or a share of it (`"25%"`)."""
+    ok = isinstance(value, (list, tuple)) and len(value) == 2 and all(
+        (isinstance(c, (int, float)) and not isinstance(c, bool)) or (isinstance(c, str) and re.fullmatch(r"\s*-?\d+(\.\d+)?\s*(%|px)?\s*", c))
+        for c in value
+    )
+    if not ok:
+        raise ValueError(f'{what} is [x, y] within the element: pixels from its left and top (120), or a share ("25%")')
+    return list(value)
+
+
+def check_view_steps(steps: Any) -> list[dict[str, Any]]:
+    """The steps of a script to replay in a view (``Workspace.run_view_script``;
+    the browser's side is ui/src/views/script.ts), checked: each names one
+    action of ``VIEW_STEP_ACTIONS`` and what goes with it. Raises ValueError
+    saying which step is wrong and how to write it."""
+    if not isinstance(steps, list) or not steps:
+        raise ValueError("`steps` is a list of at least one step")
+    if len(steps) > VIEW_STEPS_MAX:
+        raise ValueError(f"at most {VIEW_STEPS_MAX} steps")
+    out = []
+    for i, step in enumerate(steps, 1):
+        try:
+            if not isinstance(step, dict):
+                raise ValueError("a step is an object")
+            named = [a for a in VIEW_STEP_ACTIONS if a in step]
+            if len(named) != 1:
+                raise ValueError(f"a step names one of {', '.join(VIEW_STEP_ACTIONS)}")
+            action = named[0]
+            also = {"click": ("at",), "hover": ("at",), "fill": ("value",), "press": ("on",), "drag": ("from", "to", "moves"), "wait_for": ("timeout",)}
+            unknown = sorted(set(step) - {action, *also.get(action, ())})
+            if unknown:
+                raise ValueError(f"{action} does not take {', '.join(unknown)}")
+            what = step[action]
+            if action == "wait_ms":
+                if isinstance(what, bool) or not isinstance(what, (int, float)) or not 0 <= what <= 15000:
+                    raise ValueError("wait_ms is a number of milliseconds, at most 15000")
+            elif not isinstance(what, str) or not what.strip():
+                kind = "an expression" if action == "eval" else "a key (Enter, Escape, a)" if action == "press" else "a selector"
+                raise ValueError(f"{action} takes {kind}")
+            clean = {action: what}
+            if "at" in step:
+                clean["at"] = _place(step["at"], "at")
+            if action == "fill":
+                if not isinstance(step.get("value"), str):
+                    raise ValueError("fill takes `value`, the text to type")
+                clean["value"] = step["value"]
+            if "on" in step:
+                if not isinstance(step["on"], str) or not step["on"].strip():
+                    raise ValueError("`on` is a selector")
+                clean["on"] = step["on"]
+            if action == "drag":
+                if "from" not in step or "to" not in step:
+                    raise ValueError("drag takes `from` and `to`, each [x, y] within the element")
+                clean["from"], clean["to"] = _place(step["from"], "from"), _place(step["to"], "to")
+                if "moves" in step:
+                    if isinstance(step["moves"], bool) or not isinstance(step["moves"], int) or not 1 <= step["moves"] <= 60:
+                        raise ValueError("`moves` is a whole number from 1 to 60")
+                    clean["moves"] = step["moves"]
+            if "timeout" in step:
+                if isinstance(step["timeout"], bool) or not isinstance(step["timeout"], (int, float)) or not 0 <= step["timeout"] <= 15000:
+                    raise ValueError("`timeout` is a number of milliseconds, at most 15000")
+                clean["timeout"] = step["timeout"]
+            out.append(clean)
+        except ValueError as e:
+            raise ValueError(f"step {i}: {e}") from None
+    return out
 
 
 def params_key(params: dict[str, Any]) -> str:
@@ -215,6 +293,8 @@ class Workspace:
         # What each view wrote to a browser's console (log_view): by view name,
         # the version it is about and, per frame that rendered it, its entries.
         self._view_logs: dict[str, dict[str, Any]] = {}
+        # Scripts waiting for an open workbench to replay them (run_view_script), by id.
+        self._view_tasks: dict[str, dict[str, Any]] = {}
         self._tasks: list[asyncio.Task[Any]] = []  # cancelled by stop()
         self._cancelled: set[str] = set()  # runs asked to stop: never retried
         # Runs waiting to retry: run_id -> (loop, event that cuts the wait short).
@@ -1060,6 +1140,108 @@ class Workspace:
             "at": last["at"] if last else None,
             "renders": len(renders),
         }
+
+    async def run_view_script(
+        self, name: str, steps: list[dict[str, Any]], width: int | None = None, height: int | None = None, dark: bool | None = None
+    ) -> dict[str, Any]:
+        """Replay ``steps`` (``check_view_steps``) in the view's current
+        version, in a frame of ``width`` by ``height`` pixels that an open
+        workbench loads out of sight, and return what happened: ``{view,
+        hash, width, height, dark, steps, requests, console}``, ``steps``
+        holding ``{ok, ms, said, value, error}`` for each step that ran (the
+        first to fail is the last), ``requests`` what the view asked the
+        page for from when the steps began, ``console`` what the frame
+        wrote to its console and threw, from its load. ``error`` instead of
+        ``steps`` says why nothing was replayed: the view did not render,
+        or no page took the script (``claimed`` false: no workbench is open
+        on this project for someone who can edit it).
+
+        A view's code runs only in a browser, so the server asks one: every
+        open workbench hears of the script (a ``view_task`` event), the
+        first to claim it runs it and posts the result. The steps happen in
+        the view's sandboxed frame, as events the browser does not take for
+        a person's, so they can set off none of the view's actions.
+        Raises KeyError (no such view) or ValueError (bad steps or size, or
+        a view that can't be rendered)."""
+        steps = check_view_steps(steps)
+        info = self.view_info(name)
+        if info["state"] == "error":
+            raise ValueError(f"view {name} can't be rendered: {info['reason']}")
+        size = []
+        for given, default, word in ((width, VIEW_TASK_SIZE[0], "width"), (height, VIEW_TASK_SIZE[1], "height")):
+            if given is None:
+                given = default
+            if isinstance(given, bool) or not isinstance(given, int) or not 200 <= given <= 2400:
+                raise ValueError(f"`{word}` is a number of pixels from 200 to 2400")
+            size.append(given)
+        task_id = uuid.uuid4().hex[:12]
+        task: dict[str, Any] = {
+            "id": task_id, "view": name, "hash": info["hash"], "steps": steps, "width": size[0], "height": size[1],
+            "dark": dark if isinstance(dark, bool) else None, "claimed": None, "result": None,
+        }
+        self._view_tasks[task_id] = task
+        base = {"view": name, "hash": info["hash"], "width": size[0], "height": size[1]}
+        try:
+            self.bus.publish({"type": "view_task", "id": task_id, "view": name})
+            started = time.monotonic()
+            while task["result"] is None:
+                waited = time.monotonic() - started
+                if task["claimed"] is None and waited >= VIEW_TASK_CLAIM_S:
+                    return {**base, "claimed": False, "error": "no open workbench took the script"}
+                if waited >= VIEW_TASK_CLAIM_S + VIEW_TASK_RUN_S:
+                    return {**base, "claimed": True, "error": "the page that took the script did not answer"}
+                await asyncio.sleep(0.05)
+            return {**base, "claimed": True, **task["result"]}
+        finally:
+            self._view_tasks.pop(task_id, None)
+
+    def claim_view_task(self, name: str, task_id: str) -> dict[str, Any]:
+        """Take a script to replay (``run_view_script``): the page that calls
+        first gets ``{id, view, steps, width, height, dark}``. Raises
+        KeyError when it is not waiting any more, ValueError when another
+        page has it."""
+        task = self._view_tasks.get(task_id)
+        if task is None or task["view"] != name:
+            raise KeyError(task_id)
+        if task["claimed"] is not None:
+            raise ValueError("another page is running this script")
+        task["claimed"] = time.time()
+        return {k: task[k] for k in ("id", "view", "steps", "width", "height", "dark")}
+
+    def finish_view_task(self, name: str, task_id: str, result: dict[str, Any]) -> None:
+        """What the page that claimed a script made of it: ``{error}`` or
+        ``{steps, requests}``, with ``console`` (entries as ``log_view``
+        takes them) and ``dark``. Raises KeyError when nobody waits for it
+        any more, ValueError on a result that is not one."""
+        task = self._view_tasks.get(task_id)
+        if task is None or task["view"] != name or task["claimed"] is None:
+            raise KeyError(task_id)
+        clean: dict[str, Any] = {"dark": bool(result.get("dark")), "console": [_log_entry(e) for e in (result.get("console") or [])[:VIEW_LOG_MAX]]}
+        if result.get("error"):
+            clean["error"] = str(result["error"])[:VIEW_LOG_TEXT_CHARS]
+        else:
+            done = result.get("steps")
+            if not isinstance(done, list) or len(done) > len(task["steps"]):
+                raise ValueError("`steps` holds a result for each step that ran")
+            clean["steps"] = [
+                {
+                    "ok": bool(s.get("ok")),
+                    "ms": max(0, int(s["ms"])) if isinstance(s.get("ms"), (int, float)) else None,
+                    **{k: str(s[k])[:6000] for k in ("said", "value", "error") if s.get(k) is not None},
+                }
+                for s in done
+            ]
+            clean["requests"] = [
+                {
+                    "method": str(r.get("method"))[:40],
+                    "what": str(r.get("what") or "")[:400],
+                    "ms": max(0, int(r["ms"])) if isinstance(r.get("ms"), (int, float)) else None,
+                    **({"error": str(r["error"])[:400]} if r.get("error") else {}),
+                }
+                for r in (result.get("requests") or [])[:200]
+                if isinstance(r, dict)
+            ]
+        task["result"] = clean
 
     def views_watched(self, within: float = 1800) -> bool:
         """Whether a browser has reported rendering a view lately: a workbench

@@ -31,7 +31,7 @@ class EventBus:
 
     def publish(self, event: dict[str, Any]) -> None:
         """Safe to call from any thread."""
-        if event.get("type") not in ("log", "agent_event"):
+        if event.get("type") not in ("log", "agent_event", "view_task"):
             self.version += 1
         if self._loop is None or self._loop.is_closed():
             return

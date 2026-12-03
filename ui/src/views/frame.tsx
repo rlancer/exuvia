@@ -236,7 +236,7 @@ function reporter(name: string, hash: string): { status: (s: FrameStatus) => voi
   return {
     status: (s) => {
       if ("error" in s) {
-        log.add({ level: "error", text: s.error, file: s.file, line: s.line, phase: s.phase });
+        log.add({ level: "error", text: s.error, file: s.file, line: s.line, phase: s.phase, ms: s.ms });
         if (++errors > 5) return;
         api.reportView(name, { hash, phase: s.phase, error: s.error, file: s.file, line: s.line }).catch(() => {});
       } else if (s.phase === "rendered" && !rendered) {
@@ -264,6 +264,10 @@ export function ViewFrame(props: {
   source?: ViewSource;
   /** Where it is shown, for the view's `useSession()`: Views mode (the default), an app, the canvas or notebook, a timeline post. */
   surface?: Surface;
+  /** What the view wrote to its console. */
+  onConsole?: (m: ConsoleMessage) => void;
+  /** The frame's bridge once it is listening, for a script to be replayed in it (ViewTask.tsx). */
+  onBridge?: (b: ViewBridge) => void;
 }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const bridge = useRef<ViewBridge | null>(null);
@@ -333,6 +337,7 @@ export function ViewFrame(props: {
       },
       onConsole: (m) => {
         if (report.current && !p.source) tell.console(m);
+        latest.current.onConsole?.(m);
       },
       source: p.source,
       open: (kind, target) => opener.current(kind, target),
@@ -344,6 +349,7 @@ export function ViewFrame(props: {
       },
     });
     bridge.current = b;
+    p.onBridge?.(b);
     b.setRefreshing(p.refreshing ?? []);
     const stop = b.start();
     // Only now load the document: its bootstrap's first message must find

@@ -29,7 +29,7 @@ from .npm import declared as npm_declared
 from .packages import PackagesError, agent_mode, missing_package
 from .project import NODE_NAME, NODE_SUFFIXES, README, coerce_param, doc_path, doc_summary
 from .report import log_tail, node_report
-from .workspace import Workspace, acting_as
+from .workspace import VIEW_STEP_ACTIONS, Workspace, acting_as, check_view_steps
 
 MAX_TURNS = 30
 
@@ -567,6 +567,51 @@ TOOL_SPECS: list[dict[str, Any]] = [
                 "level": {"type": "string", "enum": ["debug", "log", "info", "warn", "error"]},
             },
             "required": ["name"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "interact_view",
+        "read_only": False,
+        "handler": "_view_tool",
+        "description": (
+            "Try a view as a person would, and see what happens: an open workbench loads the view's current "
+            "version in a frame of its own, out of sight, replays `steps` in it in order, and returns what each "
+            "step did, the requests the view made meanwhile (its queries, with their SQL), and what it wrote to "
+            "the console. Use it after writing anything a person operates (a brush, a filter, a tab, a button, "
+            "a sortable table): rendering without an error does not show that a control does anything. "
+            "A step is one of: "
+            '{"click": sel} (`at`: [x, y] within the element, default its middle); {"hover": sel}; '
+            '{"fill": sel, "value": text} (an input, a textarea, or a select by option value or label); '
+            '{"press": "Enter", "on": sel} (`on` left out: whatever has the focus; `Shift+Tab` for a chord); '
+            '{"drag": sel, "from": [x, y], "to": [x, y]} (a brush or a slider; `moves`: how many steps the '
+            "pointer takes, default 8); "
+            '{"wait_for": sel} (until it is there, `timeout` ms, default 5000); {"wait_ms": 300}; '
+            '{"read": sel} (its text, box, value and how many match); '
+            '{"eval": "expression"} (JavaScript in the view\'s frame, awaited, answered as JSON: '
+            "`document.querySelectorAll('tr').length`, or `charts[0].view.signal('brush')` for a Vega signal: "
+            "`charts` holds each Vega chart on the page as {el, view, spec, vgSpec}). "
+            "A selector is CSS (`.overview canvas`, `[data-testid=period]`), or `text=Run` for the innermost "
+            'element that says so. A place is pixels from the element\'s left and top, or a share of it: '
+            '["20%", "50%"]. A step waits up to 3 seconds for its element; the first step that fails ends the '
+            "script. The steps change nothing in the project: they cannot run nodes, and the view's own actions "
+            "(copyLink, share, run) need a real click. Needs a workbench open on the project in a browser."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "the view"},
+                "steps": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {"type": "object"},
+                    "description": 'e.g. [{"drag": ".overview canvas", "from": ["20%", "50%"], "to": ["60%", "50%"]}, {"read": ".period"}]',
+                },
+                "width": {"type": "integer", "description": "the frame's width in pixels, default 1024 (try 390 for a phone)"},
+                "height": {"type": "integer", "description": "the frame's height in pixels, default 720"},
+                "dark": {"type": "boolean", "description": "dark mode or light; left out: as the open workbench is"},
+            },
+            "required": ["name", "steps"],
             "additionalProperties": False,
         },
     },
@@ -1158,6 +1203,7 @@ def rolling_vol(returns):
 - The user sees views in the Views mode of the exuvia UI, rendered in a sandboxed iframe with no network access. The entry file's `export default` is a React component. Imports: the view's own files by relative path (`./Chart`, `./styles.css`, `./data.json`); the packages every view has: `react` (19), `react-dom`, `apache-arrow`, `vega-embed`, `exuvia`; and the npm packages in the project's `package.json`, {view_packages}. Add an npm package with add_view_packages rather than writing a chart or table library by hand. The frame fetches nothing at run time, so a package that loads tiles, fonts or data from the network will not work. Vega-Lite charts: `import embed from "vega-embed"` (the default export), and give a chart with `width: "container"` an element that has a width of its own.
 - A view's code runs only in the browser. An open workbench renders each new version in the background and reports back: `browser` in the result of write_view_file (and in read_view and list_views) says whether it rendered or failed with a compile or runtime error, with the file and line. A failed view is not done: fix it. When it says the view was not rendered, nothing is known about it: tell the user to open it rather than saying it works. A view that rendered can still draw nothing: the same results carry `console`, the warnings and errors it wrote to the browser's console (Vega warns there about a field it did not find or an encoding it dropped), and read_view_log gives the whole console of the current version, your own `console.log` lines included. Read a warning before calling the view done; take a temporary `console.log` out again once it has told you what you needed.
 - Change a few lines of a view file with edit_view_file (exact string replacement, like edit_node) rather than resending the file with write_view_file.
+- A control is not done because the view rendered. When a view has something a person operates (a brush or a slider, a filter, a tab, a button, a table that sorts), try it with interact_view before you say it works: it replays steps in the view in an open workbench (click, hover, fill, press, drag, wait_for) and returns what each did, the queries the view made meanwhile and its console; a `read` step gives an element's text and box, and an `eval` step a value from the page (`charts[0].view.signal("brush")` for a Vega signal, `charts[0].view.data("source_0").length` for a chart's rows). A drag that leaves the signal empty, or a filter that sets off no query, is a control that does not work: fix it and try again. Give the elements you will want to reach a class or a `data-testid`. When interact_view says no workbench is open, say the view's controls are untested rather than that they work.
 - Data comes from `exuvia`: `useTable(node)` / `useJson(node)` (a read node's current output; `useTable("fit.coefs")` for one output of a node with several), `useQuery(sql)` (DuckDB over the read nodes only, `<node>__runs` for history), each `{data, error, loading}` and reloading when an output changes; `rows(table)` turns an Arrow table into plain objects (a date column becomes `"YYYY-MM-DD"` strings and a timestamp ISO strings, ready for a Vega-Lite `"temporal"` field; 64-bit integers become numbers); `useParams()` gives `[values, setParams, declared]` (setting parameters changes what is shown, it never runs nodes); `useDark()`; `useRefreshing(node?)` (true while a read node is being re-run, e.g. a live node refreshing as the view opened: show a small "updating" note rather than blanking the view); `download(node | {sql}, format)` saves a read node's output or a query's whole result as csv, xlsx, parquet or json (for a download button). A link out of the view, to the project document that explains it or to a node or another view, is `<Link to="doc:backtest">method</Link>` (also `node:<name>`, `view:<name>`), or `open("doc:backtest")` from code; a plain `<a href>` does nothing in the sandbox. `useDoc("backtest")` gives a document's Markdown (`{data: {name, title, text}, error, loading}`) for one listed in the manifest's `docs`. Style with the page's CSS variables (`var(--text)`, `--muted`, `--line`, `--panel`, `--accent`, `--mono`), which follow light and dark mode.
 - `useSession()` says who is looking and where: `user` (`{id, name}`, null when nobody signed in), `role` (viewer, editor or owner), `link` (a share link let them in), `project` (`{id, name}`), `hub`, `surface` (workbench, app, canvas or timeline), `address` (the view as an app, with its parameters) and `actions` (`{copyLink, share, run}`: whether each would be done here now). Use it to show controls only to someone who can use them, never to hide data: a viewer can read every output anyway. A view asks the page for an action, and the page does it in its own UI, only for the actions listed in the manifest's `actions` and only from a click (call them in an event handler, never as the view loads): `copyLink()` copies `address`; `share()` opens the project's Share dialog; `run(nodes?)` asks the person to confirm running read nodes (none given: those missing or stale) for the parameters shown, resolving with `{started}`. Add an action only when the user wants that button in the view, and show its button only when `useSession().actions.<name>` is true.
 - The canvas draws every view as a small card under the nodes it reads. `canvas: true` in the manifest (write_view) pins the view on the canvas instead, rendered live in a card (`{"width": 560, "height": 360}` sets its size; the Notebook layout renders it too, after the last node it reads): for an overview of what the whole graph does, such as a status board or a summary of the latest results.
@@ -1236,10 +1282,11 @@ def _input_problem(schema: dict[str, Any], args: Any) -> str | None:
         ):
             least = prop.get("minimum", 1)
             return f"`{key}` must be a positive whole number" if least == 1 else f"`{key}` must be a whole number from {least}"
-        if prop.get("type") == "array" and key in args and not (
-            isinstance(args[key], list) and all(isinstance(v, str) for v in args[key])
-        ):
-            return f"`{key}` must be a list of strings"
+        if prop.get("type") == "array" and key in args:
+            # A list holds strings unless the schema says its items are objects.
+            item, word = (dict, "objects") if prop.get("items", {}).get("type") == "object" else (str, "strings")
+            if not (isinstance(args[key], list) and all(isinstance(v, item) for v in args[key])):
+                return f"`{key}` must be a list of {word}"
     extra = set(args) - set(schema["properties"])
     if extra:
         return f"unexpected field(s): {', '.join(sorted(extra))}"
@@ -1779,6 +1826,10 @@ class Agent:
         try:
             if name == "read_view_log":
                 return True, _view_log_text(ws.view_log(view), args.get("level")), extra
+            if name == "interact_view":
+                steps = check_view_steps(args.get("steps"))
+                got = await ws.run_view_script(view, steps, args.get("width"), args.get("height"), args.get("dark"))
+                return "error" not in got and all(s["ok"] for s in got["steps"]), _interaction_text(got, steps), extra
             if name == "read_view":
                 info = ws.read_view(view)
                 head = f"view {view}: {info['state']}" + (f" ({info['reason']})" if info["reason"] else "")
@@ -2167,6 +2218,77 @@ def _console_lines(entries: list[dict[str, Any]]) -> list[str]:
     return out
 
 
+def _step_text(step: dict[str, Any]) -> str:
+    """A step of a view script in a few words: `drag .overview from 20%,50% to 60%,50%`."""
+    action = next(a for a in VIEW_STEP_ACTIONS if a in step)
+    what = step[action]
+    said = f"{action} {what}" if action != "wait_ms" else f"wait {what} ms"
+    if action == "eval" and len(said) > 200:
+        said = said[:200] + "…"
+
+    def place(p: list[Any]) -> str:
+        return ",".join(str(c) for c in p)
+
+    if "at" in step:
+        said += f" at {place(step['at'])}"
+    if action == "fill":
+        said += f" with {json.dumps(step['value'])}"
+    if "on" in step:
+        said += f" on {step['on']}"
+    if action == "drag":
+        said += f" from {place(step['from'])} to {place(step['to'])}"
+    return said
+
+
+def _interaction_text(got: dict[str, Any], steps: list[dict[str, Any]]) -> str:
+    """What replaying a script in a view did (Workspace.run_view_script), as interact_view returns it."""
+    size = f"{got['width']}x{got['height']}"
+    if not got["claimed"]:
+        return (
+            f"view {got['view']}: not tried. No workbench is open on this project in a browser (for someone who "
+            "can edit it), and a view runs only there: ask the user to open the project, then call interact_view "
+            "again. Until then nothing is known about whether its controls work: say so instead of calling it done"
+        )
+    theme = f", {'dark' if got['dark'] else 'light'}" if "dark" in got else ""
+    lines = []
+    if "error" in got:
+        lines.append(f"view {got['view']} ({size}{theme}): no step was run. {got['error']}")
+    else:
+        done = got["steps"]
+        failed = bool(done) and not done[-1]["ok"]
+        ran = f"all {len(steps)} steps ran" if len(done) == len(steps) and not failed else f"step {len(done)} of {len(steps)} FAILED"
+        lines.append(f"view {got['view']} ({size}{theme}): rendered, then {ran}")
+        for i, step in enumerate(steps, 1):
+            head = f"{i}. {_step_text(step)}"
+            if i > len(done):
+                lines.append(f"{head}: not run")
+                continue
+            res = done[i - 1]
+            when = f" at +{res['ms'] / 1000:.1f}s" if res.get("ms") is not None else ""
+            if not res["ok"]:
+                lines.append(f"{head}{when}: FAILED: {res.get('error') or 'no reason given'}")
+            elif res.get("value") is not None:
+                lines.append(f"{head}{when}: {res['value']}")
+            else:
+                lines.append(f"{head}{when}: {res.get('said') or 'done'}")
+        asked = got.get("requests") or []
+        if asked:
+            lines.append(f"requests the view made once the steps began ({len(asked)}):")
+            for r in asked:
+                when = f"+{r['ms'] / 1000:.1f}s " if r.get("ms") is not None else ""
+                failed_why = f" -> refused: {r['error']}" if r.get("error") else ""
+                lines.append(f"{when}{r['method']}: {r['what']}{failed_why}")
+        else:
+            lines.append("requests the view made once the steps began: none (no query, no table read, no parameter set)")
+    entries = got.get("console") or []
+    if entries:
+        lines.append(f"console of that frame ({len(entries)} entr{'y' if len(entries) == 1 else 'ies'}, seconds since it loaded):")
+        lines += [_console_line({"count": 1, **e}, ms=True) for e in entries]
+    else:
+        lines.append("console of that frame: nothing was written to it, and nothing was thrown")
+    return "\n".join(lines)
+
+
 def _view_log_text(log: dict[str, Any], level: str | None = None) -> str:
     """A view's console (Workspace.view_log) as read_view_log returns it."""
     head = f"view {log['name']}: {_browser_note(log)}"
@@ -2200,6 +2322,9 @@ def _ui_input(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return {"path": args.get("path"), "lines": src.count("\n") + 1}
     if name in ("edit_node", "edit_file", "edit_doc", "edit_view_file"):  # not the strings: a transcript keeps what the change was, not its text
         return {k: args[k] for k in ("name", "path") if k in args}
+    if name == "interact_view":
+        steps = args.get("steps")
+        return {"name": args.get("name"), "steps": len(steps) if isinstance(steps, list) else 0}
     if name == "write_view_file":
         src = args.get("source") or ""
         return {"name": args.get("name"), "path": args.get("path"), "lines": src.count("\n") + 1}

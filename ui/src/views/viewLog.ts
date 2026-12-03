@@ -14,8 +14,8 @@ export const LOG_BATCH = 100;
 export const LOG_MAX = 600;
 
 export interface LogSender {
-  /** Queue one entry; `ms` is filled in from the frame's clock. */
-  add: (e: Omit<ViewLogEntry, "ms">) => void;
+  /** Queue one entry; one without `ms` (the frame's own clock) gets the time since this queue was made. */
+  add: (e: Omit<ViewLogEntry, "ms"> & { ms?: number }) => void;
   /** Send what is waiting now, e.g. as the frame goes. */
   flush: () => void;
 }
@@ -43,7 +43,7 @@ export function logSender(send: (entries: ViewLogEntry[]) => Promise<unknown>, n
     add: (e) => {
       if (taken >= LOG_MAX) return;
       taken++;
-      queue.push({ ...e, ms: Math.max(0, Math.round(now() - started)) });
+      queue.push({ ...e, ms: Math.max(0, Math.round(typeof e.ms === "number" ? e.ms : now() - started)) });
       if (queue.length >= LOG_BATCH) flush();
       else timer ??= setTimeout(flush, LOG_WAIT_MS);
     },
