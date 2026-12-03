@@ -33,7 +33,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import _STARTED, __version__, about as about_mod, auth, dataapi, llm, mcp_http, presence, rowfilter, serving, sqlcatalog, timeline
+from . import _STARTED, __version__, about as about_mod, auth, dataapi, llm, mail, mcp_http, presence, rowfilter, serving, sqlcatalog, timeline
 from .activity import ActivityStore
 from .apphosts import AppsConfig, AppStore, NameTaken, apps_config
 from .datakeys import DataKeyStore
@@ -2405,7 +2405,11 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
                 sh.set_general(project, body.general)
             if body.owner is not None:
                 people_on(sh)
+                before = sh.rules(project, fresh=True).owner_id
                 sh.set_owner(project, body.owner, by=by())
+                mail.HubNotices(sh.users).owner_changed(
+                    before, body.owner, kind="project", name=hub.project_name(project), link=mail.project_link(project),
+                )
         except KeyError:
             raise HTTPException(404, f"no user {body.owner}") from None
         except ValueError as e:
@@ -2420,11 +2424,16 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
         require(project, "owner")
         people_on(sh)
         try:
-            sh.grant(project, body.role, user_id=body.user, email=body.email, by=by())
+            before = sh.rules(project, fresh=True).members
+            principal = sh.grant(project, body.role, user_id=body.user, email=body.email, by=by())
         except KeyError:
             raise HTTPException(404, f"no user {body.user}") from None
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
+        mail.HubNotices(sh.users).granted(
+            principal, before.get(principal), body.role,
+            kind="project", name=hub.project_name(project), link=mail.project_link(project),
+        )
         return answer(project)
 
     @app.delete("/api/projects/{project}/sharing/people/{principal}")
@@ -2482,7 +2491,13 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
         role = sh.current_role(project)
         if RANK[role] >= RANK[body.role]:
             raise HTTPException(400, f"you already have {role} access to {project}")
+        asked = sh.request_of(project, ident.uid)
         sh.request_access(project, ident.uid, body.role, body.message)
+        if asked is None or asked["role"] != body.role:  # asking again for the same role sends nothing new
+            mail.HubNotices(sh.users).requested(
+                sh.rules(project).owner_id, ident.uid, body.role, body.message,
+                name=hub.project_name(project), link=mail.project_link(project),
+            )
         return {"ok": True, "requested": sh.request_of(project, ident.uid)}
 
     @app.post("/api/projects/{project}/sharing/requests/{uid}/approve")
@@ -2490,11 +2505,16 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
         sh = store()
         require(project, "owner")
         try:
-            sh.approve(project, uid, body.role, by=by())
+            asked = sh.request_of(project, uid)
+            principal = sh.approve(project, uid, body.role, by=by())
         except KeyError:
             raise HTTPException(404, f"no request from {uid}") from None
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
+        mail.HubNotices(sh.users).granted(
+            principal, None, body.role or (asked or {}).get("role") or "viewer",
+            kind="project", name=hub.project_name(project), link=mail.project_link(project), approved=True,
+        )
         return answer(project)
 
     @app.delete("/api/projects/{project}/sharing/requests/{uid}")
@@ -2614,7 +2634,11 @@ def _group_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], ro
                 gs.rename(gid, body.name)
             if body.owner is not None:
                 people_on()
+                before = (gs.describe(gid)["owner"] or {}).get("id")
                 gs.set_owner(gid, body.owner, by=by())
+                mail.HubNotices(gs.users).owner_changed(
+                    before, body.owner, kind="group", name=gs.describe(gid)["name"], link=mail.group_link(gid),
+                )
         except KeyError:
             raise HTTPException(404, f"no user {body.owner}") from None
         except ValueError as e:
@@ -2638,11 +2662,16 @@ def _group_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], ro
         group_role(gid, "owner")
         people_on()
         try:
-            gs.grant(gid, body.role, user_id=body.user, email=body.email, by=by())
+            before = {m["principal"]: m["role"] for m in gs.members(gid)}
+            principal = gs.grant(gid, body.role, user_id=body.user, email=body.email, by=by())
         except KeyError:
             raise HTTPException(404, f"no user {body.user}") from None
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
+        mail.HubNotices(gs.users).granted(
+            principal, before.get(principal), body.role, kind="group", name=gs.describe(gid)["name"],
+            link=mail.group_link(gid),
+        )
         return answer(gid)
 
     @app.delete("/api/groups/{gid}/people/{principal}")

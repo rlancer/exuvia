@@ -477,7 +477,8 @@ select * from screen where as_of_date <= $as_of
 - `timezone` also sets the clock for cron schedules. `schedules` overrides or
   adds a per-node cron without editing the node file (this is what the
   schedule API writes), so an embedding app can let people schedule nodes.
-  `failure_webhook` tells Slack or any URL when a scheduled run fails (see
+  `failure_webhook` tells Slack or any URL when a scheduled run fails, and
+  `failure_email` emails it (see
   [Failure notifications](#schedules-auth-and-settings)).
 
 ```bash
@@ -3140,6 +3141,58 @@ off the run path with a 5 s timeout; a failed delivery is printed to stderr
 and not retried. Runs marked failed because the server restarted mid-run are
 not sent.
 
+`failure_email` emails the same failures, through the relay that
+`EXUVIA_SMTP_URL` names (see "Email" below), to one address or a list, with
+the same `triggers`:
+
+```json
+{ "failure_email": ["data-team@example.com", "Oncall <oncall@example.com>"] }
+```
+
+```json
+{ "failure_email": { "to": "me@example.com", "triggers": "all" } }
+```
+
+`EXUVIA_FAILURE_EMAIL` (comma-separated addresses) does it for every project
+on a host or hub, reporting the runs `EXUVIA_FAILURE_TRIGGERS` names; a
+project's own `failure_email` wins, and `false` turns it off for that
+project. The subject names the project, the node and the exception; the body
+has the params, the error (trimmed to 2000 characters), and with
+`EXUVIA_PUBLIC_URL` links to the project and to the run's record. A project
+can have a webhook and an email both.
+
+**Email.** exuvia sends email through an SMTP relay you name, and sends none
+until you do:
+
+```bash
+EXUVIA_SMTP_URL=smtp://relay.internal:25             # an internal relay: plain, no login
+EXUVIA_SMTP_URL=smtp+starttls://user:pw@smtp.example.com:587
+EXUVIA_SMTP_URL=smtps://user:pw@smtp.example.com     # TLS from the start, port 465
+EXUVIA_MAIL_FROM="exuvia <exuvia@example.com>"
+EXUVIA_PUBLIC_URL=https://exuvia.example.com         # for the links in each message
+```
+
+`smtp://` sends in the clear, as relays on a private network usually take
+it; `smtp+starttls://` (default port 587) and `smtps://` (465) insist on TLS
+and check the relay's certificate against the system's CAs (`SSL_CERT_FILE`
+points at your own). A user name and password in the URL log in (percent-encode
+an `@`, `:` or `/` in them); the URL can come from a file
+(`EXUVIA_SMTP_URL_FILE`), and the admin page shows it without them. Without
+`EXUVIA_MAIL_FROM`, or with a URL exuvia can't use, nothing is sent and stderr
+says why once. What is sent:
+
+- **Failed runs**, to `failure_email` or `EXUVIA_FAILURE_EMAIL` (above).
+- **Shared with you**, on a hub: someone shares a project or adds you to a
+  group, changes your role on it, or approves your access request. A person
+  named by an email who has never signed in gets it at that address.
+- **You own it now**: a project or group is handed to you.
+- **Access requested**: to the project's owner, or to the hub's admins when
+  it has none. Asking again for the same role sends nothing new.
+
+Nobody gets email about a change they made themselves, and a disabled user
+gets none. Each message is one try off the request or run that caused it,
+with a 10 s timeout; a failed delivery is printed to stderr and not retried.
+
 **Version and updates.** The **?** button in the workbench's top bar shows
 the running version and whether a newer release is out (`GET /api/about`).
 A new release is never a toast or a banner: the button gets a small dot until
@@ -3253,7 +3306,7 @@ instead: set `<NAME>_FILE` to its path, such as
 `EXUVIA_API_TOKEN_FILE=/run/secrets/exuvia_api_token` for a Docker or Swarm
 secret, or a file in a Kubernetes secret volume. Surrounding whitespace is
 dropped. This works for `EXUVIA_API_TOKEN`, `EXUVIA_EXECUTOR_TOKEN`,
-`EXUVIA_DB`, `EXUVIA_FAILURE_WEBHOOK`, `EXUVIA_SECRETS_KEY`, `ANTHROPIC_API_KEY`,
+`EXUVIA_DB`, `EXUVIA_FAILURE_WEBHOOK`, `EXUVIA_SMTP_URL`, `EXUVIA_SECRETS_KEY`, `ANTHROPIC_API_KEY`,
 `ANTHROPIC_AUTH_TOKEN`, `OPENROUTER_API_KEY`, `PORTKEY_API_KEY`, `OPENAI_API_KEY`, the
 `AWS_*` keys, and the package index credentials `UV_INDEX_<NAME>_USERNAME`
 and `UV_INDEX_<NAME>_PASSWORD` (see "Packages"). Setting both forms to different values, or naming a missing or
@@ -3273,8 +3326,11 @@ empty file, stops exuvia with an error.
 | `<NAME>_FILE` | — | read a secret setting from a file, e.g. `EXUVIA_API_TOKEN_FILE=/run/secrets/exuvia_api_token` (see "Secrets from files" above) |
 | `EXUVIA_SECRETS_KEY` | a key per project | the key (or `new,old` keys) that encrypts the projects' secrets; make one with `exuvia secrets-key` (see "Environment variables and secrets") |
 | `EXUVIA_FAILURE_WEBHOOK` | off | URL that failed runs are POSTed to, for projects without their own `failure_webhook` |
-| `EXUVIA_FAILURE_TRIGGERS` | `schedule,cascade` | which failed runs the env webhook reports (`all`, or any of `schedule`, `cascade`, `manual`, `backfill`) |
-| `EXUVIA_PUBLIC_URL` | — | where this server is reachable (e.g. `https://exuvia.example.com`), for run links in failure webhooks; on a hub with `EXUVIA_APPS_DOMAIN`, where its apps link back to the workbench |
+| `EXUVIA_FAILURE_EMAIL` | off | addresses (comma-separated) that failed runs are emailed to, for projects without their own `failure_email`; needs `EXUVIA_SMTP_URL` |
+| `EXUVIA_FAILURE_TRIGGERS` | `schedule,cascade` | which failed runs the env webhook and env email report (`all`, or any of `schedule`, `cascade`, `manual`, `backfill`) |
+| `EXUVIA_SMTP_URL` | off | the SMTP relay exuvia sends email through: `smtp://host[:port]`, `smtp+starttls://…` or `smtps://…`, with `user:password@` to log in (see "Email" above) |
+| `EXUVIA_MAIL_FROM` | — | the sender of exuvia's email (e.g. `exuvia <exuvia@example.com>`); needed with `EXUVIA_SMTP_URL` |
+| `EXUVIA_PUBLIC_URL` | — | where this server is reachable (e.g. `https://exuvia.example.com`), for links in failure webhooks and emails; on a hub with `EXUVIA_APPS_DOMAIN`, where its apps link back to the workbench |
 | `EXUVIA_APPS_DOMAIN` | off | on a hub: the domain whose subdomains open views as apps (`apps.example.com` gives `https://<name>.apps.example.com/`); needs `EXUVIA_PUBLIC_URL` (see "Apps at addresses of their own" under [Hub](#hub-many-projects-from-one-process)) |
 | `EXUVIA_MAX_PARALLEL` | 4 | concurrent node runs (control plane and executor) |
 | `EXUVIA_HUB_WARM_RUNNERS` | `EXUVIA_MAX_PARALLEL` | on a hub: runners kept warm for all its projects together (about 55 MB each; see "Architecture: control plane + executors") |
@@ -3896,6 +3952,11 @@ to has no sharing: everyone can do everything.
   page to ask for view or edit access, with a note; a viewer can ask for
   edit access from the banner. The owner sees requests on the hub's home
   page and answers them in the Share dialog.
+- **Email.** With an SMTP relay set up (`EXUVIA_SMTP_URL`, see "Email"
+  under [Schedules, auth and settings](#schedules-auth-and-settings)),
+  people hear by email when a project is shared with them, handed to them,
+  or their request is approved, and the owner hears when someone asks for
+  access.
 
 What each role may do:
 
