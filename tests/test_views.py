@@ -151,6 +151,31 @@ def test_view_docs_name_the_documents_it_reads(tmp_path):
         ws.write_view_manifest("board", {"docs": "backtest"})
 
 
+def test_view_actions_name_what_it_may_ask_the_page(tmp_path):
+    """`actions` lists what a view may ask the page to do (copyLink, share, run); anything else breaks it."""
+    root = project(
+        tmp_path,
+        {
+            "board": {"view.json": json.dumps({"reads": ["prices"], "actions": ["share", "run", "share"]}), "App.tsx": APP},
+            "bad": {"view.json": json.dumps({"actions": ["deleteProject"]}), "App.tsx": APP},
+            "plain": {"view.json": manifest(), "App.tsx": APP},
+        },
+    )
+    g = Project(root).load()
+    assert g.views["board"].parse_error is None
+    assert g.views["board"].actions == ["share", "run"]
+    assert "`actions` must be a list" in g.views["bad"].parse_error
+    assert g.views["plain"].actions == []
+    ws = Workspace(root)
+    assert ws.view_info("board")["actions"] == ["share", "run"]
+    ws.write_view_manifest("board", {"reads": ["prices"], "actions": ["copyLink"]})
+    assert json.loads((root / "views" / "board" / "view.json").read_text())["actions"] == ["copyLink"]
+    ws.write_view_manifest("board", {"reads": ["prices"]})
+    assert "actions" not in json.loads((root / "views" / "board" / "view.json").read_text())  # none: left out
+    with pytest.raises(ValueError, match="`actions` must be"):
+        ws.write_view_manifest("board", {"actions": "share"})
+
+
 def test_views_do_not_ship_to_executors(tmp_path):
     root = project(tmp_path, {"board": {"view.json": manifest(), "App.tsx": APP}})
     (root / "lib").mkdir(exist_ok=True)

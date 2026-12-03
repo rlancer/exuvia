@@ -11,12 +11,14 @@
  *   iframe → host   boot                        the frame's bootstrap is listening
  *   host → iframe   runtime {source}            the runtime script; the bootstrap evaluates it
  *   iframe → host   ready                       runtime loaded, send the view
- *   host → iframe   load {view, params, dark, refreshing}   compile `view.entry` and render it
+ *   host → iframe   load {view, params, dark, refreshing, session}   compile `view.entry` and render it
  *   iframe → host   request {id, method, args}  table | json | query | params | setParams | download | doc | open
+ *                                               | copyLink | share | run (the view's actions)
  *   host → iframe   response {id, ok, ...}      the answer (Arrow bytes are transferred)
  *   host → iframe   changed {nodes, params}     outputs the view reads were replaced
  *   host → iframe   refreshing {nodes}          read nodes being re-run (live nodes, as the view opens)
  *   host → iframe   theme {dark}
+ *   host → iframe   session {session}           who is looking, where, and what the view may ask for
  *   iframe → host   status {phase, ...}         compiled / rendered / an error with its file
  *
  * Every message carries `channel: CHANNEL`; each side also checks the
@@ -61,13 +63,52 @@ export interface ViewBundle {
   reads: string[];
   /** The project documents it may read (`useDoc`), by short name; absent: none. */
   docs?: string[];
+  /** What it may ask the page to do (`actions` in view.json); absent: nothing. */
+  actions?: ActionKind[];
   /** Relative path (inside the view folder) → source text. */
   files: Record<string, string>;
   /** The project's npm packages the view imports (loader.ts). */
   packages?: PackageModules;
 }
 
-export type Method = "table" | "json" | "query" | "params" | "setParams" | "download" | "doc" | "open";
+export type Method = "table" | "json" | "query" | "params" | "setParams" | "download" | "doc" | "open" | ActionKind;
+
+/**
+ * What a view may ask the page to do, when its view.json lists it in
+ * `actions`. The page does each in its own UI (a dialog the person
+ * confirms, the clipboard), only after a click in the view, and only for
+ * someone allowed to: the view itself changes nothing.
+ */
+export type ActionKind = "copyLink" | "share" | "run";
+export const ACTION_KINDS: readonly ActionKind[] = ["copyLink", "share", "run"];
+
+/** Where a view is shown: Views mode, as an app (`?app=`), pinned on the canvas or in the notebook, or in a timeline post. */
+export type Surface = "workbench" | "app" | "canvas" | "timeline";
+
+/**
+ * Who is looking at the view and where, as the page knows it (`useSession`).
+ * Never an email address or a token: what a view is told can reach node code
+ * (through its parameters and live nodes), so it gets only what it shows.
+ */
+export interface ViewSession {
+  /** The person signed in: their user id and a name to show; null when nobody signed in (a share link, a server without sign-in). */
+  user: { id: string | null; name: string } | null;
+  /** What they may do in the project: a viewer reads, an editor also changes and runs, an owner also shares. */
+  role: "viewer" | "editor" | "owner";
+  /** A share link let this page in. */
+  link: boolean;
+  /** The project: its id on a hub (null on `exuvia serve`) and its name. */
+  project: { id: string | null; name: string };
+  /** The project is on a hub. */
+  hub: boolean;
+  surface: Surface;
+  /** The whole address of this view as an app, with the parameters it shows: what `copyLink()` copies. */
+  address: string;
+  /** Whether each action would be done here now: the view declares it, this person may, and this surface offers it. */
+  actions: Record<ActionKind, boolean>;
+}
+
+export const NO_ACTIONS: Record<ActionKind, boolean> = { copyLink: false, share: false, run: false };
 
 /** What a view can link to: what `[[node:…]]`, `[[view:…]]` and `[[doc:…]]` name in a document. */
 export type OpenKind = "node" | "view" | "doc";
@@ -115,6 +156,12 @@ export interface RequestArgs {
   doc: { name: string };
   /** Ask the page to open a node, a view or a document, as a link in a document would. */
   open: { kind: OpenKind; target: string };
+  /** Copy the view's address as an app (with its parameters) to the clipboard. */
+  copyLink: Record<string, never>;
+  /** Open the project's Share dialog. */
+  share: Record<string, never>;
+  /** Run read nodes, after the person confirms: these, or (none given) those missing or stale for the parameters shown. */
+  run: { nodes?: string[] };
 }
 
 export interface ParamsState {
@@ -134,6 +181,11 @@ export interface ResultOf {
   download: null;
   doc: DocText;
   open: null;
+  /** The address copied. */
+  copyLink: string;
+  share: null;
+  /** The nodes started; empty when the person said no or there was nothing to run. */
+  run: { started: string[] };
 }
 
 /** Where a view failed: compiling its files, or while running. */
@@ -148,19 +200,20 @@ export type ToHost =
 
 export type ToFrame =
   | { channel: typeof CHANNEL; type: "runtime"; source: string }
-  | { channel: typeof CHANNEL; type: "load"; view: ViewBundle; params: ParamsState; dark: boolean; refreshing?: string[] }
+  | { channel: typeof CHANNEL; type: "load"; view: ViewBundle; params: ParamsState; dark: boolean; refreshing?: string[]; session?: ViewSession }
   | { channel: typeof CHANNEL; type: "response"; id: number; ok: true; result: unknown }
   | { channel: typeof CHANNEL; type: "response"; id: number; ok: false; error: string }
   | { channel: typeof CHANNEL; type: "changed"; nodes: string[]; params: ParamsState }
   | { channel: typeof CHANNEL; type: "refreshing"; nodes: string[] }
-  | { channel: typeof CHANNEL; type: "theme"; dark: boolean };
+  | { channel: typeof CHANNEL; type: "theme"; dark: boolean }
+  | { channel: typeof CHANNEL; type: "session"; session: ViewSession };
 
 /** Distributes `Omit` over a union, so each member keeps its own fields. */
 type Bare<T> = T extends unknown ? Omit<T, "channel"> : never;
 export type ToHostBody = Bare<ToHost>;
 export type ToFrameBody = Bare<ToFrame>;
 
-const METHODS: ReadonlySet<string> = new Set<Method>(["table", "json", "query", "params", "setParams", "download", "doc", "open"]);
+const METHODS: ReadonlySet<string> = new Set<Method>(["table", "json", "query", "params", "setParams", "download", "doc", "open", ...ACTION_KINDS]);
 
 function tagged(data: unknown): data is { channel: string; type: string } {
   return typeof data === "object" && data !== null && (data as { channel?: unknown }).channel === CHANNEL;
@@ -184,6 +237,7 @@ export function isToHost(data: unknown): data is ToHost {
       if (d.method === "query") return typeof a.sql === "string";
       if (d.method === "doc") return typeof a.name === "string";
       if (d.method === "open") return (OPEN_KINDS as readonly unknown[]).includes(a.kind) && typeof a.target === "string";
+      if (d.method === "run") return a.nodes === undefined || (Array.isArray(a.nodes) && a.nodes.every((n) => typeof n === "string"));
       if (d.method === "setParams") return typeof a.params === "object" && a.params !== null && !Array.isArray(a.params);
       if (d.method === "download")
         return (
@@ -199,5 +253,5 @@ export function isToHost(data: unknown): data is ToHost {
 }
 
 export function isToFrame(data: unknown): data is ToFrame {
-  return tagged(data) && ["runtime", "load", "response", "changed", "refreshing", "theme"].includes(data.type);
+  return tagged(data) && ["runtime", "load", "response", "changed", "refreshing", "theme", "session"].includes(data.type);
 }

@@ -91,7 +91,7 @@ function setTheme(dark: boolean): void {
 function load(msg: Extract<ToFrame, { type: "load" }>): void {
   setTheme(msg.dark);
   document.title = msg.view.title || msg.view.name;
-  sdk.internal.connect(request, msg.view, msg.params, msg.dark, msg.refreshing ?? []);
+  sdk.internal.connect(request, msg.view, msg.params, msg.dark, msg.refreshing ?? [], msg.session);
   const require = createLoader({
     files: msg.view.files,
     builtins: BUILTINS,
@@ -152,6 +152,9 @@ window.addEventListener("message", (e: MessageEvent) => {
     case "theme":
       setTheme(msg.dark);
       sdk.internal.theme(msg.dark);
+      break;
+    case "session":
+      sdk.internal.session(msg.session);
       break;
   }
 });

@@ -1,9 +1,33 @@
 import { describe, expect, it, vi } from "vitest";
 import { ViewError, compile, createLoader, packageOf, resolveImport, resolvePackageImport } from "./loader";
-import { CHANNEL, NO_PACKAGES, isToFrame, isToHost, openTarget } from "./protocol";
-import { ViewBridge, docOf, frameDocument, refusal, resolveOutput, splitOutput } from "./host";
+import { CHANNEL, NO_ACTIONS, NO_PACKAGES, isToFrame, isToHost, openTarget, type ViewSession } from "./protocol";
+import { ViewBridge, actionRefusal, docOf, frameDocument, nodesToRun, refusal, resolveOutput, splitOutput, type BridgeOptions } from "./host";
+import { actionUnavailable, displayName, overridesOf, viewSession } from "./frame";
+import { accessState, FULL_ACCESS } from "../Access";
 import { api } from "../api";
 import { fileOrder, missingNpmPackage } from "./files";
+
+const SESSION: ViewSession = {
+  user: null,
+  role: "owner",
+  link: false,
+  project: { id: null, name: "markets" },
+  hub: false,
+  surface: "workbench",
+  address: "http://127.0.0.1:7420/?app=board",
+  actions: NO_ACTIONS,
+};
+
+/** Bridge options for a page that does nothing; a test overrides what it looks at. */
+const opts = (over: Partial<BridgeOptions> = {}): BridgeOptions => ({
+  setParams: async () => ({ params: {}, specs: [] }),
+  onStatus: () => {},
+  open: async () => {},
+  session: SESSION,
+  act: { copyLink: async () => SESSION.address, share: async () => {}, run: async (nodes) => nodes },
+  activated: () => true,
+  ...over,
+});
 
 const files = {
   "App.tsx": 'import { label } from "./lib/format";\nexport default function App() { return <b>{label(1)}</b>; }\n',
@@ -122,7 +146,7 @@ describe("protocol", () => {
     expect(isToHost({ channel: CHANNEL, type: "request", id: 1, method: "setParams", args: { params: { as_of: "x" } } })).toBe(true);
     expect(isToHost({ channel: "other", type: "ready" })).toBe(false);
     expect(isToHost({ channel: CHANNEL, type: "request", id: "1", method: "table", args: { node: "p" } })).toBe(false);
-    expect(isToHost({ channel: CHANNEL, type: "request", id: 1, method: "run", args: {} })).toBe(false);
+    expect(isToHost({ channel: CHANNEL, type: "request", id: 1, method: "exec", args: {} })).toBe(false);
     expect(isToHost({ channel: CHANNEL, type: "request", id: 1, method: "table", args: {} })).toBe(false);
     expect(isToHost({ channel: CHANNEL, type: "request", id: 1, method: "setParams", args: { params: [] } })).toBe(false);
     const dl = (args: unknown) => isToHost({ channel: CHANNEL, type: "request", id: 1, method: "download", args });
@@ -153,7 +177,7 @@ describe("live refresh", () => {
   it("tells the frame which read nodes are being re-run, once per change", () => {
     const sent: unknown[] = [];
     const frame = { contentWindow: { postMessage: (m: unknown) => sent.push(m) } } as unknown as HTMLIFrameElement;
-    const b = new ViewBridge(frame, view, params, false, { setParams: async () => params, onStatus: () => {}, open: async () => {} });
+    const b = new ViewBridge(frame, view, params, false, opts());
     b.setRefreshing(["prices"]);
     b.setRefreshing(["prices"]);
     b.setRefreshing([]);
@@ -216,14 +240,18 @@ describe("links and documents", () => {
     const frame = { contentWindow: frameWindow } as unknown as HTMLIFrameElement;
     const opened: string[] = [];
     const view = { name: "board", reads: [], docs: ["backtest"], outputs: [] } as never;
-    const b = new ViewBridge(frame, view, { params: {}, specs: [] }, false, {
-      setParams: async () => ({ params: {}, specs: [] }),
-      onStatus: () => {},
-      open: async (kind, target) => {
-        if (target === "nope") throw new Error("No document nope in this project.");
-        opened.push(`${kind}:${target}`);
-      },
-    });
+    const b = new ViewBridge(
+      frame,
+      view,
+      { params: {}, specs: [] },
+      false,
+      opts({
+        open: async (kind, target) => {
+          if (target === "nope") throw new Error("No document nope in this project.");
+          opened.push(`${kind}:${target}`);
+        },
+      }),
+    );
     const doc = vi.spyOn(api, "doc").mockResolvedValue({ path: "docs/backtest.md", name: "backtest", title: "Backtest", source: "# Backtest\n" });
     // The tests run without a DOM: the page's window is an event target that messages are dispatched on.
     const page = new EventTarget();
@@ -246,6 +274,144 @@ describe("links and documents", () => {
     expect(by[2]).toMatchObject({ ok: false, error: "No document nope in this project." });
     expect(by[3]).toMatchObject({ ok: true, result: { name: "backtest", title: "Backtest", text: "# Backtest\n" } });
     expect(by[4]).toMatchObject({ ok: false, error: expect.stringMatching(/does not read the document plan/) });
+  });
+});
+
+describe("actions and the session", () => {
+  const outputs = [
+    { node: "prices", state: "fresh" as const, artifact_id: "a1", kind: "table" as const },
+    { node: "returns", state: "stale" as const, artifact_id: "r1", kind: "table" as const },
+    { node: "vol", state: "fresh" as const, artifact_id: null, kind: "table" as const },
+    { node: "sectors", state: "running" as const, artifact_id: null, kind: "table" as const },
+  ];
+
+  it("checks the protocol's action requests", () => {
+    const req = (method: string, args: unknown) => isToHost({ channel: CHANNEL, type: "request", id: 1, method, args });
+    expect(req("copyLink", {})).toBe(true);
+    expect(req("share", {})).toBe(true);
+    expect(req("run", {})).toBe(true);
+    expect(req("run", { nodes: ["prices"] })).toBe(true);
+    expect(req("run", { nodes: "prices" })).toBe(false);
+    expect(req("run", { nodes: [1] })).toBe(false);
+    expect(req("deleteProject", {})).toBe(false);
+    expect(isToFrame({ channel: CHANNEL, type: "session", session: SESSION })).toBe(true);
+  });
+
+  it("lets through only the actions a view declares", () => {
+    expect(actionRefusal({ name: "board", actions: ["share"] }, "share")).toBeNull();
+    expect(actionRefusal({ name: "board", actions: ["share"] }, "run")).toMatch(/does not declare the action run: add it to "actions"/);
+    expect(actionRefusal({ name: "board" }, "copyLink")).toMatch(/add it to "actions"/);
+  });
+
+  it("runs, by default, the read nodes that are missing or stale and not on their way", () => {
+    expect(nodesToRun({ outputs })).toEqual(["returns", "vol"]);
+  });
+
+  it("answers actions only when declared, clicked for, and about nodes the view reads", async () => {
+    const sent: { type: string; id?: number; ok?: boolean; result?: unknown; error?: string }[] = [];
+    const frameWindow = { postMessage: (m: never) => sent.push(m) };
+    const frame = { contentWindow: frameWindow } as unknown as HTMLIFrameElement;
+    const view = { name: "board", reads: ["prices", "returns", "vol", "sectors"], actions: ["copyLink", "run"], outputs } as never;
+    const ran: string[][] = [];
+    let clicked = true;
+    const b = new ViewBridge(
+      frame,
+      view,
+      { params: { as_of: "2026-11-06" }, specs: [] },
+      false,
+      opts({
+        act: {
+          copyLink: async () => "http://h/?app=board",
+          share: async () => {},
+          run: async (nodes, params) => {
+            expect(params).toEqual({ as_of: "2026-11-06" });
+            ran.push(nodes);
+            return nodes;
+          },
+        },
+        activated: () => clicked,
+      }),
+    );
+    const page = new EventTarget();
+    vi.stubGlobal("window", page);
+    const stop = b.start();
+    const ask = (id: number, method: string, args: unknown) =>
+      page.dispatchEvent(Object.assign(new Event("message"), { source: frameWindow, data: { channel: CHANNEL, type: "request", id, method, args } }));
+    ask(1, "copyLink", {});
+    ask(2, "share", {});
+    ask(3, "run", {});
+    ask(4, "run", { nodes: ["prices", "prices"] });
+    ask(5, "run", { nodes: ["universe"] });
+    await vi.waitFor(() => expect(sent).toHaveLength(5));
+    clicked = false;
+    ask(6, "copyLink", {});
+    await vi.waitFor(() => expect(sent).toHaveLength(6));
+    stop();
+    vi.unstubAllGlobals();
+    const by = Object.fromEntries(sent.map((m) => [m.id, m]));
+    expect(by[1]).toMatchObject({ ok: true, result: "http://h/?app=board" });
+    expect(by[2]).toMatchObject({ ok: false, error: expect.stringMatching(/does not declare the action share/) });
+    expect(by[3]).toMatchObject({ ok: true, result: { started: ["returns", "vol"] } });
+    expect(by[4]).toMatchObject({ ok: true, result: { started: ["prices"] } });
+    expect(by[5]).toMatchObject({ ok: false, error: expect.stringMatching(/does not read universe/) });
+    expect(by[6]).toMatchObject({ ok: false, error: expect.stringMatching(/copyLink\(\) needs a click in the view/) });
+    expect(ran).toEqual([["returns", "vol"], ["prices"]]);
+  });
+
+  it("tells the frame when the session changes, once per change", () => {
+    const sent: unknown[] = [];
+    const frame = { contentWindow: { postMessage: (m: unknown) => sent.push(m) } } as unknown as HTMLIFrameElement;
+    const b = new ViewBridge(frame, { name: "board", reads: [], outputs: [] } as never, { params: {}, specs: [] }, false, opts());
+    b.setSession({ ...SESSION });
+    const next = { ...SESSION, role: "viewer" as const };
+    b.setSession(next);
+    b.setSession({ ...next });
+    expect(sent).toEqual([{ channel: CHANNEL, type: "session", session: next }]);
+  });
+
+  it("names people without their email", () => {
+    expect(displayName({ id: "ada@example.com", user: null, email: "ada@example.com" })).toBe("ada");
+    expect(displayName({ id: "ada", user: "ada", email: "ada@example.com" })).toBe("ada");
+    expect(displayName({ id: "x", user: "grace@example.com", email: null })).toBe("grace");
+  });
+
+  it("puts only the parameters that differ from their defaults in the address", () => {
+    const specs = [
+      { name: "as_of", default: "2026-01-02", value: "2026-11-06" },
+      { name: "window", default: 20, value: 20 },
+    ];
+    expect(overridesOf({ params: { as_of: "2026-11-06", window: 20 }, specs })).toEqual({ as_of: "2026-11-06" });
+    expect(overridesOf({ params: { as_of: "2026-11-06" }, specs: [] })).toEqual({ as_of: "2026-11-06" });
+  });
+
+  it("says which actions would be done for this person, here", () => {
+    const viewer = accessState({ role: "viewer", sharing: true, people: true, user: null, link: true });
+    const share = () => {};
+    const base = { view: { name: "board", actions: ["copyLink" as const, "share" as const, "run" as const] }, surface: "app" as const, origin: "https://hub" };
+    const params = { params: { as_of: "2026-11-06" }, specs: [] };
+    const owner = viewSession({ ...base, access: FULL_ACCESS, page: { project: "Markets", share }, params, pinned: false, hubProject: "markets" });
+    expect(owner.actions).toEqual({ copyLink: true, share: true, run: true });
+    expect(owner).toMatchObject({ role: "owner", hub: true, project: { id: "markets", name: "Markets" }, surface: "app" });
+    expect(owner.address).toBe("https://hub/p/markets/?app=board&p.as_of=2026-11-06");
+    const byLink = viewSession({ ...base, access: viewer, page: { project: "Markets", share: null }, params, pinned: false, hubProject: "markets" });
+    expect(byLink).toMatchObject({ role: "viewer", link: true, user: null, actions: { copyLink: true, share: false, run: false } });
+    const undeclared = viewSession({ ...base, view: { name: "board" }, access: FULL_ACCESS, page: null, params, pinned: false, hubProject: null });
+    expect(undeclared.actions).toEqual(NO_ACTIONS);
+    expect(actionUnavailable("run", { access: FULL_ACCESS, page: null, pinned: true, hub: false })).toMatch(/one moment/);
+    expect(actionUnavailable("run", { access: viewer, page: null, pinned: false, hub: true })).toMatch(/Only an editor/);
+    expect(actionUnavailable("share", { access: FULL_ACCESS, page: null, pinned: false, hub: false })).toMatch(/on a hub/);
+  });
+
+  it("gives a signed-in person's user id and a name, never the email", () => {
+    const acc = accessState({
+      role: "editor",
+      sharing: true,
+      people: true,
+      user: { id: "ada@example.com", user: null, email: "ada@example.com", method: "headers", uid: "u_1", role: "member" },
+    });
+    const s = viewSession({ view: { name: "board" }, access: acc, page: null, surface: "workbench", params: { params: {}, specs: [] }, pinned: false, hubProject: "m", origin: "https://hub" });
+    expect(s.user).toEqual({ id: "u_1", name: "ada" });
+    expect(JSON.stringify(s)).not.toContain("example.com");
   });
 });
 

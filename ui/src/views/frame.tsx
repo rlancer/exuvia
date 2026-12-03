@@ -1,18 +1,20 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { colorVars } from "@astryxdesign/core/theme/tokens.stylex";
+import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { HStack } from "@astryxdesign/core/HStack";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { Text } from "@astryxdesign/core/Text";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
-import { useAccess } from "../Access";
+import { useAccess, type AccessState } from "../Access";
 import { api, HUB_PROJECT, type Project, type ProjectView } from "../api";
-import { projectRoot } from "../appMode";
+import { appUrl, projectRoot } from "../appMode";
 import type { DocLinkHandlers } from "../Doc";
 import { docNameOf, docPathOf } from "../docLinks";
 import { format, type Route } from "../route";
-import { ViewBridge, frameDocument, type FrameStatus, type ViewSource } from "./host";
-import type { OpenKind, Params, ParamsState } from "./protocol";
+import { notifyError } from "../toast";
+import { ViewBridge, frameDocument, type FrameStatus, type PageActions, type ViewSource } from "./host";
+import { ACTION_KINDS, type ActionKind, type OpenKind, type Params, type ParamsState, type Surface, type ViewSession } from "./protocol";
 
 /*
  * Where a view runs, wherever it is shown: Views mode, a view as an app
@@ -114,6 +116,85 @@ export function workbenchLinks(project: Pick<Project, "nodes">): DocLinkHandlers
   return { onOpenNode: (n) => go("node", n), onOpenView: (v) => go("view", v), onOpenDoc: (path) => go("doc", path) };
 }
 
+/**
+ * What the page around a view says about itself, for the view's
+ * `useSession()` and its actions: the project's name, and how it opens its
+ * Share dialog for a view (null where this person can't share: no hub, a
+ * hub that doesn't share, or only a share link let them in).
+ */
+export interface ViewPage {
+  project: string;
+  share: ((view: string) => void) | null;
+}
+
+export const ViewPageContext = createContext<ViewPage | null>(null);
+
+/** A name to show for someone signed in, never their email: a user name, else what comes before the @. */
+export function displayName(user: { id: string; user: string | null; email: string | null }): string {
+  return (user.user || user.email || user.id).split("@")[0] || "someone";
+}
+
+/** The parameters that differ from their defaults: what a view's app address carries. A value with no declaration (a timeline post's) is kept. */
+export function overridesOf(params: ParamsState): Params {
+  const out: Params = {};
+  for (const [k, v] of Object.entries(params.params)) {
+    const spec = params.specs.find((s) => s.name === k);
+    if (!spec || JSON.stringify(v) !== JSON.stringify(spec.default ?? null)) out[k] = v;
+  }
+  return out;
+}
+
+/** Why `kind` can't be done for this person on this page, or null when it can (whether the view declares it is the bridge's check). */
+export function actionUnavailable(kind: ActionKind, a: { access: AccessState; page: ViewPage | null; pinned: boolean; hub: boolean }): string | null {
+  if (kind === "share") {
+    if (a.page?.share) return null;
+    if (!a.hub) return "Sharing is for projects on a hub: this server has no one to share with.";
+    return "Sharing needs someone signed in to the hub, in a hub that shares projects.";
+  }
+  if (kind === "run") {
+    if (a.pinned) return "This view shows one moment, as it was posted: run its nodes from the view's current version.";
+    if (!a.access.canEdit) return "Only an editor of the project can run its nodes: ask its owner for edit access.";
+  }
+  return null;
+}
+
+/** What the view is told about who is looking and where (`useSession`). */
+export function viewSession(a: {
+  view: Pick<ProjectView, "name" | "actions">;
+  access: AccessState;
+  page: ViewPage | null;
+  surface: Surface;
+  params: ParamsState;
+  /** A timeline post's view: it shows one moment and runs nothing. */
+  pinned: boolean;
+  hubProject: string | null;
+  origin: string;
+}): ViewSession {
+  const who = a.access.access?.user ?? null;
+  const declared = a.view.actions ?? [];
+  const actions = Object.fromEntries(
+    ACTION_KINDS.map((k) => [k, declared.includes(k) && actionUnavailable(k, { ...a, hub: !!a.hubProject }) === null]),
+  ) as Record<ActionKind, boolean>;
+  return {
+    user: who ? { id: who.uid, name: displayName(who) } : null,
+    role: a.access.role,
+    link: !!a.access.access?.link,
+    project: { id: a.hubProject, name: a.page?.project ?? a.hubProject ?? "" },
+    hub: !!a.hubProject,
+    surface: a.surface,
+    address: appUrl(a.origin, a.hubProject, a.view.name, overridesOf(a.params)),
+    actions,
+  };
+}
+
+/** A run a view asked for, waiting for the person to say yes or no. */
+interface Asked {
+  nodes: string[];
+  params: Params;
+  answer: (started: string[]) => void;
+  fail: (e: Error) => void;
+}
+
 /** Without an opener: the workbench at the address, unchecked. */
 const leave: ViewOpener = async (kind, target) => location.assign(workbenchAddress(kind, target));
 
@@ -171,6 +252,8 @@ export function ViewFrame(props: {
   onStatus: (s: FrameStatus) => void;
   /** Files and data from elsewhere: a timeline post's view, pinned. Its renders are not reported (they are not the view's current version). */
   source?: ViewSource;
+  /** Where it is shown, for the view's `useSession()`: Views mode (the default), an app, the canvas or notebook, a timeline post. */
+  surface?: Surface;
 }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const bridge = useRef<ViewBridge | null>(null);
@@ -180,9 +263,53 @@ export function ViewFrame(props: {
   opener.current = useContext(ViewOpenContext) ?? leave;
   // Someone who can change the project tells the server what the view did:
   // its code runs only here, so this is how the agent learns it crashed.
-  const { canEdit } = useAccess();
+  const access = useAccess();
+  const { canEdit } = access;
   const report = useRef(canEdit);
   report.current = canEdit;
+  const page = useContext(ViewPageContext);
+  const session = viewSession({
+    view: props.view,
+    access,
+    page,
+    surface: props.surface ?? (props.source ? "timeline" : "workbench"),
+    params: props.params,
+    pinned: !!props.source,
+    hubProject: HUB_PROJECT,
+    origin: location.origin,
+  });
+  const sessionKey = JSON.stringify(session);
+  const now = useRef({ session, access, page });
+  now.current = { session, access, page };
+  // A run the view asked for: the page's dialog asks the person first.
+  const [asked, setAsked] = useState<Asked | null>(null);
+  const askedRef = useRef(asked);
+  askedRef.current = asked;
+
+  // The view's actions, done in the page's own UI once the bridge lets one through (declared, and a click asked).
+  const act = useRef<PageActions>(null!);
+  act.current = {
+    copyLink: async () => {
+      const { address } = now.current.session;
+      await navigator.clipboard.writeText(address);
+      return address;
+    },
+    share: async () => {
+      const { access: acc, page: pg } = now.current;
+      const why = actionUnavailable("share", { access: acc, page: pg, pinned: !!latest.current.source, hub: !!HUB_PROJECT });
+      if (why || !pg?.share) throw new Error(why ?? "Sharing isn't offered here.");
+      pg.share(latest.current.view.name);
+    },
+    run: (nodes, params) => {
+      const why = actionUnavailable("run", { access: now.current.access, page: now.current.page, pinned: !!latest.current.source, hub: !!HUB_PROJECT });
+      if (why) return Promise.reject(new Error(why));
+      if (!nodes.length) return Promise.resolve([]);
+      if (askedRef.current) return Promise.reject(new Error("The page is already asking about a run this view asked for."));
+      return new Promise<string[]>((answer, fail) => setAsked({ nodes, params, answer, fail }));
+    },
+  };
+  // A run left unanswered when the frame goes: say no for the person.
+  useEffect(() => () => askedRef.current?.answer([]), []);
 
   useEffect(() => {
     const p = latest.current;
@@ -196,6 +323,12 @@ export function ViewFrame(props: {
       },
       source: p.source,
       open: (kind, target) => opener.current(kind, target),
+      session: now.current.session,
+      act: {
+        copyLink: () => act.current.copyLink(),
+        share: () => act.current.share(),
+        run: (nodes, params) => act.current.run(nodes, params),
+      },
     });
     bridge.current = b;
     b.setRefreshing(p.refreshing ?? []);
@@ -211,18 +344,51 @@ export function ViewFrame(props: {
 
   useEffect(() => bridge.current?.update(props.view, props.params), [props.view, props.params]);
   useEffect(() => bridge.current?.setTheme(props.dark), [props.dark]);
+  useEffect(() => bridge.current?.setSession(now.current.session), [sessionKey]);
   const refreshing = (props.refreshing ?? []).join();
   useEffect(() => bridge.current?.setRefreshing(refreshing ? refreshing.split(",") : []), [refreshing]);
 
+  const title = props.view.title || props.view.name;
+  const shownParams = asked ? Object.entries(overridesOf({ params: asked.params, specs: props.params.specs })) : [];
   return (
-    <iframe
-      ref={ref}
-      {...stylex.props(styles.frame, props.hidden && styles.hidden)}
-      title={props.view.title || props.view.name}
-      sandbox="allow-scripts"
-      referrerPolicy="no-referrer"
-      hidden={props.hidden}
-    />
+    <>
+      <iframe
+        ref={ref}
+        {...stylex.props(styles.frame, props.hidden && styles.hidden)}
+        title={title}
+        sandbox="allow-scripts"
+        referrerPolicy="no-referrer"
+        hidden={props.hidden}
+      />
+      {asked && (
+        <AlertDialog
+          isOpen
+          onOpenChange={(open) => {
+            if (open) return;
+            asked.answer([]);
+            setAsked(null);
+          }}
+          title={asked.nodes.length === 1 ? `Run ${asked.nodes[0]}?` : `Run ${asked.nodes.length} nodes?`}
+          description={
+            `The view ${title} asks to run ${asked.nodes.join(", ")}` +
+            (shownParams.length ? ` for ${shownParams.map(([k, v]) => `${k} = ${String(v)}`).join(", ")}` : "") +
+            ", and what they depend on that is out of date. The runs show in the project's history like any other."
+          }
+          actionLabel="Run"
+          actionVariant="primary"
+          onAction={() => {
+            setAsked(null);
+            api.runWith(asked.nodes, overridesOf({ params: asked.params, specs: props.params.specs })).then(
+              () => asked.answer(asked.nodes),
+              (e: Error) => {
+                notifyError("Couldn't start the run", e);
+                asked.fail(e);
+              },
+            );
+          }}
+        />
+      )}
+    </>
   );
 }
 

@@ -30,7 +30,7 @@ import { TagBrowser } from "./Tags";
 import type { OpenView } from "./Views";
 import { FileTree, HelperEditor } from "./Files";
 import { DocsPage, useDocs, type DocLinkHandlers } from "./Doc";
-import { projectOpener, ViewOpenContext } from "./views/frame";
+import { projectOpener, ViewOpenContext, ViewPageContext, type ViewPage } from "./views/frame";
 import { TimelinePage, useNewPosts, type TimelineFilter } from "./Timeline";
 import { codeGroup, DownloadMenu } from "./Export";
 import type { FileRef } from "./tree";
@@ -136,6 +136,8 @@ function Workbench() {
   const { canEdit, access: acc } = useAccess();
   const [sharing, setSharing] = useState(false);
   const [forking, setForking] = useState(false);
+  // The view whose Share dialog a view asked for (`share()` in its code), to offer its app address first.
+  const [shareView, setShareView] = useState<string | null>(null);
   // Sharing is managed through the hub's API, which a share link alone doesn't open.
   const canShare = !!HUB_PROJECT && !!acc?.sharing && !(acc.link && !acc.user);
   // A copy is a project of your own: anyone who can open this one, but not someone a share link let in.
@@ -441,6 +443,20 @@ function Workbench() {
         onOpenDoc: (path) => linkTo.current.onOpenDoc(path),
       }),
     [project],
+  );
+
+  // What a view is told of the page, and its Share dialog when the view asks for it (`share()`).
+  const viewPage = useMemo<ViewPage>(
+    () => ({
+      project: project?.name ?? HUB_PROJECT ?? "",
+      share: canShare
+        ? (v) => {
+            setShareView(v);
+            setSharing(true);
+          }
+        : null,
+    }),
+    [project?.name, canShare],
   );
 
   // The command menu (CommandMenu.tsx): Ctrl+K, or ⌘K on a Mac, anywhere, even while typing.
@@ -914,8 +930,11 @@ function Workbench() {
             name={project?.name}
             self={acc?.user?.uid ?? null}
             views={project?.views}
-            view={mode === "views" ? (shownView.current ?? undefined) : undefined}
-            onClose={() => setSharing(false)}
+            view={shareView ?? (mode === "views" ? (shownView.current ?? undefined) : undefined)}
+            onClose={() => {
+              setSharing(false);
+              setShareView(null);
+            }}
           />
         )}
         {forking && HUB_PROJECT && <ForkDialog project={HUB_PROJECT} name={project?.name ?? HUB_PROJECT} onClose={() => setForking(false)} />}
@@ -954,7 +973,11 @@ function Workbench() {
       <Toasts />
     </div>
   );
-  return <ViewOpenContext.Provider value={viewOpener}>{page}</ViewOpenContext.Provider>;
+  return (
+    <ViewOpenContext.Provider value={viewOpener}>
+      <ViewPageContext.Provider value={viewPage}>{page}</ViewPageContext.Provider>
+    </ViewOpenContext.Provider>
+  );
 }
 
 /**

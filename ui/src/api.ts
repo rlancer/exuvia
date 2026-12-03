@@ -1,7 +1,7 @@
 import type { SqlDictionary, SqlTable } from "./sqlComplete";
 import { ARROW_STREAM, arrowMeta, isArrow, readArrow, toGrid } from "./arrow";
 import type { SavedEvent } from "./chat";
-import type { PackageModules } from "./views/protocol";
+import type { ActionKind, PackageModules } from "./views/protocol";
 import { noteAnswer } from "./session";
 
 export type State = "fresh" | "stale" | "new" | "failed" | "error" | "queued" | "running";
@@ -311,6 +311,8 @@ export interface ProjectView {
   reads: string[];
   /** The project documents it shows the text of (`useDoc`), by short name: `README`, `plan`. */
   docs?: string[];
+  /** What it may ask the page to do (`copyLink`, `share`, `run`): `actions` in its view.json. */
+  actions?: ActionKind[];
   /** Pinned on the canvas, rendered live in a card this size; null: a small card under what it reads. */
   canvas?: { width: number; height: number } | null;
   files: string[];
@@ -437,6 +439,7 @@ export interface PostView {
   entry: string;
   reads: string[];
   docs?: string[];
+  actions?: ActionKind[];
   hash: string;
   outputs: (ViewOutput & { run_id: string | null })[];
   params: Record<string, unknown>;
