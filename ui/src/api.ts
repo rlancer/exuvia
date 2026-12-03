@@ -3,6 +3,7 @@ import { ARROW_STREAM, arrowMeta, isArrow, readArrow, toGrid } from "./arrow";
 import type { SavedEvent } from "./chat";
 import type { ActionKind, PackageModules, RequestSeen, StepResult, ViewStep } from "./views/protocol";
 import { noteAnswer } from "./session";
+import { APP_HOST } from "./appHost";
 
 export type State = "fresh" | "stale" | "new" | "failed" | "error" | "queued" | "running";
 
@@ -582,10 +583,13 @@ export interface TableStats {
 /**
  * Where this page's project API lives. `exuvia serve` serves one project at
  * `/` with its API at `/api`; a hub serves each project's workbench at
- * `/p/<id>/` with its API at `/p/<id>/api`.
+ * `/p/<id>/` with its API at `/p/<id>/api`. An app's own host (appHost.ts)
+ * serves the app at `/`, says which project it is in a meta tag, and passes
+ * that project's `/p/<id>/api` through.
  */
-/** The hub project this page is the workbench of, or null under `exuvia serve`. */
+/** The hub project this page is the workbench (or an app) of, or null under `exuvia serve`. */
 export const HUB_PROJECT = (() => {
+  if (APP_HOST) return APP_HOST.project;
   const m = typeof location === "undefined" ? null : /^\/p\/([^/]+)\//.exec(location.pathname);
   return m ? decodeURIComponent(m[1]) : null;
 })();
@@ -1265,6 +1269,32 @@ export const sharingApi = {
   /** People to share with: enabled users whose name or email contains `q`. */
   people: async (q: string) =>
     (await json<{ people: Person[] }>(sendTo("GET", `/api/people?q=${encodeURIComponent(q)}`))).people,
+};
+
+/** A name that opens one of a project's views at `https://<name>.<domain>/` (exuvia/apphosts.py). */
+export interface AppAddress {
+  name: string;
+  view: string;
+  url: string;
+  created_at: number;
+  created_by: string | null;
+}
+
+/** A project's app addresses; `domain` is null on a hub without EXUVIA_APPS_DOMAIN. */
+export interface AppAddresses {
+  project: string;
+  domain: string | null;
+  can_manage: boolean;
+  apps: AppAddress[];
+}
+
+const appsUrl = (project: string, rest = "") => `/api/projects/${encodeURIComponent(project)}/apps${rest}`;
+
+/** A hub project's app addresses (exuvia/server.py `_app_routes`): its owner sets and removes them. */
+export const appsApi = {
+  get: (p: string) => json<AppAddresses>(sendTo("GET", appsUrl(p))),
+  put: (p: string, name: string, view: string) => json<AppAddresses>(sendTo("PUT", appsUrl(p, `/${encodeURIComponent(name)}`), { view })),
+  remove: (p: string, name: string) => json<AppAddresses>(sendTo("DELETE", appsUrl(p, `/${encodeURIComponent(name)}`))),
 };
 
 const groupUrl = (gid: string, rest = "") => `/api/groups/${encodeURIComponent(gid)}${rest}`;

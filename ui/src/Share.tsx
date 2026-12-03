@@ -17,8 +17,9 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { Typeahead, TypeaheadItem } from "@astryxdesign/core/Typeahead";
 import type { SearchableItem, SearchSource } from "@astryxdesign/core/Typeahead";
 import { VStack } from "@astryxdesign/core/VStack";
-import { sharingApi, type GeneralAccess, type Member, type Person, type Role, type Sharing } from "./api";
-import { appUrl, linkToApp } from "./appMode";
+import { appsApi, sharingApi, type AppAddresses, type GeneralAccess, type Member, type Person, type Role, type Sharing } from "./api";
+import { HUB_HOME } from "./appHost";
+import { appUrl, linkOnAppHost, linkToApp } from "./appMode";
 import { AppDialog } from "./ui/AppDialog";
 import { useCopy } from "./ui/useCopy";
 import { ago } from "./util";
@@ -84,13 +85,19 @@ export function ShareDialog(props: {
   const [s, setS] = useState<Sharing | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [made, setMade] = useState<{ url: string; name: string } | null>(null);
+  const [made, setMade] = useState<{ url: string; path: string; name: string } | null>(null);
   const [handOver, setHandOver] = useState<Member | null>(null);
+  // The views' own addresses (`<name>.<domain>`), when the hub has an apps domain.
+  const [apps, setApps] = useState<AppAddresses | null>(null);
+  const hasViews = !!props.views?.length;
 
   const load = useCallback(() => sharingApi.get(project).then(setS).catch((e: Error) => setErr(e.message)), [project]);
   useEffect(() => {
     load();
   }, [load]);
+  useEffect(() => {
+    if (hasViews) appsApi.get(project).then(setApps, () => setApps(null));
+  }, [project, hasViews]);
 
   /** Run a change; the answer is the new sharing (or a reason it failed). */
   const act = async (fn: () => Promise<Sharing | unknown>) => {
@@ -116,7 +123,7 @@ export function ShareDialog(props: {
     try {
       const r = await sharingApi.unshare(project, m.principal);
       onChanged?.();
-      if ("left" in r) location.assign("/");
+      if ("left" in r) location.assign(HUB_HOME);
       else setS(r);
     } catch (e) {
       setErr((e as Error).message);
@@ -282,12 +289,15 @@ export function ShareDialog(props: {
                 </VStack>
               )}
 
-              {!!props.views?.length && <AppLink project={project} views={props.views} initial={props.view} />}
+              {!!props.views?.length && (
+                <AppLink project={project} views={props.views} initial={props.view} apps={apps} onApps={setApps} />
+              )}
 
               {manage && (
                 <Links
                   links={s.links ?? []}
                   views={props.views ?? []}
+                  apps={apps}
                   busy={busy}
                   made={made}
                   onCreate={async (name, days) => {
@@ -295,7 +305,7 @@ export function ShareDialog(props: {
                     setBusy(true);
                     try {
                       const l = await sharingApi.createLink(project, { name, expires_in_days: days });
-                      setMade({ url: location.origin + l.url, name: l.name });
+                      setMade({ url: location.origin + l.url, path: l.url, name: l.name });
                       await load();
                       onChanged?.();
                     } catch (e) {
@@ -438,12 +448,47 @@ const viewOptions = (views: ViewRef[]) => views.map((v) => ({ value: v.name, lab
 /**
  * The address of one view as an app: the view full screen, without the
  * workbench. It opens for whoever can already open the project; someone
- * without access gets it through a share link, below.
+ * without access gets it through a share link, below. On a hub with an apps
+ * domain (EXUVIA_APPS_DOMAIN) a view can also have an address of its own,
+ * `https://<name>.<domain>/`, which the project's owner names here.
  */
-function AppLink(props: { project: string; views: ViewRef[]; initial?: string }) {
+function AppLink(props: {
+  project: string;
+  views: ViewRef[];
+  initial?: string;
+  apps: AppAddresses | null;
+  onApps: (a: AppAddresses) => void;
+}) {
   const [view, setView] = useState(props.views.some((v) => v.name === props.initial) ? props.initial! : props.views[0].name);
   const [copied, copy] = useCopy();
-  const url = appUrl(location.origin, props.project, view);
+  const [rowCopied, copyRow] = useCopy();
+  const [lastRow, setLastRow] = useState("");
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const apps = props.apps?.domain ? props.apps : null;
+  const own = apps?.apps.find((a) => a.view === view);
+  const url = own?.url ?? appUrl(location.origin, props.project, view);
+  const title = (v: string) => props.views.find((x) => x.name === v)?.title || v;
+
+  const change = async (fn: () => Promise<AppAddresses>) => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      props.onApps(await fn());
+      return true;
+    } catch (e) {
+      setProblem((e as Error).message);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  const add = async () => {
+    const n = name.trim().toLowerCase();
+    if (n && (await change(() => appsApi.put(props.project, n, view)))) setName("");
+  };
+
   return (
     <VStack gap={2}>
       <VStack gap={0.5}>
@@ -457,6 +502,52 @@ function AppLink(props: { project: string; views: ViewRef[]; initial?: string })
         <TextInput label="The view's address as an app" isLabelHidden isReadOnly value={url} containerXstyle={styles.grow} />
         <Button label={copied ? "Copied" : "Copy"} onClick={() => copy(url)} />
       </HStack>
+      {apps && apps.apps.length > 0 && (
+        <List hasDividers edge="flush">
+          {apps.apps.map((a) => (
+            <ListItem
+              key={a.name}
+              label={<Text type="code">{`${a.name}.${apps.domain}`}</Text>}
+              description={`Opens ${title(a.view)}`}
+              endContent={
+                <HStack gap={1}>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    label={rowCopied && lastRow === a.name ? "Copied" : "Copy"}
+                    onClick={() => {
+                      setLastRow(a.name);
+                      copyRow(a.url);
+                    }}
+                  />
+                  {apps.can_manage && (
+                    <Button size="sm" variant="ghost" label="Remove" isDisabled={busy} onClick={() => change(() => appsApi.remove(props.project, a.name))} />
+                  )}
+                </HStack>
+              }
+            />
+          ))}
+        </List>
+      )}
+      {apps?.can_manage && (
+        <HStack gap={2} vAlign="center" wrap="wrap">
+          <TextInput
+            label="Address name"
+            isLabelHidden
+            placeholder={`An address of its own for ${title(view)}`}
+            value={name}
+            onChange={(v) => {
+              setName(v.toLowerCase().slice(0, 63));
+              setProblem(null);
+            }}
+            onEnter={add}
+            status={problem ? { type: "error", message: problem } : undefined}
+            containerXstyle={styles.grow}
+          />
+          <Text type="code" color="secondary">{`.${apps.domain}`}</Text>
+          <Button label="Add address" isDisabled={busy || !name.trim()} onClick={add} />
+        </HStack>
+      )}
     </VStack>
   );
 }
@@ -464,8 +555,9 @@ function AppLink(props: { project: string; views: ViewRef[]; initial?: string })
 function Links(props: {
   links: NonNullable<Sharing["links"]>;
   views: ViewRef[];
+  apps: AppAddresses | null;
   busy: boolean;
-  made: { url: string; name: string } | null;
+  made: { url: string; path: string; name: string } | null;
   onCreate: (name: string, days: number | null) => void;
   onRevoke: (id: string) => void;
 }) {
@@ -474,7 +566,9 @@ function Links(props: {
   const [copied, copy] = useCopy();
   // What the new link opens: the workbench (""), or a view as an app.
   const [opens, setOpens] = useState("");
-  const made = props.made ? linkToApp(props.made.url, opens || null) : "";
+  // A view with an address of its own opens the link there.
+  const own = opens ? props.apps?.apps.find((a) => a.view === opens) : undefined;
+  const made = !props.made ? "" : own ? linkOnAppHost(own.url, props.made.path) : linkToApp(props.made.url, opens || null);
   const create = () => {
     props.onCreate(name.trim(), EXPIRY[Number(expiry)].days);
     setName("");

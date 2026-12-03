@@ -107,6 +107,9 @@ class Hub:
         self.activity: Any = None
         # Read-only keys for the data API (datakeys.py; set by create_hub_app).
         self.data_keys: Any = None
+        # The names that open a view as an app at a hostname of its own
+        # (apphosts.py; set by create_hub_app).
+        self.apps: Any = None
         self.keyring = envvars.Keyring(self.root / ".exuvia")
         # The runs of runs_on nodes, waiting for or held by runners on
         # people's machines, for every project (runners.py).
@@ -484,6 +487,8 @@ class Hub:
                 self.activity.forget(project_id)
             if self.data_keys is not None:
                 self.data_keys.forget_project(project_id)
+            if self.apps is not None:
+                self.apps.forget_project(project_id)
             self._load_origin.pop(project_id, None)
             self._load_author.pop(project_id, None)
         store = artifact_store()
@@ -607,8 +612,8 @@ class Hub:
                     tar.add(path, arcname=f"{pid}/{posix}")
                 if copy is not None:
                     tar.add(copy, arcname=f"{pid}/{DB_REL}")
-            # The user list, the projects' sharing, the groups and the data keys, unless a
-            # shared database holds them.
+            # The user list, the projects' sharing, the groups, the data keys and the
+            # app addresses, unless a shared database holds them.
             stores = [s for s in (getattr(self, name) for name in HUB_STORES) if s is not None]
             if stores and not database_url():
                 users = Path(scratch) / "hub.db"

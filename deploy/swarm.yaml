@@ -46,6 +46,11 @@
 #   EXUVIA_ADMINS      user names or emails (comma-separated) who are always
 #                      admins: they manage everyone else under Users
 #                      (README "Schedules, auth and settings")
+#   EXUVIA_APPS_DOMAIN  views as apps at hostnames of their own:
+#                      apps.example.com gives https://<name>.apps.example.com/
+#                      (named in the Share dialog). Needs EXUVIA_PUBLIC_URL,
+#                      the hub's own https://<EXUVIA_HOST>, and the apps
+#                      router below (README "Apps at addresses of their own")
 #   EXUVIA_DEFAULT_ACCESS  who else can open a new project: private, view
 #                      (default) or edit; its creator can pick (README "Sharing projects")
 #
@@ -83,6 +88,8 @@ services:
       EXUVIA_AUTH_TRUSTED_PROXIES: ${EXUVIA_AUTH_TRUSTED_PROXIES:-}
       EXUVIA_ADMINS: ${EXUVIA_ADMINS:-}
       EXUVIA_DEFAULT_ACCESS: ${EXUVIA_DEFAULT_ACCESS:-}
+      EXUVIA_APPS_DOMAIN: ${EXUVIA_APPS_DOMAIN:-}
+      EXUVIA_PUBLIC_URL: ${EXUVIA_PUBLIC_URL:-}
       # ANTHROPIC_API_KEY_FILE: /run/secrets/anthropic_api_key
     secrets:
       - source: exuvia_api_token
@@ -127,6 +134,20 @@ services:
       #   traefik.http.routers.exuvia.rule: Host(`${EXUVIA_HOST}`)
       #   traefik.http.routers.exuvia.entrypoints: websecure
       #   traefik.http.routers.exuvia.tls.certresolver: letsencrypt
+      #   traefik.http.routers.exuvia.service: exuvia
+      #   # With EXUVIA_APPS_DOMAIN: every <name>.<domain> to the hub too, on
+      #   # one wildcard certificate. Let's Encrypt issues wildcards only by
+      #   # DNS-01, so this resolver is one Traefik runs with your DNS
+      #   # provider (certificatesresolvers.letsencrypt-dns.acme.dnschallenge
+      #   # .provider=cloudflare, its token in CF_DNS_API_TOKEN_FILE), and
+      #   # *.<domain> needs a DNS record pointing here. Traefik v2 writes the
+      #   # rule HostRegexp(`{name:[a-z0-9-]+}.apps.example.com`).
+      #   # traefik.http.routers.exuvia-apps.rule: HostRegexp(`^[a-z0-9-]+\.apps\.example\.com$`)
+      #   # traefik.http.routers.exuvia-apps.entrypoints: websecure
+      #   # traefik.http.routers.exuvia-apps.tls.certresolver: letsencrypt-dns
+      #   # traefik.http.routers.exuvia-apps.tls.domains[0].main: apps.example.com
+      #   # traefik.http.routers.exuvia-apps.tls.domains[0].sans: "*.apps.example.com"
+      #   # traefik.http.routers.exuvia-apps.service: exuvia
       #   traefik.http.services.exuvia.loadbalancer.server.port: "7420"
       #   traefik.swarm.network: traefik-public
 
