@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { Suspense, useCallback, useEffect, useState, type ReactNode } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { colorVars, radiusVars, sizeVars, spacingVars, typographyVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { Badge } from "@astryxdesign/core/Badge";
@@ -30,6 +30,9 @@ import { DataKeysDialog } from "./DataKeys";
 import { HubVariablesPanel } from "./AdminPage";
 import { SignedInAs } from "./Me";
 import { HelpMenu } from "./Help";
+import { SearchField } from "./SearchField";
+import type { Command } from "./commands";
+import { HUB_ORDER, HUB_PLACEHOLDER, hubCommands, LazyCommandMenu, useCommandMenuOpen } from "./hubCommands";
 import { useMe } from "./useMe";
 import { useColorMode } from "./theme/colorMode";
 import { Brand, Mark } from "./Brand";
@@ -171,6 +174,21 @@ export default function Hub() {
     if (tab) location.replace(`/admin?section=${encodeURIComponent(tab)}`);
     else if (hubEnvOpen && listing && isAdmin) location.replace("/admin?section=variables");
   }, [hubEnvOpen, listing, isAdmin]);
+  // The command menu (Ctrl/⌘K): the hub's projects and groups to go to, and what can be started here.
+  const [menuOpen, setMenuOpen] = useCommandMenuOpen();
+  const commands = (): Command[] => {
+    const out: Command[] = [
+      { id: "new-project", label: "New project", group: "Actions", icon: <IconPlus />, keywords: ["add", "create"], run: () => setNewIn("") },
+      { id: "new-group", label: "New group", group: "Actions", icon: <IconFolder />, keywords: ["add", "create", "folder"], run: () => setNewGroup(true) },
+    ];
+    if (listing && who !== undefined && !signedIn) {
+      out.push({ id: "connect", label: "Connect agent", group: "Actions", icon: <IconSpark />, keywords: ["mcp"], run: () => setConnecting(true) });
+      out.push({ id: "data-keys", label: "Data API", group: "Actions", icon: <IconKey />, keywords: ["keys"], run: () => setDataKeys(true) });
+    }
+    out.push({ id: "theme", label: dark ? "Light theme" : "Dark theme", group: "Actions", icon: dark ? <IconSun /> : <IconMoon />, keywords: ["theme", "dark", "light", "mode"], run: toggleTheme });
+    if (listing) out.push(...hubCommands(listing, { place: { page: "home" }, isAdmin, onGroup: showGroup }));
+    return out;
+  };
   const uid = who?.user?.uid ?? null;
   // People and roles exist where people sign in; a token hub shares by link only.
   const people = !!listing?.sharing?.people && !!uid;
@@ -317,7 +335,8 @@ export default function Hub() {
           </>
         )}
         <HStack gap={0.5} vAlign="center">
-          <HelpMenu />
+          <SearchField onOpen={() => setMenuOpen(true)} isIconOnly={compact} />
+          <HelpMenu onCommands={() => setMenuOpen(true)} />
           <IconButton
             variant="ghost"
             label={dark ? "Light theme" : "Dark theme"}
@@ -518,6 +537,11 @@ export default function Hub() {
             load();
           }}
         />
+      )}
+      {menuOpen && (
+        <Suspense fallback={null}>
+          <LazyCommandMenu isOpen onOpenChange={setMenuOpen} commands={commands} order={HUB_ORDER} placeholder={HUB_PLACEHOLDER} />
+        </Suspense>
       )}
       <Toasts />
     </div>

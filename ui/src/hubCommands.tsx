@@ -1,0 +1,77 @@
+/**
+ * What the command menu (Ctrl/⌘K, CommandMenu.tsx) lists of the hub, on every
+ * page of it: its home and admin pages, its groups and its projects, so any
+ * project is a few keys away from wherever you are.
+ */
+import { lazy, useState } from "react";
+import { useHotkeys } from "@astryxdesign/core/hooks";
+import type { HubListing } from "./api";
+import type { Command } from "./commands";
+import { workbenchUrl } from "./HubNav";
+import { IconFolder, IconGraph, IconHome, IconSliders } from "./icons";
+import { sortProjects } from "./projectOrder";
+
+/** How many of the projects show before anything is typed, from inside a project: the ones used last. */
+export const RECENT_PROJECTS = 5;
+
+export function hubCommands(
+  listing: HubListing,
+  opts: {
+    /** Where the menu is open: that place is not offered. */
+    place: { page: "home" } | { page: "admin" } | { page: "project"; id: string };
+    isAdmin: boolean;
+    /** Open a group's page here (the home page); left out, the home page is opened on it. */
+    onGroup?: (id: string) => void;
+    /** List only this many projects until something is typed; left out, all of them. */
+    recent?: number;
+  },
+): Command[] {
+  const { place } = opts;
+  const out: Command[] = [];
+  if (place.page !== "home")
+    out.push({ id: "go:home", label: "All projects", group: "Go to", icon: <IconHome />, keywords: ["home", "hub"], run: () => location.assign("/") });
+  if (opts.isAdmin && place.page !== "admin")
+    out.push({ id: "go:admin", label: "Admin", group: "Go to", icon: <IconSliders />, keywords: ["hub", "users", "settings"], run: () => location.assign("/admin") });
+  const current = place.page === "project" ? place.id : null;
+  sortProjects(listing.projects, "used")
+    .filter((p) => p.id !== current)
+    .forEach((p, i) =>
+      out.push({
+        id: `project:${p.id}`,
+        label: p.name || p.id,
+        group: "Projects",
+        // Its id where its name differs (two projects can share a name), and its group.
+        detail: [p.name && p.name !== p.id ? p.id : "", p.group ? `in ${p.group.name}` : ""].filter(Boolean).join(" · ") || undefined,
+        keywords: [p.id, p.group?.name ?? "", p.owner?.name ?? "", p.description ?? "", "project", "switch"],
+        icon: <IconGraph />,
+        isTypedOnly: opts.recent !== undefined && i >= opts.recent,
+        run: () => location.assign(workbenchUrl(p.id)),
+      }),
+    );
+  for (const g of [...(listing.groups ?? [])].sort((a, b) => a.name.localeCompare(b.name))) {
+    out.push({
+      id: `group:${g.id}`,
+      label: g.name,
+      group: "Groups",
+      detail: `${g.projects} project${g.projects === 1 ? "" : "s"}`,
+      keywords: ["group", "folder"],
+      icon: <IconFolder />,
+      run: opts.onGroup ? () => opts.onGroup!(g.id) : () => location.assign(`/?group=${encodeURIComponent(g.id)}`),
+    });
+  }
+  return out;
+}
+
+/** The command menu, loaded when it is first opened. */
+export const LazyCommandMenu = lazy(() => import("./CommandMenu").then((m) => ({ default: m.CommandMenu })));
+
+/** Whether the command menu is open, and Ctrl+K (⌘K on a Mac) to open and shut it, anywhere on the page, even while typing. */
+export function useCommandMenuOpen(): [boolean, (open: boolean) => void] {
+  const [open, setOpen] = useState(false);
+  useHotkeys([{ keys: "mod+k", allowInInputs: true, onPress: () => setOpen((o) => !o) }]);
+  return [open, setOpen];
+}
+
+/** The order of the menu's sections on the hub's own pages, before anything is typed: its projects first. */
+export const HUB_ORDER = ["Projects", "Groups", "Actions", "Go to"] as const;
+export const HUB_PLACEHOLDER = "Go to a project or group, or run a command";

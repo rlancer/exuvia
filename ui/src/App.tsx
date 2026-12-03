@@ -14,10 +14,10 @@ import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/Segme
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Text } from "@astryxdesign/core/Text";
-import { useHotkeys, useMediaQuery } from "@astryxdesign/core/hooks";
+import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { percent, ResizeHandle, useResizable } from "@astryxdesign/core/Resizable";
 import { pixel } from "@astryxdesign/core/Resizable/utils";
-import { access, api, apiUrl, HUB_PROJECT, setGraphParams, type Access, type Backfill, type CodeRevision, type EnvState, type HelperFile, type PackagesState, type Project, type ViewTask } from "./api";
+import { access, api, apiUrl, HUB_PROJECT, hubApi, type HubListing, setGraphParams, type Access, type Backfill, type CodeRevision, type EnvState, type HelperFile, type PackagesState, type Project, type ViewTask } from "./api";
 import { GraphParams } from "./GraphParams";
 import { useParamChange } from "./views/params";
 import type { Params } from "./views/protocol";
@@ -42,6 +42,8 @@ import { useColorMode } from "./theme/colorMode";
 import { Brand, Mark } from "./Brand";
 import { IconChevronDown, IconChevronRight, IconRerun, IconClock, IconClose, IconCode, IconCopy, IconDisk, IconDoc, IconFolder, IconGraph, IconKey, IconLayers, IconNotebook, IconPackage, IconSliders, IconSpark, IconTag, IconMoon, IconPlay, IconPlus, IconPost, IconShare, IconSun, IconWindow } from "./icons";
 import type { Command } from "./commands";
+import { hubCommands, LazyCommandMenu, RECENT_PROJECTS, useCommandMenuOpen } from "./hubCommands";
+import { useMe } from "./useMe";
 import { StateDot } from "./ui/state";
 import { failed, Toasts } from "./toast";
 import { appViewOf } from "./appMode";
@@ -73,7 +75,6 @@ const ProjectSettings = lazy(() => import("./ProjectSettings").then((m) => ({ de
 const Notebook = lazy(() => import("./Notebook").then((m) => ({ default: m.Notebook })));
 const ViewCheck = lazy(() => import("./ViewCheck"));
 const ViewTasks = lazy(() => import("./ViewTask"));
-const CommandMenu = lazy(() => import("./CommandMenu").then((m) => ({ default: m.CommandMenu })));
 
 const embed = new URLSearchParams(location.search).has("embed");
 /** `?app=<view>`: that one view as an app, without the workbench (AppView.tsx). */
@@ -492,14 +493,23 @@ function Workbench() {
   );
 
   // The command menu (CommandMenu.tsx): Ctrl+K, or ⌘K on a Mac, anywhere, even while typing.
-  const [menuOpen, setMenuOpen] = useState(false);
-  useHotkeys([{ keys: "mod+k", allowInInputs: true, onPress: () => setMenuOpen((o) => !o) }]);
+  const [menuOpen, setMenuOpen] = useCommandMenuOpen();
   // The shared helpers (lib/), read when the menu opens: the project's own list doesn't hold them.
   const [helpers, setHelpers] = useState<HelperFile[]>([]);
   useEffect(() => {
     if (menuOpen) api.helpers().then((r) => setHelpers(r.files), () => {});
   }, [menuOpen]);
-  /** What the command menu lists: what can be done here, then every node, view, document and helper. */
+  // On a hub, its other projects to switch to, read when the page loads and again when the menu opens
+  // (none for someone who may not list them).
+  const [hubListing, setHubListing] = useState<HubListing | null>(null);
+  const who = useMe();
+  const hubAsked = useRef(false);
+  useEffect(() => {
+    if (!HUB_PROJECT || (hubAsked.current && !menuOpen)) return;
+    hubAsked.current = true;
+    hubApi.projects().then(setHubListing, () => setHubListing(null));
+  }, [menuOpen]);
+  /** What the command menu lists: what can be done here, then every node, view, document and helper, and on a hub its other projects. */
   const commands = (): Command[] => {
     const out: Command[] = [];
     const add = (c: Command | false) => c && out.push(c);
@@ -581,6 +591,10 @@ function Workbench() {
     }
     for (const h of helpers) {
       add({ id: `lib:${h.path}`, label: h.path, group: "Helpers", detail: h.used_by.length ? `used by ${h.used_by.join(", ")}` : undefined, icon: <IconCode />, run: () => setMode("helper", h.path) });
+    }
+    if (HUB_PROJECT && hubListing) {
+      const isAdmin = !!hubListing.hub_env?.can_edit || who?.user?.role === "admin";
+      out.push(...hubCommands(hubListing, { place: { page: "project", id: HUB_PROJECT }, isAdmin, recent: RECENT_PROJECTS }));
     }
     return out;
   };
@@ -1007,7 +1021,13 @@ function Workbench() {
       </Suspense>
       {menuOpen && (
         <Suspense fallback={null}>
-          <CommandMenu isOpen onOpenChange={setMenuOpen} commands={commands} onAsk={canEdit && aiOn ? askAI : undefined} />
+          <LazyCommandMenu
+            isOpen
+            onOpenChange={setMenuOpen}
+            commands={commands}
+            onAsk={canEdit && aiOn ? askAI : undefined}
+            placeholder={HUB_PROJECT ? "Go to a node, view, doc or project, or run a command" : undefined}
+          />
         </Suspense>
       )}
       <Toasts />

@@ -5,7 +5,7 @@
 import type { ReactNode } from "react";
 
 /** The menu's sections, in the order they are listed before anything is typed. */
-export const GROUPS = ["Actions", "Go to", "Nodes", "Views", "Docs", "Helpers", "Agent"] as const;
+export const GROUPS = ["Actions", "Go to", "Nodes", "Views", "Docs", "Helpers", "Projects", "Groups", "Agent"] as const;
 export type Group = (typeof GROUPS)[number];
 
 export interface Command {
@@ -23,6 +23,8 @@ export interface Command {
   icon?: ReactNode;
   /** A shortcut that does the same, as Astryx's Kbd writes it (`mod+s`). */
   shortcut?: string;
+  /** Listed only once something is typed: the hub's less recent projects, from inside a project. */
+  isTypedOnly?: boolean;
   run: () => void;
 }
 
@@ -55,12 +57,14 @@ function wordStarts(text: string, q: string): boolean {
 }
 
 /**
- * The commands a query finds, best first; with nothing typed, all of them in
- * their sections' order. Ties keep the order they were given in.
+ * The commands a query finds, best first; with nothing typed, all of them
+ * (but those listed only once something is typed) in their sections' order,
+ * `order` or else `GROUPS`'s. Ties keep the order they were given in.
  */
-export function search(commands: Command[], query: string): Command[] {
-  const byGroup = (a: Command, b: Command) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group);
-  if (!query.trim()) return [...commands].sort(byGroup);
+export function search(commands: Command[], query: string, order: readonly Group[] = GROUPS): Command[] {
+  const at = (g: Group) => (order.includes(g) ? order.indexOf(g) : order.length + GROUPS.indexOf(g));
+  const byGroup = (a: Command, b: Command) => at(a.group) - at(b.group);
+  if (!query.trim()) return commands.filter((c) => !c.isTypedOnly).sort(byGroup);
   return commands
     .map((c, i) => ({ c, i, s: score(c, query) }))
     .filter((x): x is { c: Command; i: number; s: number } => x.s !== null)

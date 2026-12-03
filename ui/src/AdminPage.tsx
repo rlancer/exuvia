@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { colorVars, radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
@@ -37,6 +37,9 @@ import { McpPresetsPanel } from "./AgentMcp";
 import { Brand, Mark } from "./Brand";
 import { EnvEditor, type EnvClient } from "./EnvDialog";
 import { HelpMenu } from "./Help";
+import { SearchField } from "./SearchField";
+import type { Command } from "./commands";
+import { HUB_ORDER, HUB_PLACEHOLDER, hubCommands, LazyCommandMenu, useCommandMenuOpen } from "./hubCommands";
 import { HubNav } from "./HubNav";
 import { DeleteDialog } from "./Hub";
 import { SignedInAs, UsersPanel } from "./Me";
@@ -154,6 +157,22 @@ export default function AdminPage() {
     scroller.current?.scrollTo({ top: 0 });
   };
 
+  // The command menu (Ctrl/⌘K): the panel's sections, and the hub's projects and groups to go to.
+  const [menuOpen, setMenuOpen] = useCommandMenuOpen();
+  // Under 900px, where the bars give up their words, the search field is its icon.
+  const compact = useMediaQuery("(max-width: 900px)");
+  const commands = (): Command[] => {
+    const out: Command[] = [
+      { id: "theme", label: dark ? "Light theme" : "Dark theme", group: "Actions", icon: dark ? <IconSun /> : <IconMoon />, keywords: ["theme", "dark", "light", "mode"], run: toggleTheme },
+    ];
+    if (!listing) return out;
+    if (isAdmin)
+      for (const s of sections)
+        if (s !== shown) out.push({ id: `section:${s}`, label: SECTIONS[s].title, group: "Go to", detail: "Admin", keywords: ["admin"], icon: SECTIONS[s].icon, run: () => go(s) });
+    out.push(...hubCommands(listing, { place: { page: "admin" }, isAdmin }));
+    return out;
+  };
+
   let body: ReactNode;
   if (err)
     body =
@@ -211,7 +230,8 @@ export default function AdminPage() {
         <Brand home="/">admin</Brand>
         <span {...stylex.props(styles.grow)} />
         <HStack gap={0.5} vAlign="center">
-          <HelpMenu />
+          <SearchField onOpen={() => setMenuOpen(true)} isIconOnly={compact} />
+          <HelpMenu onCommands={() => setMenuOpen(true)} />
           <IconButton
             variant="ghost"
             label={dark ? "Light theme" : "Dark theme"}
@@ -250,6 +270,11 @@ export default function AdminPage() {
           {body}
         </div>
       </div>
+      {menuOpen && (
+        <Suspense fallback={null}>
+          <LazyCommandMenu isOpen onOpenChange={setMenuOpen} commands={commands} order={HUB_ORDER} placeholder={HUB_PLACEHOLDER} />
+        </Suspense>
+      )}
     </div>
   );
 }
