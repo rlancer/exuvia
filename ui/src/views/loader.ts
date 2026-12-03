@@ -23,11 +23,50 @@ const RESOLVE = [...CODE, ".json", ".css", ".svg"];
 /** A file that failed to compile or evaluate, with where. */
 export class ViewError extends Error {
   file?: string;
-  constructor(message: string, file?: string) {
+  line?: number;
+  constructor(message: string, file?: string, line?: number) {
     super(message);
     this.name = "ViewError";
     this.file = file;
+    this.line = line;
   }
+}
+
+/** What a view's file is called in a stack trace (its sourceURL). */
+const FILE_URL = "view:///";
+
+/**
+ * How many lines a browser puts before the body of a `new Function`: its
+ * stack traces count from the function's own first line (`function
+ * anonymous(...) {`), which engines write on one line or two. Measured once,
+ * with a function that throws on the first line of its body.
+ */
+let wrapperLines: number | null = null;
+function lineOffset(): number {
+  if (wrapperLines === null) {
+    wrapperLines = 0;
+    try {
+      new Function(`throw new Error("probe");\n//# sourceURL=${FILE_URL}__probe__`)();
+    } catch (e) {
+      const m = /__probe__:(\d+)/.exec((e as Error).stack ?? "");
+      if (m) wrapperLines = Number(m[1]) - 1;
+    }
+  }
+  return wrapperLines;
+}
+
+/**
+ * The view file and line a stack trace names first: its innermost frame in
+ * one of the view's own files. Sucrase keeps every line where it was, so a
+ * line of the compiled code is the same line of the file.
+ */
+export function whereOf(stack: string | undefined, offset = lineOffset()): { file: string; line: number } | null {
+  if (!stack) return null;
+  const at = stack.indexOf(FILE_URL);
+  if (at < 0) return null;
+  const m = /^(.+?):(\d+)(?::\d+)?\)?[ \t\r]*(?:\n|$)/.exec(stack.slice(at + FILE_URL.length));
+  if (!m) return null;
+  return { file: m[1], line: Math.max(1, Number(m[2]) - offset) };
 }
 
 function normalize(parts: string[]): string | null {
@@ -101,7 +140,9 @@ export function compile(path: string, source: string): string {
     }).code;
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
-    throw pkg ? new ViewError(`${path}: ${message}`) : new ViewError(message, path);
+    // Sucrase says where: `loc` is the line and column of what it could not parse.
+    const line = (e as { loc?: { line?: unknown } }).loc?.line;
+    throw pkg ? new ViewError(`${path}: ${message}`) : new ViewError(message, path, typeof line === "number" ? line : undefined);
   }
 }
 
@@ -187,7 +228,7 @@ export function createLoader({ files, builtins, onCss, packages = NO_PACKAGES }:
     let fn: (require: unknown, module: Module, exports: unknown, importMeta: unknown) => void;
     try {
       // The sourceURL names the file in stack traces and the browser's devtools.
-      const url = pkg ? `npm://${path}` : `view:///${path}`;
+      const url = pkg ? `npm://${path}` : `${FILE_URL}${path}`;
       fn = new Function("require", "module", "exports", "__importMeta", `${code}\n//# sourceURL=${url}`) as typeof fn;
     } catch (e) {
       throw new ViewError(pkg ? `${path}: ${(e as Error).message}` : (e as Error).message, file);
@@ -197,8 +238,11 @@ export function createLoader({ files, builtins, onCss, packages = NO_PACKAGES }:
     } catch (e) {
       cache.delete(path);
       if (e instanceof ViewError) throw e;
-      const err = new ViewError(e instanceof Error ? e.message : String(e), file);
-      if (e instanceof Error) err.stack = e.stack;
+      const stack = e instanceof Error ? e.stack : undefined;
+      // The line of this file the stack names, when it is this file that threw.
+      const at = whereOf(stack);
+      const err = new ViewError(e instanceof Error ? e.message : String(e), file, at && at.file === file ? at.line : undefined);
+      if (stack) err.stack = stack;
       throw err;
     }
     return mod.exports;

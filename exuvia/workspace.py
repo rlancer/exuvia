@@ -108,6 +108,14 @@ WATCHED_ROOT_FILES = frozenset({"README.md", "AGENTS.md", "exuvia.json"})
 # each), kept short and plain: v1, v1.2.0, q3-review, before_refactor.
 TAG_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9_])?")
 TAG_MESSAGE_CHARS = 2000
+# A view's console as a browser reports it (Workspace.log_view): the levels
+# kept, how many entries of one frame, how long one may be, and how many
+# frames' logs are kept for a version (the workbench's check out of sight,
+# the Views pane, someone else's page).
+VIEW_LOG_LEVELS = ("debug", "log", "info", "warn", "error")
+VIEW_LOG_MAX = 300
+VIEW_LOG_TEXT_CHARS = 2000
+VIEW_LOG_RENDERS = 4
 
 # Who is changing the code right now (the agent, an API caller, ...). Code
 # revisions record it; a change nobody claimed came from editing the files.
@@ -122,6 +130,28 @@ def acting_as(origin: str) -> Iterator[None]:
         yield
     finally:
         _ORIGIN.reset(token)
+
+
+def _log_entry(e: dict[str, Any]) -> dict[str, Any]:
+    """One entry of a view's console as ``Workspace.log_view`` keeps it.
+    Raises ValueError when it is not one."""
+    level, phase = e.get("level"), e.get("phase")
+    if level not in VIEW_LOG_LEVELS:
+        raise ValueError(f"unknown level {level!r}: one of {', '.join(VIEW_LOG_LEVELS)}")
+    if phase not in (None, "compile", "runtime"):
+        raise ValueError(f"unknown phase {phase!r}")
+    text = str(e.get("text") or "")
+    if len(text) > VIEW_LOG_TEXT_CHARS:
+        text = text[:VIEW_LOG_TEXT_CHARS] + "…"
+    line, ms = e.get("line"), e.get("ms")
+    return {
+        "level": level,
+        "text": text,
+        "file": str(e["file"])[:512] if e.get("file") else None,
+        "line": int(line) if isinstance(line, (int, float)) and line > 0 else None,
+        "ms": max(0, int(ms)) if isinstance(ms, (int, float)) else None,
+        "phase": phase,
+    }
 
 
 def params_key(params: dict[str, Any]) -> str:
@@ -182,6 +212,9 @@ class Workspace:
         # code as it is now, and the next page to open the view says it again.
         self._view_reports: dict[str, dict[str, Any]] = {}
         self._last_view_report = 0.0
+        # What each view wrote to a browser's console (log_view): by view name,
+        # the version it is about and, per frame that rendered it, its entries.
+        self._view_logs: dict[str, dict[str, Any]] = {}
         self._tasks: list[asyncio.Task[Any]] = []  # cancelled by stop()
         self._cancelled: set[str] = set()  # runs asked to stop: never retried
         # Runs waiting to retry: run_id -> (loop, event that cuts the wait short).
@@ -943,13 +976,16 @@ class Workspace:
         if sig:  # the npm packages a view may import are part of what it runs
             out["hash"] = hashlib.sha256(f"{out['hash']}\0{sig}".encode()).hexdigest()[: len(out["hash"]) or 16]
         rep = self._view_reports.get(view.name)
-        out["browser"] = {k: rep[k] for k in ("phase", "error", "file", "at")} if rep and rep["hash"] == out["hash"] else None
+        seen = ("phase", "error", "file", "line", "at")
+        out["browser"] = {k: rep.get(k) for k in seen} if rep and rep["hash"] == out["hash"] else None
         return out
 
-    def report_view(self, name: str, digest: str, phase: str, error: str | None = None, file: str | None = None) -> None:
+    def report_view(
+        self, name: str, digest: str, phase: str, error: str | None = None, file: str | None = None, line: int | None = None
+    ) -> None:
         """What a browser saw rendering version ``digest`` of a view (its
         ``hash`` in ``views``): ``rendered``, or a ``compile`` or ``runtime``
-        error with its message and file. A view's code runs only in a
+        error with its message, file and line. A view's code runs only in a
         browser, so this is how the server (and the agent, through
         ``browser`` in ``views``) learns that it crashed. An error stands
         until the view changes: a later ``rendered`` of the same version
@@ -965,7 +1001,64 @@ class Workspace:
         if phase == "rendered" and was and was["hash"] == digest and was["phase"] != "rendered":
             return
         self._view_reports[name] = {
-            "hash": digest, "phase": phase, "error": (error or "")[:2000] or None, "file": file, "at": now,
+            "hash": digest, "phase": phase, "error": (error or "")[:2000] or None, "file": file, "line": line, "at": now,
+        }
+
+    def log_view(self, name: str, digest: str, render: str, entries: list[dict[str, Any]]) -> None:
+        """What version ``digest`` of a view wrote to the console of the
+        frame ``render`` (an id the page makes up for each frame it loads),
+        and the errors it threw there, in order: each entry is ``{level,
+        text, file, line, ms, phase}``, ``level`` one of ``VIEW_LOG_LEVELS``,
+        ``ms`` since the frame loaded, ``phase`` (``compile`` or ``runtime``)
+        on an error that was thrown rather than logged. Like ``report_view``,
+        this is how the server learns what only a browser sees. An entry the
+        same as the one before it is counted, not kept twice; a frame's log
+        holds ``VIEW_LOG_MAX`` entries and says how many came after.
+        Raises KeyError when there is no such view, ValueError on a bad entry."""
+        if name not in self.graph.views:
+            raise KeyError(name)
+        clean = [_log_entry(e) for e in entries]
+        now = time.time()
+        self._last_view_report = now
+        log = self._view_logs.get(name)
+        if log is None or log["hash"] != digest:
+            log = self._view_logs[name] = {"hash": digest, "renders": {}}
+        renders = log["renders"]
+        one = renders.setdefault(render, {"entries": [], "more": 0, "started": now, "at": now})
+        one["at"] = now
+        for e in clean:
+            last = one["entries"][-1] if one["entries"] else None
+            if last and all(last[k] == e[k] for k in ("level", "text", "file", "line", "phase")):
+                last["count"] += 1
+            elif len(one["entries"]) >= VIEW_LOG_MAX:
+                one["more"] += 1
+            else:
+                one["entries"].append({**e, "count": 1})
+        while len(renders) > VIEW_LOG_RENDERS:  # the frames heard from longest ago go
+            del renders[min(renders, key=lambda r: renders[r]["at"])]
+
+    def view_log(self, name: str) -> dict[str, Any]:
+        """The console of a view's current version: ``browser`` (what a
+        browser saw rendering it, as in ``views``; null when none has) and
+        the ``entries`` of the frame heard from last (``log_view``), with
+        ``more`` (entries past ``VIEW_LOG_MAX``, not kept), ``at`` (when it
+        last wrote) and ``renders`` (how many frames reported a console for
+        this version). A frame that wrote nothing reports nothing, so no
+        entries for a version that rendered means a silent console.
+        Raises KeyError when there is no such view."""
+        info = self.view_info(name)
+        log = self._view_logs.get(name)
+        renders = log["renders"] if log and log["hash"] == info["hash"] else {}
+        last = max(renders.values(), key=lambda r: r["at"]) if renders else None
+        return {
+            "name": name,
+            "hash": info["hash"],
+            "state": info["state"],
+            "browser": info["browser"],
+            "entries": [dict(e) for e in last["entries"]] if last else [],
+            "more": last["more"] if last else 0,
+            "at": last["at"] if last else None,
+            "renders": len(renders),
         }
 
     def views_watched(self, within: float = 1800) -> bool:

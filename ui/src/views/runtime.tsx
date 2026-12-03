@@ -11,8 +11,9 @@ import * as ReactDOM from "react-dom";
 import * as ReactDOMClient from "react-dom/client";
 import * as Arrow from "apache-arrow";
 import vegaEmbed, * as VegaEmbed from "vega-embed";
-import { CHANNEL, isToFrame, type ErrorPhase, type Method, type RequestArgs, type ResultOf, type ToFrame, type ToHostBody } from "./protocol";
-import { ViewError, createLoader } from "./loader";
+import { CHANNEL, CONSOLE_LEVELS, isToFrame, type ErrorPhase, type Method, type RequestArgs, type ResultOf, type ToFrame, type ToHostBody } from "./protocol";
+import { ViewError, createLoader, whereOf } from "./loader";
+import { consoleText } from "./console";
 import * as sdk from "./sdk";
 
 /** A module object an `import x from` / `import * as x from` both work with. */
@@ -41,7 +42,40 @@ function post(msg: ToHostBody): void {
 
 function report(phase: ErrorPhase, e: unknown): void {
   const err = e instanceof Error ? e : new Error(String(e));
-  post({ type: "status", phase, error: err.message, file: err instanceof ViewError ? err.file : undefined, stack: err.stack });
+  // A file that would not compile or load says where itself; anything else, its stack.
+  const at = err instanceof ViewError && err.file ? { file: err.file, line: err.line } : whereOf(err.stack);
+  post({ type: "status", phase, error: err.message, file: at?.file, line: at?.line, stack: err.stack });
+}
+
+// -- the console ------------------------------------------------------------------
+// How much of a console a frame passes on: a view that logs on every frame
+// of an animation must not flood the page that hosts it.
+const CONSOLE_MAX = 400;
+let consoleSent = 0;
+
+/**
+ * Pass on what the view (and the libraries it uses: Vega warns here about a
+ * field it did not find) writes to the console, with the view file and line
+ * that wrote it when the stack names one. The console itself still gets it.
+ * This is how someone who can't open the browser's devtools, the agent that
+ * wrote the view, reads it.
+ */
+function watchConsole(): void {
+  for (const level of CONSOLE_LEVELS) {
+    const real = console[level].bind(console);
+    console[level] = (...args: unknown[]) => {
+      real(...args);
+      if (consoleSent >= CONSOLE_MAX) return;
+      try {
+        const last = ++consoleSent === CONSOLE_MAX;
+        const at = whereOf(new Error().stack);
+        const text = consoleText(args) + (last ? "\n(the view's console is not passed on after this: it has written too much)" : "");
+        post({ type: "console", level, text, file: at?.file, line: at?.line });
+      } catch {
+        /* what can't be told is left to the console */
+      }
+    };
+  }
 }
 
 // -- requests to the host ---------------------------------------------------------
@@ -159,6 +193,7 @@ window.addEventListener("message", (e: MessageEvent) => {
   }
 });
 
+watchConsole();
 window.addEventListener("error", (e) => report("runtime", e.error ?? e.message));
 window.addEventListener("unhandledrejection", (e) => report("runtime", e.reason));
 

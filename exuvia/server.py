@@ -91,6 +91,22 @@ class ViewReport(BaseModel):
     phase: str  # rendered, compile or runtime
     error: str | None = Field(None, max_length=20000)
     file: str | None = Field(None, max_length=512)
+    line: int | None = Field(None, ge=1)
+
+
+class ViewLogEntry(BaseModel):
+    level: str  # debug, log, info, warn or error
+    text: str = Field("", max_length=20000)
+    file: str | None = Field(None, max_length=512)
+    line: int | None = Field(None, ge=1)
+    ms: float | None = None  # since the frame loaded
+    phase: str | None = None  # compile or runtime: an error thrown, not logged
+
+
+class ViewLog(BaseModel):
+    hash: str = Field(max_length=128)  # the version rendered: the view's `hash`
+    render: str = Field(min_length=1, max_length=64)  # the frame: an id the page makes up
+    entries: list[ViewLogEntry] = Field(max_length=200)
 
 
 class TagCreate(BaseModel):
@@ -784,8 +800,22 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
         view's code runs only in the browser: this is how its errors reach
         the server, and ``browser`` in the view's entry (what the agent's
         view tools read)."""
-        _view_call(ctx.ws.report_view, name, body.hash, body.phase, body.error, body.file)
+        _view_call(ctx.ws.report_view, name, body.hash, body.phase, body.error, body.file, body.line)
         return {"ok": True}
+
+    @r.post("/views/{name}/log")
+    def view_log_add(name: str, body: ViewLog, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """What a view's frame wrote to its console, and the errors it threw,
+        in order: ``{hash, render, entries: [{level, text, file, line, ms,
+        phase}]}``, sent a batch at a time by the page that rendered it."""
+        _view_call(ctx.ws.log_view, name, body.hash, body.render, [e.model_dump() for e in body.entries])
+        return {"ok": True}
+
+    @r.get("/views/{name}/log")
+    def view_log_get(name: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """The console of the view's current version, from the frame heard
+        from last: what the agent's ``read_view_log`` reads."""
+        return _view_call(ctx.ws.view_log, name)
 
     @r.get("/views/{name}/packages")
     async def view_packages(name: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:

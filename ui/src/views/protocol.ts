@@ -19,7 +19,8 @@
  *   host → iframe   refreshing {nodes}          read nodes being re-run (live nodes, as the view opens)
  *   host → iframe   theme {dark}
  *   host → iframe   session {session}           who is looking, where, and what the view may ask for
- *   iframe → host   status {phase, ...}         compiled / rendered / an error with its file
+ *   iframe → host   status {phase, ...}         compiled / rendered / an error with its file and line
+ *   iframe → host   console {level, text, ...}  what the view wrote to its console, with the file and line when known
  *
  * Every message carries `channel: CHANNEL`; each side also checks the
  * sender (`event.source`), since the iframe's origin is the string "null".
@@ -191,12 +192,25 @@ export interface ResultOf {
 /** Where a view failed: compiling its files, or while running. */
 export type ErrorPhase = "compile" | "runtime";
 
+/** The console methods a frame passes on to the page. */
+export type ConsoleLevel = "debug" | "log" | "info" | "warn" | "error";
+export const CONSOLE_LEVELS: readonly ConsoleLevel[] = ["debug", "log", "info", "warn", "error"];
+
+/** One thing a view wrote to its console: the text as the console would print it, and the view file and line that wrote it when the stack names one. */
+export interface ConsoleMessage {
+  level: ConsoleLevel;
+  text: string;
+  file?: string;
+  line?: number;
+}
+
 export type ToHost =
   | { channel: typeof CHANNEL; type: "boot" }
   | { channel: typeof CHANNEL; type: "ready" }
   | { [M in Method]: { channel: typeof CHANNEL; type: "request"; id: number; method: M; args: RequestArgs[M] } }[Method]
   | { channel: typeof CHANNEL; type: "status"; phase: "compiled" | "rendered" }
-  | { channel: typeof CHANNEL; type: "status"; phase: ErrorPhase; error: string; file?: string; stack?: string };
+  | { channel: typeof CHANNEL; type: "status"; phase: ErrorPhase; error: string; file?: string; line?: number; stack?: string }
+  | ({ channel: typeof CHANNEL; type: "console" } & ConsoleMessage);
 
 export type ToFrame =
   | { channel: typeof CHANNEL; type: "runtime"; source: string }
@@ -229,6 +243,8 @@ export function isToHost(data: unknown): data is ToHost {
       return true;
     case "status":
       return typeof d.phase === "string";
+    case "console":
+      return (CONSOLE_LEVELS as readonly unknown[]).includes(d.level) && typeof d.text === "string";
     case "request": {
       if (!Number.isInteger(d.id) || typeof d.method !== "string" || !METHODS.has(d.method)) return false;
       const a = d.args as Record<string, unknown> | null;

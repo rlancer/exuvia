@@ -505,6 +505,179 @@ def test_what_a_browser_saw_reaches_the_view_and_the_agent(tmp_path, monkeypatch
     assert json.loads(text)[0]["browser"].startswith("FAILED")
 
 
+def test_edit_view_file_changes_part_of_a_file_and_returns_the_diff(tmp_path):
+    """edit_view_file is edit_node for a view's file: exact string replacement,
+    the view's state as write_view_file gives it, and the diff."""
+    agent = Agent(Workspace(project(tmp_path, {"board": {"view.json": manifest(), "App.tsx": APP}})))
+    old, new = APP.splitlines()[-2], APP.splitlines()[-2].replace("hello", "hi there")
+    assert "hello" in old
+    ok, text, extra = call(agent, "edit_view_file", {"name": "board", "path": "App.tsx", "old_string": "hello", "new_string": "hi there"})
+    got = json.loads(text)
+    assert ok and extra == {"view": "board"} and got["replacements"] == 1
+    assert got["name"] == "board" and got["files"] == ["App.tsx", "view.json"] and got["browser"].startswith("not rendered in a browser")
+    assert "--- a/views/board/App.tsx" in got["diff"] and f"-{old}" in got["diff"] and f"+{new}" in got["diff"]
+    assert agent.ws.project.read_view_file("board", "App.tsx") == APP.replace("hello", "hi there")
+    # Saved as a revision like any other write, by the agent.
+    ok, text, _ = call(agent, "list_revisions", {"view": "board"})
+    assert [r["origin"] for r in json.loads(text) if r["path"] == "views/board/App.tsx"][0] == "agent"
+
+    # What can't be placed changes nothing and says why.
+    ok, text, _ = call(agent, "edit_view_file", {"name": "board", "path": "App.tsx", "old_string": "nope", "new_string": "x"})
+    assert not ok and text.startswith("App.tsx not changed: `old_string` is not in the file")
+    twice = {"name": "board", "path": "App.tsx", "old_string": "e", "new_string": "E"}
+    ok, text, _ = call(agent, "edit_view_file", twice)
+    assert not ok and "times" in text and "replace_all" in text
+    ok, text, _ = call(agent, "edit_view_file", {**twice, "replace_all": True})
+    assert ok and json.loads(text)["replacements"] == APP.replace("hello", "hi there").count("e")
+    ok, text, _ = call(agent, "edit_view_file", {"name": "board", "path": "Nope.tsx", "old_string": "a", "new_string": "b"})
+    assert not ok and text == "not found: Nope.tsx"
+    ok, text, _ = call(agent, "edit_view_file", {"name": "nope", "path": "App.tsx", "old_string": "a", "new_string": "b"})
+    assert not ok and text.startswith("not found")
+    ok, text, _ = call(agent, "edit_view_file", {"name": "board", "path": "../x.tsx", "old_string": "a", "new_string": "b"})
+    assert not ok and "relative to the view folder" in text
+
+    # The manifest is a file of the view too: an edit that breaks it shows in the state.
+    ok, text, _ = call(agent, "edit_view_file", {"name": "board", "path": "view.json", "old_string": '"prices"', "new_string": '"nope"'})
+    assert ok and json.loads(text)["state"] == "error" and "nope" in json.loads(text)["reason"]
+
+    from exuvia.agent import READ_TOOLS, _ui_input
+
+    assert "edit_view_file" in {t["name"] for t in TOOLS} and "edit_view_file" not in READ_TOOLS
+    assert "read_view_log" in READ_TOOLS
+    args = {"name": "board", "path": "App.tsx", "old_string": "secret", "new_string": "x"}
+    assert _ui_input("edit_view_file", args) == {"name": "board", "path": "App.tsx"}
+
+
+def test_a_views_console_reaches_the_server_and_the_agent(tmp_path, monkeypatch):
+    """What a view writes to the browser's console, and every error it throws,
+    is sent by the page that rendered it (POST /views/{name}/log) and read by
+    the agent: the warnings with a write's result, all of it with read_view_log."""
+    root = project(tmp_path, {"board": {"view.json": manifest(), "App.tsx": APP}})
+    warn = {"level": "warn", "text": 'Infinite extent for field "close": [Infinity, -Infinity]', "file": "App.tsx", "line": 31, "ms": 412.6}
+    with TestClient(create_app(root)) as client:
+        v1 = client.get("/api/views/board").json()["hash"]
+        empty = client.get("/api/views/board/log").json()
+        assert empty["entries"] == [] and empty["browser"] is None and empty["renders"] == 0 and empty["hash"] == v1
+
+        def send(render, entries, digest=v1):
+            return client.post("/api/views/board/log", json={"hash": digest, "render": render, "entries": entries})
+
+        assert send("a", [{"level": "log", "text": "rows 3", "ms": 100}, warn, warn]).status_code == 200
+        assert send("a", [warn, {"level": "error", "text": "o is undefined", "file": "lib/rate.ts", "line": 3, "ms": 900, "phase": "runtime"}]).status_code == 200
+        log = client.get("/api/views/board/log").json()
+        # The same line again is counted, across batches too.
+        assert [(e["level"], e["text"][:8], e["file"], e["line"], e["ms"], e["phase"], e["count"]) for e in log["entries"]] == [
+            ("log", "rows 3", None, None, 100, None, 1),
+            ("warn", "Infinite", "App.tsx", 31, 412, None, 3),
+            ("error", "o is und", "lib/rate.ts", 3, 900, "runtime", 1),
+        ]
+        assert log["renders"] == 1 and log["more"] == 0 and log["at"]
+
+        # Another page rendering the same version: the frame heard from last is the one read.
+        send("b", [{"level": "info", "text": "from the Views pane"}])
+        log = client.get("/api/views/board/log").json()
+        assert [e["text"] for e in log["entries"]] == ["from the Views pane"] and log["renders"] == 2
+        send("a", [{"level": "debug", "text": "later, in the first"}])
+        assert len(client.get("/api/views/board/log").json()["entries"]) == 4
+        # Only so many frames are kept, the ones heard from longest ago going first.
+        for r in "cdef":
+            send(r, [{"level": "log", "text": r}])
+        assert client.get("/api/views/board/log").json()["renders"] == 4
+
+        # A long line is cut, a full console counts what it could not keep, a bad entry is refused.
+        send("g", [{"level": "log", "text": "x" * 5000}, *({"level": "log", "text": f"n{i}"} for i in range(150))])
+        send("g", [{"level": "log", "text": f"m{i}"} for i in range(200)])
+        full = client.get("/api/views/board/log").json()
+        assert len(full["entries"]) == 300 and full["more"] == 51 and len(full["entries"][0]["text"]) == 2001
+        assert send("h", [{"level": "trace", "text": "x"}]).status_code == 400
+        assert send("h", [{"level": "error", "text": "x", "phase": "exploded"}]).status_code == 400
+        assert send("h", [{"level": "log", "text": "x"}] * 201).status_code == 422
+        assert client.post("/api/views/nope/log", json={"hash": v1, "render": "a", "entries": []}).status_code == 404
+        assert client.get("/api/views/nope/log").status_code == 404
+
+        # A report's line is kept with its file.
+        client.post("/api/views/board/report", json={"hash": v1, "phase": "runtime", "error": "o is undefined", "file": "lib/rate.ts", "line": 3})
+        assert client.get("/api/views/board").json()["browser"]["line"] == 3
+
+        # A new version starts with an empty console; an old version's lines are not its own.
+        client.put("/api/views/board/files/App.tsx", json={"source": APP.replace("hello", "hi")})
+        assert client.get("/api/views/board/log").json()["entries"] == []
+        send("z", [warn])
+        assert client.get("/api/views/board/log").json()["entries"] == []
+
+    # The agent.
+    import exuvia.agent as agent_mod
+
+    monkeypatch.setattr(agent_mod, "VIEW_SETTLE", 0.2)
+    monkeypatch.setattr(agent_mod, "VIEW_RENDER_WAIT", 5.0)
+    agent = Agent(Workspace(root))
+    ws = agent.ws
+    ok, text, _ = call(agent, "read_view_log", {"name": "board"})
+    assert ok and text.startswith("view board: not rendered in a browser") and "console" not in text
+    ok, text, _ = call(agent, "read_view_log", {"name": "nope"})
+    assert not ok and text == "not found: nope"
+
+    ws.report_view("board", ws.view_info("board")["hash"], "rendered")  # the open workbench, earlier
+    ok, text, _ = call(agent, "read_view_log", {"name": "board"})
+    assert ok and text.splitlines() == [
+        "view board: rendered without an error (that is not proof it draws what was asked: check the data and sizes)",
+        "console: nothing was written to it, and nothing was thrown",
+    ]
+
+    async def go():
+        ws.bus.bind(asyncio.get_running_loop())
+
+        async def workbench():  # renders the new version and says what its console held
+            while True:
+                await asyncio.sleep(0.05)
+                info = ws.view_info("board")
+                if info["browser"] is None:
+                    ws.log_view("board", info["hash"], "r1", [{"level": "log", "text": "rows 3", "ms": 80}, warn, warn])
+                    ws.report_view("board", info["hash"], "rendered")
+                    return
+
+        page = asyncio.create_task(workbench())
+        out = await agent._call("edit_view_file", {"name": "board", "path": "App.tsx", "old_string": "hi", "new_string": "hey"})
+        await page
+        return out
+
+    ok, text, _ = asyncio.run(go())
+    got = json.loads(text)
+    assert ok and got["browser"].startswith("rendered without an error") and got["replacements"] == 1
+    assert got["console"] == ['warn App.tsx:31: Infinite extent for field "close": [Infinity, -Infinity] (x2)']
+
+    ok, text, _ = call(agent, "read_view", {"name": "board"})
+    assert text.splitlines()[2] == "in its console: 2 warnings (read_view_log shows them)"
+    ok, text, _ = call(agent, "read_view_log", {"name": "board"})
+    assert ok and text.splitlines()[1:] == [
+        "console (2 entries, seconds since the view loaded):",
+        "+0.1s log: rows 3",
+        '+0.4s warn App.tsx:31: Infinite extent for field "close": [Infinity, -Infinity] (x2)',
+    ]
+    ok, text, _ = call(agent, "read_view_log", {"name": "board", "level": "warn"})
+    assert text.splitlines()[1:] == [
+        "console (2 entries, 1 at warn or above, seconds since the view loaded):",
+        '+0.4s warn App.tsx:31: Infinite extent for field "close": [Infinity, -Infinity] (x2)',
+    ]
+
+    # An error thrown is in the console in its place, and the note names its line.
+    digest = ws.view_info("board")["hash"]
+    ws.log_view("board", digest, "r1", [{"level": "error", "text": "o is undefined", "file": "lib/rate.ts", "line": 3, "ms": 2500, "phase": "runtime"}])
+    ws.report_view("board", digest, "runtime", "o is undefined", "lib/rate.ts", 3)
+    ok, text, _ = call(agent, "read_view_log", {"name": "board", "level": "error"})
+    assert text.splitlines() == [
+        "view board: FAILED with a runtime error in lib/rate.ts:3: o is undefined. Fix it and write the file again",
+        "console (3 entries, 1 at error or above, seconds since the view loaded):",
+        "+2.5s error (thrown, runtime) lib/rate.ts:3: o is undefined",
+    ]
+    ok, text, _ = call(agent, "read_view", {"name": "board"})
+    assert text.splitlines()[2] == "in its console: 1 error, 2 warnings (read_view_log shows them)"
+    # A write's result holds the first few warnings and errors, and says how many more there are.
+    ws.log_view("board", digest, "r1", [{"level": "warn", "text": f"w{i}"} for i in range(12)])
+    assert agent_mod._console_lines(ws.view_log("board")["entries"])[-1] == "... and 6 more: read_view_log"
+    assert "read_view_log" in agent.instructions() and "edit_view_file" in agent.instructions()
+
+
 def test_guide_lists_the_view_tools(tmp_path):
     with TestClient(create_app(project(tmp_path))) as client:
         guide = client.get("/api/guide").json()

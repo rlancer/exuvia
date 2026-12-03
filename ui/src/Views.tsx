@@ -555,7 +555,7 @@ function ViewError(props: { error: FrameError; onOpenFile: (path: string) => voi
         </Text>
         {e.file && (
           <Link type="code" tooltip={`Open ${e.file}`} onClick={() => props.onOpenFile(e.file!)}>
-            {e.file}
+            {e.line ? `${e.file}:${e.line}` : e.file}
           </Link>
         )}
         <Text type="code" xstyle={styles.errorText}>

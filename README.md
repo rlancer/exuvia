@@ -915,18 +915,31 @@ The UI's **Views** mode (next to the graph) lists the views with their state
 and reason, shows the nodes each one reads (click one to open it on the
 canvas), lets you pick the run parameters, and renders the selected view.
 Compile and runtime errors from the view are listed under it with the file
-they came from; click the file to open it. `examples/markets` ships one
+and line they came from; click the file to open it. `examples/markets` ships one
 (`views/vol_board`).
 
 **What the agent learns of it.** A view's code runs only in the browser, so
 the page tells the server what each version did
 (`POST /api/views/{name}/report`): that it rendered, or a compile or runtime
-error with its file. The view's entry carries the last report for its current
+error with its file and line. The view's entry carries the last report for its current
 version as `browser`, and the agent's view tools say it: `write_view_file`
 waits a few seconds for it, so the agent sees its view crash and fixes it
 instead of calling it done. For that, the workbench renders each new version
 of a view once out of sight, for someone who can edit, whether or not it is
 open in Views; a view nobody has rendered since it changed says so.
+
+A view that rendered can still draw nothing, so the page sends its console
+as well (`POST /api/views/{name}/log`): every `console.debug`, `log`,
+`info`, `warn` and `error` of the view and of the libraries it uses (Vega
+warns there about a field it did not find or an encoding it dropped), and
+every error thrown, in order, each with the seconds since the view loaded
+and the view file and line it came from when the stack names one.
+`GET /api/views/{name}/log` returns the console of the current version, from
+the page heard from last; a line repeated is counted, not kept twice, and a
+console holds 300 lines. The agent gets the warnings and errors with the
+result of a write (`console`) and the whole of it with `read_view_log`, so a
+`console.log` it adds to a view is a way to see a value. Like the report,
+the console is kept in memory, for the version that is current.
 
 **A view as an app.** The view's expand button (or `?app=<view>` on the
 project's address: `/?app=vol_board`, or `/p/<project>/?app=vol_board` on a
@@ -3302,12 +3315,13 @@ Credentials can then be limited to the prefix. On AWS:
 The agent runs a tool loop over the live workspace: `list_nodes`, `read_node`,
 `write_node`, `edit_node`, `delete_node`, `list_files` / `read_file` /
 `write_file` / `edit_file` / `delete_file` (shared helpers under `lib/`;
-the two `edit_` tools change part of a file by exact string replacement and
+the `edit_` tools change part of a file by exact string replacement and
 return the diff, so a one-line fix doesn't resend the whole file), `list_docs` /
 `read_doc` / `write_doc` / `edit_doc` / `delete_doc` / `restore_doc` (the
 project's README and `docs/`, see "Documents"), `list_views` / `read_view` /
-`write_view` / `write_view_file` / `delete_view_file` / `delete_view` (see
-"Views"), `set_stage` / `delete_stage` (see "The canvas"),
+`read_view_log` (what the view wrote to the browser's console) /
+`write_view` / `write_view_file` / `edit_view_file` / `delete_view_file` /
+`delete_view` (see "Views"), `set_stage` / `delete_stage` (see "The canvas"),
 `list_revisions` / `read_revision` / `restore_node` / `restore_view_file`
 (every saved version of a node's or a view's code) and `list_tags` /
 `read_tag` / `create_tag` / `delete_tag` (see [Tags](#tags-a-name-for-one-version-of-the-whole-project)),
@@ -4168,7 +4182,9 @@ headlessly or iframe the UI:
 | `POST /api/views/{name}/restore` | make a saved version (`{path, hash}`) of one view file current again; brings back a deleted file or view |
 | `GET /api/views/{name}/data/{node}` | `/api/nodes/{node}/data` for a view: 403 unless the view's `reads` lists `node` |
 | `POST /api/views/{name}/refresh` | re-run the live nodes a view depends on, for `{params}` (see "Live nodes"); viewers may call it |
-| `POST /api/views/{name}/report` | what the page saw rendering a version of the view: `{hash, phase, error, file}`, `phase` being `rendered`, `compile` or `runtime`; shown as `browser` in the view's entry until the view changes (see "Rendering a view") |
+| `POST /api/views/{name}/report` | what the page saw rendering a version of the view: `{hash, phase, error, file, line}`, `phase` being `rendered`, `compile` or `runtime`; shown as `browser` in the view's entry until the view changes (see "Rendering a view") |
+| `POST /api/views/{name}/log` | what one frame of a version of the view wrote to its console, a batch at a time: `{hash, render, entries}`, `render` an id the page makes up for the frame, each entry `{level, text, file, line, ms, phase}` with `level` one of `debug`, `log`, `info`, `warn`, `error`, `ms` since the frame loaded and `phase` (`compile` or `runtime`) on an error thrown rather than logged; at most 200 entries a request |
+| `GET /api/views/{name}/log` | the console of the view's current version, from the frame heard from last: `{name, hash, state, browser, entries, more, at, renders}`, each entry with a `count` (the same line in a row), `more` the entries past the 300 a console holds |
 | `POST /api/views/{name}/query` | `/api/query` for a view: only the nodes in its `reads` exist, and the connection cannot open other files (see "Rendering a view") |
 | `GET /api/views/{name}/data/{node}/export`, `POST /api/views/{name}/query/export` | the two routes above as downloads, like `/api/nodes/{node}/export` and `/api/query/export` |
 | `POST /api/nodes` | create from a template |
