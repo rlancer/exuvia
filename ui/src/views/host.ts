@@ -18,6 +18,7 @@ import {
   NO_PACKAGES,
   isToHost,
   type ActionKind,
+  type ConsoleMessage,
   type PackageModules,
   type ErrorPhase,
   type Method,
@@ -106,7 +107,7 @@ export function frameDocument(n = nonce()): string {
 
 export type FrameStatus =
   | { phase: "loading" | "compiled" | "rendered" }
-  | { phase: ErrorPhase; error: string; file?: string; stack?: string };
+  | { phase: ErrorPhase; error: string; file?: string; line?: number; stack?: string };
 
 /** A frame's status when something went wrong: what the view's error list shows. */
 export type FrameError = Extract<FrameStatus, { error: string }>;
@@ -115,6 +116,8 @@ export interface BridgeOptions {
   /** Change the parameter set the view shows; resolves with the new state. */
   setParams: (params: Params) => Promise<ParamsState>;
   onStatus: (s: FrameStatus) => void;
+  /** What the view wrote to its console. */
+  onConsole?: (m: ConsoleMessage) => void;
   /** Where the view's files and data come from instead of the view as it is now: a timeline post's view, pinned. */
   source?: ViewSource;
   /** Open what the view links to (`open`, `<Link>`); rejects with why when there is no such thing. */
@@ -318,7 +321,13 @@ export class ViewBridge {
       return;
     }
     if (msg.type === "status") {
-      this.opts.onStatus("error" in msg ? { phase: msg.phase, error: msg.error, file: msg.file, stack: msg.stack } : { phase: msg.phase });
+      this.opts.onStatus(
+        "error" in msg ? { phase: msg.phase, error: msg.error, file: msg.file, line: msg.line, stack: msg.stack } : { phase: msg.phase },
+      );
+      return;
+    }
+    if (msg.type === "console") {
+      this.opts.onConsole?.({ level: msg.level, text: msg.text, file: msg.file, line: msg.line });
       return;
     }
     try {

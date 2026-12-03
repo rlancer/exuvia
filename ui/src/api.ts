@@ -324,7 +324,7 @@ export interface ProjectView {
   /** The live nodes it depends on (`live=True`): opening the view re-runs them (`api.refreshView`). */
   live: string[];
   /** What a browser saw rendering this version (`api.reportView`); null: no page has rendered it yet. */
-  browser?: { phase: ViewReport["phase"]; error: string | null; file: string | null; at: number } | null;
+  browser?: { phase: ViewReport["phase"]; error: string | null; file: string | null; line?: number | null; at: number } | null;
 }
 
 /** A replay of the graph over one parameter's values (`GET /api/backfill`, `backfill` events). */
@@ -347,6 +347,24 @@ export interface ViewReport {
   phase: "rendered" | "compile" | "runtime";
   error?: string;
   file?: string;
+  line?: number;
+}
+
+/** One line of a view's console, or an error it threw (`phase`), `ms` after its frame loaded. */
+export interface ViewLogEntry {
+  level: "debug" | "log" | "info" | "warn" | "error";
+  text: string;
+  file?: string;
+  line?: number;
+  ms: number;
+  phase?: "compile" | "runtime";
+}
+
+/** `POST /api/views/{name}/log`: what one frame (`render`, an id the page makes up) of this version wrote to its console. */
+export interface ViewLog {
+  hash: string;
+  render: string;
+  entries: ViewLogEntry[];
 }
 
 /** `POST /api/views/{name}/refresh`: the view's live nodes, those re-run now, and why the others were not. */
@@ -689,6 +707,7 @@ export const api = {
   viewPackages: (name: string) => req<PackageModules>("GET", `/api/views/${name}/packages`),
   /** What this page saw rendering a version (`hash`) of a view: how its errors reach the server and the agent. */
   reportView: (name: string, report: ViewReport) => req<{ ok: boolean }>("POST", `/api/views/${name}/report`, report),
+  logView: (name: string, log: ViewLog) => req<{ ok: boolean }>("POST", `/api/views/${name}/log`, log),
   /** Re-run the live nodes a view depends on, for one parameter set; returns once they are queued. */
   refreshView: (name: string, params: Record<string, unknown>) =>
     req<ViewRefresh>("POST", `/api/views/${name}/refresh`, { params: Object.keys(params).length ? params : null }),

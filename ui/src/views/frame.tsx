@@ -14,7 +14,8 @@ import { docNameOf, docPathOf } from "../docLinks";
 import { format, type Route } from "../route";
 import { notifyError } from "../toast";
 import { ViewBridge, frameDocument, type FrameStatus, type PageActions, type ViewSource } from "./host";
-import { ACTION_KINDS, type ActionKind, type OpenKind, type Params, type ParamsState, type Surface, type ViewSession } from "./protocol";
+import { ACTION_KINDS, type ActionKind, type ConsoleMessage, type OpenKind, type Params, type ParamsState, type Surface, type ViewSession } from "./protocol";
+import { logSender, renderId } from "./viewLog";
 
 /*
  * Where a view runs, wherever it is shown: Views mode, a view as an app
@@ -221,21 +222,30 @@ export function Refreshing(props: { view: ProjectView; nodes: string[]; xstyle?:
 }
 
 /**
- * Reports one version of a view's frame to the server (`api.reportView`):
- * that it rendered, once, and each error after it, up to a few. Never fails
- * the view: a report that does not get through is dropped.
+ * Reports one version of a view's frame to the server: that it rendered,
+ * once, and each error after it, up to a few (`api.reportView`); and its
+ * console, with every error in its place among what was logged
+ * (`api.logView`). Never fails the view: a report that does not get through
+ * is dropped.
  */
-function reporter(name: string, hash: string): (s: FrameStatus) => void {
+function reporter(name: string, hash: string): { status: (s: FrameStatus) => void; console: (m: ConsoleMessage) => void; stop: () => void } {
   let rendered = false;
   let errors = 0;
-  return (s) => {
-    if ("error" in s) {
-      if (++errors > 5) return;
-      api.reportView(name, { hash, phase: s.phase, error: s.error, file: s.file }).catch(() => {});
-    } else if (s.phase === "rendered" && !rendered) {
-      rendered = true;
-      api.reportView(name, { hash, phase: "rendered" }).catch(() => {});
-    }
+  const render = renderId();
+  const log = logSender((entries) => api.logView(name, { hash, render, entries }));
+  return {
+    status: (s) => {
+      if ("error" in s) {
+        log.add({ level: "error", text: s.error, file: s.file, line: s.line, phase: s.phase });
+        if (++errors > 5) return;
+        api.reportView(name, { hash, phase: s.phase, error: s.error, file: s.file, line: s.line }).catch(() => {});
+      } else if (s.phase === "rendered" && !rendered) {
+        rendered = true;
+        api.reportView(name, { hash, phase: "rendered" }).catch(() => {});
+      }
+    },
+    console: (m) => log.add(m),
+    stop: () => log.flush(),
   };
 }
 
@@ -318,8 +328,11 @@ export function ViewFrame(props: {
     const b = new ViewBridge(ref.current!, p.view, p.params, p.dark, {
       setParams: (x) => latest.current.onParams(x),
       onStatus: (s) => {
-        if (report.current && !p.source) tell(s);
+        if (report.current && !p.source) tell.status(s);
         latest.current.onStatus(s);
+      },
+      onConsole: (m) => {
+        if (report.current && !p.source) tell.console(m);
       },
       source: p.source,
       open: (kind, target) => opener.current(kind, target),
@@ -338,6 +351,7 @@ export function ViewFrame(props: {
     ref.current!.srcdoc = frameDocument();
     return () => {
       stop();
+      tell.stop();
       bridge.current = null;
     };
   }, []);
