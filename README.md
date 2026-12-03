@@ -3175,7 +3175,10 @@ EXUVIA_PUBLIC_URL=https://exuvia.example.com         # for the links in each mes
 `smtp://` sends in the clear, as relays on a private network usually take
 it; `smtp+starttls://` (default port 587) and `smtps://` (465) insist on TLS
 and check the relay's certificate against the system's CAs (`SSL_CERT_FILE`
-points at your own). A user name and password in the URL log in (percent-encode
+points at your own). On Python 3.13 and later (not the 3.12 image) that check
+is strict: a CA certificate without a key usage extension is turned away with
+"CA cert does not include key usage extension", so an older internal CA may
+need reissuing, or the relay can be used on `smtp://`. A user name and password in the URL log in (percent-encode
 an `@`, `:` or `/` in them); the URL can come from a file
 (`EXUVIA_SMTP_URL_FILE`), and the admin page shows it without them. Without
 `EXUVIA_MAIL_FROM`, or with a URL exuvia can't use, nothing is sent and stderr
