@@ -2,11 +2,12 @@
  * `import { useTable, useQuery, useParams } from "exuvia"` — the API a view's
  * code uses, inside its iframe. Every call is a message to the host page
  * (see protocol.ts); the host answers only for nodes in the view's `reads`
- * and documents in its `docs`.
+ * and documents in its `docs`, and does only the actions in its `actions`.
  */
 import { createElement, useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { DataType, tableFromIPC, type Table } from "apache-arrow";
 import {
+  NO_ACTIONS,
   openTarget,
   type DocText,
   type DownloadFormat,
@@ -18,24 +19,45 @@ import {
   type RequestArgs,
   type ResultOf,
   type ViewBundle,
+  type ViewSession,
 } from "./protocol";
 
-export type { DocText, OpenTo, Table };
+export type { DocText, OpenTo, Table, ViewSession };
 
 type Call = <M extends Method>(method: M, args: RequestArgs[M]) => Promise<ResultOf[M]>;
 
 interface State {
-  view: { name: string; title: string; reads: string[]; docs: string[] };
+  view: { name: string; title: string; reads: string[]; docs: string[]; actions: string[] };
   params: ParamsState;
   dark: boolean;
   /** Per read node, bumped when its output is replaced. */
   versions: Record<string, number>;
   /** Read nodes being re-run (a live node refreshing as the view opened, or any run). */
   refreshing: string[];
+  session: ViewSession;
 }
 
+/** Until the page says otherwise: nobody, who may do nothing. */
+const NO_SESSION: ViewSession = {
+  user: null,
+  role: "viewer",
+  link: false,
+  project: { id: null, name: "" },
+  hub: false,
+  surface: "workbench",
+  address: "",
+  actions: NO_ACTIONS,
+};
+
 let call: Call = () => Promise.reject(new Error("The view runtime is not connected."));
-let state: State = { view: { name: "", title: "", reads: [], docs: [] }, params: { params: {}, specs: [] }, dark: false, versions: {}, refreshing: [] };
+let state: State = {
+  view: { name: "", title: "", reads: [], docs: [], actions: [] },
+  params: { params: {}, specs: [] },
+  dark: false,
+  versions: {},
+  refreshing: [],
+  session: NO_SESSION,
+};
 const listeners = new Set<() => void>();
 const changeListeners = new Set<(nodes: string[]) => void>();
 
@@ -51,9 +73,18 @@ function subscribe(l: () => void): () => void {
 
 /** Wiring for runtime.tsx: not part of the API views use. */
 export const internal = {
-  connect(fn: Call, view: ViewBundle, params: ParamsState, dark: boolean, refreshing: string[] = []) {
+  connect(fn: Call, view: ViewBundle, params: ParamsState, dark: boolean, refreshing: string[] = [], session: ViewSession = NO_SESSION) {
     call = fn;
-    set({ view: { name: view.name, title: view.title, reads: view.reads, docs: view.docs ?? [] }, params, dark, refreshing });
+    set({
+      view: { name: view.name, title: view.title, reads: view.reads, docs: view.docs ?? [], actions: view.actions ?? [] },
+      params,
+      dark,
+      refreshing,
+      session,
+    });
+  },
+  session(session: ViewSession) {
+    set({ session });
   },
   refreshing(nodes: string[]) {
     set({ refreshing: nodes });
@@ -138,6 +169,48 @@ export function Link(props: { to: OpenTo; children?: ReactNode; title?: string; 
     },
     props.children ?? target,
   );
+}
+
+/**
+ * Who is looking at the view and where: the person signed in (`user`, null
+ * for nobody), their `role` (viewer, editor or owner), whether a share link
+ * let them in, the `project`, whether it is on a `hub`, the `surface` the
+ * view is shown on (workbench, app, canvas or timeline), its `address` as
+ * an app, and which `actions` would be done here now. Never an email.
+ */
+export function session(): ViewSession {
+  return state.session;
+}
+
+/**
+ * Copy this view's address as an app, with the parameters it shows, to the
+ * clipboard; resolves with the address. Needs `"copyLink"` in `actions` in
+ * the view.json, and a click: call it from an event handler.
+ */
+export function copyLink(): Promise<string> {
+  return call("copyLink", {});
+}
+
+/**
+ * Open the project's Share dialog, where the person picks who can open it.
+ * The view shares nothing itself. Needs `"share"` in `actions` in the
+ * view.json and a click; on a hub, for someone signed in
+ * (`session().actions.share` says whether it would open here).
+ */
+export async function share(): Promise<void> {
+  await call("share", {});
+}
+
+/**
+ * Run read nodes for the parameters the view shows, once the person says
+ * yes in the page's dialog: `nodes` (each one the view reads), or with
+ * none, those that are missing or stale. Resolves with the nodes started,
+ * none when they said no or nothing needed running; the hooks reload when
+ * the outputs land. Needs `"run"` in `actions` in the view.json, a click,
+ * and an editor (`session().actions.run`).
+ */
+export async function run(nodes?: string[]): Promise<{ started: string[] }> {
+  return call("run", nodes ? { nodes } : {});
 }
 
 /** The run parameters the view is showing, and the declared ones. */
@@ -255,7 +328,12 @@ export function useParams(): [Params, (p: Params) => Promise<ParamsState>, Param
   return [s.params.params, update, s.params.specs];
 }
 
-/** The view's name, title, reads and docs. */
+/** Who is looking at the view and where, and the actions it may ask for here (see `session`); updates when that changes. */
+export function useSession(): ViewSession {
+  return useStore().session;
+}
+
+/** The view's name, title, reads, docs and actions. */
 export function useView(): State["view"] {
   return useStore().view;
 }

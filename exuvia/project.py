@@ -55,7 +55,11 @@ VIEW_DEFAULT_ENTRY = "App.tsx"
 VIEW_SUFFIXES = (".tsx", ".ts", ".jsx", ".js", ".css", ".json", ".html", ".md", ".svg")
 VIEW_ENTRY_SUFFIXES = (".tsx", ".ts", ".jsx", ".js")
 VIEW_FILE_MAX_BYTES = 512 * 1024
-VIEW_MANIFEST_KEYS = ("title", "description", "runtime", "entry", "reads", "docs", "canvas")
+VIEW_MANIFEST_KEYS = ("title", "description", "runtime", "entry", "reads", "docs", "actions", "canvas")
+# What a view may ask the page to do (`actions` in view.json), by the name of
+# the `exuvia` function that asks. The page does each in its own UI, after a
+# click in the view, and only for someone allowed to.
+VIEW_ACTIONS = ("copyLink", "share", "run")
 # A view pinned on the canvas (``"canvas": true`` or ``{"width", "height"}``)
 # renders live in a card of this size, in pixels, unless it names its own.
 VIEW_CANVAS_DEFAULT = {"width": 560, "height": 360}
@@ -149,6 +153,8 @@ class View:
     reads: list[str] = field(default_factory=list)  # nodes whose outputs it reads
     # Project documents whose Markdown it reads (`useDoc`), by short name: README, plan, research/notes.
     docs: list[str] = field(default_factory=list)
+    # What it may ask the page to do (VIEW_ACTIONS): copyLink, share, run.
+    actions: list[str] = field(default_factory=list)
     # Pinned on the canvas: rendered live in a card of this size. None: the
     # canvas shows it as a small card under the nodes it reads.
     canvas: dict[str, int] | None = None
@@ -690,6 +696,7 @@ class Project:
             view.entry = clean["entry"]
             view.reads = clean["reads"]
             view.docs = clean["docs"]
+            view.actions = clean["actions"]
             view.canvas = clean["canvas"]
         if not errors and view.entry not in view.files:
             errors.append(f"Entry file {view.entry} does not exist.")
@@ -734,6 +741,8 @@ class Project:
         clean["title"] = clean["title"] or name
         if not clean["docs"]:
             del clean["docs"]  # reads no document: leave the key out of the file
+        if not clean["actions"]:
+            del clean["actions"]  # asks for nothing: leave the key out of the file
         if clean["canvas"] is None:
             del clean["canvas"]  # not pinned: leave the key out of the file
         elif clean["canvas"] == VIEW_CANVAS_DEFAULT:
@@ -1335,6 +1344,7 @@ def check_view_manifest(raw: Any) -> tuple[dict[str, Any], list[str]]:
         "entry": VIEW_DEFAULT_ENTRY,
         "reads": [],
         "docs": [],
+        "actions": [],
         "canvas": None,
     }
     if not isinstance(raw, dict):
@@ -1385,6 +1395,12 @@ def check_view_manifest(raw: Any) -> tuple[dict[str, Any], list[str]]:
             problems.append(
                 '`docs` must be a list of project documents, e.g. ["README", "backtest", "research/notes"].'
             )
+    actions = raw.get("actions")
+    if actions is not None:
+        if isinstance(actions, list) and all(a in VIEW_ACTIONS for a in actions):
+            clean["actions"] = list(dict.fromkeys(actions))
+        else:
+            problems.append(f"`actions` must be a list of what the view may ask the page to do: {', '.join(VIEW_ACTIONS)}.")
     canvas = raw.get("canvas")
     if canvas is not None:
         try:

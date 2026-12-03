@@ -27,7 +27,7 @@ import { StateDot, statusOf, statusText } from "./ui/state";
 import { useCopy } from "./ui/useCopy";
 import type { FrameError, FrameStatus } from "./views/host";
 import type { Params } from "./views/protocol";
-import { busy, projectOpener, Refreshing, useLiveRefresh, ViewFrame, ViewOpenContext, workbenchLinks } from "./views/frame";
+import { busy, projectOpener, Refreshing, useLiveRefresh, ViewFrame, ViewOpenContext, ViewPageContext, workbenchLinks, type ViewPage } from "./views/frame";
 import { ParamBar, paramsState, useParamChange } from "./views/params";
 
 const ShareDialog = lazy(() => import("./Share").then((m) => ({ default: m.ShareDialog })));
@@ -137,6 +137,11 @@ export default function AppView(props: { view: string }) {
 
   // A link to another view switches the app to it; a node or a document opens the workbench there.
   const opener = useMemo(() => project && projectOpener(project, { ...workbenchLinks(project), onOpenView: setName }), [project]);
+  // What the view is told of the page; its `share()` opens the Share dialog that Tools has.
+  const viewPage = useMemo<ViewPage>(
+    () => ({ project: project?.name ?? HUB_PROJECT ?? "", share: canShare ? () => setSharing(true) : null }),
+    [project?.name, canShare],
+  );
 
   const toRun = view ? view.outputs.filter((o) => (o.state !== "fresh" || !o.artifact_id) && !busy(o.state)).map((o) => o.node) : [];
   const workbench = projectRoot(HUB_PROJECT) + `#views/${name}`;
@@ -274,16 +279,19 @@ export default function AppView(props: { view: string }) {
   return (
     <div {...stylex.props(styles.app)}>
       <ViewOpenContext.Provider value={opener}>
-        <ViewFrame
-          key={view.name + view.hash}
-          view={view}
-          params={state}
-          dark={dark}
-          hidden={false}
-          refreshing={refreshing}
-          onParams={changeParams}
-          onStatus={onStatus}
-        />
+        <ViewPageContext.Provider value={viewPage}>
+          <ViewFrame
+            key={view.name + view.hash}
+            view={view}
+            params={state}
+            dark={dark}
+            hidden={false}
+            refreshing={refreshing}
+            onParams={changeParams}
+            onStatus={onStatus}
+            surface="app"
+          />
+        </ViewPageContext.Provider>
       </ViewOpenContext.Provider>
       {status.phase !== "loading" && refreshing.length > 0 && (
         <div {...stylex.props(styles.refreshing)}>

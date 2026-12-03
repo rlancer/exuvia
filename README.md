@@ -823,7 +823,10 @@ How a view works, in short ("Rendering a view" below has the detail):
    of its files is saved, the frame is rebuilt.
 
 The agent writes views with the same kind of tools it has for nodes. Whoever
-wrote it, a view runs in the sandbox and can only read.
+wrote it, a view runs in the sandbox and can only read. What it may ask the
+page to do for the person looking (copy its link, open the Share dialog, run
+the nodes it reads) is listed in its `view.json`, and the page does it in its
+own dialogs, after a click (see [Who is looking, and what a view can ask for](#who-is-looking-and-what-a-view-can-ask-for)).
 
 Views are React, rendered inside the workbench. An app written in anything
 else reads the same outputs over HTTP, as Arrow streams or Parquet files (see
@@ -857,7 +860,9 @@ views/vol_board/
   not trigger runs. Work a view needs belongs in a node it reads. The one
   exception is a node its author marked live: opening the view re-runs it
   while the view shows the output it has (see
-  [Live nodes](#live-nodes-current-data-when-a-view-opens)).
+  [Live nodes](#live-nodes-current-data-when-a-view-opens)). A view that
+  lists `run` in `actions` can also offer a button that asks an editor to
+  run what it reads, which they confirm in the page's dialog.
 - `runtime` is `react` (the default and, for now, the only one) and `entry`
   is the component file (`App.tsx` by default; `.tsx`, `.ts`, `.jsx` or
   `.js`). `title` defaults to the folder name.
@@ -865,6 +870,9 @@ views/vol_board/
   `useDoc` (`["README", "backtest", "research/notes"]`, named as
   `[[doc:…]]` names them). A view can *link* to any document, node or view
   without listing it (`<Link to="doc:backtest">`, below).
+- `actions` lists what the view may ask the page to do: `copyLink`,
+  `share` and `run` (see [Who is looking, and what a view can ask for](#who-is-looking-and-what-a-view-can-ask-for)).
+  A view that lists none can ask for none.
 - `canvas` pins the view on the graph's canvas, rendered live: `true` (a
   card 560 by 360 pixels) or `{"width": 800, "height": 400}` (280 to 1600
   wide, 180 to 1200 high). Without it the canvas shows the view as a small
@@ -1007,12 +1015,75 @@ export default function App() {
 | `download(node \| {sql}, format, filename?)` | save a read node's whole output (`download("prices", "xlsx")`) or a query's whole result (`download({sql: "select …"}, "csv")`) as a file: `csv`, `xlsx`, `parquet` or `json`, for the parameters the view shows. The frame cannot save files itself, so the page does |
 | `<Link to="doc:backtest">`, `open(to)` | a link out of the view to a project document, a node (`node:risk_model`) or another view (`view:status_board`); `open` also takes `{doc: "backtest"}` and the like. It does what a `[[doc:…]]` link in a document does: the workbench switches to it. In a view shown as an app, another view replaces this one and a node or document opens the workbench there. A plain `<a href>` does nothing, since the sandbox may not navigate the page; `open` rejects when the project has no such thing |
 | `useDoc(name)`, `doc(name)` | a project document's Markdown, `{name, title, text}`, for a document listed in `docs` in the view.json; read when the view opens |
+| `useSession()`, `session()` | who is looking and where: `user`, `role`, `link`, `project`, `hub`, `surface`, `address` and `actions` (below) |
+| `copyLink()`, `share()`, `run(nodes?)` | ask the page to copy the view's link, open the Share dialog, or run read nodes once the person confirms; each needs its name in `actions` in the view.json and a click (below) |
 
 The hooks reload by themselves when an output they read is replaced (a run
 finished, or the parameters changed) and keep the previous data while
 reloading. The page's CSS variables (`--bg`, `--panel`, `--line`, `--text`,
 `--muted`, `--accent`, `--fresh`, `--failed`, `--mono`, `--sans`) are set in
 the frame and follow light and dark mode.
+
+### Who is looking, and what a view can ask for
+
+A view can adapt to the person looking at it, and offer buttons that do
+something with the project, without being able to change anything itself.
+
+`useSession()` (or `session()`) says who is looking and where:
+
+| | |
+|---|---|
+| `user` | `{id, name}` for someone signed in (`id` their user id, `name` a user name or what comes before the `@` of their email); null when nobody signed in, as with a share link or `exuvia serve` |
+| `role` | `viewer`, `editor` or `owner` (see [Sharing projects](#sharing-projects)); `owner` on a server without sharing |
+| `link` | a share link let them in |
+| `project` | `{id, name}`: the project's id on a hub (null on `exuvia serve`) and its name |
+| `hub` | the project is on a hub |
+| `surface` | where the view is shown: `workbench` (Views mode), `app` (`?app=`), `canvas` (pinned on the canvas or in the notebook) or `timeline` (a post) |
+| `address` | the view's address as an app, with the parameters it shows |
+| `actions` | `{copyLink, share, run}`: whether each would be done here, now |
+
+It never carries an email address or a token. What a view is told can reach
+node code, since it can set parameters and opening it re-runs live nodes, so
+it gets only what it would show. Hiding a button from a viewer is for the
+person's sake, not a lock: the server decides what each role may do.
+
+**Actions.** A view asks the page, and the page does it in its own UI:
+
+```tsx
+import { run, share, useSession } from "exuvia";
+
+export default function Toolbar() {
+  const { user, actions } = useSession();
+  return (
+    <div>
+      {user && <span>Hi {user.name}</span>}
+      {actions.run && <button onClick={() => run()}>Refresh the data</button>}
+      {actions.share && <button onClick={() => share()}>Share</button>}
+    </div>
+  );
+}
+```
+
+```json
+{ "reads": ["prices", "rolling_vol"], "actions": ["run", "share"] }
+```
+
+| | |
+|---|---|
+| `copyLink()` | copies `address` to the clipboard; resolves with it |
+| `share()` | opens the project's Share dialog, where the person picks who can open it (the dialog offers this view's app address). On a hub that shares projects, for someone signed in |
+| `run(nodes?)` | asks the person, in a dialog, to run `nodes` (each one the view reads) or, with none, the read nodes that are missing or stale, for the parameters the view shows; what they depend on that is out of date runs first. Resolves with `{started}`, empty when they said no or nothing needed running. For editors, and not in a timeline post, which shows one moment |
+
+Three checks stand between a view and an action. The view must list it in
+`actions` in its view.json, so what a view can do is read from its manifest,
+not its code. A person must have just clicked or typed in the view (the
+browser's user activation, with the focus in the view's frame), so a view
+cannot open a dialog or start runs as it loads or on a timer: call actions
+from an event handler. And the page does
+it only for someone allowed to, in the page's own dialog; anything else
+rejects with the reason. `useSession().actions` gives the result of the
+first and last checks ahead of time, so a view shows a button only to
+someone who can use it.
 
 **The protocol** between the frame and the page is `postMessage`, defined in
 one typed module, `ui/src/views/protocol.ts`. Every message carries
@@ -1024,18 +1095,21 @@ origin is `"null"`, so the origin says nothing):
 | frame → page | `boot` | the bootstrap is listening |
 | page → frame | `runtime {source}` | the runtime script, evaluated by the bootstrap |
 | frame → page | `ready` | the runtime loaded |
-| page → frame | `load {view, params, dark, refreshing}` | the view's files (`{path: source}`), entry and reads, the parameter set, and the read nodes being re-run |
-| frame → page | `request {id, method, args}` | `table {node}`, `json {node}`, `query {sql}`, `params {}`, `setParams {params}`, `download {node \| sql, format, filename}`, `doc {name}`, `open {kind, target}` |
+| page → frame | `load {view, params, dark, refreshing, session}` | the view's files (`{path: source}`), entry, reads, docs and actions, the parameter set, the read nodes being re-run, and who is looking |
+| frame → page | `request {id, method, args}` | `table {node}`, `json {node}`, `query {sql}`, `params {}`, `setParams {params}`, `download {node \| sql, format, filename}`, `doc {name}`, `open {kind, target}`, `copyLink {}`, `share {}`, `run {nodes?}` |
 | page → frame | `response {id, ok, result \| error}` | Arrow IPC bytes for `table`/`query` (transferred, not copied), the value for `json`, `{params, specs}` for the parameter calls |
 | page → frame | `changed {nodes, params}` | outputs the view reads were replaced; driven by `/api/events` |
 | page → frame | `refreshing {nodes}` | the read nodes being re-run now (empty when none) |
 | page → frame | `theme {dark}` | |
+| page → frame | `session {session}` | who is looking, or what the view may ask for, changed |
 | frame → page | `status {phase}` | `compiled`, `rendered`, or `compile`/`runtime` with `error`, `file`, `stack` |
 
 The page refuses `table`/`json` for a node not in `reads` and sends every
 data request to the view-scoped routes below, which refuse it again on the
 server. It answers `doc` only for a document in `docs`, and `open` only for a
-node, view or document the project has.
+node, view or document the project has. It passes on `copyLink`, `share` and
+`run` only when the view lists them in `actions` and a click asked for them,
+and `run` only for nodes in `reads`.
 It caches table answers by `artifact_id` (an id names its content). When the
 view's files change (its `hash`), the frame is rebuilt.
 

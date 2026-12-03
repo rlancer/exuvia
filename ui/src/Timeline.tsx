@@ -385,6 +385,7 @@ function PinnedPostView(props: { post: string; dark: boolean; tall: boolean }) {
         entry: snap.entry,
         reads: snap.reads,
         docs: snap.docs ?? [],
+        actions: snap.actions ?? [],
         files: snap.sources.map((s) => s.path),
         hash: snap.hash,
         parse_error: snap.problem,
