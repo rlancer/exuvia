@@ -50,3 +50,22 @@ describe("command search", () => {
     expect(ids("zzz")).toEqual([]);
   });
 });
+
+describe("command search with sections of its own", () => {
+  const more: Command[] = [
+    cmd("project:a", "alpha", "Projects"),
+    cmd("project:b", "beta", "Projects", { isTypedOnly: true }),
+    cmd("go:home", "All projects", "Go to"),
+    cmd("theme", "Dark theme", "Actions"),
+  ];
+  const find = (q: string, order?: readonly Group[]) => search(more, q, order).map((c) => c.id);
+
+  it("leaves out what is listed only once something is typed", () => {
+    expect(find("")).toEqual(["theme", "go:home", "project:a"]);
+    expect(find("beta")).toEqual(["project:b"]);
+  });
+
+  it("lists the sections in the order given, then the rest in their usual order", () => {
+    expect(find("", ["Projects"])).toEqual(["project:a", "theme", "go:home"]);
+  });
+});

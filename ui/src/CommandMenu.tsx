@@ -6,7 +6,7 @@ import { HStack } from "@astryxdesign/core/HStack";
 import { Kbd } from "@astryxdesign/core/Kbd";
 import { Text } from "@astryxdesign/core/Text";
 import type { SearchableItem, SearchSource } from "@astryxdesign/core/Typeahead";
-import { search, type Command } from "./commands";
+import { search, type Command, type Group } from "./commands";
 import { IconSpark } from "./icons";
 import { StateDot } from "./ui/state";
 
@@ -15,10 +15,11 @@ type Item = SearchableItem<{ group: string; command: Command }>;
 const item = (c: Command): Item => ({ id: c.id, label: c.label, auxiliaryData: { group: c.group, command: c } });
 
 /**
- * The command menu, opened with Ctrl+K (⌘K on a Mac) anywhere in the
- * workbench: a node, view, document or helper to go to, and what the
- * workbench can be told to do, found by typing. With the agent on, what is
- * typed can be sent to it as it is.
+ * The command menu, opened with Ctrl+K (⌘K on a Mac) on every page: in the
+ * workbench a node, view, document or helper to go to, and what the
+ * workbench can be told to do; on a hub, its pages, groups and other
+ * projects (hubCommands.tsx) everywhere; all found by typing. With the agent
+ * on, what is typed can be sent to it as it is.
  *
  * `commands` is read when the menu searches, so it lists the project as it is
  * then without the menu being made again on every change.
@@ -29,6 +30,9 @@ export function CommandMenu(props: {
   commands: () => Command[];
   /** Send what is typed to the agent; absent where there is no agent. */
   onAsk?: (prompt: string) => void;
+  /** The order of its sections before anything is typed, where it is not the workbench's. */
+  order?: readonly Group[];
+  placeholder?: string;
 }) {
   const latest = useRef(props);
   latest.current = props;
@@ -37,8 +41,8 @@ export function CommandMenu(props: {
 
   const source = useMemo<SearchSource<Item>>(() => {
     const find = (query: string): Item[] => {
-      const { commands, onAsk } = latest.current;
-      const found = search(commands(), query);
+      const { commands, onAsk, order } = latest.current;
+      const found = search(commands(), query, order);
       const q = query.trim();
       if (onAsk && q) {
         found.push({ id: "ask", label: `Ask the agent: ${q}`, group: "Agent", icon: <IconSpark />, run: () => onAsk(q) });
@@ -57,7 +61,7 @@ export function CommandMenu(props: {
       searchSource={source}
       input={
         <CommandPaletteInput
-          placeholder="Go to a node, view or doc, or run a command"
+          placeholder={props.placeholder ?? "Go to a node, view or doc, or run a command"}
           onKeyDown={(e) => {
             // Enter with nothing highlighted takes the best match, as typing a name and pressing Enter means.
             if (e.key !== "Enter" || e.nativeEvent.isComposing || e.currentTarget.getAttribute("aria-activedescendant")) return;
