@@ -597,7 +597,8 @@ export const apiUrl = (path: string) => (path.startsWith("/api/") ? API_BASE + p
 
 /** An error answer, with the server's own message and the HTTP status. */
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number) {
+  /** The answer's `detail` when it is more than a message (a save's conflict: what the file is now). */
+  constructor(message: string, readonly status: number, readonly detail?: unknown) {
     super(message);
   }
 }
@@ -634,12 +635,15 @@ async function sendTo(
   if (!auth || res.ok) noteAnswer(res.status);
   if (!res.ok) {
     let msg = res.statusText;
+    let detail: unknown;
     try {
-      msg = (await res.json()).detail ?? msg;
+      detail = (await res.json()).detail;
+      if (typeof detail === "string") msg = detail;
+      else if (detail && typeof (detail as { message?: unknown }).message === "string") msg = (detail as { message: string }).message;
     } catch {
       /* not json */
     }
-    throw new ApiError(msg, res.status);
+    throw new ApiError(msg, res.status, detail);
   }
   return res;
 }
@@ -758,7 +762,8 @@ export const api = {
   /** DuckDB SQL over a post's view's reads, at the runs it pinned; the whole result as Arrow bytes. */
   postQuery: async (id: string, sql: string) =>
     (await send("POST", `/api/timeline/${id}/query`, { sql }, ARROW_STREAM)).arrayBuffer(),
-  node: (name: string) => req<{ name: string; source: string }>("GET", `/api/nodes/${name}`),
+  /** A node's file, and its hash: what a save says it started from (`save`'s `base`). */
+  node: (name: string) => req<{ name: string; source: string; source_hash: string }>("GET", `/api/nodes/${name}`),
   helpers: () => req<{ files: HelperFile[] }>("GET", "/api/files"),
   helper: (path: string) =>
     req<HelperFile & { source: string }>("GET", `/api/files/${path.split("/").map(encodeURIComponent).join("/")}`),
@@ -772,7 +777,16 @@ export const api = {
     req<{ path: string; name: string; bytes: number; broken_links: string[] }>("PUT", `/api/docs/${docUrl(path)}`, { source }),
   deleteDoc: (path: string) => req<{ deleted: string }>("DELETE", `/api/docs/${docUrl(path)}`),
   restoreDoc: (path: string, hash: string) => req<{ path: string }>("POST", `/api/docs-restore/${docUrl(path)}`, { hash }),
-  save: (name: string, source: string) => req<Project>("PUT", `/api/nodes/${name}`, { source }),
+  /**
+   * Save a node's file. With `base` (the `source_hash` the edit started from)
+   * a file someone changed meanwhile is not overwritten: it throws an
+   * {@link ApiError} 409 whose `detail` is a {@link SaveConflict}.
+   */
+  save: (name: string, source: string, base?: string) =>
+    req<Project & { source_hash: string }>("PUT", `/api/nodes/${name}`, base === undefined ? { source } : { source, base }),
+  /** Say what this tab is on (presence.ts): the node it has selected, and whether it has unsaved edits to it. */
+  presence: (session: string, node: string | null, editing: boolean) =>
+    req<{ ok: boolean }>("POST", "/api/presence", { session, node, editing }),
   create: (b: { name: string; kind: string; deps: string[]; description: string }) =>
     req<Project>("POST", "/api/nodes", b),
   remove: (name: string) => req<Project>("DELETE", `/api/nodes/${name}`),
