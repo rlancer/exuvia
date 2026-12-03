@@ -11,9 +11,22 @@ import * as ReactDOM from "react-dom";
 import * as ReactDOMClient from "react-dom/client";
 import * as Arrow from "apache-arrow";
 import vegaEmbed, * as VegaEmbed from "vega-embed";
-import { CHANNEL, CONSOLE_LEVELS, isToFrame, type ErrorPhase, type Method, type RequestArgs, type ResultOf, type ToFrame, type ToHostBody } from "./protocol";
+import {
+  CHANNEL,
+  CONSOLE_LEVELS,
+  isToFrame,
+  type ErrorPhase,
+  type Method,
+  type RequestArgs,
+  type RequestSeen,
+  type ResultOf,
+  type ToFrame,
+  type ToHostBody,
+  type ViewStep,
+} from "./protocol";
 import { ViewError, createLoader, whereOf } from "./loader";
 import { consoleText } from "./console";
+import { runSteps } from "./script";
 import * as sdk from "./sdk";
 
 /** A module object an `import x from` / `import * as x from` both work with. */
@@ -24,6 +37,28 @@ function esm(ns: object, def: unknown = ns): Record<string, unknown> {
 const { internal, ...sdkApi } = sdk;
 void internal;
 
+/**
+ * The Vega charts on the page, for a script's `eval` (`charts[0].view.signal("brush")`):
+ * a view's code keeps its chart to itself, so the runtime, whose `vega-embed`
+ * the view imports, remembers each one for as long as its element is there.
+ */
+interface Chart {
+  el: Element;
+  view: unknown;
+  spec: unknown;
+  vgSpec: unknown;
+}
+let charts: Chart[] = [];
+
+const embed = (async (el: HTMLElement | string, spec: never, opts?: never) => {
+  const result = await vegaEmbed(el, spec, opts);
+  const node = typeof el === "string" ? document.querySelector(el) : el;
+  if (node) charts = [...charts.filter((c) => c.el !== node && c.el.isConnected), { el: node, view: result.view, spec: result.spec, vgSpec: result.vgSpec }];
+  return result;
+}) as typeof vegaEmbed;
+// What the package hangs on its default export (its version, vega, vegaLite), with this embed in place of its own.
+Object.assign(embed, vegaEmbed, { embed, default: embed });
+
 /** Every package a view may import by bare name. */
 export const BUILTINS: Record<string, unknown> = {
   react: esm(React, React),
@@ -32,7 +67,7 @@ export const BUILTINS: Record<string, unknown> = {
   "react-dom/client": esm(ReactDOMClient, ReactDOMClient),
   "apache-arrow": esm(Arrow),
   // `import embed from "vega-embed"` is the package's way; `import { embed }` works too.
-  "vega-embed": esm({ ...VegaEmbed, embed: vegaEmbed }, vegaEmbed),
+  "vega-embed": esm({ ...VegaEmbed, embed }, embed),
   exuvia: esm(sdkApi),
 };
 
@@ -44,7 +79,7 @@ function report(phase: ErrorPhase, e: unknown): void {
   const err = e instanceof Error ? e : new Error(String(e));
   // A file that would not compile or load says where itself; anything else, its stack.
   const at = err instanceof ViewError && err.file ? { file: err.file, line: err.line } : whereOf(err.stack);
-  post({ type: "status", phase, error: err.message, file: at?.file, line: at?.line, stack: err.stack });
+  post({ type: "status", phase, error: err.message, file: at?.file, line: at?.line, stack: err.stack, ms: Math.round(performance.now()) });
 }
 
 // -- the console ------------------------------------------------------------------
@@ -70,7 +105,7 @@ function watchConsole(): void {
         const last = ++consoleSent === CONSOLE_MAX;
         const at = whereOf(new Error().stack);
         const text = consoleText(args) + (last ? "\n(the view's console is not passed on after this: it has written too much)" : "");
-        post({ type: "console", level, text, file: at?.file, line: at?.line });
+        post({ type: "console", level, text, file: at?.file, line: at?.line, ms: Math.round(performance.now()) });
       } catch {
         /* what can't be told is left to the console */
       }
@@ -80,14 +115,54 @@ function watchConsole(): void {
 
 // -- requests to the host ---------------------------------------------------------
 let seq = 0;
-const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; seen: RequestSeen }>();
+// What the view asked the page for, lately: a script's result says which requests its steps set off.
+const REQUESTS_KEPT = 200;
+let requests: RequestSeen[] = [];
+
+/** What a request is for, in a few words: the node, the SQL, the parameters. */
+function brief(method: Method, args: unknown): string {
+  const a = (args ?? {}) as Record<string, unknown>;
+  const cut = (s: string) => (s.length > 300 ? `${s.slice(0, 300)}…` : s);
+  if (method === "query") return cut(String(a.sql).replace(/\s+/g, " ").trim());
+  if (method === "table" || method === "json") return String(a.node);
+  if (method === "download") return cut(`${a.node ?? String(a.sql).replace(/\s+/g, " ").trim()} as ${a.format}`);
+  if (method === "doc") return String(a.name);
+  if (method === "open") return `${a.kind}:${a.target}`;
+  if (method === "setParams") return cut(JSON.stringify(a.params));
+  if (method === "run") return Array.isArray(a.nodes) ? a.nodes.join(", ") : "";
+  return "";
+}
 
 function request<M extends Method>(method: M, args: RequestArgs[M]): Promise<ResultOf[M]> {
   const id = ++seq;
+  const seen: RequestSeen = { method, what: brief(method, args), ms: Math.round(performance.now()) };
+  requests = [...requests.slice(-(REQUESTS_KEPT - 1)), seen];
   return new Promise<ResultOf[M]>((resolve, reject) => {
-    pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
+    pending.set(id, { resolve: resolve as (v: unknown) => void, reject, seen });
     window.parent.postMessage({ channel: CHANNEL, type: "request", id, method, args }, "*");
   });
+}
+
+// -- a script, replayed (script.ts) ---------------------------------------------------
+/** Resolves once the view has waited on no request for a moment (its data has loaded, what a step set off has landed), or after `max`. */
+async function settled(max: number): Promise<void> {
+  const started = performance.now();
+  let busy = started;
+  // By the clock, not by the count of waits: a tab in the background gets its timers a second apart.
+  for (let now = started; now - started < max && now - busy < 250; now = performance.now()) {
+    await new Promise((r) => setTimeout(r, 50));
+    if (pending.size) busy = performance.now();
+  }
+}
+
+async function script(id: number, steps: ViewStep[]): Promise<void> {
+  await settled(5000);
+  const first = requests.length ? requests[requests.length - 1] : null;
+  const results = await runSteps(steps, () => ({ charts: charts.filter((c) => c.el.isConnected) }));
+  await settled(3000);
+  const since = first ? requests.slice(requests.indexOf(first) + 1) : requests;
+  post({ type: "scripted", id, steps: results, requests: since });
 }
 
 // -- rendering --------------------------------------------------------------------
@@ -174,9 +249,15 @@ window.addEventListener("message", (e: MessageEvent) => {
       if (!p) return;
       pending.delete(msg.id);
       if (msg.ok) p.resolve(msg.result);
-      else p.reject(new Error(msg.error));
+      else {
+        p.seen.error = msg.error;
+        p.reject(new Error(msg.error));
+      }
       break;
     }
+    case "script":
+      void script(msg.id, msg.steps);
+      break;
     case "changed":
       sdk.internal.changed(msg.nodes, msg.params);
       break;

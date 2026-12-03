@@ -109,6 +109,14 @@ class ViewLog(BaseModel):
     entries: list[ViewLogEntry] = Field(max_length=200)
 
 
+class ViewTaskResult(BaseModel):
+    error: str | None = Field(None, max_length=20000)
+    steps: list[dict[str, Any]] | None = Field(None, max_length=100)
+    requests: list[dict[str, Any]] | None = Field(None, max_length=400)
+    console: list[ViewLogEntry] = Field(default_factory=list, max_length=600)
+    dark: bool = False
+
+
 class TagCreate(BaseModel):
     name: str
     message: str | None = None
@@ -809,6 +817,25 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
         in order: ``{hash, render, entries: [{level, text, file, line, ms,
         phase}]}``, sent a batch at a time by the page that rendered it."""
         _view_call(ctx.ws.log_view, name, body.hash, body.render, [e.model_dump() for e in body.entries])
+        return {"ok": True}
+
+    @r.post("/views/{name}/tasks/{task_id}/claim")
+    def view_task_claim(name: str, task_id: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Take a script the server wants replayed in the view (a ``view_task``
+        event named it): ``{id, view, steps, width, height, dark}`` for the
+        first page to ask, 409 for the others, 404 once nobody waits for it."""
+        try:
+            return ctx.ws.claim_view_task(name, task_id)
+        except ValueError as e:
+            raise HTTPException(409, str(e)) from e
+        except KeyError as e:
+            raise HTTPException(404, f"not found: {e.args[0]}") from e
+
+    @r.post("/views/{name}/tasks/{task_id}/result")
+    def view_task_result(name: str, task_id: str, body: ViewTaskResult, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """What the page that claimed a script made of it: ``{steps,
+        requests}`` or ``{error}``, with ``console`` and ``dark``."""
+        _view_call(ctx.ws.finish_view_task, name, task_id, body.model_dump())
         return {"ok": True}
 
     @r.get("/views/{name}/log")

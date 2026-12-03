@@ -1,7 +1,7 @@
 import type { SqlDictionary, SqlTable } from "./sqlComplete";
 import { ARROW_STREAM, arrowMeta, isArrow, readArrow, toGrid } from "./arrow";
 import type { SavedEvent } from "./chat";
-import type { ActionKind, PackageModules } from "./views/protocol";
+import type { ActionKind, PackageModules, RequestSeen, StepResult, ViewStep } from "./views/protocol";
 import { noteAnswer } from "./session";
 
 export type State = "fresh" | "stale" | "new" | "failed" | "error" | "queued" | "running";
@@ -367,6 +367,30 @@ export interface ViewLog {
   entries: ViewLogEntry[];
 }
 
+/**
+ * A script the server wants replayed in a view (the agent's `interact_view`),
+ * as the page that takes it gets it (`POST /api/views/{name}/tasks/{id}/claim`):
+ * the steps, the size of the frame to load the view in, and its theme (null:
+ * the page's own).
+ */
+export interface ViewTask {
+  id: string;
+  view: string;
+  steps: ViewStep[];
+  width: number;
+  height: number;
+  dark: boolean | null;
+}
+
+/** `POST /api/views/{name}/tasks/{id}/result`: what the script did, or why it was not run (`error`), with the console of the frame it ran in. */
+export interface ViewTaskResult {
+  error?: string;
+  steps?: StepResult[];
+  requests?: RequestSeen[];
+  console: ViewLogEntry[];
+  dark: boolean;
+}
+
 /** `POST /api/views/{name}/refresh`: the view's live nodes, those re-run now, and why the others were not. */
 export interface ViewRefresh {
   live: string[];
@@ -708,6 +732,9 @@ export const api = {
   /** What this page saw rendering a version (`hash`) of a view: how its errors reach the server and the agent. */
   reportView: (name: string, report: ViewReport) => req<{ ok: boolean }>("POST", `/api/views/${name}/report`, report),
   logView: (name: string, log: ViewLog) => req<{ ok: boolean }>("POST", `/api/views/${name}/log`, log),
+  /** Take a script to replay: one page gets it, the others a 409. */
+  claimViewTask: (name: string, id: string) => req<ViewTask>("POST", `/api/views/${name}/tasks/${id}/claim`),
+  finishViewTask: (name: string, id: string, result: ViewTaskResult) => req<{ ok: boolean }>("POST", `/api/views/${name}/tasks/${id}/result`, result),
   /** Re-run the live nodes a view depends on, for one parameter set; returns once they are queued. */
   refreshView: (name: string, params: Record<string, unknown>) =>
     req<ViewRefresh>("POST", `/api/views/${name}/refresh`, { params: Object.keys(params).length ? params : null }),

@@ -941,6 +941,48 @@ result of a write (`console`) and the whole of it with `read_view_log`, so a
 `console.log` it adds to a view is a way to see a value. Like the report,
 the console is kept in memory, for the version that is current.
 
+**Trying a view's controls.** Rendering without an error does not show that
+a brush selects anything, so the agent can try a view as a person would.
+`interact_view` takes a list of steps: an open workbench loads the view's
+current version in a frame of its own, out of sight (1024 by 720 unless
+`width` and `height` say otherwise, `dark` for the theme), replays them and
+sends back what each did, the requests the view made meanwhile (its queries,
+with their SQL) and that frame's console.
+
+| Step | What it does |
+| --- | --- |
+| `{"click": sel}`, `{"hover": sel}` | in the element's middle, or `at` a place |
+| `{"fill": sel, "value": text}` | type into a field, or pick a select's option |
+| `{"press": "Enter", "on": sel}` | a key (`Shift+Tab` for a chord), by default on what has the focus |
+| `{"drag": sel, "from": [x, y], "to": [x, y]}` | press, move in `moves` steps (8), release: a brush, a slider |
+| `{"wait_for": sel}`, `{"wait_ms": 300}` | until it is there (`timeout` ms, default 5000), or a pause |
+| `{"read": sel}` | the element's text, box and value, and how many match |
+| `{"eval": "expression"}` | JavaScript in the view's frame, awaited, answered as JSON |
+
+A selector is CSS, or `text=Run` for the innermost element that says so; a
+place is `[x, y]` within the element, in pixels or as a share (`"25%"`).
+The first step that fails ends the script. `eval` sees `charts`, each Vega
+chart on the page as `{el, view, spec, vgSpec}`:
+
+```json
+{ "name": "board", "steps": [
+  { "drag": ".overview canvas", "from": ["25%", "50%"], "to": ["60%", "50%"] },
+  { "eval": "charts[0].view.signal('brush')" },
+  { "read": ".period" }
+] }
+```
+
+The events are sent as a browser sends a person's: each in a task of its
+own, a pointer event then its mouse event, and no mouse events after a
+`pointerdown` the page cancelled (Vega cancels those its charts handle, so
+code waiting for a `mouseup` there never hears one). The browser still does
+not count them as a click, so a script cannot set off the view's actions
+(`copyLink`, `share`, `run`); it runs in the view's sandbox and changes
+nothing in the project. It needs a workbench open for someone who can edit
+(the first page to claim the script runs it; a tab in the background is
+slower); with none open the tool says the controls are untested. There is
+no screenshot.
+
 **A view as an app.** The view's expand button (or `?app=<view>` on the
 project's address: `/?app=vol_board`, or `/p/<project>/?app=vol_board` on a
 hub) opens the view on its own, full screen, with none of the workbench
@@ -3320,8 +3362,10 @@ return the diff, so a one-line fix doesn't resend the whole file), `list_docs` /
 `read_doc` / `write_doc` / `edit_doc` / `delete_doc` / `restore_doc` (the
 project's README and `docs/`, see "Documents"), `list_views` / `read_view` /
 `read_view_log` (what the view wrote to the browser's console) /
-`write_view` / `write_view_file` / `edit_view_file` / `delete_view_file` /
-`delete_view` (see "Views"), `set_stage` / `delete_stage` (see "The canvas"),
+`interact_view` (click, type and drag in a view, and read what it then
+shows) / `write_view` / `write_view_file` / `edit_view_file` /
+`delete_view_file` / `delete_view` (see "Views"), `set_stage` /
+`delete_stage` (see "The canvas"),
 `list_revisions` / `read_revision` / `restore_node` / `restore_view_file`
 (every saved version of a node's or a view's code) and `list_tags` /
 `read_tag` / `create_tag` / `delete_tag` (see [Tags](#tags-a-name-for-one-version-of-the-whole-project)),
@@ -4185,6 +4229,8 @@ headlessly or iframe the UI:
 | `POST /api/views/{name}/report` | what the page saw rendering a version of the view: `{hash, phase, error, file, line}`, `phase` being `rendered`, `compile` or `runtime`; shown as `browser` in the view's entry until the view changes (see "Rendering a view") |
 | `POST /api/views/{name}/log` | what one frame of a version of the view wrote to its console, a batch at a time: `{hash, render, entries}`, `render` an id the page makes up for the frame, each entry `{level, text, file, line, ms, phase}` with `level` one of `debug`, `log`, `info`, `warn`, `error`, `ms` since the frame loaded and `phase` (`compile` or `runtime`) on an error thrown rather than logged; at most 200 entries a request |
 | `GET /api/views/{name}/log` | the console of the view's current version, from the frame heard from last: `{name, hash, state, browser, entries, more, at, renders}`, each entry with a `count` (the same line in a row), `more` the entries past the 300 a console holds |
+| `POST /api/views/{name}/tasks/{id}/claim` | for the workbench: take a script the agent's `interact_view` wants replayed in the view (a `view_task` event on `/api/events` names it): `{id, view, steps, width, height, dark}` for the first page to ask, 409 for the others, 404 once nobody waits for it |
+| `POST /api/views/{name}/tasks/{id}/result` | for the workbench: what the page that claimed a script made of it: `{steps, requests, console, dark}`, or `{error, console, dark}` when the view did not render |
 | `POST /api/views/{name}/query` | `/api/query` for a view: only the nodes in its `reads` exist, and the connection cannot open other files (see "Rendering a view") |
 | `GET /api/views/{name}/data/{node}/export`, `POST /api/views/{name}/query/export` | the two routes above as downloads, like `/api/nodes/{node}/export` and `/api/query/export` |
 | `POST /api/nodes` | create from a template |
@@ -4217,7 +4263,7 @@ headlessly or iframe the UI:
 | `POST /api/nodes/{name}/schedule` | set, clear, pause or resume a schedule |
 | `POST /api/schedule/tick` | evaluate schedules now (for external schedulers) |
 | `GET /api/schedule` | when the graph runs by itself: `nodes` (each scheduled node, soonest first: `cron`, `source`, `paused`, `next`, `upcoming` fire times, `last` scheduled run, `cascades`), `live` (live nodes and the views that refresh them), `timezone` and `scheduler` |
-| `GET /api/events` | SSE: graph changes, run status, live logs |
+| `GET /api/events` | SSE: graph changes, run status, live logs, and scripts for an open workbench to replay in a view (`view_task`) |
 | `GET /api/me` | who the request is from: `{auth, user}`, `user` being `{id, user, email, method, uid, role}` (`id` the name records show, `uid` the user id) or null (in a hub, at `<url>/api/me`) |
 | `GET /api/users`, `PATCH /api/users/{id}` | the server's user list, for admins (`{role}` `admin`/`member`, `{disabled}`); in a hub, at `<url>/api/users` (see "Users and admins") |
 | `POST /api/agent` | SSE: agent turn |

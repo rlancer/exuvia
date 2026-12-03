@@ -17,7 +17,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { useHotkeys, useMediaQuery } from "@astryxdesign/core/hooks";
 import { percent, ResizeHandle, useResizable } from "@astryxdesign/core/Resizable";
 import { pixel } from "@astryxdesign/core/Resizable/utils";
-import { access, api, apiUrl, HUB_PROJECT, setGraphParams, type Access, type Backfill, type CodeRevision, type EnvState, type HelperFile, type PackagesState, type Project } from "./api";
+import { access, api, apiUrl, HUB_PROJECT, setGraphParams, type Access, type Backfill, type CodeRevision, type EnvState, type HelperFile, type PackagesState, type Project, type ViewTask } from "./api";
 import { GraphParams } from "./GraphParams";
 import { useParamChange } from "./views/params";
 import type { Params } from "./views/protocol";
@@ -70,6 +70,7 @@ const Schedule = lazy(() => import("./Schedule").then((m) => ({ default: m.Sched
 const ProjectSettings = lazy(() => import("./ProjectSettings").then((m) => ({ default: m.ProjectSettings })));
 const Notebook = lazy(() => import("./Notebook").then((m) => ({ default: m.Notebook })));
 const ViewCheck = lazy(() => import("./ViewCheck"));
+const ViewTasks = lazy(() => import("./ViewTask"));
 const CommandMenu = lazy(() => import("./CommandMenu").then((m) => ({ default: m.CommandMenu })));
 
 const embed = new URLSearchParams(location.search).has("embed");
@@ -254,6 +255,10 @@ function Workbench() {
   });
   // A replay over a parameter's values: its progress, under Parameters.
   const [backfill, setBackfill] = useState<Backfill | null>(null);
+  // Scripts the server asked this page to replay in a view, oldest first.
+  const [viewTasks, setViewTasks] = useState<ViewTask[]>([]);
+  const mayEdit = useRef(canEdit);
+  mayEdit.current = canEdit;
   const pending = useRef<number | null>(null);
   const refreshSoon = useCallback(() => {
     if (pending.current) return;
@@ -279,6 +284,13 @@ function Workbench() {
       if (e.type === "env" || e.type === "hello") refreshEnv();
       if (e.type === "tags") setTagTick((n) => n + 1);
       if (e.type === "backfill") setBackfill(e.backfill ?? null);
+      // A script to replay in a view (the agent's interact_view): the first page to take it runs it (ViewTask.tsx).
+      if (e.type === "view_task" && mayEdit.current) {
+        api.claimViewTask(e.view, e.id).then(
+          (task) => setViewTasks((q) => [...q, task]),
+          () => {}, // another page took it, or it is no longer wanted
+        );
+      }
     };
     const tick = setInterval(refreshSoon, 30_000); // keeps "next run in…" honest
     return () => {
@@ -946,6 +958,11 @@ function Workbench() {
             onChange={setEnv}
             onClose={() => setEnvOpen(null)}
           />
+        )}
+        {canEdit && project && viewTasks.length > 0 && (
+          <Suspense fallback={null}>
+            <ViewTasks project={project} dark={dark} tasks={viewTasks} onDone={(id) => setViewTasks((q) => q.filter((t) => t.id !== id))} />
+          </Suspense>
         )}
         {/* Each new version of a view is rendered out of sight once, so its errors reach the agent (ViewCheck.tsx). */}
         {canEdit && project?.views.some((v) => !v.browser && !v.parse_error && v.state !== "error") && (

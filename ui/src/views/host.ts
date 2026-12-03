@@ -27,9 +27,11 @@ import {
   type ParamsState,
   type RequestArgs,
   type ResultOf,
+  type ScriptOutcome,
   type ToFrameBody,
   type ToHost,
   type ViewSession,
+  type ViewStep,
 } from "./protocol";
 
 declare const __EXUVIA_BUILD__: string;
@@ -107,7 +109,7 @@ export function frameDocument(n = nonce()): string {
 
 export type FrameStatus =
   | { phase: "loading" | "compiled" | "rendered" }
-  | { phase: ErrorPhase; error: string; file?: string; line?: number; stack?: string };
+  | { phase: ErrorPhase; error: string; file?: string; line?: number; stack?: string; ms?: number };
 
 /** A frame's status when something went wrong: what the view's error list shows. */
 export type FrameError = Extract<FrameStatus, { error: string }>;
@@ -224,6 +226,8 @@ export class ViewBridge {
   private cache = new Map<string, Promise<ResultOf["table"] | ResultOf["json"]>>();
   private refreshing: string[] = [];
   private session: ViewSession;
+  private scripts = new Map<number, (o: ScriptOutcome) => void>();
+  private scriptSeq = 0;
 
   constructor(
     private frame: HTMLIFrameElement,
@@ -282,6 +286,19 @@ export class ViewBridge {
     this.post({ type: "theme", dark });
   }
 
+  /**
+   * Replay `steps` in the frame (script.ts), once it has rendered: resolves
+   * with what each step did. Nothing a step does counts as a click of the
+   * person's, so it sets off none of the view's actions.
+   */
+  runScript(steps: ViewStep[]): Promise<ScriptOutcome> {
+    const id = ++this.scriptSeq;
+    return new Promise((resolve) => {
+      this.scripts.set(id, resolve);
+      this.post({ type: "script", id, steps });
+    });
+  }
+
   private async handle(msg: ToHost): Promise<void> {
     if (msg.type === "boot") {
       this.opts.onStatus({ phase: "loading" });
@@ -322,12 +339,17 @@ export class ViewBridge {
     }
     if (msg.type === "status") {
       this.opts.onStatus(
-        "error" in msg ? { phase: msg.phase, error: msg.error, file: msg.file, line: msg.line, stack: msg.stack } : { phase: msg.phase },
+        "error" in msg ? { phase: msg.phase, error: msg.error, file: msg.file, line: msg.line, stack: msg.stack, ms: msg.ms } : { phase: msg.phase },
       );
       return;
     }
     if (msg.type === "console") {
-      this.opts.onConsole?.({ level: msg.level, text: msg.text, file: msg.file, line: msg.line });
+      this.opts.onConsole?.({ level: msg.level, text: msg.text, file: msg.file, line: msg.line, ms: msg.ms });
+      return;
+    }
+    if (msg.type === "scripted") {
+      this.scripts.get(msg.id)?.({ steps: msg.steps, requests: msg.requests });
+      this.scripts.delete(msg.id);
       return;
     }
     try {
