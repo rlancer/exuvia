@@ -3963,6 +3963,13 @@ EXUVIA_PUBLIC_URL=https://exuvia.example.com   # required with it: apps link bac
   workbench and the other projects stay on the hub's own address, where
   the app's Tools button links. With several replicas a new name can take up
   to a minute to reach the others.
+- **Beside the hub.** The hub's own host can sit in the apps domain too:
+  with `EXUVIA_PUBLIC_URL=https://exuvia-dev.example.com` and
+  `EXUVIA_APPS_DOMAIN=example.com`, `https://repo-dash.example.com/` is an
+  app and `https://exuvia-dev.example.com/` stays the hub, workbench and
+  all. The hub's first label (`exuvia-dev`) is then reserved: no app can
+  take it. With no wildcard, DNS and the certificate need just the hub's
+  host and each app's.
 - **The proxy** sends every `*.apps.example.com` to the hub, on the same
   port as `EXUVIA_PUBLIC_URL`, with the `Host` header as the browser sent it
   (Traefik and nginx do by default). That takes a wildcard DNS record and a

@@ -24,6 +24,9 @@ project the name belongs to.
   404: the workbench and other projects stay on the hub's address.
 * ``EXUVIA_PUBLIC_URL`` (the hub's own address) is required with it: the app
   links back to the workbench there, and app addresses take its scheme and port.
+  The hub's host may sit in the apps domain (``exuvia-dev.example.com`` with
+  ``EXUVIA_APPS_DOMAIN=example.com``): that exact host stays the hub's, and
+  its first label can't be an app's name.
 
 The names live beside the hub's groups (``.exuvia/hub.db`` or the shared
 ``EXUVIA_DB``) and travel in hub exports. Each server answers a host from
@@ -71,6 +74,14 @@ class AppsConfig:
     hub_url: str  # EXUVIA_PUBLIC_URL, without a trailing slash
     scheme: str
     port: int | None = None  # EXUVIA_PUBLIC_URL's: apps are reached through the same proxy
+    # The hub's own host's first label when that host is <label>.<domain>: a
+    # name that is never an app's, so the hub's address stays the hub's.
+    hub_label: str | None = None
+
+    @property
+    def reserved(self) -> frozenset[str]:
+        """Names no app can have on this hub."""
+        return RESERVED | {self.hub_label} if self.hub_label else RESERVED
 
     def url(self, name: str) -> str:
         return f"{self.scheme}://{name}.{self.domain}{f':{self.port}' if self.port else ''}/"
@@ -87,7 +98,7 @@ class AppsConfig:
         if not h.endswith(suffix):
             return None
         name = h[: -len(suffix)]
-        return name if NAME.match(name) else None
+        return name if NAME.match(name) and name != self.hub_label else None
 
 
 def apps_config() -> AppsConfig | None:
@@ -106,19 +117,22 @@ def apps_config() -> AppsConfig | None:
             "EXUVIA_APPS_DOMAIN needs EXUVIA_PUBLIC_URL, the hub's own address (https://exuvia.example.com): "
             "apps link back to the workbench there"
         )
-    if (parts.hostname or "").endswith("." + domain):
-        raise SystemExit(f"EXUVIA_PUBLIC_URL ({hub_url}) can't be under EXUVIA_APPS_DOMAIN ({domain}): that host would be an app")
-    return AppsConfig(domain=domain, hub_url=hub_url, scheme=parts.scheme, port=parts.port)
+    # The hub's host may be a sibling of the apps (exuvia-dev.example.com
+    # beside repo-dash.example.com): its label is then the hub's, not an app's.
+    host = parts.hostname.rstrip(".")
+    label = host[: -len(domain) - 1] if host.endswith("." + domain) else None
+    hub_label = label if label and NAME.match(label) else None
+    return AppsConfig(domain=domain, hub_url=hub_url, scheme=parts.scheme, port=parts.port, hub_label=hub_label)
 
 
-def check_name(name: str) -> str:
+def check_name(name: str, reserved: frozenset[str] = RESERVED) -> str:
     """A name as stored (lower case); ValueError when it can't be one."""
     n = name.strip().lower()
     if not NAME.match(n):
         raise ValueError(
             f"{name!r} can't be an app name: use 1 to 63 of a-z, 0-9 and -, starting and ending with a letter or digit"
         )
-    if n in RESERVED:
+    if n in reserved:
         raise ValueError(f"{n!r} is reserved: pick another name")
     return n
 
@@ -140,6 +154,7 @@ class AppStore(HubRecordStore):
 
     def __init__(self, db: Any, scope: str = "", owns_db: bool = False):
         super().__init__(db, scope, owns_db)
+        self.reserved = RESERVED  # the server sets AppsConfig.reserved: the hub's own label too
         self._lock = threading.Lock()
         # name -> (the app or None, when read)
         self._seen: dict[str, tuple[AppName | None, float]] = {}
@@ -174,7 +189,7 @@ class AppStore(HubRecordStore):
         """Give ``view`` of ``project`` the name, or point the project's name
         at another of its views. ValueError: a bad name, or another
         project's (NameTaken)."""
-        name = check_name(name)
+        name = check_name(name, self.reserved)
         now = time.time() if now is None else now
         with self.db.transaction():
             rows = self._q("select project from project_apps where scope=? and name=?", (self.scope, name))

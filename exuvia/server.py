@@ -2738,6 +2738,8 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
     # every hub, so a hub keeps them when EXUVIA_APPS_DOMAIN is unset a while.
     apps_cfg = apps_config()
     hub.apps = AppStore(hub.groups.db, scope=hub.groups.scope)
+    if apps_cfg is not None:
+        hub.apps.reserved = apps_cfg.reserved  # the hub's own host's label too
 
     def note_use(project: str, need: str) -> None:
         """Who opened (and, needing edit access, changed) the project: the

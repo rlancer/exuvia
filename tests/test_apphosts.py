@@ -68,9 +68,6 @@ def test_the_domain_needs_the_hubs_own_address(monkeypatch):
     monkeypatch.delenv("EXUVIA_PUBLIC_URL")
     with pytest.raises(SystemExit, match="EXUVIA_PUBLIC_URL"):
         apps_config()
-    monkeypatch.setenv("EXUVIA_PUBLIC_URL", "https://hub.apps.example.com")
-    with pytest.raises(SystemExit, match="can't be under"):
-        apps_config()
     monkeypatch.setenv("EXUVIA_PUBLIC_URL", "https://exuvia.example.com")
     monkeypatch.setenv("EXUVIA_APPS_DOMAIN", "not a domain")
     with pytest.raises(SystemExit, match="domain name"):
@@ -90,6 +87,24 @@ def test_a_host_names_an_app_by_its_first_label():
     assert cfg.name_of("boardapps.example.com") is None
     assert cfg.name_of("[::1]:7420") is None
     assert cfg.name_of(None) is None
+
+
+def test_the_hub_can_be_a_sibling_of_its_apps(monkeypatch):
+    # The hub at exuvia-dev.example.com, its apps at <name>.example.com (#333).
+    monkeypatch.setenv("EXUVIA_PUBLIC_URL", "https://Exuvia-Dev.example.com.")
+    monkeypatch.setenv("EXUVIA_APPS_DOMAIN", "example.com")
+    cfg = apps_config()
+    assert cfg.hub_label == "exuvia-dev" and "exuvia-dev" in cfg.reserved and "www" in cfg.reserved
+    assert cfg.name_of("exuvia-dev.example.com:443") is None  # the hub's
+    assert cfg.name_of("repo-dash.example.com") == "repo-dash"
+    with pytest.raises(ValueError, match="reserved"):
+        check_name("Exuvia-Dev", cfg.reserved)
+    assert check_name("exuvia-dev") == "exuvia-dev"  # only this hub's label
+    # Deeper in the domain, or the domain itself: no app host could be the hub's.
+    monkeypatch.setenv("EXUVIA_PUBLIC_URL", "https://hub.eu.example.com")
+    assert apps_config().hub_label is None
+    monkeypatch.setenv("EXUVIA_PUBLIC_URL", "https://example.com")
+    assert apps_config().hub_label is None and apps_config().name_of("example.com") is None
 
 
 def test_names_are_dns_labels_and_some_are_reserved():
@@ -213,6 +228,36 @@ def test_the_names_travel_in_a_hub_export(tmp_path, monkeypatch):
         assert b.post("/api/hub/import", content=blob).status_code == 200
         assert [x["name"] for x in b.get("/api/projects/sales/apps").json()["apps"]] == ["board"]
         assert app_meta(on_app(b, "/").text)["project"] == "sales"
+
+
+def test_a_hub_beside_its_apps_keeps_its_own_host(tmp_path, monkeypatch):
+    monkeypatch.setenv("EXUVIA_PUBLIC_URL", "https://exuvia-dev.example.com")
+    monkeypatch.setenv("EXUVIA_APPS_DOMAIN", "example.com")
+    fake_ui(tmp_path, monkeypatch)
+    with TestClient(create_hub_app(tmp_path / "hub"), base_url="https://exuvia-dev.example.com") as hub:
+        hub.post("/api/projects", json={"id": "sales", "name": "Sales"})
+        add_view(tmp_path / "hub", "sales", "vol_board")
+        taken = hub.put("/api/projects/sales/apps/exuvia-dev", json={"view": "vol_board"})
+        assert taken.status_code == 400 and "reserved" in taken.json()["detail"]
+        r = hub.put("/api/projects/sales/apps/repo-dash", json={"view": "vol_board"})
+        assert r.status_code == 200 and r.json()["apps"][0]["url"] == "https://repo-dash.example.com/"
+
+        # The hub's host is the hub: its home, the workbench and the project's API.
+        assert hub.get("/").status_code == 200
+        page = hub.get("/p/sales/")
+        assert page.status_code == 200 and "exuvia-app" not in page.text
+        assert hub.get("/p/sales/api/project").json()["name"] == "Sales"
+        # The app's host opens the view, and links back to the hub's address.
+        meta = app_meta(on_app(hub, "/", host="repo-dash.example.com").text)
+        assert meta == {"name": "repo-dash", "project": "sales", "view": "vol_board", "hub": "https://exuvia-dev.example.com"}
+        assert on_app(hub, "/p/sales/", host="repo-dash.example.com").status_code == 404
+        assert on_app(hub, "/", host="other.example.com").status_code == 404  # no such app
+
+    # A name stored for the hub's label before (an import, an older hub) doesn't take its host.
+    store = AppStore(SQLiteDatabase(tmp_path / "other.db"), owns_db=True)
+    store.put("sales", "exuvia-dev", "vol_board")
+    assert store.lookup("exuvia-dev") is not None and apps_config().name_of("exuvia-dev.example.com") is None
+    store.close()
 
 
 # -- signing in on an app's host --------------------------------------------------------

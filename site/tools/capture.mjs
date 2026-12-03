@@ -34,8 +34,8 @@
  * Its model shots send two real prompts (a Data tab filter in words, and the
  * agent writing a node), which spend a few cents of model credit; pass
  * --no-agent to skip them. `hub`
- * signs in as three made-up people, creates three projects, shares one, and
- * makes data API keys (ada, the admin, makes one in the dialog).
+ * signs in as three made-up people, creates three projects, puts one in a
+ * group, shares one, and makes data API keys (ada, the admin, makes one in the dialog).
  * `tutorial` writes every `file=` block of src/docs/getting-started.md.
  */
 import fs from "node:fs/promises";
@@ -342,7 +342,13 @@ async function hub() {
   const ask = { role: "editor", message: "I'd like to add a fixed-income node." };
   await api("POST", `${sharing}/requests`, ask, person("linus")).catch(() => {});
 
-  // The hub's home page as grace sees it: her own project and two of ada's.
+  // A group, Risk: ada's, with grace as an editor, holding Credit risk, so the nav shows a folder.
+  const { groups } = await api("GET", "/api/groups", undefined, person("ada"));
+  const risk = groups.find((g) => g.name === "Risk") ?? (await api("POST", "/api/groups", { name: "Risk" }, person("ada")));
+  await api("PUT", `/api/groups/${risk.id}/people`, { user: uid.grace, role: "editor" }, person("ada"));
+  await api("PUT", "/api/projects/credit_risk/group", { group: risk.id }, person("ada"));
+
+  // The hub's home page as grace sees it: her own project and two of ada's, one of them in the Risk group.
   const home = await workbench({ headers: person("grace"), height: 640 });
   await home.goto(base);
   await home.getByText("Customer churn").first().waitFor();

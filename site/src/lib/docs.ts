@@ -318,8 +318,8 @@ const FIGURES: Record<string, Figure[]> = {
     {
       shot: "hub",
       after: "`exuvia hub <dir>` serves every project under one directory",
-      alt: "The hub's home page: its left nav with Home and the projects, the project worked on most recently, then all three projects, Customer churn, Credit risk and Markets, each with its node count, owner and who can open it, and Groups under them.",
-      caption: "The hub's home page, for a signed-in person: their own project and two shared with them.",
+      alt: "The hub's home page: its left nav with Home and the projects, a Risk group open as a folder on Credit risk above Customer churn and Markets, which are in no group; then the project worked on most recently, all three projects, each with its node count, owner, who can open it and its group, and Groups under them, with Risk.",
+      caption: "The hub's home page, for a signed-in person: their own project and two shared with them, one in a group.",
     },
     {
       shot: "share",
