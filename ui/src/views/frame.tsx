@@ -354,7 +354,7 @@ export function ViewFrame(props: {
     const stop = b.start();
     // Only now load the document: its bootstrap's first message must find
     // the bridge listening.
-    ref.current!.srcdoc = frameDocument();
+    ref.current!.srcdoc = frameDocument(p.dark);
     return () => {
       stop();
       tell.stop();

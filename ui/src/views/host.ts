@@ -87,9 +87,11 @@ function nonce(): string {
  * allowed to reach a local server anyway): its CSP names no URL at all, so
  * a view cannot reach the API, the internet or anything else, and lets only
  * the bootstrap (by nonce) and code it evaluates (the runtime, then the
- * view's compiled files) run.
+ * view's compiled files) run. `dark`: the page's theme, written on the root
+ * so the frame's first paint is already in it (the runtime keeps it in step
+ * from then on); a frame that waited for the runtime would paint light first.
  */
-export function frameDocument(n = nonce()): string {
+export function frameDocument(dark = false, n = nonce()): string {
   const csp = [
     "default-src 'none'",
     `script-src 'nonce-${n}' 'unsafe-eval'`,
@@ -100,7 +102,8 @@ export function frameDocument(n = nonce()): string {
     "form-action 'none'",
     "base-uri 'none'",
   ].join("; ");
-  return `<!doctype html><html><head><meta charset="utf-8">
+  const theme = dark ? "dark" : "light";
+  return `<!doctype html><html data-theme="${theme}" style="color-scheme:${theme}"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${csp}">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>${BASE_CSS}</style></head><body><div id="root"></div>
