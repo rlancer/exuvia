@@ -63,6 +63,7 @@ from . import auth, envvars
 from .arrowstream import ArrowStream
 from .artifacts import artifact_key, artifact_store, cache_limit, trim_cache
 from .events import EventBus
+from .presence import Presence
 from . import runners as runners_mod
 from .executor import CappedLog, ExecRequest, ExecResult, LocalExecutor, make_executor
 from .pool import WarmPool
@@ -271,6 +272,8 @@ class Workspace:
         self.inherited_env: Callable[[], dict[str, Any] | None] | None = None
         self._seal_env_vars()
         self.bus = EventBus()
+        # Who has the workbench open, on which node (presence.py).
+        self.presence = Presence(self.bus.publish)
         # sql_tables' last answer, with the (bus version, params) it is for.
         self._sql_tables: tuple[tuple[int, str], list[dict[str, Any]]] | None = None
         self._sql_tables_lock = threading.Lock()

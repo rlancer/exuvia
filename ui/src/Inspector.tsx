@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import * as stylex from "@stylexjs/stylex";
+import { unifiedMergeView } from "@codemirror/merge";
 import { colorVars, radiusVars, spacingVars, textSizeVars, typographyVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Badge } from "@astryxdesign/core/Badge";
@@ -16,7 +17,9 @@ import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { Text } from "@astryxdesign/core/Text";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
-import { api, type Column, type GraphNode, type Post, type RunRow } from "./api";
+import { api, ApiError, type Column, type GraphNode, type Post, type RunRow } from "./api";
+import { isSaveConflict, names, savedBy, type PresenceSession, type SaveConflict } from "./presence";
+import { useMe } from "./useMe";
 import { ago, dur, fmtNum, until } from "./util";
 import { IconChevronRight, IconClock, IconPlay, IconRerun, IconSpark, IconTrash, MOD } from "./icons";
 import { failed } from "./toast";
@@ -59,6 +62,10 @@ export function Inspector(props: {
   /** Fold the inspector away, to its rail beside the canvas (or its bar under it, `down`). */
   onCollapse?: () => void;
   down?: boolean;
+  /** The others on this node (presence.ts), those editing it first. */
+  present?: PresenceSession[];
+  /** Whether the Code tab has unsaved edits, for the others to see. */
+  onEditing?: (editing: boolean) => void;
 }) {
   const { node, logs, postTick, dark, onDeleted, onAskAI, onInstall, installing } = props;
   // A viewer of a shared project reads the node but changes nothing (sharing.py).
@@ -74,6 +81,24 @@ export function Inspector(props: {
   const panelId = useId();
   const dirty = source !== saved;
   const loadedFor = useRef<string>("");
+  // The file's hash as the editor loaded or last saved it: what a save says it started from.
+  const base = useRef<string | undefined>(undefined);
+  // The text a save in flight is writing: the change it makes is announced before its answer comes back.
+  const saving = useRef<string | null>(null);
+  // Someone saved the file since: what it is now, until this person picks theirs or keeps their own.
+  const [conflict, setConflict] = useState<SaveConflict | null>(null);
+  // The conflict as a diff in the editor: their version against these edits.
+  const [compare, setCompare] = useState(false);
+  // Who saved the version the editor last reloaded to, when it was someone else ("updated by bob").
+  const [updatedBy, setUpdatedBy] = useState<string | null>(null);
+  const me = useMe()?.user?.id ?? null;
+  const present = props.present ?? [];
+  const editors = present.filter((s) => s.editing);
+  const { onEditing } = props;
+  useEffect(() => {
+    onEditing?.(dirty);
+  }, [dirty, onEditing]);
+  useEffect(() => () => onEditing?.(false), [onEditing]);
   useEffect(() => {
     if (props.showCode) setTab("code");
   }, [props.showCode]);
@@ -82,12 +107,35 @@ export function Inspector(props: {
   // (agent or external editor) — unless the user has unsaved edits.
   useEffect(() => {
     const key = `${node.name}:${node.code_hash}`;
-    if (loadedFor.current.startsWith(`${node.name}:`) && dirty) return;
     if (loadedFor.current === key) return;
+    if (loadedFor.current.startsWith(`${node.name}:`) && dirty) {
+      // Changed elsewhere under unsaved edits: say so now, rather than at the save.
+      // (The hash also moves with a helper the node imports: only a change to its own file counts.)
+      loadedFor.current = key;
+      api.node(node.name).then(async (r) => {
+        // Still what the edit started from (or put back to it), or this tab's own save: no conflict.
+        if (r.source_hash === base.current || r.source === saving.current) {
+          if (r.source_hash === base.current) setConflict(null);
+          return;
+        }
+        const [rev] = await api.codeRevisions({ node: node.name, limit: 1 }).catch(() => []);
+        setConflict({ conflict: true, message: "", source: r.source, source_hash: r.source_hash, revision: rev?.hash === r.source_hash ? rev : null });
+      });
+      return;
+    }
+    const reloading = loadedFor.current.startsWith(`${node.name}:`);
     loadedFor.current = key;
-    api.node(node.name).then((r) => {
+    api.node(node.name).then(async (r) => {
+      const mine = r.source_hash === base.current;
+      base.current = r.source_hash;
       setSource(r.source);
       setSaved(r.source);
+      setConflict(null);
+      // Changed under a clean editor by someone else: say who, so a change doesn't come in unseen.
+      if (reloading && !mine) {
+        const [rev] = await api.codeRevisions({ node: node.name, limit: 1 }).catch(() => []);
+        setUpdatedBy(savedBy(rev?.hash === r.source_hash ? rev : null));
+      }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [node.name, node.code_hash]);
@@ -97,16 +145,51 @@ export function Inspector(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [node.name]);
 
-  const save = useCallback(async () => {
-    if (!dirty || !canEdit) return;
+  /** Save the Code tab: false when it wasn't (an error, or someone saved the file since it was loaded). */
+  const save = useCallback(async (): Promise<boolean> => {
+    if (!dirty || !canEdit) return true;
     setErr(null);
+    saving.current = source;
     try {
-      await api.save(node.name, source);
+      const r = await api.save(node.name, source, base.current ?? "");
+      base.current = r.source_hash;
       setSaved(source);
+      setConflict(null);
+      setCompare(false);
+      setUpdatedBy(null);
+      return true;
     } catch (e) {
-      setErr((e as Error).message);
+      if (e instanceof ApiError && e.status === 409 && isSaveConflict(e.detail)) setConflict(e.detail);
+      else setErr((e as Error).message);
+      return false;
+    } finally {
+      saving.current = null;
     }
   }, [dirty, canEdit, node.name, source]);
+
+  /** Drop these edits for the version someone else saved. */
+  const takeTheirs = () => {
+    if (!conflict) return;
+    base.current = conflict.source_hash ?? "";
+    setSource(conflict.source ?? "");
+    setSaved(conflict.source ?? "");
+    setConflict(null);
+    setCompare(false);
+  };
+  /** Save these edits over the version someone else saved (still refused if it moves again). */
+  const keepMine = async () => {
+    if (!conflict) return;
+    base.current = conflict.source_hash ?? "";
+    await save();
+  };
+  // The merge view reads `original` once: a new conflict or a toggle is a new editor (keyed below).
+  const editorExtensions = useMemo(
+    () => [
+      ...language(node.path),
+      ...(compare && conflict ? [unifiedMergeView({ original: conflict.source ?? "", mergeControls: true, collapseUnchanged: { margin: 3, minSize: 6 } })] : []),
+    ],
+    [node.path, compare, conflict],
+  );
 
   // A node's first run, started here: once it succeeds, show what it made
   // (the Data tab) rather than the code that was already on screen.
@@ -129,7 +212,7 @@ export function Inspector(props: {
     if (!node.last_run) firstRun.current = node.name;
     setBusy(true);
     try {
-      await save();
+      if (!(await save())) return;
       await api.run(node.name, true, fullRefresh);
     } catch (e) {
       setErr((e as Error).message);
@@ -259,6 +342,13 @@ export function Inspector(props: {
               )}
             </HStack>
           )}
+          {present.length > 0 && (
+            <Text type="supporting" color="secondary" maxLines={1} data-testid="node-presence">
+              {editors.length ? `${names(editors, me)} editing` : ""}
+              {editors.length && editors.length < present.length ? " · " : ""}
+              {editors.length < present.length ? `${names(present.filter((s) => !s.editing), me)} here` : ""}
+            </Text>
+          )}
           {!node.cascade && (
             <Tooltip content="Does not auto-refresh when upstream changes">
               <Text type="supporting" color="secondary">
@@ -320,13 +410,45 @@ export function Inspector(props: {
       <div id={panelId} role="tabpanel" {...stylex.props(styles.body)}>
         {tab === "code" && (
           <div {...stylex.props(styles.fill)} onKeyDownCapture={onKeys}>
+            {canEdit && conflict && (
+              <div {...stylex.props(styles.problem)} data-testid="save-conflict">
+                <Banner
+                  status="warning"
+                  title={`${savedBy(conflict.revision)} saved ${node.name} while you were editing it`}
+                  description={
+                    compare
+                      ? "Their lines show in red, yours in green: Reject a change to take theirs there, Accept to keep yours, then Keep mine to save the result."
+                      : "Your edits are not saved. Take their version, or save yours over it."
+                  }
+                  collapsible={false}
+                  endContent={
+                    <HStack gap={1.5}>
+                      <Button size="sm" variant="ghost" label={compare ? "Hide changes" : "Compare"} onClick={() => setCompare((c) => !c)} />
+                      <Button size="sm" label="Load theirs" tooltip="Drop your edits for the version they saved" onClick={takeTheirs} />
+                      <Button size="sm" label="Keep mine" tooltip="Save your version over theirs (theirs stays in History)" onClick={() => void keepMine()} />
+                    </HStack>
+                  }
+                />
+              </div>
+            )}
+            {canEdit && !conflict && editors.length > 0 && (
+              <div {...stylex.props(styles.problem)} data-testid="co-editing">
+                <Banner
+                  status="info"
+                  title={`${names(editors, me)} ${editors.length === 1 ? "is" : "are"} also editing ${node.name}`}
+                  description="Whoever saves second is asked which version to keep."
+                  collapsible={false}
+                />
+              </div>
+            )}
             <CodeEditor
+              key={compare && conflict ? `compare:${conflict.source_hash}` : "edit"}
               value={source}
               onChange={setSource}
               editable={canEdit}
               readOnly={!canEdit}
               dark={dark}
-              extensions={language(node.path)}
+              extensions={editorExtensions}
             />
             <div {...stylex.props(styles.foot)}>
               <Text type="code" size="sm" color="secondary" maxLines={1} xstyle={styles.footText}>
@@ -335,7 +457,7 @@ export function Inspector(props: {
               {canEdit ? (
                 <>
                   <Text type="supporting" color="secondary" maxLines={1} xstyle={styles.footHint}>
-                    {dirty ? `unsaved · ${MOD}S save · ${MOD}Enter run` : "saved"}
+                    {dirty ? `unsaved · ${MOD}S save · ${MOD}Enter run` : updatedBy ? `${updatedBy} saved a new version` : "saved"}
                   </Text>
                   <Button size="sm" label="Save" isDisabled={!dirty} onClick={save} xstyle={styles.footButton} />
                 </>
@@ -360,8 +482,10 @@ export function Inspector(props: {
               // Show the restored code even over unsaved edits.
               loadedFor.current = "";
               api.node(node.name).then((r) => {
+                base.current = r.source_hash;
                 setSource(r.source);
                 setSaved(r.source);
+                setConflict(null);
               });
             }}
           />

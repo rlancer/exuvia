@@ -33,7 +33,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import _STARTED, __version__, about as about_mod, auth, dataapi, llm, mcp_http, rowfilter, serving, sqlcatalog, timeline
+from . import _STARTED, __version__, about as about_mod, auth, dataapi, llm, mcp_http, presence, rowfilter, serving, sqlcatalog, timeline
 from .activity import ActivityStore
 from .datakeys import DataKeyStore
 from .agent import READ_TOOLS, TOOLS, Agent
@@ -42,7 +42,7 @@ from .envvars import EnvError, public as envvars_public
 from .exports import ExportError, check_format, code_archive, file_response, file_stem, json_response, slug, table_response, zip_response
 from .npm import NpmError
 from .packages import PackagesError
-from .project import NODE_NAME, PARAM_TYPES, coerce_param
+from .project import NODE_NAME, PARAM_TYPES, _hash as project_hash, coerce_param
 from .pushing import format_of, max_bytes
 from .report import graph_report, node_report
 from .runners import Broker, RunnerError
@@ -75,6 +75,17 @@ async def _await_run(task: "asyncio.Task[dict[str, Any]]", wait: float) -> dict[
 class NodeWrite(BaseModel):
     source: str
     kind: str | None = None
+    # The file's hash (``source_hash`` of GET /nodes/{name}) the edit started
+    # from: when the file has changed since, the save is refused with a 409
+    # instead of putting this over someone else's change. Leave it out to
+    # write whatever is there (the agent, the API, "Keep mine").
+    base: str | None = Field(None, max_length=64)
+
+
+class PresenceReq(BaseModel):
+    session: str = Field(min_length=1, max_length=64)
+    node: str | None = Field(None, max_length=128)
+    editing: bool = False  # unsaved edits to ``node``
 
 
 class NodeRestore(BaseModel):
@@ -424,6 +435,35 @@ def _export_output(
     raise HTTPException(404, f"{name} has no output yet for these parameters")
 
 
+def source_hash(source: str | None) -> str | None:
+    """A node file's content hash (the code revisions' ``hash``), for a save to
+    say what it started from; None for a file that is not there."""
+    return None if source is None else project_hash(source)
+
+
+def _check_base(ws: Workspace, name: str, base: str) -> None:
+    """Refuse a save that started from ``base`` when the node's file is no
+    longer that (someone else saved, the agent wrote it, it was edited on
+    disk): a 409 with what it is now and who saved it, so the page can show
+    both and let the person pick. An empty ``base`` is an edit that started
+    from no file: it conflicts with one that is there now."""
+    try:
+        now = ws.project.source(name)
+    except KeyError:
+        now = None
+    current = source_hash(now)
+    if (current or "") == base:
+        return
+    rev = ws.store.code_revision_of(current, node=name) if current else None
+    raise HTTPException(409, {
+        "message": f"{name} was changed since you opened it" + (f" (by {rev['author']})" if rev and rev.get("author") else ""),
+        "conflict": True,
+        "source": now,
+        "source_hash": current,
+        "revision": rev,
+    })
+
+
 def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
     """Every route that acts on one project. Mounted at ``/api`` for a single
     project and at ``/p/{project}/api`` in a hub."""
@@ -658,17 +698,24 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
         ws = ctx.ws
         _need(ws, name)
         node = ws.graph.nodes.get(name)
-        return {"name": name, "source": ws.project.source(name), "node": node.to_dict() if node else None}
+        source = ws.project.source(name)
+        return {
+            "name": name, "source": source, "source_hash": source_hash(source),
+            "node": node.to_dict() if node else None,
+        }
 
     @r.put("/nodes/{name}")
     def put_node(name: str, body: NodeWrite, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         with ctx.ws.editing():
+            if body.base is not None:
+                _check_base(ctx.ws, name, body.base)
             try:
                 ctx.ws.project.write_node(name, body.source, body.kind)
             except ValueError as e:
                 raise HTTPException(400, str(e)) from e
             ctx.ws.reload()
-        return ctx.ws.snapshot()
+        # The project, and the file's hash as saved: the base of the next save from the same editor.
+        return {**ctx.ws.snapshot(), "source_hash": source_hash(body.source)}
 
     @r.post("/nodes")
     def create_node(body: NodeCreate, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
@@ -1544,9 +1591,12 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
         return {"where": where}
 
     @r.get("/events")
-    async def events(request: Request, ctx: Ctx = Depends(get_ctx)) -> StreamingResponse:
+    async def events(request: Request, session: str | None = None, ctx: Ctx = Depends(get_ctx)) -> StreamingResponse:
+        """The project's live updates. ``session``, the tab's own id, also
+        makes the tab here for as long as the stream is open (presence.py)."""
         ws = ctx.ws
         q = ws.bus.subscribe()
+        here = session if presence.valid_session(session) else None
 
         # Ends when the server shuts down: uvicorn waits for every open
         # response, and this one is open for as long as a tab is (serving.py).
@@ -1554,8 +1604,10 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
 
         async def gen():
             stop = asyncio.ensure_future(closing.wait())
+            if here:
+                ws.presence.join(here)
             try:
-                yield _sse({"type": "hello"})
+                yield _sse({"type": "hello", "presence": ws.presence.sessions()})
                 while not closing.is_set() and not await request.is_disconnected():
                     get = asyncio.ensure_future(q.get())
                     await asyncio.wait({get, stop}, timeout=15, return_when=asyncio.FIRST_COMPLETED)
@@ -1568,8 +1620,25 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
             finally:
                 stop.cancel()
                 ws.bus.unsubscribe(q)
+                if here:
+                    ws.presence.leave(here)
 
         return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+    @r.get("/presence")
+    def presence_list(ctx: Ctx = Depends(get_ctx)) -> list[dict[str, Any]]:
+        """Who has the workbench open, on which node (presence.py)."""
+        return ctx.ws.presence.sessions()
+
+    @r.post("/presence")
+    def presence_update(body: PresenceReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Say what this tab is on: the node it has selected and whether it
+        has unsaved edits to it. Open for viewers: looking is not changing."""
+        if not presence.valid_session(body.session):
+            raise HTTPException(400, "session: the tab's own id, as it opened /events with")
+        if not ctx.ws.presence.update(body.session, body.node, body.editing):
+            raise HTTPException(409, "no event stream is open with that session: open /events?session=<id> first")
+        return {"ok": True}
 
     # -- agent -----------------------------------------------------------------
     @r.post("/agent")
@@ -2255,7 +2324,7 @@ def create_app(root: str | Path) -> FastAPI:
 _PROJECT_API_REST = re.compile(r"^/p/[^/]+/api(/.*)?$")
 # POSTs that read and change nothing: SQL over outputs (DuckDB, read-only),
 # and the same result as a download.
-_READ_POSTS = re.compile(r"^/(query|views/[^/]+/query|timeline/[^/]+/query)(/export)?$")
+_READ_POSTS = re.compile(r"^/(query|views/[^/]+/query|timeline/[^/]+/query)(/export)?$|^/presence$")
 # Opening a view re-runs its live nodes (see Workspace.refresh_view): their
 # author made them live so whoever looks at the view sees current data.
 _VIEW_REFRESH = re.compile(r"^/views/[^/]+/refresh$")

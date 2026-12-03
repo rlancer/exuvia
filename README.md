@@ -3924,6 +3924,31 @@ plus `/p/` if links should work without signing in). That is safe in the
 same way as the MCP routes: exuvia turns away a request to a project without
 a valid sign-in, token or link for that project.
 
+### Who else is here, and two people saving one node
+
+The workbench shows who else has the project open: a face for each person
+in the app bar beside Share, whose tooltip says which node they are on and
+whether they are editing it. A node's inspector says who else is on it, and
+while someone else has unsaved edits to it, a note above its code says so.
+Where nobody signs in (`exuvia serve`), another tab counts too, as "Another
+tab or person".
+
+Two people can still edit one node at once, and neither save is lost. Each
+save says which version of the file it started from, and one that started
+from a version someone has saved over since is refused. The editor then
+says who saved first, and offers **Compare** (their version against yours,
+change by change), **Load theirs**, or **Keep mine**, which saves yours over
+theirs; theirs stays in the node's History. When the file changes under
+edits that are not saved yet (someone else, the agent, an editor outside
+exuvia), the same choice shows before the save. When it changes under an
+editor with nothing unsaved, the editor loads it and its foot says who
+saved it.
+
+A tab is "here" for as long as its event stream is open
+(`GET /api/events?session=<id>`), so a closed tab leaves at once, and it
+says what it is on with `POST /api/presence`. Presence lives in the
+process: on a hub run as several replicas, each knows the tabs it serves.
+
 ### Copying a project
 
 **Make a copy** (the copy icon beside the project's name in the workbench,
@@ -4215,7 +4240,7 @@ headlessly or iframe the UI:
 | `GET /api/npm` | the npm packages views may import (from the project's `package.json`) and the ones every view has |
 | `POST /api/npm` | `{"add": [...], "remove": [...]}`: edit the list; each package added is checked on the CDN first, and one without a version is pinned. A package the CDN can't serve is a 400 and changes nothing |
 | `GET /api/views/{name}/packages` | the npm modules a view imports, for the page to post into its frame: `entries` (import to module id), `modules` (module id to source), `errors` (import to why it could not be fetched) and `declared` |
-| `GET/PUT/DELETE /api/nodes/{name}` | read / write / delete a node file |
+| `GET/PUT/DELETE /api/nodes/{name}` | read / write / delete a node file. `GET` also answers the file's `source_hash`; a `PUT` with `base` (that hash) is refused with a 409 when the file is no longer what the edit started from, its `detail` saying what the file is now (`source`, `source_hash`) and the `revision` that saved it. Without `base` it writes whatever is there |
 | `GET /api/files`, `GET/PUT/DELETE /api/files/lib/{path}.py` | list / read / write (`{"source"}`) / delete shared helper modules; each answer names the nodes that import the file (`used_by`). Paths outside `lib/`, other extensions and `..` are rejected (400) |
 | `GET /api/docs`, `GET/PUT/DELETE /api/docs/{path}` | list (path, short name, title, size) / read / write (`{"source"}`) / delete the project's documents: `README.md` and Markdown under `docs/`; `{path}` is the full path or short (`plan` is `docs/plan.md`). A write answers with `broken_links`, its `[[…]]` links that name nothing. Other paths are rejected (400) |
 | `POST /api/docs-restore/{path}` | make a saved version (`{hash}`) of a document current again; brings back a deleted one |
@@ -4263,7 +4288,8 @@ headlessly or iframe the UI:
 | `POST /api/nodes/{name}/schedule` | set, clear, pause or resume a schedule |
 | `POST /api/schedule/tick` | evaluate schedules now (for external schedulers) |
 | `GET /api/schedule` | when the graph runs by itself: `nodes` (each scheduled node, soonest first: `cron`, `source`, `paused`, `next`, `upcoming` fire times, `last` scheduled run, `cascades`), `live` (live nodes and the views that refresh them), `timezone` and `scheduler` |
-| `GET /api/events` | SSE: graph changes, run status, live logs, and scripts for an open workbench to replay in a view (`view_task`) |
+| `GET /api/events` | SSE: graph changes, run status, live logs, scripts for an open workbench to replay in a view (`view_task`), and who is here (`presence`). With `?session=<id>` (the tab's own) the tab is here while the stream is open |
+| `GET /api/presence`, `POST /api/presence` | who has the workbench open, on which node / say what this tab is on (`{session, node, editing}`; a viewer may) |
 | `GET /api/me` | who the request is from: `{auth, user}`, `user` being `{id, user, email, method, uid, role}` (`id` the name records show, `uid` the user id) or null (in a hub, at `<url>/api/me`) |
 | `GET /api/users`, `PATCH /api/users/{id}` | the server's user list, for admins (`{role}` `admin`/`member`, `{disabled}`); in a hub, at `<url>/api/users` (see "Users and admins") |
 | `POST /api/agent` | SSE: agent turn |

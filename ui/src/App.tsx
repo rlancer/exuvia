@@ -48,6 +48,8 @@ import { appViewOf } from "./appMode";
 import { barLayout } from "./barLayout";
 import { format, landing, parse, routeOf, type Layout, type Mode, type Route } from "./route";
 import { oneOf, usePersisted } from "./ui/usePersisted";
+import { PresenceFaces } from "./Presence";
+import { onNode, others as othersOf, SESSION_ID, type PresenceSession } from "./presence";
 
 /** `#env` opens the Environment dialog; `#env=<NAME>` on that variable (the
  * link request_secret gives, so a person sets a secret the agent asked for). */
@@ -173,6 +175,11 @@ function Workbench() {
   const [inspectorKept, setInspectorKept] = usePersisted("exuvia-inspector", "open", openClosed);
   const inspectorOpen = inspectorKept === "open";
   const [conn, setConn] = useState(true);
+  // Everyone else with the project open (presence.ts), and whether this tab has unsaved edits to the node it is on.
+  const [present, setPresent] = useState<PresenceSession[]>([]);
+  const [editingNode, setEditingNode] = useState(false);
+  // Counts the stream's hellos: each (re)connect says again what this tab is on.
+  const [hello, setHello] = useState(0);
   const [mode, setModeState] = useState<Mode>(start.mode);
   // Posts this browser has not seen, for the Timeline tab.
   const newPosts = useNewPosts(project, mode === "timeline");
@@ -272,7 +279,8 @@ function Workbench() {
     refresh();
     api.config().then(setCfg);
     api.backfillStatus().then(setBackfill).catch(() => {});
-    const es = new EventSource(apiUrl("/api/events"));
+    // With this tab's session id, the stream being open is the tab being here (exuvia/presence.py).
+    const es = new EventSource(apiUrl(`/api/events?session=${encodeURIComponent(SESSION_ID)}`));
     es.onopen = () => setConn(true);
     es.onerror = () => setConn(false);
     es.onmessage = (m) => {
@@ -291,6 +299,11 @@ function Workbench() {
           () => {}, // another page took it, or it is no longer wanted
         );
       }
+      if (e.type === "hello") {
+        setHello((n) => n + 1);
+        if (e.presence) setPresent(othersOf(e.presence));
+      }
+      if (e.type === "presence") setPresent(othersOf(e.sessions ?? []));
     };
     const tick = setInterval(refreshSoon, 30_000); // keeps "next run in…" honest
     return () => {
@@ -298,6 +311,13 @@ function Workbench() {
       clearInterval(tick);
     };
   }, [refresh, refreshSoon, refreshPkgs, refreshEnv]);
+
+  // Say what this tab is on: the node selected, and whether it has unsaved edits to it.
+  // Before the stream's first hello the server doesn't know the tab yet (a 409): the hello says it again.
+  useEffect(() => {
+    if (!hello) return;
+    api.presence(SESSION_ID, selected, editingNode && !!selected).catch(() => {});
+  }, [hello, selected, editingNode]);
 
   useEffect(() => {
     if (!rerun.length || !pkgs) return;
@@ -573,6 +593,7 @@ function Workbench() {
           {/* The project: its name, then what is done with it as a whole. */}
           <Brand home={HUB_PROJECT ? "/" : undefined}>{project?.name ?? "…"}</Brand>
           <HStack gap={1} vAlign="center">
+            <PresenceFaces others={present} />
             {canShare && (
               <Button
                 label="Share"
@@ -866,6 +887,8 @@ function Workbench() {
                         showCode={showCode}
                         onCollapse={() => setInspectorKept("closed")}
                         down={sheet}
+                        present={onNode(present, sel.name)}
+                        onEditing={setEditingNode}
                       />
                     ) : (
                       <Overview nodes={nodes} onSelect={setSelected} onCollapse={() => setInspectorKept("closed")} down={sheet} />
