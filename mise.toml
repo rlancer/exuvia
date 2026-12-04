@@ -71,6 +71,10 @@ run = "actionlint && shellcheck .github/scripts/bg.sh .github/scripts/kind-deplo
 description = "Build the container image and drive a hub in it over HTTP (podman, else docker; CONTAINER_ENGINE overrides)"
 run = "python tests/e2e/container_e2e.py"
 
+[tasks.e2e-email]
+description = "Send a node's email with a chart and a view's picture through a hub, a headless Chrome and a mail catcher, and check what arrives (E2E_LOCAL=1: the hub from this checkout)"
+run = "python tests/e2e/email_e2e.py"
+
 [tasks.agent-e2e]
 description = "Hand the README setup prompt to a coding agent (Grok 4.5 by default) and check the project, MCP server and an analysis it builds"
 run = "python tests/e2e/agent_setup_e2e.py"
