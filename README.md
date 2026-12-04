@@ -1507,24 +1507,31 @@ def morning_report(rolling_vol, sector_summary):
     return movers
 ```
 
-- **`exuvia.email(to, subject, markdown, view=None, attach=None)`** sends
+- **`exuvia.email(to, subject, markdown, view=None, attach=None, picture=False)`** sends
   Markdown (tables, `[[node:…]]`, `[[view:…]]` and `[[doc:…]]` links) as an
   HTML email with the plain text beside it, from a Python node while it
   runs. `to` is an address or a list (`"Desk <desk@example.com>"` works),
   at most 50. HTML written in the Markdown shows as text.
 - **`view=`** adds a button that opens the view as an app at the run's
   parameters (`?app=vol_board&p.as_of=2026-12-04`), so the email links to
-  the day it reports on. The view itself is not drawn into the email: it
-  runs in a browser, which an email is not. Links need
-  `EXUVIA_PUBLIC_URL`; without it the email names the view.
+  the day it reports on. Links need `EXUVIA_PUBLIC_URL`; without it the
+  email names the view.
+- **`picture=True`** also draws the view into the email, as it is once the
+  run has succeeded, above its button (the picture links to the view too).
+  A view is React in a page, so only a browser can draw it; that is the
+  [renderer](#pictures-of-views-the-renderer), a service beside the server.
+  Without one, or when it can't draw the view, the email goes with the
+  link alone and the run's log says why.
 - **`exuvia.chart(df, spec, alt=None, width=None, height=None)`** draws a
   Vega-Lite chart (the spec as `@exuvia.node(chart=...)` takes it, without
   `data`) of a table as a picture, and returns the Markdown that shows it:
-  put it in the email's text. It is drawn in the node, without a browser,
-  by [vl-convert](https://github.com/vega/vl-convert), which the project
-  lists in its packages (`"vl-convert-python"` in its `pyproject.toml`) or
-  `pip install 'exuvia[charts]'` puts beside exuvia (about 85 MB, so the
-  image leaves it out). Without its own width a chart fills the email,
+  put it in the email's text. The renderer draws it as the email is sent,
+  with the Vega the views use. A node that has
+  [vl-convert](https://github.com/vega/vl-convert) (the project lists
+  `"vl-convert-python"` in its `pyproject.toml`, or `pip install
+  'exuvia[charts]'`; about 85 MB, so exuvia leaves it out) draws it itself,
+  no renderer needed. With neither, the email shows the chart's `alt` and
+  the run's log says why. Without its own width a chart fills the email,
   drawn at twice the size for sharp screens, on white.
   **`exuvia.image(value, alt=..., width=None)`** does the same for PNG, JPEG
   or GIF bytes, a matplotlib figure or a PIL image. Pictures travel inside
@@ -1562,6 +1569,38 @@ def morning_report(rolling_vol, sector_summary):
   addresses nodes may email to those domains, on a hub where many people
   write nodes. Addresses outside them are left out, and the run's log
   names them.
+### Pictures of views: the renderer
+
+A view runs in a browser, so a picture of one (`picture=True`) takes a
+browser: `exuvia renderer`, a small service with a headless Chromium
+(Playwright's headless shell) that the server asks for each picture. It is
+an image of its own, `ghcr.io/rlancer/exuvia-renderer` (the exuvia image
+plus the browser and its libraries, several hundred MB more), so the hub and executor images carry
+no browser. In `deploy/compose.yaml` it is the `renderer` service, off until
+started with `docker compose --profile renderer up -d`.
+
+| Variable | On | |
+|---|---|---|
+| `EXUVIA_RENDER_URL` | the server | where the renderer is: `http://renderer:8090` |
+| `EXUVIA_RENDER_SOURCE_URL` | the server | where the renderer finds the server (default `EXUVIA_PUBLIC_URL`): `http://hub:7420` beside it |
+| `EXUVIA_RENDER_TOKEN` | both | a secret the server sends and the renderer asks for (optional on a private network) |
+
+For each picture the server asks the renderer to open the view as an app
+(`?app=<view>` at the run's parameters) and waits: about 2 seconds a view,
+after the run, on the thread that sends the email, so the run never waits.
+The renderer waits until the view says it rendered and its queries are
+answered, then takes the whole view, 592 pixels wide at twice the
+resolution and at most 4000 high, without the Tools button. On a hub it
+gets in with a share link to that one project, read-only, that lasts five
+minutes and is revoked once the picture is taken (it shows among the
+project's links meanwhile); a single project with `EXUVIA_API_TOKEN` lets
+it in with the token. A view that imports npm packages needs the renderer
+to reach their CDN, as a browser does. Opening a view re-runs the live
+nodes it reads, as anyone's opening it does.
+
+Outside Docker: `pip install 'exuvia[render]'`, then `playwright install
+--with-deps --only-shell chromium`, then `exuvia renderer --port 8090`.
+
 ## Downloads
 
 Anything you can see in the workbench you can save as a file. Every table

@@ -377,6 +377,12 @@ def cmd_runner(args: argparse.Namespace) -> None:
         runner.close()
 
 
+def cmd_renderer(args: argparse.Namespace) -> None:
+    from .render import serve
+
+    serve(args.host, args.port)
+
+
 def cmd_executor(args: argparse.Namespace) -> None:
     import os
 
@@ -506,6 +512,14 @@ def main() -> None:
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8080)
     p.set_defaults(fn=cmd_executor)
+
+    p = sub.add_parser(
+        "renderer",
+        help="draw views and charts as pictures for emails (a headless browser; EXUVIA_RENDER_URL points here)",
+    )
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8090)
+    p.set_defaults(fn=cmd_renderer)
 
     from .toolcli import add_parser as add_tool_parser
 

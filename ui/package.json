@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "theme": "astryx theme build src/theme/exuviaTheme.ts",
-    "build": "astryx theme build src/theme/exuviaTheme.ts --check && tsc --noEmit && vite build && vite build -c vite.runtime.config.ts",
+    "build": "astryx theme build src/theme/exuviaTheme.ts --check && tsc --noEmit && vite build && vite build -c vite.runtime.config.ts && vite build -c vite.chart.config.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "doctor": "astryx doctor --built ."

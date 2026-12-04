@@ -30,10 +30,14 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
-# exuvia.chart: Vega-Lite charts drawn as pictures for an email, without a
-# browser (exuvia/mail.py). A project whose nodes chart lists it in its own
-# packages; this extra is for installs that run nodes in exuvia's environment.
+# exuvia.chart without a renderer: Vega-Lite charts drawn in the node by
+# vl-convert (about 85 MB), for installs that run nodes in exuvia's own
+# environment; a project can list vl-convert-python in its packages instead.
 charts = ["vl-convert-python>=1.7"]
+# `exuvia renderer`: views and charts drawn by a headless browser for emails
+# (exuvia/render.py), then `playwright install --with-deps chromium-headless-shell`.
+# The exuvia-renderer image (Dockerfile, target renderer) has both.
+render = ["playwright>=1.48"]
 # EXUVIA_DB=postgresql://... (see exuvia/db.py)
 postgres = ["psycopg[binary]>=3.2"]
 # The MCP SDK is a core dependency now; the extra stays so that

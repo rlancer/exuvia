@@ -377,3 +377,151 @@ def test_the_email_is_laid_out_for_every_mail_app():
     assert "<em>missing</em>" in html and "cid:" not in html  # a picture it doesn't carry is its words
     # The button is a table cell with the colour on it, which Outlook keeps.
     assert re.search(r'<td bgcolor="#1f2328"[^>]*><a href="https://x\.example\.com/\?app=board"', html)
+
+
+# -- the renderer: views and charts drawn by a browser (render.py) --------------------
+
+class FakeRenderer:
+    """A renderer that answers every picture with a PNG and keeps what it was asked."""
+
+    def __init__(self, fail: bool = False):
+        import http.server
+        import threading
+
+        box = self
+        self.asked: list[tuple[str, dict, dict]] = []
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                box.asked.append((self.path, body, dict(self.headers)))
+                png = _png(1184, 600 if self.path == "/render/view" else 480)
+                self.send_response(500 if fail else 200)
+                self.send_header("Content-Type", "image/png" if not fail else "application/json")
+                out = png if not fail else b'{"detail": "the view did not render"}'
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+            def log_message(self, *a):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+
+@pytest.fixture
+def renderer(monkeypatch):
+    r = FakeRenderer()
+    monkeypatch.setenv("EXUVIA_RENDER_URL", r.url)
+    monkeypatch.setenv("EXUVIA_RENDER_SOURCE_URL", "http://hub.internal:7420")
+    monkeypatch.setenv("EXUVIA_RENDER_TOKEN", "s3cret")
+    yield r
+    r.server.shutdown()
+
+
+PICTURE = r"""
+import sys
+import exuvia
+import pandas as pd
+
+@exuvia.node(params=["as_of"])
+def report(level):
+    sys.modules["vl_convert"] = None  # as in a project without vl-convert-python: the renderer draws it
+    desks = pd.DataFrame({"desk": ["Rates", "FX"], "pnl": [12.5, -3.0]})
+    bar = exuvia.chart(desks, {"mark": "bar", "encoding": {
+        "x": {"field": "desk", "type": "nominal"}, "y": {"field": "pnl", "type": "quantitative"}}}, alt="P&L by desk")
+    exuvia.email("desk@example.com", "With pictures", f"# Today\n\n{bar}", view="board", picture=True)
+    return level
+"""
+
+
+def test_the_renderer_draws_the_view_and_the_charts_the_node_could_not(tmp_path, relay, env, renderer, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("EXUVIA_PUBLIC_URL", "https://exuvia.example.com")
+    monkeypatch.setenv("EXUVIA_API_TOKEN", "tok")
+    root = project(tmp_path)
+    (root / "nodes" / "report.py").write_text(textwrap.dedent(PICTURE).lstrip(), encoding="utf-8")
+    ws = Workspace(root)
+    assert report(ws)["report"]["status"] == "success"
+    [m] = relay.take()
+    text, html, files = parts(m["msg"])
+
+    paths = [p for p, _, _ in renderer.asked]
+    assert sorted(paths) == ["/render/chart", "/render/view"]
+    for _, _body, headers in renderer.asked:
+        assert headers["Authorization"] == "Bearer s3cret"
+    chart = next(b for p, b, _ in renderer.asked if p == "/render/chart")["spec"]
+    assert chart["data"]["values"] == [{"desk": "Rates", "pnl": 12.5}, {"desk": "FX", "pnl": -3.0}]
+    assert chart["width"] == mail.CONTENT_WIDTH and chart["config"]["axisXDiscrete"] == {"labelAngle": 0}
+    view = next(b for p, b, _ in renderer.asked if p == "/render/view")
+    # The view as an app at the run's parameters, opened where the renderer finds the server, with its token.
+    assert view["url"] == "http://hub.internal:7420/?app=board&p.as_of=2026-03-02"
+    assert view["headers"] == {"Authorization": "Bearer tok"} and view["width"] == mail.CONTENT_WIDTH
+
+    related = next(p for p in m["msg"].walk() if p.get_content_type() == "multipart/related")
+    assert len([p for p in related.iter_parts() if p.get_content_type() == "image/png"]) == 2
+    assert 'alt="P&amp;L by desk"' in html and 'alt="Desk board"' in html
+    # The picture of the view links to it, above its button.
+    link = "https://exuvia.example.com/?app=board&amp;p.as_of=2026-03-02"
+    shot = re.search(rf'<a href="{re.escape(link)}" style="[^"]*"><img src="cid:[0-9a-f]{{16}}@exuvia" alt="Desk board"', html)
+    assert shot and shot.start() < html.index(">Open Desk board</a>")
+    assert "[P&L by desk]" in text and "exuvia-image" not in text and files == {}
+    email_safe(html)
+
+
+def test_without_a_renderer_the_email_goes_with_words_and_a_link(tmp_path, relay, env, monkeypatch):  # noqa: F811
+    monkeypatch.delenv("EXUVIA_RENDER_URL", raising=False)
+    root = project(tmp_path)
+    (root / "nodes" / "report.py").write_text(textwrap.dedent(PICTURE).lstrip(), encoding="utf-8")
+    ws = Workspace(root)
+    finals = report(ws)
+    [m] = relay.take()
+    _, html, _ = parts(m["msg"])
+    assert "<em>P&amp;L by desk</em>" in html and "cid:" not in html
+    log = ws.store.run(finals["report"]["id"])["log"]
+    assert "1 chart(s) not drawn: the node has no vl-convert-python and this server no renderer" in log
+    assert "no picture of board: it takes a renderer (EXUVIA_RENDER_URL)" in log
+
+
+def test_a_renderer_that_fails_leaves_the_link(tmp_path, relay, env, monkeypatch):  # noqa: F811
+    r = FakeRenderer(fail=True)
+    monkeypatch.setenv("EXUVIA_RENDER_URL", r.url)
+    monkeypatch.setenv("EXUVIA_PUBLIC_URL", "https://exuvia.example.com")
+    root = project(tmp_path)
+    (root / "nodes" / "report.py").write_text(textwrap.dedent(PICTURE).lstrip(), encoding="utf-8")
+    ws = Workspace(root)
+    finals = report(ws)
+    [m] = relay.take()
+    _, html, _ = parts(m["msg"])
+    assert ">Open Desk board</a>" in html and "cid:" not in html
+    log = ws.store.run(finals["report"]["id"])["log"]
+    assert "no picture of board: RuntimeError: the renderer answered 500: the view did not render; the email links to it" in log
+    r.server.shutdown()
+
+
+def test_picture_needs_a_view():
+    with pytest.raises(ValueError, match="give view= too"):
+        mail.compose("a@example.com", "Hi", "x", picture=True)
+    # From a runner, picture without a view is dropped.
+    [e] = mail.clean([{"to": "a@example.com", "subject": "s", "markdown": "m", "picture": True}])
+    assert e["picture"] is False
+
+
+def test_a_hub_lets_the_renderer_in_with_a_short_link(tmp_path):
+    import time
+    from types import SimpleNamespace
+
+    from exuvia.hub import RENDER_LINK_SECONDS, Hub
+    from exuvia.sharing import open_sharing
+
+    sharing = open_sharing(tmp_path / "hub.db", None)
+    hub = SimpleNamespace(sharing=sharing)
+    headers, done = Hub.render_access(hub, "desk")
+    token = headers["X-Exuvia-Link"]
+    assert sharing.link_project(token) == "desk"
+    [row] = sharing.links("desk")
+    assert row["expires_at"] <= time.time() + RENDER_LINK_SECONDS
+    done()
+    assert sharing.links("desk") == [] and sharing.link_project(token) is None
+    assert Hub.render_access(SimpleNamespace(sharing=None), "desk")[0] == {}

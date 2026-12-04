@@ -35,7 +35,10 @@ workspace.py):
   cascade) and ``exuvia run`` send to the addresses given; a run someone
   started in the workbench, the agent or the API sends a test to that
   person alone; a live refresh or a backfill sends nothing.
-  ``EXUVIA_MAIL_DOMAINS`` limits where nodes may send.
+  ``EXUVIA_MAIL_DOMAINS`` limits where nodes may send. Pictures in it
+  (``exuvia.chart``, ``exuvia.image``, the view with ``picture=True``) are
+  parts of the message; what the node could not draw itself the renderer
+  (render.py, ``EXUVIA_RENDER_URL``) draws as the email is sent.
 
 Links come from ``EXUVIA_PUBLIC_URL``; without it a message names the
 project and the hub can't be linked. Delivery is one try on a short-lived
@@ -477,6 +480,7 @@ MAX_ATTACHMENTS = 10
 MAX_ATTACH_BYTES = 10 * 1024 * 1024  # all of one email's attachments together
 MAX_IMAGES = 10
 MAX_IMAGE_BYTES = 5 * 1024 * 1024  # all of one email's pictures together
+MAX_CHART_SPEC = 1024 * 1024  # a chart the renderer draws: its spec, data inside, as JSON
 # The email is a column this wide (pixels) on a wide screen, and narrower on a
 # phone; a picture is drawn at most CONTENT_WIDTH wide inside its padding.
 PAGE_WIDTH = 640
@@ -562,7 +566,7 @@ def _attachment(name: Any, value: Any) -> dict[str, Any]:
 
 
 def compose(
-    to: Any, subject: Any, markdown: Any, *, view: Any = None, attach: Any = None,
+    to: Any, subject: Any, markdown: Any, *, view: Any = None, attach: Any = None, picture: Any = False,
 ) -> dict[str, Any]:
     """An email as ``exuvia.email`` keeps it with the run: checked, each
     attachment made into bytes (base64) in the node's own process. Raises
@@ -585,6 +589,10 @@ def compose(
         raise ValueError(f"exuvia.email: an email is at most {MAX_CHARS:,} characters; this one is {len(markdown):,}")
     if view is not None:
         _view_name(view)
+    if not isinstance(picture, bool):
+        raise TypeError("exuvia.email: picture is True or False")
+    if picture and view is None:
+        raise ValueError("exuvia.email: picture=True draws the view the email names: give view= too")
     if attach is not None and not isinstance(attach, dict):
         raise TypeError("exuvia.email: attach is a dict of {file name: value}")
     files = [_attachment(name, value) for name, value in (attach or {}).items()]
@@ -596,7 +604,10 @@ def compose(
             f"exuvia.email: attachments are at most {MAX_ATTACH_BYTES // 2**20} MB together; these are {size / 2**20:.1f} MB"
         )
     images = _images_in(markdown)
-    return {"to": addrs, "subject": subject, "markdown": markdown, "view": view, "attach": files, "images": images}
+    return {
+        "to": addrs, "subject": subject, "markdown": markdown, "view": view, "picture": picture, "attach": files,
+        "images": images,
+    }
 
 
 def clean(raw: Any) -> list[dict[str, Any]]:
@@ -634,7 +645,8 @@ def clean(raw: Any) -> list[dict[str, Any]]:
             files = []
         out.append({
             "to": to, "subject": " ".join(subject.split())[:MAX_SUBJECT], "markdown": text[:MAX_CHARS],
-            "view": view, "attach": files, "images": _clean_images(e.get("images")),
+            "view": view, "picture": bool(view) and e.get("picture") is True, "attach": files,
+            "images": _clean_images(e.get("images")),
         })
     return out
 
@@ -725,7 +737,7 @@ def _images_in(markdown: str) -> list[dict[str, Any]]:
                 "write exuvia.chart(...) or exuvia.image(...) into the email's Markdown"
             )
         out.append(img)
-        size += len(img["data"]) * 3 // 4
+        size += len(img["data"]) * 3 // 4 if img.get("data") else 0
     if len(out) > MAX_IMAGES:
         raise ValueError(f"exuvia.email: at most {MAX_IMAGES} pictures an email; this one has {len(out)}")
     if size > MAX_IMAGE_BYTES:
@@ -742,6 +754,19 @@ def _clean_images(raw: Any) -> list[dict[str, Any]]:
     size = 0
     for img in raw[:MAX_IMAGES] if isinstance(raw, list) else []:
         if not isinstance(img, dict) or not isinstance(img.get("id"), str) or not re.fullmatch(r"[0-9a-f]{16}", img["id"]):
+            continue
+        if isinstance(img.get("spec"), dict) and not img.get("data"):  # a chart for the renderer to draw
+            import json
+
+            try:
+                if len(json.dumps(img["spec"])) > MAX_CHART_SPEC:
+                    continue
+            except (TypeError, ValueError):
+                continue
+            width = img.get("width")
+            if not isinstance(width, int) or isinstance(width, bool) or not 1 <= width <= CONTENT_WIDTH:
+                width = CONTENT_WIDTH
+            out.append({"id": img["id"], "type": "image/png", "data": None, "spec": img["spec"], "width": width, "height": None})
             continue
         try:
             data = base64.b64decode(img.get("data") or "", validate=True)
@@ -762,7 +787,7 @@ def _clean_images(raw: Any) -> list[dict[str, Any]]:
     return out
 
 
-def picture(value: Any, what: str = "exuvia.image") -> tuple[bytes, int]:
+def picture_bytes(value: Any, what: str = "exuvia.image") -> tuple[bytes, int]:
     """(PNG, JPEG or GIF bytes, scale) of what ``exuvia.image`` takes: bytes,
     a matplotlib figure (drawn at twice its size, for sharp screens) or a
     PIL image."""
@@ -787,21 +812,14 @@ def _records(df: Any) -> list[dict[str, Any]]:
     return json.loads(df.to_json(orient="records", date_format="iso"))
 
 
-def chart_png(data: Any, spec: dict[str, Any], *, width: int = CONTENT_WIDTH, height: int | None = None) -> bytes:
-    """A Vega-Lite ``spec`` drawn over ``data`` (a table) as a PNG at twice
-    ``width`` by ``height`` pixels, with vl-convert (no browser)."""
+def chart_spec(data: Any, spec: dict[str, Any], *, width: int = CONTENT_WIDTH, height: int | None = None) -> dict[str, Any]:
+    """A Vega-Lite ``spec`` with ``data`` (a table) inside it, sized and
+    styled for an email: ``width`` by ``height`` pixels on white."""
     if not isinstance(spec, dict):
         raise TypeError("exuvia.chart: spec is a Vega-Lite spec (a dict)")
     df = _frame(data)
     if df is None:
         raise TypeError(f"exuvia.chart draws a table (DataFrame), not {type(data).__name__}")
-    try:
-        import vl_convert
-    except ImportError:
-        raise ImportError(
-            "exuvia.chart draws with vl-convert-python, which is not installed: add \"vl-convert-python\" "
-            "to the project's packages (its pyproject.toml), or pip install 'exuvia[charts]'"
-        ) from None
     full: dict[str, Any] = {"$schema": "https://vega.github.io/schema/vega-lite/v5.json", **spec}
     full["data"] = {"values": _records(df)}
     full.setdefault("background", "white")  # mail apps in dark mode darken around it, not through it
@@ -828,7 +846,35 @@ def chart_png(data: Any, spec: dict[str, Any], *, width: int = CONTENT_WIDTH, he
         full.setdefault("autosize", {"type": "fit", "contains": "padding"})
     if full.get("height") in (None, "container") or height is not None:
         full["height"] = height or 240
+    return full
+
+
+def chart_png(full: dict[str, Any]) -> bytes | None:
+    """``full`` (from chart_spec) drawn at twice its size by vl-convert, in
+    this process; None when vl-convert-python is not installed here."""
+    try:
+        import vl_convert
+    except ImportError:
+        return None
     return vl_convert.vegalite_to_png(full, scale=2)
+
+
+def keep_chart(full: dict[str, Any], alt: str, width: int) -> str:
+    """A chart to be drawn later, by the renderer (render.py), as the email is
+    sent; its Markdown, as keep_image gives it."""
+    import hashlib
+    import json
+
+    text = json.dumps(full, sort_keys=True, default=str)
+    if len(text) > MAX_CHART_SPEC:
+        raise ValueError(
+            f"exuvia.chart: a chart's data is at most {MAX_CHART_SPEC // 2**20} MB as JSON without vl-convert-python "
+            f"in the node; this one is {len(text) / 2**20:.1f} MB (aggregate it first, or install vl-convert-python)"
+        )
+    ident = hashlib.sha256(text.encode()).hexdigest()[:16]
+    _made[ident] = {"id": ident, "type": "image/png", "data": None, "spec": json.loads(text), "width": min(width, CONTENT_WIDTH), "height": None}
+    words = re.sub(r"[\[\]\\\n\r]", " ", alt or "").strip() or "chart"
+    return f"![{words}](exuvia-image:{ident})"
 
 
 def allowed_domains() -> frozenset[str]:
@@ -1104,11 +1150,13 @@ def view_link(ui: str | None, view: str, params: dict[str, Any]) -> str | None:
 
 def node_email(
     e: dict[str, Any], *, project: str, node: str, trigger: str, params: dict[str, Any],
-    ui: str | None, views: dict[str, str], test_note: str | None = None,
+    ui: str | None, views: dict[str, str], test_note: str | None = None, view_picture: dict[str, Any] | None = None,
 ) -> tuple[str, str, str]:
     """(subject, plain text, HTML) of what a node sends. ``views``: each
     view's title by name; ``ui`` the project's page (None without
-    EXUVIA_PUBLIC_URL); ``test_note`` heads a test send."""
+    EXUVIA_PUBLIC_URL); ``test_note`` heads a test send; ``view_picture``
+    the picture of the view (``picture=True``), as an image of ``images``,
+    shown above its button."""
     from html import escape
 
     def link(kind: str, target: str, words: str) -> str:
@@ -1127,8 +1175,16 @@ def node_email(
     if view and view in views:
         href = view_link(ui, view, params)
     lead_md = f"> {test_note}\n\n" if test_note else ""
-    images = {img["id"]: img for img in e.get("images") or ()}
+    images = {img["id"]: img for img in e.get("images") or () if img.get("data")}
     content = _with_images(render_html(lead_md + text), images)
+    if view_picture is not None and view and view in views:
+        shot = _with_images(
+            f'<img src="exuvia-image:{view_picture["id"]}" alt="{escape(views[view])}">', {view_picture["id"]: view_picture}
+        )
+        content += (
+            f'<div style="margin:16px 0 0;"><a href="{escape(href)}" style="text-decoration:none;">{shot}</a></div>\n'
+            if href else f'<div style="margin:16px 0 0;">{shot}</div>\n'
+        )
     button = _button(f"Open {views[view]}", href) if href and view else ""
 
     shown = ", ".join(f"{k}={v}" for k, v in sorted(params.items()) if v not in (None, ""))
@@ -1146,6 +1202,114 @@ def node_email(
         plain.append(f"\nOpen {views[view]}: {href}" if href else f"\nThe view \"{views[view]}\" is in {project}.")
     plain.append(f"\n--\n{foot_text}" + (f"\n{project_line}" if project_line else ""))
     return subject, "\n".join(p for p in plain if p) + "\n", html
+
+
+def _render_access(ws: "Workspace") -> tuple[dict[str, str], Callable[[], None]]:
+    """The headers that let the renderer open this project's pages, and what
+    to do once it has. A hub gives a short-lived share link to the one
+    project (Workspace.render_access, hub.py); a single project with an API
+    token gives that token; one without auth needs nothing."""
+    access = getattr(ws, "render_access", None)
+    if access is not None:
+        return access()
+    token = os.environ.get("EXUVIA_API_TOKEN", "").strip()
+    return ({"Authorization": f"Bearer {token}"} if token else {}), (lambda: None)
+
+
+@dataclass
+class _Job:
+    """One email of a run, finished on a mail thread: its pictures drawn by
+    the renderer (charts the node could not draw, the view with
+    ``picture=True``), then composed and handed to the relay. The run does
+    not wait for any of it."""
+
+    ws: Any
+    relay: Relay
+    e: dict[str, Any]
+    to: list[str]
+    subject_prefix: str
+    note: str | None
+    node: str
+    trigger: str
+    params: dict[str, Any]
+    ui: str | None
+    views: dict[str, str]
+    log: Callable[[str], None]
+
+    def charts(self) -> None:
+        from . import render
+
+        waiting = [img for img in self.e["images"] if not img.get("data") and img.get("spec")]
+        if not waiting:
+            return
+        if not render.available():
+            self.log(
+                f"\"{self.e['subject']}\": {len(waiting)} chart(s) not drawn: the node has no vl-convert-python "
+                "and this server no renderer (EXUVIA_RENDER_URL), so the email shows their words"
+            )
+            return
+        for img in waiting:
+            try:
+                img["data"] = render.render_chart(img["spec"])
+                size = _image_size(img["data"])
+                img["height"] = round(size[1] * img["width"] / size[0]) if size and size[0] else None
+            except Exception as ex:  # noqa: BLE001 - the email goes with the chart's words
+                self.log(f"\"{self.e['subject']}\": a chart was not drawn: {type(ex).__name__}: {ex}")
+
+    def view_picture(self) -> dict[str, Any] | None:
+        import hashlib
+
+        from . import render
+
+        view = self.e.get("view")
+        if not self.e.get("picture") or not view or view not in self.views:
+            return None
+        source = render.source_url()
+        if not render.available() or not source:
+            self.log(
+                f"\"{self.e['subject']}\": no picture of {view}: it takes a renderer (EXUVIA_RENDER_URL) "
+                "and an address it opens this server at (EXUVIA_RENDER_SOURCE_URL or EXUVIA_PUBLIC_URL); "
+                "the email links to the view"
+            )
+            return None
+        url = view_link(f"{source}{self.ws.api_prefix.removesuffix('api')}", view, self.params)
+        assert url is not None
+        headers, done = _render_access(self.ws)
+        try:
+            png = render.render_view(url, headers, CONTENT_WIDTH)
+        except Exception as ex:  # noqa: BLE001 - the email goes with its link
+            self.log(f"\"{self.e['subject']}\": no picture of {view}: {type(ex).__name__}: {ex}; the email links to it")
+            return None
+        finally:
+            try:
+                done()
+            except Exception:  # noqa: BLE001
+                pass
+        size = _image_size(png)
+        height = round(size[1] * CONTENT_WIDTH / size[0]) if size and size[0] else None
+        ident = hashlib.sha256(png).hexdigest()[:16]
+        return {"id": ident, "type": "image/png", "data": png, "width": CONTENT_WIDTH, "height": height}
+
+    def run(self) -> None:
+        e = self.e
+        what = f"\"{e['subject']}\""
+        try:
+            self.charts()
+            shot = self.view_picture()
+            subject, plain, html = node_email(
+                e, project=self.ws.project.name, node=self.node, trigger=self.trigger, params=self.params,
+                ui=self.ui, views=self.views, test_note=self.note, view_picture=shot,
+            )
+            pictures = [img for img in e["images"] if img.get("data")] + ([shot] if shot else [])
+            inline = [(f"{img['id']}@exuvia", img["type"], img["data"]) for img in pictures if img["id"] in html]
+            msg = message(self.relay, self.to, self.subject_prefix + subject, plain, html=html,
+                          attachments=e["attach"], inline=inline)
+        except Exception as ex:  # noqa: BLE001 - the run succeeded; its emails are not the run
+            self.log(f"{what} was not sent: {type(ex).__name__}: {ex}")
+            with _lock:
+                _threads.discard(threading.current_thread())
+            return
+        _send(self.relay, msg, what, self.log)  # forgets this thread when done
 
 
 def send_run(ws: "Workspace", run_id: str, raw: Any, params: dict[str, Any]) -> int:
@@ -1210,14 +1374,15 @@ def send_run(ws: "Workspace", run_id: str, raw: Any, params: dict[str, Any]) -> 
                 log(f"EXUVIA_MAIL_DOMAINS leaves out {', '.join(left_out)}: \"{e['subject']}\" is not sent to them")
             if not to:
                 continue
-            subject, plain, html = node_email(
-                e, project=ws.project.name, node=node, trigger=trigger, params=params, ui=ui, views=views,
-                test_note=note,
+            job = _Job(
+                ws=ws, relay=r, e=e, to=to, subject_prefix=subject_prefix, note=note, node=node, trigger=trigger,
+                params=params, ui=ui, views=views, log=log,
             )
-            inline = [(f"{img['id']}@exuvia", img["type"], img["data"]) for img in e["images"] if img["id"] in html]
-            msg = message(r, to, subject_prefix + subject, plain, html=html, attachments=e["attach"], inline=inline)
-            dispatch(r, msg, f"\"{subject}\"", on_error=log)
-            log(f"emailed \"{subject_prefix}{subject}\" to {', '.join(to)}")
+            t = threading.Thread(target=job.run, name="exuvia-mail")
+            with _lock:
+                _threads.add(t)
+            t.start()
+            log(f"emailed \"{subject_prefix}{e['subject']}\" to {', '.join(to)}")
             sent += 1
         return sent
     except Exception as e:  # noqa: BLE001 - the run succeeded; its emails are not the run
