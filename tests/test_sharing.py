@@ -232,6 +232,7 @@ def test_a_viewer_reads_but_changes_nothing(hub):
     ]:
         r = hub.request(method, path, json=body, headers=BOB)
         assert r.status_code == 403 and "not change it" in r.json()["detail"], (method, path)
+    assert hub.patch("/api/projects/a", json={"name": "Bob's"}, headers=BOB).status_code == 403
     view = hub.get("/api/projects/a/sharing", headers=BOB).json()
     assert view["you"] == "viewer" and not view["can_manage"] and "links" not in view
 
@@ -240,6 +241,7 @@ def test_an_editor_changes_code_but_not_sharing(hub):
     hub.post("/api/projects", json={"id": "a", "access": "private"}, headers=ALICE)
     hub.put("/api/projects/a/sharing/people", json={"user": uid(hub, BOB), "role": "editor"}, headers=ALICE)
     assert hub.put("/p/a/api/nodes/nums", json={"source": NODE}, headers=BOB).status_code == 200
+    assert hub.patch("/api/projects/a", json={"name": "Renamed by bob"}, headers=BOB).json()["name"] == "Renamed by bob"
     assert hub.patch("/api/projects/a/sharing", json={"general": "edit"}, headers=BOB).status_code == 403
     assert hub.delete("/api/projects/a", headers=BOB).status_code == 403
     assert hub.post("/api/projects/a/sharing/links", json={}, headers=BOB).status_code == 403

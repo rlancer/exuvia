@@ -3564,7 +3564,7 @@ the run id of a run still going), `list_runs`, `read_run` (run history: what
 a schedule or a cascade ran, with each run's error and log, or the log so far
 of one still going) and `cancel_run`, `read_timeline` (what the nodes
 posted, see "Timeline"), `define_param` /
-`delete_param`, `backfill` (replay a date range or list of a parameter's
+`delete_param`, `rename_project` (its display name; see [Renaming a project](#renaming-a-project)), `backfill` (replay a date range or list of a parameter's
 values, see "Run parameters and replays"), `query_data` (DuckDB over every node's current output),
 `list_packages`, `request_packages` and `add_view_packages` (see "Packages"), `list_env` and
 `request_secret` (the project's environment variables by name, and asking
@@ -3979,7 +3979,7 @@ agent's machine, which can differ.
 full API under its own prefix and the web UI at `/p/<project>/`. `/` is the
 hub's home page: it lists the projects (each with the first paragraph of
 its README.md under its name, when it has one), creates one (from a template, when
-the hub has any) and opens its workbench, and deletes one. Every page of
+the hub has any) and opens its workbench, renames one and deletes one. Every page of
 the hub, the workbench included, has the hub's left nav: **Home**, then
 **Projects** as a tree, each [group](#groups-shared-access-and-secrets) you
 have a role on a folder that opens and shuts on its projects, then the
@@ -4025,6 +4025,7 @@ exuvia hub ./projects --templates ./templates --scheduler external
 | `POST /api/projects` | create one (`{id, name, template}`; templates come from `--templates` / `EXUVIA_TEMPLATES_DIR`) |
 | `POST /api/projects/{project}/fork` | a copy of its code as a new project the caller owns (`{id, name, access, group}`; see [Copying a project](#copying-a-project)); answers what the copy still needs (`needs`, `paused`, `no_data`) |
 | `PUT /api/projects/{project}/template` | replace its code with a template's (`{template}`): node files and views not in the template are removed (each view folder is replaced whole), the name, run history and stored outputs are kept, and removed files stay restorable from their revisions |
+| `PATCH /api/projects/{project}` | rename one (`{name}`; empty goes back to its id): its display name only, the id stays (see [Renaming a project](#renaming-a-project)); anyone who can edit it |
 | `DELETE /api/projects/{project}` | remove one |
 | `ANY /p/{project}/api/...` | that project's API (everything in the table below) |
 | `POST /api/schedule/tick` | evaluate every project's schedules; returns what started and the next due time. A project that fails to load or tick is skipped and named under `errors` (id → reason); the others still tick |
@@ -4195,6 +4196,23 @@ A tab is "here" for as long as its event stream is open
 (`GET /api/events?session=<id>`), so a closed tab leaves at once, and it
 says what it is on with `POST /api/presence`. Presence lives in the
 process: on a hub run as several replicas, each knows the tabs it serves.
+
+### Renaming a project
+
+A project has an id and a name. The id is fixed when the project is made:
+it is the project's folder, its address (`/p/<id>/`), and what its sharing,
+group, outputs, run history, links in mail and agents' settings point to.
+The name is what the lists, the app bar and the browser's tab show, and it
+can change: **Rename** (the pencil on its row on the home page, beside its
+name in the workbench, or Ctrl+K) asks for a new one. Anyone who can edit
+the project can rename it. A name is one line of at most 100 characters;
+left empty, the project shows its id. The name is kept in `exuvia.json`, so
+a rename is a save in its code history like any other, and the
+agent can do it too (`rename_project`). Over HTTP it is
+`PATCH /api/projects/<id>` on the hub, or `PATCH /api/project` on a project.
+
+To give a project another id, [make a copy](#copying-a-project) under the
+new id and delete the original: the copy takes the code, not its runs.
 
 ### Copying a project
 
@@ -4474,7 +4492,7 @@ headlessly or iframe the UI:
 | Route | |
 |---|---|
 | `GET /api/project` | graph + per-node status, and every view with its state (`?params={...}` for one parameter set) |
-| `PATCH /api/project` | rename, set the timezone |
+| `PATCH /api/project` | rename (`name`: one line, at most 100 characters; empty goes back to the id), set the timezone |
 | `GET /api/params`, `PUT/DELETE /api/params/{name}` | run parameters and the values that have run |
 | `GET /api/env` | the project's environment variables and the requests to set one (`{variables: [{name, secret, value, readable, updated_at, updated_by}], requests: [{name, reason, origin, at}]}`); a secret's `value` is always `null`, and `readable` is false for one the server cannot decrypt |
 | `DELETE /api/env/requests/{name}` | dismiss a request to set `name` (the agent's `request_secret`); `GET /api/env` lists them under `requests` |

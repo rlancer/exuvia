@@ -22,7 +22,7 @@ import { failed } from "./toast";
 import { IconChevronRight, IconCode, IconCollapse, IconContents, IconDoc, IconLayers, IconPlay, IconUncollapse, IconWindow } from "./icons";
 import { DocMarkdown, useDocs } from "./Doc";
 import { ContentsPanel, entryIds, foldKeys, README_ID, sectionId, stageFold, type Entry, type ReadmeFold } from "./Contents";
-import { oneOf, usePersisted } from "./ui/usePersisted";
+import { movedFrom, oneOf, usePersisted } from "./ui/usePersisted";
 import { Markdown } from "./ui/Markdown";
 import { StateDot, statusOf, statusText } from "./ui/state";
 import { nodeCard, StateCounts, stripeColor } from "./ui/nodeCard";
@@ -131,7 +131,7 @@ export function Notebook(props: {
   const setContentsOpen = useCallback((open: boolean) => (over ? setSheet(open) : setKept(open ? "open" : "closed")), [over, setKept]);
   const readme = useReadme(project);
   // The README's card, folded to its title or open: as this browser left it for this project.
-  const [readmeKept, setReadmeKept] = usePersisted(`exuvia-readme:${project.name}`, "open", openClosed);
+  const [readmeKept, setReadmeKept] = usePersisted(movedFrom(`exuvia-readme:${project.id}`, `exuvia-readme:${project.name}`), "open", openClosed);
   const readmeOpen = readmeKept === "open";
   const fold = useMemo<ReadmeFold | null>(
     () => (readme ? { open: readmeOpen, onToggle: (open) => setReadmeKept(open ? "open" : "closed") } : null),
@@ -141,7 +141,7 @@ export function Notebook(props: {
 
   // The cells folded to their heads (by id) and the stages folded to their
   // titles (by `stageFold`): as this browser left them for this project.
-  const [foldList, setFoldList] = usePersisted<string[]>(`exuvia-notebook-folds:${project.name}`, [], strings);
+  const [foldList, setFoldList] = usePersisted<string[]>(movedFrom(`exuvia-notebook-folds:${project.id}`, `exuvia-notebook-folds:${project.name}`), [], strings);
   const folded = useMemo(() => new Set(foldList), [foldList]);
   const setFold = useCallback(
     (key: string, open: boolean) => setFoldList((l) => (open ? l.filter((k) => k !== key) : l.includes(key) ? l : [...l, key])),

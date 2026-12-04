@@ -82,6 +82,7 @@ export const IconExpand = icon(<path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4
 /** The app mode's tools: three sliders. */
 export const IconSliders = icon(<path d="M2.5 4h6M11.5 4h2M2.5 8h2M7.5 8h6M2.5 12h7M12.5 12h1M10 2.5v3M6 6.5v3M11 10.5v3" />);
 /** Copy: two sheets. */
+export const IconPencil = icon(<path d="M10.6 2.9a1.4 1.4 0 0 1 2 0l.5.5a1.4 1.4 0 0 1 0 2L5.6 12.9l-3.1.6.6-3.1zM9.4 4.1l2.5 2.5" />);
 export const IconCopy = icon(<path d="M5.5 5.5V3a.5.5 0 0 1 .5-.5h7a.5.5 0 0 1 .5.5v7a.5.5 0 0 1-.5.5h-2.5M3 5.5h7a.5.5 0 0 1 .5.5v7a.5.5 0 0 1-.5.5H3a.5.5 0 0 1-.5-.5V6a.5.5 0 0 1 .5-.5z" />);
 /** Stages: layers stacked, for stages of nodes. */
 export const IconLayers = icon(<path d="M8 2.2 1.8 5.4 8 8.6l6.2-3.2L8 2.2zM1.8 8.2 8 11.4l6.2-3.2M1.8 10.9 8 14.1l6.2-3.2" />);

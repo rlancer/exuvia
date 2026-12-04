@@ -150,6 +150,18 @@ def test_config_changes_are_versioned(backend, tmp_path):
     assert json.loads(ws.code_source(revs[0]["hash"]))["name"] == "Renamed"
 
 
+def test_a_project_name_is_one_trimmed_line(backend, tmp_path):
+    ws = Workspace(tmp_path / "p")
+    ws.set_settings(name="  Spaced out  ")
+    assert ws.project.name == "Spaced out"
+    for bad in ("a\nb", "tab\there", "x" * 101):
+        with pytest.raises(ValueError):
+            ws.set_settings(name=bad)
+    assert ws.project.name == "Spaced out"
+    ws.set_settings(name="   ")  # back to the id
+    assert ws.project.name == "p" and "name" not in json.loads((ws.project.root / "exuvia.json").read_text())
+
+
 def test_unclaimed_changes_are_file_edits(backend, tmp_path):
     ws = Workspace(tmp_path / "p")
     (ws.project.nodes_dir / "nums.py").write_text(V1, encoding="utf-8")

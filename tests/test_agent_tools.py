@@ -185,11 +185,22 @@ def test_delete_param(tmp_path):
     assert not ok and "no parameter" in text
 
 
+def test_rename_project(tmp_path):
+    agent = Agent(Workspace(tmp_path / "wf"))
+    ok, text, _ = call(agent, "rename_project", {"name": "  Put selling  "})
+    assert ok and json.loads(text) == {"id": "wf", "name": "Put selling", "was": "wf"}
+    assert agent.ws.snapshot()["name"] == "Put selling" and agent.ws.snapshot()["id"] == "wf"
+    ok, text, _ = call(agent, "rename_project", {"name": "two\nlines"})
+    assert not ok and "one line" in text and agent.ws.project.name == "Put selling"
+    ok, text, _ = call(agent, "rename_project", {"name": ""})
+    assert ok and json.loads(text)["name"] == "wf" and "name" not in agent.ws.project.config
+
+
 def test_viewers_get_the_new_read_tools():
     from exuvia.agent import READ_TOOLS
 
     assert {"list_runs", "read_run", "list_packages"} <= READ_TOOLS
-    assert "delete_param" not in READ_TOOLS
+    assert "delete_param" not in READ_TOOLS and "rename_project" not in READ_TOOLS
 
 
 def test_every_tool_is_one_entry_with_a_handler_and_a_read_only_flag():
