@@ -37,8 +37,8 @@ workspace.py):
   person alone; a live refresh or a backfill sends nothing.
   ``EXUVIA_MAIL_DOMAINS`` limits where nodes may send. Pictures in it
   (``exuvia.chart``, ``exuvia.image``, the view with ``picture=True``) are
-  parts of the message; what the node could not draw itself the renderer
-  (render.py, ``EXUVIA_RENDER_URL``) draws as the email is sent.
+  parts of the message; what the node could not draw itself a headless
+  browser (render.py, ``EXUVIA_RENDER_URL``) draws as the email is sent.
 
 Links come from ``EXUVIA_PUBLIC_URL``; without it a message names the
 project and the hub can't be linked. Delivery is one try on a short-lived
@@ -480,7 +480,7 @@ MAX_ATTACHMENTS = 10
 MAX_ATTACH_BYTES = 10 * 1024 * 1024  # all of one email's attachments together
 MAX_IMAGES = 10
 MAX_IMAGE_BYTES = 5 * 1024 * 1024  # all of one email's pictures together
-MAX_CHART_SPEC = 1024 * 1024  # a chart the renderer draws: its spec, data inside, as JSON
+MAX_CHART_SPEC = 1024 * 1024  # a chart the browser draws: its spec, data inside, as JSON
 # The email is a column this wide (pixels) on a wide screen, and narrower on a
 # phone; a picture is drawn at most CONTENT_WIDTH wide inside its padding.
 PAGE_WIDTH = 640
@@ -755,7 +755,7 @@ def _clean_images(raw: Any) -> list[dict[str, Any]]:
     for img in raw[:MAX_IMAGES] if isinstance(raw, list) else []:
         if not isinstance(img, dict) or not isinstance(img.get("id"), str) or not re.fullmatch(r"[0-9a-f]{16}", img["id"]):
             continue
-        if isinstance(img.get("spec"), dict) and not img.get("data"):  # a chart for the renderer to draw
+        if isinstance(img.get("spec"), dict) and not img.get("data"):  # a chart for the browser to draw
             import json
 
             try:
@@ -860,7 +860,7 @@ def chart_png(full: dict[str, Any]) -> bytes | None:
 
 
 def keep_chart(full: dict[str, Any], alt: str, width: int) -> str:
-    """A chart to be drawn later, by the renderer (render.py), as the email is
+    """A chart to be drawn later, by the browser (render.py), as the email is
     sent; its Markdown, as keep_image gives it."""
     import hashlib
     import json
@@ -1205,7 +1205,7 @@ def node_email(
 
 
 def _render_access(ws: "Workspace") -> tuple[dict[str, str], Callable[[], None]]:
-    """The headers that let the renderer open this project's pages, and what
+    """The headers that let the browser (render.py) open this project's pages, and what
     to do once it has. A hub gives a short-lived share link to the one
     project (Workspace.render_access, hub.py); a single project with an API
     token gives that token; one without auth needs nothing."""
@@ -1219,7 +1219,7 @@ def _render_access(ws: "Workspace") -> tuple[dict[str, str], Callable[[], None]]
 @dataclass
 class _Job:
     """One email of a run, finished on a mail thread: its pictures drawn by
-    the renderer (charts the node could not draw, the view with
+    the browser (charts the node could not draw, the view with
     ``picture=True``), then composed and handed to the relay. The run does
     not wait for any of it."""
 
@@ -1245,7 +1245,7 @@ class _Job:
         if not render.available():
             self.log(
                 f"\"{self.e['subject']}\": {len(waiting)} chart(s) not drawn: the node has no vl-convert-python "
-                "and this server no renderer (EXUVIA_RENDER_URL), so the email shows their words"
+                "and this server no browser to draw them (EXUVIA_RENDER_URL), so the email shows their words"
             )
             return
         for img in waiting:
@@ -1267,8 +1267,8 @@ class _Job:
         source = render.source_url()
         if not render.available() or not source:
             self.log(
-                f"\"{self.e['subject']}\": no picture of {view}: it takes a renderer (EXUVIA_RENDER_URL) "
-                "and an address it opens this server at (EXUVIA_RENDER_SOURCE_URL or EXUVIA_PUBLIC_URL); "
+                f"\"{self.e['subject']}\": no picture of {view}: it takes a browser (EXUVIA_RENDER_URL) "
+                "and the address it opens this server at (EXUVIA_RENDER_SOURCE_URL or EXUVIA_PUBLIC_URL); "
                 "the email links to the view"
             )
             return None

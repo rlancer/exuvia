@@ -379,46 +379,37 @@ def test_the_email_is_laid_out_for_every_mail_app():
     assert re.search(r'<td bgcolor="#1f2328"[^>]*><a href="https://x\.example\.com/\?app=board"', html)
 
 
-# -- the renderer: views and charts drawn by a browser (render.py) --------------------
+# -- pictures drawn by a browser: views, and charts the node could not draw (render.py)------------------
 
-class FakeRenderer:
-    """A renderer that answers every picture with a PNG and keeps what it was asked."""
+class FakeBrowser:
+    """Stands in for render.py's browser: answers every picture with a PNG, or
+    fails, and keeps what it was asked to draw."""
 
-    def __init__(self, fail: bool = False):
-        import http.server
-        import threading
+    def __init__(self, monkeypatch, fail: bool = False):
+        from exuvia import render
 
-        box = self
-        self.asked: list[tuple[str, dict, dict]] = []
+        self.views: list[tuple[str, dict, int]] = []
+        self.charts: list[dict] = []
 
-        class H(http.server.BaseHTTPRequestHandler):
-            def do_POST(self):
-                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                box.asked.append((self.path, body, dict(self.headers)))
-                png = _png(1184, 600 if self.path == "/render/view" else 480)
-                self.send_response(500 if fail else 200)
-                self.send_header("Content-Type", "image/png" if not fail else "application/json")
-                out = png if not fail else b'{"detail": "the view did not render"}'
-                self.send_header("Content-Length", str(len(out)))
-                self.end_headers()
-                self.wfile.write(out)
+        def view(url, headers, width, max_height=render.MAX_HEIGHT):
+            self.views.append((url, headers, width))
+            if fail:
+                raise RuntimeError("the view did not render (runtime error)")
+            return _png(2 * width, 600)
 
-            def log_message(self, *a):
-                pass
+        def chart(spec):
+            self.charts.append(spec)
+            return _png(1184, 480)
 
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        monkeypatch.setattr(render, "render_view", view)
+        monkeypatch.setattr(render, "render_chart", chart)
+        monkeypatch.setenv("EXUVIA_RENDER_URL", "ws://browser.internal:3000")
+        monkeypatch.setenv("EXUVIA_RENDER_SOURCE_URL", "http://hub.internal:7420")
 
 
 @pytest.fixture
 def renderer(monkeypatch):
-    r = FakeRenderer()
-    monkeypatch.setenv("EXUVIA_RENDER_URL", r.url)
-    monkeypatch.setenv("EXUVIA_RENDER_SOURCE_URL", "http://hub.internal:7420")
-    monkeypatch.setenv("EXUVIA_RENDER_TOKEN", "s3cret")
-    yield r
-    r.server.shutdown()
+    return FakeBrowser(monkeypatch)
 
 
 PICTURE = r"""
@@ -428,7 +419,7 @@ import pandas as pd
 
 @exuvia.node(params=["as_of"])
 def report(level):
-    sys.modules["vl_convert"] = None  # as in a project without vl-convert-python: the renderer draws it
+    sys.modules["vl_convert"] = None  # as in a project without vl-convert-python: the browser draws it
     desks = pd.DataFrame({"desk": ["Rates", "FX"], "pnl": [12.5, -3.0]})
     bar = exuvia.chart(desks, {"mark": "bar", "encoding": {
         "x": {"field": "desk", "type": "nominal"}, "y": {"field": "pnl", "type": "quantitative"}}}, alt="P&L by desk")
@@ -447,17 +438,13 @@ def test_the_renderer_draws_the_view_and_the_charts_the_node_could_not(tmp_path,
     [m] = relay.take()
     text, html, files = parts(m["msg"])
 
-    paths = [p for p, _, _ in renderer.asked]
-    assert sorted(paths) == ["/render/chart", "/render/view"]
-    for _, _body, headers in renderer.asked:
-        assert headers["Authorization"] == "Bearer s3cret"
-    chart = next(b for p, b, _ in renderer.asked if p == "/render/chart")["spec"]
+    [chart] = renderer.charts
     assert chart["data"]["values"] == [{"desk": "Rates", "pnl": 12.5}, {"desk": "FX", "pnl": -3.0}]
     assert chart["width"] == mail.CONTENT_WIDTH and chart["config"]["axisXDiscrete"] == {"labelAngle": 0}
-    view = next(b for p, b, _ in renderer.asked if p == "/render/view")
-    # The view as an app at the run's parameters, opened where the renderer finds the server, with its token.
-    assert view["url"] == "http://hub.internal:7420/?app=board&p.as_of=2026-03-02"
-    assert view["headers"] == {"Authorization": "Bearer tok"} and view["width"] == mail.CONTENT_WIDTH
+    # The view as an app at the run's parameters, opened where the browser finds the server, with its token.
+    assert renderer.views == [
+        ("http://hub.internal:7420/?app=board&p.as_of=2026-03-02", {"Authorization": "Bearer tok"}, mail.CONTENT_WIDTH)
+    ]
 
     related = next(p for p in m["msg"].walk() if p.get_content_type() == "multipart/related")
     assert len([p for p in related.iter_parts() if p.get_content_type() == "image/png"]) == 2
@@ -480,13 +467,12 @@ def test_without_a_renderer_the_email_goes_with_words_and_a_link(tmp_path, relay
     _, html, _ = parts(m["msg"])
     assert "<em>P&amp;L by desk</em>" in html and "cid:" not in html
     log = ws.store.run(finals["report"]["id"])["log"]
-    assert "1 chart(s) not drawn: the node has no vl-convert-python and this server no renderer" in log
-    assert "no picture of board: it takes a renderer (EXUVIA_RENDER_URL)" in log
+    assert "1 chart(s) not drawn: the node has no vl-convert-python and this server no browser" in log
+    assert "no picture of board: it takes a browser (EXUVIA_RENDER_URL)" in log
 
 
 def test_a_renderer_that_fails_leaves_the_link(tmp_path, relay, env, monkeypatch):  # noqa: F811
-    r = FakeRenderer(fail=True)
-    monkeypatch.setenv("EXUVIA_RENDER_URL", r.url)
+    FakeBrowser(monkeypatch, fail=True)
     monkeypatch.setenv("EXUVIA_PUBLIC_URL", "https://exuvia.example.com")
     root = project(tmp_path)
     (root / "nodes" / "report.py").write_text(textwrap.dedent(PICTURE).lstrip(), encoding="utf-8")
@@ -494,10 +480,9 @@ def test_a_renderer_that_fails_leaves_the_link(tmp_path, relay, env, monkeypatch
     finals = report(ws)
     [m] = relay.take()
     _, html, _ = parts(m["msg"])
-    assert ">Open Desk board</a>" in html and "cid:" not in html
+    assert ">Open Desk board</a>" in html and 'alt="Desk board"' not in html  # the link, no picture
     log = ws.store.run(finals["report"]["id"])["log"]
-    assert "no picture of board: RuntimeError: the renderer answered 500: the view did not render; the email links to it" in log
-    r.server.shutdown()
+    assert "no picture of board: RuntimeError: the view did not render (runtime error); the email links to it" in log
 
 
 def test_picture_needs_a_view():

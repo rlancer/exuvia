@@ -107,12 +107,12 @@ services:
       EXUVIA_DEFAULT_ACCESS: ${EXUVIA_DEFAULT_ACCESS:-}
       EXUVIA_APPS_DOMAIN: ${EXUVIA_APPS_DOMAIN:-}
       EXUVIA_PUBLIC_URL: ${EXUVIA_PUBLIC_URL:-}
-      # Pictures of views (and charts) in the emails nodes send: the renderer
-      # service below, started with `docker compose --profile renderer up -d`.
-      # Without it, emails link to the view.
+      # Pictures of views (and charts) in the emails nodes send, drawn by the
+      # headless Chrome below: EXUVIA_RENDER_URL=http://browser:9222 in .env,
+      # and `docker compose --profile browser up -d`. Without it, emails
+      # link to the view.
       EXUVIA_RENDER_URL: ${EXUVIA_RENDER_URL:-}
       EXUVIA_RENDER_SOURCE_URL: ${EXUVIA_RENDER_SOURCE_URL:-http://hub:7420}
-      EXUVIA_RENDER_TOKEN: ${EXUVIA_RENDER_TOKEN:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
     volumes:
@@ -154,22 +154,15 @@ services:
   #   volumes: [caddy-data:/data]  # the certificate, kept across restarts
   #   restart: unless-stopped
 
-  # The email renderer (exuvia/render.py): a headless browser that draws views
-  # and charts for emails, apart from the hub so the hub carries no browser.
-  # Off unless asked for: `docker compose --profile renderer up -d`, with
-  # EXUVIA_RENDER_URL=http://renderer:8090 in .env. Reached only from the
-  # hub, on this compose network; it opens the hub at http://hub:7420.
-  renderer:
-    image: ${EXUVIA_RENDERER_IMAGE:-ghcr.io/rlancer/exuvia-renderer:latest}
-    profiles: ["renderer"]
-    environment:
-      EXUVIA_RENDER_TOKEN: ${EXUVIA_RENDER_TOKEN:-}
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/healthz', timeout=3)"]
-      interval: 10s
-      timeout: 5s
-      retries: 3
-      start_period: 20s
+  # A headless Chrome that draws views and charts for emails (exuvia/render.py),
+  # driven over its DevTools port, apart from the hub so the hub carries no
+  # browser. Off unless asked for: `docker compose --profile browser up -d`,
+  # with EXUVIA_RENDER_URL=http://browser:9222 in .env. Its port is reached
+  # only from this compose network (nothing is published): whoever reaches it
+  # controls the browser. It opens the hub at http://hub:7420.
+  browser:
+    image: ${EXUVIA_BROWSER_IMAGE:-chromedp/headless-shell:159.0.8154.59}
+    profiles: ["browser"]
     restart: unless-stopped
 
 volumes:

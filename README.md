@@ -1519,18 +1519,18 @@ def morning_report(rolling_vol, sector_summary):
 - **`picture=True`** also draws the view into the email, as it is once the
   run has succeeded, above its button (the picture links to the view too).
   A view is React in a page, so only a browser can draw it; that is the
-  [renderer](#pictures-of-views-the-renderer), a service beside the server.
+  [headless browser](#pictures-of-views-a-headless-browser) beside the server.
   Without one, or when it can't draw the view, the email goes with the
   link alone and the run's log says why.
 - **`exuvia.chart(df, spec, alt=None, width=None, height=None)`** draws a
   Vega-Lite chart (the spec as `@exuvia.node(chart=...)` takes it, without
   `data`) of a table as a picture, and returns the Markdown that shows it:
-  put it in the email's text. The renderer draws it as the email is sent,
+  put it in the email's text. The headless browser draws it as the email is sent,
   with the Vega the views use. A node that has
   [vl-convert](https://github.com/vega/vl-convert) (the project lists
   `"vl-convert-python"` in its `pyproject.toml`, or `pip install
   'exuvia[charts]'`; about 85 MB, so exuvia leaves it out) draws it itself,
-  no renderer needed. With neither, the email shows the chart's `alt` and
+  no browser needed. With neither, the email shows the chart's `alt` and
   the run's log says why. Without its own width a chart fills the email,
   drawn at twice the size for sharp screens, on white.
   **`exuvia.image(value, alt=..., width=None)`** does the same for PNG, JPEG
@@ -1569,37 +1569,45 @@ def morning_report(rolling_vol, sector_summary):
   addresses nodes may email to those domains, on a hub where many people
   write nodes. Addresses outside them are left out, and the run's log
   names them.
-### Pictures of views: the renderer
+### Pictures of views: a headless browser
 
 A view runs in a browser, so a picture of one (`picture=True`) takes a
-browser: `exuvia renderer`, a small service with a headless Chromium
-(Playwright's headless shell) that the server asks for each picture. It is
-an image of its own, `ghcr.io/rlancer/exuvia-renderer` (the exuvia image
-plus the browser, its libraries and fonts: about 850 MB more, uncompressed), so the hub and executor images carry
-no browser. In `deploy/compose.yaml` it is the `renderer` service, off until
-started with `docker compose --profile renderer up -d`.
+browser. exuvia carries none: it drives a headless Chrome it is pointed at,
+over the Chrome DevTools Protocol, as Lightdash does with browserless and
+Grafana with its image renderer. Any of these will do:
 
-| Variable | On | |
-|---|---|---|
-| `EXUVIA_RENDER_URL` | the server | where the renderer is: `http://renderer:8090` |
-| `EXUVIA_RENDER_SOURCE_URL` | the server | where the renderer finds the server (default `EXUVIA_PUBLIC_URL`): `http://hub:7420` beside it |
-| `EXUVIA_RENDER_TOKEN` | both | a secret the server sends and the renderer asks for (optional on a private network) |
+- **`chromedp/headless-shell`**, a small image of Chrome's headless shell
+  (about 160 MB to download): the `browser` service in
+  `deploy/compose.yaml`, off until started with
+  `docker compose --profile browser up -d`. Point at it with
+  `EXUVIA_RENDER_URL=http://browser:9222`.
+- **browserless** (`ghcr.io/browserless/chromium`), which adds a token and
+  limits: `EXUVIA_RENDER_URL=ws://browserless:3000?token=...`.
+- **A Chrome on the same machine**, started with
+  `--headless --remote-debugging-port=9222`:
+  `EXUVIA_RENDER_URL=http://127.0.0.1:9222`.
 
-For each picture the server asks the renderer to open the view as an app
-(`?app=<view>` at the run's parameters) and waits: about 2 seconds a view,
-after the run, on the thread that sends the email, so the run never waits.
-The renderer waits until the view says it rendered and its queries are
-answered, then takes the whole view, 592 pixels wide at twice the
-resolution and at most 4000 high, without the Tools button. On a hub it
-gets in with a share link to that one project, read-only, that lasts five
-minutes and is revoked once the picture is taken (it shows among the
-project's links meanwhile); a single project with `EXUVIA_API_TOKEN` lets
-it in with the token. A view that imports npm packages needs the renderer
-to reach their CDN, as a browser does. Opening a view re-runs the live
-nodes it reads, as anyone's opening it does.
+| Variable | |
+|---|---|
+| `EXUVIA_RENDER_URL` | the browser: `http://` for a Chrome's DevTools port, `ws://` or `wss://` for a CDP endpoint |
+| `EXUVIA_RENDER_SOURCE_URL` | where that browser finds the server (default `EXUVIA_PUBLIC_URL`): `http://hub:7420` beside it in compose |
 
-Outside Docker: `pip install 'exuvia[render]'`, then `playwright install
---with-deps --only-shell chromium`, then `exuvia renderer --port 8090`.
+For each picture the server opens a fresh browser context, loads the view
+as an app (`?app=<view>` at the run's parameters) and waits until the view
+says it rendered and its queries are answered, then takes the whole view,
+592 pixels wide at twice the resolution and at most 4000 high, without the
+Tools button: about 2 to 3 seconds a view, after the run, on the thread that
+sends the email, so the run never waits. A chart takes a fraction of a
+second. On a hub the browser gets in with a share link to that one project,
+read-only, that lasts five minutes and is revoked once the picture is taken
+(it shows among the project's links meanwhile); a single project with
+`EXUVIA_API_TOKEN` lets it in with the token. A DevTools port has no
+password of its own: keep it on a private network, reachable from the
+server only. A view that imports npm packages needs the browser to reach
+their CDN, as anyone's browser does. Opening a view re-runs the live nodes
+it reads, as anyone's opening it does. Text in a view is set in the fonts
+the browser has (the headless shell has DejaVu), so it can differ a little
+from the workbench.
 
 ## Downloads
 
