@@ -112,7 +112,10 @@ CMD ["exuvia", "executor", "--host", "0.0.0.0", "--port", "8080"]
 FROM exuvia AS renderer
 USER root
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers
-RUN uv export --frozen --extra render --no-hashes --no-emit-project --no-dev -o /tmp/render.txt \
+# libatomic1: Playwright's bundled Node needs it, and slim Debian lacks it.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libatomic1 \
+ && uv export --frozen --extra render --no-hashes --no-emit-project --no-dev -o /tmp/render.txt \
  && uv pip install --python /opt/venv/bin/python -c /tmp/render.txt playwright \
  && playwright install --with-deps --only-shell chromium \
  && rm -rf /tmp/render.txt /root/.cache /var/lib/apt/lists/*
