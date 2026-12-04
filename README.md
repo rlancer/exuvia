@@ -1482,6 +1482,65 @@ def vol_alerts(rolling_vol, sector_summary):  # every node vol_board reads: it r
   time of its newest post and how many it has). Posts live in the
   project's records database, in a `posts` table beside `runs`.
 
+
+## Email: reports and alerts from a node
+
+A node can email what it found, as the timeline holds a post: a daily
+report, an alert, a table of what changed. Email has to be on (see "Email"
+under [Schedules, auth and settings](#schedules-auth-and-settings)).
+
+```python
+"""The desk's morning report."""
+import exuvia
+
+
+@exuvia.node(schedule="30 7 * * 1-5", params=["as_of"])
+def morning_report(rolling_vol, sector_summary):
+    movers = rolling_vol.nlargest(10, "vol_20d")[["ticker", "vol_20d"]]
+    exuvia.email(
+        ["Desk <desk@example.com>", "risk@example.com"],
+        f"Morning report {exuvia.param('as_of')}",
+        f"## Top 10 by 20-day vol\n\n{exuvia.table(movers)}\n\nThe whole picture: [[view:vol_board]].",
+        view="vol_board",
+        attach={"sectors.xlsx": sector_summary, "movers.csv": movers},
+    )
+    return movers
+```
+
+- **`exuvia.email(to, subject, markdown, view=None, attach=None)`** sends
+  Markdown (tables, `[[node:…]]`, `[[view:…]]` and `[[doc:…]]` links) as an
+  HTML email with the plain text beside it, from a Python node while it
+  runs. `to` is an address or a list (`"Desk <desk@example.com>"` works),
+  at most 50. HTML written in the Markdown shows as text.
+- **`view=`** adds a button that opens the view as an app at the run's
+  parameters (`?app=vol_board&p.as_of=2026-12-04`), so the email links to
+  the day it reports on. The view itself is not drawn into the email: it
+  runs in a browser, which an email is not. Links need
+  `EXUVIA_PUBLIC_URL`; without it the email names the view.
+- **`attach=`** maps file names to what goes in them: a table (pandas,
+  polars, pyarrow) as `.csv`, `.xlsx`, `.parquet` or `.json` by its name,
+  text, bytes, or a JSON-able value as `.json`. At most 10 files and 10 MB
+  together. They are made in the node's own process, before it returns.
+- **`exuvia.table(df, limit=20)`** writes a table as Markdown, its first
+  `limit` rows with numbers aligned right, and says how many rows are
+  left out. It works in `exuvia.post` too.
+- **An email belongs to its run**, like a post: it is sent only when the
+  run succeeds, so a failed or cancelled run sends nothing and a node
+  served from cache sends nothing new. At most 10 emails per run, 64 KB
+  of Markdown each; outside a run (a REPL, a test) the email is checked
+  and printed, and nothing is sent.
+- **Who gets it depends on what started the run.** A schedule, a cascade
+  and `exuvia run` (the way to run a project from cron) send to `to`. A
+  run someone started in the workbench, through the agent or the API sends
+  a `[test]` copy to that person alone, saying who a scheduled run would
+  send it to, so trying a node out shows what the email looks like without
+  mailing the team; nobody signed in, nothing sent. A live refresh and a
+  backfill send nothing: a view being opened, or a year replayed, is not
+  news. The run's log says what went where, and why anything didn't.
+- **`EXUVIA_MAIL_DOMAINS`** (`example.com,partner.org`) limits the
+  addresses nodes may email to those domains, on a hub where many people
+  write nodes. Addresses outside them are left out, and the run's log
+  names them.
 ## Downloads
 
 Anything you can see in the workbench you can save as a file. Every table
@@ -3185,6 +3244,8 @@ an `@`, `:` or `/` in them); the URL can come from a file
 says why once. What is sent:
 
 - **Failed runs**, to `failure_email` or `EXUVIA_FAILURE_EMAIL` (above).
+- **What a node sends** with `exuvia.email` (see
+  [Email: reports and alerts from a node](#email-reports-and-alerts-from-a-node)).
 - **Shared with you**, on a hub: someone shares a project or adds you to a
   group, changes your role on it, or approves your access request. A person
   named by an email who has never signed in gets it at that address.
@@ -3333,6 +3394,7 @@ empty file, stops exuvia with an error.
 | `EXUVIA_FAILURE_TRIGGERS` | `schedule,cascade` | which failed runs the env webhook and env email report (`all`, or any of `schedule`, `cascade`, `manual`, `backfill`) |
 | `EXUVIA_SMTP_URL` | off | the SMTP relay exuvia sends email through: `smtp://host[:port]`, `smtp+starttls://…` or `smtps://…`, with `user:password@` to log in (see "Email" above) |
 | `EXUVIA_MAIL_FROM` | — | the sender of exuvia's email (e.g. `exuvia <exuvia@example.com>`); needed with `EXUVIA_SMTP_URL` |
+| `EXUVIA_MAIL_DOMAINS` | any | the domains (comma-separated) that nodes may email with `exuvia.email`; other addresses are left out |
 | `EXUVIA_PUBLIC_URL` | — | where this server is reachable (e.g. `https://exuvia.example.com`), for links in failure webhooks and emails; on a hub with `EXUVIA_APPS_DOMAIN`, where its apps link back to the workbench |
 | `EXUVIA_APPS_DOMAIN` | off | on a hub: the domain whose subdomains open views as apps (`apps.example.com` gives `https://<name>.apps.example.com/`); needs `EXUVIA_PUBLIC_URL` (see "Apps at addresses of their own" under [Hub](#hub-many-projects-from-one-process)) |
 | `EXUVIA_MAX_PARALLEL` | 4 | concurrent node runs (control plane and executor) |

@@ -610,9 +610,10 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
     if partition_by:
         _check_partitioned(value, partition_by)
     saved = save_artifact(value, Path(spec["out_dir"]))
-    # What the node published with exuvia.post: kept with the run, only if it succeeds.
-    posts = exuvia._runtime.get("posts")
-    return {**saved, "posts": posts} if posts else saved
+    # What the node published with exuvia.post and exuvia.email: kept with
+    # the run, only if it succeeds.
+    extra = {k: exuvia._runtime[k] for k in ("posts", "emails") if exuvia._runtime.get(k)}
+    return {**saved, **extra}
 
 
 def _check_partitioned(value: Any, column: str) -> None:

@@ -2178,8 +2178,7 @@ class Workspace:
                     on_log(f"exuvia: the output was not stored: {error}\n")
                     return self._finish(run_id, name, key, status="failed", error=error)
                 status = self._finish(run_id, name, key, status="success", **fields)
-                if res.posts:
-                    await asyncio.to_thread(timeline.record, self, run_id, res.posts, params)
+                await self._published(run_id, res, params)
                 return status
         finally:
             if node.partition_by:
@@ -2215,9 +2214,16 @@ class Workspace:
             rows=res.rows,
             schema=res.schema,
         )
-        if res.posts:  # what the node published: kept now that its run succeeded (timeline.py)
-            await asyncio.to_thread(timeline.record, self, run_id, res.posts, params)
+        await self._published(run_id, res, params)
         return status
+
+    async def _published(self, run_id: str, res: ExecResult, params: dict[str, Any]) -> None:
+        """What a node published, now that its run succeeded: its posts are
+        kept (timeline.py) and its emails sent (mail.send_run)."""
+        if res.posts:
+            await asyncio.to_thread(timeline.record, self, run_id, res.posts, params)
+        if res.emails:
+            await asyncio.to_thread(mail.send_run, self, run_id, res.emails, params)
 
     def _on_runner(self, node: Node, req: ExecRequest, on_log: Callable[[str], None]) -> ExecResult:
         """Hand a runs_on node's run to a runner (runners.py) and wait for it."""

@@ -213,6 +213,57 @@ def post(markdown: str, *, view: str | None = None) -> None:
     posts.append({"markdown": markdown, "view": view})
 
 
+
+def email(
+    to: str | list[str],
+    subject: str,
+    markdown: str,
+    *,
+    view: str | None = None,
+    attach: dict[str, Any] | None = None,
+) -> None:
+    """Email ``markdown`` from a running node, as HTML and plain text, when
+    the run succeeds: a daily report, an alert, a table of what changed.
+
+    ``to`` is an address or a list of them (``"Data <data@example.com>"``
+    works). ``view`` names a view to link to, opened at this run's
+    parameters. ``attach`` maps file names to what goes in them: a table
+    (pandas, polars, pyarrow) as ``.csv``, ``.xlsx``, ``.parquet`` or
+    ``.json`` by its name, text, bytes, or a JSON-able value as ``.json``.
+    :func:`exuvia.table` writes a table into the Markdown.
+
+    Like :func:`exuvia.post`, an email belongs to its run: a failed or
+    cancelled run sends nothing, and a node served from cache sends
+    nothing new. Runs exuvia starts on its own (a schedule, a cascade) and
+    ``exuvia run`` send to ``to``; a run someone starts in the workbench,
+    through the agent or the API sends a ``[test]`` copy to that person
+    alone; a live refresh or a backfill sends nothing. The run's log says
+    what went where. Needs email on the server (``EXUVIA_SMTP_URL``). At
+    most ``mail.MAX_EMAILS`` emails per run. Outside a node run (a REPL, a
+    unit test) the email is checked and printed and nothing is sent."""
+    from .mail import MAX_EMAILS, compose
+
+    msg = compose(to, subject, markdown, view=view, attach=attach)
+    rt = _runtime
+    if rt is None:
+        files = f"; attached: {', '.join(f['name'] for f in msg['attach'])}" if msg["attach"] else ""
+        print(f"exuvia.email (not in a node run, so not sent) to {', '.join(msg['to'])}: {msg['subject']}{files}\n{markdown}")
+        return
+    emails = rt.setdefault("emails", [])
+    if len(emails) >= MAX_EMAILS:
+        raise RuntimeError(f"exuvia.email: a run sends at most {MAX_EMAILS} emails")
+    emails.append(msg)
+
+
+def table(value: Any, limit: int = 20) -> str:
+    """A table (pandas, polars, pyarrow) as Markdown: its first ``limit``
+    rows, numbers aligned right, and a line saying how many more there
+    are. For the text of :func:`exuvia.email` or :func:`exuvia.post`."""
+    from .mail import markdown_table
+
+    return markdown_table(value, limit)
+
+
 def param(name: str, default: Any = _MISSING) -> Any:
     """The value of run parameter ``name`` inside a running node.
 
