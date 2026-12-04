@@ -4015,8 +4015,9 @@ exuvia hub ./projects --templates ./templates --scheduler external
 | Route | |
 |---|---|
 | `GET /` | the hub's home page (the web UI): list, create, open and delete projects |
-| `GET /admin` | the admin page (the web UI): an overview, users, every project, storage, API keys, hub variables, MCP servers on offer, export and import, and the server's settings |
+| `GET /admin` | the admin page (the web UI): an overview, users, every project, storage, API keys, app addresses, hub variables, MCP servers on offer, export and import, and the server's settings |
 | `GET /api/admin/settings` | how the server is set up, for the admin page: each setting's value and the environment variable that sets it, read-only; secrets show only as set or not set (admins only) |
+| `GET /api/admin/apps` | every [app address](#apps-at-addresses-of-their-own) on the hub, for the admin page's **App addresses**: the project and view each opens, who made it and when, and `missing` when that view or project is gone (the address then shows nothing). Listed without `EXUVIA_APPS_DOMAIN` too, with `url` null (admins only) |
 | `GET /api/admin/storage` | what the hub keeps on disk, for the admin page's **Storage**: each project's size by kind (node outputs, its own files, its records database, caches), the folders the hub shares between projects (packages, view modules, the hub's database), the hub's largest outputs, and the disk's free space. Measured from the disk, without loading a project (admins only) |
 | `GET /p/{project}/` | that project's workbench (the web UI, talking to `/p/{project}/api`) |
 | `GET /api/projects` | list projects (`{projects, templates, auth}`; `auth`: whether clients need the API token) |
@@ -4137,7 +4138,9 @@ EXUVIA_PUBLIC_URL=https://exuvia.example.com   # required with it: apps link bac
   the view and type a name (`a-z`, `0-9`, `-`; a few like `www` and `api` are
   reserved). Names are unique on the hub, a project can have several, and
   the owner (or an admin) adds and removes them; everyone who can open the
-  project sees them. `PUT /api/projects/<id>/apps/<name>` with
+  project sees them. The admin page's **App addresses** lists every one on
+  the hub with the project and view it opens, flags those whose view was
+  renamed or deleted, and removes any. `PUT /api/projects/<id>/apps/<name>` with
   `{"view": "<view>"}`, `GET /api/projects/<id>/apps` and
   `DELETE /api/projects/<id>/apps/<name>` do the same over the API. A name
   goes when its project is deleted, travels in hub exports, and keeps

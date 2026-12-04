@@ -1292,6 +1292,21 @@ export interface AppAddresses {
   apps: AppAddress[];
 }
 
+/** One app address as the admin page lists it (`GET /api/admin/apps`). */
+export type AdminApp = {
+  name: string;
+  /** Null on a hub without EXUVIA_APPS_DOMAIN: a name kept from when it was set. */
+  url: string | null;
+  project: string;
+  /** Null when the project is gone. */
+  project_name: string | null;
+  view: string;
+  /** The view (or its project) is gone: the address shows nothing. */
+  missing: boolean;
+  created_at: number;
+  created_by: { id: string; name: string } | null;
+};
+
 const appsUrl = (project: string, rest = "") => `/api/projects/${encodeURIComponent(project)}/apps${rest}`;
 
 /** A hub project's app addresses (exuvia/server.py `_app_routes`): its owner sets and removes them. */
@@ -1387,6 +1402,8 @@ export const adminApi = {
   settings: () => json<{ groups: { title: string; items: AdminSetting[] }[] }>(sendTo("GET", "/api/admin/settings")),
   /** What the hub keeps on disk: every project by kind, the shared folders, the disk. */
   storage: () => json<HubStorage>(sendTo("GET", "/api/admin/storage")),
+  /** Every app address on the hub, with the project and view it opens. */
+  apps: () => json<{ domain: string | null; apps: AdminApp[] }>(sendTo("GET", "/api/admin/apps")),
   /** `GET /api/hub/state`: whether runs, backfills or agent turns are in flight. */
   state: () => json<{ version: number; busy: boolean }>(sendTo("GET", "/api/hub/state")),
   /** Where the browser downloads an export of every project (`GET`, admins only). */

@@ -4,6 +4,7 @@
 import html
 import json
 import re
+import shutil
 from pathlib import Path
 
 import pytest
@@ -206,6 +207,44 @@ def test_names_point_at_existing_views_and_belong_to_one_project(open_hub):
     assert hub.get("/api/projects/sales/apps").json()["apps"] == []
 
 
+def test_the_admin_page_lists_every_address(open_hub):
+    hub = open_hub
+    assert hub.get("/api/admin/apps").json() == {"domain": "apps.example.com", "apps": []}
+    hub.put("/api/projects/sales/apps/board", json={"view": "vol_board"})
+    hub.put("/api/projects/sales/apps/kpi", json={"view": "kpis"})
+    add_view(Path(hub.app.state.hub.root), "ops", "status")
+    assert hub.put("/api/projects/ops/apps/ops-status", json={"view": "status"}).status_code == 200
+    # A view deleted under its address: the address stays, and shows as missing.
+    shutil.rmtree(Path(hub.app.state.hub.root) / "sales" / "views" / "kpis")
+
+    apps = hub.get("/api/admin/apps").json()["apps"]
+    assert [(a["name"], a["project"], a["project_name"], a["view"], a["missing"]) for a in apps] == [
+        ("board", "sales", "Sales", "vol_board", False),
+        ("kpi", "sales", "Sales", "kpis", True),
+        ("ops-status", "ops", "ops", "status", False),
+    ]
+    assert apps[0]["url"] == "https://board.apps.example.com/" and apps[0]["created_by"] is None
+    assert apps[0]["created_at"] > 0
+
+
+def test_only_an_admin_lists_them_and_an_admin_removes_any(tmp_path, monkeypatch):
+    monkeypatch.setenv("EXUVIA_AUTH", "headers")
+    monkeypatch.setenv("EXUVIA_ADMINS", "ada")
+    fake_ui(tmp_path, monkeypatch)
+    with TestClient(create_hub_app(tmp_path / "hub")) as hub:
+        for u in ("ada", "alice"):
+            hub.get("/api/me", headers=who(u))
+        hub.post("/api/projects", json={"id": "sales", "access": "private"}, headers=who("alice"))
+        add_view(tmp_path / "hub", "sales", "vol_board")
+        hub.put("/api/projects/sales/apps/board", json={"view": "vol_board"}, headers=who("alice"))
+
+        assert hub.get("/api/admin/apps", headers=who("alice")).status_code == 403
+        [app] = hub.get("/api/admin/apps", headers=who("ada")).json()["apps"]
+        assert app["created_by"]["name"] == "alice" and app["project_name"] == "sales"
+        assert hub.delete("/api/projects/sales/apps/board", headers=who("ada")).status_code == 200
+        assert hub.get("/api/admin/apps", headers=who("ada")).json()["apps"] == []
+
+
 def test_without_the_domain_there_are_no_app_hosts(tmp_path, monkeypatch):
     monkeypatch.delenv("EXUVIA_APPS_DOMAIN")
     fake_ui(tmp_path, monkeypatch)
@@ -215,6 +254,7 @@ def test_without_the_domain_there_are_no_app_hosts(tmp_path, monkeypatch):
         assert hub.get("/api/projects/sales/apps").json() == {"project": "sales", "domain": None, "can_manage": False, "apps": []}
         assert hub.put("/api/projects/sales/apps/board", json={"view": "vol_board"}).status_code == 404
         assert "exuvia-app" not in on_app(hub, "/").text  # just the hub's home
+        assert hub.get("/api/admin/apps").json() == {"domain": None, "apps": []}
 
 
 def test_the_names_travel_in_a_hub_export(tmp_path, monkeypatch):

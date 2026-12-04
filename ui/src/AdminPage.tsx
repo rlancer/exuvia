@@ -31,6 +31,7 @@ import {
   type HubListing,
   type HubProject,
 } from "./api";
+import { AppAddressesPanel } from "./AdminApps";
 import { ApiKeysPanel } from "./AdminKeys";
 import { HubStoragePanel } from "./AdminStorage";
 import { McpPresetsPanel } from "./AgentMcp";
@@ -62,10 +63,11 @@ import {
   IconSun,
   IconTrash,
   IconUser,
+  IconWindow,
 } from "./icons";
 
 /** The admin page's sections, in the order the admin panel's nav lists them. */
-export type AdminSection = "overview" | "users" | "projects" | "storage" | "keys" | "variables" | "mcp" | "backup" | "server";
+export type AdminSection = "overview" | "users" | "projects" | "storage" | "keys" | "apps" | "variables" | "mcp" | "backup" | "server";
 
 const SECTIONS: Record<AdminSection, { title: string; about: string; icon: ReactNode }> = {
   overview: { title: "Overview", about: "This hub at a glance: its version, and what is on it.", icon: <IconSpark /> },
@@ -80,6 +82,11 @@ const SECTIONS: Record<AdminSection, { title: string; about: string; icon: React
     title: "API keys",
     about: "Every data API key on the hub: whose it is, what it reads, and how much it is used.",
     icon: <IconActivity />,
+  },
+  apps: {
+    title: "App addresses",
+    about: "Every hostname on the hub that opens a project's view as an app, and what it opens.",
+    icon: <IconWindow />,
   },
   variables: {
     title: "Hub variables",
@@ -142,6 +149,7 @@ export default function AdminPage() {
     "projects",
     "storage",
     "keys",
+    "apps",
     ...(listing?.hub_env ? (["variables"] as const) : []),
     ...(listing?.agent_mcp?.can_edit ? (["mcp"] as const) : []),
     "backup",
@@ -216,6 +224,7 @@ export default function AdminPage() {
           {shown === "projects" && <Projects listing={listing} people={people} self={who?.user?.uid ?? null} onChanged={load} />}
           {shown === "storage" && <HubStoragePanel listing={listing} people={people} self={who?.user?.uid ?? null} />}
           {shown === "keys" && <ApiKeysPanel people={people} self={who?.user?.uid ?? null} />}
+          {shown === "apps" && <AppAddressesPanel people={people} self={who?.user?.uid ?? null} />}
           {shown === "variables" && <HubVariablesPanel canEdit />}
           {shown === "mcp" && <McpPresetsPanel />}
           {shown === "backup" && <Backup onRestored={load} />}
