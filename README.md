@@ -1517,6 +1517,27 @@ def morning_report(rolling_vol, sector_summary):
   the day it reports on. The view itself is not drawn into the email: it
   runs in a browser, which an email is not. Links need
   `EXUVIA_PUBLIC_URL`; without it the email names the view.
+- **`exuvia.chart(df, spec, alt=None, width=None, height=None)`** draws a
+  Vega-Lite chart (the spec as `@exuvia.node(chart=...)` takes it, without
+  `data`) of a table as a picture, and returns the Markdown that shows it:
+  put it in the email's text. It is drawn in the node, without a browser,
+  by [vl-convert](https://github.com/vega/vl-convert), which the project
+  lists in its packages (`"vl-convert-python"` in its `pyproject.toml`) or
+  `pip install 'exuvia[charts]'` puts beside exuvia (about 85 MB, so the
+  image leaves it out). Without its own width a chart fills the email,
+  drawn at twice the size for sharp screens, on white.
+  **`exuvia.image(value, alt=..., width=None)`** does the same for PNG, JPEG
+  or GIF bytes, a matplotlib figure or a PIL image. Pictures travel inside
+  the email (`cid:` parts beside the HTML), which Gmail, Outlook and Apple
+  Mail all show; not as `data:` URLs or SVG, which Gmail and Outlook don't.
+  `alt` is what shows where a mail app blocks pictures (Outlook does, for a
+  new sender). At most 10 pictures and 5 MB an email.
+- **The HTML is laid out for mail apps**: tables and inline styles, a
+  640-pixel column that narrows to a phone's width, a button Outlook on
+  Windows draws, and a light colour scheme. `scripts/email_preview.py`
+  writes sample emails as `.eml` and screenshots them as a desktop and a
+  phone show them, approximately as Outlook on Windows does, in a mail
+  app's dark mode and with pictures blocked.
 - **`attach=`** maps file names to what goes in them: a table (pandas,
   polars, pyarrow) as `.csv`, `.xlsx`, `.parquet` or `.json` by its name,
   text, bytes, or a JSON-able value as `.json`. At most 10 files and 10 MB

@@ -230,7 +230,9 @@ def email(
     parameters. ``attach`` maps file names to what goes in them: a table
     (pandas, polars, pyarrow) as ``.csv``, ``.xlsx``, ``.parquet`` or
     ``.json`` by its name, text, bytes, or a JSON-able value as ``.json``.
-    :func:`exuvia.table` writes a table into the Markdown.
+    :func:`exuvia.table` writes a table into the Markdown, and
+    :func:`exuvia.chart` and :func:`exuvia.image` a picture, sent inside the
+    email.
 
     Like :func:`exuvia.post`, an email belongs to its run: a failed or
     cancelled run sends nothing, and a node served from cache sends
@@ -262,6 +264,50 @@ def table(value: Any, limit: int = 20) -> str:
     from .mail import markdown_table
 
     return markdown_table(value, limit)
+
+
+def chart(
+    data: Any,
+    spec: dict[str, Any],
+    *,
+    alt: str | None = None,
+    width: int | None = None,
+    height: int | None = None,
+) -> str:
+    """A Vega-Lite chart of ``data`` (a pandas, polars or pyarrow table) as
+    a picture in the Markdown of :func:`exuvia.email`: put what it returns
+    into the email's text.
+
+    ``spec`` is Vega-Lite without ``data``, as ``@exuvia.node(chart=...)``
+    takes it: ``{"mark": "line", "encoding": {"x": {"field": "day", "type":
+    "temporal"}, "y": {"field": "pnl", "type": "quantitative"}}}``. Without
+    a ``width`` of its own the chart fills the email (``mail.CONTENT_WIDTH``
+    pixels); ``height`` defaults to 240. ``alt`` is the text shown where a
+    mail app blocks pictures (by default the spec's title). It is drawn in
+    the node, without a browser, by vl-convert-python, which the project
+    lists in its packages (or ``pip install 'exuvia[charts]'``), and sent
+    inside the email (not as a link), so it shows in Gmail, Outlook and
+    Apple Mail."""
+    from .mail import CONTENT_WIDTH, chart_png, keep_image
+
+    png = chart_png(data, spec, width=min(width or CONTENT_WIDTH, CONTENT_WIDTH), height=height)
+    title = spec.get("title") if isinstance(spec, dict) else None
+    if isinstance(title, dict):
+        title = title.get("text")
+    words = alt or (title if isinstance(title, str) else None) or "chart"
+    return keep_image(png, words, scale=2, what="exuvia.chart")
+
+
+def image(value: Any, *, alt: str = "picture", width: int | None = None) -> str:
+    """A picture in the Markdown of :func:`exuvia.email`: PNG, JPEG or GIF
+    bytes, a matplotlib figure (drawn at twice its size, so it is sharp) or
+    a PIL image. ``width`` is how wide it shows, in pixels (at most
+    ``mail.CONTENT_WIDTH``); ``alt`` the text shown where pictures are
+    blocked. Sent inside the email, like :func:`exuvia.chart`."""
+    from .mail import keep_image, picture
+
+    data, scale = picture(value)
+    return keep_image(data, alt, width, scale)
 
 
 def param(name: str, default: Any = _MISSING) -> Any:

@@ -7,6 +7,7 @@ refresh or a backfill."""
 import base64
 import io
 import json
+import re
 import textwrap
 import zipfile
 from pathlib import Path
@@ -109,8 +110,9 @@ def test_a_scheduled_run_emails_its_report(tmp_path, relay, env, monkeypatch):  
     assert f"Open Desk board: {link}" in text
     assert "Sent by the report node in desk (as_of=2026-03-02), from a schedule run." in text
     # HTML: rendered, the table styled inline, a button to the view.
-    assert "<h1>Level is 7</h1>" in html
-    assert "<table style=" in html and "B\\|B" not in html and "B|B" in html
+    assert re.search(r'<h1 style="[^"]*">Level is 7</h1>', html)
+    assert '<table cellpadding="0" cellspacing="0" border="0" style=' in html
+    assert "B\\|B" not in html and "B|B" in html
     assert '<td style="border-bottom:1px solid #eaeef2;padding:6px 10px;text-align:right">-1,234.50</td>' in html
     assert f'href="{link.replace("&", "&amp;")}"' in html and ">Open Desk board</a>" in html
     # Attachments, made in the node's process.
@@ -260,3 +262,118 @@ def test_a_table_as_markdown():
     assert exuvia.table(prices).splitlines()[2:] == ["| 231.40 | 0.0123 | 3 |", "| 251.00 | -0.0231 | 4 |"]
     with pytest.raises(TypeError):
         exuvia.table([1, 2])
+
+
+# -- pictures, and HTML every mail app lays out ----------------------------------------
+
+CHARTS = r"""
+import exuvia
+import pandas as pd
+
+@exuvia.node()
+def charts():
+    days = pd.DataFrame({"day": pd.date_range("2026-11-01", periods=30), "pnl": [i * 3 % 17 for i in range(30)]})
+    desks = pd.DataFrame({"desk": ["Rates", "FX", "Credit"], "pnl": [12.5, -3.0, 7.25]})
+    line = exuvia.chart(days, {"title": "P&L by day", "mark": "line", "encoding": {
+        "x": {"field": "day", "type": "temporal"}, "y": {"field": "pnl", "type": "quantitative"}}})
+    bar = exuvia.chart(desks, {"mark": "bar", "encoding": {
+        "x": {"field": "desk", "type": "nominal"}, "y": {"field": "pnl", "type": "quantitative"}}},
+        alt="P&L by desk", height=160)
+    exuvia.email("desk@example.com", "Charts", f"# Today\n\n{line}\n\nBy desk:\n\n{bar}\n\n" + exuvia.table(desks))
+    return desks
+"""
+
+
+def _png(width: int, height: int) -> bytes:
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    rows = b"".join(b"\x00" + b"\xff\xff\xff" * width for _ in range(height))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+def email_safe(html: str) -> None:
+    """What the HTML must hold to, for the mail apps that render least
+    (caniemail.com): no data: URLs or SVG (Gmail, Outlook), no stylesheet,
+    flex, grid or positioning (Outlook on Windows lays out tables only),
+    every picture sized and with words, and under Gmail's clipping size."""
+    assert "data:" not in html and "<svg" not in html.lower()
+    assert "<style" not in html and "<script" not in html.lower()
+    assert not re.search(r"display:\s*(flex|grid)|position:\s*(absolute|fixed|relative)|float:", html)
+    assert '<!--[if mso]><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="640">' in html
+    for img in re.findall(r"<img [^>]*>", html):
+        assert re.search(r' alt="[^"]+"', img) and re.search(r' width="\d+"', img), img
+    assert len(html.encode()) < 102_000  # Gmail clips a message's HTML past 102 KB
+
+
+def test_a_report_with_charts_carries_them_as_pictures(tmp_path, relay, env):  # noqa: F811
+    pytest.importorskip("vl_convert")
+    (tmp_path / "nodes").mkdir()
+    (tmp_path / "exuvia.json").write_text(json.dumps({"name": "desk"}), encoding="utf-8")
+    (tmp_path / "nodes" / "charts.py").write_text(textwrap.dedent(CHARTS).lstrip(), encoding="utf-8")
+    ws = Workspace(tmp_path)
+    assert run(ws, ["charts"], trigger="schedule")["charts"]["status"] == "success"
+    [m] = relay.take()
+    msg = m["msg"]
+    text, html, files = parts(msg)
+    assert files == {}  # pictures are in the email, not attachments
+    related = next(p for p in msg.walk() if p.get_content_type() == "multipart/related")
+    pngs = [p for p in related.iter_parts() if p.get_content_type() == "image/png"]
+    assert len(pngs) == 2
+    cids = [p["Content-ID"].strip("<>") for p in pngs]
+    assert all(f'src="cid:{cid}"' in html for cid in cids)
+    assert all(p.get_content_disposition() == "inline" for p in pngs)
+    # Drawn at twice the size they show at, as wide as the email's column.
+    shown = dict(re.findall(r'src="cid:([^"]+)" alt="[^"]*" width="(\d+)"', html))
+    for p in pngs:
+        w, h = mail._image_size(p.get_content())
+        assert int(shown[p["Content-ID"].strip("<>")]) == mail.CONTENT_WIDTH == w // 2
+    assert 'alt="P&amp;L by day"' in html and 'alt="P&amp;L by desk"' in html
+    assert "[P&L by day]" in text and "[P&L by desk]" in text and "exuvia-image" not in text
+    email_safe(html)
+
+
+def test_pictures_from_bytes_a_figure_and_their_limits(monkeypatch):
+    monkeypatch.setattr(exuvia, "_runtime", None)
+    md = exuvia.image(_png(300, 100), alt="a strip")
+    assert re.fullmatch(r"!\[a strip\]\(exuvia-image:[0-9a-f]{16}\)", md)
+    [img] = mail._images_in(f"before {md} after {md}")  # once, however often shown
+    assert (img["width"], img["height"], img["type"]) == (300, 100, "image/png")
+    wide = mail._images_in(exuvia.image(_png(2000, 500), alt="wide"))[0]
+    assert (wide["width"], wide["height"]) == (mail.CONTENT_WIDTH, 148)  # no wider than the column
+    with pytest.raises(ValueError, match="PNG, JPEG or GIF"):
+        exuvia.image(b"<svg/>")
+    with pytest.raises(TypeError, match="matplotlib figure"):
+        exuvia.image("x.png")
+    with pytest.raises(ValueError, match="no picture made in this run"):
+        mail.compose("a@example.com", "Hi", "![x](exuvia-image:0123456789abcdef)")
+    msg = mail.compose("a@example.com", "Hi", f"look:\n\n{md}")
+    assert [i["width"] for i in msg["images"]] == [300]
+
+    # From elsewhere (a runner), checked again: what is not a picture is dropped.
+    good = {"id": "0123456789abcdef", "data": base64.b64encode(_png(10, 10)).decode(), "width": 99999}
+    bad = {"id": "fedcba9876543210", "data": base64.b64encode(b"<svg/>").decode()}
+    [e] = mail.clean([{"to": "a@example.com", "subject": "s", "markdown": "m", "images": [good, bad, "x"]}])
+    assert [(i["id"], i["width"]) for i in e["images"]] == [("0123456789abcdef", 10)]
+
+
+def test_the_email_is_laid_out_for_every_mail_app():
+    e = mail.clean([{
+        "to": "a@example.com", "subject": "Daily", "view": "board",
+        "markdown": "# Daily\n\nThe *first* line, previewed.\n\n| a | b |\n|---|--:|\n| x | 1 |\n\n"
+                    "![missing](exuvia-image:0123456789abcdef)",
+    }])[0]
+    subject, text, html = mail.node_email(
+        e, project="desk", node="report", trigger="schedule", params={}, ui="https://x.example.com/",
+        views={"board": "Board"},
+    )
+    email_safe(html)
+    assert '<meta name="color-scheme" content="light">' in html
+    assert "mso-hide:all;\">Daily The first line, previewed.</div>" in html  # the preview line
+    assert "<em>missing</em>" in html and "cid:" not in html  # a picture it doesn't carry is its words
+    # The button is a table cell with the colour on it, which Outlook keeps.
+    assert re.search(r'<td bgcolor="#1f2328"[^>]*><a href="https://x\.example\.com/\?app=board"', html)
