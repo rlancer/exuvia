@@ -1575,7 +1575,7 @@ A view runs in a browser, so a picture of one (`picture=True`) takes a
 browser: `exuvia renderer`, a small service with a headless Chromium
 (Playwright's headless shell) that the server asks for each picture. It is
 an image of its own, `ghcr.io/rlancer/exuvia-renderer` (the exuvia image
-plus the browser and its libraries, several hundred MB more), so the hub and executor images carry
+plus the browser, its libraries and fonts: about 850 MB more, uncompressed), so the hub and executor images carry
 no browser. In `deploy/compose.yaml` it is the `renderer` service, off until
 started with `docker compose --profile renderer up -d`.
 
