@@ -44,7 +44,9 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends build-essential libkrb5-dev \
  && pip wheel --no-cache-dir --no-deps --wheel-dir /wheels "gssapi==${GSSAPI_VERSION}"
 
-FROM python:3.12-slim
+# The exuvia image. The renderer below builds on it; the last line makes this
+# the default target again, so `docker build .` gives it, without a browser.
+FROM python:3.12-slim AS exuvia
 COPY --from=ghcr.io/astral-sh/uv:0.9.2 /uv /usr/local/bin/uv
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
     UV_COMPILE_BYTECODE=1 \
@@ -99,3 +101,24 @@ USER exuvia
 # --user` leaves HOME pointing at a folder the user can't write.
 EXPOSE 8080 7420
 CMD ["exuvia", "executor", "--host", "0.0.0.0", "--port", "8080"]
+
+# The email renderer (exuvia/render.py): this image with Playwright and
+# Chromium's headless shell, which draw views and charts as pictures for the
+# emails nodes send. It runs beside the hub (EXUVIA_RENDER_URL points at it),
+# so the hub image carries no browser: build it with `--target renderer`
+# (image.yml publishes it as ghcr.io/rlancer/exuvia-renderer). Playwright is
+# held at the version uv.lock has for the `render` extra.
+#   docker run -p 8090:8090 exuvia-renderer
+FROM exuvia AS renderer
+USER root
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers
+RUN uv export --frozen --extra render --no-hashes --no-emit-project --no-dev -o /tmp/render.txt \
+ && uv pip install --python /opt/venv/bin/python -c /tmp/render.txt playwright \
+ && playwright install --with-deps --only-shell chromium \
+ && rm -rf /tmp/render.txt /root/.cache /var/lib/apt/lists/*
+USER exuvia
+EXPOSE 8090
+CMD ["exuvia", "renderer", "--host", "0.0.0.0", "--port", "8090"]
+
+# The default target: the exuvia image, without the renderer.
+FROM exuvia

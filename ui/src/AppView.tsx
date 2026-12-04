@@ -276,8 +276,11 @@ export default function AppView(props: { view: string }) {
     </VStack>
   );
 
+  // `data-view-phase` says how far the view got (loading, compiled, rendered or
+  // an error), and `data-view-tools` marks the Tools button: the email renderer
+  // (exuvia/render.py) waits on the one and leaves the other out of its picture.
   return (
-    <div {...stylex.props(styles.app)}>
+    <div {...stylex.props(styles.app)} data-view-phase={status.phase}>
       <ViewOpenContext.Provider value={opener}>
         <ViewPageContext.Provider value={viewPage}>
           <ViewFrame
@@ -303,7 +306,7 @@ export default function AppView(props: { view: string }) {
           <Spinner aria-label="Loading the view" />
         </div>
       )}
-      <div {...stylex.props(styles.tools, toolsOpen && styles.toolsOpen)}>
+      <div {...stylex.props(styles.tools, toolsOpen && styles.toolsOpen)} data-view-tools>
         <Popover label={`Tools for ${title}`} placement="above" alignment="end" width={360} isOpen={toolsOpen} onOpenChange={setToolsOpen} content={tools}>
           <IconButton
             label="Tools"

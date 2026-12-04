@@ -331,6 +331,10 @@ class Workspace:
         # Where this project's API is mounted: "/api" alone, "/p/<id>/api" in a
         # hub (set by Hub.get). Used for the run link in failure webhooks.
         self.api_prefix = "/api"
+        # What lets the email renderer open this project's pages (render.py,
+        # mail._render_access): a hub sets it to a short-lived share link;
+        # None means the API token, or nothing on a server without auth.
+        self.render_access: Callable[[], tuple[dict[str, str], Callable[[], None]]] | None = None
 
     # -- lifecycle ---------------------------------------------------------
     async def start(self) -> None:
