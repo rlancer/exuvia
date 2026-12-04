@@ -26,18 +26,15 @@ dependencies = [
     "cryptography>=42",  # encrypts the projects' secrets (exuvia/envvars.py)
     "orjson>=3.10",
     "markdown-it-py>=3",  # renders what a node emails (exuvia.email) as HTML (exuvia/mail.py)
+    "websockets>=13",  # drives a headless Chrome over CDP for pictures in emails (exuvia/render.py); uvicorn[standard] has it too
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
-# exuvia.chart without a renderer: Vega-Lite charts drawn in the node by
+# exuvia.chart without a browser (EXUVIA_RENDER_URL): Vega-Lite charts drawn in the node by
 # vl-convert (about 85 MB), for installs that run nodes in exuvia's own
 # environment; a project can list vl-convert-python in its packages instead.
 charts = ["vl-convert-python>=1.7"]
-# `exuvia renderer`: views and charts drawn by a headless browser for emails
-# (exuvia/render.py), then `playwright install --with-deps chromium-headless-shell`.
-# The exuvia-renderer image (Dockerfile, target renderer) has both.
-render = ["playwright>=1.48"]
 # EXUVIA_DB=postgresql://... (see exuvia/db.py)
 postgres = ["psycopg[binary]>=3.2"]
 # The MCP SDK is a core dependency now; the extra stays so that

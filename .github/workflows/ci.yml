@@ -109,7 +109,7 @@ jobs:
       - name: Python tests
         env:
           EXUVIA_TEST_POSTGRES_URL: postgresql://postgres:ci@127.0.0.1:5432/postgres
-        run: uv sync --extra dev --extra postgres --extra charts --extra render --python 3.12 && uv run --with pytest-xdist==3.8.0 pytest -q -n auto
+        run: uv sync --extra dev --extra postgres --extra charts --python 3.12 && uv run --with pytest-xdist==3.8.0 pytest -q -n auto
 
       # The bun version matches mise.toml; the cache is bun's package cache,
       # keyed on the lockfile.
@@ -129,11 +129,13 @@ jobs:
       - name: Views runtime unit tests
         run: cd ui && bun run test
 
-      # The email renderer (exuvia/render.py) with a real headless Chromium:
-      # after the UI build, which writes the chart script it loads
-      # (exuvia/static/chart/chart.js). tests/test_render.py skips without them.
-      - name: Email renderer (headless Chromium)
-        run: uv run playwright install --with-deps --only-shell chromium && uv run pytest -q tests/test_render.py -rs
+      # Pictures for emails (exuvia/render.py) drawn by a real headless Chrome,
+      # the one the runner image has, over CDP: after the UI build, which
+      # writes the chart script they load (exuvia/static/chart/chart.js).
+      - name: Email pictures (headless Chrome)
+        env:
+          EXUVIA_TEST_CHROME: google-chrome
+        run: uv run pytest -q tests/test_render.py -rs
 
       - name: CLI smoke (run example DAG headless)
         run: uv run exuvia run examples/markets && uv run exuvia status examples/markets

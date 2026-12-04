@@ -49,7 +49,7 @@ STAGING_REL = ".exuvia/staging/"
 # The hub's user list (users.py), under the hub's directory beside the
 # projects, unless EXUVIA_DB holds it. Exports carry it at the same path.
 HUB_USERS_DB = ".exuvia/hub.db"
-# How long the share link the email renderer opens a project with lasts, at
+# How long the share link the email browser (render.py) opens a project with lasts, at
 # most (Hub.render_access): it is revoked as soon as the picture is taken.
 RENDER_LINK_SECONDS = 300
 # The hub's own secrets key (envvars.Keyring), for its groups' secrets
@@ -414,7 +414,7 @@ class Hub:
         return envvars.Env(self.groups.hub_vars(), self.keyring)
 
     def render_access(self, project_id: str) -> tuple[dict[str, str], Any]:
-        """Headers that let the email renderer (render.py) open one project,
+        """Headers that let the headless browser drawing emails (render.py) open one project,
         read-only, and what revokes them: a share link (sharing.py) that
         expires in RENDER_LINK_SECONDS, revoked once the picture is taken.
         Without sharing (a hub with no auth), no headers are needed."""

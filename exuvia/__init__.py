@@ -230,7 +230,7 @@ def email(
     works). ``view`` names a view to link to, opened at this run's
     parameters; with ``picture=True`` the email also shows a picture of
     the view as it is once the run has succeeded, drawn by the server's
-    renderer (``EXUVIA_RENDER_URL``; without one, the link alone).
+    headless browser (``EXUVIA_RENDER_URL``; without one, the link alone).
     ``attach`` maps file names to what goes in them: a table
     (pandas, polars, pyarrow) as ``.csv``, ``.xlsx``, ``.parquet`` or
     ``.json`` by its name, text, bytes, or a JSON-able value as ``.json``.
@@ -289,10 +289,10 @@ def chart(
     pixels); ``height`` defaults to 240. ``alt`` is the text shown where a
     mail app blocks pictures (by default the spec's title). It is sent
     inside the email (not as a link), so it shows in Gmail, Outlook and
-    Apple Mail. The server's renderer (``EXUVIA_RENDER_URL``, render.py)
+    Apple Mail. The server's headless browser (``EXUVIA_RENDER_URL``, render.py)
     draws it as the email is sent, with the Vega the views use; where the
     node has vl-convert-python (the project lists it, or ``pip install
-    'exuvia[charts]'``) it is drawn in the node instead, no renderer needed.
+    'exuvia[charts]'``) it is drawn in the node instead, no browser needed.
     With neither, the email shows ``alt`` and the run's log says why."""
     from .mail import CONTENT_WIDTH, chart_png, chart_spec, keep_chart, keep_image
 
