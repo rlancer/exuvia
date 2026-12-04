@@ -44,6 +44,25 @@ export function writeStored(key: string | null, value: unknown) {
 }
 
 /**
+ * `key`, after moving to it what an earlier version kept under `from`, when
+ * nothing is kept under `key` yet. A project's settings here went by its
+ * name, which can change; they go by its id now.
+ */
+export function movedFrom(key: string | null, from: string | null): string | null {
+  if (!key || !from || key === from) return key;
+  try {
+    const old = localStorage.getItem(from);
+    if (old !== null) {
+      if (localStorage.getItem(key) === null) localStorage.setItem(key, old);
+      localStorage.removeItem(from);
+    }
+  } catch {
+    /* private mode */
+  }
+  return key;
+}
+
+/**
  * State this browser remembers under `key`: read when the key changes (a
  * project's name arriving, another project), written on every change. What is
  * stored and not taken by `accept` reads as `fallback`. A null key remembers

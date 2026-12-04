@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { decode, encode, oneOf } from "./usePersisted";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { decode, encode, movedFrom, oneOf } from "./usePersisted";
 
 const layout = oneOf("canvas", "notebook");
 
@@ -30,5 +30,35 @@ describe("stored values", () => {
   it("takes a string that happens to parse as JSON as the string", () => {
     const yes = oneOf("true", "false");
     expect(decode("true", yes)).toBe("true");
+  });
+});
+
+describe("a key that moved", () => {
+  const store = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, v),
+    removeItem: (k: string) => void store.delete(k),
+  });
+  afterEach(() => store.clear());
+
+  it("takes what was kept under a project's name over to its id, once", () => {
+    store.set("exuvia-canvas:Put selling", '{"views":false}');
+    expect(movedFrom("exuvia-canvas:wf", "exuvia-canvas:Put selling")).toBe("exuvia-canvas:wf");
+    expect(store.get("exuvia-canvas:wf")).toBe('{"views":false}');
+    expect(store.has("exuvia-canvas:Put selling")).toBe(false);
+  });
+
+  it("keeps what the id already has", () => {
+    store.set("exuvia-canvas:wf", "new");
+    store.set("exuvia-canvas:Old", "old");
+    movedFrom("exuvia-canvas:wf", "exuvia-canvas:Old");
+    expect(store.get("exuvia-canvas:wf")).toBe("new");
+  });
+
+  it("leaves a key alone when the name is the id", () => {
+    store.set("exuvia-canvas:wf", "kept");
+    movedFrom("exuvia-canvas:wf", "exuvia-canvas:wf");
+    expect(store.get("exuvia-canvas:wf")).toBe("kept");
   });
 });

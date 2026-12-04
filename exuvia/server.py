@@ -356,6 +356,10 @@ class TemplateApply(BaseModel):
     template: str
 
 
+class ProjectRename(BaseModel):
+    name: str  # the display name; empty: back to the id
+
+
 @dataclass
 class Ctx:
     """One loaded project: its workspace and its agent."""
@@ -3037,6 +3041,21 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
             raise HTTPException(409, str(e)) from e
         ctx = await hub.get(project)
         return {"id": project, "name": ctx.ws.project.name, "nodes": sorted(p.stem for p in ctx.ws.project.node_files())}
+
+    @app.patch("/api/projects/{project}", dependencies=[Depends(_origin)])
+    async def project_rename(project: str, body: ProjectRename) -> dict[str, Any]:
+        """Rename the project: its display name, which lists, the app bar and
+        mail show. Its id (its folder and URL) stays, and so do its links,
+        sharing, group and outputs. Anyone who can edit it; the change is a
+        save in its code history (``exuvia.json``)."""
+        await asyncio.to_thread(require, project, "editor")
+        ctx = await hub.get(project)
+        try:
+            await asyncio.to_thread(ctx.ws.set_settings, name=body.name)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        await asyncio.to_thread(note_use, project, "editor")
+        return {"id": project, "name": ctx.ws.project.name}
 
     @app.delete("/api/projects/{project}")
     async def project_delete(project: str) -> dict[str, Any]:

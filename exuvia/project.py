@@ -27,6 +27,10 @@ PARAM_TYPES = ("date", "string", "number", "boolean")
 # Shared helper modules: plain Python under ``lib/`` that nodes import
 # (``from lib.stats import weighted_corr``). They are the only project files
 # besides nodes that the API, the agent and outside tools may write.
+# A project's display name (exuvia.json `name`): what lists and the app bar
+# show. Its id (the folder, the URL) never changes; the name can.
+NAME_MAX = 100
+_NAME_BAD = re.compile(r"[\x00-\x1f\x7f\u2028\u2029]")
 HELPER_DIR = "lib"
 HELPER_MAX_BYTES = 512 * 1024
 _MODULE_PART = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -258,6 +262,18 @@ class Graph:
         except ValueError:
             return {n for n in self.nodes if n in self.ancestors(n)}
 
+
+
+def clean_name(name: str) -> str:
+    """A display name as it is stored: without the spaces around it. Empty
+    means none (the project shows its id). ValueError for one longer than
+    NAME_MAX or with a line break or other control character in it."""
+    name = name.strip()
+    if _NAME_BAD.search(name):
+        raise ValueError("a project name is one line, without tabs or control characters")
+    if len(name) > NAME_MAX:
+        raise ValueError(f"a project name is at most {NAME_MAX} characters (this one is {len(name)})")
+    return name
 
 class Project:
     """A exuvia project rooted at a directory containing ``nodes/``."""

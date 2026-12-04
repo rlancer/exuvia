@@ -37,10 +37,11 @@ import { useMe } from "./useMe";
 import { useColorMode } from "./theme/colorMode";
 import { Brand, Mark } from "./Brand";
 import { AppDialog } from "./ui/AppDialog";
-import { IconFolder, IconKey, IconMoon, IconPlus, IconShare, IconSpark, IconSun, IconTrash } from "./icons";
+import { IconFolder, IconKey, IconMoon, IconPencil, IconPlus, IconShare, IconSpark, IconSun, IconTrash } from "./icons";
 import { HubNav, workbenchUrl as workbench } from "./HubNav";
 import { Toasts } from "./toast";
 import { isProjectSort, recentWork, SORT_LABEL, sortProjects, type ProjectSort } from "./projectOrder";
+import { RenameDialog } from "./RenameDialog";
 import { ago } from "./util";
 
 /** A project id from what is typed in the id field: spaces and other characters become `-`. */
@@ -99,6 +100,7 @@ export default function Hub() {
   const [newIn, setNewIn] = useState<string | null>(() => new URLSearchParams(location.search).get("new"));
   const [deleting, setDeleting] = useState<HubProject | null>(null);
   const [sharing, setSharing] = useState<HubProject | null>(null);
+  const [renaming, setRenaming] = useState<HubProject | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<ProjectSort>(keptSort);
   const [connecting, setConnecting] = useState(false);
@@ -198,6 +200,8 @@ export default function Hub() {
   const recent = recentWork(all);
   const showRecent = recent.length > 0 && all.length > recent.length;
   const canDelete = owns;
+  /** Renaming is editing: the name is in the project's exuvia.json. */
+  const canRename = (p: HubProject) => !listing?.sharing || p.access === "owner" || p.access === "editor";
   const someDeletable = projects.some(canDelete);
   useEffect(() => {
     document.title = "Projects · exuvia";
@@ -270,6 +274,16 @@ export default function Hub() {
       endContent={
         listing?.sharing || canDelete(p) ? (
           <HStack gap={0.5} vAlign="center">
+            {canRename(p) && (
+              <IconButton
+                variant="ghost"
+                size="sm"
+                label={`Rename ${p.id}`}
+                tooltip="Rename: the id and its links stay"
+                icon={<IconPencil />}
+                onClick={() => setRenaming(p)}
+              />
+            )}
             {canGroup(p) && (
               <IconButton
                 variant="ghost"
@@ -526,6 +540,17 @@ export default function Hub() {
             setGrouping(null);
             load();
           }}
+        />
+      )}
+      {renaming && (
+        <RenameDialog
+          id={renaming.id}
+          name={renaming.name || renaming.id}
+          save={async (name) => {
+            await hubApi.rename(renaming.id, name);
+            await load();
+          }}
+          onClose={() => setRenaming(null)}
         />
       )}
       {deleting && (

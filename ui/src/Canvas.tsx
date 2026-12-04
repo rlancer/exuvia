@@ -25,7 +25,7 @@ import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
-import { usePersisted } from "./ui/usePersisted";
+import { movedFrom, usePersisted } from "./ui/usePersisted";
 import type { GraphNode, NodeStage, Project, ProjectView } from "./api";
 import { ago, fmtNum, summary, until } from "./util";
 import { IconClock, IconCollapse, IconContents, IconLayers, IconPost, IconUncollapse, IconWindow } from "./icons";
@@ -234,8 +234,8 @@ const NO_PREFS: Prefs = { collapsed: [], views: true, activity: null, contents: 
 /** What is stored, over the defaults: an older version may have stored fewer of them. */
 const acceptPrefs = (v: unknown): Prefs | undefined => (v && typeof v === "object" && !Array.isArray(v) ? { ...NO_PREFS, ...(v as Partial<Prefs>) } : undefined);
 
-function usePrefs(project: string): [Prefs, (p: Partial<Prefs>) => void] {
-  const [prefs, setPrefs] = usePersisted(`exuvia-canvas:${project}`, NO_PREFS, acceptPrefs);
+function usePrefs(project: Project): [Prefs, (p: Partial<Prefs>) => void] {
+  const [prefs, setPrefs] = usePersisted(movedFrom(`exuvia-canvas:${project.id}`, `exuvia-canvas:${project.name}`), NO_PREFS, acceptPrefs);
   const update = useCallback((p: Partial<Prefs>) => setPrefs((old) => ({ ...old, ...p })), [setPrefs]);
   return [prefs, update];
 }
@@ -261,7 +261,7 @@ export function Canvas(props: {
   const nodes = project.nodes;
   const views = project.views;
   const stages = useMemo(() => project.stages ?? [], [project.stages]);
-  const [prefs, setPrefs] = usePrefs(project.name);
+  const [prefs, setPrefs] = usePrefs(project);
   const collapsed = useMemo(() => new Set(prefs.collapsed), [prefs.collapsed]);
   const [rfNodes, setRfNodes, onNodesChange] = useNodesState<Node>([]);
   const [rfEdges, setRfEdges, onEdgesChange] = useEdgesState<Edge>([]);

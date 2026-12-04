@@ -40,7 +40,7 @@ import { SearchField } from "./SearchField";
 import { HubNav } from "./HubNav";
 import { useColorMode } from "./theme/colorMode";
 import { Brand, Mark } from "./Brand";
-import { IconChevronDown, IconChevronRight, IconRerun, IconClock, IconClose, IconCode, IconCopy, IconDisk, IconDoc, IconFolder, IconGraph, IconKey, IconLayers, IconNotebook, IconPackage, IconSliders, IconSpark, IconTag, IconMoon, IconPlay, IconPlus, IconPost, IconShare, IconSun, IconWindow } from "./icons";
+import { IconChevronDown, IconChevronRight, IconRerun, IconClock, IconClose, IconCode, IconCopy, IconDisk, IconDoc, IconFolder, IconGraph, IconKey, IconLayers, IconNotebook, IconPackage, IconPencil, IconSliders, IconSpark, IconTag, IconMoon, IconPlay, IconPlus, IconPost, IconShare, IconSun, IconWindow } from "./icons";
 import type { Command } from "./commands";
 import { hubCommands, LazyCommandMenu, RECENT_PROJECTS, useCommandMenuOpen } from "./hubCommands";
 import { useMe } from "./useMe";
@@ -49,7 +49,7 @@ import { failed, Toasts } from "./toast";
 import { appViewOf } from "./appMode";
 import { barLayout } from "./barLayout";
 import { format, landing, parse, routeOf, type Layout, type Mode, type Route } from "./route";
-import { oneOf, usePersisted } from "./ui/usePersisted";
+import { movedFrom, oneOf, usePersisted } from "./ui/usePersisted";
 import { PresenceFaces } from "./Presence";
 import { onNode, others as othersOf, SESSION_ID, type PresenceSession } from "./presence";
 
@@ -65,6 +65,7 @@ function envOf(hash: string): { name?: string } | null {
 const Views = lazy(() => import("./Views").then((m) => ({ default: m.Views })));
 const ShareDialog = lazy(() => import("./Share").then((m) => ({ default: m.ShareDialog })));
 const ForkDialog = lazy(() => import("./ForkDialog").then((m) => ({ default: m.ForkDialog })));
+const RenameDialog = lazy(() => import("./RenameDialog").then((m) => ({ default: m.RenameDialog })));
 const NewNodeDialog = lazy(() => import("./NewNodeDialog").then((m) => ({ default: m.NewNodeDialog })));
 const PackagesDialog = lazy(() => import("./PackagesDialog").then((m) => ({ default: m.PackagesDialog })));
 const EnvDialog = lazy(() => import("./EnvDialog").then((m) => ({ default: m.EnvDialog })));
@@ -140,6 +141,7 @@ function Workbench() {
   const { canEdit, access: acc } = useAccess();
   const [sharing, setSharing] = useState(false);
   const [forking, setForking] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   // The view whose Share dialog a view asked for (`share()` in its code), to offer its app address first.
   const [shareView, setShareView] = useState<string | null>(null);
   // Sharing is managed through the hub's API, which a share link alone doesn't open.
@@ -338,8 +340,8 @@ function Workbench() {
   };
 
   const nodes = useMemo(() => project?.nodes ?? [], [project]);
-  const projectName = project?.name ?? null;
-  const [layoutKept, setLayoutKept] = usePersisted<Layout | null>(projectName ? `exuvia-graph-layout:${projectName}` : null, null, layouts);
+  const layoutKey = project ? movedFrom(`exuvia-graph-layout:${project.id}`, `exuvia-graph-layout:${project.name}`) : null;
+  const [layoutKept, setLayoutKept] = usePersisted<Layout | null>(layoutKey, null, layouts);
   const layout: Layout = layoutPicked ?? layoutKept ?? "canvas";
   const setLayout = useCallback(
     (l: Layout) => {
@@ -548,6 +550,7 @@ function Workbench() {
         },
       );
       add({ id: "packages", label: "Packages", group: "Actions", icon: <IconPackage />, keywords: ["install", "pip", "dependencies"], run: () => setPkgOpen(true) });
+      add(!!project && { id: "rename", label: "Rename project", group: "Actions", icon: <IconPencil />, keywords: ["name", "title"], run: () => setRenaming(true) });
       add({ id: "environment", label: "Environment variables", group: "Actions", icon: <IconKey />, keywords: ["env", "secrets", "keys"], run: () => setEnvOpen({}) });
     }
     add(canShare && { id: "share", label: "Share", group: "Actions", icon: <IconShare />, keywords: ["access", "invite"], run: () => setSharing(true) });
@@ -607,6 +610,16 @@ function Workbench() {
           {/* The project: its name, then what is done with it as a whole. */}
           <Brand home={HUB_PROJECT ? "/" : undefined}>{project?.name ?? "…"}</Brand>
           <HStack gap={1} vAlign="center">
+            {canEdit && project && (
+              <IconButton
+                variant="ghost"
+                size="sm"
+                label="Rename project"
+                tooltip="Rename: the id and its links stay"
+                icon={<IconPencil />}
+                onClick={() => setRenaming(true)}
+              />
+            )}
             <PresenceFaces others={present} />
             {canShare && (
               <Button
@@ -984,6 +997,17 @@ function Workbench() {
               setSharing(false);
               setShareView(null);
             }}
+          />
+        )}
+        {renaming && project && (
+          <RenameDialog
+            id={project.id}
+            name={project.name}
+            save={async (name) => {
+              await api.rename(name);
+              await refresh();
+            }}
+            onClose={() => setRenaming(false)}
           />
         )}
         {forking && HUB_PROJECT && <ForkDialog project={HUB_PROJECT} name={project?.name ?? HUB_PROJECT} onClose={() => setForking(false)} />}

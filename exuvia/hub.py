@@ -33,7 +33,7 @@ from . import envvars
 from .artifacts import artifact_store
 from .db import HUB_STORES, database_url, shared_database
 from .pool import WarmPool
-from .project import VIEW_DIR, Project
+from .project import VIEW_DIR, Project, clean_name
 from .store import Store, project_scope, stored_paths_at
 
 PROJECT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
@@ -231,6 +231,7 @@ class Hub:
         """A new project. With sharing on, ``owner`` (a user id; default: the
         signed-in person, nobody for the operator) owns it and ``access`` is
         what everyone else signed in gets (default: sharing.new_project_general)."""
+        name = clean_name(name) if name else None
         owner = self._new_owner(project_id, access, owner)
         target = self.root / project_id
         if target.exists():
@@ -300,6 +301,7 @@ class Hub:
 
         if not self.exists(source_id):
             raise KeyError(source_id)
+        name = clean_name(name) if name else None
         owner = self._new_owner(project_id, access, owner)
         target = self.root / project_id
         if target.exists():

@@ -420,6 +420,8 @@ export interface NodeStage {
 }
 
 export interface Project {
+  /** Its folder, and on a hub its URL: what stays when it is renamed. What this browser keeps for the project goes by it. */
+  id: string;
   name: string;
   root: string;
   params: ProjectParam[];
@@ -727,6 +729,8 @@ async function postData(post: string, node: string, part?: string): Promise<View
 export const api = {
   config: () => req<{ ai_enabled: boolean; model: string; project: string }>("GET", "/api/config"),
   project: (params?: Record<string, unknown>) => req<Project>("GET", `/api/project${paramsQuery(params)}`),
+  /** Rename the project (its display name; empty: its id). */
+  rename: (name: string) => req<Project>("PATCH", "/api/project", { name }),
   view: (name: string) => req<ViewSources>("GET", `/api/views/${name}`),
   /** Write one file of a view (`App.tsx`, `components/Chart.tsx`, `view.json`); answers the view as listed. */
   saveViewFile: (name: string, path: string, source: string) =>
@@ -1415,6 +1419,9 @@ export const hubApi = {
   /** `group`: a group the caller edits, to create the project in. */
   create: async (b: { id: string; name?: string; template?: string; access?: GeneralAccess; group?: string }) =>
     (await sendTo("POST", "/api/projects", b)).json() as Promise<{ id: string; name: string; group?: GroupRef | null }>,
+  /** Rename a project: its display name (empty: its id). The id stays. */
+  rename: async (id: string, name: string) =>
+    (await sendTo("PATCH", `/api/projects/${encodeURIComponent(id)}`, { name })).json() as Promise<{ id: string; name: string }>,
   remove: async (id: string) => {
     await sendTo("DELETE", `/api/projects/${encodeURIComponent(id)}`);
   },

@@ -74,6 +74,25 @@ def test_create_from_template_list_delete(hub):
     assert hub.get("/api/projects").json()["projects"] == []
 
 
+def test_rename_keeps_the_id(hub):
+    hub.post("/api/projects", json={"id": "wf", "name": "Put selling", "template": "dated"})
+    r = hub.patch("/api/projects/wf", json={"name": " Covered calls "})
+    assert r.status_code == 200 and r.json() == {"id": "wf", "name": "Covered calls"}
+    assert [(p["id"], p["name"]) for p in hub.get("/api/projects").json()["projects"]] == [("wf", "Covered calls")]
+    snap = hub.get("/p/wf/api/project").json()
+    assert snap["id"] == "wf" and snap["name"] == "Covered calls"
+    [rev, *_] = hub.get("/p/wf/api/code/revisions").json()
+    assert rev["path"] == "exuvia.json" and rev["origin"] == "api"
+    assert hub.patch("/api/projects/wf", json={"name": "a\nb"}).status_code == 400
+    assert hub.patch("/api/projects/wf", json={"name": "x" * 101}).status_code == 400
+    assert hub.patch("/api/projects/nope", json={"name": "x"}).status_code == 404
+    assert hub.patch("/api/projects/wf", json={"name": ""}).json()["name"] == "wf"
+    # The same checks when a project is made or copied.
+    assert hub.post("/api/projects", json={"id": "wf_2", "name": "a\nb"}).status_code == 400
+    assert not (hub.get("/api/projects").json()["projects"][1:])
+    assert hub.post("/api/projects/wf/fork", json={"id": "copy", "name": "x" * 101}).status_code == 400
+
+
 def test_apply_template_replaces_code_and_keeps_history(tmp_path, hub):
     hub.post("/api/projects", json={"id": "wf", "name": "Kept name", "template": "dated"})
     base = "/p/wf/api"

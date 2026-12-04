@@ -804,6 +804,22 @@ TOOL_SPECS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "rename_project",
+        "read_only": False,
+        "handler": "_tool_rename_project",
+        "description": (
+            "Change the project's display name, as lists and the workbench show it. Only when the user asked "
+            "for it. The project's id (its folder and URL) does not change, so links, sharing and outputs stay "
+            "as they are. An empty name shows the id instead."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"name": {"type": "string", "description": "the new name: one line, at most 100 characters"}},
+            "required": ["name"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "list_runs",
         "read_only": True,
         "handler": "_tool_list_runs",
@@ -1625,6 +1641,15 @@ class Agent:
         if readers:
             out["still_declared_by"] = readers
         return True, json.dumps(out), {}
+
+    def _tool_rename_project(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
+        ws = self.ws
+        before = ws.project.name
+        try:
+            ws.set_settings(name=args["name"])
+        except ValueError as e:
+            return False, str(e), {}
+        return True, json.dumps({"id": ws.project.root.name, "name": ws.project.name, "was": before}), {}
 
     def _tool_read_timeline(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
         ws = self.ws
