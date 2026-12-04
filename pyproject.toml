@@ -30,6 +30,10 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+# exuvia.chart: Vega-Lite charts drawn as pictures for an email, without a
+# browser (exuvia/mail.py). A project whose nodes chart lists it in its own
+# packages; this extra is for installs that run nodes in exuvia's environment.
+charts = ["vl-convert-python>=1.7"]
 # EXUVIA_DB=postgresql://... (see exuvia/db.py)
 postgres = ["psycopg[binary]>=3.2"]
 # The MCP SDK is a core dependency now; the extra stays so that

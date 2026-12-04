@@ -109,7 +109,7 @@ jobs:
       - name: Python tests
         env:
           EXUVIA_TEST_POSTGRES_URL: postgresql://postgres:ci@127.0.0.1:5432/postgres
-        run: uv sync --extra dev --extra postgres --python 3.12 && uv run --with pytest-xdist==3.8.0 pytest -q -n auto
+        run: uv sync --extra dev --extra postgres --extra charts --python 3.12 && uv run --with pytest-xdist==3.8.0 pytest -q -n auto
 
       # The bun version matches mise.toml; the cache is bun's package cache,
       # keyed on the lockfile.
