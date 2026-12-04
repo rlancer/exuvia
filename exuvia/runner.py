@@ -130,8 +130,9 @@ def _as_frame(value: Any) -> Any:
     polars become a pyarrow Table (see ``_as_arrow``), so their column types
     reach the Parquet file as they are: through pandas, an integer column
     with a null would turn float64, and decimals, nested types and time
-    zones could change too. Anything else with ``to_pandas`` goes through
-    pandas."""
+    zones could change too. A lazy frame or a table from another library
+    is made one of those first (see ``_materialized``). Anything else with
+    ``to_pandas`` goes through pandas."""
     import pandas as pd
 
     if isinstance(value, pd.DataFrame):
@@ -140,6 +141,7 @@ def _as_frame(value: Any) -> Any:
         return value.to_frame()
     if isinstance(value, type):
         return None
+    value = _materialized(value)
     table = _as_arrow(value)
     if table is not None:
         return table
@@ -147,6 +149,47 @@ def _as_frame(value: Any) -> Any:
         out = value.to_pandas()
         return out.to_frame() if isinstance(out, pd.Series) else out
     return None
+
+
+def _is_lazy_polars(value: Any) -> bool:
+    """A polars LazyFrame: a query plan with no data until ``collect()``."""
+    return (
+        type(value).__module__.partition(".")[0] == "polars"
+        and not hasattr(value, "to_arrow")
+        and callable(getattr(value, "collect", None))
+    )
+
+
+def _exports_arrow(value: Any) -> bool:
+    """Whether ``value`` hands out its data through the Arrow PyCapsule
+    interface (a DuckDB relation, a nanoarrow or arro3 table, ...), and is
+    not one of the libraries ``_as_frame`` reads directly."""
+    if type(value).__module__.partition(".")[0] in ("pandas", "pyarrow", "polars"):
+        return False
+    return hasattr(type(value), "__arrow_c_stream__") or hasattr(type(value), "__arrow_c_array__")
+
+
+def _materialized(value: Any) -> Any:
+    """A polars LazyFrame collected into a DataFrame, and any other object
+    that exports Arrow data (``_exports_arrow``) read into a pyarrow Table,
+    so its column types reach Parquet as they are. A stream of a type other
+    than a struct (one column, not a table) is column ``0``, as an unnamed
+    pyarrow array is. Anything else is returned as it was."""
+    if _is_lazy_polars(value):
+        return value.collect()
+    if not _exports_arrow(value):
+        return value
+    import pyarrow as pa
+
+    # Read the stream once (a DuckDB relation runs its query each time),
+    # then decide whether it is a table: pa.table() refuses a non-struct one.
+    if hasattr(type(value), "__arrow_c_stream__"):
+        data = pa.chunked_array(value)
+    else:
+        data = pa.array(value)
+    if pa.types.is_struct(data.type):
+        return pa.Table.from_struct_array(data)
+    return pa.table({"0": data})
 
 
 def _as_arrow(value: Any) -> Any:
@@ -238,7 +281,9 @@ def _is_table(value: Any) -> bool:
     """Whether ``_as_frame`` would make a table of ``value``, without converting it."""
     import pandas as pd
 
-    return isinstance(value, (pd.DataFrame, pd.Series)) or (hasattr(value, "to_pandas") and not isinstance(value, type))
+    if isinstance(value, type):
+        return False
+    return isinstance(value, (pd.DataFrame, pd.Series)) or hasattr(value, "to_pandas") or _is_lazy_polars(value) or _exports_arrow(value)
 
 
 def _json_default(obj: Any) -> Any:

@@ -134,3 +134,70 @@ def test_a_polars_frame_keeps_its_types(tmp_path):
     assert schema.field("when").type == pa.timestamp("us", "UTC")
     series = runner.save_artifact(pl.Series("n", [1, None], dtype=pl.Int16), tmp_path / "series")
     assert series["schema"] == [{"name": "n", "type": "int16"}]
+
+
+class ArrowStream:
+    """A table from a library exuvia does not know, that only exports Arrow
+    through the PyCapsule interface (as nanoarrow or arro3 do)."""
+
+    def __init__(self, data):
+        self.data = data
+        self.reads = 0
+
+    def __arrow_c_stream__(self, requested_schema=None):
+        self.reads += 1
+        return self.data.__arrow_c_stream__(requested_schema)
+
+
+class ArrowArray:
+    def __init__(self, data):
+        self.data = data
+
+    def __arrow_c_array__(self, requested_schema=None):
+        return self.data.__arrow_c_array__(requested_schema)
+
+
+def test_any_arrow_exporting_table_keeps_its_types(tmp_path):
+    table = pa.table({"small": pa.array([1, None], pa.int16()), "amount": pa.array([Decimal("1.50"), None], pa.decimal128(10, 2))})
+    direct = runner.save_artifact(table, tmp_path / "direct")
+
+    stream = ArrowStream(table)
+    out = runner.save_artifact(stream, tmp_path / "stream")
+    assert out["kind"] == "table" and out["rows"] == 2
+    assert out["artifact_id"] == direct["artifact_id"]  # the same bytes as the pyarrow table itself
+    assert stream.reads == 1  # read once: a DuckDB relation runs its query each time
+    assert runner.save_artifact(ArrowArray(table.to_batches()[0]), tmp_path / "array")["artifact_id"] == direct["artifact_id"]
+
+    # One column rather than a table is column "0", as an unnamed pyarrow array is.
+    col = runner.save_artifact(ArrowStream(pa.chunked_array([[1, None]], pa.int16())), tmp_path / "col")
+    assert col["schema"] == [{"name": "0", "type": "int16"}]
+    # An empty table keeps its columns.
+    empty = runner.save_artifact(ArrowStream(table.slice(0, 0)), tmp_path / "empty")
+    assert empty["rows"] == 0 and [c["name"] for c in empty["schema"]] == ["small", "amount"]
+
+    # It is a table as a part of several outputs, and when pushed.
+    multi = runner.save_artifact({"t": ArrowStream(table), "meta": {"n": 2}}, tmp_path / "multi")
+    assert multi["kind"] == "multi" and multi["schema"][0]["rows"] == 2
+    assert encode(ArrowStream(table)) == encode(table)
+
+
+def test_a_node_can_return_a_duckdb_relation(tmp_path):
+    py(
+        tmp_path, "rel",
+        body="import duckdb\n    return duckdb.sql(\"select 1::smallint as small, 2.50::decimal(10, 2) as amount union all select null, null\")",
+    )
+    py(tmp_path, "reads", params="rel", body="return rel")  # a pandas node downstream still gets a DataFrame
+    ws = Workspace(tmp_path)
+    finals = run(ws, ["rel", "reads"])
+    assert {n: r["status"] for n, r in finals.items()} == {"rel": "success", "reads": "success"}
+    assert finals["rel"]["rows"] == 2
+    assert ws.status()["rel"]["schema"] == [{"name": "small", "type": "int16"}, {"name": "amount", "type": "decimal128(10, 2)"}]
+
+
+def test_a_polars_lazy_frame_is_collected(tmp_path):
+    pl = pytest.importorskip("polars")
+    lazy = pl.LazyFrame({"small": pl.Series([1, None], dtype=pl.Int16)}).with_columns(double=pl.col("small") * 2)
+    out = runner.save_artifact(lazy, tmp_path / "lazy")
+    assert out["kind"] == "table" and out["rows"] == 2
+    assert out["schema"] == [{"name": "small", "type": "int16"}, {"name": "double", "type": "int16"}]
+    assert runner.save_artifact({"t": lazy}, tmp_path / "multi")["kind"] == "multi"
