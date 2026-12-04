@@ -185,6 +185,13 @@ class AppStore(HubRecordStore):
             (self.scope, project),
         )
 
+    def all(self) -> list[dict[str, Any]]:
+        """Every name on the hub, for the admin page."""
+        return self._q(
+            "select name, project, view, created_at, created_by from project_apps where scope=? order by name",
+            (self.scope,),
+        )
+
     def put(self, project: str, name: str, view: str, by: str | None = None, now: float | None = None) -> dict[str, Any]:
         """Give ``view`` of ``project`` the name, or point the project's name
         at another of its views. ValueError: a bad name, or another

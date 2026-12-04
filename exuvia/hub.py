@@ -176,6 +176,11 @@ class Hub:
         ctx = self._ctxs.get(project_id)
         return (ctx.ws.project if ctx else Project(self.root / project_id)).name
 
+    def view_names(self, project_id: str) -> list[str]:
+        """The project's views, read from its folder when it isn't loaded."""
+        ctx = self._ctxs.get(project_id)
+        return (ctx.ws.project if ctx else Project(self.root / project_id)).view_names()
+
     def templates(self) -> list[str]:
         if not self.templates_dir or not self.templates_dir.is_dir():
             return []
