@@ -13,10 +13,10 @@ import { pixel, proportional, Table, useTableSortable, useTableSortableState, ty
 import { Text } from "@astryxdesign/core/Text";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { VStack } from "@astryxdesign/core/VStack";
-import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { adminApi, type HubListing, type HubStorage, type HubStorageKind } from "./api";
 import { files } from "./Storage";
 import { ago, fmtBytes, fmtNum } from "./util";
+import { useNarrowSection } from "./narrowSection";
 
 /** Below this share of the disk free, the page warns. */
 export const LOW_DISK = 0.1;
@@ -92,7 +92,7 @@ export function HubStoragePanel(props: { listing: HubListing; people: boolean; s
   const [data, setData] = useState<HubStorage | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const narrow = useMediaQuery("(max-width: 800px)");
+  const narrow = useNarrowSection();
   const live = useRef(true);
   useEffect(() => {
     live.current = true;

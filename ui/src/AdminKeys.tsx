@@ -13,11 +13,11 @@ import { pixel, proportional, Table, useTableSortable, useTableSortableState, ty
 import { Text } from "@astryxdesign/core/Text";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { VStack } from "@astryxdesign/core/VStack";
-import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { dataKeysApi, type DataKeysUsage, type KeyUsage } from "./api";
 import { notifyError } from "./toast";
 import { IconTrash } from "./icons";
 import { ago, fmtNum } from "./util";
+import { useNarrowSection } from "./narrowSection";
 
 /** Requests, queries and failures, however long a span. */
 type Counted = Pick<KeyUsage, "requests" | "queries" | "errors">;
@@ -71,7 +71,7 @@ export function ApiKeysPanel(props: { people: boolean; self: string | null }) {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [revoking, setRevoking] = useState<KeyRow | null>(null);
-  const narrow = useMediaQuery("(max-width: 800px)");
+  const narrow = useNarrowSection();
   const live = useRef(true);
   useEffect(() => {
     live.current = true;

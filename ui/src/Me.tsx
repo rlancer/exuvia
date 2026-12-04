@@ -23,6 +23,7 @@ import { ago } from "./util";
 import { AppDialog } from "./ui/AppDialog";
 import { IconKey, IconSliders, IconSpark, IconUser } from "./icons";
 import { useMe } from "./useMe";
+import { useNarrowSection } from "./narrowSection";
 
 /**
  * The signed-in person's account menu (EXUVIA_AUTH=headers), at the end of
@@ -135,6 +136,8 @@ export function UsersPanel(props: { self: string | null }) {
   const isSelf = (u: UserRow) => u.id === props.self;
   const locked = (u: UserRow) => u.pinned_admin || isSelf(u);
   const dim = (u: UserRow) => (u.disabled ? "disabled" : undefined);
+  // In a narrow section (or on a phone) the email goes under the name, so the table fits without scrolling sideways.
+  const narrow = useNarrowSection();
 
   const columns: TableColumn<Row>[] = [
     {
@@ -142,24 +145,35 @@ export function UsersPanel(props: { self: string | null }) {
       header: "Name",
       width: proportional(1, { minWidth: 120 }),
       renderCell: (u) => (
-        <Tooltip content={u.identities.map((i) => `${i.method}: ${i.subject}`).join("\n")} isEnabled={u.identities.length > 0}>
-          <Text weight="medium" color={dim(u)} hasStrikethrough={u.disabled} maxLines={1}>
-            {u.name}
-            {isSelf(u) ? " (you)" : ""}
-          </Text>
-        </Tooltip>
+        <VStack gap={0}>
+          <Tooltip content={u.identities.map((i) => `${i.method}: ${i.subject}`).join("\n")} isEnabled={u.identities.length > 0}>
+            <Text weight="medium" color={dim(u)} hasStrikethrough={u.disabled} maxLines={1}>
+              {u.name}
+              {isSelf(u) ? " (you)" : ""}
+            </Text>
+          </Tooltip>
+          {narrow && u.email && (
+            <Text type="supporting" color={dim(u) ?? "secondary"} maxLines={1}>
+              {u.email}
+            </Text>
+          )}
+        </VStack>
       ),
     },
-    {
-      key: "email",
-      header: "Email",
-      width: proportional(1.15, { minWidth: 120 }),
-      renderCell: (u) => (
-        <Text color={dim(u) ?? "secondary"} maxLines={1}>
-          {u.email ?? ""}
-        </Text>
-      ),
-    },
+    ...(narrow
+      ? []
+      : [
+          {
+            key: "email",
+            header: "Email",
+            width: proportional(1.15, { minWidth: 120 }),
+            renderCell: (u: Row) => (
+              <Text color={dim(u) ?? "secondary"} maxLines={1}>
+                {u.email ?? ""}
+              </Text>
+            ),
+          },
+        ]),
     {
       key: "role",
       header: "Role",

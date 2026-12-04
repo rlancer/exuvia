@@ -14,12 +14,12 @@ import { pixel, proportional, Table, useTableSortable, useTableSortableState, ty
 import { Text } from "@astryxdesign/core/Text";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { VStack } from "@astryxdesign/core/VStack";
-import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { adminApi, appsApi, type AdminApp } from "./api";
 import { workbenchUrl } from "./HubNav";
 import { IconTrash } from "./icons";
 import { notifyError } from "./toast";
 import { ago } from "./util";
+import { useNarrowSection } from "./narrowSection";
 
 /** An address as a table row: flat, so the table sorts on any column. */
 type AppRow = AdminApp & { host: string; opens: string; by: string };
@@ -34,7 +34,7 @@ export function AppAddressesPanel(props: { people: boolean; self: string | null 
   const [data, setData] = useState<{ domain: string | null; apps: AdminApp[] } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [removing, setRemoving] = useState<AppRow | null>(null);
-  const narrow = useMediaQuery("(max-width: 800px)");
+  const narrow = useNarrowSection();
   const live = useRef(true);
   useEffect(() => {
     live.current = true;
@@ -129,7 +129,7 @@ export function AppAddressesPanel(props: { people: boolean; self: string | null 
           </VStack>
           {a.missing && (
             <Tooltip content={a.project_name === null ? "The project is gone" : "The view was renamed or deleted: the address shows nothing"}>
-              <Badge variant="warning" label="Missing" />
+              <Badge variant="warning" label="Missing" xstyle={styles.keep} />
             </Tooltip>
           )}
         </HStack>
@@ -211,5 +211,7 @@ export function AppAddressesPanel(props: { people: boolean; self: string | null 
 
 const styles = stylex.create({
   grow: { flexGrow: 1, minWidth: 0 },
+  // The badge keeps its word; the project's name beside it is what truncates.
+  keep: { flexShrink: 0 },
   table: { minWidth: 0 },
 });

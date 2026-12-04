@@ -65,6 +65,7 @@ import {
   IconUser,
   IconWindow,
 } from "./icons";
+import { NarrowSection, useNarrowSection, WIDE_SECTION } from "./narrowSection";
 
 /** The admin page's sections, in the order the admin panel's nav lists them. */
 export type AdminSection = "overview" | "users" | "projects" | "storage" | "keys" | "apps" | "variables" | "mcp" | "backup" | "server";
@@ -122,6 +123,16 @@ export default function AdminPage() {
   const tabbed = useMediaQuery("(max-width: 1100px)");
   // The section scrolls on its own, beside the hub's left nav and the panel's nav.
   const scroller = useRef<HTMLDivElement>(null);
+  // Whether the section is too narrow for its tables' wide layouts, measured: the navs beside it take a width the viewport doesn't tell.
+  const [narrow, setNarrow] = useState<boolean | null>(null);
+  const sized = useRef<ResizeObserver | null>(null);
+  const measure = useCallback((el: HTMLElement | null) => {
+    sized.current?.disconnect();
+    sized.current = null;
+    if (!el) return;
+    sized.current = new ResizeObserver(([e]) => setNarrow(e.contentRect.width < WIDE_SECTION));
+    sized.current.observe(el);
+  }, []);
 
   const load = useCallback(
     () =>
@@ -213,23 +224,25 @@ export default function AdminPage() {
     );
   else
     body = (
-      <main {...stylex.props(styles.main)}>
-        <VStack gap={6}>
-          <VStack gap={1}>
-            <Heading level={1}>{SECTIONS[shown].title}</Heading>
-            <Text color="secondary">{SECTIONS[shown].about}</Text>
+      <main ref={measure} {...stylex.props(styles.main)}>
+        <NarrowSection.Provider value={narrow}>
+          <VStack gap={6}>
+            <VStack gap={1}>
+              <Heading level={1}>{SECTIONS[shown].title}</Heading>
+              <Text color="secondary">{SECTIONS[shown].about}</Text>
+            </VStack>
+            {shown === "overview" && <Overview listing={listing} people={people} onGo={go} />}
+            {shown === "users" && <UsersPanel self={who?.user?.uid ?? null} />}
+            {shown === "projects" && <Projects listing={listing} people={people} self={who?.user?.uid ?? null} onChanged={load} />}
+            {shown === "storage" && <HubStoragePanel listing={listing} people={people} self={who?.user?.uid ?? null} />}
+            {shown === "keys" && <ApiKeysPanel people={people} self={who?.user?.uid ?? null} />}
+            {shown === "apps" && <AppAddressesPanel people={people} self={who?.user?.uid ?? null} />}
+            {shown === "variables" && <HubVariablesPanel canEdit />}
+            {shown === "mcp" && <McpPresetsPanel />}
+            {shown === "backup" && <Backup onRestored={load} />}
+            {shown === "server" && <ServerSettings />}
           </VStack>
-          {shown === "overview" && <Overview listing={listing} people={people} onGo={go} />}
-          {shown === "users" && <UsersPanel self={who?.user?.uid ?? null} />}
-          {shown === "projects" && <Projects listing={listing} people={people} self={who?.user?.uid ?? null} onChanged={load} />}
-          {shown === "storage" && <HubStoragePanel listing={listing} people={people} self={who?.user?.uid ?? null} />}
-          {shown === "keys" && <ApiKeysPanel people={people} self={who?.user?.uid ?? null} />}
-          {shown === "apps" && <AppAddressesPanel people={people} self={who?.user?.uid ?? null} />}
-          {shown === "variables" && <HubVariablesPanel canEdit />}
-          {shown === "mcp" && <McpPresetsPanel />}
-          {shown === "backup" && <Backup onRestored={load} />}
-          {shown === "server" && <ServerSettings />}
-        </VStack>
+        </NarrowSection.Provider>
       </main>
     );
 
@@ -401,12 +414,15 @@ function Projects(props: { listing: HubListing; people: boolean; self: string | 
   const [deleting, setDeleting] = useState<HubProject | null>(null);
   const projects = [...props.listing.projects].sort((a, b) => (b.changed_at ?? 0) - (a.changed_at ?? 0));
   const shares = !!props.listing.sharing;
+  // In a narrow section who else gets in goes under the owner, so the table fits without scrolling sideways.
+  const narrow = useNarrowSection();
+  const access = (p: ProjectRow) => (p.general === "private" ? (p.shared ? "shared" : "private") : p.general ? `can ${p.general}` : "");
 
   const columns: TableColumn<ProjectRow>[] = [
     {
       key: "name",
       header: "Project",
-      width: proportional(1.4, { minWidth: 160 }),
+      width: proportional(1.4, { minWidth: narrow ? 140 : 160 }),
       renderCell: (p) => (
         <VStack gap={0}>
           <Text weight="medium" maxLines={1}>
@@ -424,25 +440,38 @@ function Projects(props: { listing: HubListing; people: boolean; self: string | 
           {
             key: "owner",
             header: "Owner",
-            width: proportional(1, { minWidth: 110 }),
+            width: proportional(1, { minWidth: narrow ? 100 : 110 }),
             renderCell: (p: ProjectRow) => (
-              <Text color={p.owner ? undefined : "secondary"} maxLines={1}>
-                {p.owner ? (p.owner.id === props.self ? `${p.owner.name} (you)` : p.owner.name) : "nobody"}
-              </Text>
-            ),
-          },
-          {
-            key: "general",
-            header: "Everyone else",
-            width: pixel(130),
-            renderCell: (p: ProjectRow) => (
-              <Tooltip content={p.general ? GENERAL_LABEL[p.general] : ""} isEnabled={!!p.general}>
-                <Text color="secondary" maxLines={1}>
-                  {p.general === "private" ? (p.shared ? "shared" : "private") : p.general ? `can ${p.general}` : ""}
+              <VStack gap={0}>
+                <Text color={p.owner ? undefined : "secondary"} maxLines={1}>
+                  {p.owner ? (p.owner.id === props.self ? `${p.owner.name} (you)` : p.owner.name) : "nobody"}
                 </Text>
-              </Tooltip>
+                {narrow && access(p) && (
+                  <Tooltip content={p.general ? GENERAL_LABEL[p.general] : ""} isEnabled={!!p.general}>
+                    <Text type="supporting" color="secondary" maxLines={1}>
+                      {access(p)}
+                    </Text>
+                  </Tooltip>
+                )}
+              </VStack>
             ),
           },
+          ...(narrow
+            ? []
+            : [
+                {
+                  key: "general",
+                  header: "Everyone else",
+                  width: pixel(130),
+                  renderCell: (p: ProjectRow) => (
+                    <Tooltip content={p.general ? GENERAL_LABEL[p.general] : ""} isEnabled={!!p.general}>
+                      <Text color="secondary" maxLines={1}>
+                        {access(p)}
+                      </Text>
+                    </Tooltip>
+                  ),
+                },
+              ]),
         ]
       : []),
     {
@@ -581,8 +610,8 @@ type SettingRow = Pick<AdminSetting, keyof AdminSetting> & { id: string };
 function ServerSettings() {
   const [groups, setGroups] = useState<{ title: string; items: AdminSetting[] }[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  // On a phone the variable goes under the setting's name, so the table fits without scrolling sideways.
-  const narrow = useMediaQuery("(max-width: 800px)");
+  // In a narrow section the variable goes under the setting's name, so the table fits without scrolling sideways.
+  const narrow = useNarrowSection();
   useEffect(() => {
     adminApi
       .settings()
@@ -689,7 +718,8 @@ const NARROW = "@media (max-width: 800px)";
 
 const styles = stylex.create({
   // The bar on top, then the hub's left nav, the admin panel's nav and the section, each scrolling on its own.
-  page: { display: "grid", gridTemplateRows: "auto minmax(0, 1fr)", height: "100dvh" },
+  // One column as wide as the screen: an `auto` one would grow to the content's widest line (the row of tabs under 1100px) and widen the page.
+  page: { display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gridTemplateRows: "auto minmax(0, 1fr)", height: "100dvh" },
   body: { display: "flex", minHeight: 0 },
   scroll: { flexGrow: 1, minWidth: 0, overflowY: "auto" },
   bar: {
