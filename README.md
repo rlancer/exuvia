@@ -4652,6 +4652,7 @@ mise run ui-typecheck # tsc over the UI (CI's `bun run build` runs it too)
 mise run test
 mise run ui-test   # views runtime unit tests (Vitest)
 mise run e2e       # build the container image and drive a hub in it over HTTP
+mise run e2e-email # a node's email with a chart and a view's picture, through a hub, Chrome and a mail catcher
 mise run agent-e2e # hand the setup prompt to a coding agent and check its work
 mise run lint-actions # actionlint + shellcheck over .github/workflows
 mise run site-dev   # the website on :4380
@@ -4746,6 +4747,19 @@ a deployment of your own:
 `E2E_URL=http://localhost:7420 E2E_TOKEN=change-me python tests/e2e/container_e2e.py`
 creates two projects, runs the example graph, checks the outputs and deletes
 both again.
+
+`mise run e2e-email` (`tests/e2e/email_e2e.py`) checks what a node emails,
+pictures and all, through real parts: a hub with sign-in on, a headless
+Chrome (`chromedp/headless-shell`, as in `deploy/compose.yaml`) and a mail
+catcher (Mailpit), each in a container on one network. A node added to the
+markets project emails a chart and the `vol_board` view with `picture=True`;
+run over the API as a signed-in person, it sends them its test copy, which
+the script reads back from Mailpit: two inline pictures the HTML shows (the
+whole view, and the chart the browser drew), the run's log, and the share
+link the browser used gone again. `E2E_LOCAL=1` runs the hub from this
+checkout instead of building the image; `E2E_OUT=<folder>` keeps the email
+as `email.eml` to open in a mail app. CI does not run it on its own: start
+the "E2E: email" workflow from the Actions tab when a change needs it.
 
 ### The website
 

@@ -1,0 +1,35 @@
+name: "E2E: email"
+
+# tests/e2e/email_e2e.py against the image built from the chosen branch: a
+# hub with sign-in on, a headless Chrome and a mail catcher, a node's email
+# with a chart and a view's picture checked as it arrives. It takes a few
+# minutes and pulls two more images, so it runs only when started by hand
+# (Actions → "E2E: email" → Run workflow), never on a push or a pull request.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  email:
+    name: Email with pictures, end to end
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Hub, headless Chrome and mail catcher
+        env:
+          CONTAINER_ENGINE: docker
+          E2E_OUT: e2e-email
+        run: python3 tests/e2e/email_e2e.py
+
+      - name: The email, to open in a mail app
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: e2e-email
+          path: e2e-email/
+          if-no-files-found: ignore
