@@ -303,6 +303,7 @@ class Broker:
                 rows=result.get("rows") if isinstance(result.get("rows"), int) else None,
                 schema=result.get("schema") if isinstance(result.get("schema"), list) else None,
                 posts=result.get("posts") if isinstance(result.get("posts"), list) else None,
+                emails=result.get("emails") if isinstance(result.get("emails"), list) else None,
             )
             if res.ok and res.kind not in (None, "none"):
                 if job.output is None or job.output[:2] != (res.kind, res.artifact_id):

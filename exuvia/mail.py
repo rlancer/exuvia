@@ -15,7 +15,8 @@ check the relay's certificate against the system's CAs (``SSL_CERT_FILE``
 adds your own). A user name and password in the URL log in; percent-encode
 any ``@``, ``:`` or ``/`` in them.
 
-What is sent (hub_* by server.py, failed runs by workspace.py):
+What is sent (hub_* by server.py, failed runs and what nodes send by
+workspace.py):
 
 * **Shared with you.** A project or group shared with someone by name or by
   email, or their role on it changed, or their access request approved: to
@@ -27,6 +28,14 @@ What is sent (hub_* by server.py, failed runs by workspace.py):
   sends nothing new.
 * **Run failed.** As the failure webhook (notify.py), to the addresses in a
   project's ``failure_email`` or ``EXUVIA_FAILURE_EMAIL``.
+* **What a node sends.** ``exuvia.email(to, subject, markdown, view=...,
+  attach=...)`` in a node, like ``exuvia.post``: kept with the run and sent
+  only when it succeeds, as HTML and plain text, with a link to the view
+  at the run's parameters. Runs exuvia starts on its own (a schedule, a
+  cascade) and ``exuvia run`` send to the addresses given; a run someone
+  started in the workbench, the agent or the API sends a test to that
+  person alone; a live refresh or a backfill sends nothing.
+  ``EXUVIA_MAIL_DOMAINS`` limits where nodes may send.
 
 Links come from ``EXUVIA_PUBLIC_URL``; without it a message names the
 project and the hub can't be linked. Delivery is one try on a short-lived
@@ -37,7 +46,10 @@ queue).
 
 from __future__ import annotations
 
+import base64
+import mimetypes
 import os
+import re
 import smtplib
 import ssl
 import sys
@@ -46,8 +58,11 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.message import EmailMessage
 from email.utils import formatdate, getaddresses, make_msgid, parseaddr
-from typing import Any
-from urllib.parse import unquote, urlsplit
+from typing import TYPE_CHECKING, Any, Callable
+from urllib.parse import quote, unquote, urlencode, urlsplit
+
+if TYPE_CHECKING:
+    from .workspace import Workspace
 
 from .notify import DEFAULT_TRIGGERS, MAX_ERROR, _triggers
 
@@ -145,17 +160,28 @@ def _deliver(r: Relay, msg: EmailMessage) -> None:
         smtp.send_message(msg)
 
 
-def _send(r: Relay, msg: EmailMessage, what: str) -> None:
+def _send(r: Relay, msg: EmailMessage, what: str, on_error: Callable[[str], None] | None = None) -> None:
     try:
         _deliver(r, msg)
     except Exception as e:  # noqa: BLE001 - an email that fails must never fail what it reports
-        print(f"exuvia: could not email {what} to {msg['To']}: {e}", file=sys.stderr)
+        text = f"could not email {what} to {msg['To']}: {type(e).__name__}: {e}"
+        print(f"exuvia: {text}", file=sys.stderr)
+        if on_error is not None:
+            try:
+                on_error(text)
+            except Exception:  # noqa: BLE001 - nor may saying so
+                pass
     finally:
         with _lock:
             _threads.discard(threading.current_thread())
 
 
-def message(r: Relay, to: list[str], subject: str, body: str) -> EmailMessage:
+def message(
+    r: Relay, to: list[str], subject: str, body: str, *, html: str | None = None,
+    attachments: list[tuple[str, str, bytes]] | None = None,
+) -> EmailMessage:
+    """One message: ``body`` as plain text, ``html`` as its alternative, and
+    ``attachments`` as (file name, MIME type, bytes)."""
     msg = EmailMessage()
     msg["From"] = r.sender
     msg["To"] = ", ".join(to)
@@ -164,6 +190,11 @@ def message(r: Relay, to: list[str], subject: str, body: str) -> EmailMessage:
     msg["Message-ID"] = make_msgid(domain=parseaddr(r.sender)[1].rpartition("@")[2] or None)
     msg["Auto-Submitted"] = "auto-generated"  # RFC 3834: out-of-office replies stay away
     msg.set_content(body)
+    if html is not None:
+        msg.add_alternative(html, subtype="html")
+    for name, mime, data in attachments or ():
+        maintype, _, subtype = mime.partition("/")
+        msg.add_attachment(data, maintype=maintype, subtype=subtype or "octet-stream", filename=name)
     return msg
 
 
@@ -175,8 +206,13 @@ def send(to: list[str] | str, subject: str, body: str, what: str = "a notificati
     addrs = [a for a in (to if isinstance(to, list) else [to]) if a and "@" in a]
     if r is None or not addrs:
         return False
-    msg = message(r, list(dict.fromkeys(addrs)), subject, body)
-    t = threading.Thread(target=_send, args=(r, msg, what), name="exuvia-mail")
+    return dispatch(r, message(r, list(dict.fromkeys(addrs)), subject, body), what)
+
+
+def dispatch(r: Relay, msg: EmailMessage, what: str, on_error: Callable[[str], None] | None = None) -> bool:
+    """Hand ``msg`` to the relay on a thread of its own (see ``send``).
+    ``on_error`` hears why, if it could not be handed over."""
+    t = threading.Thread(target=_send, args=(r, msg, what, on_error), name="exuvia-mail")
     with _lock:
         _threads.add(t)
     t.start()
@@ -418,3 +454,476 @@ def run_failed(to: list[str], project: str, run: dict[str, Any], *, ui: str | No
     subject = f"[exuvia] {project} / {run['node']} failed: {last[:120]}"
     return send(to, subject, "\n".join(lines) + _footer(), f"the failure of {run['node']}")
 
+
+
+# -- what nodes send (exuvia.email) ------------------------------------------------
+
+# Per run, and per email. Checked in the node (exuvia.email) and again here,
+# where what a runner on someone's machine sends is not trusted.
+MAX_EMAILS = 10
+MAX_CHARS = 64 * 1024
+MAX_SUBJECT = 200
+MAX_TO = 50
+MAX_ATTACHMENTS = 10
+MAX_ATTACH_BYTES = 10 * 1024 * 1024  # all of one email's attachments together
+# Runs that email the addresses a node names: the ones exuvia starts on its
+# own, and `exuvia run` (the way to run a project from cron). A run someone
+# asked for any other way (the workbench, the agent, the API) sends a test to
+# that person alone. A live refresh or a backfill sends nothing: a view
+# being opened, or a year replayed, is not news.
+SEND_TRIGGERS = ("schedule", "cascade", "cli")
+SILENT_TRIGGERS = ("live", "backfill")
+TABLE_FORMATS = (".csv", ".xlsx", ".parquet", ".json")
+
+_VIEW_NAME = re.compile(r"^[a-z_][a-z0-9_]*$")
+_FILE_NAME = re.compile(r"^[^/\\\x00-\x1f]{1,120}$")
+_DOC_LINK = re.compile(r"\[\[(node|view|doc):([^\]|\n]+?)(?:\|([^\]\n]*))?\]\]")
+
+
+def _view_name(view: Any) -> str:
+    if not isinstance(view, str) or not _VIEW_NAME.match(view):
+        raise ValueError(f"exuvia.email: view must be a view's name (snake_case), not {view!r}")
+    return view
+
+
+def _frame(value: Any) -> Any:
+    """A table-like value (pandas, polars, pyarrow) as a pandas DataFrame, else None."""
+    if isinstance(value, (str, bytes, bytearray, memoryview, dict, list, tuple, int, float, bool)) or value is None:
+        return None
+    from .runner import _as_frame
+
+    frame = _as_frame(value)
+    if frame is not None and not hasattr(frame, "iloc"):
+        frame = frame.to_pandas()
+    return frame
+
+
+def _table_bytes(df: Any, name: str) -> bytes:
+    import io
+
+    ext = os.path.splitext(name)[1].lower()
+    if ext == ".csv":
+        return df.to_csv(index=False).encode("utf-8")
+    if ext == ".json":
+        return df.to_json(orient="records", date_format="iso").encode("utf-8")
+    buf = io.BytesIO()
+    if ext == ".parquet":
+        df.to_parquet(buf, index=False)
+    elif ext == ".xlsx":
+        out = df.copy()
+        for col in out.columns:  # Excel has no time zones
+            tz = getattr(getattr(out[col], "dt", None), "tz", None)
+            if tz is not None:
+                out[col] = out[col].dt.tz_localize(None)
+        out.to_excel(buf, index=False, engine="xlsxwriter")
+    else:
+        raise ValueError(f"exuvia.email: a table attaches as {', '.join(TABLE_FORMATS)}, so name it so: not {name!r}")
+    return buf.getvalue()
+
+
+def _attachment(name: Any, value: Any) -> dict[str, Any]:
+    if not isinstance(name, str) or not _FILE_NAME.match(name):
+        raise ValueError(f"exuvia.email: {name!r} is not a file name for an attachment")
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        data = bytes(value)
+    elif isinstance(value, str):
+        data = value.encode("utf-8")
+    else:
+        frame = _frame(value)
+        if frame is not None:
+            data = _table_bytes(frame, name)
+        elif name.lower().endswith(".json"):
+            import json
+
+            data = json.dumps(value, default=str, indent=2).encode("utf-8")
+        else:
+            raise TypeError(
+                f"exuvia.email: attach {name!r} as a table (DataFrame), text, bytes, or JSON-able value "
+                f"named .json, not {type(value).__name__}"
+            )
+    mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
+    return {"name": name, "type": mime, "data": base64.b64encode(data).decode("ascii")}
+
+
+def compose(
+    to: Any, subject: Any, markdown: Any, *, view: Any = None, attach: Any = None,
+) -> dict[str, Any]:
+    """An email as ``exuvia.email`` keeps it with the run: checked, each
+    attachment made into bytes (base64) in the node's own process. Raises
+    TypeError or ValueError for one that can't be sent."""
+    addrs = list(dict.fromkeys(_addresses(to)))
+    if not addrs:
+        raise ValueError("exuvia.email: `to` names no email address")
+    if len(addrs) > MAX_TO:
+        raise ValueError(f"exuvia.email: at most {MAX_TO} addresses an email; this one has {len(addrs)}")
+    if not isinstance(subject, str) or not subject.strip():
+        raise ValueError("exuvia.email: the subject is empty")
+    subject = " ".join(subject.split())
+    if len(subject) > MAX_SUBJECT:
+        raise ValueError(f"exuvia.email: a subject is at most {MAX_SUBJECT} characters")
+    if not isinstance(markdown, str):
+        raise TypeError(f"exuvia.email takes Markdown text, not {type(markdown).__name__}")
+    if not markdown.strip():
+        raise ValueError("exuvia.email: the email is empty")
+    if len(markdown) > MAX_CHARS:
+        raise ValueError(f"exuvia.email: an email is at most {MAX_CHARS:,} characters; this one is {len(markdown):,}")
+    if view is not None:
+        _view_name(view)
+    if attach is not None and not isinstance(attach, dict):
+        raise TypeError("exuvia.email: attach is a dict of {file name: value}")
+    files = [_attachment(name, value) for name, value in (attach or {}).items()]
+    if len(files) > MAX_ATTACHMENTS:
+        raise ValueError(f"exuvia.email: at most {MAX_ATTACHMENTS} attachments")
+    size = sum(len(base64.b64decode(f["data"])) for f in files)
+    if size > MAX_ATTACH_BYTES:
+        raise ValueError(
+            f"exuvia.email: attachments are at most {MAX_ATTACH_BYTES // 2**20} MB together; these are {size / 2**20:.1f} MB"
+        )
+    return {"to": addrs, "subject": subject, "markdown": markdown, "view": view, "attach": files}
+
+
+def clean(raw: Any) -> list[dict[str, Any]]:
+    """The emails a run reported, checked again (a runner elsewhere is not
+    trusted): at most MAX_EMAILS, each with addresses, a subject, Markdown,
+    an optional view and attachments within the limits. Anything else is
+    dropped."""
+    out: list[dict[str, Any]] = []
+    for e in raw if isinstance(raw, list) else []:
+        if len(out) >= MAX_EMAILS:
+            break
+        if not isinstance(e, dict):
+            continue
+        to = list(dict.fromkeys(_addresses(e.get("to"))))[:MAX_TO]
+        subject, text, view = e.get("subject"), e.get("markdown"), e.get("view")
+        if not to or not isinstance(subject, str) or not subject.strip():
+            continue
+        if not isinstance(text, str) or not text.strip():
+            continue
+        if view is not None and not (isinstance(view, str) and _VIEW_NAME.match(view)):
+            view = None
+        files: list[tuple[str, str, bytes]] = []
+        size = 0
+        for f in (e.get("attach") or [])[:MAX_ATTACHMENTS] if isinstance(e.get("attach"), list) else []:
+            if not isinstance(f, dict) or not isinstance(f.get("name"), str) or not _FILE_NAME.match(f["name"]):
+                continue
+            mime = f.get("type") if isinstance(f.get("type"), str) and "/" in f["type"] else "application/octet-stream"
+            try:
+                data = base64.b64decode(f.get("data") or "", validate=True)
+            except (ValueError, TypeError):
+                continue
+            size += len(data)
+            files.append((f["name"], mime, data))
+        if size > MAX_ATTACH_BYTES:
+            files = []
+        out.append({
+            "to": to, "subject": " ".join(subject.split())[:MAX_SUBJECT], "markdown": text[:MAX_CHARS],
+            "view": view, "attach": files,
+        })
+    return out
+
+
+def allowed_domains() -> frozenset[str]:
+    """``EXUVIA_MAIL_DOMAINS``: the domains nodes may email (empty: any)."""
+    raw = os.environ.get("EXUVIA_MAIL_DOMAINS", "")
+    return frozenset(d.strip().lower().lstrip("@") for d in raw.split(",") if d.strip())
+
+
+def _allowed(addrs: list[str]) -> tuple[list[str], list[str]]:
+    domains = allowed_domains()
+    if not domains:
+        return addrs, []
+    ok = [a for a in addrs if a.rpartition("@")[2].lower() in domains]
+    return ok, [a for a in addrs if a not in ok]
+
+
+# -- what a node's email looks like --------------------------------------------------
+
+
+def _cell(v: Any) -> str:
+    import math
+
+    if v is None or (isinstance(v, float) and math.isnan(v)):
+        return ""
+    try:
+        import pandas as pd
+
+        if v is pd.NaT or (not isinstance(v, (str, bytes)) and pd.isna(v) is True):
+            return ""
+        if isinstance(v, pd.Timestamp):
+            return v.date().isoformat() if v == v.normalize() and v.tzinfo is None else v.isoformat(sep=" ")
+    except ImportError:
+        pass
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, float):
+        return f"{v:.4g}"
+    text = str(v)
+    return text.replace("\\", "\\\\").replace("|", "\\|").replace("\r", " ").replace("\n", " ")
+
+
+def _float_format(col: Any) -> str | None:
+    """One format for a column of floats, so its numbers line up: whole
+    numbers as such, others to two places, and small ones (a rate, a
+    weight) to four significant digits. None for any other column."""
+    import pandas as pd
+
+    if not pd.api.types.is_float_dtype(col):
+        return None
+    vals = col[col.notna() & (col.abs() != float("inf"))]
+    if vals.empty:
+        return None
+    if (vals == vals.round()).all() and vals.abs().max() < 1e15:
+        return "{:,.0f}"
+    return "{:,.2f}" if vals.abs().max() >= 1 else None
+
+
+def markdown_table(value: Any, limit: int = 20) -> str:
+    """A table (pandas, polars, pyarrow) as a Markdown table of its first
+    ``limit`` rows, numbers aligned right, for ``exuvia.email`` or
+    ``exuvia.post``."""
+    df = _frame(value)
+    if df is None:
+        raise TypeError(f"exuvia.table takes a table (DataFrame), not {type(value).__name__}")
+    if not isinstance(limit, int) or limit < 1:
+        raise ValueError("exuvia.table: limit is a whole number of rows, at least 1")
+    import pandas as pd
+
+    cols = [str(c) for c in df.columns]
+    numeric = [pd.api.types.is_numeric_dtype(df[c]) and not pd.api.types.is_bool_dtype(df[c]) for c in df.columns]
+    head = "| " + " | ".join(_cell(c) or " " for c in cols) + " |"
+    rule = "|" + "|".join("---:" if n else "---" for n in numeric) + "|"
+    shown = df.head(limit)
+    fmts = [_float_format(shown[c]) for c in shown.columns]
+    rows = [
+        "| " + " | ".join(f.format(v) if f and isinstance(v, float) and v == v else _cell(v) for f, v in zip(fmts, row, strict=True)) + " |"
+        for row in shown.itertuples(index=False)
+    ]
+    more = len(df) - limit
+    tail = [f"\n_… and {more:,} more row{'s' if more != 1 else ''}_"] if more > 0 else []
+    return "\n".join([head, rule, *rows, *tail])
+
+
+def _with_links(text: str, resolve: Callable[[str, str, str], str]) -> str:
+    """``[[node:x]]``, ``[[view:x]]``, ``[[doc:x]]`` (and ``[[node:x|words]]``)
+    outside code, each as ``resolve(kind, target, words)`` gives it."""
+    out: list[str] = []
+    fence: str | None = None
+    for line in text.split("\n"):
+        stripped = line.lstrip()
+        if fence is not None:
+            if stripped.startswith(fence):
+                fence = None
+            out.append(line)
+            continue
+        if stripped.startswith(("```", "~~~")):
+            fence = stripped[:3]
+            out.append(line)
+            continue
+        parts = re.split(r"(`+[^`]*`+)", line)
+        out.append("".join(
+            part if i % 2 else _DOC_LINK.sub(
+                lambda m: resolve(m.group(1), m.group(2).strip(), (m.group(3) or "").strip() or m.group(2).strip()),
+                part,
+            )
+            for i, part in enumerate(parts)
+        ))
+    return "\n".join(out)
+
+
+def _md_words(s: str) -> str:
+    return re.sub(r"([\\\[\]])", r"\\\1", s)
+
+
+def render_html(text: str) -> str:
+    """Markdown as HTML for an email: CommonMark with tables and
+    strikethrough. HTML written in the Markdown is shown as text."""
+    from markdown_it import MarkdownIt
+
+    md = MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethrough"])
+    return md.render(text)
+
+
+_STYLE = {
+    "table": "border-collapse:collapse;margin:12px 0;font-size:14px;",
+    "th": "border-bottom:2px solid #d0d7de;padding:6px 10px;text-align:left;background:#f6f8fa;",
+    "td": "border-bottom:1px solid #eaeef2;padding:6px 10px;",
+    "pre": "background:#f6f8fa;padding:12px;border-radius:6px;overflow:auto;font-size:13px;",
+    "code": "font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;",
+    "blockquote": "margin:0;padding:0 12px;border-left:3px solid #d0d7de;color:#57606a;",
+    "a": "color:#0969da;",
+}
+
+
+def _inline_styles(html: str) -> str:
+    """Put the styles on the elements: mail clients drop or ignore a
+    stylesheet more often than a ``style`` attribute."""
+
+    def add(m: re.Match[str]) -> str:
+        tag, attrs = m.group(1), m.group(2) or ""
+        style = _STYLE[tag]
+        own = re.search(r'\sstyle="([^"]*)"', attrs)
+        if own:  # markdown-it's column alignment comes after, so it wins
+            return f"<{tag}{attrs[: own.start()]} style=\"{style}{own.group(1)}\"{attrs[own.end():]}>"
+        return f"<{tag}{attrs} style=\"{style}\">"
+
+    return re.sub(r"<(table|th|td|pre|code|blockquote|a)(\s[^>]*)?>", add, html)
+
+
+def _page(subject: str, content: str, button: str, foot: str) -> str:
+    from html import escape
+
+    return (
+        "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\">"
+        "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+        f"<title>{escape(subject)}</title></head>\n"
+        "<body style=\"margin:0;padding:0;background:#ffffff;\">\n"
+        "<div style=\"max-width:720px;margin:0 auto;padding:24px 20px;"
+        "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;"
+        "font-size:15px;line-height:1.5;color:#1f2328;\">\n"
+        f"{_inline_styles(content)}{button}"
+        "<p style=\"margin-top:32px;padding-top:12px;border-top:1px solid #eaeef2;font-size:12px;color:#57606a;\">"
+        f"{foot}</p>\n</div>\n</body></html>\n"
+    )
+
+
+def _button(label: str, link: str) -> str:
+    from html import escape
+
+    return (
+        f"<p style=\"margin:24px 0;\"><a href=\"{escape(link)}\" style=\"display:inline-block;padding:10px 18px;"
+        "background:#1f2328;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:600;\">"
+        f"{escape(label)}</a></p>\n"
+    )
+
+
+def view_link(ui: str | None, view: str, params: dict[str, Any]) -> str | None:
+    """The view as an app (``?app=<view>``) at ``params``, as the UI's
+    appMode.ts writes it: ``p.<name>=<value>``, names in order."""
+    if not ui:
+        return None
+    q = {"app": view}
+    for k in sorted(params):
+        v = params[k]
+        if v is not None and v != "":
+            q[f"p.{k}"] = str(v).lower() if isinstance(v, bool) else str(v)
+    return f"{ui}?{urlencode(q)}"
+
+
+def node_email(
+    e: dict[str, Any], *, project: str, node: str, trigger: str, params: dict[str, Any],
+    ui: str | None, views: dict[str, str], test_note: str | None = None,
+) -> tuple[str, str, str]:
+    """(subject, plain text, HTML) of what a node sends. ``views``: each
+    view's title by name; ``ui`` the project's page (None without
+    EXUVIA_PUBLIC_URL); ``test_note`` heads a test send."""
+    from html import escape
+
+    def link(kind: str, target: str, words: str) -> str:
+        if kind == "view" and target in views:
+            words = words if words != target else views[target]
+            href = view_link(ui, target, params)
+        elif ui and kind in ("node", "doc"):
+            href = f"{ui}#{'notebook' if kind == 'node' else 'docs'}/{quote(target)}"
+        else:
+            href = None
+        return f"[{_md_words(words)}]({href})" if href else f"**{_md_words(words)}**"
+
+    text = _with_links(e["markdown"], link)
+    subject = e["subject"]
+    view, href = e.get("view"), None
+    if view and view in views:
+        href = view_link(ui, view, params)
+    lead_md = f"> {test_note}\n\n" if test_note else ""
+    content = render_html(lead_md + text)
+    button = _button(f"Open {views[view]}", href) if href and view else ""
+
+    shown = ", ".join(f"{k}={v}" for k, v in sorted(params.items()) if v not in (None, ""))
+    where = f"the {node} node in {project}" + (f" ({shown})" if shown else "")
+    foot_text = f"Sent by {where}, from a {trigger} run."
+    project_line = f"Open the project: {ui}" if ui else ""
+    foot_html = escape(foot_text) + (
+        f" <a href=\"{escape(ui)}\" style=\"color:#57606a;\">Open the project</a>" if ui else ""
+    )
+    html = _page(subject, content, button, foot_html)
+
+    plain = [f"{test_note}\n" if test_note else "", text.rstrip()]
+    if view and view in views:
+        plain.append(f"\nOpen {views[view]}: {href}" if href else f"\nThe view \"{views[view]}\" is in {project}.")
+    plain.append(f"\n--\n{foot_text}" + (f"\n{project_line}" if project_line else ""))
+    return subject, "\n".join(p for p in plain if p) + "\n", html
+
+
+def send_run(ws: "Workspace", run_id: str, raw: Any, params: dict[str, Any]) -> int:
+    """Send what a successful run emailed (``exuvia.email``), as its trigger
+    allows (see SEND_TRIGGERS), and say in the run's log what went where.
+    Returns how many emails were handed to the relay. Never raises: the run
+    succeeded; its emails are not the run."""
+    from . import auth
+
+    def log(text: str) -> None:
+        try:
+            ws.store.append_log(run_id, f"exuvia: {text}\n")
+        except Exception:  # noqa: BLE001
+            pass
+
+    try:
+        emails = clean(raw)
+        run = ws.store.run(run_id) if emails else None
+        if run is None:
+            return 0
+        r = relay()
+        if r is None:
+            for e in emails:
+                log(f"email is off on this server (EXUVIA_SMTP_URL, EXUVIA_MAIL_FROM): \"{e['subject']}\" was not sent")
+            return 0
+        trigger = run.get("trigger") or "manual"
+        if trigger in SILENT_TRIGGERS:
+            for e in emails:
+                log(f"a {trigger} run sends no email: \"{e['subject']}\" to {', '.join(e['to'])} was not sent")
+            return 0
+        me: str | None = None
+        if trigger not in SEND_TRIGGERS:
+            ident = auth.current()
+            me = (ident.email or None) if ident else None
+            if me is None:
+                for e in emails:
+                    log(
+                        f"a {trigger} run emails only whoever started it, as a test, and no address is known for "
+                        f"them: \"{e['subject']}\" was not sent (a scheduled run, or `exuvia run`, sends it to "
+                        f"{', '.join(e['to'])})"
+                    )
+                return 0
+        base = public_url()
+        ui = f"{base}{ws.api_prefix.removesuffix('api')}" if base else None
+        views = {name: (v.title or name) for name, v in ws.graph.views.items()}
+        node = run["node"]
+        sent = 0
+        for e in emails:
+            if e["view"] and e["view"] not in views:
+                log(f"\"{e['subject']}\" names a view {e['view']} there is none of: it links to no view")
+            note = None
+            if me is not None:
+                to, subject_prefix = [me], "[test] "
+                note = (
+                    f"A test: you started this {trigger} run, so it emails only you. "
+                    f"A scheduled run sends it to {', '.join(e['to'])}."
+                )
+            else:
+                to, subject_prefix = e["to"], ""
+            to, left_out = _allowed(to)
+            if left_out:
+                log(f"EXUVIA_MAIL_DOMAINS leaves out {', '.join(left_out)}: \"{e['subject']}\" is not sent to them")
+            if not to:
+                continue
+            subject, plain, html = node_email(
+                e, project=ws.project.name, node=node, trigger=trigger, params=params, ui=ui, views=views,
+                test_note=note,
+            )
+            msg = message(r, to, subject_prefix + subject, plain, html=html, attachments=e["attach"])
+            dispatch(r, msg, f"\"{subject}\"", on_error=log)
+            log(f"emailed \"{subject_prefix}{subject}\" to {', '.join(to)}")
+            sent += 1
+        return sent
+    except Exception as e:  # noqa: BLE001 - the run succeeded; its emails are not the run
+        log(f"the run's emails were not sent: {type(e).__name__}: {e}")
+        return 0

@@ -177,6 +177,9 @@ class ExecResult:
     # What the node published with exuvia.post ({markdown, view} each), for
     # the timeline (timeline.py); checked again where they are kept.
     posts: list[dict[str, Any]] | None = None
+    # What it emailed with exuvia.email (mail.compose), sent if it succeeds
+    # (mail.send_run).
+    emails: list[dict[str, Any]] | None = None
 
     @classmethod
     def from_runner(cls, d: dict[str, Any]) -> "ExecResult":
@@ -189,6 +192,7 @@ class ExecResult:
             rows=d.get("rows"),
             schema=d.get("schema"),
             posts=d.get("posts") if isinstance(d.get("posts"), list) else None,
+            emails=d.get("emails") if isinstance(d.get("emails"), list) else None,
         )
 
 

@@ -346,6 +346,7 @@ class DesktopRunner:
         result: dict[str, Any] = {
             "ok": res.ok, "error": res.error, "kind": res.kind, "artifact_id": res.artifact_id,
             "rows": res.rows, "schema": res.schema, "posts": res.posts,
+            "emails": res.emails,
         }
         if res.ok and res.kind not in (None, "none") and res.artifact_path:
             result["_output"] = res.artifact_path

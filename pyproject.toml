@@ -25,6 +25,7 @@ dependencies = [
     "xlsxwriter>=3.1",
     "cryptography>=42",  # encrypts the projects' secrets (exuvia/envvars.py)
     "orjson>=3.10",
+    "markdown-it-py>=3",  # renders what a node emails (exuvia.email) as HTML (exuvia/mail.py)
 ]
 
 [project.optional-dependencies]

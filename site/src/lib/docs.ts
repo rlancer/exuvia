@@ -144,6 +144,13 @@ const PAGES: PageSpec[] = [
     summary: "Nodes post Markdown with exuvia.post, each with a view pinned to the data it showed then: the Timeline tab, who sees what, and the agent's read_timeline.",
   },
   {
+    slug: "node-email",
+    group: "Build",
+    source: { heading: "Email: reports and alerts from a node" },
+    title: "Email from nodes",
+    summary: "Nodes email Markdown reports with exuvia.email: tables, a link to a view at the run's parameters, attachments, and who gets it from a scheduled run or a test.",
+  },
+  {
     slug: "downloads",
     group: "Build",
     source: { heading: "Downloads" },
