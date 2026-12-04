@@ -12,8 +12,9 @@ name: CI
 # itself fails they run anyway, so a broken filter never lets code through
 # untested. Pushes to main keep the paths filter; nothing requires checks there.
 #
-# Both heavy jobs overlap their slow parts to keep a run short. The tests run
-# on one pytest worker per core. The container job brings the kind cluster up
+# Both heavy jobs overlap their slow parts to keep a run short. The Python
+# tests run as three shards side by side (each on one pytest worker per core),
+# beside the UI build; `test` gathers them into the one required check. The container job brings the kind cluster up
 # while the image builds, and loads the image into it while the Compose and
 # Swarm steps run (.github/scripts/bg.sh runs a command in the background and
 # a later step collects its log and exit status).
@@ -78,12 +79,19 @@ jobs:
       - name: ruff check
         run: uvx ruff@0.14.0 check exuvia tests scripts
 
-  test:
-    name: Python tests + UI build
+  # The Python tests in three jobs at once, each a third of the test files
+  # (.github/scripts/test_shard.py, which weighs them by test_times.json so
+  # the shards take about as long), on one pytest worker per core.
+  pytest:
+    name: Python tests (${{ matrix.shard }}/3)
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     # The record-store tests also run against Postgres (tests/test_revisions.py).
     # The health check asks over TCP: while the image initialises the database
     # it runs a temporary server on the Unix socket only, which must not count.
@@ -101,15 +109,29 @@ jobs:
 
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
 
-      # One pytest worker per core (pytest-xdist). Workers share the empty
-      # Postgres database and create its schema at the same moment, which
-      # also exercises the advisory lock in store.prepare. xdist is added here
-      # rather than to the `dev` extra: a change to pyproject.toml or uv.lock
-      # is a release.
+      # Workers share the empty Postgres database and create its schema at the
+      # same moment, which also exercises the advisory lock in store.prepare.
+      # xdist is added here rather than to the `dev` extra: a change to
+      # pyproject.toml or uv.lock is a release.
       - name: Python tests
         env:
           EXUVIA_TEST_POSTGRES_URL: postgresql://postgres:ci@127.0.0.1:5432/postgres
-        run: uv sync --extra dev --extra postgres --extra charts --python 3.12 && uv run --with pytest-xdist==3.8.0 pytest -q -n auto
+          SHARD: ${{ matrix.shard }}
+        run: |
+          uv sync --extra dev --extra postgres --extra charts --python 3.12
+          mapfile -t files < <(python3 .github/scripts/test_shard.py "$SHARD" 3)
+          uv run --with pytest-xdist==3.8.0 pytest -q -n auto "${files[@]}"
+
+  ui:
+    name: UI build, email pictures, CLI smoke
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
 
       # The bun version matches mise.toml; the cache is bun's package cache,
       # keyed on the lockfile.
@@ -135,10 +157,30 @@ jobs:
       - name: Email pictures (headless Chrome)
         env:
           EXUVIA_TEST_CHROME: google-chrome
-        run: uv run pytest -q tests/test_render.py -rs
+        run: uv sync --extra dev --extra charts --python 3.12 && uv run pytest -q tests/test_render.py -rs
 
       - name: CLI smoke (run example DAG headless)
         run: uv run exuvia run examples/markets && uv run exuvia status examples/markets
+
+  # The check the `main` ruleset requires, by this name: it passes when every
+  # shard and the UI job passed, or were skipped because only the site or
+  # Markdown changed; it fails when any of them failed or was cancelled.
+  test:
+    name: Python tests + UI build
+    needs: [changes, pytest, ui]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every shard and the UI job
+        env:
+          PYTEST: ${{ needs.pytest.result }}
+          UI: ${{ needs.ui.result }}
+        run: |
+          echo "Python tests: $PYTEST, UI build: $UI"
+          for r in "$PYTEST" "$UI"; do
+            case "$r" in success|skipped) ;; *) exit 1 ;; esac
+          done
 
   container:
     name: Executor image + remote run
