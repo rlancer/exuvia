@@ -10,6 +10,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { hubApi, PROJECT_ID, type ForkResult, type GeneralAccess, type HubListing } from "./api";
 import { idFromName, toProjectId } from "./Hub";
+import { useGeneratedIds } from "./Host";
 import { workbenchUrl } from "./HubNav";
 import { GENERAL_LABEL } from "./Share";
 import { AppDialog } from "./ui/AppDialog";
@@ -72,8 +73,11 @@ export function ForkDialog(props: { project: string; name: string; onClose: () =
   const groups = (listing?.groups ?? []).filter((g) => g.access !== "viewer");
   const taken = listing?.projects.map((p) => p.id) ?? [];
   const sourceGroup = listing?.projects.find((p) => p.id === props.project)?.group?.name;
+  // EXUVIA_PROJECT_IDS=generated: the server picks the copy's id, so this asks for a name only.
+  const generated = useGeneratedIds();
   const finalId = idEdited ? id : idFromName(name);
-  const problem = !finalId
+  const ready = generated ? !!name.trim() : !!finalId;
+  const problem = generated || !finalId
     ? null
     : !PROJECT_ID.test(finalId)
       ? "Ids are up to 64 letters, digits, - or _, starting with a letter or digit."
@@ -83,12 +87,12 @@ export function ForkDialog(props: { project: string; name: string; onClose: () =
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!finalId || problem || busy || !listing) return;
+    if (!ready || problem || busy || !listing) return;
     setErr(null);
     setBusy(true);
     try {
       const r = await hubApi.fork(props.project, {
-        id: finalId,
+        id: generated ? undefined : finalId,
         name: name.trim() || undefined,
         access: access ?? undefined,
         group: group || undefined,
@@ -138,7 +142,7 @@ export function ForkDialog(props: { project: string; name: string; onClose: () =
             form={formId}
             variant="primary"
             label="Copy and open"
-            isDisabled={!listing || !finalId || !!problem || busy}
+            isDisabled={!listing || !ready || !!problem || busy}
           />
         </>
       )}
@@ -154,7 +158,7 @@ export function ForkDialog(props: { project: string; name: string; onClose: () =
             is shared with stay with {props.name}, and its schedules start paused.
           </Text>
           <TextInput label="Name" hasAutoFocus value={name} onChange={setName} />
-          <TextInput
+          {!generated && <TextInput
             label="Id"
             description="In its URL: /p/<id>/"
             value={finalId}
@@ -165,7 +169,7 @@ export function ForkDialog(props: { project: string; name: string; onClose: () =
               setIdEdited(true);
               setId(toProjectId(v));
             }}
-          />
+          />}
           {people && access && (
             <Selector
               label="Who else can open it"

@@ -3566,6 +3566,50 @@ for a minute, so with several replicas on one database a disabled user can
 take up to a minute to be turned away by the others. Without `EXUVIA_AUTH`,
 there is no user list.
 
+**Hosting exuvia in another app.** An app can give its own users exuvia:
+one hub per person (or per team) behind the app's sign-in, on an address of
+the app's, with the app's proxy setting `X-Forwarded-User` /
+`X-Forwarded-Email` (`EXUVIA_AUTH=headers`). The hub's own UI is then the
+app's workflow UI, and these settings let the host decide what exuvia
+otherwise decides itself (`exuvia/hosting.py`):
+
+- `EXUVIA_SHARING=off`: no sharing, though people sign in. Every project is
+  everyone's who gets in, as on a hub nobody signs in to, and the Share
+  button, share links and access requests are gone. For a hub that holds one
+  person's projects, with nobody to share with.
+- `EXUVIA_TOKENS=off`: nobody makes credentials of their own: no agent
+  tokens (**Connect an agent** leaves the account menu) and no data API keys,
+  and the ones made before stop working. For a host whose proxy lets no
+  request through without its sign-in, so a token would never reach exuvia.
+  The host can still offer MCP of its own in front of the hub.
+- `EXUVIA_HOME_URL` and `EXUVIA_HOME_LABEL` (default: the URL's host name):
+  a link back to the app at the start of the top bar's right-hand side, on
+  every page.
+- `EXUVIA_ACTIONS`: links the app adds to each project's top bar, beside
+  Share, as JSON: `[{"label": "Post to the feed", "url":
+  "https://app.example.com/w/{project}/post?params={params}", "description":
+  "Post this run"}]` (at most 4; `description` is the tooltip). `{project}`
+  is the project's id and `{params}` the run parameters in view that differ
+  from their defaults, as a JSON object, each URL-encoded. The link opens the
+  app's page in place of the workbench; exuvia sends the app nothing itself.
+- `EXUVIA_PROJECT_IDS=generated`: the server picks each new project's id
+  (its name in lower case with dashes, then a random part), so New project
+  and Make a copy ask for a name only. `POST /api/projects` and `POST
+  /api/projects/{project}/fork` take no `id` then, on any hub; a proxy that
+  keeps ids of its own fills one in, and the dialogs open whatever id the
+  answer names.
+
+`GET /api/me` carries the link, the actions and how ids are picked
+(`host`), which is how the UI knows; the admin page lists all five under
+**Hosting app**. A value that is not what it should be stops the server as it
+starts, with the reason.
+
+A tab nobody is using lets go of the server, so a host that stops a person's
+hub when it is idle can: once a tab has been hidden for a minute, or has had
+no input for ten, its project page and app pages close their event stream and
+stop refreshing (`ui/src/awake.ts`). Any input, or the tab coming back into
+view, reconnects and catches up. This is on for every hub.
+
 **Secrets from files.** Each setting that holds a secret can come from a file
 instead: set `<NAME>_FILE` to its path, such as
 `EXUVIA_API_TOKEN_FILE=/run/secrets/exuvia_api_token` for a Docker or Swarm
@@ -3587,6 +3631,11 @@ empty file, stops exuvia with an error.
 | `EXUVIA_AUTH_TRUSTED_PROXIES` | any peer | IPs or CIDRs (comma-separated) whose identity headers are trusted; others are ignored |
 | `EXUVIA_ADMINS` | — | user names or emails (comma-separated) who are always admins of the user list (see "Users and admins" above) |
 | `EXUVIA_DEFAULT_ACCESS` | `view` | on a hub: what everyone signed in gets on a new project unless its creator picks otherwise (`private`, `view` or `edit`). Unset, a project nobody owns, or with no settings of its own, gets `edit`; set, it applies to those too (see "Sharing projects" under [Hub](#hub-many-projects-from-one-process)) |
+| `EXUVIA_SHARING` | `on` | `off` = no sharing on a hub where people sign in: every project is everyone's (see "Hosting exuvia in another app" above) |
+| `EXUVIA_TOKENS` | `on` | `off` = nobody makes agent tokens or data API keys, and those made before stop working |
+| `EXUVIA_HOME_URL` / `EXUVIA_HOME_LABEL` | — | a link back to the app hosting exuvia, in every page's top bar |
+| `EXUVIA_ACTIONS` | — | JSON list of the hosting app's links on each project (`label`, `url` with `{project}` and `{params}`, `description`) |
+| `EXUVIA_PROJECT_IDS` | `chosen` | `generated` = the server picks new projects' ids; the dialogs ask for a name only |
 | `EXUVIA_BROWSER_AUTH` | `token` | `open` = every page load gives the browser the auth cookie, so people never enter the token (private networks only; see "Auth" above) |
 | `<NAME>_FILE` | — | read a secret setting from a file, e.g. `EXUVIA_API_TOKEN_FILE=/run/secrets/exuvia_api_token` (see "Secrets from files" above) |
 | `EXUVIA_SECRETS_KEY` | a key per project | the key (or `new,old` keys) that encrypts the projects' secrets; make one with `exuvia secrets-key` (see "Environment variables and secrets") |
@@ -4979,6 +5028,7 @@ exuvia/
   store.py      SQLite run history
   auth.py       who a request is from (EXUVIA_AUTH=headers: a sign-in proxy's headers)
   users.py      the user list: everyone who signed in, their identities, roles and disabled accounts
+  hosting.py    settings for an app that hosts exuvia: sharing and tokens off, a link home, its project actions, generated ids
   arrowstream.py  query results as an Arrow IPC stream
   agent.py      agent tools + provider-neutral tool loop
   llm.py        model providers: Anthropic, OpenAI-compatible (OpenRouter / Portkey / DeepSeek)

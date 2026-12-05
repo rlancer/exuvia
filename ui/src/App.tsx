@@ -35,6 +35,7 @@ import { TimelinePage, useNewPosts, type TimelineFilter } from "./Timeline";
 import { codeGroup, DownloadMenu } from "./Export";
 import type { FileRef } from "./tree";
 import { SignedInAs } from "./Me";
+import { HostActions, HostHome } from "./Host";
 import { HelpMenu } from "./Help";
 import { SearchField } from "./SearchField";
 import { HubNav } from "./HubNav";
@@ -52,6 +53,7 @@ import { format, landing, parse, routeOf, type Layout, type Mode, type Route } f
 import { movedFrom, oneOf, usePersisted } from "./ui/usePersisted";
 import { PresenceFaces } from "./Presence";
 import { onNode, others as othersOf, SESSION_ID, type PresenceSession } from "./presence";
+import { useAwake } from "./awake";
 
 /** `#env` opens the Environment dialog; `#env=<NAME>` on that variable (the
  * link request_secret gives, so a person sets a secret the agent asked for). */
@@ -178,6 +180,8 @@ function Workbench() {
   const [inspectorKept, setInspectorKept] = usePersisted("exuvia-inspector", "open", openClosed);
   const inspectorOpen = inspectorKept === "open";
   const [conn, setConn] = useState(true);
+  // An idle tab lets go of the stream and the 30 s refresh, and catches up when used again (awake.ts).
+  const awake = useAwake();
   // Everyone else with the project open (presence.ts), and whether this tab has unsaved edits to the node it is on.
   const [present, setPresent] = useState<PresenceSession[]>([]);
   const [editingNode, setEditingNode] = useState(false);
@@ -279,6 +283,7 @@ function Workbench() {
   }, [refresh]);
 
   useEffect(() => {
+    if (!awake) return;
     refresh();
     api.config().then(setCfg);
     api.backfillStatus().then(setBackfill).catch(() => {});
@@ -313,7 +318,7 @@ function Workbench() {
       es.close();
       clearInterval(tick);
     };
-  }, [refresh, refreshSoon, refreshPkgs, refreshEnv]);
+  }, [awake, refresh, refreshSoon, refreshPkgs, refreshEnv]);
 
   // Say what this tab is on: the node selected, and whether it has unsaved edits to it.
   // Before the stream's first hello the server doesn't know the tab yet (a 409): the hello says it again.
@@ -630,6 +635,7 @@ function Workbench() {
                 onClick={() => setSharing(true)}
               />
             )}
+            {project && <HostActions project={HUB_PROJECT ?? project.id} params={graphOverrides} isIconOnly={compact} />}
             <DownloadMenu title="Download the project's code" groups={[codeGroup({ title: "Project" })]} />
             {canFork && (
               <IconButton
@@ -644,6 +650,7 @@ function Workbench() {
           <span {...stylex.props(styles.grow)} />
           {/* The app: search and commands, help, the theme, and who is signed in. */}
           <HStack gap={0.5} vAlign="center">
+            <HostHome isIconOnly={compact} />
             <SearchField onOpen={() => setMenuOpen(true)} isIconOnly={compact} />
             <HelpMenu onCommands={() => setMenuOpen(true)} />
             <IconButton

@@ -34,12 +34,14 @@ import { useNarrowSection } from "./narrowSection";
  * `hub`: this page is one of the hub's own; a hub project's workbench is one too.
  */
 export function SignedInAs(props: { hub?: boolean }) {
-  const who = useMe()?.user ?? null;
+  const me = useMe();
+  const who = me?.user ?? null;
   const [dialog, setDialog] = useState<"users" | "connect" | "data" | null>(null);
 
   if (!who) return null;
   // The connect setup is for a whole hub; someone in by agent token is an agent.
-  const canConnect = (props.hub || !!HUB_PROJECT) && who.method !== "token";
+  // EXUVIA_TOKENS=off: nobody makes agent tokens or data keys here.
+  const canConnect = (props.hub || !!HUB_PROJECT) && who.method !== "token" && me?.tokens !== false;
   const email = who.email && who.email !== who.id ? who.email : null;
   const items: DropdownMenuOption[] = [
     ...(canConnect

@@ -29,6 +29,7 @@ import type { FrameError, FrameStatus } from "./views/host";
 import type { Params } from "./views/protocol";
 import { busy, projectOpener, Refreshing, useLiveRefresh, ViewFrame, ViewOpenContext, ViewPageContext, workbenchLinks, type ViewPage } from "./views/frame";
 import { ParamBar, paramsState, useParamChange } from "./views/params";
+import { useAwake } from "./awake";
 
 const ShareDialog = lazy(() => import("./Share").then((m) => ({ default: m.ShareDialog })));
 
@@ -52,6 +53,9 @@ export default function AppView(props: { view: string }) {
   const [badAddress, setBadAddress] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const [conn, setConn] = useState(true);
+  // An idle tab lets go of the stream and reloads when used again (awake.ts).
+  const awake = useAwake();
+  const slept = useRef(false);
   const [status, setStatus] = useState<FrameStatus>({ phase: "loading" });
   const [errors, setErrors] = useState<FrameError[]>([]);
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -89,6 +93,14 @@ export default function AppView(props: { view: string }) {
   }, [overrides, tick]);
 
   useEffect(() => {
+    if (!awake) {
+      slept.current = true;
+      return;
+    }
+    if (slept.current) {
+      slept.current = false;
+      setTick((t) => t + 1);
+    }
     const es = new EventSource(apiUrl("/api/events"));
     let pending: number | null = null;
     es.onopen = () => setConn(true);
@@ -105,7 +117,7 @@ export default function AppView(props: { view: string }) {
       es.close();
       if (pending) clearTimeout(pending);
     };
-  }, []);
+  }, [awake]);
 
   // The address says what is shown, so copying it (or reloading) gives the same page.
   useEffect(() => {

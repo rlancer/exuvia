@@ -202,6 +202,22 @@ def _packages() -> list[dict[str, Any]]:
     ]
 
 
+def _hosting() -> list[dict[str, Any]]:
+    from . import hosting
+
+    home = hosting.home()
+    acts = hosting.actions()
+    return [
+        _item("Sharing", "EXUVIA_SHARING", "on" if hosting.sharing_enabled() else "off: every project is everyone's",
+              note="Off for a hub of one person's projects, with nobody to share with."),
+        _item("Agent tokens and data keys", "EXUVIA_TOKENS", "on" if hosting.tokens_enabled() else "off"),
+        _item("New projects' ids", "EXUVIA_PROJECT_IDS", "generated" if hosting.generated_ids() else "chosen by whoever creates one"),
+        _item("Link back to the host app", "EXUVIA_HOME_URL", f"{home.label}: {shown_url(home.url)}" if home else "none"),
+        _item("Host actions", "EXUVIA_ACTIONS", ", ".join(a.label for a in acts) if acts else "none",
+              note="Links the host app adds to each project's top bar."),
+    ]
+
+
 def settings(auth_method: str) -> list[dict[str, Any]]:
     """The server's setup, in groups of rows (see the module doc)."""
     return [
@@ -210,4 +226,5 @@ def settings(auth_method: str) -> list[dict[str, Any]]:
         {"title": "Storage", "items": _storage()},
         {"title": "The agent", "items": _agent(auth_method)},
         {"title": "Packages and network", "items": _packages()},
+        {"title": "Hosting app", "items": _hosting()},
     ]
