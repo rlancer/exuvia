@@ -2,6 +2,7 @@
 outputs live in a bucket instead of its export."""
 
 import datetime as dt
+import hashlib
 import io
 import json
 import os
@@ -32,6 +33,10 @@ class FakeS3:
         self.objects: dict[str, bytes] = {}
         self.calls: list[str] = []
         self.fail_puts = False
+        # Misbehaviours a download must catch: answer every range from this
+        # offset on, or flip a byte of every answer.
+        self.shift_ranges = 0
+        self.corrupt = False
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self.handle)
@@ -62,11 +67,28 @@ class FakeS3:
         if request.method in ("GET", "HEAD"):
             if key not in self.objects:
                 return httpx.Response(404)
-            return httpx.Response(200, content=self.objects[key] if request.method == "GET" else b"")
+            obj = self.objects[key]
+            if request.method == "HEAD":
+                return httpx.Response(200, headers={"Content-Length": str(len(obj))})
+            asked = request.headers.get("range")
+            if asked is None:
+                return httpx.Response(200, content=self._mangle(obj))
+            assert "range" in request.headers["authorization"]  # the Range header is signed
+            first, last = (int(x) for x in asked.removeprefix("bytes=").split("-"))
+            first += self.shift_ranges
+            last = min(last + self.shift_ranges, len(obj) - 1)
+            return httpx.Response(
+                206,
+                content=self._mangle(obj[first:last + 1]),
+                headers={"Content-Range": f"bytes {first}-{last}/{len(obj)}"},
+            )
         if request.method == "DELETE":
             self.objects.pop(key, None)
             return httpx.Response(204)
         return httpx.Response(405)
+
+    def _mangle(self, body: bytes) -> bytes:
+        return bytes([body[0] ^ 1]) + body[1:] if self.corrupt and body else body
 
 
 @pytest.fixture
@@ -123,6 +145,82 @@ def test_client_round_trip(tmp_path):
     assert not (tmp_path / "out" / "m.json").exists()
     assert list(store.keys("wf/")) == ["wf/n/a b.json"]
     assert store.delete_under("wf/") == 1 and fake.objects == {}
+
+
+def content_named(tmp_path, data: bytes, ext: str = "parquet") -> tuple[str, Path]:
+    """A file named like an output: by the first 16 hex digits of its SHA-256."""
+    name = f"{hashlib.sha256(data).hexdigest()[:16]}.{ext}"
+    path = tmp_path / name
+    path.write_bytes(data)
+    return name, path
+
+
+def test_downloads_come_in_checked_parts(tmp_path):
+    fake = FakeS3()
+    store = S3Store("outputs", "", endpoint="http://s3.test", access_key="key", secret_key="s", transport=fake.transport(), part_bytes=1000)
+    data = os.urandom(2500)
+    name, src = content_named(tmp_path, data)
+    store.put(f"wf/n/{name}", src)
+    fake.calls.clear()
+    assert store.fetch(f"wf/n/{name}", tmp_path / "out" / name)
+    assert (tmp_path / "out" / name).read_bytes() == data
+    assert fake.calls == [f"HEAD wf/n/{name}"] + [f"GET wf/n/{name}"] * 3
+    # An empty object needs no GET.
+    empty, src = content_named(tmp_path, b"", "json")
+    store.put(f"wf/n/{empty}", src)
+    assert store.fetch(f"wf/n/{empty}", tmp_path / "out" / empty)
+    assert (tmp_path / "out" / empty).read_bytes() == b""
+
+
+def test_a_download_with_wrong_bytes_leaves_no_file(tmp_path):
+    fake = FakeS3()
+    store = S3Store("outputs", "", endpoint="http://s3.test", access_key="key", secret_key="s", transport=fake.transport(), part_bytes=1000)
+    name, src = content_named(tmp_path, os.urandom(2500))
+    store.put(f"wf/n/{name}", src)
+    out = tmp_path / "out"
+    # A part that answers another range than the one asked for.
+    fake.shift_ranges = 7
+    with pytest.raises(artifacts.ArtifactStoreError, match="asked for bytes 0-999"):
+        store.fetch(f"wf/n/{name}", out / name)
+    fake.shift_ranges = 0
+    # Right ranges, wrong bytes: the content no longer hashes to the name.
+    fake.corrupt = True
+    with pytest.raises(artifacts.ArtifactStoreError, match="does not hash to its name"):
+        store.fetch(f"wf/n/{name}", out / name)
+    assert list(out.iterdir()) == []
+    # A name that is not a content digest is fetched without the hash check.
+    fake.corrupt = False
+    other = tmp_path / "notes.txt"
+    other.write_bytes(b"hello")
+    store.put("wf/n/notes.txt", other)
+    fake.corrupt = True
+    assert store.fetch("wf/n/notes.txt", out / "notes.txt")
+
+
+def test_a_part_of_the_wrong_length_is_refused(tmp_path):
+    def short(request: httpx.Request) -> httpx.Response:
+        if request.method == "HEAD":
+            return httpx.Response(200, headers={"Content-Length": "10"})
+        return httpx.Response(206, content=b"12345", headers={"Content-Range": "bytes 0-9/10"})
+
+    store = S3Store("outputs", "", endpoint="http://s3.test", access_key="key", secret_key="s", transport=httpx.MockTransport(short))
+    with pytest.raises(artifacts.ArtifactStoreError, match="came back as 5 bytes"):
+        store.fetch("wf/n/x.bin", tmp_path / "x.bin")
+    assert not (tmp_path / "x.bin").exists()
+
+
+def test_a_whole_object_answer_is_only_right_for_the_whole_object(tmp_path):
+    def whole(request: httpx.Request) -> httpx.Response:
+        if request.method == "HEAD":
+            return httpx.Response(200, headers={"Content-Length": "4"})
+        return httpx.Response(200, content=b"abcd")
+
+    store = S3Store("outputs", "", endpoint="http://s3.test", access_key="key", secret_key="s", transport=httpx.MockTransport(whole))
+    assert store.fetch("wf/n/x.bin", tmp_path / "x.bin")
+    assert (tmp_path / "x.bin").read_bytes() == b"abcd"
+    small = S3Store("outputs", "", endpoint="http://s3.test", access_key="key", secret_key="s", transport=httpx.MockTransport(whole), part_bytes=2)
+    with pytest.raises(artifacts.ArtifactStoreError, match="got the whole object"):
+        small.fetch("wf/n/y.bin", tmp_path / "y.bin")
 
 
 def exported_names(blob: bytes) -> list[str]:
