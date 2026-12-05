@@ -240,3 +240,106 @@ def test_pushing_from_python_and_from_the_command_line(served, tmp_path):
         exuvia.push(url, "missing", pd.DataFrame({"x": [1]}), token=TOKEN)
     with pytest.raises(PushError, match="plain http"):
         exuvia.push("http://203.0.113.9/p/x", "prices", pd.DataFrame({"x": [1]}), token=TOKEN)
+
+
+# -- several related pushes (#354) -------------------------------------------------------
+
+
+def star(root):
+    """Two lookups and a fact table, pushed; ``joined`` reads all three and
+    records how many of each it saw; ``summary`` reads ``joined``."""
+    for name in ("lookup_a", "lookup_b", "facts"):
+        py(root, name, kw="push=True", body="raise RuntimeError('pushed')")
+    py(root, "joined", params="lookup_a, lookup_b, facts",
+       body="return pd.DataFrame({'a': [len(lookup_a)], 'b': [len(lookup_b)], 'f': [len(facts)]})")
+    py(root, "summary", params="joined", body="return joined")
+
+
+def frame(n):
+    return pd.DataFrame({"x": list(range(n))})
+
+
+def test_pushes_held_from_the_cascade_then_cascaded_once(tmp_path):
+    star(tmp_path)
+    ws = Workspace(tmp_path)
+    for name, n in (("lookup_a", 1), ("lookup_b", 1), ("facts", 1)):
+        push(ws, name, frame(n), tmp=tmp_path)
+    assert ws.store.last_success("joined")["rows"] == 1
+    built = len(ws.store.runs_for("joined"))
+
+    # New data for all three, held: nothing downstream runs in between.
+    for name, n in (("lookup_a", 2), ("lookup_b", 3), ("facts", 4)):
+        res = push(ws, name, frame(n), tmp=tmp_path, cascade=False)
+        assert res["status"] == "success" and res["cascade"] == []
+        assert "not cascaded" in ws.store.run(res["id"])["log"]
+    assert len(ws.store.runs_for("joined")) == built
+    assert ws.status()["joined"]["state"] == "stale"
+
+    async def cascade():
+        ws.bus.bind(asyncio.get_running_loop())
+        targets, task = ws.cascade_from(["lookup_a", "lookup_b", "facts"])
+        return targets, await task
+
+    targets, finals = asyncio.run(cascade())
+    assert targets == ["joined", "summary"]
+    assert {n: r["status"] for n, r in finals.items()} == {"joined": "success", "summary": "success"}
+    assert len(ws.store.runs_for("joined")) == built + 1  # one rebuild, from every new input
+    out = ws.preview("joined", limit=1)
+    cols = [c["name"] for c in out["columns"]]
+    assert dict(zip(cols, out["rows"][0], strict=True)) == {"a": 2, "b": 3, "f": 4}
+    # A push that cascades says what it started.
+    assert push(ws, "facts", frame(5), tmp=tmp_path)["cascade"] == ["joined", "summary"]
+
+
+def test_the_api_holds_a_push_and_cascades_from_several(tmp_path):
+    star(tmp_path)
+    with TestClient(create_app(tmp_path)) as client:
+        for name in ("lookup_a", "lookup_b", "facts"):
+            r = client.post(f"/api/nodes/{name}/push", content=parquet(frame(2)), headers=PARQUET,
+                            params={"cascade": "false"})
+            assert r.status_code == 200, r.text
+            assert r.json()["cascade"] == [] and "cascade" not in r.json()["run"]
+        r = client.post("/api/cascade", json={"nodes": ["lookup_a", "lookup_b", "facts"], "wait": 60})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["ok"] and body["cascade"] == ["joined", "summary"] and body["running"] is False
+        assert body["runs"] == {"joined": "success", "summary": "success"}
+
+        assert client.post("/api/cascade", json={"nodes": []}).status_code == 400
+        assert client.post("/api/cascade", json={"nodes": ["nope"]}).status_code == 404
+        # Nothing downstream: nothing to run.
+        r = client.post("/api/cascade", json={"nodes": ["summary"], "wait": 5}).json()
+        assert r["ok"] and r["cascade"] == []
+
+
+def test_push_many_from_python_and_the_command_line(served, tmp_path):
+    url, root = served
+    star(root)
+    done = exuvia.push_many(url, {"lookup_a": frame(2), "lookup_b": frame(3), "facts": frame(4)}, token=TOKEN)
+    assert set(done["runs"]) == {"lookup_a", "lookup_b", "facts"}
+    assert all(r["status"] == "success" for r in done["runs"].values())
+    assert done["cascade"] == ["joined", "summary"]
+    held = exuvia.push(url, "facts", frame(6), token=TOKEN, cascade=False)
+    assert held["cascade"] == []
+
+    # A push that fails stops the batch before anything cascades.
+    with pytest.raises(PushError, match=r"nope: .*no node named.*\(lookup_a already pushed, nothing cascaded\)"):
+        exuvia.push_many(url, {"lookup_a": frame(1), "nope": frame(1)}, token=TOKEN)
+
+    files = []
+    for name, n in (("lookup_a", 5), ("facts", 7)):
+        f = tmp_path / f"{name}.csv"
+        f.write_text("x\n" + "\n".join(str(i) for i in range(n)) + "\n", encoding="utf-8")
+        files += [name, str(f)]
+    env = {**os.environ, "EXUVIA_API_TOKEN": TOKEN}
+    out = subprocess.run([sys.executable, "-m", "exuvia.cli", "push", *files, "--url", url],
+                         capture_output=True, text=True, env=env)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.splitlines()[-1] == "cascading to joined, summary"
+    assert out.stdout.startswith("pushed lookup_a: 5 rows") and "pushed facts: 7 rows" in out.stdout
+    out = subprocess.run([sys.executable, "-m", "exuvia.cli", "push", *files[:2], "--url", url, "--no-cascade"],
+                         capture_output=True, text=True, env=env)
+    assert out.returncode == 0 and "nothing downstream was started" in out.stdout
+    out = subprocess.run([sys.executable, "-m", "exuvia.cli", "push", *files, "facts", "--url", url],
+                         capture_output=True, text=True, env=env)
+    assert out.returncode != 0 and "each node with its file" in out.stderr

@@ -160,10 +160,23 @@ def push(url: str, node: str, value: Any, **kw: Any) -> dict[str, Any]:
     (``<hub>/p/<project>``, or an ``exuvia serve`` address). ``value`` is a
     DataFrame (pandas, polars or pyarrow), a path to a .parquet, .csv or
     .json file, or a JSON-able value. Returns the run it recorded; see
-    ``exuvia.pushing.push`` for the keyword arguments."""
+    ``exuvia.pushing.push`` for the keyword arguments. ``cascade=False``
+    leaves what is downstream alone: for several related nodes, use
+    ``push_many``, which pushes them all and then cascades once."""
     from .pushing import push as _push
 
     return _push(url, node, value, **kw)
+
+
+def push_many(url: str, values: dict[str, Any], **kw: Any) -> dict[str, Any]:
+    """Upload several related push nodes' outputs (``{node: value}``) to the
+    exuvia at ``url``, then cascade once from all of them, so nothing
+    downstream is built while some still hold the old data. Returns
+    ``{"runs": {node: run}, "cascade": [nodes started]}``; see
+    ``exuvia.pushing.push_many``."""
+    from .pushing import push_many as _push_many
+
+    return _push_many(url, values, **kw)
 
 
 def partitions() -> list[str]:

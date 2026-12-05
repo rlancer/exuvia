@@ -722,6 +722,30 @@ exuvia push model_scores scores.csv --url https://exuvia.example.com/p/research 
   line for the log. Another content type needs `?format=parquet|json`; a
   body sent as a form or as `text/plain`, which any web page can send, is
   refused (415).
+- **Several related tables.** When one node joins several push nodes (a
+  fact table and its lookups), push them together, so nothing downstream
+  is built from new lookups and old facts, and the join is rebuilt once
+  rather than once per push:
+
+  ```python
+  exuvia.push_many(url, {"lookup_a": a, "lookup_b": b, "facts": facts})
+  ```
+
+  ```bash
+  exuvia push lookup_a a.parquet lookup_b b.parquet facts facts.parquet --url ...
+  ```
+
+  Each is pushed with its cascade held (`cascade=False`, `?cascade=false`
+  over HTTP, `--no-cascade` on the CLI), and then one cascade runs from all
+  of them: `POST /api/cascade` with `{"nodes": [...], "params": {...}}`
+  (`"wait": <seconds>` waits and reports as `POST /api/run` does). A push
+  that fails stops the batch before the cascade; push again, since unchanged
+  data makes the same output and costs nothing. Until the cascade, the
+  nodes downstream show `stale` and keep their last output, all built from
+  the earlier inputs. A push's answer lists the nodes downstream it started
+  (`cascade`), and `POST /api/run` names, for each node it found `cached`,
+  the run that made its output (`cached: {node: {output_from, trigger,
+  finished}}`): a cascade that has just rebuilt it, say.
 - **Licences.** Licensed data usually comes with limits on who else may see
   it. A hub that others can read, or a share link, may take it past them:
   check the terms before pushing it somewhere shared.
@@ -3947,7 +3971,7 @@ section named after each one has the details.
 | `exuvia backfill [DIR] [NODE…] --param NAME` | replay the graph (or the named nodes) once per value: `--from` / `--to` for a date range (weekdays unless `--every-day`) or `--values A,B`; non-zero exit when a run fails. `--force`, `--with NAME=VALUE` | Run parameters and replays |
 | `exuvia mcp [DIR]` | the agent's tools over MCP on stdio: the project in `DIR`, or `--url URL` to relay to a running server or hub | MCP |
 | `exuvia tool [NAME] [INPUT]` | call one of the agent's tools and print its answer, for agents without a working MCP connection: `--url URL` (or `EXUVIA_URL`) or the project in `.`; no `NAME` lists them. `-a KEY=VALUE`, `--schema`, `--json` | When MCP doesn't connect |
-| `exuvia push NODE FILE --url URL` | upload a push node's output (`.parquet`, `.csv`, `.json`) from the machine that has the data. `--param`, `--note`, `--allow-http` | Push nodes |
+| `exuvia push NODE FILE [NODE FILE…] --url URL` | upload push nodes' outputs (`.parquet`, `.csv`, `.json`) from the machine that has the data; several are pushed, then cascaded once. `--param`, `--note`, `--no-cascade`, `--allow-http` | Push nodes |
 | `exuvia runner --url URL --label LABEL` | take the hub's runs of `runs_on` nodes with that label and run them on this machine, once you approve their code; `exuvia runner approve` approves code waiting for it. `--name`, `--once`, `--allow-http` | Runners |
 | `exuvia cancel RUN_ID --url URL` | stop a queued or running run of a running exuvia (a hub project or `exuvia serve`); sends `EXUVIA_API_TOKEN`. `--allow-http` | Stopping a run |
 | `exuvia mirror DEST` | the project's code history as git commits on branch `exuvia` in `DEST`, from `--url URL` or `--project DIR` (default `.`); `--remote REMOTE` or `--github OWNER/NAME` pushes it; `--prefix DIR` puts it under a folder, so one branch holds several projects. `--branch`, `--allow-http` | The history in git |
@@ -4546,8 +4570,9 @@ headlessly or iframe the UI:
 | `GET /api/views/{name}/data/{node}/export`, `POST /api/views/{name}/query/export` | the two routes above as downloads, like `/api/nodes/{node}/export` and `/api/query/export` |
 | `POST /api/nodes` | create from a template |
 | `POST /api/nodes/{name}/run` | run a node; `{"wait": seconds}` waits and returns the same report the agent's `run_node` gets (status, error + log tail, or schema, rows and first rows; `running: true` if still going) |
-| `POST /api/nodes/{name}/push` | upload a push node's output: Parquet or JSON as the body, `?params=` a JSON object, `?note=` a line for the log (see [Push nodes](#push-nodes-data-from-someones-desktop)); 422 when the data can't be read |
-| `POST /api/run` | bring the graph (or named nodes) up to date for a parameter set (`wait` as above: per-node status and each failure's error + log tail); `force: true` re-runs them even when fresh |
+| `POST /api/nodes/{name}/push` | upload a push node's output: Parquet or JSON as the body, `?params=` a JSON object, `?note=` a line for the log, `?cascade=false` to start nothing downstream (see [Push nodes](#push-nodes-data-from-someones-desktop)); `cascade` in the answer lists what it started; 422 when the data can't be read |
+| `POST /api/cascade` | `{"nodes": [...], "params": {...}, "wait": seconds}`: run what is downstream of all the named nodes in one cascade, after pushing them with `?cascade=false`; with `wait`, reports as `POST /api/run` does |
+| `POST /api/run` | bring the graph (or named nodes) up to date for a parameter set (`wait` as above: per-node status and each failure's error + log tail; `cached` names the run that made each output found current); `force: true` re-runs them even when fresh |
 | `GET /api/guide` | the agent's instructions for this project (conventions, parameters, project notes) and its tools with their input schemas, for an outside agent writing nodes over HTTP |
 | `POST /api/tools/{name}` | run one of those tools with the body as its input, as the agent would: `{"ok", "text", ...}`. A failed tool or a rejected input is still a 200 with `ok: false` and `text` saying why; an unknown tool is a 404. `exuvia mcp --url` relays MCP tool calls here (see "MCP") |
 | `POST /api/run-stale` | refresh everything stale |

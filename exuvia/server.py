@@ -176,6 +176,12 @@ class RunAllReq(BaseModel):
     wait: float | None = None
 
 
+class CascadeReq(BaseModel):
+    nodes: list[str]
+    params: dict[str, Any] | None = None
+    wait: float | None = None
+
+
 class BackfillReq(BaseModel):
     param: str
     values: list[Any] | None = None
@@ -1124,12 +1130,16 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
         format: str | None = None,  # shadows the builtin: it is the query parameter's name
         params: str | None = None,
         note: str | None = None,
+        cascade: bool = True,
         ctx: Ctx = Depends(get_ctx),
     ) -> dict[str, Any]:
         """Upload a push node's output (pushing.py): the body is a parquet
         file or a JSON value, ``params`` a JSON object of run parameters,
         ``note`` a line for the run's log. Recorded as a run triggered
-        ``push``; new output cascades downstream."""
+        ``push``; new output cascades downstream, unless ``cascade=false``:
+        then nothing downstream runs until ``POST /api/cascade`` names this
+        node with the others pushed alongside it. ``cascade`` in the answer
+        lists the nodes downstream it started."""
         ws = ctx.ws
         _need(ws, name)
         # A page on another site can POST a form or a no-cors fetch here
@@ -1163,7 +1173,9 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
             if not size:
                 raise HTTPException(400, "nothing was sent: the body is the data to push")
             try:
-                run = await ws.push(name, Path(tmp), fmt, params=values, note=(note or "")[:500] or None)
+                run = await ws.push(
+                    name, Path(tmp), fmt, params=values, note=(note or "")[:500] or None, cascade=cascade
+                )
             except KeyError as e:
                 raise HTTPException(404, str(e.args[0])) from e
             except ValueError as e:
@@ -1174,7 +1186,33 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
         if run.get("status") != "success":
             raise HTTPException(422, f"the pushed data could not be read: {run.get('error')} (run {run.get('id')})")
         run.pop("log", None)
-        return {"ok": True, "run": run}
+        return {"ok": True, "run": run, "cascade": run.pop("cascade", [])}
+
+    @r.post("/cascade")
+    async def cascade_from(body: CascadeReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Run what is downstream of all of ``nodes`` at once, as their own
+        new outputs would have: one cascade after several related pushes
+        made with ``cascade=false``. Fresh nodes are served from cache.
+        ``wait`` (seconds) waits for it and reports as ``POST /api/run``
+        does."""
+        ws = ctx.ws
+        if not body.nodes:
+            raise HTTPException(400, "name the nodes to cascade from")
+        for n in body.nodes:
+            _need(ws, n)
+        params = resolve_params(ws, body.params)
+        try:
+            targets, task = ws.cascade_from(body.nodes, params)
+        except KeyError as e:
+            raise HTTPException(404, str(e.args[0])) from e
+        out: dict[str, Any] = {"ok": True, "nodes": body.nodes, "cascade": targets, "params": params}
+        if body.wait is None or task is None:
+            return out
+        finals = await _await_run(task, body.wait)
+        if finals is None:
+            return {**out, "running": True}
+        ok, report = graph_report(ws, finals)
+        return {**out, "ok": ok, "running": False, **report}
 
     @r.post("/run")
     async def run_all(body: RunAllReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
