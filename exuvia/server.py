@@ -33,7 +33,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import _STARTED, __version__, about as about_mod, auth, dataapi, llm, mail, mcp_http, presence, rowfilter, serving, sqlcatalog, timeline
+from . import _STARTED, __version__, about as about_mod, auth, dataapi, hosting, llm, mail, mcp_http, presence, rowfilter, serving, sqlcatalog, timeline
 from .activity import ActivityStore
 from .apphosts import AppsConfig, AppStore, NameTaken, apps_config
 from .datakeys import DataKeyStore
@@ -309,7 +309,7 @@ class ManifestWrite(BaseModel):
 
 
 class ProjectCreate(BaseModel):
-    id: str
+    id: str | None = None  # default: one made from the name (hosting.new_project_id)
     name: str | None = None
     template: str | None = None
     # With sharing on: what everyone else signed in gets (private | view |
@@ -323,7 +323,7 @@ class ProjectCreate(BaseModel):
 
 
 class ProjectFork(BaseModel):
-    id: str  # the copy's id
+    id: str | None = None  # the copy's id; default: one made from its name
     name: str | None = None  # default: "Copy of <the original's name>"
     access: str | None = None  # as ProjectCreate's
     group: str | None = None  # as ProjectCreate's
@@ -2049,15 +2049,22 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
     headers = auth.header_auth()
     api_token = os.environ.get("EXUVIA_API_TOKEN")
     method = _auth_method()
+    hosting.check()  # a malformed hosting setting stops the server here, not on a request
+    # People's own credentials (agent tokens; data keys in dataapi.py), unless EXUVIA_TOKENS=off.
+    tokens = users is not None and hosting.tokens_enabled()
 
     @app.get("/api/me")
     def me() -> dict[str, Any]:
         """Who this request is from: ``user`` is null for a caller with only
         the API token (or on a server with no auth). ``auth`` is how this
         server identifies people: ``headers``, ``token`` or ``none``.
-        ``tokens``: whether people can make agent tokens here (/api/me/tokens)."""
+        ``tokens``: whether people can make agent tokens and data keys here
+        (/api/me/tokens, /api/data-keys). ``host``: what an app hosting
+        this server adds (hosting.py): a ``home`` link, project ``actions``
+        and whether ``project_ids`` are ``chosen`` or ``generated``."""
         ident = auth.current()
-        return {"auth": method, "user": ident.as_dict() if ident else None, "tokens": users is not None}
+        return {"auth": method, "user": ident.as_dict() if ident else None, "tokens": tokens,
+                "host": hosting.described()}
 
     def token_owner() -> tuple[UserStore, str]:
         """The user list and the signed-in person's id, for managing their own
@@ -2065,6 +2072,8 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
         must not be able to mint more."""
         if users is None:
             raise HTTPException(404, "no agent tokens: nobody signs in on this server (see EXUVIA_AUTH)")
+        if not tokens:
+            raise HTTPException(404, "agent tokens are off on this server (EXUVIA_TOKENS=off)")
         ident = auth.current()
         if ident is None or not ident.uid:
             raise HTTPException(403, "agent tokens belong to a signed-in person: sign in through the proxy")
@@ -2172,7 +2181,7 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
             f"not signed in: exuvia expects the {headers.user_header} or {headers.email_header} "
             "header from the sign-in proxy in front of it"
             + ("; agents and scripts send an agent token (Authorization: Bearer exv_...) from the hub's account menu (Connect an agent)"
-               if users is not None and is_api(path) else "")
+               if tokens and is_api(path) else "")
         )
         if is_api(path):
             return JSONResponse({"detail": detail}, status_code=401)
@@ -2228,7 +2237,7 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
         # An agent token (users.py): signed in as the person who made it,
         # from anywhere, since MCP clients and scripts can't pass the proxy.
         bearer = request.headers.get("authorization", "")
-        if users is not None and bearer[:7].lower() == "bearer " and looks_like_token(bearer[7:].strip()):
+        if tokens and bearer[:7].lower() == "bearer " and looks_like_token(bearer[7:].strip()):
             owner = await asyncio.to_thread(users.by_token, bearer[7:].strip())
             if owner is not None:
                 if owner.disabled:
@@ -2858,7 +2867,8 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
     # people sign in, or there is an API token for share links to stand in for.
     if auth.identifies_people():
         hub.users = open_users(hub.root / HUB_USERS_DB)
-    if hub.users is not None or os.environ.get("EXUVIA_API_TOKEN"):
+    # EXUVIA_SHARING=off: none even so (hosting.py), for a hub of one person's projects.
+    if (hub.users is not None or os.environ.get("EXUVIA_API_TOKEN")) and hosting.sharing_enabled():
         hub.sharing = open_sharing(hub.root / HUB_USERS_DB, hub.users)
     # Groups of projects (groups.py), on every hub: their variables are worth
     # sharing even where nobody signs in.
@@ -3098,13 +3108,14 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
             raise HTTPException(403, "only an admin (or the hub's API token) can create a project for someone else")
         group = body.group or None
         check_new_group(group)
+        pid = body.id or hosting.new_project_id(body.name, set(hub.ids()))
         try:
-            await hub.create(body.id, body.name, body.template, access=body.access, owner=body.owner)
+            await hub.create(pid, body.name, body.template, access=body.access, owner=body.owner)
         except FileExistsError as e:
-            raise HTTPException(409, f"project {body.id} already exists") from e
+            raise HTTPException(409, f"project {pid} already exists") from e
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
-        return await started(body.id, group, {"id": body.id, "name": (await hub.get(body.id)).ws.project.name})
+        return await started(pid, group, {"id": pid, "name": (await hub.get(pid)).ws.project.name})
 
     @app.post("/api/projects/{project}/fork")
     async def project_fork(project: str, body: ProjectFork) -> dict[str, Any]:
@@ -3116,17 +3127,18 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
             raise HTTPException(403, "sign in to make a copy: it is a project of your own")
         group = body.group or None
         check_new_group(group)
+        pid = body.id or hosting.new_project_id(body.name or f"copy of {hub.project_name(project)}", set(hub.ids()))
         try:
-            out = await hub.fork(project, body.id, body.name, access=body.access)
+            out = await hub.fork(project, pid, body.name, access=body.access)
         except FileExistsError as e:
-            raise HTTPException(409, f"project {body.id} already exists") from e
+            raise HTTPException(409, f"project {pid} already exists") from e
         except KeyError as e:
             raise HTTPException(404, f"no project {project}") from e
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
-        out = await started(body.id, group, out)
+        out = await started(pid, group, out)
         if group is not None:  # what the group gives it is no longer needed
-            waiting = {r["name"] for r in (await hub.get(body.id)).ws.env_state()["requests"]}
+            waiting = {r["name"] for r in (await hub.get(pid)).ws.env_state()["requests"]}
             out["needs"] = [n for n in out["needs"] if n in waiting]
         return out
 

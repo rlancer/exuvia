@@ -44,6 +44,7 @@ import { HUB_ORDER, HUB_PLACEHOLDER, hubCommands, LazyCommandMenu, useCommandMen
 import { HubNav } from "./HubNav";
 import { DeleteDialog } from "./Hub";
 import { SignedInAs, UsersPanel } from "./Me";
+import { HostHome } from "./Host";
 import { GENERAL_LABEL, ShareDialog } from "./Share";
 import { useColorMode } from "./theme/colorMode";
 import { useMe } from "./useMe";
@@ -252,6 +253,7 @@ export default function AdminPage() {
         <Brand home="/">admin</Brand>
         <span {...stylex.props(styles.grow)} />
         <HStack gap={0.5} vAlign="center">
+          <HostHome isIconOnly={compact} />
           <SearchField onOpen={() => setMenuOpen(true)} isIconOnly={compact} />
           <HelpMenu onCommands={() => setMenuOpen(true)} />
           <IconButton

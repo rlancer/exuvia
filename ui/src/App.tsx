@@ -35,6 +35,7 @@ import { TimelinePage, useNewPosts, type TimelineFilter } from "./Timeline";
 import { codeGroup, DownloadMenu } from "./Export";
 import type { FileRef } from "./tree";
 import { SignedInAs } from "./Me";
+import { HostActions, HostHome } from "./Host";
 import { HelpMenu } from "./Help";
 import { SearchField } from "./SearchField";
 import { HubNav } from "./HubNav";
@@ -630,6 +631,7 @@ function Workbench() {
                 onClick={() => setSharing(true)}
               />
             )}
+            {project && <HostActions project={HUB_PROJECT ?? project.id} params={graphOverrides} isIconOnly={compact} />}
             <DownloadMenu title="Download the project's code" groups={[codeGroup({ title: "Project" })]} />
             {canFork && (
               <IconButton
@@ -644,6 +646,7 @@ function Workbench() {
           <span {...stylex.props(styles.grow)} />
           {/* The app: search and commands, help, the theme, and who is signed in. */}
           <HStack gap={0.5} vAlign="center">
+            <HostHome isIconOnly={compact} />
             <SearchField onOpen={() => setMenuOpen(true)} isIconOnly={compact} />
             <HelpMenu onCommands={() => setMenuOpen(true)} />
             <IconButton

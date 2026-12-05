@@ -29,6 +29,7 @@ import { ConnectDialog } from "./Connect";
 import { DataKeysDialog } from "./DataKeys";
 import { HubVariablesPanel } from "./AdminPage";
 import { SignedInAs } from "./Me";
+import { HostHome, useGeneratedIds } from "./Host";
 import { HelpMenu } from "./Help";
 import { SearchField } from "./SearchField";
 import type { Command } from "./commands";
@@ -349,6 +350,7 @@ export default function Hub() {
           </>
         )}
         <HStack gap={0.5} vAlign="center">
+          <HostHome isIconOnly={compact} />
           <SearchField onOpen={() => setMenuOpen(true)} isIconOnly={compact} />
           <HelpMenu onCommands={() => setMenuOpen(true)} />
           <IconButton
@@ -717,14 +719,17 @@ function NewProjectDialog(props: {
   const [access, setAccess] = useState<GeneralAccess>(props.access ?? "edit");
   const [id, setId] = useState("");
   const [idEdited, setIdEdited] = useState(false);
-  const [template, setTemplate] = useState("");
+  // A hub with one template starts from it: its operator gave that one for new projects.
+  const [template, setTemplate] = useState(props.templates.length === 1 ? props.templates[0] : "");
   const [group, setGroup] = useState(props.group);
   const inGroup = props.groups.find((g) => g.id === group) ?? null;
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // EXUVIA_PROJECT_IDS=generated: the server picks the id, so this asks for a name only.
+  const generated = useGeneratedIds();
 
   const finalId = idEdited ? id : idFromName(name);
-  const problem = !finalId
+  const problem = generated || !finalId
     ? null
     : !PROJECT_ID.test(finalId)
       ? "Ids are up to 64 letters, digits, - or _, starting with a letter or digit."
@@ -734,18 +739,18 @@ function NewProjectDialog(props: {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!finalId || problem || busy) return;
+    if ((generated ? !name.trim() : !finalId) || problem || busy) return;
     setErr(null);
     setBusy(true);
     try {
-      await hubApi.create({
-        id: finalId,
+      const made = await hubApi.create({
+        id: generated ? undefined : finalId,
         name: name.trim() || undefined,
         template: template || undefined,
         access: props.access ? access : undefined,
         group: inGroup?.id,
       });
-      props.onCreated(finalId);
+      props.onCreated(made.id);
     } catch (e) {
       setBusy(false);
       setErr((e as Error).message);
@@ -761,13 +766,13 @@ function NewProjectDialog(props: {
       footer={(formId) => (
         <>
           <Button variant="ghost" label="Cancel" onClick={props.onClose} />
-          <Button type="submit" form={formId} variant="primary" label="Create and open" isDisabled={!finalId || !!problem || busy} />
+          <Button type="submit" form={formId} variant="primary" label="Create and open" isDisabled={(generated ? !name.trim() : !finalId) || !!problem || busy} />
         </>
       )}
     >
       <VStack gap={4}>
         <TextInput label="Name" hasAutoFocus value={name} placeholder="Market research" onChange={setName} />
-        <TextInput
+        {!generated && <TextInput
           label="Id"
           description="In its URL: /p/<id>/"
           value={finalId}
@@ -779,7 +784,7 @@ function NewProjectDialog(props: {
             setIdEdited(true);
             setId(toProjectId(v));
           }}
-        />
+        />}
         {props.templates.length > 0 && (
           <Selector
             label="Start from"

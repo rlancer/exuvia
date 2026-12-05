@@ -73,7 +73,7 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import __version__, auth
+from . import __version__, auth, hosting
 from .arrowstream import wants_arrow
 from fastapi.responses import FileResponse
 
@@ -721,6 +721,8 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
         """Who is managing data keys: a signed-in person's user id, or None
         for the operator. Agent tokens and share links can't: a leaked token
         must not mint keys."""
+        if not hosting.tokens_enabled():
+            raise HTTPException(404, "data keys are off on this server (EXUVIA_TOKENS=off)")
         ident = auth.current()
         if ident is None:
             return None
@@ -874,6 +876,8 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
         request: Request,
         creds: HTTPAuthorizationCredentials | None = Security(bearer),
     ) -> AsyncIterator[Access]:
+        if not hosting.tokens_enabled():
+            raise HTTPException(404, "the data API is off on this server: it takes no data keys (EXUVIA_TOKENS=off)")
         token = creds.credentials.strip() if creds else ""
         if not looks_like_key(token):
             raise HTTPException(401, "send a data key: Authorization: Bearer exd_... (make one in the hub's account menu, Data API keys)")

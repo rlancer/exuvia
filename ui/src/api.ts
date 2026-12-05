@@ -922,8 +922,26 @@ export interface Me {
     uid: string | null;
     role: "admin" | "member" | null;
   } | null;
-  /** Whether people can make agent tokens here (a server with a user list). */
+  /** Whether people can make agent tokens and data keys here (a user list, and EXUVIA_TOKENS not off). */
   tokens?: boolean;
+  /** What an app hosting this server adds (exuvia/hosting.py); absent on an older server. */
+  host?: HostInfo;
+}
+
+/** A link the hosting app gives: its home, or one of its project actions. */
+export interface HostLink {
+  label: string;
+  /** For an action, a template: `{project}` and `{params}` are filled in (hostActionUrl). */
+  url: string;
+  description: string | null;
+}
+
+/** `GET /api/me`'s `host`: set by the server's EXUVIA_HOME_URL, EXUVIA_ACTIONS and EXUVIA_PROJECT_IDS. */
+export interface HostInfo {
+  home: HostLink | null;
+  actions: HostLink[];
+  /** `generated`: the server picks a new project's id, so the dialogs ask for a name only. */
+  project_ids: "chosen" | "generated";
 }
 
 export const me = async () => (await sendTo("GET", "/api/me")).json() as Promise<Me>;
@@ -1450,7 +1468,7 @@ export const hubApi = {
   projects: async (token?: string) =>
     (await sendTo("GET", "/api/projects", undefined, undefined, token)).json() as Promise<HubListing>,
   /** `group`: a group the caller edits, to create the project in. */
-  create: async (b: { id: string; name?: string; template?: string; access?: GeneralAccess; group?: string }) =>
+  create: async (b: { id?: string; name?: string; template?: string; access?: GeneralAccess; group?: string }) =>
     (await sendTo("POST", "/api/projects", b)).json() as Promise<{ id: string; name: string; group?: GroupRef | null }>,
   /** Rename a project: its display name (empty: its id). The id stays. */
   rename: async (id: string, name: string) =>
@@ -1459,7 +1477,7 @@ export const hubApi = {
     await sendTo("DELETE", `/api/projects/${encodeURIComponent(id)}`);
   },
   /** A copy of `source`'s code as a new project the caller owns (exuvia/hub.py Hub.fork). */
-  fork: async (source: string, b: { id: string; name?: string; access?: GeneralAccess; group?: string }) =>
+  fork: async (source: string, b: { id?: string; name?: string; access?: GeneralAccess; group?: string }) =>
     (await sendTo("POST", `/api/projects/${encodeURIComponent(source)}/fork`, b)).json() as Promise<ForkResult>,
 };
 
