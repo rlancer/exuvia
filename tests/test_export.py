@@ -358,12 +358,16 @@ def test_data_answers_are_the_same_bytes_as_jsonable_encoder(client, path):
     from fastapi.responses import JSONResponse
     from urllib.parse import parse_qsl, urlsplit
 
+    from exuvia.outputs import say_truncated
+
     ws = client.app.state.ws
     url = urlsplit(path)
     q = dict(parse_qsl(url.query))
     name = url.path.split("/")[3]
     params = ws.resolve_params(json.loads(q["params"]) if "params" in q else None)
-    want = ws.preview(name, limit=int(q.get("limit", 200)), offset=int(q.get("offset", 0)), params=params, part=q.get("part"))
+    rows, offset = int(q.get("limit", 200)), int(q.get("offset", 0))
+    want = ws.preview(name, limit=rows, offset=offset, params=params, part=q.get("part"))
+    want = say_truncated(want, rows, rows, offset, f"GET /api/nodes/{name}/export?format=parquet")
     r = client.get(path)
     assert r.status_code == 200, r.text
     assert r.content == JSONResponse(jsonable_encoder(want)).body

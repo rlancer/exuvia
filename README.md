@@ -4584,7 +4584,7 @@ HTTP API.)
 | `GET /api/data/projects/{project}` | one of them |
 | `GET /api/data/projects/{project}/nodes/{node}/artifacts/{artifact_id}.parquet` | the node's stored output by its hash (`.json`, `.zip`; `/{artifact_id}/{part}.parquet` for one of several), cached for good; `Range` honoured |
 | `GET /api/data/projects/{project}/nodes/{node}` | a node's output, as `/api/nodes/{name}/data` answers it (`limit`, `offset`, `params`, `part`, `partitions`; JSON or Arrow); 409 for a node that has not run yet (for these `params`) |
-| `POST /api/data/query` | `{sql, limit, projects}`: one SELECT across the key's projects. JSON: the first `limit` rows (500 unless given, 5000 at most) and the `projects` attached; Arrow: every row unless `limit`. 409 when it names a node with no table to read (not run yet, or a JSON output), 400 for other bad SQL |
+| `POST /api/data/query` | `{sql, limit, projects}`: one SELECT across the key's projects. JSON: the first `limit` rows (500 unless given, 5000 at most), `truncated` when more follow, and the `projects` attached; Arrow: every row unless `limit`. 409 when it names a node with no table to read (not run yet, or a JSON output), 400 for other bad SQL |
 | `GET /api/data/query` | the same as `?sql=...&limit=...&projects=a&projects=b`, which caches keep; with `If-None-Match`, 304 while nothing it read has changed |
 | `GET /api/data-keys`, `POST /api/data-keys` | your keys (`?all=true`: every key, for an admin) / make one (`{name, projects}`; each a project you can open). `key` is in the answer once: only a hash is kept |
 | `PATCH /api/data-keys/{id}`, `DELETE /api/data-keys/{id}` | rename it or replace its `projects` / revoke it (its maker, or an admin) |
@@ -4643,9 +4643,9 @@ headlessly or iframe the UI:
 | `POST /api/tools/{name}` | run one of those tools with the body as its input, as the agent would: `{"ok", "text", ...}`. A failed tool or a rejected input is still a 200 with `ok: false` and `text` saying why; an unknown tool is a 404. `exuvia mcp --url` relays MCP tool calls here (see "MCP") |
 | `POST /api/run-stale` | refresh everything stale |
 | `POST/GET/DELETE /api/backfill` | replay a list or date range of parameter values |
-| `GET /api/nodes/{name}/data` | a node's output (`?params=` or `?run_id=`, `?limit=`, `?offset=`): JSON rows, or an Arrow stream (see "Binary data"). `?limit=` and `?offset=` read it a page at a time (with `?run_id=`, every page from the same run), as the Data tab does. For a node with several outputs, `kind: "multi"` and its `parts`; `?part=` reads one |
+| `GET /api/nodes/{name}/data` | a node's output (`?params=` or `?run_id=`, `?limit=`, `?offset=`): JSON rows, or an Arrow stream (see "Binary data"). JSON holds 200 rows unless `?limit=` says otherwise, 5,000 at most, with `total`, `limit` and `truncated` (more rows follow `offset`), and a `note` naming `/export` when they do. `?limit=` and `?offset=` read it a page at a time (with `?run_id=`, every page from the same run), as the Data tab does; for every row use `/export`. `?format=` answers as `/export` does. For a node with several outputs, `kind: "multi"` and its `parts`; `?part=` reads one |
 | `GET /api/nodes/{name}/stats` | a table output's overview from its Parquet footers alone, no row read (`?params=`, `?run_id=`, `?part=` as for `/data`): `rows`, `files`, `row_groups`, `bytes` on disk, `uncompressed_bytes`, `compression`, `created_by`, and per column its `type`, `nulls`, `min`, `max` and `bytes`; a figure the writer did not record is `null`. What the Data tab shows over its rows: each column header's missing values, min and max, and the output's shape, missing values and size |
-| `GET /api/nodes/{name}/export` | a node's whole output as a file to save (see "Downloads"): `?format=` `csv`, `xlsx`, `parquet` or `json` (`json` only, for a JSON output), or `zip` for every output of a node with several; `?params=`, `?run_id=` and `?part=` pick the output as for `/data`; `?filename=` names it |
+| `GET /api/nodes/{name}/export` | a node's whole output, every row, as a file to save (see "Downloads"): `?format=` `csv`, `xlsx`, `parquet` or `json` (`json` only, for a JSON output), or `zip` for every output of a node with several; `?params=`, `?run_id=` and `?part=` pick the output as for `/data`; `?filename=` names it |
 | `GET/HEAD /api/artifacts/{node}/{artifact_id}.parquet` (or `.json`, `.zip`) | the stored file of one output, byte for byte, with `Range` support (see "Binary data") |
 | `GET/HEAD /api/artifacts/{node}/{artifact_id}/{part}.parquet` (or `.json`) | one output of a node with several, as a file of its own |
 | `GET /api/nodes/{name}/history` | the node's stored output per parameter set (with the `code_hash` each was computed with) |
@@ -4659,7 +4659,7 @@ headlessly or iframe the UI:
 | `POST /api/nodes/{name}/restore` | make a saved version (`{hash}`) current again; brings back a deleted node |
 | `GET /api/runs/{run_id}/source` | the exact code a run executed |
 | `POST /api/nodes/{name}/filter` | the SQL condition that keeps the rows `prompt` describes of a table output (`{prompt, part, params}`; `part` picks one output of a node with several): `{"where": ...}`, written by the configured model from the table's columns, first rows and the values of its text columns that have few, and checked against the table (asked once more with DuckDB's error when it does not run). Filter with it in `POST /api/query`: `select * from <node> where (<where>)`. 400 with no model configured, 422 when the request is not a filter or the condition does not run, 502 when the model fails or takes over a minute. For editors |
-| `POST /api/query` | DuckDB SQL over all outputs (`{sql, limit, offset, params}`): JSON rows, or an Arrow stream (see "Binary data"). `offset` skips rows first, to read a result a page at a time; each page runs the query again, so give it an order that leaves no ties. It cannot open other files or the network (see "Execution model") |
+| `POST /api/query` | DuckDB SQL over all outputs (`{sql, limit, offset, params}`): JSON rows, or an Arrow stream (see "Binary data"). JSON holds 500 rows unless `limit` says otherwise, 5,000 at most, and says how it was cut: `limit` (the rows it was cut to) and `truncated` (more rows follow), with a `note` naming `/api/query/export` when they do. `offset` skips rows first, to read a result a page at a time; each page runs the query again, so give it an order that leaves no ties, and for the whole result use `/api/query/export`. It cannot open other files or the network (see "Execution model") |
 | `GET /api/sql/tables`, `GET /api/sql/dictionary` | what the SQL editors complete: the tables `/api/query` reads (`?params=` JSON) with their columns, and DuckDB's functions (signatures and documentation), keywords and types |
 | `POST /api/query/export` | the whole result of `{sql, params, format, filename}` as a file to save, in `csv`, `xlsx`, `parquet` or `json` |
 | `POST /api/nodes/{name}/schedule` | set, clear, pause or resume a schedule |
@@ -4685,8 +4685,11 @@ for a caller with only the API token, a hand edit or a scheduled run.
 
 The JSON answers of `/api/query` and `/api/nodes/{name}/data` are for
 previews: values become text or floats, and at most 5,000 rows come back
-(500 and 200 unless `limit` says otherwise). A client that wants the data
-itself has two other ways to read it.
+(500 and 200 unless `limit` says otherwise). `truncated: true` in the
+answer says more rows follow, and `limit` what it was cut to. A client that
+wants the data itself has three other ways to read it: the two below, and
+the downloads (`GET /api/nodes/{name}/export?format=parquet`,
+`POST /api/query/export`; see "Downloads").
 
 **Arrow stream.** Send `Accept: application/vnd.apache.arrow.stream` to either
 route and the answer is an [Arrow IPC stream](https://arrow.apache.org/docs/format/Columnar.html#ipc-streaming-format):

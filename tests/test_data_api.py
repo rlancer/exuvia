@@ -104,13 +104,19 @@ def test_a_key_lists_its_projects_and_queries_across_them(hub):
     assert r.status_code == 200, r.text
     assert r.json()["rows"] == [["Acme", 15.0], ["Globex", 7.5]]
     assert sorted(r.json()["projects"]) == ["crm", "sales"]  # attached because the SQL names them
+    assert r.json()["truncated"] is False and r.json()["limit"] == 500
 
     r = hub.post("/api/data/query", json={"sql": JOIN}, headers={**bearer(key), **ARROW})
     table = pa.ipc.open_stream(io.BytesIO(r.content)).read_all()
     assert table.to_pydict() == {"name": ["Acme", "Globex"], "total": [15.0, 7.5]}
 
+    cut = hub.post("/api/data/query", json={"sql": JOIN, "limit": 1}, headers=bearer(key)).json()
+    assert (len(cut["rows"]), cut["truncated"], cut["limit"]) == (1, True, 1) and "arrow" in cut["note"]
+
     rows = hub.get("/api/data/projects/sales/nodes/orders", headers=bearer(key)).json()
-    assert rows["total"] == 3
+    assert rows["total"] == 3 and rows["truncated"] is False and rows["limit"] == 200
+    page = hub.get("/api/data/projects/sales/nodes/orders?limit=2", headers=bearer(key)).json()
+    assert page["truncated"] is True and "note" in page
     r = hub.get("/api/data/projects/crm/nodes/accounts", headers={**bearer(key), **ARROW})
     assert pa.ipc.open_stream(io.BytesIO(r.content)).read_all().num_rows == 2
 

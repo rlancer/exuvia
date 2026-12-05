@@ -213,12 +213,51 @@ def query_json(
     ``explain``: see ``_sql``."""
     rel = _sql(con, sql, explain)
     if rel is None:
-        return {"columns": [], "rows": []}
-    rows = rel.limit(limit, offset).fetchall()
+        return {"columns": [], "rows": [], "truncated": False, "limit": limit}
+    rows = rel.limit(limit + 1, offset).fetchall()  # one more than asked: whether more rows follow
+    truncated = len(rows) > limit
+    rows = rows[:limit]
     return {
         "columns": [{"name": c, "type": str(t)} for c, t in zip(rel.columns, rel.types, strict=True)],
         "rows": rows if raw else jsonable([list(r) for r in rows]),
+        "truncated": truncated,
+        "limit": limit,
     }
+
+
+JSON_MAX = 5000  # the most rows a JSON answer of a query or a node's data holds
+
+
+def json_limit(asked: int | None, default: int) -> int:
+    """The rows a JSON answer holds when ``asked`` for: ``default`` unless
+    given, ``JSON_MAX`` at most."""
+    return default if asked is None else min(asked, JSON_MAX)
+
+
+def say_truncated(
+    answer: dict[str, Any], asked: int | None, applied: int, offset: int, every_row: str | None
+) -> dict[str, Any]:
+    """``answer``, the JSON of a query or a node's table cut to ``applied``
+    rows from ``offset``, saying so: ``limit`` (the rows it was cut to),
+    ``truncated`` (whether more rows follow; from a table's ``total`` when
+    the answer does not say) and, when it was cut short, a ``note`` naming
+    ``every_row``, where the whole result is, and the Arrow stream, which
+    has every row too. Anything else (a JSON output, a node with several
+    outputs or none yet) is left as it is."""
+    if "rows" not in answer or answer.get("kind", "table") != "table":  # a query's answer has no kind
+        return answer
+    if "truncated" not in answer:
+        total = answer.get("total")
+        answer["truncated"] = total is not None and offset + len(answer["rows"]) < total
+    answer["limit"] = applied
+    if answer["truncated"]:
+        lowered = (
+            f"limit {asked} was lowered to {applied}, the most a JSON answer holds; "
+            if asked is not None and asked > applied else ""
+        )
+        arrow = "this route with Accept: application/vnd.apache.arrow.stream"
+        answer["note"] = f"{lowered}more rows follow. Every row: {f'{every_row}, or {arrow}' if every_row else arrow}"
+    return answer
 
 
 def query_arrow(

@@ -1072,7 +1072,9 @@ def test_a_view_reads_only_its_declared_nodes(tmp_path):
 
         q = lambda sql, **kw: client.post("/api/views/board/query", json={"sql": sql, "params": jan2}, **kw)  # noqa: E731
         r = q("select day, px from prices")
-        assert r.status_code == 200 and r.json()["rows"] == [["2026-01-02", 1.0]]
+        assert r.status_code == 200 and r.json()["rows"] == [["2026-01-02", 1.0]] and r.json()["truncated"] is False
+        cut = client.post("/api/views/board/query", json={"sql": "select * from prices__runs", "params": jan2, "limit": 1}).json()
+        assert cut["truncated"] is True and "POST /api/views/board/query/export" in cut["note"]
         r = q("select _as_of, day from prices__runs order by 1")
         assert r.json()["rows"] == [["2026-01-02", "2026-01-02"], ["2026-01-05", "2026-01-05"]]
         r = q("select * from prices", headers={"Accept": MEDIA_TYPE})
