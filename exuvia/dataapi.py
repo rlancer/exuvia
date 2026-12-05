@@ -83,7 +83,9 @@ from .http_util import (
 )
 from .datakeys import MAX_PROJECTS, TURNED_AWAY, DataKey, DataKeyStore, clean_projects, looks_like_key
 from .sharing import at_least
-from .outputs import NoOutput, lock_outputs, no_table, output_parts, outputs_connection, query_arrow, query_json
+from .outputs import (
+    JSON_MAX, NoOutput, lock_outputs, no_table, output_parts, outputs_connection, query_arrow, query_json, say_truncated,
+)
 from .workspace import Workspace
 
 PREFIX = "/api/data/"
@@ -91,7 +93,6 @@ CACHE_TTL = 5.0  # seconds a query connection is reused without a local change
 CACHE_MAX = 32  # query connections kept (one per set of projects queried together)
 ACCESS_TTL = 10.0  # seconds a key's readable projects are answered from memory
 JSON_ROWS = 500  # rows a JSON answer has unless `limit` says otherwise
-JSON_MAX = 5000
 # Seconds a query may run before it is stopped (as Arrow: until its first
 # rows; after that the client's reading paces it). 0 turns it off.
 QUERY_TIMEOUT = float(os.environ.get("EXUVIA_DATA_QUERY_TIMEOUT") or 60)
@@ -198,6 +199,9 @@ class QueryAnswer(BaseModel):
     columns: list[Column]
     rows: list[list[Any]] = Field(description="Values as JSON: decimals as numbers, dates and times as ISO 8601 text, NaN as null.")
     projects: list[str] = Field(description="The projects that were attached.")
+    truncated: bool = Field(description="Whether more rows follow than `rows` holds.")
+    limit: int = Field(description="The rows the answer was cut to: `limit` as asked, 500 unless given, 5000 at most.")
+    note: str | None = Field(None, description="When `truncated`: how to get every row (the Arrow stream).")
 
 
 class NodeOutput(BaseModel):
@@ -207,6 +211,9 @@ class NodeOutput(BaseModel):
     columns: list[Column] | None = None
     rows: list[list[Any]] | None = Field(None, description="For a table: the first `limit` rows from `offset`.")
     total: int | None = Field(None, description="For a table: how many rows it has.")
+    truncated: bool | None = Field(None, description="For a table: whether more rows follow `offset` and `rows`.")
+    limit: int | None = Field(None, description="For a table: the rows the answer was cut to (200 unless given, 5000 at most).")
+    note: str | None = Field(None, description="When `truncated`: how to get every row (the Arrow stream).")
     value: Any = Field(None, description="For a JSON output: the value.")
     parts: list[Part] | None = Field(None, description="For a node with several outputs, without `part`.")
     run_id: str | None = None
@@ -981,7 +988,7 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
                 if out.get("kind") is None:
                     # No output: not an empty table, which an app could not tell from one with no rows.
                     raise HTTPException(409, no_table(ws, node, resolved, catalog=project) or f"{node} has no output yet")
-                return FastJSON(out, headers=caching(tag))
+                return FastJSON(say_truncated(out, limit, rows, offset, None), headers=caching(tag))
             finally:
                 if give is not None:
                     give()
@@ -1099,7 +1106,8 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
                     stream = query_arrow(cur, sql, rows, explain=explain)  # closes the cursor when it has been read
                     streaming = True
                     return arrow_response(Finally(stream, give), caching(tag))  # gives the slot back once read
-                return FastJSON({**query_json(cur, sql, rows, raw=True, explain=explain), "projects": chosen}, headers=caching(tag))
+                out = say_truncated(query_json(cur, sql, rows, raw=True, explain=explain), limit, rows, 0, None)
+                return FastJSON({**out, "projects": chosen}, headers=caching(tag))
             except HTTPException:
                 raise
             except NoOutput as e:

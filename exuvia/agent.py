@@ -723,7 +723,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "`params` picks which parameter set the views show (defaults otherwise). For nodes that depend on "
             "parameters, `<node>__runs` unions every parameter set that has run, with a `_<param>` column each — "
             "use it to compare runs across dates. It reads node outputs only: no other file and no network "
-            "(read a file in a node instead)."
+            "(read a file in a node instead). A result cut at 50 rows says so at the end."
         ),
         "input_schema": {
             "type": "object",
@@ -1199,6 +1199,7 @@ def rolling_vol(returns):
 
 ## Working style
 - Look before you write: list_nodes, read the nodes you depend on, and query_data to learn real column names and types.
+- Over HTTP (outside these tools), a node's or a query's every row comes from the export routes: `GET /api/nodes/<name>/export?format=parquet` (or `csv`, `json`, `xlsx`; `params`, `run_id` and `part` as for `/data`) for a node's whole output, and `POST /api/query/export` with `{"sql", "params", "format"}` for a query's whole result (on a hub, under `/p/<project>`). `GET /api/nodes/<name>/data` and `POST /api/query` answer JSON previews of at most 5,000 rows, with `truncated: true` when more rows follow: don't page through those for a whole table, and don't build on a cut result.
 - Prefer small, single-purpose nodes with clear names over one big node. Reuse existing nodes as inputs instead of recomputing.
 - After writing a node, run it. If it fails, read the error, fix it, and re-run. Do not hand back a node you have not seen succeed unless the user asked you not to run it.
 - Runs you did not start (a schedule, a cascade, someone else): list_runs shows them, newest first, and read_run gives one run's error and log.
@@ -1606,7 +1607,13 @@ class Agent:
         except Exception as e:  # noqa: BLE001 - duckdb, parameter and SQL errors go back to the model
             return False, f"{type(e).__name__}: {e}", {}
         cols = [c["name"] for c in res["columns"]]
-        return True, json.dumps([dict(zip(cols, r, strict=True)) for r in res["rows"]], default=str)[:12000], {}
+        text = json.dumps([dict(zip(cols, r, strict=True)) for r in res["rows"]], default=str)[:12000]
+        if res.get("truncated"):
+            text += (
+                f"\n(the first {len(res['rows'])} rows: more follow. Aggregate, count or filter in SQL rather "
+                "than reading them all)"
+            )
+        return True, text, {}
 
     def _tool_define_param(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
         ws = self.ws
