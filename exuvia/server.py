@@ -42,6 +42,7 @@ from .arrowstream import ArrowStream, wants_arrow
 from .envvars import EnvError, public as envvars_public
 from .exports import ExportError, check_format, code_archive, file_response, file_stem, json_response, slug, table_response, zip_response
 from .npm import NpmError
+from .outputs import json_limit, say_truncated
 from .packages import PackagesError
 from .project import NODE_NAME, PARAM_TYPES, _hash as project_hash, coerce_param
 from .pushing import format_of, max_bytes
@@ -172,6 +173,12 @@ class RunReq(BaseModel):
 class RunAllReq(BaseModel):
     targets: list[str] | None = None
     force: bool = False
+    params: dict[str, Any] | None = None
+    wait: float | None = None
+
+
+class CascadeReq(BaseModel):
+    nodes: list[str]
     params: dict[str, Any] | None = None
     wait: float | None = None
 
@@ -951,8 +958,11 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
         try:
             if wants_arrow(request.headers.get("accept")):
                 return arrow_response(ctx.ws.view_query_arrow(name, body.sql, limit=body.limit, params=body.params))
-            rows = 500 if body.limit is None else min(body.limit, 5000)
-            return ctx.ws.view_query(name, body.sql, limit=rows, params=body.params)
+            rows = json_limit(body.limit, 500)
+            return say_truncated(
+                ctx.ws.view_query(name, body.sql, limit=rows, params=body.params), body.limit, rows, 0,
+                f"POST /api/views/{name}/query/export",
+            )
         except KeyError as e:
             raise HTTPException(404, f"no view {name}") from e
         except Exception as e:
@@ -1089,8 +1099,8 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
         try:
             if wants_arrow(request.headers.get("accept")):
                 return arrow_response(ctx.ws.post_query_arrow(post_id, body.sql, limit=body.limit))
-            rows = 500 if body.limit is None else min(body.limit, 5000)
-            return ctx.ws.post_query(post_id, body.sql, limit=rows)
+            rows = json_limit(body.limit, 500)
+            return say_truncated(ctx.ws.post_query(post_id, body.sql, limit=rows), body.limit, rows, 0, None)
         except Exception as e:
             raise HTTPException(400, f"{type(e).__name__}: {e}") from e
 
@@ -1124,12 +1134,16 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
         format: str | None = None,  # shadows the builtin: it is the query parameter's name
         params: str | None = None,
         note: str | None = None,
+        cascade: bool = True,
         ctx: Ctx = Depends(get_ctx),
     ) -> dict[str, Any]:
         """Upload a push node's output (pushing.py): the body is a parquet
         file or a JSON value, ``params`` a JSON object of run parameters,
         ``note`` a line for the run's log. Recorded as a run triggered
-        ``push``; new output cascades downstream."""
+        ``push``; new output cascades downstream, unless ``cascade=false``:
+        then nothing downstream runs until ``POST /api/cascade`` names this
+        node with the others pushed alongside it. ``cascade`` in the answer
+        lists the nodes downstream it started."""
         ws = ctx.ws
         _need(ws, name)
         # A page on another site can POST a form or a no-cors fetch here
@@ -1163,7 +1177,9 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
             if not size:
                 raise HTTPException(400, "nothing was sent: the body is the data to push")
             try:
-                run = await ws.push(name, Path(tmp), fmt, params=values, note=(note or "")[:500] or None)
+                run = await ws.push(
+                    name, Path(tmp), fmt, params=values, note=(note or "")[:500] or None, cascade=cascade
+                )
             except KeyError as e:
                 raise HTTPException(404, str(e.args[0])) from e
             except ValueError as e:
@@ -1174,7 +1190,33 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
         if run.get("status") != "success":
             raise HTTPException(422, f"the pushed data could not be read: {run.get('error')} (run {run.get('id')})")
         run.pop("log", None)
-        return {"ok": True, "run": run}
+        return {"ok": True, "run": run, "cascade": run.pop("cascade", [])}
+
+    @r.post("/cascade")
+    async def cascade_from(body: CascadeReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Run what is downstream of all of ``nodes`` at once, as their own
+        new outputs would have: one cascade after several related pushes
+        made with ``cascade=false``. Fresh nodes are served from cache.
+        ``wait`` (seconds) waits for it and reports as ``POST /api/run``
+        does."""
+        ws = ctx.ws
+        if not body.nodes:
+            raise HTTPException(400, "name the nodes to cascade from")
+        for n in body.nodes:
+            _need(ws, n)
+        params = resolve_params(ws, body.params)
+        try:
+            targets, task = ws.cascade_from(body.nodes, params)
+        except KeyError as e:
+            raise HTTPException(404, str(e.args[0])) from e
+        out: dict[str, Any] = {"ok": True, "nodes": body.nodes, "cascade": targets, "params": params}
+        if body.wait is None or task is None:
+            return out
+        finals = await _await_run(task, body.wait)
+        if finals is None:
+            return {**out, "running": True}
+        ok, report = graph_report(ws, finals)
+        return {**out, "ok": ok, "running": False, **report}
 
     @r.post("/run")
     async def run_all(body: RunAllReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
@@ -1268,10 +1310,14 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
         run_id: str | None = None,
         part: str | None = None,
         partitions: str | None = None,
+        format: str | None = None,
         ctx: Ctx = Depends(get_ctx),
     ) -> Any:
         """A node's output. JSON: the first ``limit`` rows (200 unless given,
-        5000 at most). With ``Accept: application/vnd.apache.arrow.stream`` a
+        5000 at most), with ``limit``, ``truncated`` (more rows follow) and,
+        when it is, a ``note`` naming ``/export``, which has every row; a
+        ``format`` (csv, xlsx, parquet, json) answers as ``/export`` does.
+        With ``Accept: application/vnd.apache.arrow.stream`` a
         table output is an Arrow stream of every row, or of ``limit`` rows
         when given; an output that is not a table is still answered as JSON.
         A node with several outputs answers ``kind: multi`` and its
@@ -1282,6 +1328,9 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
         _need(ctx.ws, name)
         resolved = resolve_params(ctx.ws, query_params(params))
         rng = partition_range(partitions)
+        if format is not None:
+            # A guess at the whole output (`/data?format=parquet`) gets it, not 200 rows of JSON.
+            return _export_output(ctx.ws, name, format, resolved, run_id, part, None, rng)
         need_partitioned(ctx.ws, name, rng, run_id)
         if wants_arrow(request.headers.get("accept")):
             stream = ctx.ws.preview_arrow(
@@ -1289,13 +1338,23 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
             )
             if stream is not None:
                 return arrow_response(stream)
-        rows = 200 if limit is None else min(limit, 5000)
+        rows = json_limit(limit, 200)
         try:
-            return FastJSON(ctx.ws.preview(
+            res = ctx.ws.preview(
                 name, limit=rows, offset=offset, params=resolved, run_id=run_id, part=part, partitions=rng, raw=True
-            ))
+            )
         except KeyError as e:
             raise HTTPException(404, str(e.args[0])) from e
+        return FastJSON(say_truncated(res, limit, rows, offset, _export_route(request.url.path)))
+
+    def _export_route(data_path: str) -> str | None:
+        """The download route beside ``data_path``, a node's or a view's
+        ``/data`` route, which has every row; None for a timeline post's,
+        which has none."""
+        if "/timeline/" in data_path:
+            return None
+        export = data_path[: -len("/data")] if data_path.endswith("/data") else data_path
+        return f"GET {export}/export?format=parquet"
 
     @r.get("/nodes/{name}/stats")
     def node_stats(
@@ -1535,8 +1594,9 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
                 return arrow_response(
                     ctx.ws.query_arrow(body.sql, limit=body.limit, params=body.params, offset=body.offset)
                 )
-            rows = 500 if body.limit is None else min(body.limit, 5000)
-            return FastJSON(ctx.ws.query(body.sql, limit=rows, params=body.params, offset=body.offset, raw=True))
+            rows = json_limit(body.limit, 500)
+            res = ctx.ws.query(body.sql, limit=rows, params=body.params, offset=body.offset, raw=True)
+            return FastJSON(say_truncated(res, body.limit, rows, body.offset, "POST /api/query/export"))
         except Exception as e:
             raise HTTPException(400, f"{type(e).__name__}: {e}") from e
 

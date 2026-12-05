@@ -13,6 +13,7 @@
     exuvia runner --url URL --label L  run a hub's runs_on nodes on this machine (approve code with `runner approve`)
     exuvia env list|set|rm       a project's environment variables (a secret is asked for, never an argument)
     exuvia secrets-key           print a new key for EXUVIA_SECRETS_KEY
+    exuvia --version             print the installed version
 """
 
 from __future__ import annotations
@@ -35,6 +36,8 @@ SECRET_ENV = (
     "EXUVIA_DB",
     "EXUVIA_FAILURE_WEBHOOK",
     "EXUVIA_SMTP_URL",
+    "EXUVIA_SMTP_USERNAME",
+    "EXUVIA_SMTP_PASSWORD",
     "EXUVIA_SECRETS_KEY",
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
@@ -307,17 +310,38 @@ def cmd_mcp(args: argparse.Namespace) -> None:
 
 
 def cmd_push(args: argparse.Namespace) -> None:
-    from .pushing import PushError, push
+    from .pushing import PushError, push, push_many
 
+    pairs = [args.node, args.file, *(args.more or [])]
+    if len(pairs) % 2:
+        raise SystemExit("exuvia push: give each node with its file: NODE FILE [NODE FILE ...]")
+    files = dict(zip(pairs[::2], pairs[1::2], strict=True))
+    if len(files) * 2 != len(pairs):
+        raise SystemExit("exuvia push: a node is named twice")
+
+    def shape(run: dict) -> str:
+        return f"{run['rows']} rows" if run.get("rows") is not None else run.get("kind") or "output"
+
+    kw = {"params": _cli_params(args.param) or None, "note": args.note, "allow_http": args.allow_http}
     try:
-        run = push(
-            args.url, args.node, args.file, params=_cli_params(args.param) or None, note=args.note,
-            allow_http=args.allow_http,
-        )
+        if len(files) == 1:
+            run = push(args.url, args.node, args.file, cascade=not args.no_cascade, **kw)
+            runs, started = {args.node: run}, run.get("cascade") or []
+        else:
+            if args.no_cascade:
+                runs = {n: push(args.url, n, f, cascade=False, **kw) for n, f in files.items()}
+                started = []
+            else:
+                done = push_many(args.url, files, **kw)
+                runs, started = done["runs"], done["cascade"]
     except PushError as e:
         raise SystemExit(str(e)) from None
-    shape = f"{run['rows']} rows" if run.get("rows") is not None else run.get("kind") or "output"
-    print(f"pushed {args.node}: {shape}, output {run.get('artifact_id')} (run {run.get('id')})")
+    for node, run in runs.items():
+        print(f"pushed {node}: {shape(run)}, output {run.get('artifact_id')} (run {run.get('id')})")
+    if args.no_cascade:
+        print("nothing downstream was started (--no-cascade)")
+    elif started:
+        print(f"cascading to {', '.join(started)}")
 
 
 def cmd_cancel(args: argparse.Namespace) -> None:
@@ -410,7 +434,12 @@ def cmd_executor(args: argparse.Namespace) -> None:
 
 
 def main() -> None:
+    from . import __version__
+
     ap = argparse.ArgumentParser(prog="exuvia", description="AI-first DAG workbench")
+    # Before any subcommand is required, and without reading settings or
+    # secrets, so a container's smoke check works whatever its setup.
+    ap.add_argument("--version", action="version", version=f"exuvia {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("init", help="scaffold a project")
@@ -480,6 +509,10 @@ def main() -> None:
     p = sub.add_parser("push", help="upload a push node's output to a running exuvia (from the machine that has the data)")
     p.add_argument("node", help="the push node (@exuvia.node(push=True))")
     p.add_argument("file", help="a .parquet, .csv or .json file")
+    p.add_argument("more", nargs="*", metavar="NODE FILE",
+                   help="more push nodes and their files: all are pushed, then what is downstream runs once")
+    p.add_argument("--no-cascade", action="store_true",
+                   help="start nothing downstream (POST /api/cascade, or a later push, does it)")
     p.add_argument("--url", required=True, metavar="URL",
                    help="the project: <hub>/p/<project>, or an `exuvia serve` address; sends EXUVIA_API_TOKEN")
     p.add_argument("--param", action="append", metavar="NAME=VALUE",

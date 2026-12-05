@@ -100,6 +100,44 @@ def test_query_json_is_unchanged(client):
     assert len(capped["rows"]) == 5000
 
 
+def test_a_cut_query_says_so(client):
+    """#364: a JSON answer says when it holds only part of the result, and where the rest is."""
+    default = client.post("/api/query", json={"sql": "select * from big"}).json()
+    assert default["truncated"] is True and default["limit"] == 500
+    assert "/api/query/export" in default["note"] and "lowered" not in default["note"]
+    lowered = client.post("/api/query", json={"sql": "select * from big", "limit": 50000}).json()
+    assert lowered["truncated"] is True and lowered["limit"] == 5000
+    assert "limit 50000 was lowered to 5000" in lowered["note"]
+    whole = client.post("/api/query", json={"sql": "select * from big where i < 500"}).json()
+    assert len(whole["rows"]) == 500 and whole["truncated"] is False and "note" not in whole
+    last_page = client.post("/api/query", json={"sql": "select i from big order by i", "limit": 10, "offset": ROWS - 10}).json()
+    assert len(last_page["rows"]) == 10 and last_page["truncated"] is False
+    assert client.post("/api/query", json={"sql": "select 1 as x", "limit": 0}).json()["truncated"] is True
+
+
+def test_cut_node_data_says_so(client):
+    """#364/#366: /data says when more rows follow and names the export route, which has them all."""
+    first = client.get("/api/nodes/big/data").json()
+    assert first["total"] == ROWS and first["limit"] == 200 and first["truncated"] is True
+    assert "GET /api/nodes/big/export?format=parquet" in first["note"]
+    lowered = client.get("/api/nodes/big/data?limit=9000").json()
+    assert lowered["limit"] == 5000 and "limit 9000 was lowered to 5000" in lowered["note"]
+    tail = client.get(f"/api/nodes/big/data?offset={ROWS - 5}").json()
+    assert len(tail["rows"]) == 5 and tail["truncated"] is False and "note" not in tail
+    assert "truncated" not in client.get("/api/nodes/note/data").json()  # a JSON output is whole
+
+
+def test_node_data_format_answers_as_export(client):
+    """#366: `/data?format=parquet`, a reasonable guess at the whole output, gets it."""
+    res = client.get("/api/nodes/big/data?format=parquet")
+    assert res.status_code == 200, res.text
+    assert res.content == client.get("/api/nodes/big/export?format=parquet").content
+    import io
+
+    assert pq.read_table(io.BytesIO(res.content)).num_rows == ROWS
+    assert client.get("/api/nodes/big/data?format=nope").status_code == 400
+
+
 def test_query_arrow_streams_every_row_with_types(client):
     t = table(client.post("/api/query", json={"sql": "select * from big order by i"}, headers=ARROW))
     assert t.num_rows == ROWS

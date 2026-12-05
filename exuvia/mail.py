@@ -13,7 +13,12 @@ sender::
 ``smtp+starttls://`` (port 587) and ``smtps://`` (port 465) insist on TLS and
 check the relay's certificate against the system's CAs (``SSL_CERT_FILE``
 adds your own). A user name and password in the URL log in; percent-encode
-any ``@``, ``:`` or ``/`` in them.
+any ``@``, ``:`` or ``/`` in them. Or leave them out of the URL and set
+``EXUVIA_SMTP_USERNAME`` and ``EXUVIA_SMTP_PASSWORD``, taken as they are.
+Each of the three can come from a file, ``<NAME>_FILE`` (a mounted secret):
+the CLI reads those at start, and ``relay()`` reads them too when exuvia was
+started some other way. A message about a setting names the setting and the
+file, never what is in them.
 
 What is sent (hub_* by server.py, failed runs and what nodes send by
 workspace.py):
@@ -63,6 +68,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.message import EmailMessage
 from email.utils import formatdate, getaddresses, make_msgid, parseaddr
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 from urllib.parse import quote, unquote, urlencode, urlsplit
 
@@ -97,8 +103,11 @@ def _warn_once(key: str, text: str) -> None:
     print(f"exuvia: {text}", file=sys.stderr)
 
 
-def parse_relay(url: str, sender: str) -> Relay:
-    """The relay a ``EXUVIA_SMTP_URL`` names. ValueError when it can't be used."""
+def parse_relay(url: str, sender: str, user: str | None = None, password: str | None = None) -> Relay:
+    """The relay a ``EXUVIA_SMTP_URL`` names, logging in as ``user`` with
+    ``password`` (``EXUVIA_SMTP_USERNAME`` / ``_PASSWORD``) when the URL
+    carries no credentials of its own. ValueError when it can't be used; the
+    message never quotes the URL, which may hold a password."""
     parts = urlsplit(url.strip())
     scheme = parts.scheme.lower()
     if scheme not in SCHEMES:
@@ -107,33 +116,72 @@ def parse_relay(url: str, sender: str) -> Relay:
         raise ValueError("EXUVIA_SMTP_URL names no host")
     try:
         port = parts.port or SCHEMES[scheme]
-    except ValueError as e:
-        raise ValueError(f"EXUVIA_SMTP_URL: {e}") from None
+    except ValueError:
+        # Often a password with an unencoded "/" or "@" in it: urllib's own
+        # message would quote that part of it.
+        raise ValueError(
+            "EXUVIA_SMTP_URL has a port that is not a number (percent-encode any @, : or / "
+            "in its user name and password, or set EXUVIA_SMTP_USERNAME and EXUVIA_SMTP_PASSWORD)"
+        ) from None
     name, addr = parseaddr(sender)
     if "@" not in addr:
         raise ValueError(f"EXUVIA_MAIL_FROM {sender!r} is not an email address")
-    return Relay(
-        scheme, parts.hostname, port,
-        unquote(parts.username) if parts.username else None,
-        unquote(parts.password) if parts.password is not None else None,
-        sender.strip(),
-    )
+    url_user = unquote(parts.username) if parts.username else None
+    url_password = unquote(parts.password) if parts.password is not None else None
+    if user or password is not None:
+        if url_user or url_password is not None:
+            raise ValueError(
+                "EXUVIA_SMTP_URL has a user name or password and EXUVIA_SMTP_USERNAME or "
+                "EXUVIA_SMTP_PASSWORD is set too: give the login in one place"
+            )
+        if not user:
+            raise ValueError("EXUVIA_SMTP_PASSWORD is set but EXUVIA_SMTP_USERNAME is not")
+        url_user, url_password = user, password
+    return Relay(scheme, parts.hostname, port, url_user, url_password, sender.strip())
+
+
+def setting(name: str) -> str | None:
+    """A setting from the environment, or else from the file its
+    ``<name>_FILE`` names (surrounding whitespace dropped), as the CLI's
+    ``load_secret_files`` reads it at start. None when neither is given.
+    ValueError, naming the setting and the path but not the contents, when
+    the file can't be read or is empty."""
+    value = os.environ.get(name, "").strip()
+    if value:
+        return value
+    path = os.environ.get(f"{name}_FILE", "").strip()
+    if not path:
+        return None
+    try:
+        value = Path(path).expanduser().read_text(encoding="utf-8").strip()
+    except OSError as e:
+        raise ValueError(f"{name}_FILE: cannot read {path}: {e.strerror or type(e).__name__}") from None
+    if not value:
+        raise ValueError(f"{name}_FILE: {path} is empty")
+    return value
 
 
 def relay() -> Relay | None:
     """The configured relay, or None when email is off (or misconfigured,
     which is said once on stderr)."""
-    url = os.environ.get("EXUVIA_SMTP_URL", "").strip()
-    if not url:
+    try:
+        url = setting("EXUVIA_SMTP_URL")
+        if not url:
+            return None
+        user = setting("EXUVIA_SMTP_USERNAME")
+        password = setting("EXUVIA_SMTP_PASSWORD")
+    except ValueError as e:
+        _warn_once(f"setting:{e}", f"{e}, so no email is sent")
         return None
     sender = os.environ.get("EXUVIA_MAIL_FROM", "").strip()
     if not sender:
         _warn_once("from", "EXUVIA_SMTP_URL is set but EXUVIA_MAIL_FROM is not, so no email is sent")
         return None
     try:
-        return parse_relay(url, sender)
+        return parse_relay(url, sender, user, password)
     except ValueError as e:
-        _warn_once(f"url:{url}", f"{e}, so no email is sent")
+        # Keyed by the message, not the URL: the key never needs the secret.
+        _warn_once(f"url:{e}", f"{e}, so no email is sent")
         return None
 
 
