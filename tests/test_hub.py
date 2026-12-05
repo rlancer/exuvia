@@ -514,6 +514,12 @@ def test_the_admin_page_and_its_settings(tmp_path, monkeypatch):
     monkeypatch.setenv("EXUVIA_EXECUTOR_URL", "https://runner:secret-pw-2@exec.example:8443/x?token=secret-tok-3")
     monkeypatch.setenv("HTTPS_PROXY", "http://proxyuser:secret-pw-4@proxy.example:3128")
     monkeypatch.setenv("EXUVIA_MAX_PARALLEL", "8")
+    # The relay from a mounted file, its login beside it.
+    monkeypatch.delenv("EXUVIA_SMTP_URL", raising=False)
+    (tmp_path / "smtp-url").write_text("smtp+starttls://smtp.example:587\n", encoding="utf-8")
+    monkeypatch.setenv("EXUVIA_SMTP_URL_FILE", str(tmp_path / "smtp-url"))
+    monkeypatch.setenv("EXUVIA_SMTP_USERNAME", "secret-user-5")
+    monkeypatch.setenv("EXUVIA_SMTP_PASSWORD", "secret-pw-6")
     alice = {"X-Forwarded-User": "alice", "X-Forwarded-Email": "alice@example.com"}
     bob = {"X-Forwarded-User": "bob", "X-Forwarded-Email": "bob@example.com"}
     with TestClient(create_hub_app(tmp_path / "hub", template(tmp_path))) as hub:
@@ -531,6 +537,8 @@ def test_the_admin_page_and_its_settings(tmp_path, monkeypatch):
         assert rows["EXUVIA_MAX_PARALLEL"] == {"label": "Node runs at once", "env": "EXUVIA_MAX_PARALLEL", "value": "8", "set": True}
         assert rows["EXUVIA_RUN_TIMEOUT"]["set"] is False and rows["EXUVIA_ADMINS"]["value"] == "alice"
         assert rows["EXUVIA_AUTH"]["value"] == "a sign-in proxy names each person"
+        assert rows["EXUVIA_SMTP_URL"]["value"] == "smtp+starttls://smtp.example:587" and rows["EXUVIA_SMTP_URL"]["set"]
+        assert rows["EXUVIA_SMTP_USERNAME"]["value"] == "EXUVIA_SMTP_USERNAME and EXUVIA_SMTP_PASSWORD"
 
     assert shown_url("postgresql://u:pw@db.example:5432/exuvia?sslmode=require") == "postgresql://db.example:5432/exuvia"
     assert shown_url("nope") == "(not a URL)"
