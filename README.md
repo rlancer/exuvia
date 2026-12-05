@@ -651,6 +651,69 @@ select sector, avg(vol_20d) as avg_vol from rolling_vol join universe using (tic
   check runs in DuckDB on the control plane, over what the run wrote, so it
   is the same for Python and SQL nodes and for local and remote executors.
 
+## Attach: other databases in a SQL node
+
+A SQL node reads more than other nodes' outputs: anything DuckDB can
+attach. Name each database in the header, and it is attached read-only
+under that name before the SQL runs:
+
+```sql
+-- Revenue by customer: the CRM in Postgres, orders in a DuckDB file.
+-- attach: crm = postgres:host=db dbname=crm user=reader password=${CRM_PASSWORD}
+-- attach: shop = data/shop.duckdb
+select c.name, sum(o.amount) as revenue
+from crm.public.customers c join shop.main.orders o on o.customer_id = c.id
+group by 1
+```
+
+- **What can be attached.** Whatever `ATTACH` takes: a DuckDB or SQLite
+  file, a path on S3 or over HTTP, `postgres:`, `mysql:`, `sqlite:`,
+  `ducklake:` and `md:` (MotherDuck) strings. A target with options gives
+  them in parentheses, as `ATTACH` does:
+  `-- attach: wh = 'warehouse' (TYPE iceberg, ENDPOINT 'https://catalog.example.com')`.
+  DuckDB loads the extension a type needs. Several `attach` lines attach
+  several databases.
+- **Read-only** unless the options say `READ_WRITE`.
+- **Secrets stay out of the file.** `${NAME}` is the project's variable or
+  secret `NAME` (see
+  [Environment variables and secrets](#environment-variables-and-secrets)),
+  filled in when the node runs. A secret's value never reaches the log.
+- **Its tables are not nodes.** `crm.public.orders` is the CRM's table even
+  when a node is called `orders`. An attached name can't be a node's name.
+- **Connectors**, for a source that needs code to set up: a module that
+  defines `CONNECTOR`, an `exuvia.attach.Connector` whose `attach(con,
+  alias)` attaches it. `-- attach: lake = lobster` is the Lobster lake
+  (`exuvia.connectors.lobster`, configured by its `LOBSTER_ICEBERG_*`
+  variables); `lib.<module>` is one of the project's:
+
+```python
+# lib/minio_lake.py
+import os
+
+from exuvia.attach import Connector
+
+class MinioLake(Connector):
+    def attach(self, con, alias):        # a DuckDB connection, and the name from the header
+        con.execute("LOAD iceberg")
+        con.execute(
+            "CREATE SECRET (TYPE S3, ENDPOINT 'minio:9000', URL_STYLE 'path', USE_SSL false, "
+            "KEY_ID $key, SECRET $secret)",
+            {"key": os.environ["MINIO_KEY"], "secret": os.environ["MINIO_SECRET"]},
+        )
+        con.execute(f"ATTACH 'warehouse' AS {alias} (TYPE ICEBERG, ENDPOINT 'http://catalog:8181', "
+                    "AUTHORIZATION_TYPE 'none', READ_ONLY)")
+
+CONNECTOR = MinioLake()
+```
+
+A node stores what it reads from an attached database like any other
+output, so the nodes below it, the Data tab and views read the stored rows,
+never the database. Data there can change without the node knowing: give
+the node a `schedule` or `live=<seconds>` to read it again. `ATTACH`
+statements before the node's query work too, but the header adds read-only
+by default, secrets and connectors. Python nodes attach with DuckDB
+themselves.
+
 ## Push nodes: data from someone's desktop
 
 Some data only exists on one person's machine, or can only be read
@@ -722,6 +785,30 @@ exuvia push model_scores scores.csv --url https://exuvia.example.com/p/research 
   line for the log. Another content type needs `?format=parquet|json`; a
   body sent as a form or as `text/plain`, which any web page can send, is
   refused (415).
+- **Several related tables.** When one node joins several push nodes (a
+  fact table and its lookups), push them together, so nothing downstream
+  is built from new lookups and old facts, and the join is rebuilt once
+  rather than once per push:
+
+  ```python
+  exuvia.push_many(url, {"lookup_a": a, "lookup_b": b, "facts": facts})
+  ```
+
+  ```bash
+  exuvia push lookup_a a.parquet lookup_b b.parquet facts facts.parquet --url ...
+  ```
+
+  Each is pushed with its cascade held (`cascade=False`, `?cascade=false`
+  over HTTP, `--no-cascade` on the CLI), and then one cascade runs from all
+  of them: `POST /api/cascade` with `{"nodes": [...], "params": {...}}`
+  (`"wait": <seconds>` waits and reports as `POST /api/run` does). A push
+  that fails stops the batch before the cascade; push again, since unchanged
+  data makes the same output and costs nothing. Until the cascade, the
+  nodes downstream show `stale` and keep their last output, all built from
+  the earlier inputs. A push's answer lists the nodes downstream it started
+  (`cascade`), and `POST /api/run` names, for each node it found `cached`,
+  the run that made its output (`cached: {node: {output_from, trigger,
+  finished}}`): a cascade that has just rebuilt it, say.
 - **Licences.** Licensed data usually comes with limits on who else may see
   it. A hub that others can read, or a share link, may take it past them:
   check the terms before pushing it somewhere shared.
@@ -2442,7 +2529,10 @@ caps it, the least recently read going first). The bucket can be one you
 already use: [Outputs in an existing bucket](#outputs-in-an-existing-bucket)
 says what exuvia touches in it and how to limit its credentials to its
 prefix, and [Schedules, auth and settings](#schedules-auth-and-settings)
-lists the `EXUVIA_S3_*` settings. The small rows beside the files (runs,
+lists the `EXUVIA_S3_*` settings. Downloads are checked: an output is read
+in ranged GETs of at most 8 MiB, each answer must be exactly the range asked
+for, and the file must hash to the digest in its name, or the download fails
+and leaves nothing behind. The small rows beside the files (runs,
 schedules, code versions, conversations) go to SQLite or Postgres: see
 "Records".
 
@@ -3962,7 +4052,7 @@ section named after each one has the details.
 | `exuvia backfill [DIR] [NODE…] --param NAME` | replay the graph (or the named nodes) once per value: `--from` / `--to` for a date range (weekdays unless `--every-day`) or `--values A,B`; non-zero exit when a run fails. `--force`, `--with NAME=VALUE` | Run parameters and replays |
 | `exuvia mcp [DIR]` | the agent's tools over MCP on stdio: the project in `DIR`, or `--url URL` to relay to a running server or hub | MCP |
 | `exuvia tool [NAME] [INPUT]` | call one of the agent's tools and print its answer, for agents without a working MCP connection: `--url URL` (or `EXUVIA_URL`) or the project in `.`; no `NAME` lists them. `-a KEY=VALUE`, `--schema`, `--json` | When MCP doesn't connect |
-| `exuvia push NODE FILE --url URL` | upload a push node's output (`.parquet`, `.csv`, `.json`) from the machine that has the data. `--param`, `--note`, `--allow-http` | Push nodes |
+| `exuvia push NODE FILE [NODE FILE…] --url URL` | upload push nodes' outputs (`.parquet`, `.csv`, `.json`) from the machine that has the data; several are pushed, then cascaded once. `--param`, `--note`, `--no-cascade`, `--allow-http` | Push nodes |
 | `exuvia runner --url URL --label LABEL` | take the hub's runs of `runs_on` nodes with that label and run them on this machine, once you approve their code; `exuvia runner approve` approves code waiting for it. `--name`, `--once`, `--allow-http` | Runners |
 | `exuvia cancel RUN_ID --url URL` | stop a queued or running run of a running exuvia (a hub project or `exuvia serve`); sends `EXUVIA_API_TOKEN`. `--allow-http` | Stopping a run |
 | `exuvia mirror DEST` | the project's code history as git commits on branch `exuvia` in `DEST`, from `--url URL` or `--project DIR` (default `.`); `--remote REMOTE` or `--github OWNER/NAME` pushes it; `--prefix DIR` puts it under a folder, so one branch holds several projects. `--branch`, `--allow-http` | The history in git |
@@ -4509,7 +4599,7 @@ HTTP API.)
 | `GET /api/data/projects/{project}` | one of them |
 | `GET /api/data/projects/{project}/nodes/{node}/artifacts/{artifact_id}.parquet` | the node's stored output by its hash (`.json`, `.zip`; `/{artifact_id}/{part}.parquet` for one of several), cached for good; `Range` honoured |
 | `GET /api/data/projects/{project}/nodes/{node}` | a node's output, as `/api/nodes/{name}/data` answers it (`limit`, `offset`, `params`, `part`, `partitions`; JSON or Arrow); 409 for a node that has not run yet (for these `params`) |
-| `POST /api/data/query` | `{sql, limit, projects}`: one SELECT across the key's projects. JSON: the first `limit` rows (500 unless given, 5000 at most) and the `projects` attached; Arrow: every row unless `limit`. 409 when it names a node with no table to read (not run yet, or a JSON output), 400 for other bad SQL |
+| `POST /api/data/query` | `{sql, limit, projects}`: one SELECT across the key's projects. JSON: the first `limit` rows (500 unless given, 5000 at most), `truncated` when more follow, and the `projects` attached; Arrow: every row unless `limit`. 409 when it names a node with no table to read (not run yet, or a JSON output), 400 for other bad SQL |
 | `GET /api/data/query` | the same as `?sql=...&limit=...&projects=a&projects=b`, which caches keep; with `If-None-Match`, 304 while nothing it read has changed |
 | `GET /api/data-keys`, `POST /api/data-keys` | your keys (`?all=true`: every key, for an admin) / make one (`{name, projects}`; each a project you can open). `key` is in the answer once: only a hash is kept |
 | `PATCH /api/data-keys/{id}`, `DELETE /api/data-keys/{id}` | rename it or replace its `projects` / revoke it (its maker, or an admin) |
@@ -4561,15 +4651,16 @@ headlessly or iframe the UI:
 | `GET /api/views/{name}/data/{node}/export`, `POST /api/views/{name}/query/export` | the two routes above as downloads, like `/api/nodes/{node}/export` and `/api/query/export` |
 | `POST /api/nodes` | create from a template |
 | `POST /api/nodes/{name}/run` | run a node; `{"wait": seconds}` waits and returns the same report the agent's `run_node` gets (status, error + log tail, or schema, rows and first rows; `running: true` if still going) |
-| `POST /api/nodes/{name}/push` | upload a push node's output: Parquet or JSON as the body, `?params=` a JSON object, `?note=` a line for the log (see [Push nodes](#push-nodes-data-from-someones-desktop)); 422 when the data can't be read |
-| `POST /api/run` | bring the graph (or named nodes) up to date for a parameter set (`wait` as above: per-node status and each failure's error + log tail); `force: true` re-runs them even when fresh |
+| `POST /api/nodes/{name}/push` | upload a push node's output: Parquet or JSON as the body, `?params=` a JSON object, `?note=` a line for the log, `?cascade=false` to start nothing downstream (see [Push nodes](#push-nodes-data-from-someones-desktop)); `cascade` in the answer lists what it started; 422 when the data can't be read |
+| `POST /api/cascade` | `{"nodes": [...], "params": {...}, "wait": seconds}`: run what is downstream of all the named nodes in one cascade, after pushing them with `?cascade=false`; with `wait`, reports as `POST /api/run` does |
+| `POST /api/run` | bring the graph (or named nodes) up to date for a parameter set (`wait` as above: per-node status and each failure's error + log tail; `cached` names the run that made each output found current); `force: true` re-runs them even when fresh |
 | `GET /api/guide` | the agent's instructions for this project (conventions, parameters, project notes) and its tools with their input schemas, for an outside agent writing nodes over HTTP |
 | `POST /api/tools/{name}` | run one of those tools with the body as its input, as the agent would: `{"ok", "text", ...}`. A failed tool or a rejected input is still a 200 with `ok: false` and `text` saying why; an unknown tool is a 404. `exuvia mcp --url` relays MCP tool calls here (see "MCP") |
 | `POST /api/run-stale` | refresh everything stale |
 | `POST/GET/DELETE /api/backfill` | replay a list or date range of parameter values |
-| `GET /api/nodes/{name}/data` | a node's output (`?params=` or `?run_id=`, `?limit=`, `?offset=`): JSON rows, or an Arrow stream (see "Binary data"). `?limit=` and `?offset=` read it a page at a time (with `?run_id=`, every page from the same run), as the Data tab does. For a node with several outputs, `kind: "multi"` and its `parts`; `?part=` reads one |
+| `GET /api/nodes/{name}/data` | a node's output (`?params=` or `?run_id=`, `?limit=`, `?offset=`): JSON rows, or an Arrow stream (see "Binary data"). JSON holds 200 rows unless `?limit=` says otherwise, 5,000 at most, with `total`, `limit` and `truncated` (more rows follow `offset`), and a `note` naming `/export` when they do. `?limit=` and `?offset=` read it a page at a time (with `?run_id=`, every page from the same run), as the Data tab does; for every row use `/export`. `?format=` answers as `/export` does. For a node with several outputs, `kind: "multi"` and its `parts`; `?part=` reads one |
 | `GET /api/nodes/{name}/stats` | a table output's overview from its Parquet footers alone, no row read (`?params=`, `?run_id=`, `?part=` as for `/data`): `rows`, `files`, `row_groups`, `bytes` on disk, `uncompressed_bytes`, `compression`, `created_by`, and per column its `type`, `nulls`, `min`, `max` and `bytes`; a figure the writer did not record is `null`. What the Data tab shows over its rows: each column header's missing values, min and max, and the output's shape, missing values and size |
-| `GET /api/nodes/{name}/export` | a node's whole output as a file to save (see "Downloads"): `?format=` `csv`, `xlsx`, `parquet` or `json` (`json` only, for a JSON output), or `zip` for every output of a node with several; `?params=`, `?run_id=` and `?part=` pick the output as for `/data`; `?filename=` names it |
+| `GET /api/nodes/{name}/export` | a node's whole output, every row, as a file to save (see "Downloads"): `?format=` `csv`, `xlsx`, `parquet` or `json` (`json` only, for a JSON output), or `zip` for every output of a node with several; `?params=`, `?run_id=` and `?part=` pick the output as for `/data`; `?filename=` names it |
 | `GET/HEAD /api/artifacts/{node}/{artifact_id}.parquet` (or `.json`, `.zip`) | the stored file of one output, byte for byte, with `Range` support (see "Binary data") |
 | `GET/HEAD /api/artifacts/{node}/{artifact_id}/{part}.parquet` (or `.json`) | one output of a node with several, as a file of its own |
 | `GET /api/nodes/{name}/history` | the node's stored output per parameter set (with the `code_hash` each was computed with) |
@@ -4583,7 +4674,7 @@ headlessly or iframe the UI:
 | `POST /api/nodes/{name}/restore` | make a saved version (`{hash}`) current again; brings back a deleted node |
 | `GET /api/runs/{run_id}/source` | the exact code a run executed |
 | `POST /api/nodes/{name}/filter` | the SQL condition that keeps the rows `prompt` describes of a table output (`{prompt, part, params}`; `part` picks one output of a node with several): `{"where": ...}`, written by the configured model from the table's columns, first rows and the values of its text columns that have few, and checked against the table (asked once more with DuckDB's error when it does not run). Filter with it in `POST /api/query`: `select * from <node> where (<where>)`. 400 with no model configured, 422 when the request is not a filter or the condition does not run, 502 when the model fails or takes over a minute. For editors |
-| `POST /api/query` | DuckDB SQL over all outputs (`{sql, limit, offset, params}`): JSON rows, or an Arrow stream (see "Binary data"). `offset` skips rows first, to read a result a page at a time; each page runs the query again, so give it an order that leaves no ties. It cannot open other files or the network (see "Execution model") |
+| `POST /api/query` | DuckDB SQL over all outputs (`{sql, limit, offset, params}`): JSON rows, or an Arrow stream (see "Binary data"). JSON holds 500 rows unless `limit` says otherwise, 5,000 at most, and says how it was cut: `limit` (the rows it was cut to) and `truncated` (more rows follow), with a `note` naming `/api/query/export` when they do. `offset` skips rows first, to read a result a page at a time; each page runs the query again, so give it an order that leaves no ties, and for the whole result use `/api/query/export`. It cannot open other files or the network (see "Execution model") |
 | `GET /api/sql/tables`, `GET /api/sql/dictionary` | what the SQL editors complete: the tables `/api/query` reads (`?params=` JSON) with their columns, and DuckDB's functions (signatures and documentation), keywords and types |
 | `POST /api/query/export` | the whole result of `{sql, params, format, filename}` as a file to save, in `csv`, `xlsx`, `parquet` or `json` |
 | `POST /api/nodes/{name}/schedule` | set, clear, pause or resume a schedule |
@@ -4609,8 +4700,11 @@ for a caller with only the API token, a hand edit or a scheduled run.
 
 The JSON answers of `/api/query` and `/api/nodes/{name}/data` are for
 previews: values become text or floats, and at most 5,000 rows come back
-(500 and 200 unless `limit` says otherwise). A client that wants the data
-itself has two other ways to read it.
+(500 and 200 unless `limit` says otherwise). `truncated: true` in the
+answer says more rows follow, and `limit` what it was cut to. A client that
+wants the data itself has three other ways to read it: the two below, and
+the downloads (`GET /api/nodes/{name}/export?format=parquet`,
+`POST /api/query/export`; see "Downloads").
 
 **Arrow stream.** Send `Accept: application/vnd.apache.arrow.stream` to either
 route and the answer is an [Arrow IPC stream](https://arrow.apache.org/docs/format/Columnar.html#ipc-streaming-format):

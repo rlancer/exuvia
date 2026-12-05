@@ -42,6 +42,8 @@ def test_write_run_query_roundtrip(tmp_path):
 
     ok, text, _ = call(agent, "query_data", {"sql": "select max(n) as m from nums"})
     assert ok and json.loads(text) == [{"m": 3}]
+    ok, text, _ = call(agent, "query_data", {"sql": "select * from range(60)"})
+    assert ok and text.endswith("(the first 50 rows: more follow. Aggregate, count or filter in SQL rather than reading them all)")
 
     ok, text, _ = call(agent, "list_nodes", {})
     names = {n["name"]: n for n in json.loads(text)}

@@ -1663,14 +1663,19 @@ class Workspace:
         return finals
 
     async def push(
-        self, name: str, data: Path, fmt: str, *, params: dict[str, Any] | None = None, note: str | None = None
+        self, name: str, data: Path, fmt: str, *, params: dict[str, Any] | None = None, note: str | None = None,
+        cascade: bool = True,
     ) -> dict[str, Any]:
         """Record ``data`` (a ``parquet`` or ``json`` file, per ``fmt``) as
         push node ``name``'s output, for one parameter set: one run,
         triggered ``push``, whose new output cascades like a computed one.
-        Returns the run. KeyError: no such node; ValueError: not a push node,
-        or parameters that don't resolve. Data that can't be read is a failed
-        run, as a node that raises is."""
+        Returns the run, with ``cascade``: the nodes downstream it started
+        (none when the output did not change). ``cascade=False`` starts none,
+        for a client pushing several related nodes that then cascades once
+        from all of them (``cascade_from``), so nothing downstream is built
+        from half-updated inputs. KeyError: no such node; ValueError: not a
+        push node, or parameters that don't resolve. Data that can't be read
+        is a failed run, as a node that raises is."""
         self.graph = self.project.load()
         g = self.graph
         node = g.nodes.get(name)
@@ -1744,14 +1749,34 @@ class Workspace:
             finally:
                 if node.partition_by:
                     shutil.rmtree(self._staging(run_id), ignore_errors=True)
-            self._finish(run_id, name, key, status="success", **fields)
-        if prev is None or prev["artifact_id"] != fields["artifact_id"]:
-            downstream = self._cascade_set([name])
-            if downstream:
-                self.spawn(
-                    self.run(sorted(downstream), params=params, trigger="cascade", pull_upstream=False, cascade=False)
+            if not cascade:
+                self.store.append_log(
+                    run_id, "exuvia: not cascaded: the push asked to hold the nodes downstream until the others are in\n"
                 )
-        return self.store.run(run_id) or {}
+            self._finish(run_id, name, key, status="success", **fields)
+        started: list[str] = []
+        if cascade and (prev is None or prev["artifact_id"] != fields["artifact_id"]):
+            started, _ = self.cascade_from([name], params)
+        return {**(self.store.run(run_id) or {}), "cascade": started}
+
+    def cascade_from(
+        self, names: list[str], params: dict[str, Any] | None = None
+    ) -> tuple[list[str], asyncio.Task[Any] | None]:
+        """Start one cascade from all of ``names`` together: every node
+        downstream of any of them that cascades, in one run, as a push or a
+        run does from one node. What is already fresh is served from cache,
+        so naming a node whose output did not change costs nothing. Returns
+        the nodes the run takes in, and its task (None when there are none).
+        KeyError: no such node."""
+        self.graph = self.project.load()
+        for name in names:
+            if name not in self.graph.nodes:
+                raise KeyError(f"no node named {name}")
+        downstream = sorted(self._cascade_set(list(names)) - set(names))
+        if not downstream:
+            return [], None
+        task = self.spawn(self.run(downstream, params=params, trigger="cascade", pull_upstream=False, cascade=False))
+        return downstream, task
 
     async def _wait_to_retry(self, run_id: str, delay: float) -> bool:
         """Sleep before a retry. False when the run was cancelled meanwhile."""
