@@ -131,7 +131,9 @@ def test_api_reads_writes_and_versions_documents(tmp_path):
         r = client.put("/api/docs/README.md", json={"source": "# Desk\n\nWhat this is. See [[doc:plan]].\n"})
         assert r.status_code == 200 and r.json()["broken_links"] == ["[[doc:plan]]"]
         r = client.put("/api/docs/docs/plan.md", json={"source": "# The plan\n\n- [ ] [[node:prices]]\n- [ ] [[node:risk]]\n"})
-        assert r.json() == {"path": "docs/plan.md", "name": "plan", "bytes": 54, "broken_links": ["[[node:risk]]"]}
+        saved = r.json()
+        assert saved.pop("source_hash") == client.get("/api/docs/plan").json()["source_hash"]
+        assert saved == {"path": "docs/plan.md", "name": "plan", "bytes": 54, "broken_links": ["[[node:risk]]"]}
         assert (tmp_path / "docs" / "plan.md").read_text(encoding="utf-8").startswith("# The plan")
 
         listed = client.get("/api/docs").json()["docs"]

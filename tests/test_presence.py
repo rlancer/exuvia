@@ -154,3 +154,39 @@ def test_a_viewer_says_where_they_are_but_cannot_save(hub):
     # Not a 403: looking is not changing (a 409 only because no stream is open in this test).
     assert hub.post("/p/a/api/presence", json={"session": "tab-b", "node": "nums"}, headers=bob).status_code == 409
     assert hub.put("/p/a/api/nodes/nums", json={"source": NODE, "base": ""}, headers=bob).status_code == 403
+
+
+@pytest.mark.parametrize("url", ["/api/docs/docs/plan.md", "/api/files/lib/stats.py"])
+def test_a_document_or_helper_save_from_an_old_copy_is_refused(client, url):
+    a, b, c = "# Plan\n\nA\n", "# Plan\n\nB\n", "# Plan\n\nC\n"
+    if "lib" in url:
+        a, b, c = "A = 1\n", "A = 2\n", "A = 3\n"
+    # A file that is not there yet: the base is "" (an edit that started from nothing).
+    first = client.put(url, json={"source": a, "base": ""})
+    assert first.status_code == 200
+    base = client.get(url).json()["source_hash"]
+    assert first.json()["source_hash"] == base
+    assert client.put(url, json={"source": c, "base": ""}).status_code == 409
+
+    # Someone saves meanwhile: a save from the copy read before is refused, and changes nothing.
+    assert client.put(url, json={"source": b, "base": base}).status_code == 200
+    r = client.put(url, json={"source": c, "base": base})
+    assert r.status_code == 409
+    detail = r.json()["detail"]
+    assert detail["conflict"] is True and detail["source"] == b
+    assert detail["source_hash"] == client.get(url).json()["source_hash"]
+    assert detail["revision"]["hash"] == detail["source_hash"]
+    assert client.get(url).json()["source"] == b
+
+    # On top of what is there now, or with no base at all, it goes through.
+    assert client.put(url, json={"source": c, "base": detail["source_hash"]}).status_code == 200
+    assert client.put(url, json={"source": a}).status_code == 200
+    assert client.get(url).json()["source"] == a
+
+
+def test_a_document_base_is_checked_by_its_short_name(client):
+    client.put("/api/docs/docs/plan.md", json={"source": "# Plan\n"})
+    base = client.get("/api/docs/plan").json()["source_hash"]
+    client.put("/api/docs/docs/plan.md", json={"source": "# Plan\n\nnew\n"})
+    assert client.put("/api/docs/plan", json={"source": "# Mine\n", "base": base}).status_code == 409
+    assert client.put("/api/docs/../x.md", json={"source": "x", "base": ""}).status_code in (400, 404)

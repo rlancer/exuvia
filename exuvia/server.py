@@ -44,7 +44,7 @@ from .exports import ExportError, check_format, code_archive, file_response, fil
 from .npm import NpmError
 from .outputs import json_limit, say_truncated
 from .packages import PackagesError
-from .project import NODE_NAME, PARAM_TYPES, _hash as project_hash, coerce_param
+from .project import NODE_NAME, PARAM_TYPES, _hash as project_hash, coerce_param, doc_path
 from .pushing import format_of, max_bytes
 from .report import graph_report, node_report
 from .runners import Broker, RunnerError
@@ -145,6 +145,10 @@ async def _origin(request: Request) -> Any:
 
 class FileWrite(BaseModel):
     source: str
+    # As NodeWrite's: the ``source_hash`` (of GET /docs/{path} or
+    # GET /files/{path}) the edit started from. A file that changed since is
+    # not overwritten: the save is a 409. Leave it out to write whatever is there.
+    base: str | None = Field(None, max_length=64)
 
 
 class DocRestore(BaseModel):
@@ -463,12 +467,22 @@ def _check_base(ws: Workspace, name: str, base: str) -> None:
         now = ws.project.source(name)
     except KeyError:
         now = None
+    _refuse_stale(ws, name, now, base, node=name)
+
+
+def _check_file_base(ws: Workspace, rel: str, now: str | None, base: str) -> None:
+    """``_check_base`` for a document or helper file at ``rel``, whose text
+    is ``now`` (None when there is no such file)."""
+    _refuse_stale(ws, rel, now, base, path=rel)
+
+
+def _refuse_stale(ws: Workspace, label: str, now: str | None, base: str, **where: str) -> None:
     current = source_hash(now)
     if (current or "") == base:
         return
-    rev = ws.store.code_revision_of(current, node=name) if current else None
+    rev = ws.store.code_revision_of(current, **where) if current else None
     raise HTTPException(409, {
-        "message": f"{name} was changed since you opened it" + (f" (by {rev['author']})" if rev and rev.get("author") else ""),
+        "message": f"{label} was changed since you opened it" + (f" (by {rev['author']})" if rev and rev.get("author") else ""),
         "conflict": True,
         "source": now,
         "source_hash": current,
@@ -767,8 +781,16 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
 
     @r.put("/files/{path:path}")
     def file_put(path: str, body: FileWrite, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        ws = ctx.ws
         try:
-            return ctx.ws.write_helper(path, body.source)
+            with ws.editing():  # the check and the write under one hold
+                if body.base is not None:
+                    try:
+                        now: str | None = ws.project.read_helper(path)
+                    except KeyError:
+                        now = None
+                    _check_file_base(ws, path, now, body.base)
+                return ws.write_helper(path, body.source)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
 
@@ -802,7 +824,16 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
 
     @r.put("/docs/{path:path}")
     def doc_put(path: str, body: FileWrite, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        return _doc_call(ctx.ws.write_doc, path, body.source)
+        ws = ctx.ws
+        with ws.editing():  # the check and the write under one hold
+            if body.base is not None:
+                rel = _doc_call(doc_path, path)
+                try:
+                    now: str | None = ws.project.read_doc(rel)[1]
+                except KeyError:
+                    now = None
+                _check_file_base(ws, rel, now, body.base)
+            return _doc_call(ws.write_doc, path, body.source)
 
     @r.delete("/docs/{path:path}")
     def doc_delete(path: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:

@@ -173,6 +173,7 @@ def test_editing_a_helper_stales_only_the_nodes_that_import_it(tmp_path):
     node(tmp_path, "downstream", DOWNSTREAM)
     ws = Workspace(tmp_path)
     info = ws.write_helper("lib/stats.py", "def factor():\n    return 2\n")
+    assert info.pop("source_hash")
     assert info == {"path": "lib/stats.py", "bytes": 27, "used_by": ["scaled"], "parse_error": None}
     finals = run(ws, ["downstream", "plain"])
     assert {n: r["status"] for n, r in finals.items()} == {"scaled": "success", "plain": "success", "downstream": "success"}
