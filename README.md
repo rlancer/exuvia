@@ -651,6 +651,69 @@ select sector, avg(vol_20d) as avg_vol from rolling_vol join universe using (tic
   check runs in DuckDB on the control plane, over what the run wrote, so it
   is the same for Python and SQL nodes and for local and remote executors.
 
+## Attach: other databases in a SQL node
+
+A SQL node reads more than other nodes' outputs: anything DuckDB can
+attach. Name each database in the header, and it is attached read-only
+under that name before the SQL runs:
+
+```sql
+-- Revenue by customer: the CRM in Postgres, orders in a DuckDB file.
+-- attach: crm = postgres:host=db dbname=crm user=reader password=${CRM_PASSWORD}
+-- attach: shop = data/shop.duckdb
+select c.name, sum(o.amount) as revenue
+from crm.public.customers c join shop.main.orders o on o.customer_id = c.id
+group by 1
+```
+
+- **What can be attached.** Whatever `ATTACH` takes: a DuckDB or SQLite
+  file, a path on S3 or over HTTP, `postgres:`, `mysql:`, `sqlite:`,
+  `ducklake:` and `md:` (MotherDuck) strings. A target with options gives
+  them in parentheses, as `ATTACH` does:
+  `-- attach: wh = 'warehouse' (TYPE iceberg, ENDPOINT 'https://catalog.example.com')`.
+  DuckDB loads the extension a type needs. Several `attach` lines attach
+  several databases.
+- **Read-only** unless the options say `READ_WRITE`.
+- **Secrets stay out of the file.** `${NAME}` is the project's variable or
+  secret `NAME` (see
+  [Environment variables and secrets](#environment-variables-and-secrets)),
+  filled in when the node runs. A secret's value never reaches the log.
+- **Its tables are not nodes.** `crm.public.orders` is the CRM's table even
+  when a node is called `orders`. An attached name can't be a node's name.
+- **Connectors**, for a source that needs code to set up: a module that
+  defines `CONNECTOR`, an `exuvia.attach.Connector` whose `attach(con,
+  alias)` attaches it. `-- attach: lake = lobster` is the Lobster lake
+  (`exuvia.connectors.lobster`, configured by its `LOBSTER_ICEBERG_*`
+  variables); `lib.<module>` is one of the project's:
+
+```python
+# lib/minio_lake.py
+import os
+
+from exuvia.attach import Connector
+
+class MinioLake(Connector):
+    def attach(self, con, alias):        # a DuckDB connection, and the name from the header
+        con.execute("LOAD iceberg")
+        con.execute(
+            "CREATE SECRET (TYPE S3, ENDPOINT 'minio:9000', URL_STYLE 'path', USE_SSL false, "
+            "KEY_ID $key, SECRET $secret)",
+            {"key": os.environ["MINIO_KEY"], "secret": os.environ["MINIO_SECRET"]},
+        )
+        con.execute(f"ATTACH 'warehouse' AS {alias} (TYPE ICEBERG, ENDPOINT 'http://catalog:8181', "
+                    "AUTHORIZATION_TYPE 'none', READ_ONLY)")
+
+CONNECTOR = MinioLake()
+```
+
+A node stores what it reads from an attached database like any other
+output, so the nodes below it, the Data tab and views read the stored rows,
+never the database. Data there can change without the node knowing: give
+the node a `schedule` or `live=<seconds>` to read it again. `ATTACH`
+statements before the node's query work too, but the header adds read-only
+by default, secrets and connectors. Python nodes attach with DuckDB
+themselves.
+
 ## Push nodes: data from someone's desktop
 
 Some data only exists on one person's machine, or can only be read
