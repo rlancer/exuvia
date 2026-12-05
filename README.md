@@ -3941,6 +3941,7 @@ section named after each one has the details.
 | `exuvia env list`, `set`, `rm` | a project's (or, with `--group`, a hub group's; with `--hub`, the hub's) environment variables and secrets, in a folder or over `--url` | Environment variables and secrets |
 | `exuvia executor` | serve node execution over HTTP for a control plane. `--host`, `--port` (8080) | Architecture |
 | `exuvia secrets-key` | print a new key for `EXUVIA_SECRETS_KEY` | Encryption |
+| `exuvia --version` | print the installed version (`exuvia <version>`) and exit 0, with no command or settings needed | Updating exuvia |
 
 ### Headless runs
 

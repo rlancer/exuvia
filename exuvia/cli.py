@@ -13,6 +13,7 @@
     exuvia runner --url URL --label L  run a hub's runs_on nodes on this machine (approve code with `runner approve`)
     exuvia env list|set|rm       a project's environment variables (a secret is asked for, never an argument)
     exuvia secrets-key           print a new key for EXUVIA_SECRETS_KEY
+    exuvia --version             print the installed version
 """
 
 from __future__ import annotations
@@ -391,7 +392,12 @@ def cmd_executor(args: argparse.Namespace) -> None:
 
 
 def main() -> None:
+    from . import __version__
+
     ap = argparse.ArgumentParser(prog="exuvia", description="AI-first DAG workbench")
+    # Before any subcommand is required, and without reading settings or
+    # secrets, so a container's smoke check works whatever its setup.
+    ap.add_argument("--version", action="version", version=f"exuvia {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("init", help="scaffold a project")
