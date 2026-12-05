@@ -49,7 +49,9 @@ Links come from ``EXUVIA_PUBLIC_URL``; without it a message names the
 project and the hub can't be linked. Delivery is one try on a short-lived
 thread with a short timeout, so it never holds up the request or run that
 caused it; a failure is printed to stderr and dropped (no retries, no
-queue).
+queue). What a node sends is also recorded on its run (``runs.emails``, see
+``Outcomes``): queued when it is handed to its thread, then accepted once the
+relay has taken it, or failed with the reason; the run's log says the same.
 """
 
 from __future__ import annotations
@@ -203,17 +205,24 @@ def _connect(r: Relay) -> smtplib.SMTP:
     return smtp
 
 
-def _deliver(r: Relay, msg: EmailMessage) -> None:
-    """Hand one message to the relay. Raises what smtplib raises."""
+def _deliver(r: Relay, msg: EmailMessage) -> dict[str, Any]:
+    """Hand one message to the relay. Raises what smtplib raises (every
+    recipient refused among it); returns the recipients the relay refused
+    when it took the message for the others, as smtplib reports them."""
     with _connect(r) as smtp:
         if r.user:
             smtp.login(r.user, r.password or "")
-        smtp.send_message(msg)
+        return smtp.send_message(msg) or {}
 
 
-def _send(r: Relay, msg: EmailMessage, what: str, on_error: Callable[[str], None] | None = None) -> None:
+def _send(
+    r: Relay, msg: EmailMessage, what: str, on_error: Callable[[str], None] | None = None,
+    on_sent: Callable[[list[str]], None] | None = None,
+) -> None:
+    """Deliver ``msg``; ``on_sent`` hears that the relay took it, with the
+    addresses it refused (usually none), ``on_error`` why it did not."""
     try:
-        _deliver(r, msg)
+        refused = _deliver(r, msg)
     except Exception as e:  # noqa: BLE001 - an email that fails must never fail what it reports
         text = f"could not email {what} to {msg['To']}: {type(e).__name__}: {e}"
         print(f"exuvia: {text}", file=sys.stderr)
@@ -221,6 +230,12 @@ def _send(r: Relay, msg: EmailMessage, what: str, on_error: Callable[[str], None
             try:
                 on_error(text)
             except Exception:  # noqa: BLE001 - nor may saying so
+                pass
+    else:
+        if on_sent is not None:
+            try:
+                on_sent(sorted(str(a) for a in refused))
+            except Exception:  # noqa: BLE001 - nor may saying it went
                 pass
     finally:
         with _lock:
@@ -1283,6 +1298,7 @@ class _Job:
     ui: str | None
     views: dict[str, str]
     log: Callable[[str], None]
+    outcome: Callable[..., None] = lambda **_: None  # what Outcomes.add gave for this email
 
     def charts(self) -> None:
         from . import render
@@ -1353,17 +1369,70 @@ class _Job:
             msg = message(self.relay, self.to, self.subject_prefix + subject, plain, html=html,
                           attachments=e["attach"], inline=inline)
         except Exception as ex:  # noqa: BLE001 - the run succeeded; its emails are not the run
-            self.log(f"{what} was not sent: {type(ex).__name__}: {ex}")
+            reason = f"{type(ex).__name__}: {ex}"
+            self.log(f"{what} was not sent: {reason}")
+            self.outcome(status="failed", error=f"not written: {reason}")
             with _lock:
                 _threads.discard(threading.current_thread())
             return
-        _send(self.relay, msg, what, self.log)  # forgets this thread when done
+        to = ", ".join(self.to)
+
+        def failed(text: str) -> None:
+            self.log(text)
+            self.outcome(status="failed", error=text.removeprefix(f"could not email {what} to {to}: "))
+
+        def sent(refused: list[str]) -> None:
+            if refused:
+                self.log(f"the relay accepted {what} for {to}, except {', '.join(refused)}, which it refused")
+                self.outcome(status="accepted", refused=refused)
+            else:
+                self.log(f"the relay accepted {what} for {to}")
+                self.outcome(status="accepted")
+
+        _send(self.relay, msg, what, failed, sent)  # forgets this thread when done
+
+
+class Outcomes:
+    """What became of each email a run sent, kept on the run (``runs.emails``)
+    as a list of ``{subject, to, status, error?, refused?}``: ``queued`` when
+    it is handed to its thread, then ``accepted`` (the relay took it; any
+    addresses it refused are in ``refused``) or ``failed`` (``error`` says
+    why). An email not sent at all is there too, as ``not_sent`` with the
+    reason. Written again on every change, under a lock, since each email
+    finishes on a thread of its own."""
+
+    _lock = threading.Lock()
+
+    def __init__(self, store: Any, run_id: str):
+        self.store, self.run_id, self.items = store, run_id, []
+
+    def add(self, subject: str, to: list[str], status: str, **extra: Any) -> Callable[..., None]:
+        with self._lock:
+            self.items.append({"subject": subject, "to": list(to), "status": status, **extra})
+            i = len(self.items) - 1
+            self._save()
+
+        def set_(**fields: Any) -> None:
+            with self._lock:
+                self.items[i].update(fields)
+                self._save()
+
+        return set_
+
+    def _save(self) -> None:
+        import json
+
+        try:
+            self.store.update_run(self.run_id, emails=json.dumps(self.items))
+        except Exception:  # noqa: BLE001 - the run succeeded; its emails are not the run
+            pass
 
 
 def send_run(ws: "Workspace", run_id: str, raw: Any, params: dict[str, Any]) -> int:
     """Send what a successful run emailed (``exuvia.email``), as its trigger
     allows (see SEND_TRIGGERS), and say in the run's log what went where.
-    Returns how many emails were handed to the relay. Never raises: the run
+    Returns how many emails were queued for the relay (``Outcomes`` records
+    what became of each). Never raises: the run
     succeeded; its emails are not the run."""
     from . import auth
 
@@ -1378,15 +1447,18 @@ def send_run(ws: "Workspace", run_id: str, raw: Any, params: dict[str, Any]) -> 
         run = ws.store.run(run_id) if emails else None
         if run is None:
             return 0
+        outcomes = Outcomes(ws.store, run_id)
         r = relay()
         if r is None:
             for e in emails:
                 log(f"email is off on this server (EXUVIA_SMTP_URL, EXUVIA_MAIL_FROM): \"{e['subject']}\" was not sent")
+                outcomes.add(e["subject"], e["to"], "not_sent", error="email is off on this server")
             return 0
         trigger = run.get("trigger") or "manual"
         if trigger in SILENT_TRIGGERS:
             for e in emails:
                 log(f"a {trigger} run sends no email: \"{e['subject']}\" to {', '.join(e['to'])} was not sent")
+                outcomes.add(e["subject"], e["to"], "not_sent", error=f"a {trigger} run sends no email")
             return 0
         me: str | None = None
         if trigger not in SEND_TRIGGERS:
@@ -1399,6 +1471,8 @@ def send_run(ws: "Workspace", run_id: str, raw: Any, params: dict[str, Any]) -> 
                         f"them: \"{e['subject']}\" was not sent (a scheduled run, or `exuvia run`, sends it to "
                         f"{', '.join(e['to'])})"
                     )
+                    outcomes.add(e["subject"], e["to"], "not_sent",
+                                 error=f"a {trigger} run emails whoever started it, and no address is known for them")
                 return 0
         base = public_url()
         ui = f"{base}{ws.api_prefix.removesuffix('api')}" if base else None
@@ -1418,19 +1492,26 @@ def send_run(ws: "Workspace", run_id: str, raw: Any, params: dict[str, Any]) -> 
             else:
                 to, subject_prefix = e["to"], ""
             to, left_out = _allowed(to)
+            extra: dict[str, Any] = {}
             if left_out:
                 log(f"EXUVIA_MAIL_DOMAINS leaves out {', '.join(left_out)}: \"{e['subject']}\" is not sent to them")
+                extra["left_out"] = left_out
             if not to:
+                outcomes.add(subject_prefix + e["subject"], [], "not_sent",
+                             error="EXUVIA_MAIL_DOMAINS allows none of its addresses", **extra)
                 continue
+            # Logged and recorded before the thread starts, so "queued" always
+            # comes before what the relay said.
+            log(f"queued \"{subject_prefix}{e['subject']}\" for {', '.join(to)}")
+            outcome = outcomes.add(subject_prefix + e["subject"], to, "queued", **extra)
             job = _Job(
                 ws=ws, relay=r, e=e, to=to, subject_prefix=subject_prefix, note=note, node=node, trigger=trigger,
-                params=params, ui=ui, views=views, log=log,
+                params=params, ui=ui, views=views, log=log, outcome=outcome,
             )
             t = threading.Thread(target=job.run, name="exuvia-mail")
             with _lock:
                 _threads.add(t)
             t.start()
-            log(f"emailed \"{subject_prefix}{e['subject']}\" to {', '.join(to)}")
             sent += 1
         return sent
     except Exception as e:  # noqa: BLE001 - the run succeeded; its emails are not the run

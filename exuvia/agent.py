@@ -848,7 +848,8 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "default 200), stdout and stderr in the order printed. A run still queued or running shows its log so "
             "far; `wait_seconds` (at most 900) waits that long for it to end first. When a long traceback pushes "
             "what the node printed out of the tail, `printed` has the lines just before it. When the node's code "
-            "has changed since, `source` is the code that run executed."
+            "has changed since, `source` is the code that run executed. `emails` says what became of each "
+            "exuvia.email it sent: queued, accepted by the relay, failed (with `error`) or not_sent."
         ),
         "input_schema": {
             "type": "object",

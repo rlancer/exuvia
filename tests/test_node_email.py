@@ -122,9 +122,14 @@ def test_a_scheduled_run_emails_its_report(tmp_path, relay, env, monkeypatch):  
         strings = book.read("xl/sharedStrings.xml").decode()
     assert all(f">{s}<" in strings for s in ("ticker", "move", "AAA", "B|B"))
     assert files["notes.txt"] == b"hi"
-    assert 'emailed "Daily report 2026-03-02" to desk@example.com, ops@other.org' in ws.store.run(
-        finals["report"]["id"]
-    )["log"]
+    done = ws.store.run(finals["report"]["id"])
+    assert done["log"].splitlines() == [
+        'exuvia: queued "Daily report 2026-03-02" for desk@example.com, ops@other.org',
+        'exuvia: the relay accepted "Daily report 2026-03-02" for desk@example.com, ops@other.org',
+    ]
+    assert done["emails"] == [{
+        "subject": "Daily report 2026-03-02", "to": ["desk@example.com", "ops@other.org"], "status": "accepted",
+    }]
 
 
 def test_a_failed_run_emails_nothing_and_a_cached_one_nothing_new(tmp_path, relay, env):  # noqa: F811
@@ -180,6 +185,60 @@ def test_with_email_off_the_log_says_so(tmp_path, env, monkeypatch):
     assert 'email is off on this server (EXUVIA_SMTP_URL, EXUVIA_MAIL_FROM): "Daily report' in ws.store.run(
         finals["report"]["id"]
     )["log"]
+
+
+def test_a_relay_that_refuses_the_connection_fails_the_email_not_the_run(tmp_path, env, monkeypatch):
+    """The run succeeds; its email is recorded queued, then failed with why."""
+    monkeypatch.setenv("EXUVIA_SMTP_URL", "smtp://127.0.0.1:1")
+    monkeypatch.setenv("EXUVIA_MAIL_FROM", "exuvia@example.com")
+    ws = Workspace(project(tmp_path))
+    finals = report(ws)
+    assert finals["report"]["status"] == "success"
+    mail.wait()
+    done = ws.store.run(finals["report"]["id"])
+    [e] = done["emails"]
+    assert e["status"] == "failed" and e["error"].startswith("ConnectionRefusedError")
+    assert 'queued "Daily report 2026-03-02"' in done["log"]
+    assert 'could not email "Daily report 2026-03-02" to desk@example.com, ops@other.org' in done["log"]
+
+
+def test_an_email_not_sent_is_recorded_with_why(tmp_path, relay, env, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("EXUVIA_MAIL_DOMAINS", "nowhere.test")
+    ws = Workspace(project(tmp_path))
+    finals = report(ws)
+    assert ws.store.run(finals["report"]["id"])["emails"] == [{
+        "subject": "Daily report 2026-03-02", "to": [], "status": "not_sent",
+        "error": "EXUVIA_MAIL_DOMAINS allows none of its addresses", "left_out": ["desk@example.com", "ops@other.org"],
+    }]
+    monkeypatch.delenv("EXUVIA_MAIL_DOMAINS")
+    monkeypatch.delenv("EXUVIA_SMTP_URL")
+    finals = report(ws)
+    assert ws.store.run(finals["report"]["id"])["emails"][0]["status"] == "not_sent"
+
+
+def test_exuvia_run_prints_what_the_relay_said(tmp_path, relay, env, monkeypatch, capsys):  # noqa: F811
+    """`exuvia run`: the node's result, then each email's, and exit 0 when an
+    email failed but every node succeeded."""
+    import sys
+
+    from exuvia import cli
+
+    root = project(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["exuvia", "run", str(root), "report"])
+    with pytest.raises(SystemExit) as ex:
+        cli.main()
+    assert ex.value.code == 0
+    out = capsys.readouterr().out
+    assert ' success  report\n   email  accepted  "Daily report 2026-03-02" to desk@example.com, ops@other.org' in out
+    assert len(relay.take()) == 1
+
+    monkeypatch.setenv("EXUVIA_SMTP_URL", "smtp://127.0.0.1:1")
+    monkeypatch.setattr(sys, "argv", ["exuvia", "run", str(root), "report", "--force"])
+    with pytest.raises(SystemExit) as ex:
+        cli.main()
+    assert ex.value.code == 0
+    out = capsys.readouterr().out
+    assert ' success  report\n   email  failed  "Daily report 2026-03-02" to desk@example.com, ops@other.org  — ConnectionRefusedError' in out
 
 
 def test_without_a_public_url_the_email_names_the_view(tmp_path, relay, env):  # noqa: F811

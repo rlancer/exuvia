@@ -64,6 +64,7 @@ TABLES = {
     partition_by text,      -- and the column it is partitioned by
     unique_key text,        -- json [column]: the key its whole output was checked against (keys.py)
     logic_hash text,        -- code_hash with descriptions taken out (project.logic_text): what freshness compares
+    emails text,            -- json [{subject, to, status, error, refused}]: what became of each exuvia.email (mail.Outcomes)
     primary key (project, id)
 )""",
     "schedules": """create table if not exists schedules (
@@ -218,7 +219,7 @@ TITLE_CHARS = 80
 
 RUN_COLS = (
     "id,node,batch_id,trigger,status,queued_at,started_at,finished_at,"
-    "artifact_id,kind,rows,error,params,params_key,started_by,started_by_user,version,partition_by,unique_key"
+    "artifact_id,kind,rows,error,params,params_key,started_by,started_by_user,version,partition_by,unique_key,emails"
 )
 
 # One changed file for ``Store.record_code``: (path, node, view, hash,
@@ -368,7 +369,13 @@ def _add_posts(db: Database) -> None:
             db.query(ddl)
 
 
-STEPS: tuple[Migration, ...] = (_baseline, _add_posts)
+def _runs_add_emails(db: Database) -> None:
+    """Step 3: what became of the emails a run sent (mail.Outcomes)."""
+    if "emails" not in db.columns("runs"):
+        db.query("alter table runs add column emails text")
+
+
+STEPS: tuple[Migration, ...] = (_baseline, _add_posts, _runs_add_emails)
 
 
 def open_store(project: "Project") -> "Store":
@@ -1108,7 +1115,7 @@ def _dump(obj: Any) -> Any:
 def _row(r: dict[str, Any]) -> dict[str, Any]:
     d = dict(r)
     d.pop("project", None)
-    for k in ("inputs", "schema", "params"):
+    for k in ("inputs", "schema", "params", "emails"):
         if d.get(k):
             d[k] = json.loads(d[k])
     return d
