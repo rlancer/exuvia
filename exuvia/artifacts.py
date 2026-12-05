@@ -27,6 +27,13 @@ Objects are keyed ``<prefix><project>/<node>/<digest>.<ext>``. Configuration:
 
 Requests are signed with AWS Signature Version 4 over httpx; only
 GetObject, HeadObject, PutObject, DeleteObject and ListObjectsV2 are used.
+
+Downloads are checked. An object is read in ranged GETs of at most
+``PART_BYTES``, and each answer must name the range asked for and carry
+exactly its bytes; an output, named by its content (``<sha256[:16]>.<ext>``),
+must then hash to its name. A download that fails either check raises and
+leaves no file, so a wrong byte never reaches a run. Parts also keep every
+answer small enough for a proxy in front of the store to hold and check whole.
 """
 
 from __future__ import annotations
@@ -35,6 +42,7 @@ import datetime as dt
 import hashlib
 import hmac
 import os
+import re
 import tempfile
 import threading
 import time
@@ -47,6 +55,10 @@ import httpx
 
 EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 ARTIFACTS_DIR = ".exuvia/artifacts/"
+# The most one GET of a download asks for.
+PART_BYTES = 8 * 1024 * 1024
+# An output's file name: the first 16 hex digits of its SHA-256, then the extension.
+CONTENT_NAME = re.compile(r"^([0-9a-f]{16})\.[A-Za-z0-9]+$")
 
 
 class ArtifactStoreError(RuntimeError):
@@ -111,6 +123,13 @@ def sigv4_headers(
     return out
 
 
+def _length(value: str | None) -> int | None:
+    """A Content-Length as a byte count, or None when absent or malformed."""
+    if value is None or not value.strip().isdigit():
+        return None
+    return int(value.strip())
+
+
 # -- store --------------------------------------------------------------------
 class S3Store:
     """An S3-compatible bucket (or a prefix of one) holding node outputs."""
@@ -127,6 +146,7 @@ class S3Store:
         session_token: str | None = None,
         virtual_host: bool = False,
         transport: httpx.BaseTransport | None = None,
+        part_bytes: int = PART_BYTES,
     ):
         if not bucket:
             raise ValueError("an S3 artifact store needs a bucket")
@@ -138,6 +158,7 @@ class S3Store:
         self.secret_key = secret_key
         self.session_token = session_token
         self.virtual_host = virtual_host
+        self.part_bytes = part_bytes
         self.http = httpx.Client(transport=transport, timeout=httpx.Timeout(30.0, read=300.0))
 
     def describe(self) -> str:
@@ -152,11 +173,11 @@ class S3Store:
     def _url(self, key: str) -> str:
         return f"{self._bucket_url()}/{quote(self.prefix + key, safe='/-_.~')}"
 
-    def _signed(self, method: str, url: str, payload_hash: str = EMPTY_SHA256) -> dict[str, str]:
+    def _signed(self, method: str, url: str, payload_hash: str = EMPTY_SHA256, headers: dict[str, str] | None = None) -> dict[str, str]:
         return sigv4_headers(
             method,
             url,
-            {},
+            headers or {},
             access_key=self.access_key,
             secret_key=self.secret_key,
             region=self.region,
@@ -182,26 +203,54 @@ class S3Store:
         return True
 
     def fetch(self, key: str, dest: Path) -> bool:
-        """Download ``key`` to ``dest`` (atomically). False when it does not exist."""
+        """Download ``key`` to ``dest`` (atomically), in checked parts (see the
+        module docstring). False when it does not exist; ArtifactStoreError
+        when the store's answers do not add up to the object."""
         url = self._url(key)
+        head = self._request("HEAD", url)
+        if head.status_code == 404:
+            return False
+        if head.status_code >= 300:
+            raise ArtifactStoreError(f"HEAD {key} -> {head.status_code}")
+        size = _length(head.headers.get("content-length"))
+        if size is None:
+            raise ArtifactStoreError(f"HEAD {key} gave no Content-Length")
         dest.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=dest.parent, suffix=".part")
         os.close(fd)
         try:
-            with self.http.stream("GET", url, headers=self._signed("GET", url)) as res:
-                if res.status_code == 404:
-                    return False
-                if res.status_code >= 300:
-                    res.read()
-                    raise ArtifactStoreError(f"GET {key} -> {res.status_code} {res.text[:200]}")
-                with open(tmp, "wb") as f:
-                    for chunk in res.iter_bytes():
-                        f.write(chunk)
+            digest = hashlib.sha256()
+            with open(tmp, "wb") as f:
+                for start in range(0, size, self.part_bytes):
+                    part = self._part(key, url, start, min(start + self.part_bytes, size) - 1, size)
+                    digest.update(part)
+                    f.write(part)
+            named = CONTENT_NAME.match(key.rsplit("/", 1)[-1])
+            if named and digest.hexdigest()[:16] != named.group(1):
+                raise ArtifactStoreError(f"GET {key}: the download does not hash to its name ({digest.hexdigest()[:16]})")
             os.replace(tmp, dest)
             return True
         finally:
             if os.path.exists(tmp):
                 os.unlink(tmp)
+
+    def _part(self, key: str, url: str, first: int, last: int, size: int) -> bytes:
+        """Bytes ``first``..``last`` of a ``size``-byte object, or ArtifactStoreError."""
+        headers = self._signed("GET", url, headers={"Range": f"bytes={first}-{last}"})
+        res = self.http.get(url, headers=headers)
+        if res.status_code >= 300:
+            raise ArtifactStoreError(f"GET {key} bytes {first}-{last} -> {res.status_code} {res.text[:200]}")
+        body = res.content
+        if res.status_code == 206:
+            answered = res.headers.get("content-range")
+            if answered != f"bytes {first}-{last}/{size}":
+                raise ArtifactStoreError(f"GET {key}: asked for bytes {first}-{last}/{size}, got {answered}")
+        elif not (res.status_code == 200 and first == 0 and last == size - 1):
+            # A 200 is the whole object: right only when the whole object was asked for.
+            raise ArtifactStoreError(f"GET {key}: asked for bytes {first}-{last}, got the whole object ({res.status_code})")
+        if len(body) != last - first + 1:
+            raise ArtifactStoreError(f"GET {key}: bytes {first}-{last} came back as {len(body)} bytes")
+        return body
 
     def delete(self, key: str) -> None:
         res = self._request("DELETE", self._url(key))
