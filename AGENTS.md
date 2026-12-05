@@ -35,6 +35,38 @@ nothing else) and what its hierarchy is: read it before changing `ui/`.
 - Report the PR link when you finish, with whether auto-merge is on, whether
   CI is green, what you tested and what you did not.
 
+## File an issue for anything you run into
+
+Every session that touches exuvia, whether it is changing exuvia or only
+using it (building a project on it, running its CLI, its MCP tools or its
+workbench, deploying it), files what it runs into as an issue on
+`rlancer/exuvia`. A problem that only reaches the session's final report is
+lost when the session ends.
+
+- **What counts.** Anything wrong with exuvia that is not the task at hand:
+  a bug, a crash, a command or tool that fails on valid input, a flaky or
+  slow test, a CI or release workflow misbehaving, a doc, error message or
+  instruction (this file included) that is wrong, unclear or out of date, a
+  rough edge in the UI, a missing feature you needed and worked around.
+  When in doubt, file it.
+- **Don't ask first**, and don't widen your PR to fix it: file it and carry
+  on with your task. A problem you fix inside your own PR needs no issue.
+- **Search before you open one**:
+  `gh api -X GET search/issues -f q='repo:rlancer/exuvia is:issue is:open <terms>'`.
+  If it is already there, add a comment with what you saw instead of a
+  duplicate.
+- **Open it** with
+  `gh api repos/rlancer/exuvia/issues -f title='<the problem>' -f body='<details>'`
+  (add `-f 'labels[]=bug'`, `enhancement` or `documentation` where one
+  fits). If `rlancer/exuvia` is not in your session, attach it first. One
+  issue per problem; the title names the problem, not the fix.
+- **The body** says what you were doing, the exact command and error or
+  output, what you expected, the exuvia version or commit, and how to
+  reproduce it. Leave out secrets, tokens, credentials and anyone's private
+  data.
+- **Report** the issues you opened or commented on, with their links, when
+  you finish.
+
 ## Publishing videos to YouTube
 
 `video/README.md` says how the videos are made. They go to the channel
