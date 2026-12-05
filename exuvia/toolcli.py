@@ -182,10 +182,13 @@ async def _run(url: str | None, project: str | None, name: str | None, tool_inpu
         return 2
     finally:
         await backend.stop()
+    pictures = _save_pictures(name, res.images)
     if raw:
-        print(json.dumps({"ok": res.ok, "text": res.text}))
+        print(json.dumps({"ok": res.ok, "text": res.text, **({"pictures": pictures} if pictures else {})}))
     else:
         print(res.text, file=sys.stdout if res.ok else sys.stderr)
+        for path in pictures:
+            print(f"picture: {path}")
     if res.unreachable:
         return 2
     return 0 if res.ok else 1
@@ -196,3 +199,19 @@ def _first_sentence(text: str) -> str:
     end = line.find(". ")
     line = line[: end + 1] if end != -1 else line
     return line if len(line) <= 160 else line[:157] + "..."
+
+
+def _save_pictures(name: str, images: Any) -> list[str]:
+    """Write the pictures a tool took (screenshot_view) to files in the
+    current folder, for an agent in a terminal to open: their paths."""
+    import base64
+    import time
+
+    out = []
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    for i, img in enumerate(images or (), 1):
+        ext = img["type"].rpartition("/")[2].replace("jpeg", "jpg") or "png"
+        path = Path(f"{name}-{stamp}{f'-{i}' if len(images) > 1 else ''}.{ext}").resolve()
+        path.write_bytes(base64.b64decode(img["data"]))
+        out.append(str(path))
+    return out

@@ -31,6 +31,11 @@ PAGE = """<!doctype html><meta charset="utf-8">
 </div>
 <script>setTimeout(() => document.querySelector('[data-view-phase]').setAttribute('data-view-phase', PHASE), 300)</script>
 """
+# A view whose colors follow the color mode, as the workbench's theme does.
+SCHEME = """<!doctype html><meta charset="utf-8">
+<style>body{margin:0;background:#ffffff} @media (prefers-color-scheme: dark){body{background:#000000}}</style>
+<div data-view-phase="rendered" style="height:2000px"></div>
+"""
 
 
 @pytest.fixture(scope="module")
@@ -77,7 +82,7 @@ def site():
         def do_GET(self):
             asked.append(dict(self.headers))
             phase = "'rendered'" if self.path.startswith("/fine") else "'runtime'"
-            out = PAGE.replace("PHASE", phase).encode()
+            out = (SCHEME if self.path.startswith("/scheme") else PAGE.replace("PHASE", phase)).encode()
             self.send_response(401 if self.path.startswith("/locked") else 200)
             self.send_header("Content-Type", "text/html")
             self.send_header("Content-Length", str(len(out)))
@@ -113,6 +118,30 @@ def test_a_view_is_drawn_whole_once_it_rendered(browser, site):
     assert size(png) == (2 * 592, 2 * 1500)  # as tall as the view inside its frame
     assert asked[-1]["X-Exuvia-Link"] == "exs_x"  # the page opened with the headers it was given
     assert size(render.render_view(f"{base}/fine", {}, 400, max_height=600)) == (800, 1200)
+
+
+def first_pixel(png: bytes) -> tuple[int, int, int]:
+    """The top-left pixel: on the first row every PNG filter leaves it as stored."""
+    import zlib
+
+    data, at = b"", 8
+    while at < len(png):
+        n = struct.unpack(">I", png[at:at + 4])[0]
+        if png[at + 4:at + 8] == b"IDAT":
+            data += png[at + 8:at + 8 + n]
+        at += 12 + n
+    row = zlib.decompress(data)
+    return row[1], row[2], row[3]
+
+
+def test_a_screen_of_a_view_in_either_color_mode(browser, site):
+    """screenshot_view's picture: one screen of a given height, light or dark."""
+    base, _ = site
+    light = render.render_view(f"{base}/scheme", {}, 390, height=700, scale=1)
+    assert size(light) == (390, 700)  # the first screen only, at one pixel per CSS pixel
+    assert first_pixel(light) == (255, 255, 255)
+    dark = render.render_view(f"{base}/scheme", {}, 390, height=700, dark=True, scale=1)
+    assert first_pixel(dark) == (0, 0, 0)
 
 
 def test_a_view_that_failed_or_was_turned_away_is_not_drawn(browser, site):

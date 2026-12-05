@@ -20,7 +20,9 @@ no storage), closed when it is taken. ``render_view`` opens a view as an app
 (``?app=<view>``) with the headers that let it in, waits until the page says
 the view rendered (``data-view-phase``, ui/src/AppView.tsx) and its requests
 have settled, and takes the whole view, as tall as it is, at twice the
-resolution, without the Tools button (``data-view-tools``). ``render_chart``
+resolution, without the Tools button (``data-view-tools``); the agent's
+``screenshot_view`` takes one the same way, at the size and in the color
+mode it asks for. ``render_chart``
 draws a Vega-Lite spec with exuvia/static/chart/chart.js on a blank page.
 
 Without a browser, the email links to the view, and a chart the node could
@@ -261,12 +263,19 @@ class _Page:
             pass
 
 
-def render_view(url: str, headers: dict[str, str], width: int, max_height: int = MAX_HEIGHT) -> bytes:
-    """A PNG of the whole view at ``url``, ``width`` CSS pixels wide at twice
-    the resolution; raises when it can't be drawn."""
+def render_view(
+    url: str, headers: dict[str, str], width: int, max_height: int = MAX_HEIGHT, *,
+    height: int | None = None, dark: bool = False, scale: int = 2,
+) -> bytes:
+    """A PNG of the whole view at ``url``, ``width`` CSS pixels wide at
+    ``scale`` times the resolution; raises when it can't be drawn.
+    ``height``: just the first screen, that many pixels tall, as a window
+    of that size shows it. ``dark``: as the view looks in dark mode."""
     with _Browser(renderer_url()) as b:
-        page = _Page(b, width, 800, 2)
+        page = _Page(b, width, height or 800, scale)
         try:
+            if dark:
+                page.cmd("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": "dark"}]})
             if headers:
                 page.cmd("Network.setExtraHTTPHeaders", {"headers": headers})
             nav = page.cmd("Page.navigate", {"url": url})
@@ -294,11 +303,11 @@ def render_view(url: str, headers: dict[str, str], width: int, max_height: int =
                 raise RuntimeError(f"the view did not render ({phase} error)")
             page.eval(HIDE_TOOLS)
             page.settle()
-            # As tall as the view is (it scrolls inside its frame), within max_height.
-            heights = [h for h in page.frame_eval("document.documentElement.scrollHeight") if isinstance(h, int)]
-            height = min(max([800, *heights]), max_height)
-            page.size(width, height)
-            page.settle()
+            if height is None:
+                # As tall as the view is (it scrolls inside its frame), within max_height.
+                heights = [h for h in page.frame_eval("document.documentElement.scrollHeight") if isinstance(h, int)]
+                page.size(width, min(max([800, *heights]), max_height), scale)
+                page.settle()
             try:
                 page.eval(SETTLED, timeout=5)
             except (CDPError, TimeoutError):
