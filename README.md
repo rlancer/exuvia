@@ -944,6 +944,11 @@ result of a write (`console`) and the whole of it with `read_view_log`, so a
 `console.log` it adds to a view is a way to see a value. Like the report,
 the console is kept in memory, for the version that is current.
 
+**Seeing a view.** The agent's `screenshot_view` returns a picture of the
+view as a browser draws it (`width`, `height`, `dark`, `params`), so an
+empty chart or a table cut off shows; it needs the headless browser of
+[Pictures of views](#pictures-of-views-a-headless-browser).
+
 **Trying a view's controls.** Rendering without an error does not show that
 a brush selects anything, so the agent can try a view as a person would.
 `interact_view` takes a list of steps: an open workbench loads the view's
@@ -1610,6 +1615,16 @@ their CDN, as anyone's browser does. Opening a view re-runs the live nodes
 it reads, as anyone's opening it does. Text in a view is set in the fonts
 the browser has (the headless shell has DejaVu), so it can differ a little
 from the workbench.
+
+The same browser takes the agent's pictures of views (`screenshot_view`):
+the view's current version, the whole of it up to 4000 pixels tall or one
+screen of `height`, `width` pixels wide (1024; 390 for a phone), in light or
+`dark` mode, at the run parameters in `params`. Claude in the built-in agent
+and MCP clients get it as an image; `POST /api/tools/screenshot_view`
+answers with `images: [{type, data}]`, the PNG in base64, and `exuvia tool
+screenshot_view` saves it to a file and prints the path. A model behind an
+OpenAI-compatible endpoint is told it was not sent, since not all of them
+read images.
 
 ## Downloads
 
@@ -3568,7 +3583,7 @@ return the diff, so a one-line fix doesn't resend the whole file), `list_docs` /
 project's README and `docs/`, see "Documents"), `list_views` / `read_view` /
 `read_view_log` (what the view wrote to the browser's console) /
 `interact_view` (click, type and drag in a view, and read what it then
-shows) / `write_view` / `write_view_file` / `edit_view_file` /
+shows) / `screenshot_view` (a picture of the view) / `write_view` / `write_view_file` / `edit_view_file` /
 `delete_view_file` / `delete_view` (see "Views"), `set_stage` /
 `delete_stage` (see "The canvas"),
 `list_revisions` / `read_revision` / `restore_node` / `restore_view_file`

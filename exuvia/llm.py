@@ -53,6 +53,9 @@ class Turn:
     calls: list[ToolCall] = field(default_factory=list)
 
 
+ToolOutcome = tuple[Any, ...]  # (id, text, is_error) or (id, text, is_error, images)
+
+
 class Provider(Protocol):
     name: str
     model: str
@@ -60,7 +63,10 @@ class Provider(Protocol):
     @property
     def label(self) -> str: ...
     def add_user(self, history: list[Any], text: str) -> None: ...
-    def add_tool_results(self, history: list[Any], results: list[tuple[str, str, bool]]) -> None: ...
+    # Each result is (call id, text, is error), and optionally a fourth item:
+    # pictures the tool took, as [{"type": "image/png", "data": base64}]
+    # (screenshot_view). A provider that can't show them says so in the text.
+    def add_tool_results(self, history: list[Any], results: list[ToolOutcome]) -> None: ...
     def turn(self, system: str, tools: list[dict[str, Any]], history: list[Any]) -> AsyncIterator[dict[str, Any]]: ...
 
 
@@ -83,11 +89,18 @@ class AnthropicProvider:
     def add_user(self, history: list[Any], text: str) -> None:
         history.append({"role": "user", "content": text})
 
-    def add_tool_results(self, history: list[Any], results: list[tuple[str, str, bool]]) -> None:
-        history.append({
-            "role": "user",
-            "content": [{"type": "tool_result", "tool_use_id": i, "content": t, "is_error": e} for i, t, e in results],
-        })
+    def add_tool_results(self, history: list[Any], results: list[ToolOutcome]) -> None:
+        blocks = []
+        for i, t, e, *rest in results:
+            images = rest[0] if rest else None
+            content: Any = t
+            if images:
+                content = [{"type": "text", "text": t}, *(
+                    {"type": "image", "source": {"type": "base64", "media_type": img["type"], "data": img["data"]}}
+                    for img in images
+                )]
+            blocks.append({"type": "tool_result", "tool_use_id": i, "content": content, "is_error": e})
+        history.append({"role": "user", "content": blocks})
 
     async def turn(self, system: str, tools: list[dict[str, Any]], history: list[Any]) -> AsyncIterator[dict[str, Any]]:
         import anthropic
@@ -178,8 +191,12 @@ class OpenAICompatProvider:
     def add_user(self, history: list[Any], text: str) -> None:
         history.append({"role": "user", "content": text})
 
-    def add_tool_results(self, history: list[Any], results: list[tuple[str, str, bool]]) -> None:
-        for call_id, text, is_error in results:
+    def add_tool_results(self, history: list[Any], results: list[ToolOutcome]) -> None:
+        for call_id, text, is_error, *rest in results:
+            if rest and rest[0]:
+                # A tool message is text only, and not every model behind an
+                # OpenAI-compatible endpoint reads images: say what was left out.
+                text += f"\n\n({len(rest[0])} picture(s) not shown: this model is sent text only.)"
             history.append({"role": "tool", "tool_call_id": call_id, "content": ("ERROR: " if is_error else "") + text})
 
     @staticmethod

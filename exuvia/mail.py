@@ -1252,7 +1252,7 @@ def node_email(
     return subject, "\n".join(p for p in plain if p) + "\n", html
 
 
-def _render_access(ws: "Workspace") -> tuple[dict[str, str], Callable[[], None]]:
+def render_access(ws: "Workspace") -> tuple[dict[str, str], Callable[[], None]]:
     """The headers that let the browser (render.py) open this project's pages, and what
     to do once it has. A hub gives a short-lived share link to the one
     project (Workspace.render_access, hub.py); a single project with an API
@@ -1322,7 +1322,7 @@ class _Job:
             return None
         url = view_link(f"{source}{self.ws.api_prefix.removesuffix('api')}", view, self.params)
         assert url is not None
-        headers, done = _render_access(self.ws)
+        headers, done = render_access(self.ws)
         try:
             png = render.render_view(url, headers, CONTENT_WIDTH)
         except Exception as ex:  # noqa: BLE001 - the email goes with its link

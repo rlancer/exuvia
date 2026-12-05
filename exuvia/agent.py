@@ -8,10 +8,12 @@ streamed to the UI so the analyst sees exactly what changed.
 from __future__ import annotations
 
 import asyncio
+import base64
 import difflib
 import html
 import inspect
 import json
+import struct
 import time
 import uuid
 from datetime import UTC, datetime
@@ -616,6 +618,33 @@ TOOL_SPECS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "screenshot_view",
+        "read_only": True,
+        "handler": "_view_tool",
+        "description": (
+            "See a view: a picture of its current version, as a person opening it would see it, taken by the "
+            "headless browser the server draws email pictures with (EXUVIA_RENDER_URL). Use it once a view "
+            "renders, to see what rendering without an error does not show: an empty chart, overlapping labels, "
+            "a table cut off, colors that vanish in dark mode, a layout that breaks at a phone's width. The "
+            "whole view, as tall as it is (up to 4000 px), unless `height` asks for just the first screen. "
+            "`params` sets the view's run parameters (as its link does). The picture comes back as an image "
+            "(`images` over HTTP); a model that takes no images gets only the text. Without a browser set up on "
+            "the server it says so: then interact_view and read_view_log are how to check the view."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "the view"},
+                "width": {"type": "integer", "description": "CSS pixels, default 1024 (try 390 for a phone)"},
+                "height": {"type": "integer", "description": "just the first screen, this tall; left out: the whole view"},
+                "dark": {"type": "boolean", "description": "dark mode; default light"},
+                "params": {"type": "object", "description": "run parameters for the view, e.g. {\"as_of\": \"2026-03-02\"}"},
+            },
+            "required": ["name"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "delete_view_file",
         "read_only": False,
         "handler": "_view_tool",
@@ -1070,6 +1099,8 @@ READ_TOOLS = frozenset(t["name"] for t in TOOL_SPECS if t["read_only"])
 VIEW_TOOLS = frozenset(t["name"] for t in TOOL_SPECS if t["handler"] == "_view_tool")
 
 RUNS_LIMIT = 100
+SHOT_WIDTH = 1024  # screenshot_view's default width, CSS pixels
+SHOT_MAX = 4000  # and the most it takes for either side
 RUN_LOG_LINES = 200
 RUN_WAIT_DEFAULT = 240  # seconds run_node waits: under the ~300 s idle timeout of common MCP clients
 RUN_WAIT_MAX = 900  # the stdio relay's own timeout (mcp_server.REMOTE_TIMEOUT)
@@ -1220,6 +1251,7 @@ def rolling_vol(returns):
 - A view's code runs only in the browser. An open workbench renders each new version in the background and reports back: `browser` in the result of write_view_file (and in read_view and list_views) says whether it rendered or failed with a compile or runtime error, with the file and line. A failed view is not done: fix it. When it says the view was not rendered, nothing is known about it: tell the user to open it rather than saying it works. A view that rendered can still draw nothing: the same results carry `console`, the warnings and errors it wrote to the browser's console (Vega warns there about a field it did not find or an encoding it dropped), and read_view_log gives the whole console of the current version, your own `console.log` lines included. Read a warning before calling the view done; take a temporary `console.log` out again once it has told you what you needed.
 - Change a few lines of a view file with edit_view_file (exact string replacement, like edit_node) rather than resending the file with write_view_file.
 - A control is not done because the view rendered. When a view has something a person operates (a brush or a slider, a filter, a tab, a button, a table that sorts), try it with interact_view before you say it works: it replays steps in the view in an open workbench (click, hover, fill, press, drag, wait_for) and returns what each did, the queries the view made meanwhile and its console; a `read` step gives an element's text and box, and an `eval` step a value from the page (`charts[0].view.signal("brush")` for a Vega signal, `charts[0].view.data("source_0").length` for a chart's rows). A drag that leaves the signal empty, or a filter that sets off no query, is a control that does not work: fix it and try again. Give the elements you will want to reach a class or a `data-testid`. When interact_view says no workbench is open, say the view's controls are untested rather than that they work.
+- Look at a view once it renders: screenshot_view returns a picture of it as a browser draws it (`width` 390 for a phone, `dark` for dark mode, `height` for just the first screen), so you can see an empty chart, overlapping labels, a table cut off or colors that vanish in dark mode. It needs the server's headless browser (EXUVIA_RENDER_URL); when it says there is none, rely on interact_view and read_view_log and ask the user to look.
 - Data comes from `exuvia`: `useTable(node)` / `useJson(node)` (a read node's current output; `useTable("fit.coefs")` for one output of a node with several), `useQuery(sql)` (DuckDB over the read nodes only, `<node>__runs` for history), each `{data, error, loading}` and reloading when an output changes; `rows(table)` turns an Arrow table into plain objects (a date column becomes `"YYYY-MM-DD"` strings and a timestamp ISO strings, ready for a Vega-Lite `"temporal"` field; 64-bit integers become numbers); `useParams()` gives `[values, setParams, declared]` (setting parameters changes what is shown, it never runs nodes); `useDark()`; `useRefreshing(node?)` (true while a read node is being re-run, e.g. a live node refreshing as the view opened: show a small "updating" note rather than blanking the view); `download(node | {sql}, format)` saves a read node's output or a query's whole result as csv, xlsx, parquet or json (for a download button). A link out of the view, to the project document that explains it or to a node or another view, is `<Link to="doc:backtest">method</Link>` (also `node:<name>`, `view:<name>`), or `open("doc:backtest")` from code; a plain `<a href>` does nothing in the sandbox. `useDoc("backtest")` gives a document's Markdown (`{data: {name, title, text}, error, loading}`) for one listed in the manifest's `docs`. Style with the page's CSS variables (`var(--text)`, `--muted`, `--line`, `--panel`, `--accent`, `--mono`), which follow light and dark mode.
 - `useSession()` says who is looking and where: `user` (`{id, name}`, null when nobody signed in), `role` (viewer, editor or owner), `link` (a share link let them in), `project` (`{id, name}`), `hub`, `surface` (workbench, app, canvas or timeline), `address` (the view as an app, with its parameters) and `actions` (`{copyLink, share, run}`: whether each would be done here now). Use it to show controls only to someone who can use them, never to hide data: a viewer can read every output anyway. A view asks the page for an action, and the page does it in its own UI, only for the actions listed in the manifest's `actions` and only from a click (call them in an event handler, never as the view loads): `copyLink()` copies `address`; `share()` opens the project's Share dialog; `run(nodes?)` asks the person to confirm running read nodes (none given: those missing or stale) for the parameters shown, resolving with `{started}`. Add an action only when the user wants that button in the view, and show its button only when `useSession().actions.<name>` is true.
 - The canvas draws every view as a small card under the nodes it reads. `canvas: true` in the manifest (write_view) pins the view on the canvas instead, rendered live in a card (`{"width": 560, "height": 360}` sets its size; the Notebook layout renders it too, after the last node it reads): for an overview of what the whole graph does, such as a status board or a summary of the latest results.
@@ -1844,6 +1876,56 @@ class Agent:
         except ValueError as e:
             return False, str(e), {}
 
+    async def _screenshot_view(self, view: str, args: dict[str, Any]) -> tuple[bool, str, dict[str, Any]]:
+        """screenshot_view: the picture as ``images`` in the extra, which each
+        caller hands on as an image (llm.py, mcp_server.py) or as base64
+        (POST /api/tools)."""
+        from . import mail, render
+
+        ws = self.ws
+        extra: dict[str, Any] = {"view": view}
+        if view not in ws.graph.views:
+            return False, f"no view named {view}: list_views shows them", extra
+        source = render.source_url()
+        if not render.available() or not source:
+            return False, (
+                "no picture: this server has no browser to draw views with. It takes EXUVIA_RENDER_URL (a headless "
+                "Chrome's DevTools address) and the address that browser opens this server at "
+                "(EXUVIA_RENDER_SOURCE_URL or EXUVIA_PUBLIC_URL); the README's \"Pictures of views\" says how. "
+                "Until then, check the view with interact_view (its controls, `read` and `eval` steps) and "
+                "read_view_log, and ask the user to look at it."
+            ), extra
+        width = min(max(args.get("width") or SHOT_WIDTH, 320), SHOT_MAX)  # whole numbers: _validate checks
+        height = min(max(args["height"], 200), SHOT_MAX) if args.get("height") else None
+        dark = bool(args.get("dark"))
+        params = args.get("params") or {}
+        try:
+            ws.resolve_params(params or None)  # names and values the project declares
+        except ValueError as e:
+            return False, str(e), extra
+        url = mail.view_link(f"{source}{ws.api_prefix.removesuffix('api')}", view, params)
+        assert url is not None
+        headers, done = mail.render_access(ws)
+        try:
+            # At one pixel per CSS pixel: what a model reads, at a quarter of the size.
+            png = await asyncio.to_thread(render.render_view, url, headers, width, height=height, dark=dark, scale=1)
+        except Exception as e:  # noqa: BLE001 - a picture that fails is the tool's answer, not a crash
+            return False, f"no picture of {view}: {type(e).__name__}: {e}", extra
+        finally:
+            try:
+                done()
+            except Exception:  # noqa: BLE001
+                pass
+        w, h = struct.unpack(">II", png[16:24]) if png[:8] == b"\x89PNG\r\n\x1a\n" else (width, height or 0)
+        mode = "dark" if dark else "light"
+        shown = ", ".join(f"{k}={v}" for k, v in sorted(params.items()))
+        text = (
+            f"A picture of view {view} ({w}x{h} px, {mode} mode{', ' + shown if shown else ''}), its current version "
+            "as a browser draws it. The image is attached."
+        )
+        extra["images"] = [{"type": "image/png", "data": base64.b64encode(png).decode()}]
+        return True, text, extra
+
     async def _view_tool(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
         ws = self.ws
         if name == "list_views":
@@ -1855,6 +1937,8 @@ class Agent:
         try:
             if name == "read_view_log":
                 return True, _view_log_text(ws.view_log(view), args.get("level")), extra
+            if name == "screenshot_view":
+                return await self._screenshot_view(view, args)
             if name == "interact_view":
                 steps = check_view_steps(args.get("steps"))
                 got = await ws.run_view_script(view, steps, args.get("width"), args.get("height"), args.get("dark"))
@@ -2121,8 +2205,12 @@ class Agent:
                     extra = {"mcp": toolbox.server_of(call.name)}
                 else:
                     ok, text, extra = await self.call_tool(call.name, call.args)
+                # Pictures go to the model, not into the transcript the workbench keeps.
+                images = extra.pop("images", None) if isinstance(extra, dict) else None
+                if images:
+                    extra = {**extra, "pictures": len(images)}
                 yield {"type": "tool_result", "id": call.id, "name": call.name, "ok": ok, "summary": text[:400], **extra}
-                results.append((call.id, text, not ok))
+                results.append((call.id, text, not ok, images) if images else (call.id, text, not ok))
             provider.add_tool_results(history, results)
 
     def reset(self, session_id: str) -> None:

@@ -563,9 +563,28 @@ class ToolResult:
     ok: bool
     text: str
     unreachable: bool = False
+    # Pictures the tool took (screenshot_view): [{"type": "image/png", "data": base64}].
+    images: tuple[dict[str, str], ...] = ()
 
     def __iter__(self) -> Iterator[Any]:
         return iter((self.ok, self.text))
+
+
+def tool_result(ok: bool, text: str, extra: Any) -> ToolResult:
+    """What ``Agent.call_tool`` answered, with its pictures, if any, kept."""
+    images = extra.get("images") if isinstance(extra, dict) else None
+    return ToolResult(ok, text, images=_images(images))
+
+
+def _images(raw: Any) -> tuple[dict[str, str], ...]:
+    """The pictures in a tool's answer (its ``images``), each a dict with a
+    string ``type`` and ``data``; anything else is left out."""
+    if not isinstance(raw, list):
+        return ()
+    return tuple(
+        {"type": i["type"], "data": i["data"]}
+        for i in raw if isinstance(i, dict) and isinstance(i.get("type"), str) and isinstance(i.get("data"), str)
+    )
 
 
 class Backend:
@@ -632,8 +651,10 @@ class LocalBackend(Backend):
 
         return TOOLS
 
-    async def call_tool(self, name: str, args: dict[str, Any]) -> tuple[bool, str]:
-        ok, text, _ = await self.agent.call_tool(name, args, ORIGIN)
+    async def call_tool(self, name: str, args: dict[str, Any]) -> tuple[bool, str] | ToolResult:
+        ok, text, extra = await self.agent.call_tool(name, args, ORIGIN)
+        if extra.get("images"):
+            return tool_result(ok, text, extra)
         if ok and name == "request_secret":
             import shlex
 
@@ -773,7 +794,7 @@ class RemoteBackend(_Relay):
         if name == "version":
             return await relay_version(await self._post(name, args), self.api.removesuffix("/api"), args)
         res = await self._post(name, args)
-        if not res.ok:
+        if not res.ok or res.images:
             return res
         ok, text = res
         if ok and name == "request_secret":
@@ -786,7 +807,7 @@ class RemoteBackend(_Relay):
         if isinstance(r, ToolResult):
             return r
         body = r.json()
-        return ToolResult(bool(body.get("ok")), str(body.get("text", "")))
+        return ToolResult(bool(body.get("ok")), str(body.get("text", "")), images=_images(body.get("images")))
 
 
 class HubBackend(_Relay):
@@ -906,6 +927,8 @@ class HubBackend(_Relay):
             return False, f"HTTP {r.status_code}: {r.text[:2000]}"
         body = r.json()
         ok, text = bool(body.get("ok")), str(body.get("text", ""))
+        if body.get("images"):
+            return ToolResult(ok, text, images=_images(body["images"]))
         if ok and name == "request_secret":
             base = f"{self.url}/p/{project}"
             text = secret_request_links(text, base, f"--url {base}")
@@ -1035,16 +1058,21 @@ def build_server(backend: Backend, instructions: str | Callable[[], str], *, eli
         )
 
     async def call_tool(ctx: Any, params: types.CallToolRequestParams) -> Any:
+        images: tuple[dict[str, str], ...] = ()
         if params.name == backend.guide_tool["name"]:
             ok, text = await backend.call(params.name, params.arguments or {})
         else:
-            ok, text = await _with_heartbeat(ctx, backend.call(params.name, params.arguments or {}))
+            res = await _with_heartbeat(ctx, backend.call(params.name, params.arguments or {}))
+            ok, text = res
+            images = getattr(res, "images", ())
             if ok and params.name == "request_secret" and elicit:
                 asked = await _elicit_secret(ctx, params, text)
                 if not isinstance(asked, str):
                     return asked  # the client asks the user, then calls again
                 text = asked
-        return types.CallToolResult(content=[types.TextContent(text=text)], is_error=not ok)
+        content: list[Any] = [types.TextContent(text=text)]
+        content += [types.ImageContent(data=i["data"], mime_type=i["type"]) for i in images]
+        return types.CallToolResult(content=content, is_error=not ok)
 
     return server_cls(
         "exuvia",

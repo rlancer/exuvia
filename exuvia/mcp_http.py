@@ -43,6 +43,7 @@ from .mcp_server import (
     hub_tool_list,
     project_free,
     secret_request_links,
+    tool_result,
 )
 
 # What the request being served is about. Set by McpEndpoint before the MCP
@@ -93,7 +94,9 @@ class ProjectBackend(Backend):
     async def call_tool(self, name: str, args: dict[str, Any]) -> tuple[bool, str]:
         if not _may(_role.get(), name):
             return False, _view_only(None)
-        ok, text, _ = await _ctx.get().agent.call_tool(name, args, ORIGIN)
+        ok, text, extra = await _ctx.get().agent.call_tool(name, args, ORIGIN)
+        if extra.get("images"):
+            return tool_result(ok, text, extra)
         if ok and name == "request_secret":
             base = _workbench.get()
             text = secret_request_links(text, base, f"--url {base}")
@@ -173,7 +176,9 @@ class HubLocalBackend(Backend):
             return False, problem
         if not _may(self.role_of(project), name):
             return False, _view_only(project)
-        ok, text, _ = await ctx.agent.call_tool(name, args, ORIGIN)
+        ok, text, extra = await ctx.agent.call_tool(name, args, ORIGIN)
+        if extra.get("images"):
+            return tool_result(ok, text, extra)
         if ok and name == "request_secret":
             base = f"{_base_url.get()}/p/{project}"
             text = secret_request_links(text, base, f"--url {base}")
