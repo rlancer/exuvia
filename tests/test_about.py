@@ -146,3 +146,16 @@ def test_the_uvx_command_runs_what_this_process_runs(monkeypatch):
     monkeypatch.setattr(about, "install_kind", lambda: "uvx")
     a = run(about.about(command="mcp", target="--url https://hub.example.com"))
     assert a["upgrade"] == "uvx exuvia@latest mcp --url https://hub.example.com"
+
+
+def test_version_flag_prints_the_installed_version(monkeypatch, capsys):
+    """`exuvia --version` answers without a command (a container's smoke check)."""
+    import sys
+
+    from exuvia import __version__, cli
+
+    monkeypatch.setattr(sys, "argv", ["exuvia", "--version"])
+    with pytest.raises(SystemExit) as e:
+        cli.main()
+    assert e.value.code == 0
+    assert capsys.readouterr().out.strip() == f"exuvia {__version__}"
