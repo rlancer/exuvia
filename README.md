@@ -3604,6 +3604,12 @@ otherwise decides itself (`exuvia/hosting.py`):
 **Hosting app**. A value that is not what it should be stops the server as it
 starts, with the reason.
 
+A tab nobody is using lets go of the server, so a host that stops a person's
+hub when it is idle can: once a tab has been hidden for a minute, or has had
+no input for ten, its project page and app pages close their event stream and
+stop refreshing (`ui/src/awake.ts`). Any input, or the tab coming back into
+view, reconnects and catches up. This is on for every hub.
+
 **Secrets from files.** Each setting that holds a secret can come from a file
 instead: set `<NAME>_FILE` to its path, such as
 `EXUVIA_API_TOKEN_FILE=/run/secrets/exuvia_api_token` for a Docker or Swarm
