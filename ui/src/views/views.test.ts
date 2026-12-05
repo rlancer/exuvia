@@ -257,7 +257,7 @@ describe("links and documents", () => {
         },
       }),
     );
-    const doc = vi.spyOn(api, "doc").mockResolvedValue({ path: "docs/backtest.md", name: "backtest", title: "Backtest", source: "# Backtest\n" });
+    const doc = vi.spyOn(api, "doc").mockResolvedValue({ path: "docs/backtest.md", name: "backtest", title: "Backtest", source: "# Backtest\n", source_hash: "0" });
     // The tests run without a DOM: the page's window is an event target that messages are dispatched on.
     const page = new EventTarget();
     vi.stubGlobal("window", page);

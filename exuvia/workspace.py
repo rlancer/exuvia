@@ -1414,7 +1414,8 @@ class Workspace:
     def read_helper(self, rel: str) -> dict[str, Any]:
         """Raises KeyError (no such file) or ValueError (not a helper path)."""
         source = self.project.read_helper(rel)
-        return {"path": rel, "source": source, "used_by": self.helper_users(rel)}
+        # source_hash: what a save that starts from this text says it did (PUT's ``base``).
+        return {"path": rel, "source": source, "source_hash": _hash(source), "used_by": self.helper_users(rel)}
 
     def write_helper(self, rel: str, source: str) -> dict[str, Any]:
         """Write a helper and reload the graph. ``used_by`` are the nodes that
@@ -1428,7 +1429,10 @@ class Workspace:
             error = None
         except SyntaxError as e:
             error = f"SyntaxError line {e.lineno}: {e.msg}"
-        return {"path": rel, "bytes": len(source.encode("utf-8")), "used_by": self.helper_users(rel), "parse_error": error}
+        return {
+            "path": rel, "bytes": len(source.encode("utf-8")), "source_hash": _hash(source),
+            "used_by": self.helper_users(rel), "parse_error": error,
+        }
 
     def delete_helper(self, rel: str) -> dict[str, Any]:
         users = self.helper_users(rel)
@@ -1476,7 +1480,8 @@ class Workspace:
     def read_doc(self, ref: str) -> dict[str, Any]:
         """Raises KeyError (no such document) or ValueError (not a document path)."""
         rel, text = self.project.read_doc(ref)
-        return {"path": rel, "name": doc_name(rel), "title": doc_title(text, rel), "source": text}
+        # source_hash: what a save that starts from this text says it did (PUT's ``base``).
+        return {"path": rel, "name": doc_name(rel), "title": doc_title(text, rel), "source": text, "source_hash": _hash(text)}
 
     def write_doc(self, ref: str, text: str) -> dict[str, Any]:
         """Write a document. ``broken_links`` are its `[[…]]` links that name
@@ -1488,6 +1493,7 @@ class Workspace:
             "path": rel,
             "name": doc_name(rel),
             "bytes": len(text.encode("utf-8")),
+            "source_hash": _hash(text),
             "broken_links": self.doc_link_problems(text),
         }
 

@@ -128,6 +128,43 @@ def test_a_new_node_conflicts_with_one_made_meanwhile(client):
     assert r.status_code == 409
 
 
+@pytest.mark.parametrize("url, rel, mine, theirs", [
+    ("/api/docs/docs/plan.md", "docs/plan.md", "# Plan\n\n- [x] mine\n", "# Plan\n\n- [x] theirs\n"),
+    ("/api/docs/plan", "docs/plan.md", "# Plan\n\nmine\n", "# Plan\n\ntheirs\n"),
+    ("/api/files/lib/util.py", "lib/util.py", "X = 'mine'\n", "X = 'theirs'\n"),
+])
+def test_a_document_or_helper_saved_from_an_old_copy_is_refused(client, url, rel, mine, theirs):
+    # A new file: an empty base, and its GET answers the hash a save starts from.
+    first = client.put(url, json={"source": "start\n", "base": ""})
+    assert first.status_code == 200
+    base = client.get(url).json()["source_hash"]
+    assert first.json()["source_hash"] == base
+
+    saved = client.put(url, json={"source": theirs, "base": base})
+    assert saved.status_code == 200 and saved.json()["source_hash"] == client.get(url).json()["source_hash"] != base
+
+    r = client.put(url, json={"source": mine, "base": base})
+    assert r.status_code == 409
+    detail = r.json()["detail"]
+    assert detail["conflict"] is True and detail["source"] == theirs
+    assert detail["source_hash"] == client.get(url).json()["source_hash"]
+    assert detail["revision"]["hash"] == detail["source_hash"] and detail["revision"]["path"] == rel
+    assert rel in detail["message"]
+    assert client.get(url).json()["source"] == theirs
+
+    # On top of what is there now, or without a base (as before), it goes through.
+    assert client.put(url, json={"source": mine, "base": detail["source_hash"]}).status_code == 200
+    assert client.put(url, json={"source": theirs}).status_code == 200
+    assert client.get(url).json()["source"] == theirs
+    # An edit of a file that was not there conflicts with the one that is.
+    assert client.put(url, json={"source": mine, "base": ""}).status_code == 409
+
+
+def test_a_bad_path_with_a_base_is_still_a_400(client):
+    assert client.put("/api/docs/lib/x.py", json={"source": "x", "base": ""}).status_code == 400
+    assert client.put("/api/files/nodes/x.py", json={"source": "x", "base": ""}).status_code == 400
+
+
 def test_presence_needs_an_open_stream(client):
     r = client.post("/api/presence", json={"session": "tab-a", "node": "nums"})
     assert r.status_code == 409

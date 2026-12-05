@@ -4332,6 +4332,10 @@ exuvia), the same choice shows before the save. When it changes under an
 editor with nothing unsaved, the editor loads it and its foot says who
 saved it.
 
+Documents and helper files (`lib/`) are saved the same way: a save from a
+version someone has saved over since is refused, and the editor offers
+**Load theirs** or **Keep mine**.
+
 A tab is "here" for as long as its event stream is open
 (`GET /api/events?session=<id>`), so a closed tab leaves at once, and it
 says what it is on with `POST /api/presence`. Presence lives in the
@@ -4646,8 +4650,8 @@ headlessly or iframe the UI:
 | `POST /api/npm` | `{"add": [...], "remove": [...]}`: edit the list; each package added is checked on the CDN first, and one without a version is pinned. A package the CDN can't serve is a 400 and changes nothing |
 | `GET /api/views/{name}/packages` | the npm modules a view imports, for the page to post into its frame: `entries` (import to module id), `modules` (module id to source), `errors` (import to why it could not be fetched) and `declared` |
 | `GET/PUT/DELETE /api/nodes/{name}` | read / write / delete a node file. `GET` also answers the file's `source_hash`; a `PUT` with `base` (that hash) is refused with a 409 when the file is no longer what the edit started from, its `detail` saying what the file is now (`source`, `source_hash`) and the `revision` that saved it. Without `base` it writes whatever is there |
-| `GET /api/files`, `GET/PUT/DELETE /api/files/lib/{path}.py` | list / read / write (`{"source"}`) / delete shared helper modules; each answer names the nodes that import the file (`used_by`). Paths outside `lib/`, other extensions and `..` are rejected (400) |
-| `GET /api/docs`, `GET/PUT/DELETE /api/docs/{path}` | list (path, short name, title, size) / read / write (`{"source"}`) / delete the project's documents: `README.md` and Markdown under `docs/`; `{path}` is the full path or short (`plan` is `docs/plan.md`). A write answers with `broken_links`, its `[[…]]` links that name nothing. Other paths are rejected (400) |
+| `GET /api/files`, `GET/PUT/DELETE /api/files/lib/{path}.py` | list / read / write (`{"source", "base"}`) / delete shared helper modules; each answer names the nodes that import the file (`used_by`). `GET` and `PUT` also answer the file's `source_hash`; a `PUT` with `base` (that hash, or `""` for a file that was not there) is refused with the same 409 as a node's when the file is no longer what the edit started from. Without `base` it writes whatever is there. Paths outside `lib/`, other extensions and `..` are rejected (400) |
+| `GET /api/docs`, `GET/PUT/DELETE /api/docs/{path}` | list (path, short name, title, size) / read / write (`{"source", "base"}`) / delete the project's documents: `README.md` and Markdown under `docs/`; `{path}` is the full path or short (`plan` is `docs/plan.md`). A write answers with `broken_links`, its `[[…]]` links that name nothing. `GET` and `PUT` also answer the document's `source_hash`; a `PUT` with `base` (that hash, or `""` for a document that was not there) is refused with the same 409 as a node's when the document is no longer what the edit started from, so a read → change → write can't overwrite a save made in between. Without `base` it writes whatever is there. Other paths are rejected (400) |
 | `POST /api/docs-restore/{path}` | make a saved version (`{hash}`) of a document current again; brings back a deleted one |
 | `GET /api/stages`, `PUT/DELETE /api/stages/{name}` | the graph's stages (see "The canvas") / create or change one (`{"nodes", "title", "description"}`; its nodes move out of any other stage) / remove one, keeping its nodes |
 | `GET /api/views` | every view with its state (`?params=`), as in `/api/project` |
