@@ -163,6 +163,13 @@ def test_a_cached_run_reports_as_succeeded(tmp_path):
 
     ok, report = graph_report(ws, finals)
     assert ok and report["failed"] == []
+    # #354: which run made the output a cached node found current.
+    made = ws.store.last_success("b")
+    assert report["cached"] == {"b": {
+        "output_from": made["id"], "trigger": made["trigger"],
+        "finished": report["cached"]["b"]["finished"],
+    }}
+    assert report["cached"]["b"]["finished"].endswith("+00:00") and "c" not in report["cached"]
     ok, report = asyncio.run(node_report(ws, "b", {}, finals))
     assert ok and report["rows"] == 2 and report["head"] == [{"x": 1}, {"x": 2}]
 

@@ -9,6 +9,7 @@ built-in one sees.
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 from typing import Any
 
 from .packages import missing_package
@@ -100,11 +101,30 @@ def _shown(preview: dict[str, Any]) -> dict[str, Any]:
 
 def graph_report(ws: Workspace, finals: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
     """Report on a multi-node run: every node's status, and the error and log
-    tail of each one that did not succeed."""
+    tail of each one that did not succeed. ``cached`` names, for each node
+    whose output was already current, the run that made that output (its
+    id, trigger and when it finished), as ``node_report`` reads it: a
+    cascade that has just rebuilt a node reads as "cached" here, and this
+    says so."""
     summary = {n: (r or {}).get("status") for n, r in finals.items()}
     failed = [
         {"node": n, "run_id": (r or {}).get("id"), "error": (r or {}).get("error"), **_log_tail(ws, r)}
         for n, r in finals.items()
         if (r or {}).get("status") not in OK
     ]
-    return not failed, {"runs": summary, "failed": failed}
+    out: dict[str, Any] = {"runs": summary, "failed": failed}
+    cached = {n: made for n, r in finals.items() if (r or {}).get("status") == "cached" and (made := _made_by(ws, r))}
+    if cached:
+        out["cached"] = cached
+    return not failed, out
+
+
+def _made_by(ws: Workspace, run: dict[str, Any]) -> dict[str, Any] | None:
+    """The run that made the output a cached ``run`` found current."""
+    made = ws.store.last_success(run["node"], run.get("params_key") or "")
+    if not made:
+        return None
+    out = {"output_from": made["id"], "trigger": made.get("trigger")}
+    if made.get("finished_at"):
+        out["finished"] = datetime.fromtimestamp(made["finished_at"], timezone.utc).isoformat(timespec="seconds")
+    return out
