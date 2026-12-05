@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { colorVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
@@ -16,7 +16,7 @@ import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
-import { api, type Project, type ProjectDoc } from "./api";
+import { ApiError, api, type Project, type ProjectDoc } from "./api";
 import { useAccess } from "./Access";
 import { docLinkOf, docNameOf, docPathOf, withDocLinks, type DocLink } from "./docLinks";
 import { HistoryBrowser } from "./History";
@@ -25,9 +25,12 @@ import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { AppDialog } from "./ui/AppDialog";
 import { CodeEditor } from "./ui/CodeEditor";
 import { Markdown } from "./ui/Markdown";
+import { isSaveConflict, savedBy, type SaveConflict } from "./presence";
 
 // Unsaved edits, kept when the page closes or another document opens.
 const docDrafts: Record<string, string> = {};
+// The hash of the version each draft started from (`""`: a document that was not there): its save's `base`.
+const docBases: Record<string, string> = {};
 
 /** Where a document's `[[kind:target]]` link goes in the workbench. */
 export interface DocLinkHandlers {
@@ -138,14 +141,23 @@ export function DocPage(props: {
   const [saved, setSaved] = useState<string | null>(null);
   const [missing, setMissing] = useState(false);
   const [draft, setDraftState] = useState<string | undefined>(docDrafts[path]);
+  // The hash of the document as last read; a draft started now starts from it.
+  const loaded = useRef<string | undefined>(undefined);
+  const [conflict, setConflict] = useState<SaveConflict | null>(null);
   const [tab, setTab] = useState<DocTab>("read");
   const [err, setErr] = useState<string | null>(null);
   const [warn, setWarn] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const setDraft = (text: string | null) => {
-    if (text === null) delete docDrafts[path];
-    else docDrafts[path] = text;
+    if (text === null) {
+      delete docDrafts[path];
+      delete docBases[path];
+      setConflict(null);
+    } else {
+      if (docDrafts[path] === undefined && loaded.current !== undefined) docBases[path] = loaded.current;
+      docDrafts[path] = text;
+    }
     setDraftState(text ?? undefined);
   };
 
@@ -157,12 +169,19 @@ export function DocPage(props: {
     return () => window.removeEventListener("beforeunload", stop);
   }, [draft]);
 
+  // Another document: nothing read of it yet.
+  useEffect(() => {
+    loaded.current = undefined;
+    setConflict(null);
+  }, [path]);
+
   // Read it again on every project change: a save here, the agent, an editor on disk.
   useEffect(() => {
     let live = true;
     api.doc(path).then(
       (d) => {
         if (!live) return;
+        loaded.current = d.source_hash;
         setSaved(d.source);
         setMissing(false);
         setErr(null);
@@ -170,6 +189,7 @@ export function DocPage(props: {
       (e: Error & { status?: number }) => {
         if (!live) return;
         if (e.status === 404) {
+          loaded.current = "";
           setMissing(true);
           setSaved("");
           setErr(null);
@@ -205,16 +225,34 @@ export function DocPage(props: {
     setErr(null);
     setWarn(null);
     try {
-      const r = await api.saveDoc(path, draft);
+      const r = await api.saveDoc(path, draft, docBases[path]);
+      loaded.current = r.source_hash;
       if (r.broken_links.length) setWarn(`these links name nothing in the project: ${r.broken_links.join(", ")}`);
       setSaved(draft);
       setMissing(false);
       setDraft(null);
     } catch (e) {
-      setErr((e as Error).message);
+      if (e instanceof ApiError && e.status === 409 && isSaveConflict(e.detail)) setConflict(e.detail);
+      else setErr((e as Error).message);
     } finally {
       setBusy(false);
     }
+  };
+
+  /** Drop the draft for the version someone else saved. */
+  const takeTheirs = () => {
+    if (!conflict) return;
+    loaded.current = conflict.source_hash ?? "";
+    setSaved(conflict.source ?? "");
+    setMissing(conflict.source === null);
+    setDraft(null);
+  };
+  /** Save the draft over the version someone else saved (still refused if it moves again). */
+  const keepMine = () => {
+    if (!conflict) return;
+    docBases[path] = conflict.source_hash ?? "";
+    setConflict(null);
+    void save();
   };
 
   const remove = async () => {
@@ -275,6 +313,21 @@ export function DocPage(props: {
         </TabList>
       </div>
       {err && <Banner status="error" container="section" title={err} />}
+      {canEdit && conflict && (
+        <Banner
+          status="warning"
+          container="section"
+          title={`${savedBy(conflict.revision)} saved ${path} while you were editing it`}
+          description="Your edits are not saved. Take their version, or save yours over it."
+          collapsible={false}
+          endContent={
+            <HStack gap={1.5}>
+              <Button size="sm" label="Load theirs" tooltip="Drop your edits for the version they saved" onClick={takeTheirs} />
+              <Button size="sm" label="Keep mine" tooltip="Save your version over theirs (theirs stays in History)" onClick={keepMine} />
+            </HStack>
+          }
+        />
+      )}
       {warn && <Banner status="warning" container="section" title={`Saved, but ${warn}`} />}
       {tab === "read" ? (
         <div {...stylex.props(styles.scroll)}>

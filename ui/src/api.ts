@@ -773,16 +773,32 @@ export const api = {
   /** A node's file, and its hash: what a save says it started from (`save`'s `base`). */
   node: (name: string) => req<{ name: string; source: string; source_hash: string }>("GET", `/api/nodes/${name}`),
   helpers: () => req<{ files: HelperFile[] }>("GET", "/api/files"),
+  /** A helper's text, and its hash: what a save says it started from (`saveHelper`'s `base`). */
   helper: (path: string) =>
-    req<HelperFile & { source: string }>("GET", `/api/files/${path.split("/").map(encodeURIComponent).join("/")}`),
-  /** Write a helper (`lib/stats.py`); `parse_error` is set when it is not valid Python (it is written all the same). */
-  saveHelper: (path: string, source: string) =>
-    req<HelperFile & { parse_error: string | null }>("PUT", `/api/files/${path.split("/").map(encodeURIComponent).join("/")}`, { source }),
+    req<HelperFile & { source: string; source_hash: string }>("GET", `/api/files/${path.split("/").map(encodeURIComponent).join("/")}`),
+  /**
+   * Write a helper (`lib/stats.py`); `parse_error` is set when it is not valid Python (it is written all the same).
+   * With `base`, as for {@link api.save}: a file someone changed meanwhile is a 409 whose `detail` is a {@link SaveConflict}.
+   */
+  saveHelper: (path: string, source: string, base?: string) =>
+    req<HelperFile & { parse_error: string | null; source_hash: string }>(
+      "PUT",
+      `/api/files/${path.split("/").map(encodeURIComponent).join("/")}`,
+      base === undefined ? { source } : { source, base },
+    ),
   docs: () => req<{ docs: ProjectDoc[] }>("GET", "/api/docs"),
-  doc: (path: string) => req<Omit<ProjectDoc, "bytes"> & { source: string }>("GET", `/api/docs/${docUrl(path)}`),
-  /** Write a document; `broken_links` are its `[[kind:name]]` links that name nothing (it is written all the same). */
-  saveDoc: (path: string, source: string) =>
-    req<{ path: string; name: string; bytes: number; broken_links: string[] }>("PUT", `/api/docs/${docUrl(path)}`, { source }),
+  /** A document's text, and its hash: what a save says it started from (`saveDoc`'s `base`). */
+  doc: (path: string) => req<Omit<ProjectDoc, "bytes"> & { source: string; source_hash: string }>("GET", `/api/docs/${docUrl(path)}`),
+  /**
+   * Write a document; `broken_links` are its `[[kind:name]]` links that name nothing (it is written all the same).
+   * With `base`, as for {@link api.save}: a document someone changed meanwhile is a 409 whose `detail` is a {@link SaveConflict}.
+   */
+  saveDoc: (path: string, source: string, base?: string) =>
+    req<{ path: string; name: string; bytes: number; broken_links: string[]; source_hash: string }>(
+      "PUT",
+      `/api/docs/${docUrl(path)}`,
+      base === undefined ? { source } : { source, base },
+    ),
   deleteDoc: (path: string) => req<{ deleted: string }>("DELETE", `/api/docs/${docUrl(path)}`),
   restoreDoc: (path: string, hash: string) => req<{ path: string }>("POST", `/api/docs-restore/${docUrl(path)}`, { hash }),
   /**

@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { colorVars, durationVars, focusVars, radiusVars, sizeVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Heading } from "@astryxdesign/core/Heading";
+import { HStack } from "@astryxdesign/core/HStack";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
@@ -12,7 +13,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Token } from "@astryxdesign/core/Token";
 import { useTreeFocus } from "@astryxdesign/core/hooks";
-import { api, type GraphNode, type HelperFile, type Project, type ProjectDoc, type ProjectView } from "./api";
+import { ApiError, api, type GraphNode, type HelperFile, type Project, type ProjectDoc, type ProjectView } from "./api";
 import { buildTree, countFiles, parents, projectFiles, type FileRef, type TreeDir, type TreeEntry, type TreeFile } from "./tree";
 import { HistoryBrowser } from "./History";
 import { language } from "./lang";
@@ -21,6 +22,7 @@ import { codeArchiveUrl, saveUrl } from "./download";
 import { useAccess } from "./Access";
 import { CodeEditor } from "./ui/CodeEditor";
 import { StateDot } from "./ui/state";
+import { isSaveConflict, savedBy, type SaveConflict } from "./presence";
 import { NewDocDialog, useDocs } from "./Doc";
 
 // Kept outside the components, so closing the panel or switching its tab
@@ -28,6 +30,8 @@ import { NewDocDialog, useDocs } from "./Doc";
 let keptCollapsed: string[] = [];
 let keptFilter = "";
 const helperDrafts: Record<string, string> = {};
+// The hash of the version each draft started from: its save's `base`.
+const helperBases: Record<string, string> = {};
 
 /**
  * The Files tab of the side panel: every file of the graph (nodes/, lib/), of
@@ -309,13 +313,22 @@ export function HelperEditor(props: {
   const { canEdit } = useAccess();
   const [file, setFile] = useState<(HelperFile & { source: string }) | null>(null);
   const [draft, setDraftState] = useState<string | undefined>(helperDrafts[path]);
+  // The hash of the file as last read; a draft started now starts from it.
+  const loaded = useRef<string | undefined>(undefined);
+  const [conflict, setConflict] = useState<SaveConflict | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [warn, setWarn] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<"code" | "history">("code");
   const setDraft = (text: string | null) => {
-    if (text === null) delete helperDrafts[path];
-    else helperDrafts[path] = text;
+    if (text === null) {
+      delete helperDrafts[path];
+      delete helperBases[path];
+      setConflict(null);
+    } else {
+      if (helperDrafts[path] === undefined && loaded.current !== undefined) helperBases[path] = loaded.current;
+      helperDrafts[path] = text;
+    }
     setDraftState(text ?? undefined);
   };
 
@@ -327,11 +340,17 @@ export function HelperEditor(props: {
     return () => window.removeEventListener("beforeunload", stop);
   }, [draft]);
 
-  // A helper has no hash of its own: read it again on every graph change (a save here, the agent, an editor on disk).
+  // Another file: nothing read of it yet.
+  useEffect(() => {
+    loaded.current = undefined;
+    setConflict(null);
+  }, [path]);
+
+  // A helper has no hash in the graph: read it again on every graph change (a save here, the agent, an editor on disk).
   useEffect(() => {
     let live = true;
     api.helper(path).then(
-      (f) => live && (setFile(f), setErr(null)),
+      (f) => live && ((loaded.current = f.source_hash), setFile(f), setErr(null)),
       (e: Error) => live && setErr(e.message),
     );
     return () => {
@@ -356,15 +375,32 @@ export function HelperEditor(props: {
     setErr(null);
     setWarn(null);
     try {
-      const r = await api.saveHelper(path, draft);
+      const r = await api.saveHelper(path, draft, helperBases[path]);
+      loaded.current = r.source_hash;
       setWarn(r.parse_error);
       setFile((f) => (f ? { ...f, source: draft, used_by: r.used_by } : f));
       setDraft(null);
     } catch (e) {
-      setErr((e as Error).message);
+      if (e instanceof ApiError && e.status === 409 && isSaveConflict(e.detail)) setConflict(e.detail);
+      else setErr((e as Error).message);
     } finally {
       setBusy(false);
     }
+  };
+
+  /** Drop the draft for the version someone else saved. */
+  const takeTheirs = () => {
+    if (!conflict) return;
+    loaded.current = conflict.source_hash ?? "";
+    setFile((f) => (f ? { ...f, source: conflict.source ?? "" } : f));
+    setDraft(null);
+  };
+  /** Save the draft over the version someone else saved (still refused if it moves again). */
+  const keepMine = () => {
+    if (!conflict) return;
+    helperBases[path] = conflict.source_hash ?? "";
+    setConflict(null);
+    void save();
   };
 
   const state = (name: string) => project.nodes.find((n) => n.name === name)?.state;
@@ -439,6 +475,21 @@ export function HelperEditor(props: {
           }}
         >
           {err && <Banner status="error" container="section" title={err} />}
+          {canEdit && conflict && (
+            <Banner
+              status="warning"
+              container="section"
+              title={`${savedBy(conflict.revision)} saved ${path} while you were editing it`}
+              description="Your edits are not saved. Take their version, or save yours over it."
+              collapsible={false}
+              endContent={
+                <HStack gap={1.5}>
+                  <Button size="sm" label="Load theirs" tooltip="Drop your edits for the version they saved" onClick={takeTheirs} />
+                  <Button size="sm" label="Keep mine" tooltip="Save your version over theirs (theirs stays in History)" onClick={keepMine} />
+                </HStack>
+              }
+            />
+          )}
           {warn && <Banner status="warning" container="section" title={`Saved, but ${warn}`} />}
           {saved === null && !err ? (
             <div {...stylex.props(styles.placeholder)}>
