@@ -18,6 +18,7 @@ from datetime import date, datetime, tzinfo
 from pathlib import Path
 from typing import Any, Callable
 
+from . import attach
 from .keys import key_columns, on_duplicate_value
 
 NODE_NAME = re.compile(r"^[a-z_][a-z0-9_]*$")
@@ -126,6 +127,9 @@ class Node:
     # otherwise how many seconds an output stays recent enough not to re-run
     # (0, from ``live=True``: every time).
     live: float | None = None
+    # What a SQL node attaches before it runs (attach.py), by the name its
+    # SQL reads it under: a DuckDB attach target or a connector.
+    attach: dict[str, str] = field(default_factory=dict)
     schedule_source: str | None = None  # "code" | "config" (exuvia.json `schedules`)
     # The stage it belongs to on the canvas (exuvia.json `stages`). Kept out
     # of the node file so arranging nodes in stages never changes their code hash.
@@ -418,7 +422,7 @@ class Project:
         names = set(raw)
         for n in raw.values():
             if n.kind == "sql" and n.parse_error is None:
-                n.deps = sql_deps(self.source(n.name), names - {n.name})
+                n.deps = sql_deps(self.source(n.name), names - {n.name}, set(n.attach))
         graph = Graph(raw)
         for name in graph.cycle_members():
             graph.nodes[name].parse_error = "Dependency cycle: this node (indirectly) depends on itself."
@@ -430,6 +434,12 @@ class Project:
                 n.parse_error = f"Unknown upstream node(s): {', '.join(missing)}"
             if n.runs_on and n.deps and n.parse_error is None:
                 n.parse_error = RUNS_ON_DEPS
+            clash = sorted(a for a in n.attach if a.lower() in names)
+            if clash and n.parse_error is None:
+                n.parse_error = (
+                    f"`attach`: {', '.join(clash)} is also a node's name, and the SQL reads both the same way. "
+                    "Attach it under another name."
+                )
             unknown = [p for p in n.params if p not in declared]
             if unknown and n.parse_error is None:
                 n.parse_error = (
@@ -946,6 +956,14 @@ def _sql_logic(text: str) -> str:
     return "\n".join(kept)
 
 
+def sql_header(text: str) -> Node:
+    """A SQL node's header settings, read as the graph reads them (the
+    runner's view of ``attach``)."""
+    node = Node(name="", kind="sql", path="")
+    _parse_sql(node, text)
+    return node
+
+
 def _sql_setting(line: str) -> tuple[str, str] | None:
     """``(key, value)`` when a leading ``--`` line is a header setting such
     as ``-- schedule: 0 17 * * 1-5``; None when it is description."""
@@ -1016,6 +1034,11 @@ def _parse_python(node: Node, text: str) -> None:
                 node.on_duplicate = on_duplicate_value(value)
             elif kw.arg == "merge":
                 node.merge = _merge_value(value)
+            elif kw.arg == "attach":
+                raise ValueError(
+                    "`attach` is for SQL nodes: a Python node attaches with DuckDB itself "
+                    "(`con = duckdb.connect(); con.execute(\"ATTACH ...\")`), reading secrets from os.environ."
+                )
     _check_key(node)
     if node.push:
         _check_push(node)
@@ -1206,6 +1229,11 @@ def _parse_sql(node: Node, text: str) -> None:
             node.merge = _merge_value(val)
         elif key == "runs_on":
             node.runs_on = runs_on_label(val)
+        elif key == "attach":
+            alias, source = attach.check(val)
+            if alias in node.attach:
+                raise ValueError(f"`attach`: {alias} is attached twice; give each database its own name.")
+            node.attach[alias] = source
     # Markdown, as a Python node's docstring is: its lines and blank lines kept.
     node.description = "\n".join(desc).strip()
     _check_key(node)
@@ -1219,8 +1247,24 @@ _SQL_STRING = re.compile(r"'(?:[^']|'')*'")
 _IDENT = re.compile(r'"([^"]+)"|\b([A-Za-z_][A-Za-z0-9_]*)\b')
 
 
-def sql_deps(text: str, names: set[str]) -> list[str]:
-    body = _SQL_STRING.sub("''", _SQL_COMMENT.sub(" ", text))
+_NAME_PART = r'(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_]*)'
+
+
+def sql_deps(text: str, names: set[str], attached: set[str] | None = None) -> list[str]:
+    """The nodes a SQL node reads: the names in its SQL that are nodes'.
+    A table of an attached database (``crm.public.orders``, by the header's
+    ``attach`` or an ``ATTACH ... AS crm`` statement) is never a node, even
+    one named ``orders``."""
+    uncommented = _SQL_COMMENT.sub(" ", text)
+    aliases = {a.lower() for a in attached or ()} | attach.aliases_in_sql(uncommented)
+    body = _SQL_STRING.sub("''", uncommented)
+    if aliases:
+        body = attach.ATTACH_STATEMENT.sub(" ", body)
+        alias = "|".join(re.escape(a) for a in sorted(aliases))
+        dotted = re.compile(
+            rf'(?:\b(?:{alias})\b|"(?:{alias})")\s*\.\s*{_NAME_PART}(?:\s*\.\s*{_NAME_PART})?', re.I
+        )
+        body = dotted.sub(" ", body)
     found: list[str] = []
     for m in _IDENT.finditer(body):
         ident = (m.group(1) or m.group(2) or "").lower()
@@ -1485,7 +1529,7 @@ RUN_OPTIONS = ("retries", "retry_delay", "overlap", "timeout")
 # Header settings a SQL node's leading `--` lines can make, and the ones of
 # them an empty value leaves out (that line is then description).
 _SQL_SETTINGS = {"schedule", "cascade", "params", "live", "partition_by", "key", "merge"}
-_SQL_SETTINGS_WITH_VALUE = {"chart", "tags", "on_duplicate", "runs_on", *RUN_OPTIONS}
+_SQL_SETTINGS_WITH_VALUE = {"chart", "tags", "on_duplicate", "runs_on", "attach", *RUN_OPTIONS}
 MAX_RETRIES = 10
 MAX_TIMEOUT = 86400
 OVERLAP_POLICIES = ("queue", "skip")
