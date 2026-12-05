@@ -299,6 +299,13 @@ def test_complete_asks_once_and_returns_the_text(monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     with pytest.raises(llm.LLMError, match="no model is configured"):
         llm.complete("hi")
+    # In a node run, say where a node's key comes from.
+    import exuvia
+
+    monkeypatch.setattr(exuvia, "_runtime", {"node": "n"})
+    with pytest.raises(llm.LLMError, match="set ANTHROPIC_API_KEY or OPENROUTER_API_KEY as a project variable"):
+        llm.complete("hi")
+    monkeypatch.setattr(exuvia, "_runtime", None)
 
     monkeypatch.setenv("EXUVIA_PROVIDER", "openai")
     monkeypatch.setenv("EXUVIA_BASE_URL", "http://llm.internal/v1")

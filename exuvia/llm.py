@@ -398,8 +398,11 @@ def complete(prompt: str, *, system: str | None = None, max_tokens: int = 4000, 
         def note(ranked):
             return {"text": llm.complete(f"Describe this table in two sentences:\\n{ranked.to_csv(index=False)}")}
 
-    The model is the one the agent uses (``EXUVIA_PROVIDER`` / ``EXUVIA_MODEL``,
-    see the module docstring). The call is blocking, has no tools and keeps no
+    In a node the model comes from the node's own key, set as a project,
+    group or hub variable (``ANTHROPIC_API_KEY`` or ``OPENROUTER_API_KEY``):
+    a node never gets the server's model settings or keys (pool.py), so this
+    is not the agent's model. Elsewhere it is the configured one
+    (``EXUVIA_PROVIDER`` / ``EXUVIA_MODEL``, see the module docstring). The call is blocking, has no tools and keeps no
     history. A node that calls it is not reproducible: a re-run can word the
     answer differently, so compute every number in code and pass it in.
     ``max_tokens`` covers the model's reasoning as well as its answer.
@@ -410,6 +413,13 @@ def complete(prompt: str, *, system: str | None = None, max_tokens: int = 4000, 
     """
     endpoint = resolve_endpoint()
     if endpoint is None:
+        import exuvia
+
+        if exuvia._runtime is not None:
+            raise LLMError(
+                "no model is configured for this node: a node does not get the server's model settings or keys; "
+                "set ANTHROPIC_API_KEY or OPENROUTER_API_KEY as a project variable"
+            )
         raise LLMError("no model is configured (set EXUVIA_PROVIDER and its key)")
     if endpoint.provider == "anthropic":
         import anthropic

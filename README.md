@@ -3620,11 +3620,13 @@ picks Portkey only once `EXUVIA_MODEL` is set as well.
 The model has to support function calling. The UI's agent header shows which
 model is active.
 
-**The same model from a node.** A Python node can call the configured model
-once, for text, with `exuvia.llm.complete`. It uses the provider the agent
-uses and raises `LLMError` when none is set, or when the reply is empty or
-cut off, so a node never stores half an answer. `timeout=` (seconds) bounds
-the call.
+**A model from a node.** A Python node can call a model once, for text,
+with `exuvia.llm.complete`. A node never gets the server's model settings or
+keys (see "Execution model"), so the node's own key picks the provider: set
+`ANTHROPIC_API_KEY` or `OPENROUTER_API_KEY` as a project, group or hub
+variable, and it calls that provider's default model. It raises `LLMError`
+when no key is set, or when the reply is empty or cut off, so a node never
+stores half an answer. `timeout=` (seconds) bounds the call.
 
 ```python
 from exuvia import llm
