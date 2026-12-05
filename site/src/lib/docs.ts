@@ -103,6 +103,13 @@ const PAGES: PageSpec[] = [
     summary: "Declare the columns that identify a row, and a run that would store a duplicate or a null key fails instead.",
   },
   {
+    slug: "attach",
+    group: "Build",
+    source: { heading: "Attach: other databases in a SQL node" },
+    title: "Attach",
+    summary: "A SQL node reads Postgres, MySQL, SQLite, DuckDB files, Iceberg and DuckLake catalogs, or anything else DuckDB attaches, read-only and with secrets kept out of the file, and can keep a lake query pinned to its snapshots instead of its rows.",
+  },
+  {
     slug: "push-nodes",
     group: "Build",
     source: { heading: "Push nodes: data from someone's desktop" },

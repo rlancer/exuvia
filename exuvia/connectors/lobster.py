@@ -14,7 +14,7 @@
     def all_puts():                                   # no row cap: DuckDB over the Iceberg tables
         return lobster.lake_query("select * from lake.options.option_contracts where as_of_date = '2026-11-13' and type = 'put'")
 
-A SQL node reads the lake as ``lake`` with ``-- lake: lobster``, and with
+A SQL node reads the lake as ``lake`` with ``-- attach: lake = lobster``, and with
 ``-- store: reference`` keeps its SQL pinned to the snapshots it read rather
 than the rows (see exuvia.lakes).
 
@@ -189,15 +189,15 @@ def _attach(con: Any, alias: str, threads: int = 16, settings: tuple[str, str, s
 
 
 class _LobsterLake(Lake):
-    """The lake for a SQL node: ``-- lake: lobster`` attaches it as ``lake``,
-    and ``-- store: reference`` pins what the node reads to Iceberg snapshots
-    (see exuvia.lakes)."""
+    """The lake for a SQL node: ``-- attach: lake = lobster`` attaches it as
+    ``lake``, and ``-- store: reference`` pins what the node reads to Iceberg
+    snapshots (see exuvia.attach and exuvia.lakes)."""
 
     def attach(self, con: Any, alias: str) -> None:
         _attach(con, alias)
 
 
-LAKE = _LobsterLake()
+CONNECTOR = _LobsterLake()
 
 
 def lake_query(sql: str) -> Any:

@@ -651,33 +651,49 @@ select sector, avg(vol_20d) as avg_vol from rolling_vol join universe using (tic
   check runs in DuckDB on the control plane, over what the run wrote, so it
   is the same for Python and SQL nodes and for local and remote executors.
 
-## Lakes: SQL over an external table store
+## Attach: other databases in a SQL node
 
-A SQL node can read an Iceberg or DuckLake catalog directly. Name the lake
-in its header, and it is attached read-only as `lake` before the SQL runs:
+A SQL node reads more than other nodes' outputs: anything DuckDB can
+attach. Name each database in the header, and it is attached read-only
+under that name before the SQL runs:
 
 ```sql
--- Puts traded on the run date.
--- lake: lobster
--- params: as_of
-select symbol, strike, expiration, bid, ask
-from lake.options.option_contracts
-where as_of_date = $as_of and type = 'put'
+-- Revenue by customer: the CRM in Postgres, orders in a DuckDB file.
+-- attach: crm = postgres:host=db dbname=crm user=reader password=${CRM_PASSWORD}
+-- attach: shop = data/shop.duckdb
+select c.name, sum(o.amount) as revenue
+from crm.public.customers c join shop.main.orders o on o.customer_id = c.id
+group by 1
 ```
 
-The node stores what it returns, like any other. `lobster` is the connector
-in `exuvia.connectors.lobster`, configured by its `LOBSTER_ICEBERG_*`
-variables. Any other catalog takes a few lines in a `lib/` module, named as
-`-- lake: lib.minio_lake`:
+- **What can be attached.** Whatever `ATTACH` takes: a DuckDB or SQLite
+  file, a path on S3 or over HTTP, `postgres:`, `mysql:`, `sqlite:`,
+  `ducklake:` and `md:` (MotherDuck) strings. A target with options gives
+  them in parentheses, as `ATTACH` does:
+  `-- attach: wh = 'warehouse' (TYPE iceberg, ENDPOINT 'https://catalog.example.com')`.
+  DuckDB loads the extension a type needs. Several `attach` lines attach
+  several databases.
+- **Read-only** unless the options say `READ_WRITE`.
+- **Secrets stay out of the file.** `${NAME}` is the project's variable or
+  secret `NAME` (see
+  [Environment variables and secrets](#environment-variables-and-secrets)),
+  filled in when the node runs. A secret's value never reaches the log.
+- **Its tables are not nodes.** `crm.public.orders` is the CRM's table even
+  when a node is called `orders`. An attached name can't be a node's name.
+- **Connectors**, for a source that needs code to set up: a module that
+  defines `CONNECTOR`, an `exuvia.attach.Connector` whose `attach(con,
+  alias)` attaches it. `-- attach: lake = lobster` is the Lobster lake
+  (`exuvia.connectors.lobster`, configured by its `LOBSTER_ICEBERG_*`
+  variables); `lib.<module>` is one of the project's:
 
 ```python
 # lib/minio_lake.py
 import os
 
-from exuvia.lakes import Lake
+from exuvia.lakes import Lake   # a Connector that can also pin snapshots (below)
 
 class MinioLake(Lake):
-    def attach(self, con, alias):        # a DuckDB connection; alias is "lake"
+    def attach(self, con, alias):        # a DuckDB connection, and the name from the header
         con.execute("LOAD iceberg")
         con.execute(
             "CREATE SECRET (TYPE S3, ENDPOINT 'minio:9000', URL_STYLE 'path', USE_SSL false, "
@@ -687,23 +703,27 @@ class MinioLake(Lake):
         con.execute(f"ATTACH 'warehouse' AS {alias} (TYPE ICEBERG, ENDPOINT 'http://catalog:8181', "
                     "AUTHORIZATION_TYPE 'none', READ_ONLY)")
 
-LAKE = MinioLake()
+CONNECTOR = MinioLake()
 ```
 
-A connector's `attach` is all it must write. `exuvia.lakes.Lake` already
-reads a table's current snapshot and the snapshots a table still has, for
-DuckDB's Iceberg and DuckLake catalogs; another kind of catalog overrides
-`snapshot`, `snapshots` and `pin`.
+A node stores what it reads from an attached database like any other
+output, so the nodes below it, the Data tab and views read the stored rows,
+never the database. Data there can change without the node knowing: give
+the node a `schedule` or `live=<seconds>` to read it again. `ATTACH`
+statements before the node's query work too, but the header adds read-only
+by default, secrets and connectors. Python nodes attach with DuckDB
+themselves.
 
 ### Reference nodes: the SQL, pinned, instead of the rows
 
 A node that only filters or picks columns from a large lake table returns
 nearly as much as it read, and storing it copies that data again on every
-run. With `-- store: reference` it stores no rows:
+run. When the table is in an Iceberg or DuckLake catalog, which keep every
+version of a table as a snapshot, `-- store: reference` stores no rows:
 
 ```sql
 -- SPY's chain, as of the run date.
--- lake: lobster
+-- attach: lake = lobster
 -- store: reference
 -- params: as_of
 -- schedule: */30 9-16 * * 1-5
@@ -711,14 +731,16 @@ select * from lake.options.option_contracts
 where symbol = 'SPY' and as_of_date = $as_of
 ```
 
-- **A run records a reference.** The node's SQL, with each lake table it
+- **A run records a reference.** The node's SQL, with each table it
   reads pinned to the snapshot that is current
   (`lake.options.option_contracts AT (VERSION => 8146…)`) and its
-  parameters written in, plus the snapshot ids. That small JSON record is
-  the node's output. The run checks the SQL against the lake's metadata
-  without reading any rows.
-- **Downstream node runs read it through those snapshots.** A SQL node
-  reading it gets a view of the pinned SQL, so its own filters can reach the
+  parameters written in, plus what it attached and the snapshot ids. That
+  small JSON record is the node's output. `${NAME}` in an attach stays a
+  name in it, never a secret. The run checks the SQL against the catalog's
+  metadata without reading any rows.
+- **Downstream node runs read it through those snapshots.** They attach
+  what it attached, with their own run's variables. A SQL node reading it
+  gets a view of the pinned SQL, so its own filters can reach the
   lake scan. A Python node gets the rows as a DataFrame. New rows landing in
   the lake don't change what the reference reads until the node runs again.
 - **Freshness works as for any output.** A run that finds the same snapshots
@@ -729,17 +751,20 @@ where symbol = 'SPY' and as_of_date = $as_of
   ingest doesn't make it stale on its own.
 - **An expired snapshot fails clearly.** When compaction or snapshot
   expiry has removed a snapshot a reference pins, a run that reads the
-  reference fails with `upstream <node> pins lake.<table> at snapshot <id>,
-  which the lake no longer has… Run <node> again`, instead of reading
-  another snapshot.
+  reference fails with `upstream <node> pins <table> at snapshot <id>,
+  which it no longer has… Run <node> again`, instead of reading another
+  snapshot.
 - **Other readers show the record.** The Data tab, `query_data`, views and
   the Data API have no network (see "Ad-hoc SQL reads outputs only"), so
   they show the reference (its SQL and snapshots), not rows. Read the rows
   through a node below it.
-- **What it can be.** One `SELECT` over lake tables written in full
-  (`lake.<schema>.<table>`), with no upstream nodes, no table functions that
-  read files, and no `AT` clause of its own. A reference can't be
-  partitioned or keyed, and can't run on a runner. SQL nodes only, for now.
+- **What it can be.** One `SELECT` over attached tables written in full
+  (`<name>.<schema>.<table>`) in catalogs with snapshots: Iceberg and
+  DuckLake, however they are attached (a connector for another kind can
+  define `snapshot`, `snapshots` and `pin`, as `exuvia.lakes.Lake` does).
+  No upstream nodes, no table functions that read files, and no `AT`
+  clause of its own. A reference can't be partitioned or keyed, and can't
+  run on a runner. SQL nodes only, for now.
 
 **When not to use it.** Stored outputs are what make the rest of a graph
 dependable. They keep the lake's read errors away from every node below,

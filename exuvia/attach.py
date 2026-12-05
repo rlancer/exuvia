@@ -1,0 +1,186 @@
+"""Attach: what a SQL node can read besides other nodes' outputs.
+
+A SQL node's header attaches any database DuckDB can attach, read-only,
+under a name of the node's choosing, before its SQL runs::
+
+    -- attach: crm = postgres:dbname=crm host=db user=reader password=${CRM_PASSWORD}
+    -- attach: shop = data/shop.duckdb
+    -- attach: wh = 'warehouse' (TYPE iceberg, ENDPOINT 'https://catalog.example.com')
+    -- attach: lake = lobster
+    select c.name, sum(o.amount) from crm.public.customers c join shop.orders o using (id) group by 1
+
+The value after ``=`` is one of:
+
+- **A DuckDB attach target**, as ``ATTACH`` takes it: a path or URL, a
+  ``postgres:``, ``mysql:``, ``sqlite:``, ``ducklake:`` or ``md:`` string,
+  optionally quoted, optionally followed by ``ATTACH``'s options in
+  parentheses. ``READ_ONLY`` is added unless the options say ``READ_ONLY``
+  or ``READ_WRITE`` themselves. DuckDB loads the extension a type needs.
+- **A connector**: a module of ``exuvia.connectors`` (``lobster``) or of the
+  project's ``lib/`` (``lib.minio_lake``) that defines ``CONNECTOR``, a
+  :class:`Connector` whose ``attach(con, alias)`` attaches it. For a source
+  that needs code to set up (secrets, settings, several statements).
+
+``${NAME}`` in a target or its options is the project's variable or secret
+``NAME`` (see envvars.py), read when the node runs, so passwords stay out of
+node files. It is never written to a run's log or a stored output.
+
+A node can still write ``ATTACH`` statements before its query, as DuckDB
+allows: the header adds read-only by default, secrets, connectors, and
+keeps the names out of the node's upstream nodes. Either way, the tables of
+an attached database are never read as other nodes' outputs, even when a
+table has a node's name.
+"""
+
+from __future__ import annotations
+
+import importlib
+import os
+import re
+from typing import Any
+
+_ALIAS = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_CONNECTOR = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|lib(\.[A-Za-z_][A-Za-z0-9_]*)+")
+_VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+# DuckDB's own databases: an alias can't take their names.
+_RESERVED = {"memory", "system", "temp", "main", "information_schema", "pg_catalog"}
+# `ATTACH ... AS name` written in a node's SQL.
+ATTACH_STATEMENT = re.compile(
+    r"\battach\s+(?:database\s+)?(?:if\s+not\s+exists\s+)?(?:'(?:[^']|'')*'|\S+)\s+as\s+(?:\"([^\"]+)\"|([A-Za-z_][A-Za-z0-9_]*))",
+    re.I,
+)
+
+
+class AttachError(RuntimeError):
+    """A source could not be attached."""
+
+
+class Connector:
+    """A source a SQL node attaches by name (``-- attach: lake = lobster``).
+    Subclass it, implement ``attach``, and define an instance as
+    ``CONNECTOR`` in the module."""
+
+    def attach(self, con: Any, alias: str) -> None:
+        """Attach the source to the DuckDB connection ``con`` as ``alias``, read-only."""
+        raise NotImplementedError
+
+
+def parse(value: str) -> tuple[str, str]:
+    """``(alias, source)`` from an ``attach`` header value, ``<alias> = <source>``."""
+    alias, eq, source = str(value).partition("=")
+    alias, source = alias.strip(), source.strip()
+    if not eq or not _ALIAS.fullmatch(alias) or not source:
+        raise ValueError(
+            "`attach` is `<name> = <source>`: a name for the database, then what DuckDB attaches "
+            f"(`crm = postgres:dbname=crm host=db`) or a connector (`lake = lobster`), not {value!r}."
+        )
+    if alias.lower() in _RESERVED:
+        raise ValueError(f"`attach`: {alias} is one of DuckDB's own databases; name it something else.")
+    return alias, source
+
+
+def is_connector(source: str) -> bool:
+    return bool(_CONNECTOR.fullmatch(source))
+
+
+def aliases_in_sql(text: str) -> set[str]:
+    """The names a node's own ``ATTACH ... AS <name>`` statements give."""
+    return {(m.group(1) or m.group(2)).lower() for m in ATTACH_STATEMENT.finditer(text)}
+
+
+def _substitute(text: str, env: dict[str, str] | None, quote: bool) -> str:
+    env = os.environ if env is None else env
+
+    def value(m: re.Match[str]) -> str:
+        name = m.group(1)
+        if name not in env:
+            raise AttachError(f"${{{name}}} is not set: add it to the project's variables or secrets")
+        return env[name].replace("'", "''") if quote else env[name]
+
+    return _VAR.sub(value, text)
+
+
+def _split(source: str) -> tuple[str, str]:
+    """A target and its options: ``'wh' (TYPE iceberg)`` → ``("wh", "TYPE iceberg")``."""
+    if source.startswith("'"):
+        m = re.match(r"'((?:[^']|'')*)'\s*(.*)$", source, re.S)
+        if not m:
+            raise ValueError(f"`attach`: the quoted target has no closing quote: {source!r}")
+        target, rest = m.group(1).replace("''", "'"), m.group(2).strip()
+    else:
+        cut = source.find(" (")
+        target, rest = (source, "") if cut < 0 else (source[:cut].strip(), source[cut:].strip())
+    if rest and not (rest.startswith("(") and rest.endswith(")")):
+        raise ValueError(f"`attach`: after the target come ATTACH's options in parentheses, not {rest!r}")
+    return target, rest[1:-1].strip() if rest else ""
+
+
+def check(value: str) -> tuple[str, str]:
+    """An ``attach`` header value, checked: ``(alias, source)``."""
+    alias, source = parse(value)
+    if not is_connector(source):
+        _split(source)
+    return alias, source
+
+
+def statement(alias: str, source: str, env: dict[str, str] | None = None) -> str:
+    """The ``ATTACH`` statement for a target source, its variables filled in."""
+    target, options = _split(source)
+    target = _substitute(target, env, quote=False)
+    options = _substitute(options, env, quote=True)
+    words = {w.upper() for w in re.findall(r"[A-Za-z_]+", options)}
+    if not words & {"READ_ONLY", "READ_WRITE"}:
+        options = f"{options}, READ_ONLY" if options else "READ_ONLY"
+    literal = "'" + target.replace("'", "''") + "'"
+    return f'ATTACH {literal} AS "{alias}" ({options})'
+
+
+def load(name: str) -> Connector:
+    """The connector a source names. A ``lib.`` module is imported from the
+    project, which must be on ``sys.path``."""
+    module = importlib.import_module(name if "." in name else f"exuvia.connectors.{name}")
+    found = getattr(module, "CONNECTOR", None)
+    if found is None or not callable(getattr(found, "attach", None)):
+        raise AttachError(f"{module.__name__} is not a connector: it defines no CONNECTOR with an attach() method")
+    return found
+
+
+class Attached:
+    """The sources attached to one DuckDB connection, by alias."""
+
+    def __init__(self, con: Any, log: Any = None) -> None:
+        self.con = con
+        self.sources: dict[str, str] = {}
+        self.connectors: dict[str, Connector | None] = {}
+        self.log = log
+
+    def attach(self, alias: str, source: str) -> Connector | None:
+        """Attach ``source`` as ``alias`` (once). The connector, for a
+        connector source; None for a DuckDB target."""
+        if alias in self.sources:
+            if self.sources[alias] != source:
+                raise AttachError(
+                    f"`{alias}` is attached twice in this run, to different sources: "
+                    f"{self.sources[alias]!r} and {source!r}. Give one of them another name."
+                )
+            return self.connectors[alias]
+        connector = None
+        try:
+            if is_connector(source):
+                connector = load(source)
+                connector.attach(self.con, alias)
+            else:
+                self.con.execute(statement(alias, source))
+        except AttachError:
+            raise
+        except Exception as e:
+            raise AttachError(f"could not attach {alias}: {type(e).__name__}: {e}") from e
+        self.sources[alias], self.connectors[alias] = source, connector
+        if self.log:
+            rows = self.con.execute("select type from duckdb_databases() where database_name = ?", [alias]).fetchall()
+            self.log(f"exuvia: attached {alias} ({rows[0][0] if rows else 'unknown'})")
+        return connector
+
+    def catalog_type(self, alias: str) -> str:
+        rows = self.con.execute("select type from duckdb_databases() where database_name = ?", [alias]).fetchall()
+        return str(rows[0][0]).lower() if rows else ""

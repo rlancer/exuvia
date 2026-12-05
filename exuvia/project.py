@@ -18,7 +18,7 @@ from datetime import date, datetime, tzinfo
 from pathlib import Path
 from typing import Any, Callable
 
-from . import lakes
+from . import attach, lakes
 from .keys import key_columns, on_duplicate_value
 
 NODE_NAME = re.compile(r"^[a-z_][a-z0-9_]*$")
@@ -127,11 +127,12 @@ class Node:
     # otherwise how many seconds an output stays recent enough not to re-run
     # (0, from ``live=True``: every time).
     live: float | None = None
-    # A lake (lakes.py) attached as `lake` before a SQL node runs: the
-    # connector's name, such as "lobster". SQL nodes only.
-    lake: str | None = None
-    # "table": the output's rows are stored. "reference": a SQL node over the
-    # lake keeps its SQL pinned to the snapshots it read, not the rows.
+    # What a SQL node attaches before it runs (attach.py), by the name its
+    # SQL reads it under: a DuckDB attach target or a connector.
+    attach: dict[str, str] = field(default_factory=dict)
+    # "table": the output's rows are stored. "reference" (lakes.py): a SQL
+    # node over attached tables keeps its SQL pinned to the snapshots it
+    # read, not the rows.
     store: str = "table"
     schedule_source: str | None = None  # "code" | "config" (exuvia.json `schedules`)
     # The stage it belongs to on the canvas (exuvia.json `stages`). Kept out
@@ -425,7 +426,7 @@ class Project:
         names = set(raw)
         for n in raw.values():
             if n.kind == "sql" and n.parse_error is None:
-                n.deps = sql_deps(self.source(n.name), names - {n.name}, lake=bool(n.lake))
+                n.deps = sql_deps(self.source(n.name), names - {n.name}, set(n.attach))
         graph = Graph(raw)
         for name in graph.cycle_members():
             graph.nodes[name].parse_error = "Dependency cycle: this node (indirectly) depends on itself."
@@ -439,6 +440,12 @@ class Project:
                 n.parse_error = RUNS_ON_DEPS
             if n.store == "reference" and n.deps and n.parse_error is None:
                 n.parse_error = REFERENCE_DEPS
+            clash = sorted(a for a in n.attach if a.lower() in names)
+            if clash and n.parse_error is None:
+                n.parse_error = (
+                    f"`attach`: {', '.join(clash)} is also a node's name, and the SQL reads both the same way. "
+                    "Attach it under another name."
+                )
             unknown = [p for p in n.params if p not in declared]
             if unknown and n.parse_error is None:
                 n.parse_error = (
@@ -955,18 +962,12 @@ def _sql_logic(text: str) -> str:
     return "\n".join(kept)
 
 
-def sql_settings(text: str) -> dict[str, str]:
-    """A SQL node's header settings as written, ``{key: value}``."""
-    out: dict[str, str] = {}
-    for line in text.splitlines():
-        if not line.strip().startswith("--"):
-            if line.strip():
-                break
-            continue
-        setting = _sql_setting(line)
-        if setting is not None:
-            out[setting[0]] = setting[1]
-    return out
+def sql_header(text: str) -> Node:
+    """A SQL node's header settings, read as the graph reads them (the
+    runner's view of ``attach`` and ``store``)."""
+    node = Node(name="", kind="sql", path="")
+    _parse_sql(node, text)
+    return node
 
 
 def _sql_setting(line: str) -> tuple[str, str] | None:
@@ -1039,12 +1040,15 @@ def _parse_python(node: Node, text: str) -> None:
                 node.on_duplicate = on_duplicate_value(value)
             elif kw.arg == "merge":
                 node.merge = _merge_value(value)
-            elif kw.arg in ("store", "lake"):
-                if kw.arg == "store" and lakes.check_store(value) == "table":
-                    continue
+            elif kw.arg == "store":
+                if lakes.check_store(value) != "table":
+                    raise ValueError(
+                        "`store=\"reference\"` is for SQL nodes for now: a Python node stores what it returns."
+                    )
+            elif kw.arg == "attach":
                 raise ValueError(
-                    f"`{kw.arg}` is for SQL nodes for now: a Python node reads a lake through its connector "
-                    "(lobster.lake()) and stores what it returns."
+                    "`attach` is for SQL nodes: a Python node attaches with DuckDB itself "
+                    "(`con = duckdb.connect(); con.execute(\"ATTACH ...\")`), reading secrets from os.environ."
                 )
     _check_key(node)
     if node.push:
@@ -1126,10 +1130,10 @@ def _check_reference(node: Node) -> None:
     reads a lake, and nothing that needs stored rows applies to it."""
     if node.store != "reference":
         return
-    if not node.lake:
+    if not node.attach:
         raise ValueError(
-            "`store: reference` keeps the SQL pinned to the lake snapshots it read: name the lake too "
-            "(`-- lake: lobster`)."
+            "`store: reference` keeps the SQL pinned to the snapshots of the tables it read: attach the catalog "
+            "they are in too (`-- attach: lake = lobster`)."
         )
     for setting, on in (("partition_by", node.partition_by), ("key", node.key), ("merge", node.merge), ("runs_on", node.runs_on)):
         if on:
@@ -1137,7 +1141,7 @@ def _check_reference(node: Node) -> None:
 
 
 REFERENCE_DEPS = (
-    "A reference node reads lake tables only (`store: reference`): its readers run its SQL against the lake, "
+    "A reference node reads the tables it attaches only (`store: reference`): its readers run its SQL there, "
     "where other nodes' outputs aren't. Join them in a node downstream of it."
 )
 
@@ -1256,8 +1260,11 @@ def _parse_sql(node: Node, text: str) -> None:
             node.merge = _merge_value(val)
         elif key == "runs_on":
             node.runs_on = runs_on_label(val)
-        elif key == "lake":
-            node.lake = lakes.check_name(val)
+        elif key == "attach":
+            alias, source = attach.check(val)
+            if alias in node.attach:
+                raise ValueError(f"`attach`: {alias} is attached twice; give each database its own name.")
+            node.attach[alias] = source
         elif key == "store":
             node.store = lakes.check_store(val)
     # Markdown, as a Python node's docstring is: its lines and blank lines kept.
@@ -1274,16 +1281,24 @@ _SQL_STRING = re.compile(r"'(?:[^']|'')*'")
 _IDENT = re.compile(r'"([^"]+)"|\b([A-Za-z_][A-Za-z0-9_]*)\b')
 
 
-_LAKE_TABLE = re.compile(
-    r'\b' + lakes.ALIAS + r'\s*\.\s*(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_]*)(?:\s*\.\s*(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_]*))?',
-    re.I,
-)
+_NAME_PART = r'(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_]*)'
 
 
-def sql_deps(text: str, names: set[str], lake: bool = False) -> list[str]:
-    body = _SQL_STRING.sub("''", _SQL_COMMENT.sub(" ", text))
-    if lake:  # lake.<schema>.<table> names a lake table, never a node
-        body = _LAKE_TABLE.sub(" ", body)
+def sql_deps(text: str, names: set[str], attached: set[str] | None = None) -> list[str]:
+    """The nodes a SQL node reads: the names in its SQL that are nodes'.
+    A table of an attached database (``crm.public.orders``, by the header's
+    ``attach`` or an ``ATTACH ... AS crm`` statement) is never a node, even
+    one named ``orders``."""
+    uncommented = _SQL_COMMENT.sub(" ", text)
+    aliases = {a.lower() for a in attached or ()} | attach.aliases_in_sql(uncommented)
+    body = _SQL_STRING.sub("''", uncommented)
+    if aliases:
+        body = attach.ATTACH_STATEMENT.sub(" ", body)
+        alias = "|".join(re.escape(a) for a in sorted(aliases))
+        dotted = re.compile(
+            rf'(?:\b(?:{alias})\b|"(?:{alias})")\s*\.\s*{_NAME_PART}(?:\s*\.\s*{_NAME_PART})?', re.I
+        )
+        body = dotted.sub(" ", body)
     found: list[str] = []
     for m in _IDENT.finditer(body):
         ident = (m.group(1) or m.group(2) or "").lower()
@@ -1548,7 +1563,7 @@ RUN_OPTIONS = ("retries", "retry_delay", "overlap", "timeout")
 # Header settings a SQL node's leading `--` lines can make, and the ones of
 # them an empty value leaves out (that line is then description).
 _SQL_SETTINGS = {"schedule", "cascade", "params", "live", "partition_by", "key", "merge"}
-_SQL_SETTINGS_WITH_VALUE = {"chart", "tags", "on_duplicate", "runs_on", "lake", "store", *RUN_OPTIONS}
+_SQL_SETTINGS_WITH_VALUE = {"chart", "tags", "on_duplicate", "runs_on", "attach", "store", *RUN_OPTIONS}
 MAX_RETRIES = 10
 MAX_TIMEOUT = 86400
 OVERLAP_POLICIES = ("queue", "skip")

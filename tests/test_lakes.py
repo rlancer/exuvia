@@ -1,7 +1,7 @@
-"""Lakes and the reference store (lakes.py): a SQL node that reads a lake
-attached as `lake`, and one that keeps its SQL pinned to the snapshots it
-read instead of the rows. The lake here is a DuckLake catalog in the
-project's folder, attached by a connector under lib/."""
+"""The reference store (lakes.py): a SQL node that keeps its SQL pinned to
+the snapshots of the tables it attached instead of their rows. The lake here
+is a DuckLake catalog in the project's folder, attached by its path or by a
+connector under lib/."""
 
 import asyncio
 import json
@@ -11,7 +11,7 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from exuvia import lakes
+from exuvia import attach, lakes
 from exuvia.project import Project
 from exuvia.workspace import Workspace
 
@@ -39,12 +39,12 @@ CONNECTOR = '''
             con.execute("LOAD ducklake")
             con.execute(f"ATTACH 'ducklake:lake/meta.ducklake' AS {alias} (READ_ONLY)")
 
-    LAKE = Local()
+    CONNECTOR = Local()
 '''
 
 PUTS = """
     -- The puts up to the run date, read from the lake.
-    -- lake: lib.local_lake
+    -- attach: lake = ducklake:lake/meta.ducklake
     -- store: reference
     -- params: as_of
     select c.symbol, c.day, c.strike
@@ -127,13 +127,13 @@ def record(ws) -> dict:
 def test_a_reference_keeps_pinned_sql_and_readers_run_it(tmp_path):
     ws = project(tmp_path)
     node = ws.graph.nodes["puts"]
-    assert (node.lake, node.store, node.deps) == ("lib.local_lake", "reference", [])
+    assert (node.attach, node.store, node.deps) == ({"lake": "ducklake:lake/meta.ducklake"}, "reference", [])
     assert ws.graph.nodes["put_count"].deps == ["puts"]
 
     run(ws, ["put_count", "put_total"])
     rec = record(ws)
-    assert rec[lakes.MARKER] == 1 and rec["lake"] == "lib.local_lake"
-    snap = rec["snapshots"]["options.contracts"]
+    assert rec[lakes.MARKER] == 1 and rec["attach"] == {"lake": "ducklake:lake/meta.ducklake"}
+    snap = rec["snapshots"]["lake.options.contracts"]
     assert isinstance(snap, int)
     # The SQL as written, with the lake table pinned and the parameter in it.
     assert f"from lake.options.contracts as c AT (VERSION => {snap})" in rec["sql"]
@@ -175,7 +175,7 @@ def test_a_reference_keeps_pinned_sql_and_readers_run_it(tmp_path):
 def test_a_reference_to_an_expired_snapshot_fails_clearly(tmp_path):
     ws = project(tmp_path)
     run(ws, ["put_count"])
-    snap = record(ws)["snapshots"]["options.contracts"]
+    snap = record(ws)["snapshots"]["lake.options.contracts"]
     lake_sql(
         tmp_path,
         "insert into lake.options.contracts values ('QQQ', '2026-11-13', 'put', 400)",
@@ -188,7 +188,7 @@ def test_a_reference_to_an_expired_snapshot_fails_clearly(tmp_path):
     finals = asyncio.run(main())
     err = finals["put_count"]["error"]
     assert finals["put_count"]["status"] == "failed"
-    assert f"pins lake.options.contracts at snapshot {snap}, which the lake no longer has" in err
+    assert f"pins lake.options.contracts at snapshot {snap}, which it no longer has" in err
     assert "Run puts again" in err
     # Pinning again reads the current snapshot.
     run(ws, ["puts", "put_count"], force={"puts"})
@@ -197,7 +197,7 @@ def test_a_reference_to_an_expired_snapshot_fails_clearly(tmp_path):
 
 def test_a_sql_node_reads_the_lake_and_stores_rows(tmp_path):
     ws = project(tmp_path)
-    write(tmp_path, "nodes/symbols.sql", "-- lake: lib.local_lake\nselect distinct symbol from lake.options.contracts\n")
+    write(tmp_path, "nodes/symbols.sql", "-- attach: lake = lib.local_lake\nselect distinct symbol from lake.options.contracts\n")
     ws = Workspace(tmp_path)
     assert ws.graph.nodes["symbols"].store == "table"
     run(ws, ["symbols"])
@@ -207,9 +207,8 @@ def test_a_sql_node_reads_the_lake_and_stores_rows(tmp_path):
 @pytest.mark.parametrize(
     "body, error",
     [
-        ("-- store: reference\nselect 1 as x\n", "name the lake too"),
-        ("-- lake: lib.local_lake\n-- store: reference\n-- partition_by: day\nselect 1\n", "`partition_by` works on stored rows"),
-        ("-- lake: x.y\nselect 1\n", "`lake` names a connector"),
+        ("-- store: reference\nselect 1 as x\n", "attach the catalog"),
+        ("-- attach: lake = lobster\n-- store: reference\n-- partition_by: day\nselect 1\n", "`partition_by` works on stored rows"),
         ("-- store: view\nselect 1\n", "`store` is \"table\""),
     ],
 )
@@ -220,11 +219,11 @@ def test_reference_settings_are_checked(tmp_path, body, error):
 
 def test_a_reference_reads_no_other_node(tmp_path):
     write(tmp_path, "nodes/up.sql", "select 1 as x\n")
-    write(tmp_path, "nodes/ref.sql", "-- lake: lobster\n-- store: reference\nselect * from lake.a.b join up using (x)\n")
+    write(tmp_path, "nodes/ref.sql", "-- attach: lake = lobster\n-- store: reference\nselect * from lake.a.b join up using (x)\n")
     g = Project(tmp_path).load()
-    assert "reads lake tables only" in g.nodes["ref"].parse_error
+    assert "reads the tables it attaches only" in g.nodes["ref"].parse_error
     # A lake table whose name is a node's is not that node.
-    write(tmp_path, "nodes/ref.sql", "-- lake: lobster\n-- store: reference\nselect * from lake.a.up\n")
+    write(tmp_path, "nodes/ref.sql", "-- attach: lake = lobster\n-- store: reference\nselect * from lake.a.up\n")
     assert Project(tmp_path).load().nodes["ref"].parse_error is None
 
 
@@ -233,50 +232,50 @@ def test_python_nodes_have_no_reference_store_yet(tmp_path):
     assert "for SQL nodes for now" in Project(tmp_path).load().nodes["p"].parse_error
 
 
+def lake_source(root: Path) -> str:
+    return "ducklake:" + (root / "lake" / "meta.ducklake").as_posix()
+
+
 @pytest.mark.parametrize(
     "sql, error",
     [
         ("select * from read_parquet('x.parquet')", "read_parquet() reads data that no snapshot pins"),
         ("select * from lake.options.contracts AT (VERSION => 1)", "pins its snapshots itself"),
-        ("select * from lake.contracts", "write lake tables in full"),
+        ("select * from lake.contracts", "write attached tables in full"),
+        ("select * from other.options.contracts", "reads the tables of what it attaches only"),
         ("select 1; select 2", "one SELECT statement"),
-        ("select 1 as x", "reads at least one lake table"),
+        ("select 1 as x", "reads at least one table of what it attaches"),
         ("select * from lake.options.contracts where day = $day", "$day is not a parameter"),
     ],
 )
 def test_what_a_reference_cannot_pin(tmp_path, sql, error):
     project(tmp_path)
-    con = duckdb.connect()
-
-    class Local(lakes.Lake):
-        def attach(self, con, alias):
-            meta = (tmp_path / "lake" / "meta.ducklake").as_posix()
-            con.execute(f"ATTACH 'ducklake:{meta}' AS {alias} (READ_ONLY)")
-
-    attached = lakes.Attached(con)
-    attached.name, attached.lake = "local", Local()
-    attached.lake.attach(con, lakes.ALIAS)
     with pytest.raises(lakes.LakeError) as e:
-        lakes.resolve(attached, "local", sql, {})
+        lakes.resolve(attach.Attached(duckdb.connect()), {"lake": lake_source(tmp_path)}, sql, {})
     assert error in str(e.value)
 
 
 def test_resolve_keeps_text_around_non_ascii_and_ctes(tmp_path):
     project(tmp_path)
-    con = duckdb.connect()
-    meta = (tmp_path / "lake" / "meta.ducklake").as_posix()
-    con.execute(f"ATTACH 'ducklake:{meta}' AS lake (READ_ONLY)")
-    attached = lakes.Attached(con)
-    attached.name, attached.lake = "local", lakes.Lake()
+    attached = attach.Attached(duckdb.connect())
     sql = (
         "with p as (select * from lake.options.contracts where symbol <> 'é€' and day <= $d)\n"
         "select p.symbol, q.q from p, lake.options.quotes q, range(1) -- ünïcode"
     )
-    rec = lakes.resolve(attached, "local", sql, {"d": "2026-11-13"})
-    assert set(rec["snapshots"]) == {"options.contracts", "options.quotes"}
-    c, q = rec["snapshots"]["options.contracts"], rec["snapshots"]["options.quotes"]
+    rec = lakes.resolve(attached, {"lake": lake_source(tmp_path)}, sql, {"d": "2026-11-13"})
+    assert set(rec["snapshots"]) == {"lake.options.contracts", "lake.options.quotes"}
+    c, q = rec["snapshots"]["lake.options.contracts"], rec["snapshots"]["lake.options.quotes"]
     assert rec["sql"] == (
         f"with p as (select * from lake.options.contracts AT (VERSION => {c}) where symbol <> 'é€' and day <= '2026-11-13')\n"
         f"select p.symbol, q.q from p, lake.options.quotes q AT (VERSION => {q}), range(1) -- ünïcode"
     )
-    assert con.execute(rec["sql"]).fetchall() == [("SPY", 1)] * 3
+    assert attached.con.execute(rec["sql"]).fetchall() == [("SPY", 1)] * 3
+
+
+def test_a_catalog_without_snapshots_cannot_be_pinned(tmp_path):
+    db = tmp_path / "plain.duckdb"
+    con = duckdb.connect(str(db))
+    con.execute("create table t as select 1 as x")
+    con.close()
+    with pytest.raises(lakes.LakeError, match="keeps no snapshots"):
+        lakes.resolve(attach.Attached(duckdb.connect()), {"db": db.as_posix()}, "select * from db.main.t", {})

@@ -548,9 +548,11 @@ def _reference_frames(root: Path, inputs: dict[str, Any], loaded: dict[str, Any]
         return loaded
     import duckdb
 
+    from exuvia import attach
+
     _project_on_path(root)
     con = duckdb.connect()
-    attached = lakes.Attached(con)
+    attached = attach.Attached(con, print)
     out = dict(loaded)
     for dep, record in refs.items():
         out[dep] = con.sql(lakes.expand(attached, record, dep)).df()
@@ -564,25 +566,25 @@ def _project_on_path(root: Path) -> None:
     _import_project_from_source(root)
 
 
-def _run_reference(sql: str, params: dict[str, Any], out_dir: Path, lake: str) -> dict[str, Any]:
+def _run_reference(sql: str, params: dict[str, Any], out_dir: Path, sources: dict[str, str]) -> dict[str, Any]:
     """A ``store: reference`` node: its record (lakes.resolve), stored as
     its JSON output, in place of its rows."""
     import duckdb
 
-    from exuvia import lakes
+    from exuvia import attach, lakes
 
     con = duckdb.connect()
     try:
-        record = lakes.resolve(lakes.Attached(con), lake, _without_trailing_terminators(sql), params)
+        record = lakes.resolve(attach.Attached(con, print), sources, _without_trailing_terminators(sql), params)
     finally:
         con.close()
     for table, snap in record["snapshots"].items():
-        print(f"exuvia: {lakes.ALIAS}.{table} pinned at snapshot {snap}")
+        print(f"exuvia: {table} pinned at snapshot {snap}")
     return save_artifact(record, out_dir)
 
 
 def _run_sql(
-    sql: str, params: dict[str, Any], inputs: dict[str, Any], out_dir: Path, lake: str | None = None
+    sql: str, params: dict[str, Any], inputs: dict[str, Any], out_dir: Path, sources: dict[str, str] | None = None
 ) -> dict[str, Any]:
     """Run a SQL node in DuckDB and write its result straight to Parquet with
     COPY. The rows never become a DataFrame, so every column keeps its DuckDB
@@ -597,11 +599,11 @@ def _run_sql(
     with tempfile.TemporaryDirectory(prefix="exuvia-sql-") as scratch:
         con = duckdb.connect()
         try:
-            from exuvia import lakes
+            from exuvia import attach
 
-            attached = lakes.Attached(con)
-            if lake:
-                attached.attach(lake)
+            attached = attach.Attached(con, print)
+            for alias, source in (sources or {}).items():
+                attached.attach(alias, source)
             _sql_inputs(con, inputs, Path(scratch), attached)
             sql = _without_trailing_terminators(sql)
             result = con.sql(sql, params=params) if params else con.sql(sql)
@@ -719,13 +721,13 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
         if partition_by:  # the newest partition already stored (null when there is none)
             bound["last_partition"] = have[-1] if have else None
         used = {name: bound[name] for name in bound if re.search(rf"\${name}\b", sql)}
-        from exuvia.project import sql_settings
+        from exuvia.project import sql_header
 
-        settings = sql_settings(sql)
-        _project_on_path(root)  # a lake connector under lib/, this node's or an upstream reference's
-        if settings.get("store", "").strip().lower() == "reference":
-            return _run_reference(sql, used, Path(spec["out_dir"]), settings["lake"].strip())
-        return _run_sql(sql, used, spec["inputs"], Path(spec["out_dir"]), (settings.get("lake") or "").strip() or None)
+        header = sql_header(sql)
+        _project_on_path(root)  # a connector under lib/, this node's or an upstream reference's
+        if header.store == "reference":
+            return _run_reference(sql, used, Path(spec["out_dir"]), header.attach)
+        return _run_sql(sql, used, spec["inputs"], Path(spec["out_dir"]), header.attach)
     inputs = {dep: load_artifact(i.get("path"), i.get("kind"), i.get("paths")) for dep, i in spec["inputs"].items()}
     inputs = _reference_frames(root, spec["inputs"], inputs)
     fn = _load_python_node(root, root / spec["path"], spec["node"])
