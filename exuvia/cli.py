@@ -195,6 +195,9 @@ def cmd_run(args: argparse.Namespace) -> None:
             )
         finally:
             ws.executor.close()
+        from . import mail
+
+        await asyncio.to_thread(mail.wait)  # what the relay said about each email
         failed = 0
         for name, run in finals.items():
             status = (run or {}).get("status")
@@ -203,11 +206,27 @@ def cmd_run(args: argparse.Namespace) -> None:
             if run and run.get("error"):
                 line += f"  — {run['error']}"
             print(line)
+            stored = ws.store.run(run["id"]) if run and run.get("id") else None
+            for e in (stored or {}).get("emails") or []:
+                print(email_line(e))
         if not finals:
             print("everything is fresh")
+        # An email that failed is reported, not a failed run: the node did its work.
         return 1 if failed else 0
 
     sys.exit(asyncio.run(go()))
+
+
+def email_line(e: dict) -> str:
+    """One email a run sent, under its node in ``exuvia run``'s output:
+    ``   email  accepted  "Daily report" to a@example.com``."""
+    to = ", ".join(e.get("to") or []) or "nobody"
+    line = f"   email  {e.get('status', '?').replace('_', ' ')}  \"{e.get('subject', '')}\" to {to}"
+    if e.get("refused"):
+        line += f" (refused: {', '.join(e['refused'])})"
+    if e.get("error"):
+        line += f"  — {e['error']}"
+    return line
 
 
 def cmd_backfill(args: argparse.Namespace) -> None:

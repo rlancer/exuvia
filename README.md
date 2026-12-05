@@ -1567,6 +1567,20 @@ def morning_report(rolling_vol, sector_summary):
   mailing the team; nobody signed in, nothing sent. A live refresh and a
   backfill send nothing: a view being opened, or a year replayed, is not
   news. The run's log says what went where, and why anything didn't.
+- **What became of each email is kept on its run**, apart from the run's
+  own result: an email that fails never fails the run. `emails` on the run
+  (`GET /api/runs/{id}`, the agent's `read_run` and `list_runs`) lists
+  each one's `subject`, `to` and `status`: `queued` once it is handed off,
+  then `accepted` when the relay has taken it (any addresses it refused
+  are in `refused`) or `failed` with the `error`; `not_sent`, with the
+  reason, for one that was never sent. The log says the same as it
+  happens. `exuvia run` waits for the relay and prints a line for each
+  under its node; it still exits 0 when every node succeeded:
+
+  ```text
+   success  report
+     email  accepted  "Daily report 2026-03-02" to desk@example.com
+  ```
 - **`EXUVIA_MAIL_DOMAINS`** (`example.com,partner.org`) limits the
   addresses nodes may email to those domains, on a hub where many people
   write nodes. Addresses outside them are left out, and the run's log
