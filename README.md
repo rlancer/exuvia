@@ -3308,8 +3308,20 @@ points at your own). On Python 3.13 and later (not the 3.12 image) that check
 is strict: a CA certificate without a key usage extension is turned away with
 "CA cert does not include key usage extension", so an older internal CA may
 need reissuing, or the relay can be used on `smtp://`. A user name and password in the URL log in (percent-encode
-an `@`, `:` or `/` in them); the URL can come from a file
-(`EXUVIA_SMTP_URL_FILE`), and the admin page shows it without them. Without
+an `@`, `:` or `/` in them). Or leave them out of the URL and set
+`EXUVIA_SMTP_USERNAME` and `EXUVIA_SMTP_PASSWORD`, which are used as they are,
+with nothing to encode; giving a login in both places is an error. Each of
+the three can come from a file, as a mounted secret usually does:
+
+```bash
+EXUVIA_SMTP_URL=smtp+starttls://smtp.example.com:587
+EXUVIA_SMTP_USERNAME_FILE=/run/secrets/smtp_username
+EXUVIA_SMTP_PASSWORD_FILE=/run/secrets/smtp_password
+```
+
+The admin page shows the relay without its login, and where the login comes
+from. A message about these settings names the setting and the file, never
+what is in them. Without
 `EXUVIA_MAIL_FROM`, or with a URL exuvia can't use, nothing is sent and stderr
 says why once. What is sent:
 
@@ -3440,7 +3452,7 @@ instead: set `<NAME>_FILE` to its path, such as
 `EXUVIA_API_TOKEN_FILE=/run/secrets/exuvia_api_token` for a Docker or Swarm
 secret, or a file in a Kubernetes secret volume. Surrounding whitespace is
 dropped. This works for `EXUVIA_API_TOKEN`, `EXUVIA_EXECUTOR_TOKEN`,
-`EXUVIA_DB`, `EXUVIA_FAILURE_WEBHOOK`, `EXUVIA_SMTP_URL`, `EXUVIA_SECRETS_KEY`, `ANTHROPIC_API_KEY`,
+`EXUVIA_DB`, `EXUVIA_FAILURE_WEBHOOK`, `EXUVIA_SMTP_URL`, `EXUVIA_SMTP_USERNAME`, `EXUVIA_SMTP_PASSWORD`, `EXUVIA_SECRETS_KEY`, `ANTHROPIC_API_KEY`,
 `ANTHROPIC_AUTH_TOKEN`, `OPENROUTER_API_KEY`, `PORTKEY_API_KEY`, `OPENAI_API_KEY`, the
 `AWS_*` keys, and the package index credentials `UV_INDEX_<NAME>_USERNAME`
 and `UV_INDEX_<NAME>_PASSWORD` (see "Packages"). Setting both forms to different values, or naming a missing or
@@ -3463,6 +3475,7 @@ empty file, stops exuvia with an error.
 | `EXUVIA_FAILURE_EMAIL` | off | addresses (comma-separated) that failed runs are emailed to, for projects without their own `failure_email`; needs `EXUVIA_SMTP_URL` |
 | `EXUVIA_FAILURE_TRIGGERS` | `schedule,cascade` | which failed runs the env webhook and env email report (`all`, or any of `schedule`, `cascade`, `manual`, `backfill`) |
 | `EXUVIA_SMTP_URL` | off | the SMTP relay exuvia sends email through: `smtp://host[:port]`, `smtp+starttls://…` or `smtps://…`, with `user:password@` to log in (see "Email" above) |
+| `EXUVIA_SMTP_USERNAME`, `EXUVIA_SMTP_PASSWORD` | — | the relay's login, as an alternative to putting it in `EXUVIA_SMTP_URL`; used as they are (no percent-encoding), each also as `_FILE` |
 | `EXUVIA_MAIL_FROM` | — | the sender of exuvia's email (e.g. `exuvia <exuvia@example.com>`); needed with `EXUVIA_SMTP_URL` |
 | `EXUVIA_MAIL_DOMAINS` | any | the domains (comma-separated) that nodes may email with `exuvia.email`; other addresses are left out |
 | `EXUVIA_PUBLIC_URL` | — | where this server is reachable (e.g. `https://exuvia.example.com`), for links in failure webhooks and emails; on a hub with `EXUVIA_APPS_DOMAIN`, where its apps link back to the workbench |

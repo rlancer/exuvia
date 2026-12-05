@@ -4,6 +4,7 @@ request notices, and failed runs."""
 
 import asyncio
 import email
+import os
 import socketserver
 import threading
 from email import policy
@@ -146,6 +147,66 @@ def test_a_relay_that_is_down_is_reported_and_dropped(monkeypatch, capsys):
     assert mail.send("a@example.com", "Hello", "Body")
     mail.wait()
     assert "could not email a notification to a@example.com" in capsys.readouterr().err
+
+
+def test_a_login_beside_the_url(relay, monkeypatch):
+    """EXUVIA_SMTP_USERNAME / _PASSWORD log in as they are: no percent-encoding."""
+    monkeypatch.setenv("EXUVIA_SMTP_USERNAME", "me@corp")
+    monkeypatch.setenv("EXUVIA_SMTP_PASSWORD", "p/w:@%")
+    assert mail.send("a@example.com", "Hello", "Body")
+    assert len(relay.take()) == 1
+    assert relay.logins == [[b"me@corp", b"p/w:@%"]]
+
+
+def test_a_login_in_one_place_only(monkeypatch):
+    with pytest.raises(ValueError, match="give the login in one place"):
+        mail.parse_relay("smtp://u:p@relay", "x@example.com", "other", "pw")
+    with pytest.raises(ValueError, match="EXUVIA_SMTP_USERNAME is not"):
+        mail.parse_relay("smtp://relay", "x@example.com", None, "pw")
+    r = mail.parse_relay("smtp://relay", "x@example.com", "bot", "s3cret")
+    assert (r.user, r.password) == ("bot", "s3cret")
+
+
+def test_settings_from_mounted_files(relay, tmp_path, monkeypatch, capsys):
+    """The URL, user name and password from files, read even when exuvia was
+    not started by its CLI (which reads them at start)."""
+    monkeypatch.delenv("EXUVIA_SMTP_URL")
+    (tmp_path / "url").write_text(f"smtp://127.0.0.1:{relay.port}\n")
+    (tmp_path / "user").write_text("bot\n")
+    (tmp_path / "pw").write_text("s3cret/@\n")
+    monkeypatch.setenv("EXUVIA_SMTP_URL_FILE", str(tmp_path / "url"))
+    monkeypatch.setenv("EXUVIA_SMTP_USERNAME_FILE", str(tmp_path / "user"))
+    monkeypatch.setenv("EXUVIA_SMTP_PASSWORD_FILE", str(tmp_path / "pw"))
+    assert mail.send("a@example.com", "Hello", "Body")
+    assert len(relay.take()) == 1 and relay.logins == [[b"bot", b"s3cret/@"]]
+
+    # The CLI's loader takes the same three.
+    from exuvia.cli import load_secret_files
+
+    env = {k: v for k, v in os.environ.items() if k.startswith("EXUVIA_SMTP")}
+    load_secret_files(env)
+    assert env["EXUVIA_SMTP_PASSWORD"] == "s3cret/@" and env["EXUVIA_SMTP_USERNAME"] == "bot"
+
+    # A file that can't be read turns email off, naming the setting and the path.
+    monkeypatch.setenv("EXUVIA_SMTP_PASSWORD_FILE", str(tmp_path / "missing"))
+    mail._warned.clear()
+    assert not mail.enabled()
+    err = capsys.readouterr().err
+    assert "EXUVIA_SMTP_PASSWORD_FILE: cannot read" in err and str(tmp_path / "missing") in err
+
+
+def test_errors_never_quote_the_password(monkeypatch, capsys):
+    """An unencoded "/" in a password reads as a port: say so without it."""
+    monkeypatch.setenv("EXUVIA_SMTP_URL", "smtp://bot:hunter/2@relay.internal")
+    monkeypatch.setenv("EXUVIA_MAIL_FROM", "exuvia@example.com")
+    mail._warned.clear()
+    assert not mail.enabled()
+    err = capsys.readouterr().err
+    assert "port that is not a number" in err and "hunter" not in err
+
+    from exuvia.admin import shown_url
+
+    assert "hunter" not in shown_url("smtp://bot:hunter/2@relay.internal")
 
 
 # -- the hub's notices ----------------------------------------------------------------------
