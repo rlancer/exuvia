@@ -14,6 +14,10 @@
     def all_puts():                                   # no row cap: DuckDB over the Iceberg tables
         return lobster.lake_query("select * from lake.options.option_contracts where as_of_date = '2026-11-13' and type = 'put'")
 
+A SQL node reads the lake as ``lake`` with ``-- lake: lobster``, and with
+``-- store: reference`` keeps its SQL pinned to the snapshots it read rather
+than the rows (see exuvia.lakes).
+
 Env:
     LOBSTER_API    base URL (default https://api.lobster.mp)
     LOBSTER_TOKEN  bearer token. Leave it unset when the base URL is a gateway
@@ -30,6 +34,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any
+
+from exuvia.lakes import Lake
 
 DEFAULT_API = "https://api.lobster.mp"
 TIMEOUT_S = 120
@@ -141,6 +147,15 @@ def lake(threads: int = 16) -> Any:
     global _lake_con
     if _lake_con is not None:
         return _lake_con
+    settings = _lake_settings()
+    con = _connect()
+    _attach(con, LAKE_ALIAS, threads, settings)
+    _lake_con = con
+    return con
+
+
+def _lake_settings() -> tuple[str, str, str]:
+    """The catalog's endpoint, warehouse and token, from the environment."""
     endpoint = os.environ.get("LOBSTER_ICEBERG_ENDPOINT", "").strip()
     warehouse = os.environ.get("LOBSTER_ICEBERG_WAREHOUSE", "").strip()
     if not endpoint or not warehouse:
@@ -153,7 +168,11 @@ def lake(threads: int = 16) -> Any:
     # Behind a gateway the catalog token is attached at egress; DuckDB still
     # wants one to send.
     token = os.environ.get("LOBSTER_ICEBERG_TOKEN") or "attached-by-gateway"
-    con = _connect()
+    return endpoint, warehouse, token
+
+
+def _attach(con: Any, alias: str, threads: int = 16, settings: tuple[str, str, str] | None = None) -> None:
+    endpoint, warehouse, token = settings or _lake_settings()
     for ext in ("httpfs", "iceberg"):
         try:
             con.execute(f"LOAD {ext}")
@@ -164,11 +183,21 @@ def lake(threads: int = 16) -> Any:
     con.execute(f"SET threads = {int(threads)}")
     con.execute("CREATE OR REPLACE SECRET lobster_lake (TYPE ICEBERG, TOKEN $token)", {"token": token})
     con.execute(
-        f"ATTACH '{warehouse}' AS {LAKE_ALIAS} "
+        f"ATTACH '{warehouse}' AS {alias} "
         f"(TYPE ICEBERG, ENDPOINT '{endpoint}', SECRET lobster_lake, READ_ONLY)"
     )
-    _lake_con = con
-    return con
+
+
+class _LobsterLake(Lake):
+    """The lake for a SQL node: ``-- lake: lobster`` attaches it as ``lake``,
+    and ``-- store: reference`` pins what the node reads to Iceberg snapshots
+    (see exuvia.lakes)."""
+
+    def attach(self, con: Any, alias: str) -> None:
+        _attach(con, alias)
+
+
+LAKE = _LobsterLake()
 
 
 def lake_query(sql: str) -> Any:

@@ -459,11 +459,13 @@ def _sql_literal(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
-def _sql_inputs(con: Any, inputs: dict[str, Any], scratch: Path) -> None:
+def _sql_inputs(con: Any, inputs: dict[str, Any], scratch: Path, attached: Any) -> None:
     """Each upstream table as a view named after its node, read from its
     Parquet file(s) where they are: no copy in memory, and DuckDB's own types.
     A node with several outputs is a schema holding a view per table part.
-    JSON outputs, and upstreams with no output, are not readable from SQL."""
+    A reference (lakes.py) is a view of its SQL, pinned to the lake snapshots
+    it recorded. Other JSON outputs, and upstreams with no output, are not
+    readable from SQL."""
     for dep, i in inputs.items():
         name = '"' + dep.replace('"', '""') + '"'
         paths, kind = i.get("paths"), i.get("kind")
@@ -478,6 +480,12 @@ def _sql_inputs(con: Any, inputs: dict[str, Any], scratch: Path) -> None:
             continue
         elif kind == "table":
             con.execute(f"create view {name} as select * from read_parquet({_sql_literal(i['path'])})")
+        elif kind == "json":
+            record = _reference(i["path"])
+            if record is not None:
+                from exuvia import lakes
+
+                con.execute(f"create view {name} as {lakes.expand(attached, record, dep)}")
         elif kind == "multi":
             # DuckDB cannot read inside a zip: each table part is extracted
             # next to the run, then is <dep>.<part>.
@@ -517,7 +525,65 @@ def _without_trailing_terminators(sql: str) -> str:
     return sql[: tokens[end][0]] if end < len(tokens) else sql
 
 
-def _run_sql(sql: str, params: dict[str, Any], inputs: dict[str, Any], out_dir: Path) -> dict[str, Any]:
+def _reference(path: str | None) -> dict[str, Any] | None:
+    """The reference record (lakes.py) a JSON output holds, or None."""
+    from exuvia import lakes
+
+    if not path:
+        return None
+    try:
+        value = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return value if lakes.is_reference(value) else None
+
+
+def _reference_frames(root: Path, inputs: dict[str, Any], loaded: dict[str, Any]) -> dict[str, Any]:
+    """A Python node's upstream references, read: the rows of each one's
+    pinned SQL as a DataFrame, in place of the record."""
+    from exuvia import lakes
+
+    refs = {dep: v for dep, v in loaded.items() if inputs[dep].get("kind") == "json" and lakes.is_reference(v)}
+    if not refs:
+        return loaded
+    import duckdb
+
+    _project_on_path(root)
+    con = duckdb.connect()
+    attached = lakes.Attached(con)
+    out = dict(loaded)
+    for dep, record in refs.items():
+        out[dep] = con.sql(lakes.expand(attached, record, dep)).df()
+    return out
+
+
+def _project_on_path(root: Path) -> None:
+    """Lets the run import the project's lib/ helpers (a lake connector there too)."""
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    _import_project_from_source(root)
+
+
+def _run_reference(sql: str, params: dict[str, Any], out_dir: Path, lake: str) -> dict[str, Any]:
+    """A ``store: reference`` node: its record (lakes.resolve), stored as
+    its JSON output, in place of its rows."""
+    import duckdb
+
+    from exuvia import lakes
+
+    con = duckdb.connect()
+    try:
+        record = lakes.resolve(lakes.Attached(con), lake, _without_trailing_terminators(sql), params)
+    finally:
+        con.close()
+    for table, snap in record["snapshots"].items():
+        print(f"exuvia: {lakes.ALIAS}.{table} pinned at snapshot {snap}")
+    return save_artifact(record, out_dir)
+
+
+def _run_sql(
+    sql: str, params: dict[str, Any], inputs: dict[str, Any], out_dir: Path, lake: str | None = None
+) -> dict[str, Any]:
     """Run a SQL node in DuckDB and write its result straight to Parquet with
     COPY. The rows never become a DataFrame, so every column keeps its DuckDB
     type (DATE, DECIMAL, nullable integers, time zones, lists, structs).
@@ -531,7 +597,12 @@ def _run_sql(sql: str, params: dict[str, Any], inputs: dict[str, Any], out_dir: 
     with tempfile.TemporaryDirectory(prefix="exuvia-sql-") as scratch:
         con = duckdb.connect()
         try:
-            _sql_inputs(con, inputs, Path(scratch))
+            from exuvia import lakes
+
+            attached = lakes.Attached(con)
+            if lake:
+                attached.attach(lake)
+            _sql_inputs(con, inputs, Path(scratch), attached)
             sql = _without_trailing_terminators(sql)
             result = con.sql(sql, params=params) if params else con.sql(sql)
             if result is None:
@@ -648,8 +719,15 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
         if partition_by:  # the newest partition already stored (null when there is none)
             bound["last_partition"] = have[-1] if have else None
         used = {name: bound[name] for name in bound if re.search(rf"\${name}\b", sql)}
-        return _run_sql(sql, used, spec["inputs"], Path(spec["out_dir"]))
+        from exuvia.project import sql_settings
+
+        settings = sql_settings(sql)
+        _project_on_path(root)  # a lake connector under lib/, this node's or an upstream reference's
+        if settings.get("store", "").strip().lower() == "reference":
+            return _run_reference(sql, used, Path(spec["out_dir"]), settings["lake"].strip())
+        return _run_sql(sql, used, spec["inputs"], Path(spec["out_dir"]), (settings.get("lake") or "").strip() or None)
     inputs = {dep: load_artifact(i.get("path"), i.get("kind"), i.get("paths")) for dep, i in spec["inputs"].items()}
+    inputs = _reference_frames(root, spec["inputs"], inputs)
     fn = _load_python_node(root, root / spec["path"], spec["node"])
     value = fn(**_typed_inputs(fn, inputs))
     if partition_by:

@@ -651,6 +651,105 @@ select sector, avg(vol_20d) as avg_vol from rolling_vol join universe using (tic
   check runs in DuckDB on the control plane, over what the run wrote, so it
   is the same for Python and SQL nodes and for local and remote executors.
 
+## Lakes: SQL over an external table store
+
+A SQL node can read an Iceberg or DuckLake catalog directly. Name the lake
+in its header, and it is attached read-only as `lake` before the SQL runs:
+
+```sql
+-- Puts traded on the run date.
+-- lake: lobster
+-- params: as_of
+select symbol, strike, expiration, bid, ask
+from lake.options.option_contracts
+where as_of_date = $as_of and type = 'put'
+```
+
+The node stores what it returns, like any other. `lobster` is the connector
+in `exuvia.connectors.lobster`, configured by its `LOBSTER_ICEBERG_*`
+variables. Any other catalog takes a few lines in a `lib/` module, named as
+`-- lake: lib.minio_lake`:
+
+```python
+# lib/minio_lake.py
+import os
+
+from exuvia.lakes import Lake
+
+class MinioLake(Lake):
+    def attach(self, con, alias):        # a DuckDB connection; alias is "lake"
+        con.execute("LOAD iceberg")
+        con.execute(
+            "CREATE SECRET (TYPE S3, ENDPOINT 'minio:9000', URL_STYLE 'path', USE_SSL false, "
+            "KEY_ID $key, SECRET $secret)",
+            {"key": os.environ["MINIO_KEY"], "secret": os.environ["MINIO_SECRET"]},
+        )
+        con.execute(f"ATTACH 'warehouse' AS {alias} (TYPE ICEBERG, ENDPOINT 'http://catalog:8181', "
+                    "AUTHORIZATION_TYPE 'none', READ_ONLY)")
+
+LAKE = MinioLake()
+```
+
+A connector's `attach` is all it must write. `exuvia.lakes.Lake` already
+reads a table's current snapshot and the snapshots a table still has, for
+DuckDB's Iceberg and DuckLake catalogs; another kind of catalog overrides
+`snapshot`, `snapshots` and `pin`.
+
+### Reference nodes: the SQL, pinned, instead of the rows
+
+A node that only filters or picks columns from a large lake table returns
+nearly as much as it read, and storing it copies that data again on every
+run. With `-- store: reference` it stores no rows:
+
+```sql
+-- SPY's chain, as of the run date.
+-- lake: lobster
+-- store: reference
+-- params: as_of
+-- schedule: */30 9-16 * * 1-5
+select * from lake.options.option_contracts
+where symbol = 'SPY' and as_of_date = $as_of
+```
+
+- **A run records a reference.** The node's SQL, with each lake table it
+  reads pinned to the snapshot that is current
+  (`lake.options.option_contracts AT (VERSION => 8146…)`) and its
+  parameters written in, plus the snapshot ids. That small JSON record is
+  the node's output. The run checks the SQL against the lake's metadata
+  without reading any rows.
+- **Downstream node runs read it through those snapshots.** A SQL node
+  reading it gets a view of the pinned SQL, so its own filters can reach the
+  lake scan. A Python node gets the rows as a DataFrame. New rows landing in
+  the lake don't change what the reference reads until the node runs again.
+- **Freshness works as for any output.** A run that finds the same snapshots
+  makes the same record and the same output id, so nothing downstream runs
+  again. A new snapshot makes a new output, which cascades like any other.
+  The node pins newer snapshots only when it runs: on its `schedule`, with
+  `live=<seconds>` when a view opens, or by hand. A lake under constant
+  ingest doesn't make it stale on its own.
+- **An expired snapshot fails clearly.** When compaction or snapshot
+  expiry has removed a snapshot a reference pins, a run that reads the
+  reference fails with `upstream <node> pins lake.<table> at snapshot <id>,
+  which the lake no longer has… Run <node> again`, instead of reading
+  another snapshot.
+- **Other readers show the record.** The Data tab, `query_data`, views and
+  the Data API have no network (see "Ad-hoc SQL reads outputs only"), so
+  they show the reference (its SQL and snapshots), not rows. Read the rows
+  through a node below it.
+- **What it can be.** One `SELECT` over lake tables written in full
+  (`lake.<schema>.<table>`), with no upstream nodes, no table functions that
+  read files, and no `AT` clause of its own. A reference can't be
+  partitioned or keyed, and can't run on a runner. SQL nodes only, for now.
+
+**When not to use it.** Stored outputs are what make the rest of a graph
+dependable. They keep the lake's read errors away from every node below,
+they define staleness by output ids, and they make a result reproducible
+from what was stored. A reference gives up the first of these: every
+downstream run reads the lake again, and fails when the lake does. Keep the
+default, `store: table`, unless a node's output is large and close to what
+it reads. A node that aggregates, or that many nodes read, should store its
+rows.
+
 ## Push nodes: data from someone's desktop
 
 Some data only exists on one person's machine, or can only be read

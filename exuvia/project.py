@@ -18,6 +18,7 @@ from datetime import date, datetime, tzinfo
 from pathlib import Path
 from typing import Any, Callable
 
+from . import lakes
 from .keys import key_columns, on_duplicate_value
 
 NODE_NAME = re.compile(r"^[a-z_][a-z0-9_]*$")
@@ -126,6 +127,12 @@ class Node:
     # otherwise how many seconds an output stays recent enough not to re-run
     # (0, from ``live=True``: every time).
     live: float | None = None
+    # A lake (lakes.py) attached as `lake` before a SQL node runs: the
+    # connector's name, such as "lobster". SQL nodes only.
+    lake: str | None = None
+    # "table": the output's rows are stored. "reference": a SQL node over the
+    # lake keeps its SQL pinned to the snapshots it read, not the rows.
+    store: str = "table"
     schedule_source: str | None = None  # "code" | "config" (exuvia.json `schedules`)
     # The stage it belongs to on the canvas (exuvia.json `stages`). Kept out
     # of the node file so arranging nodes in stages never changes their code hash.
@@ -418,7 +425,7 @@ class Project:
         names = set(raw)
         for n in raw.values():
             if n.kind == "sql" and n.parse_error is None:
-                n.deps = sql_deps(self.source(n.name), names - {n.name})
+                n.deps = sql_deps(self.source(n.name), names - {n.name}, lake=bool(n.lake))
         graph = Graph(raw)
         for name in graph.cycle_members():
             graph.nodes[name].parse_error = "Dependency cycle: this node (indirectly) depends on itself."
@@ -430,6 +437,8 @@ class Project:
                 n.parse_error = f"Unknown upstream node(s): {', '.join(missing)}"
             if n.runs_on and n.deps and n.parse_error is None:
                 n.parse_error = RUNS_ON_DEPS
+            if n.store == "reference" and n.deps and n.parse_error is None:
+                n.parse_error = REFERENCE_DEPS
             unknown = [p for p in n.params if p not in declared]
             if unknown and n.parse_error is None:
                 n.parse_error = (
@@ -946,6 +955,20 @@ def _sql_logic(text: str) -> str:
     return "\n".join(kept)
 
 
+def sql_settings(text: str) -> dict[str, str]:
+    """A SQL node's header settings as written, ``{key: value}``."""
+    out: dict[str, str] = {}
+    for line in text.splitlines():
+        if not line.strip().startswith("--"):
+            if line.strip():
+                break
+            continue
+        setting = _sql_setting(line)
+        if setting is not None:
+            out[setting[0]] = setting[1]
+    return out
+
+
 def _sql_setting(line: str) -> tuple[str, str] | None:
     """``(key, value)`` when a leading ``--`` line is a header setting such
     as ``-- schedule: 0 17 * * 1-5``; None when it is description."""
@@ -1016,6 +1039,13 @@ def _parse_python(node: Node, text: str) -> None:
                 node.on_duplicate = on_duplicate_value(value)
             elif kw.arg == "merge":
                 node.merge = _merge_value(value)
+            elif kw.arg in ("store", "lake"):
+                if kw.arg == "store" and lakes.check_store(value) == "table":
+                    continue
+                raise ValueError(
+                    f"`{kw.arg}` is for SQL nodes for now: a Python node reads a lake through its connector "
+                    "(lobster.lake()) and stores what it returns."
+                )
     _check_key(node)
     if node.push:
         _check_push(node)
@@ -1090,6 +1120,26 @@ def _check_runs_on(node: Node) -> None:
     if node.live is not None:
         raise ValueError("A `runs_on` node can't be live: opening a view would wait on someone's desktop.")
 
+
+def _check_reference(node: Node) -> None:
+    """A reference node keeps SQL pinned to lake snapshots, not rows: it
+    reads a lake, and nothing that needs stored rows applies to it."""
+    if node.store != "reference":
+        return
+    if not node.lake:
+        raise ValueError(
+            "`store: reference` keeps the SQL pinned to the lake snapshots it read: name the lake too "
+            "(`-- lake: lobster`)."
+        )
+    for setting, on in (("partition_by", node.partition_by), ("key", node.key), ("merge", node.merge), ("runs_on", node.runs_on)):
+        if on:
+            raise ValueError(f"`{setting}` works on stored rows, and a reference node stores none (`store: reference`).")
+
+
+REFERENCE_DEPS = (
+    "A reference node reads lake tables only (`store: reference`): its readers run its SQL against the lake, "
+    "where other nodes' outputs aren't. Join them in a node downstream of it."
+)
 
 RUNS_ON_DEPS = (
     "A `runs_on` node takes no upstream nodes: the runner on someone's machine gets the node's code, "
@@ -1206,10 +1256,15 @@ def _parse_sql(node: Node, text: str) -> None:
             node.merge = _merge_value(val)
         elif key == "runs_on":
             node.runs_on = runs_on_label(val)
+        elif key == "lake":
+            node.lake = lakes.check_name(val)
+        elif key == "store":
+            node.store = lakes.check_store(val)
     # Markdown, as a Python node's docstring is: its lines and blank lines kept.
     node.description = "\n".join(desc).strip()
     _check_key(node)
     _check_runs_on(node)
+    _check_reference(node)
     if node.schedule:
         _validate_cron(node.schedule)
 
@@ -1219,8 +1274,16 @@ _SQL_STRING = re.compile(r"'(?:[^']|'')*'")
 _IDENT = re.compile(r'"([^"]+)"|\b([A-Za-z_][A-Za-z0-9_]*)\b')
 
 
-def sql_deps(text: str, names: set[str]) -> list[str]:
+_LAKE_TABLE = re.compile(
+    r'\b' + lakes.ALIAS + r'\s*\.\s*(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_]*)(?:\s*\.\s*(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_]*))?',
+    re.I,
+)
+
+
+def sql_deps(text: str, names: set[str], lake: bool = False) -> list[str]:
     body = _SQL_STRING.sub("''", _SQL_COMMENT.sub(" ", text))
+    if lake:  # lake.<schema>.<table> names a lake table, never a node
+        body = _LAKE_TABLE.sub(" ", body)
     found: list[str] = []
     for m in _IDENT.finditer(body):
         ident = (m.group(1) or m.group(2) or "").lower()
@@ -1485,7 +1548,7 @@ RUN_OPTIONS = ("retries", "retry_delay", "overlap", "timeout")
 # Header settings a SQL node's leading `--` lines can make, and the ones of
 # them an empty value leaves out (that line is then description).
 _SQL_SETTINGS = {"schedule", "cascade", "params", "live", "partition_by", "key", "merge"}
-_SQL_SETTINGS_WITH_VALUE = {"chart", "tags", "on_duplicate", "runs_on", *RUN_OPTIONS}
+_SQL_SETTINGS_WITH_VALUE = {"chart", "tags", "on_duplicate", "runs_on", "lake", "store", *RUN_OPTIONS}
 MAX_RETRIES = 10
 MAX_TIMEOUT = 86400
 OVERLAP_POLICIES = ("queue", "skip")
