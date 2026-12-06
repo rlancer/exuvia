@@ -288,7 +288,7 @@ class IcebergDestination:
         self, table: str, schema: "pa.Schema", column: str | None, values: list[str] | None,
         batches: Iterable["pa.Table"],
     ) -> str | None:
-        from pyiceberg.exceptions import NoSuchTableError
+        from pyiceberg.exceptions import NoSuchTableError, TableAlreadyExistsError
         from pyiceberg.expressions import AlwaysTrue, In
 
         ident = self._identifier(table)
@@ -298,10 +298,17 @@ class IcebergDestination:
             tbl = cat.load_table(ident)
         except NoSuchTableError:
             cat.create_namespace_if_not_exists(ident[:-1])
-            with cat.create_table_transaction(ident, schema=schema) as tx:
-                if column:
-                    with tx.update_spec() as spec:
-                        spec.add_identity(column)
+            # A plain create, then the partition spec: a staged create (one
+            # commit for both) is not offered by every REST catalog.
+            try:
+                tbl = cat.create_table(ident, schema=schema)
+            except TableAlreadyExistsError:  # another publish created it meanwhile
+                tbl = cat.load_table(ident)
+        if column and tbl.current_snapshot() is None and not _partitioned_by(tbl, column):
+            # A table with no rows yet (just created, or its spec never got
+            # there): partition it like the node.
+            with tbl.update_spec() as spec:
+                spec.add_identity(column)
             tbl = cat.load_table(ident)
         have = {f.name for f in tbl.schema().fields}
         if any(f.name not in have for f in schema):
@@ -325,6 +332,12 @@ class IcebergDestination:
         tbl = cat.load_table(ident)
         snap = tbl.current_snapshot()
         return str(snap.snapshot_id) if snap is not None else None
+
+
+def _partitioned_by(tbl: Any, column: str) -> bool:
+    """Whether an Iceberg table's current spec partitions by ``column``'s value."""
+    field = tbl.schema().find_field(column)
+    return any(p.source_id == field.field_id for p in tbl.spec().fields)
 
 
 def _iceberg_literal(value: str, field_type: Any) -> Any:

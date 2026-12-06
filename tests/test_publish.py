@@ -196,6 +196,22 @@ def test_iceberg_partitions_publish_once_and_corrections_replace_them(tmp_path, 
     assert st["status"][0]["ok"] and st["status"][0]["partitions"] == 2 and st["status"][0]["commit_id"]
 
 
+def test_iceberg_tables_are_made_without_a_staged_create(tmp_path, iceberg, monkeypatch):
+    """Not every REST catalog (R2 Data Catalog among them, as far as its docs
+    say) offers a staged create: a new table is a plain create, then its
+    partition spec."""
+    from pyiceberg.catalog.sql import SqlCatalog
+
+    def refuse(*_a, **_k):
+        raise AssertionError("staged create used")
+
+    monkeypatch.setattr(SqlCatalog, "create_table_transaction", refuse)
+    ws = make(tmp_path / "p", {"destinations": {"lake": iceberg}})
+    run(ws)
+    rows, tbl = ice_rows(iceberg)
+    assert len(rows) == 2 and [f.name for f in tbl.spec().fields] == ["date"]
+
+
 def test_iceberg_leaves_partitions_it_never_wrote(tmp_path, iceberg):
     import datetime as dt
 
