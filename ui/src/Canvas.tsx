@@ -22,6 +22,7 @@ import dagre from "@dagrejs/dagre";
 import * as stylex from "@stylexjs/stylex";
 import { colorVars, durationVars, fontWeightVars, radiusVars, shadowVars, spacingVars, textSizeVars, typographyVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { Badge } from "@astryxdesign/core/Badge";
+import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
@@ -30,7 +31,7 @@ import type { GraphNode, NodeStage, Project, ProjectView } from "./api";
 import { ago, fmtNum, summary, until } from "./util";
 import { IconClock, IconCollapse, IconContents, IconLayers, IconPost, IconUncollapse, IconWindow } from "./icons";
 import { StateDot, statusOf, statusText } from "./ui/state";
-import { lineage, stageId, visible, worstState, type Item, type Visible } from "./canvasGraph";
+import { hiddenOnBlank, lineage, stageId, visible, worstState, type Item, type Visible } from "./canvasGraph";
 import { ActivityPanel } from "./CanvasActivity";
 import { nodeCard, StateCounts, stripeColor } from "./ui/nodeCard";
 import { ContentsPanel, type Entry } from "./Contents";
@@ -469,6 +470,7 @@ export function Canvas(props: {
   const staged = shown.frames.length + shown.items.filter((i) => i.kind === "stage").length;
   const allFolded = staged > 0 && shown.frames.length === 0;
   const plainViews = views.filter((v) => !v.canvas).length;
+  const hiddenViews = hiddenOnBlank(shown, views);
 
   return (
     <div ref={flow} {...stylex.props(styles.flow)}>
@@ -536,6 +538,16 @@ export function Canvas(props: {
           </Panel>
         )}
         {nodes.length > 0 && <ActivityPanel nodes={nodes} isOpen={activityOpen} onOpenChange={(open) => setPrefs({ activity: open })} onFocus={focus} />}
+        {/* No nodes, and the views it has hidden: a blank canvas would not say why. */}
+        {hiddenViews > 0 && (
+          <Panel position="top-center">
+            <Banner
+              status="info"
+              title={hiddenViews === 1 ? "No nodes yet, and this project's view is hidden" : `No nodes yet, and this project's ${hiddenViews} views are hidden`}
+              endContent={<Button size="sm" label="Show the views" icon={<IconWindow />} onClick={() => setPrefs({ views: true })} />}
+            />
+          </Panel>
+        )}
       </ReactFlow>
     </div>
   );
