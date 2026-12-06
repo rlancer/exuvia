@@ -37,6 +37,9 @@ import { CollapseInspector } from "./Overview";
 
 type Tab = "code" | "data" | "runs" | "history";
 
+/** A node's "timeline" events: how many there have been, and the run the last one was for. */
+export type Posted = { n: number; run: string | null };
+
 /**
  * The pane of the selected node. From the top: what it is (its name and
  * kind) and what can be done to it (Run, download, delete); its state and
@@ -47,8 +50,8 @@ export function Inspector(props: {
   node: GraphNode;
   nodes: GraphNode[];
   logs: Record<string, string>;
-  /** Goes up each time a run's posts are kept, which is after the run has finished. */
-  postTick: number;
+  /** This node's posts kept: each time a run of it posts, which is after the run has finished. */
+  posted?: Posted;
   dark: boolean;
   onDeleted: () => void;
   onAskAI: (prompt: string) => void;
@@ -67,7 +70,7 @@ export function Inspector(props: {
   /** Whether the Code tab has unsaved edits, for the others to see. */
   onEditing?: (editing: boolean) => void;
 }) {
-  const { node, logs, postTick, dark, onDeleted, onAskAI, onInstall, installing } = props;
+  const { node, logs, posted, dark, onDeleted, onAskAI, onInstall, installing } = props;
   // A viewer of a shared project reads the node but changes nothing (sharing.py).
   const { canEdit } = useAccess();
   const aiEnabled = props.aiEnabled && canEdit;
@@ -470,7 +473,7 @@ export function Inspector(props: {
           </div>
         )}
         {tab === "data" && <DataTab node={node} dark={dark} canPrompt={aiEnabled} />}
-        {tab === "runs" && <RunsTab node={node} logs={logs} postTick={postTick} />}
+        {tab === "runs" && <RunsTab node={node} logs={logs} posted={posted} />}
         {tab === "history" && (
           <HistoryBrowser
             filter={{ node: node.name }}
@@ -620,7 +623,7 @@ function postedText(posts: Post[]): string {
   return `Posted “${first.trim().slice(0, 80)}”${more}${view}${hidden}`;
 }
 
-function RunsTab({ node, logs, postTick }: { node: GraphNode; logs: Record<string, string>; postTick: number }) {
+function RunsTab({ node, logs, posted }: { node: GraphNode; logs: Record<string, string>; posted?: Posted }) {
   const [runs, setRuns] = useState<RunRow[]>([]);
   const [sel, setSel] = useState<string | null>(null);
   const [detail, setDetail] = useState<RunRow | null>(null);
@@ -632,8 +635,9 @@ function RunsTab({ node, logs, postTick }: { node: GraphNode; logs: Record<strin
     });
   }, [node.name, tick]);
   // What each run posted to the timeline (exuvia.post), by hand or not. A run's posts are kept after it
-  // has finished, with a line in its log, so they are read again when that happens (postTick), not only
-  // when the run ends: the node's own "posted" doesn't move for a post of a run by hand.
+  // has finished, with a line in its log, so they are read again when that happens (`posted`: a post of
+  // this node, not of another), not only when the run ends: the node's own "posted" doesn't move for a
+  // post of a run by hand.
   const [posts, setPosts] = useState<Map<string, Post[]>>(new Map());
   useEffect(() => {
     let live = true;
@@ -649,11 +653,14 @@ function RunsTab({ node, logs, postTick }: { node: GraphNode; logs: Record<strin
     return () => {
       live = false;
     };
-  }, [node.name, tick, postTick]);
+  }, [node.name, tick, posted?.n]);
+  // The picked run's detail, read again only when that run changed: its status, or a post of its own kept.
+  const selStatus = runs.find((r) => r.id === sel)?.status;
+  const selPosted = posted && posted.run === sel ? posted.n : 0;
   useEffect(() => {
     if (sel) api.runDetail(sel).then(setDetail);
     else setDetail(null);
-  }, [sel, tick, postTick]);
+  }, [sel, selStatus, selPosted]);
   if (!runs.length)
     return (
       <div {...stylex.props(styles.center)}>

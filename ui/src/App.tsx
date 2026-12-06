@@ -52,6 +52,7 @@ import { PresenceFaces } from "./Presence";
 import { onNode, others as othersOf, SESSION_ID, type PresenceSession } from "./presence";
 import { useAwake } from "./awake";
 import { shareProject } from "./share";
+import type { Posted } from "./Inspector";
 
 /** `#env` opens the Environment dialog; `#env=<NAME>` on that variable (the
  * link request_secret gives, so a person sets a secret the agent asked for). */
@@ -137,8 +138,8 @@ export function Workbench() {
   const [cfg, setCfg] = useState<{ ai_enabled: boolean; model: string } | null>(null);
   const [selected, setSelected] = useState<string | null>(start.node ?? null);
   const [logs, setLogs] = useState<Record<string, string>>({});
-  // Counts the "timeline" events: a run's posts are kept a moment after the run is seen to finish.
-  const [postTick, setPostTick] = useState(0);
+  // The "timeline" events, per node: a run's posts are kept a moment after the run is seen to finish.
+  const [posted, setPosted] = useState<Record<string, Posted>>({});
   const [flash, setFlash] = useState<Record<string, number>>({});
   const [newOpen, setNewOpen] = useState(false);
   // The agent panel: as it was left, else open where there is room beside the graph.
@@ -278,7 +279,7 @@ export function Workbench() {
     es.onmessage = (m) => {
       const e = JSON.parse(m.data);
       if (e.type === "graph" || e.type === "run" || e.type === "timeline" || e.type === "hello") refreshSoon();
-      if (e.type === "timeline") setPostTick((n) => n + 1);
+      if (e.type === "timeline" && e.node) setPosted((p) => ({ ...p, [e.node]: { n: (p[e.node]?.n ?? 0) + 1, run: e.run_id ?? null } }));
       if (e.type === "log") setLogs((l) => ({ ...l, [e.run_id]: (l[e.run_id] ?? "") + e.text }));
       if (e.type === "packages" || e.type === "hello") refreshPkgs();
       if (e.type === "env" || e.type === "hello") refreshEnv();
@@ -918,7 +919,7 @@ export function Workbench() {
                         node={sel}
                         nodes={nodes}
                         logs={logs}
-                        postTick={postTick}
+                        posted={posted[sel.name]}
                         dark={dark}
                         aiEnabled={aiOn}
                         onAskAI={askAI}
