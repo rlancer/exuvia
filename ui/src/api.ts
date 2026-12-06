@@ -1129,8 +1129,17 @@ export interface About {
   issues_url: string;
 }
 
-export const about = async (refresh = false) =>
-  (await sendTo("GET", refresh ? "/api/about?refresh=true" : "/api/about")).json() as Promise<About>;
+// The help menu and the agent panel both ask as the page opens: one request answers both.
+let aboutAsked: Promise<About> | null = null;
+
+export const about = async (refresh = false): Promise<About> => {
+  if (refresh) return (await sendTo("GET", "/api/about?refresh=true")).json() as Promise<About>;
+  if (!aboutAsked) {
+    aboutAsked = sendTo("GET", "/api/about").then((r) => r.json() as Promise<About>);
+    aboutAsked.then(() => (aboutAsked = null), () => (aboutAsked = null));
+  }
+  return aboutAsked;
+};
 
 /** Someone in the user list (`GET /api/users`, admins only). */
 export interface UserRow {

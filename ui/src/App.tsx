@@ -482,11 +482,15 @@ export function Workbench() {
   const [hubListing, setHubListing] = useState<HubListing | null>(null);
   const who = useMe();
   const hubAsked = useRef(false);
+  // Also the hub nav's listing (HubNav), so the page asks the hub once.
+  const loadHubListing = useCallback(() => {
+    hubApi.projects().then(setHubListing, () => setHubListing(null));
+  }, []);
   useEffect(() => {
     if (!HUB_PROJECT || (hubAsked.current && !menuOpen)) return;
     hubAsked.current = true;
-    hubApi.projects().then(setHubListing, () => setHubListing(null));
-  }, [menuOpen]);
+    loadHubListing();
+  }, [menuOpen, loadHubListing]);
   /** What the command menu lists: what can be done here, then every node, view, document and helper, and on a hub its other projects. */
   const commands = (): Command[] => {
     const out: Command[] = [];
@@ -637,7 +641,7 @@ export function Workbench() {
       )}
       <div {...stylex.props(styles.body)}>
         {/* On a hub, its left nav: home, admin and the other projects (HubNav.tsx). */}
-        {HUB_PROJECT && !embed && <HubNav place={{ page: "project", id: HUB_PROJECT }} />}
+        {HUB_PROJECT && !embed && <HubNav place={{ page: "project", id: HUB_PROJECT }} listing={hubListing} onChanged={loadHubListing} />}
         <div {...stylex.props(styles.content, !canEdit && styles.contentBanner)}>
           {!canEdit && <ViewOnlyBanner />}
 
