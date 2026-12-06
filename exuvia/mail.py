@@ -255,9 +255,6 @@ def _send(
                 on_sent(sorted(str(a) for a in refused))
             except Exception:  # noqa: BLE001 - nor may saying it went
                 pass
-    finally:
-        with _lock:
-            _threads.discard(threading.current_thread())
 
 
 def message(
@@ -299,17 +296,24 @@ def send(to: list[str] | str, subject: str, body: str, what: str = "a notificati
     addrs = [a for a in (to if isinstance(to, list) else [to]) if a and "@" in a]
     if r is None or not addrs:
         return False
-    return dispatch(r, message(r, list(dict.fromkeys(addrs)), subject, body), what)
+    _start(_send, r, message(r, list(dict.fromkeys(addrs)), subject, body), what)
+    return True
 
 
-def dispatch(r: Relay, msg: EmailMessage, what: str, on_error: Callable[[str], None] | None = None) -> bool:
-    """Hand ``msg`` to the relay on a thread of its own (see ``send``).
-    ``on_error`` hears why, if it could not be handed over."""
-    t = threading.Thread(target=_send, args=(r, msg, what, on_error), name="exuvia-mail")
+def _start(target: Callable[..., None], *args: Any) -> None:
+    """Run ``target`` on a mail thread of its own, which ``wait`` joins."""
+
+    def go() -> None:
+        try:
+            target(*args)
+        finally:
+            with _lock:
+                _threads.discard(threading.current_thread())
+
+    t = threading.Thread(target=go, name="exuvia-mail")
     with _lock:
         _threads.add(t)
     t.start()
-    return True
 
 
 def wait(timeout: float = TIMEOUT + 1) -> None:
@@ -1390,8 +1394,6 @@ class _Job:
             reason = f"{type(ex).__name__}: {ex}"
             self.log(f"{what} was not sent: {reason}")
             self.outcome(status="failed", error=f"not written: {reason}")
-            with _lock:
-                _threads.discard(threading.current_thread())
             return
         to = ", ".join(self.to)
 
@@ -1407,7 +1409,7 @@ class _Job:
                 self.log(f"the relay accepted {what} for {to}")
                 self.outcome(status="accepted")
 
-        _send(self.relay, msg, what, failed, sent)  # forgets this thread when done
+        _send(self.relay, msg, what, failed, sent)
 
 
 class Outcomes:
@@ -1526,10 +1528,7 @@ def send_run(ws: "Workspace", run_id: str, raw: Any, params: dict[str, Any]) -> 
                 ws=ws, relay=r, e=e, to=to, subject_prefix=subject_prefix, note=note, node=node, trigger=trigger,
                 params=params, ui=ui, views=views, log=log, outcome=outcome,
             )
-            t = threading.Thread(target=job.run, name="exuvia-mail")
-            with _lock:
-                _threads.add(t)
-            t.start()
+            _start(job.run)
             sent += 1
         return sent
     except Exception as e:  # noqa: BLE001 - the run succeeded; its emails are not the run
