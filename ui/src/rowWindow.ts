@@ -135,3 +135,20 @@ export function sizedWindow(o: { heights: number[]; scrollTop: number; viewport:
   for (let i = end; i < total; i++) padBottom += heights[i];
   return { start, end, padTop, padBottom };
 }
+
+/**
+ * The window `w` of a list whose rows are `heights` tall, grown to take in
+ * row `i` and every row between: what a list draws at once when Tab moves
+ * past its last row drawn (or Shift+Tab past its first), ahead of the scroll
+ * that follows (WindowedRows).
+ */
+export function windowWith(w: RowWindow, i: number, heights: number[]): RowWindow {
+  const start = Math.max(0, Math.min(w.start, i));
+  const end = Math.min(heights.length, Math.max(w.end, i + 1));
+  if (start === w.start && end === w.end) return w;
+  let padTop = 0;
+  for (let r = 0; r < start; r++) padTop += heights[r];
+  let padBottom = 0;
+  for (let r = end; r < heights.length; r++) padBottom += heights[r];
+  return { start, end, padTop, padBottom };
+}
