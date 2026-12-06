@@ -693,7 +693,8 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "handler": "_tool_run_node",
         "description": (
             "Run a node (and any stale upstream nodes). Returns the error and log tail on failure; on success "
-            "the output schema, row count and first rows (`parts`, by name, for several outputs). `params` "
+            "the output schema, row count and first rows (`parts`, by name, for several outputs), and `emails`: "
+            "what became of each `exuvia.email`, as read_run says. `params` "
             "overrides run parameters for this run (e.g. {\"as_of\": \"2026-03-02\"} to replay a past date). "
             "`full_refresh` (partitioned nodes only) rebuilds the output from empty. It waits up to "
             "`wait_seconds` (default 240, at most 900; 0 returns at once); a run still going then comes back as "

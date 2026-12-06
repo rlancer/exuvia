@@ -1690,7 +1690,8 @@ def morning_report(rolling_vol, sector_summary):
   news. The run's log says what went where, and why anything didn't.
 - **What became of each email is kept on its run**, apart from the run's
   own result: an email that fails never fails the run. `emails` on the run
-  (`GET /api/runs/{id}`, the agent's `read_run` and `list_runs`) lists
+  (`GET /api/runs/{id}`, the agent's `read_run`, `list_runs` and
+  `run_node`) lists
   each one's `subject`, `to` and `status`: `queued` once it is handed off,
   then `accepted` when the relay has taken it (any addresses it refused
   are in `refused`) or `failed` with the `error`; `not_sent`, with the

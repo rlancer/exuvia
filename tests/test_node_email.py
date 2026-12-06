@@ -160,6 +160,24 @@ def test_a_run_started_by_hand_emails_only_whoever_started_it(tmp_path, relay, e
     assert "no address is known for them" in ws.store.run(finals["report"]["id"])["log"]
 
 
+def test_run_node_says_what_became_of_the_emails(tmp_path, relay, env):  # noqa: F811
+    """The agent that runs a node to see what it emails reads it in run_node's
+    answer, as read_run's ``emails``, without another call."""
+    import asyncio
+
+    from exuvia.agent import Agent
+
+    agent = Agent(Workspace(project(tmp_path)))
+    run(agent.ws, ["level"])
+    relay.take()  # the cascade's
+    with auth.signed_in(Identity(user="ann", email="ann@example.com", method="headers")):
+        ok, text, _ = asyncio.run(agent._call("run_node", {"name": "report"}))
+    got = json.loads(text)
+    assert ok and got["emails"] == agent.ws.store.run(got["run_id"])["emails"]
+    assert [(e["subject"], e["to"]) for e in got["emails"]] == [("[test] Daily report 2026-03-02", ["ann@example.com"])]
+    assert [m["rcpt"] for m in relay.take()] == [["ann@example.com"]]
+
+
 @pytest.mark.parametrize("trigger", ["live", "backfill"])
 def test_a_live_refresh_or_a_backfill_emails_nothing(tmp_path, relay, env, trigger):  # noqa: F811
     ws = Workspace(project(tmp_path))
