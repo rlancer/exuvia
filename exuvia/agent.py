@@ -1108,6 +1108,49 @@ RUN_WAIT_MAX = 900  # the stdio relay's own timeout (mcp_server.REMOTE_TIMEOUT)
 RUNNING_LOG_LINES = 20
 RUN_TEXT_MAX = 20000  # characters of a read_run answer
 RUN_SOURCE_MAX = 8000
+ANSWER_MAX = 12000  # characters of a run_node or query_data answer
+
+
+def _leading_rows(rows: list[dict[str, Any]], budget: int) -> list[dict[str, Any]]:
+    """As many of ``rows``, from the first, as fit in ``budget`` characters of JSON."""
+    kept, used = [], 2
+    for r in rows:
+        used += len(json.dumps(r, default=str)) + 2
+        if used > budget:
+            break
+        kept.append(r)
+    return kept
+
+
+def _clipped(text: str) -> str:
+    """``text`` within ANSWER_MAX characters, saying where it was cut, so a
+    model never reads JSON that stops mid-value without a word."""
+    if len(text) <= ANSWER_MAX:
+        return text
+    keep = ANSWER_MAX - 80
+    return text[:keep] + f"\n(cut at {keep} of {len(text)} characters)"
+
+
+def _report_text(report: dict[str, Any]) -> str:
+    """run_node's answer as JSON within ANSWER_MAX characters: first rows
+    too wide to fit are cut to those that do, and it says how many it shows."""
+    text = json.dumps(report, default=str)
+    if len(text) <= ANSWER_MAX:
+        return text
+    report = json.loads(text)  # a copy to cut
+    holders = [h for h in (report, *(report.get("parts") or {}).values()) if isinstance(h, dict) and h.get("head")]
+    if holders:
+        rest = sum(len(json.dumps({**h, "head": [], "parts": None}, default=str)) for h in holders) + 200
+        if all(h is not report for h in holders):
+            rest += len(json.dumps({**report, "parts": None}, default=str))
+        budget = max(ANSWER_MAX - rest, 0) // len(holders)
+        for h in holders:
+            shown = _leading_rows(h["head"], budget)
+            if len(shown) < len(h["head"]):
+                h["head_note"] = f"the first {len(shown)} of {len(h['head'])} rows: they are wide; query_data reads more"
+                h["head"] = shown
+        text = json.dumps(report, default=str)
+    return _clipped(text)
 
 
 def _utc(ts: Any) -> str | None:
@@ -1622,9 +1665,9 @@ class Agent:
             queuing.cancel()
         done, _ = await asyncio.wait({task}, timeout=wait)
         if not done:
-            return True, json.dumps(_running_report(ws, target, queued), default=str)[:12000], {"node": target}
+            return True, _clipped(json.dumps(_running_report(ws, target, queued), default=str)), {"node": target}
         ok, report = await node_report(ws, target, params, task.result())
-        return ok, json.dumps(report, default=str)[:12000], {"node": target}
+        return ok, _report_text(report), {"node": target}
 
     async def _tool_query_data(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
         ws = self.ws
@@ -1633,8 +1676,15 @@ class Agent:
         except Exception as e:  # noqa: BLE001 - duckdb, parameter and SQL errors go back to the model
             return False, f"{type(e).__name__}: {e}", {}
         cols = [c["name"] for c in res["columns"]]
-        text = json.dumps([dict(zip(cols, r, strict=True)) for r in res["rows"]], default=str)[:12000]
-        if res.get("truncated"):
+        rows = [dict(zip(cols, r, strict=True)) for r in res["rows"]]
+        shown = _leading_rows(rows, ANSWER_MAX - 200)
+        text = json.dumps(shown, default=str)
+        if len(shown) < len(rows):
+            text += (
+                f"\n(the first {len(shown)} of {len(rows)}{'+' if res.get('truncated') else ''} rows: they are wide. "
+                "Select fewer columns, or aggregate, count or filter in SQL)"
+            )
+        elif res.get("truncated"):
             text += (
                 f"\n(the first {len(res['rows'])} rows: more follow. Aggregate, count or filter in SQL rather "
                 "than reading them all)"

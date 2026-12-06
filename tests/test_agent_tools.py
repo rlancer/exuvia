@@ -50,6 +50,24 @@ def test_write_run_query_roundtrip(tmp_path):
     assert names["total"]["state"] == "fresh" and names["nums"]["kind"] == "python"
 
 
+def test_wide_rows_are_cut_to_whole_rows_and_say_so(tmp_path):
+    """run_node and query_data answer at most 12,000 characters: wide rows used
+    to be cut mid-value, leaving JSON that does not parse and no word why."""
+    agent = Agent(Workspace(tmp_path))
+    wide = SRC.replace(
+        'return pd.DataFrame({"n": [1, 2, 3]})',
+        'return pd.DataFrame({f"column_{i}": ["some text value"] * 60 for i in range(80)})',
+    )
+    call(agent, "write_node", {"name": "wide", "kind": "python", "source": wide})
+    ok, text, _ = call(agent, "run_node", {"name": "wide"})
+    out = json.loads(text)
+    assert ok and len(text) <= 12000 and out["rows"] == 60
+    assert 0 < len(out["head"]) < 8 and out["head_note"].startswith(f"the first {len(out['head'])} of 8 rows")
+    ok, text, _ = call(agent, "query_data", {"sql": "select * from wide"})
+    rows, note = text.rsplit("\n", 1)
+    assert ok and len(text) <= 12000 and note.startswith(f"(the first {len(json.loads(rows))} of 50+ rows: they are wide")
+
+
 def test_failures_come_back_to_the_model(tmp_path):
     agent = Agent(Workspace(tmp_path))
     bad = SRC.replace('return pd.DataFrame({"n": [1, 2, 3]})', "return undefined_name")
