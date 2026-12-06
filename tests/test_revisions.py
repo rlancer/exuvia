@@ -158,6 +158,9 @@ def test_a_project_name_is_one_trimmed_line(backend, tmp_path):
         with pytest.raises(ValueError):
             ws.set_settings(name=bad)
     assert ws.project.name == "Spaced out"
+    ws.set_settings(name="\u200b\ufeff")  # nothing visible: back to the id
+    assert ws.project.name == "p"
+    ws.set_settings(name="Spaced out")
     ws.set_settings(name="   ")  # back to the id
     assert ws.project.name == "p" and "name" not in json.loads((ws.project.root / "exuvia.json").read_text())
 

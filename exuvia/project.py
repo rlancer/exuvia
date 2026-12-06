@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import unicodedata
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, tzinfo
 from pathlib import Path
@@ -273,6 +274,8 @@ def clean_name(name: str) -> str:
     means none (the project shows its id). ValueError for one longer than
     NAME_MAX or with a line break or other control character in it."""
     name = name.strip()
+    if all(unicodedata.category(c) in ("Cf", "Zs") for c in name):  # nothing visible (U+200B, U+FEFF): none
+        return ""
     if _NAME_BAD.search(name):
         raise ValueError("a project name is one line, without tabs or control characters")
     if len(name) > NAME_MAX:
