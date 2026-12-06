@@ -503,6 +503,7 @@ def hub_instructions(url: str, projects: list[dict[str, Any]] | str) -> str:
         "works in. When neither says which project and the hub has more than one, ask the user which one "
         "(list its projects for them) before you call any project tool: never pick one yourself, and "
         "never the first one listed just because it is first. With exactly one project, use it. "
+        "When the user asks, create_project makes a project and fork_project copies one's code into a new one. "
         "You can also organize the hub as the person you sign in as, when they ask: groups (list_groups, "
         "create_group, set_group_member, ...), which group a project is in (set_project_group) and who a project "
         "is shared with (get_project_sharing, set_project_member, set_project_access; list_people finds someone). "
