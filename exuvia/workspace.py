@@ -67,7 +67,7 @@ from .presence import Presence
 from . import runners as runners_mod
 from .executor import CappedLog, ExecRequest, ExecResult, LocalExecutor, make_executor
 from .pool import WarmPool
-from .notify import failure_webhook, payload, send
+from .notify import failure_webhook, payload, reports, send
 from .node_outputs import NodeOutputsMixin
 from .npm import Npm
 from .packages import Packages, missing_package
@@ -1308,14 +1308,14 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin):
         try:
             if hook is not None:
                 url, triggers = hook
-                if triggers is None or run.get("trigger") in triggers:
+                if reports(triggers, run.get("trigger")):
                     send(url, payload(self.project.name, run, link))
         except Exception as e:  # noqa: BLE001 - nor may one channel's failure stop the other
             print(f"exuvia: failure webhook skipped for run {run_id}: {e}", file=sys.stderr)
         try:
             if emails is not None:
                 to, triggers = emails
-                if triggers is None or run.get("trigger") in triggers:
+                if reports(triggers, run.get("trigger")):
                     ui = f"{base}{self.api_prefix.removesuffix('api')}" if base else None
                     mail.run_failed(to, self.project.name, run, ui=ui, api=link)
         except Exception as e:  # noqa: BLE001 - nor may one channel's failure stop the other

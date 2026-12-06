@@ -3425,7 +3425,8 @@ skip their backlog. Replay any other missed dates with `POST /api/backfill`
 
 Give a project a webhook and exuvia POSTs JSON to
 it when a scheduled or cascade run fails (manual runs have someone watching
-them; skipped downstream nodes are not reported, only the node that broke):
+them, and so does a cascade one of them sets off; skipped downstream nodes are
+not reported, only the node that broke):
 
 ```json
 { "failure_webhook": "https://hooks.slack.com/services/T000/B000/XXXX" }
@@ -3438,8 +3439,11 @@ them; skipped downstream nodes are not reported, only the node that broke):
 `triggers` is `"all"` or a list of `schedule`, `cascade`, `manual`,
 `backfill`, `live` and `cli` (default `["schedule", "cascade"]`). `cli` is
 `exuvia run`: a project run from cron that way reports its failures only
-with `cli` in the list (or `"all"`). `EXUVIA_FAILURE_WEBHOOK` (and
-`EXUVIA_FAILURE_TRIGGERS`, comma-separated) set one for every project on a
+with `cli` in the list (or `"all"`). By default a cascade is reported as
+the run that set it off, as it emails and posts: after a schedule, a push or
+`exuvia run`, not after a run someone started in the workbench, the agent or
+the API. A list that names `cascade` reports every cascade.
+`EXUVIA_FAILURE_WEBHOOK` (and `EXUVIA_FAILURE_TRIGGERS`, comma-separated) set one for every project on a
 host or hub; a project's own `failure_webhook` wins, and `false` turns it off
 for that project. The webhook URL is often a secret, and `exuvia.json` is kept
 in code revisions and usually committed, so prefer the env var for those.

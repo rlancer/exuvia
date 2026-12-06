@@ -10,7 +10,11 @@ or for a whole host with ``EXUVIA_FAILURE_WEBHOOK`` (and optionally
 false`` turns the host's webhook off for one project.
 
 By default only scheduled and cascade failures are sent: a manual run has
-someone watching it. Delivery is one POST on a short-lived thread with a short
+someone watching it. A cascade is reported as the run that set it off
+(``timeline.as_trigger``), as it emails and posts: after a schedule, a push
+or ``exuvia run`` as a cascade, after someone's run in the workbench, the
+agent or the API as that run (so not by default). A ``triggers`` list that
+names ``cascade`` reports every cascade (``reports``). Delivery is one POST on a short-lived thread with a short
 timeout, so it never holds up the run; a failed delivery is printed to stderr
 and dropped (no retries).
 """
@@ -24,6 +28,8 @@ from datetime import datetime, timezone
 from typing import Any
 
 import httpx
+
+from .timeline import as_trigger
 
 DEFAULT_TRIGGERS = frozenset({"schedule", "cascade"})
 TIMEOUT = 5.0
@@ -43,6 +49,20 @@ def _triggers(value: Any) -> frozenset[str] | None:
         value = [t.strip() for t in value.split(",")]
     names = frozenset(str(t).strip() for t in value if str(t).strip())
     return None if "all" in names else names or DEFAULT_TRIGGERS
+
+
+def reports(triggers: frozenset[str] | None, trigger: str | None) -> bool:
+    """Whether a failed run with ``trigger`` is reported to a channel (the
+    webhook, the failure email) that reports ``triggers`` (None: every run).
+    Called in the run's task, where a cascade knows the run it follows."""
+    if triggers is None:
+        return True
+    own = trigger or "manual"
+    # A list someone wrote means what it says: "cascade" is every cascade.
+    # The default goes by the run a cascade follows.
+    if triggers is not DEFAULT_TRIGGERS and own in triggers:
+        return True
+    return as_trigger(own) in triggers
 
 
 def failure_webhook(config: dict[str, Any]) -> tuple[str, frozenset[str] | None] | None:
