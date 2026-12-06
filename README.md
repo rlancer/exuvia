@@ -5139,6 +5139,9 @@ exuvia/
   cli.py        the `exuvia` command; envcli.py (`exuvia env`), toolcli.py (`exuvia tool`), mirror.py (`exuvia mirror`)
   project.py    static graph discovery (ast / SQL identifiers), view manifests, stages
   workspace.py  control plane: freshness, run orchestration, cascade, scheduler, watcher
+  revisions.py  the workspace's code history: saved versions of a project's files, tags, restores
+  views.py      the workspace's views: their state, what browsers report, scripts replayed in them, their files
+  node_outputs.py  the workspace's stored outputs: their files, partition commits, preview, stats, SQL over them
   executor.py   Executor interface: LocalExecutor (warm pool) + RemoteExecutor (HTTP client)
   executor_service.py  `exuvia executor` HTTP service
   pool.py       pre-warmed single-use worker processes
@@ -5169,6 +5172,7 @@ exuvia/
   rowfilter.py  a table's filter from a prompt: the model writes the SQL condition, checked against the table
   docs.py, about.py, feedback.py  the agent's `docs`, `version` and `report_issue`
   server.py     FastAPI routes + SSE + static UI; serving.py runs it under uvicorn
+  routes_*.py   server.py's routes by area: routes_project (settings, code), _runs, _data (outputs, SQL), _views (and the timeline), _auth (sign-in), _agent_mcp, _runners, _hub, _sharing (and groups), _apps (app hosts); routes_base what they share
   connectors/   data-source helpers nodes can import
 ui/             React + Astryx (components) + StyleX (styles) + React Flow + CodeMirror + Vega-Lite; ui/AGENTS.md says how it is built
 ui/src/views/   views runtime (sandboxed iframe), its postMessage protocol and the page's side of it

@@ -121,7 +121,7 @@ TABLES = {
     # tag is deleted and made again instead, so a name always meant one thing.
     "code_tags": """create table if not exists code_tags (
     project text not null default '',
-    name text not null,        -- v1, q3-review, ...: one per project (see workspace.TAG_NAME)
+    name text not null,        -- v1, q3-review, ...: one per project (see revisions.TAG_NAME)
     revision text not null,    -- code_revisions.id: the last revision of the save it was made at
     message text,              -- what it marks, in words
     author text,               -- the signed-in person who made it, by name (see auth.py)

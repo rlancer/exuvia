@@ -20,7 +20,7 @@ the CLI reads those at start, and ``relay()`` reads them too when exuvia was
 started some other way. A message about a setting names the setting and the
 file, never what is in them.
 
-What is sent (hub_* by server.py, failed runs and what nodes send by
+What is sent (hub_* by routes_sharing.py, failed runs and what nodes send by
 workspace.py):
 
 * **Shared with you.** A project or group shared with someone by name or by
@@ -401,7 +401,7 @@ def access_requested(
 
 
 class HubNotices:
-    """The emails the hub's sharing routes send (server.py), worked out from
+    """The emails the hub's sharing routes send (routes_sharing.py), worked out from
     the user list. Each method sends nothing when email is off and never
     raises: the change it reports is already made."""
 

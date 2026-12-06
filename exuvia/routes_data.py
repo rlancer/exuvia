@@ -1,0 +1,351 @@
+"""The project routes that read outputs: a node's data, statistics,
+partitions and downloads, the stored artifact files, and SQL over every
+output (``/query``, the SQL editors' catalog, a query's download and a
+filter written from a prompt). Added to ``project_router`` (server.py) by
+``data_routes`` and ``query_routes``; the export helpers here are shared
+with the views' routes (routes_views.py)."""
+
+from __future__ import annotations
+
+import json
+from typing import Any, Callable
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+
+from . import llm, rowfilter, sqlcatalog
+from .arrowstream import ArrowStream, wants_arrow
+from .exports import ExportError, check_format, file_response, file_stem, json_response, slug, table_response
+from .http_util import (
+    ARTIFACT_KINDS, ARTIFACT_MEDIA_TYPES, FastJSON, arrow_response, need_partitioned, partition_range, query_params,
+    resolve_params,
+)
+from .outputs import json_limit, say_truncated
+from .routes_base import Ctx, _need
+from .workspace import Workspace
+
+
+class QueryReq(BaseModel):
+    sql: str
+    limit: int | None = Field(None, ge=0)
+    offset: int = Field(0, ge=0)
+    params: dict[str, Any] | None = None
+
+
+class FilterReq(BaseModel):
+    prompt: str = Field(min_length=1, max_length=rowfilter.PROMPT_MAX)  # the rows wanted, in words
+    part: str | None = None  # one output of a node with several
+    params: dict[str, Any] | None = None
+
+
+class QueryExport(BaseModel):
+    sql: str
+    params: dict[str, Any] | None = None
+    format: str = "csv"  # csv | xlsx | parquet | json
+    filename: str | None = None  # without the extension; default "query"
+
+
+def _export_format(fmt: str, allow_zip: bool = False) -> str:
+    if allow_zip and (fmt or "").lower() == "zip":
+        return "zip"
+    try:
+        return check_format(fmt)
+    except ExportError as e:
+        raise HTTPException(e.status, str(e)) from e
+
+
+def _table_export(stream: ArrowStream, fmt: str, stem: str) -> Any:
+    try:
+        return table_response(stream, fmt, stem)
+    except ExportError as e:
+        raise HTTPException(e.status, str(e)) from e
+
+
+def _stream_meta(stream: ArrowStream) -> dict[str, Any]:
+    """What ``preview_arrow`` put in the stream's metadata (run id, parameters, ...)."""
+    raw = (stream.schema.metadata or {}).get(b"exuvia")
+    return json.loads(raw) if raw else {}
+
+
+def _export_output(
+    ws: Workspace,
+    name: str,
+    fmt: str,
+    params: dict[str, Any],
+    run_id: str | None,
+    part: str | None,
+    filename: str | None = None,
+    partitions: tuple[str | None, str | None] | None = None,
+) -> Any:
+    """A node's output as a download: a table in ``fmt``; a JSON output as
+    .json; a node with several outputs as the stored zip of all of them
+    (``fmt`` zip) or, with ``part``, one of them like an output of its own.
+    ``partitions`` keeps a range of a partitioned output's partitions."""
+    fmt = _export_format(fmt, allow_zip=True)
+    need_partitioned(ws, name, partitions, run_id)
+    stream = (
+        None if fmt == "zip"
+        else ws.preview_arrow(name, params=params, run_id=run_id, part=part, partitions=partitions)
+    )
+    if stream is not None:
+        return _table_export(stream, fmt, filename or file_stem(name, part, _stream_meta(stream).get("run_params")))
+    try:
+        out = ws.preview(name, limit=0, params=params, run_id=run_id, part=part, partitions=partitions)
+    except KeyError as e:
+        raise HTTPException(404, str(e.args[0])) from e
+    kind = out.get("kind")
+    if kind == "table" and out.get("partition_by") and fmt != "zip":
+        raise HTTPException(404, f"{name}'s output has no rows{' in those partitions' if partitions else ''} yet")
+    stem = filename or file_stem(name, part, out.get("run_params"))
+    if kind == "json":
+        if fmt != "json":
+            raise HTTPException(400, f"{name}'s output is JSON, not a table: download it as json")
+        return json_response(out.get("value"), stem)
+    if kind == "multi":
+        run = ws.store.run(out["run_id"]) if out.get("run_id") else None
+        found = ws.artifact_file(name, run["artifact_id"]) if run and run.get("artifact_id") else None
+        if fmt == "zip" and found is not None:
+            return file_response(found[0], ARTIFACT_MEDIA_TYPES["multi"], f"{slug(stem)}.zip")
+        names = ", ".join(p["name"] for p in out.get("parts") or [])
+        raise HTTPException(400, f"{name} has several outputs ({names}): pick one with part, or download them all as zip")
+    if kind == "table" and fmt == "zip":
+        raise HTTPException(400, "zip is for a node with several outputs: pick csv, xlsx, parquet or json")
+    raise HTTPException(404, f"{name} has no output yet for these parameters")
+
+
+def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]:
+    """Add the routes that read a node's output to ``r``. Returns the
+    ``/nodes/{name}/data`` route's function, which the views' and the
+    timeline's data routes answer with."""
+    @r.get("/nodes/{name}/data", response_model=None)
+    def data(
+        request: Request,
+        name: str,
+        limit: int | None = Query(None, ge=0),
+        offset: int = Query(0, ge=0),
+        params: str | None = None,
+        run_id: str | None = None,
+        part: str | None = None,
+        partitions: str | None = None,
+        format: str | None = None,
+        ctx: Ctx = Depends(get_ctx),
+    ) -> Any:
+        """A node's output. JSON: the first ``limit`` rows (200 unless given,
+        5000 at most), with ``limit``, ``truncated`` (more rows follow) and,
+        when it is, a ``note`` naming ``/export``, which has every row; a
+        ``format`` (csv, xlsx, parquet, json) answers as ``/export`` does.
+        With ``Accept: application/vnd.apache.arrow.stream`` a
+        table output is an Arrow stream of every row, or of ``limit`` rows
+        when given; an output that is not a table is still answered as JSON.
+        A node with several outputs answers ``kind: multi`` and its
+        ``parts``; ``part`` picks one, which is then answered like an output
+        of its own. For a partitioned output, ``partitions`` (``lo..hi``,
+        either end optional, or one value) keeps those partitions and reads
+        only the files that hold them."""
+        _need(ctx.ws, name)
+        resolved = resolve_params(ctx.ws, query_params(params))
+        rng = partition_range(partitions)
+        if format is not None:
+            # A guess at the whole output (`/data?format=parquet`) gets it, not 200 rows of JSON.
+            return _export_output(ctx.ws, name, format, resolved, run_id, part, None, rng)
+        need_partitioned(ctx.ws, name, rng, run_id)
+        if wants_arrow(request.headers.get("accept")):
+            stream = ctx.ws.preview_arrow(
+                name, limit=limit, offset=offset, params=resolved, run_id=run_id, part=part, partitions=rng
+            )
+            if stream is not None:
+                return arrow_response(stream)
+        rows = json_limit(limit, 200)
+        try:
+            res = ctx.ws.preview(
+                name, limit=rows, offset=offset, params=resolved, run_id=run_id, part=part, partitions=rng, raw=True
+            )
+        except KeyError as e:
+            raise HTTPException(404, str(e.args[0])) from e
+        return FastJSON(say_truncated(res, limit, rows, offset, _export_route(request.url.path)))
+
+    def _export_route(data_path: str) -> str | None:
+        """The download route beside ``data_path``, a node's or a view's
+        ``/data`` route, which has every row; None for a timeline post's,
+        which has none."""
+        if "/timeline/" in data_path:
+            return None
+        export = data_path[: -len("/data")] if data_path.endswith("/data") else data_path
+        return f"GET {export}/export?format=parquet"
+
+    @r.get("/nodes/{name}/stats")
+    def node_stats(
+        name: str,
+        params: str | None = None,
+        run_id: str | None = None,
+        part: str | None = None,
+        ctx: Ctx = Depends(get_ctx),
+    ) -> dict[str, Any]:
+        """A table output's overview, from its Parquet footers alone (no row
+        is read): ``rows``, ``files``, ``row_groups``, ``bytes`` on disk,
+        ``uncompressed_bytes``, ``compression``, ``created_by``, and
+        ``columns``, each with its ``type``, ``nulls``, ``min``, ``max`` and
+        ``bytes``. A figure the writer did not record is null. ``part`` picks
+        one output of a node with several. 404 when it is not a table."""
+        _need(ctx.ws, name)
+        out = ctx.ws.table_stats(name, resolve_params(ctx.ws, query_params(params)), run_id, part)
+        if out is None:
+            raise HTTPException(404, f"{name} has no table output{f' {part!r}' if part else ''} for these parameters")
+        return out
+
+    @r.get("/nodes/{name}/partitions")
+    def partitions_of(
+        name: str, params: str | None = None, run_id: str | None = None, ctx: Ctx = Depends(get_ctx)
+    ) -> dict[str, Any]:
+        """A partitioned output's manifest: ``partitions`` (each value with
+        the digest of its rows and its row count) and ``files``, the Parquet
+        chunks that hold them, each readable at
+        ``/artifacts/{name}/{artifact_id}.parquet``. ``artifact_id`` is the
+        output's id, which changes only when its data does. 404 for an
+        output that isn't partitioned."""
+        _need(ctx.ws, name)
+        out = ctx.ws.partitions_of(name, resolve_params(ctx.ws, query_params(params)), run_id)
+        if out is None:
+            raise HTTPException(404, f"{name} has no partitioned output for these parameters")
+        return out
+
+    @r.get("/nodes/{name}/export", response_model=None)
+    def export_node(
+        name: str,
+        format: str = "csv",
+        params: str | None = None,
+        run_id: str | None = None,
+        part: str | None = None,
+        filename: str | None = None,
+        partitions: str | None = None,
+        ctx: Ctx = Depends(get_ctx),
+    ) -> Any:
+        """A node's whole output as a file to save: ``format`` csv, xlsx,
+        parquet or json for a table (json only for a JSON output), or zip for
+        every output of a node with several. ``params``, ``run_id`` and
+        ``part`` pick the output as for ``GET /nodes/{name}/data``.
+        ``filename`` (no extension) names the download; the default is the
+        node's name and the run's parameter values. Excel takes at most one
+        sheet's 1,048,575 rows: a bigger table is a 413."""
+        _need(ctx.ws, name)
+        return _export_output(
+            ctx.ws, name, format, resolve_params(ctx.ws, query_params(params)), run_id, part, filename,
+            partition_range(partitions),
+        )
+
+    @r.api_route("/artifacts/{node}/{filename}", methods=["GET", "HEAD"], response_model=None)
+    def artifact(node: str, filename: str, ctx: Ctx = Depends(get_ctx)) -> FileResponse:
+        """The stored file of one output, ``<artifact_id>.parquet``,
+        ``<artifact_id>.json`` or ``<artifact_id>.zip`` (several outputs),
+        or one chunk of a partitioned output (``GET /nodes/{node}/partitions``
+        lists them), byte for byte. An artifact id names its
+        content, so the answer never changes and can be cached for good;
+        ``Range`` requests are honoured, which lets a client read part of a
+        Parquet file."""
+        artifact_id, _, ext = filename.rpartition(".")
+        kind = ARTIFACT_KINDS.get(ext)
+        found = ctx.ws.artifact_file(node, artifact_id) if kind and artifact_id else None
+        if found is None or found[1] != kind:
+            raise HTTPException(404, f"no output {filename} of {node}")
+        return FileResponse(
+            found[0],
+            media_type=ARTIFACT_MEDIA_TYPES[kind],
+            headers={"Cache-Control": "private, max-age=31536000, immutable", "ETag": f'"{artifact_id}"'},
+        )
+
+    @r.api_route("/artifacts/{node}/{artifact_id}/{filename}", methods=["GET", "HEAD"], response_model=None)
+    def artifact_part(node: str, artifact_id: str, filename: str, ctx: Ctx = Depends(get_ctx)) -> FileResponse:
+        """One part of an output with several (``<artifact_id>.zip``), as a
+        file of its own: ``<part>.parquet`` or ``<part>.json``. Cached like
+        the whole artifact, since the id names the content of every part."""
+        part, _, ext = filename.rpartition(".")
+        kind = ARTIFACT_KINDS.get(ext)
+        found = ctx.ws.artifact_file(node, artifact_id, part=part) if kind in ("table", "json") and part else None
+        if found is None or found[1] != kind:
+            raise HTTPException(404, f"no output {artifact_id}/{filename} of {node}")
+        return FileResponse(
+            found[0],
+            media_type=ARTIFACT_MEDIA_TYPES[kind],
+            headers={"Cache-Control": "private, max-age=31536000, immutable", "ETag": f'"{artifact_id}/{part}"'},
+        )
+
+    return data
+
+
+def query_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
+    """Add the SQL routes to ``r``."""
+    @r.post("/query", response_model=None)
+    def query(body: QueryReq, request: Request, ctx: Ctx = Depends(get_ctx)) -> Any:
+        """DuckDB SQL over every node's output. JSON: the first ``limit`` rows
+        (500 unless given, 5000 at most). With
+        ``Accept: application/vnd.apache.arrow.stream``: an Arrow stream of
+        every row, or of ``limit`` rows when given. ``offset`` skips rows
+        first, to read a result a page at a time: each page runs the query
+        again, so pages only agree when its order is fixed (an ORDER BY that
+        leaves no ties, or none at all over one table)."""
+        try:
+            if wants_arrow(request.headers.get("accept")):
+                return arrow_response(
+                    ctx.ws.query_arrow(body.sql, limit=body.limit, params=body.params, offset=body.offset)
+                )
+            rows = json_limit(body.limit, 500)
+            res = ctx.ws.query(body.sql, limit=rows, params=body.params, offset=body.offset, raw=True)
+            return FastJSON(say_truncated(res, body.limit, rows, body.offset, "POST /api/query/export"))
+        except Exception as e:
+            raise HTTPException(400, f"{type(e).__name__}: {e}") from e
+
+    @r.get("/sql/tables")
+    def sql_tables(params: str | None = None, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """The tables ``POST /query`` can read for ``params`` (JSON), with
+        their columns: ``{"tables": [{schema, name, columns: [{name,
+        type}]}]}``, for the SQL editors to complete."""
+        try:
+            return {"tables": ctx.ws.sql_tables(query_params(params))}
+        except Exception as e:
+            raise HTTPException(400, f"{type(e).__name__}: {e}") from e
+
+    @r.get("/sql/dictionary")
+    def sql_dictionary(ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """DuckDB's functions (with their signatures and documentation),
+        keywords and type names, for the SQL editors to complete. The same
+        for every project of this server."""
+        return sqlcatalog.dictionary()
+
+    @r.post("/query/export", response_model=None)
+    def query_export(body: QueryExport, ctx: Ctx = Depends(get_ctx)) -> Any:
+        """``POST /query``'s whole result as a file to save, in ``format``
+        csv, xlsx, parquet or json; ``filename`` (no extension) names it."""
+        fmt = _export_format(body.format)
+        try:
+            stream = ctx.ws.query_arrow(body.sql, params=body.params)
+        except Exception as e:
+            raise HTTPException(400, f"{type(e).__name__}: {e}") from e
+        return _table_export(stream, fmt, body.filename or "query")
+
+    @r.post("/nodes/{name}/filter")
+    def filter_from_words(name: str, body: FilterReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """The SQL condition that keeps the rows ``prompt`` describes of
+        ``name``'s table output (``part`` picks one output of a node with
+        several): ``{"where": ...}``, written by the model the agent uses
+        (rowfilter.py) and checked against the table, to filter by in
+        ``POST /query``. The model is sent the table's columns, its first
+        rows and the values of the text columns that have few. 400 with no
+        model configured or no such table, 422 when the request is not a
+        filter or the model's condition does not run, 502 when the model
+        cannot be reached. For editors, as the agent is: it spends the
+        model's budget."""
+        _need(ctx.ws, name)
+        if not ctx.agent.enabled:
+            raise HTTPException(400, "No model is configured: set ANTHROPIC_API_KEY or OPENROUTER_API_KEY (or PORTKEY_API_KEY with EXUVIA_MODEL) to filter with a prompt.")
+        if not body.prompt.strip():
+            raise HTTPException(422, "say which rows to keep")
+        try:
+            where = rowfilter.condition(ctx.ws, name, body.prompt, body.part, body.params)
+        except rowfilter.FilterError as e:
+            raise HTTPException(422, str(e)) from e
+        except llm.LLMError as e:
+            raise HTTPException(502, str(e)) from e
+        except Exception as e:
+            raise HTTPException(400, f"{type(e).__name__}: {e}") from e
+        return {"where": where}

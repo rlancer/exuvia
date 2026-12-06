@@ -3,7 +3,7 @@
 ``EXUVIA_AUTH`` picks how people are identified:
 
 * ``token`` (the default): no per-person identity. ``EXUVIA_API_TOKEN``, when
-  set, is a shared secret every caller presents (see ``server.py``).
+  set, is a shared secret every caller presents (see ``routes_auth.py``).
 * ``headers``: a proxy in front of exuvia (an SSO gateway, oauth2-proxy, an
   ingress with auth) has already signed the person in and passes who they are
   in request headers: ``EXUVIA_AUTH_USER_HEADER`` (default

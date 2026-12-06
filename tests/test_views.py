@@ -720,7 +720,7 @@ def test_a_script_is_checked_before_it_is_sent_anywhere():
 def test_a_script_is_replayed_by_an_open_workbench_and_the_agent_reads_what_it_did(tmp_path, monkeypatch):
     """interact_view: the server asks the open pages (a view_task event), the
     first to claim the script runs it in the view and posts what happened."""
-    import exuvia.workspace as ws_mod
+    import exuvia.views as ws_mod
 
     monkeypatch.setattr(ws_mod, "VIEW_TASK_CLAIM_S", 0.6)
     monkeypatch.setattr(ws_mod, "VIEW_TASK_RUN_S", 1.0)
