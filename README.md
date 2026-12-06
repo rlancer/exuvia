@@ -1077,7 +1077,8 @@ with their SQL) and that frame's console.
 
 A selector is CSS, or `text=Run` for the innermost element that says so; a
 place is `[x, y]` within the element, in pixels or as a share (`"25%"`).
-The first step that fails ends the script. `eval` sees `charts`, each Vega
+The first step that fails ends the script, and the steps have 40 seconds
+in all (past that the tool answers with no step results). `eval` sees `charts`, each Vega
 chart on the page as `{el, view, spec, vgSpec}`:
 
 ```json
@@ -1132,7 +1133,10 @@ an opaque origin, so no cookies, no API token and no access to the page. The
 frame fetches nothing at all: its Content-Security-Policy names no URL
 (`default-src 'none'`, `connect-src 'none'`, images and fonts only from
 `data:`/`blob:`) and lets only its own bootstrap script run (by nonce), plus
-code that script evaluates. The page fetches the runtime once and posts its
+code that script evaluates. Nor can its code send the frame to another
+address (`location.href = "https://…"`, which would carry data out in the
+URL): the workbench's own policy (`frame-src 'none'`) lets the frame hold
+only its `srcdoc`. The page fetches the runtime once and posts its
 source to the bootstrap. (Chromium does not let an opaque-origin frame load
 scripts from a local server anyway, so `<script src>` from the frame would
 fail for `exuvia serve` on localhost.) The view's only way to data is asking
@@ -1184,7 +1188,7 @@ export default function App() {
 | `useView()`, `useDark()` | the view's name, title and reads; whether the page is in dark mode |
 | `useRefreshing(node?)` | true while a node the view reads (or `node`) is being re-run, such as a live node refreshing as the view opened; the hooks keep the data they have until the new output lands |
 | `download(node \| {sql}, format, filename?)` | save a read node's whole output (`download("prices", "xlsx")`) or a query's whole result (`download({sql: "select …"}, "csv")`) as a file: `csv`, `xlsx`, `parquet` or `json`, for the parameters the view shows. The frame cannot save files itself, so the page does |
-| `<Link to="doc:backtest">`, `open(to)` | a link out of the view to a project document, a node (`node:risk_model`) or another view (`view:status_board`); `open` also takes `{doc: "backtest"}` and the like. It does what a `[[doc:…]]` link in a document does: the workbench switches to it. In a view shown as an app, another view replaces this one and a node or document opens the workbench there. A plain `<a href>` does nothing, since the sandbox may not navigate the page; `open` rejects when the project has no such thing |
+| `<Link to="doc:backtest">`, `open(to)` | a link out of the view to a project document, a node (`node:risk_model`) or another view (`view:status_board`); `open` also takes `{doc: "backtest"}` and the like. It does what a `[[doc:…]]` link in a document does: the workbench switches to it. In a view shown as an app, another view replaces this one and a node or document opens the workbench there. A plain `<a href>` leads nowhere, since the sandbox may not navigate the page and the frame may not leave its view; `open` rejects when the project has no such thing |
 | `useDoc(name)`, `doc(name)` | a project document's Markdown, `{name, title, text}`, for a document listed in `docs` in the view.json; read when the view opens |
 | `useSession()`, `session()` | who is looking and where: `user`, `role`, `link`, `project`, `hub`, `surface`, `address` and `actions` (below) |
 | `copyLink()`, `share()`, `run(nodes?)` | ask the page to copy the view's link, open the Share dialog, or run read nodes once the person confirms; each needs its name in `actions` in the view.json and a click (below) |
@@ -1735,8 +1739,9 @@ read-only, that lasts five minutes and is revoked once the picture is taken
 (it shows among the project's links meanwhile); a single project with
 `EXUVIA_API_TOKEN` lets it in with the token. A DevTools port has no
 password of its own: keep it on a private network, reachable from the
-server only. A view that imports npm packages needs the browser to reach
-their CDN, as anyone's browser does. Opening a view re-runs the live nodes
+server only. A view's npm packages come from the server too (see
+[npm packages for views](#npm-packages-for-views)), so the browser needs to
+reach the server and nothing else. Opening a view re-runs the live nodes
 it reads, as anyone's opening it does. Text in a view is set in the fonts
 the browser has (the headless shell has DejaVu), so it can differ a little
 from the workbench.

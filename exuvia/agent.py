@@ -596,7 +596,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "A selector is CSS (`.overview canvas`, `[data-testid=period]`), or `text=Run` for the innermost "
             'element that says so. A place is pixels from the element\'s left and top, or a share of it: '
             '["20%", "50%"]. A step waits up to 3 seconds for its element; the first step that fails ends the '
-            "script. The steps change nothing in the project: they cannot run nodes, and the view's own actions "
+            "script, and a script that takes over 40 seconds in all comes back with no step results. The steps change nothing in the project: they cannot run nodes, and the view's own actions "
             "(copyLink, share, run) need a real click. Needs a workbench open on the project in a browser."
         ),
         "input_schema": {
