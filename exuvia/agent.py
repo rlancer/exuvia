@@ -1317,7 +1317,7 @@ def _validate(name: str, args: Any) -> str | None:
     input can correct it without another round trip."""
     tool = next((t for t in TOOLS if t["name"] == name), None)
     if tool is None:
-        return f"unknown tool {name}"
+        return f"unknown tool {name}: the tool list (MCP tools/list, GET /api/guide, `exuvia tool`) names them"
     problem = _input_problem(tool["input_schema"], args)
     return f"{problem}. {_takes(name, tool['input_schema'])}" if problem else None
 
