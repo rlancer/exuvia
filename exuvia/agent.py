@@ -2338,7 +2338,8 @@ def _browser_note(info: dict[str, Any]) -> str:
         return "rendered without an error (that is not proof it draws what was asked: check the data and sizes)"
     at = _where(seen)
     where = f" in {at}" if at else ""
-    return f"FAILED with a {seen['phase']} error{where}: {seen['error']}. Fix it and write the file again"
+    error = str(seen["error"]).rstrip().rstrip(".")  # a compile error ends in a full stop of its own
+    return f"FAILED with a {seen['phase']} error{where}: {error}. Fix it and write the file again"
 
 
 # The levels of a view's console, least to most serious (Workspace.log_view).

@@ -1799,7 +1799,7 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
             finally:
                 stop.cancel()
 
-        return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+        return _ClosingStream(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
     @r.get("/agent")
     def agent_sessions(limit: int = 50, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
