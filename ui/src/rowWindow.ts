@@ -99,3 +99,39 @@ export function columnChars(rows: unknown[][], text: (v: unknown) => string, flo
   }
   return out;
 }
+
+/**
+ * The rows to draw of a list whose rows differ in height (`heights`, each
+ * row's, in px), when the list is scrolled `scrollTop` into and `viewport`
+ * of it shows: the ones in view and `overscan` more on each side, with the
+ * space the rows not drawn take over and under them. The hub's project list
+ * (Hub.tsx), where a row with a description is a line taller.
+ */
+export function sizedWindow(o: { heights: number[]; scrollTop: number; viewport: number; overscan?: number }): RowWindow {
+  const { heights } = o;
+  const total = heights.length;
+  if (!total) return { start: 0, end: 0, padTop: 0, padBottom: 0 };
+  const overscan = o.overscan ?? 10;
+  const top = Math.max(0, o.scrollTop);
+  const bottom = top + Math.max(0, o.viewport);
+  // The first row reaching below the top of the view, and the first reaching the bottom of it.
+  let first = -1;
+  let last = total - 1;
+  let y = 0;
+  for (let i = 0; i < total; i++) {
+    y += heights[i];
+    if (first < 0 && y > top) first = i;
+    if (y >= bottom) {
+      last = i;
+      break;
+    }
+  }
+  if (first < 0) first = total - 1;
+  const start = Math.max(0, first - overscan);
+  const end = Math.min(total, Math.max(first, last) + 1 + overscan);
+  let padTop = 0;
+  for (let i = 0; i < start; i++) padTop += heights[i];
+  let padBottom = 0;
+  for (let i = end; i < total; i++) padBottom += heights[i];
+  return { start, end, padTop, padBottom };
+}
