@@ -1750,9 +1750,11 @@ the browser has (the headless shell has DejaVu), so it can differ a little
 from the workbench.
 
 The same browser takes the agent's pictures of views (`screenshot_view`):
-the view's current version, the whole of it up to 4000 pixels tall or one
+the view's current version, the whole of it up to 2000 pixels tall or one
 screen of `height`, `width` pixels wide (1024; 390 for a phone), in light or
-`dark` mode, at the run parameters in `params`. Claude in the built-in agent
+`dark` mode, at the run parameters in `params`; at most 2000 pixels a side
+and 3.75 MB, what the model API takes for each of many pictures in one
+conversation. Claude in the built-in agent
 and MCP clients get it as an image; `POST /api/tools/screenshot_view`
 answers with `images: [{type, data}]`, the PNG in base64, and `exuvia tool
 screenshot_view` saves it to a file and prints the path. A model behind an

@@ -632,7 +632,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "headless browser the server draws email pictures with (EXUVIA_RENDER_URL). Use it once a view "
             "renders, to see what rendering without an error does not show: an empty chart, overlapping labels, "
             "a table cut off, colors that vanish in dark mode, a layout that breaks at a phone's width. The "
-            "whole view, as tall as it is (up to 4000 px), unless `height` asks for just the first screen. "
+            "whole view, as tall as it is (up to 2000 px), unless `height` asks for just the first screen. "
             "`params` sets the view's run parameters (as its link does). The picture comes back as an image "
             "(`images` over HTTP); a model that takes no images gets only the text. Without a browser set up on "
             "the server it says so: then interact_view and read_view_log are how to check the view."
@@ -1097,7 +1097,12 @@ VIEW_TOOLS = frozenset(t["name"] for t in TOOL_SPECS if t["handler"] == "_view_t
 
 RUNS_LIMIT = 100
 SHOT_WIDTH = 1024  # screenshot_view's default width, CSS pixels
-SHOT_MAX = 4000  # and the most it takes for either side
+# The most screenshot_view takes for either side: the model API refuses a
+# request with more than 20 images when one is larger, and the pictures stay
+# in a conversation's history (they are not taken out again: changing an
+# earlier turn would undo the prompt cache and the model's kept thinking).
+SHOT_MAX = 2000
+SHOT_BYTES = 3_750_000  # and the largest PNG: 5 MB as base64, the API's limit for one image
 RUN_LOG_LINES = 200
 RUN_WAIT_DEFAULT = 240  # seconds run_node waits: under the ~300 s idle timeout of common MCP clients
 RUN_WAIT_MAX = 900  # the stdio relay's own timeout (mcp_server.REMOTE_TIMEOUT)
@@ -2163,7 +2168,9 @@ class Agent:
         headers, done = mail.render_access(ws)
         try:
             # At one pixel per CSS pixel: what a model reads, at a quarter of the size.
-            png = await asyncio.to_thread(render.render_view, url, headers, width, height=height, dark=dark, scale=1)
+            png = await asyncio.to_thread(
+                render.render_view, url, headers, width, SHOT_MAX, height=height, dark=dark, scale=1
+            )
         except Exception as e:  # noqa: BLE001 - a picture that fails is the tool's answer, not a crash
             return False, f"no picture of {view}: {type(e).__name__}: {e}", extra
         finally:
@@ -2172,6 +2179,11 @@ class Agent:
             except Exception:  # noqa: BLE001
                 pass
         w, h = struct.unpack(">II", png[16:24]) if png[:8] == b"\x89PNG\r\n\x1a\n" else (width, height or 0)
+        if len(png) > SHOT_BYTES:
+            return False, (
+                f"no picture of {view}: at {w}x{h} px it is {len(png) / 1e6:.1f} MB, more than a model takes "
+                f"({SHOT_BYTES / 1e6:.2f} MB). Take a narrower `width` or a shorter `height`."
+            ), extra
         mode = "dark" if dark else "light"
         shown = ", ".join(f"{k}={v}" for k, v in sorted(params.items()))
         text = (
