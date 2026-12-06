@@ -32,6 +32,7 @@ universe ──► prices (cron 17:00 weekdays) ──► returns ──► roll
 | Outputs | in memory, gone when the kernel restarts | whatever each task writes | **Parquet for every run, in your bucket, queryable with SQL** |
 | AI | sidebar chat | none | **agent with tools over the graph** |
 | Custom UI | widgets and HTML built from Python | none (a separate app) | **views: TypeScript, React and CSS in files of their own** |
+| Telling people | export it and send it yourself | an email when a task fails | **nodes email reports with charts and pictures of views, and post what each run found to a timeline** |
 | Storage | `.ipynb` JSON | Python package | **one plain file per node, git-friendly** |
 
 exuvia is also a place to build analytics with AI, and the two usual ways of
