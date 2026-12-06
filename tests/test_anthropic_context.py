@@ -226,3 +226,105 @@ def test_a_second_refusal_is_not_retried_again():
     p = provider([bad_request(REFUSED), bad_request("context_management: still refused")])
     events = run_turn(p, [{"role": "user", "content": "hello"}])
     assert events[-1]["turn"].status == "fatal" and len(p.client.sent) == 2
+
+
+# -- #453: a compacted conversation once context management is off ---------------------
+def stored_compacted():
+    """A history compacted earlier, as it is read back from the store."""
+    return [
+        {"role": "user", "content": "long ago " * 50},
+        {"role": "assistant", "content": [{"type": "text", "text": "old answer"}]},
+        {"role": "user", "content": "the codename?"},
+        {"role": "assistant", "content": [
+            {"type": "compaction", "content": "SUMMARY: the codename is BLUEHERON"},
+            {"type": "thinking", "thinking": "", "signature": "sig-1"},
+            {"type": "tool_use", "id": "t1", "name": "list_nodes", "input": {}},
+        ]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "[]", "is_error": False}]},
+        {"role": "assistant", "content": [
+            {"type": "thinking", "thinking": "", "signature": "sig-2"}, {"type": "text", "text": "It is BLUEHERON."}]},
+        {"role": "user", "content": "and now?"},
+    ]
+
+
+SUMMARY_MESSAGE = {"role": "user", "content": [{"type": "text", "text": AnthropicProvider.SUMMARY_TEXT.format(
+    summary="SUMMARY: the codename is BLUEHERON")}]}
+
+
+def test_a_compacted_conversation_goes_on_from_its_summary_once_context_management_is_refused(capsys):
+    p = provider([bad_request(REFUSED),
+                  ([BetaThinkingBlock(type="thinking", thinking="", signature="sig-3"), text("Still BLUEHERON.")],
+                   "end_turn"),
+                  ([text("Yes.")], "end_turn")])
+    history = stored_compacted()
+    events = run_turn(p, history)
+    assert events[-1]["turn"].status == "end"
+    refused, retried = p.client.sent
+    # Sent whole while context management was on, as before #453.
+    assert refused["messages"] == stored_compacted()
+    # Without it: no compaction block, nothing from before it (the API did not
+    # read that again either), and no thinking bound to what came before.
+    sent = json.dumps(retried)
+    assert "compaction" not in sent and "long ago" not in sent and "sig-1" not in sent and "sig-2" not in sent
+    assert retried["messages"] == [
+        SUMMARY_MESSAGE,
+        {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "list_nodes", "input": {}}]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "[]", "is_error": False}]},
+        {"role": "assistant", "content": [{"type": "text", "text": "It is BLUEHERON."}]},
+        {"role": "user", "content": "and now?"},
+    ]
+    # The history itself is rewritten once, so it is append-only from here:
+    # the next request starts with the one before, thinking of the new answer kept.
+    history.append({"role": "user", "content": "sure?"})
+    run_turn(p, history)
+    after = p.client.sent[2]["messages"]
+    assert after[: len(retried["messages"])] == retried["messages"]
+    assert after[-2] == {"role": "assistant", "content": [
+        {"type": "thinking", "thinking": "", "signature": "sig-3"}, {"type": "text", "text": "Still BLUEHERON."}]}
+    assert "refused server-side context management" in capsys.readouterr().err
+
+
+def test_a_compaction_held_as_sdk_blocks_is_rewritten_too(tmp_path):
+    agent = Agent(Workspace(tmp_path))
+    agent.provider = provider([
+        ([compaction("SUMMARY: the codename is BLUEHERON"),
+          BetaThinkingBlock(type="thinking", thinking="", signature="sig")], "end_turn"),
+        ([text("BLUEHERON.")], "end_turn"),
+        ([text("Still BLUEHERON.")], "end_turn"),
+    ])
+    say(agent, "s1", "the codename?")  # stopped at the summary: asked to carry on (AFTER_COMPACTION)
+    agent.provider.context_off = True  # e.g. EXUVIA_MODEL changed to a model that refuses it
+    say(agent, "s1", "and now?")
+    sent = agent.provider.client.sent[-1]
+    assert sent["messages"] == [
+        SUMMARY_MESSAGE,
+        # The summarized answer held nothing but thinking: no empty message is sent.
+        {"role": "user", "content": AnthropicProvider.AFTER_COMPACTION},
+        {"role": "assistant", "content": [{"type": "text", "text": "BLUEHERON."}]},
+        {"role": "user", "content": "and now?"},
+    ]
+    assert "context_management" not in sent and "compaction" not in json.dumps(sent)
+    # Saved as rewritten, and read back the same after a restart.
+    restarted = Agent(Workspace(tmp_path))
+    restarted.provider = provider([([text("Yes.")], "end_turn")])
+    restarted.provider.context_off = True
+    say(restarted, "s1", "sure?")
+    assert restarted.provider.client.sent[0]["messages"][:4] == sent["messages"]
+
+
+def test_the_latest_compaction_is_the_one_kept_and_an_empty_summary_says_so():
+    history = [
+        {"role": "user", "content": "a"},
+        {"role": "assistant", "content": [{"type": "compaction", "content": "FIRST"}, {"type": "text", "text": "b"}]},
+        {"role": "user", "content": "c"},
+        {"role": "assistant", "content": [{"type": "compaction", "content": None}, {"type": "text", "text": "d"}]},
+    ]
+    assert AnthropicProvider.uncompact(history)
+    assert history == [
+        {"role": "user", "content": [{"type": "text", "text": AnthropicProvider.NO_SUMMARY}]},
+        {"role": "assistant", "content": [{"type": "text", "text": "d"}]},
+    ]
+    # Nothing to rewrite: the history is left exactly as it was.
+    plain = [{"role": "user", "content": "a"},
+             {"role": "assistant", "content": [{"type": "thinking", "thinking": "", "signature": "s"}, text("b")]}]
+    assert not AnthropicProvider.uncompact(plain) and plain[1]["content"][0]["signature"] == "s"

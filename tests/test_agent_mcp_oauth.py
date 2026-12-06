@@ -129,7 +129,7 @@ def oauth(tmp_path, monkeypatch):
     import uvicorn
 
     root = tmp_path / "other"
-    Project(root).write_node("nums", "python", SRC)
+    Project(root).write_node("nums", SRC, "python")
     monkeypatch.setenv("EXUVIA_API_TOKEN", "s3cret")
     fake = OAuthServer(create_app(root))
     monkeypatch.delenv("EXUVIA_API_TOKEN")

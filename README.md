@@ -3925,9 +3925,14 @@ model is active.
 with `exuvia.llm.complete`. A node never gets the server's model settings or
 keys (see "Execution model"), so the node's own key picks the provider: set
 `ANTHROPIC_API_KEY` or `OPENROUTER_API_KEY` as a project, group or hub
-variable, and it calls that provider's default model. It raises `LLMError`
-when no key is set, or when the reply is empty or cut off, so a node never
-stores half an answer. `timeout=` (seconds) bounds the call.
+variable, and it calls that provider's default model, or the one `model=`
+names on that provider: `model="claude-haiku-5-5"` with an Anthropic key, an
+OpenRouter id such as `model="deepseek/deepseek-v4-flash"` with an
+OpenRouter key (a cheaper model for a node that asks about thousands of
+rows). It raises `LLMError` when no key is set, when the provider refuses
+the model, or when the reply is empty or cut off, so a node never stores
+half an answer; a `model=` that is not a model id at all raises
+`ValueError` before any call. `timeout=` (seconds) bounds the call.
 
 ```python
 from exuvia import llm
@@ -3949,7 +3954,8 @@ called. `finish` names the tool whose arguments are the answer; the model
 is made to call it on the last of `max_turns` turns (10), or asked to
 in words on a model that takes no forced tool call (Claude Opus 5.5 is one). It works on
 Claude (a plain call, without the agent's thinking or effort) and on
-OpenAI-compatible endpoints.
+OpenAI-compatible endpoints, on the provider's default model or the one
+`model=` names, as for `complete`.
 
 ```python
 import json
@@ -4009,8 +4015,10 @@ to pick up again. `GET /api/agent` lists them; a signed-in person sees the
 conversations they started.
 With an OpenAI-compatible provider (OpenRouter, Portkey, `openai`), a
 conversation whose history passes 300,000 characters has all of it replaced
-by a summary the model writes, followed by the person's latest message; the
-chat shows the whole conversation as before. With Claude, the API does it
+by a summary the model writes, followed by the person's latest message and
+the tool results the model has not read yet, word for word (so neither of
+those counts towards the 300,000); the chat shows the whole conversation as
+before. With Claude, the API does it
 on the server: once a request's input reaches 150,000 tokens, Claude writes a
 summary of the conversation into the answer (a `compaction` block, stored with
 the history), and later requests start from that summary. The chat shows
@@ -4020,7 +4028,8 @@ only when that takes out at least 10,000 tokens, so the prompt cache is not
 redone for each picture. The results of the other tools are not cleared.
 Where the model or a gateway in front of it refuses either (older models
 such as `claude-haiku-4-5` have no compaction), the server notes it on
-stderr and its conversations go on without both.
+stderr and its conversations go on without both; one that was compacted
+before goes on from its latest summary, sent as text.
 
 **Outside MCP servers.** The agent can use other tools as well as exuvia's
 own: your tracker, your docs, or your company's tools behind

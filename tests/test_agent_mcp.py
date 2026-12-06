@@ -148,7 +148,7 @@ def other(tmp_path, monkeypatch):
     import uvicorn
 
     root = tmp_path / "other"
-    Project(root).write_node("nums", "python", SRC)
+    Project(root).write_node("nums", SRC, "python")
     monkeypatch.setenv("EXUVIA_API_TOKEN", "s3cret")
     app = create_app(root)
     monkeypatch.delenv("EXUVIA_API_TOKEN")
@@ -180,6 +180,11 @@ def test_a_toolbox_connects_with_the_headers_and_calls_tools(other):
             assert spec["input_schema"]["type"] == "object" and "name" in spec["input_schema"]["properties"]
             ok, text = await box.call("other__list_nodes", {})
             assert ok and [n["name"] for n in json.loads(text)] == ["nums"]
+            # The node is the Python file the fixture wrote (#442: its source and kind were swapped once).
+            (node,) = json.loads(text)
+            assert node["kind"] == "python" and node["description"] == "Three numbers."
+            ok, text = await box.call("other__read_node", {"name": "nums"})
+            assert ok and text == SRC
             ok, text = await box.call("other__read_node", {"name": "nope"})
             assert not ok
             status = {s["name"]: s for s in box.status()}

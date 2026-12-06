@@ -114,6 +114,9 @@ class AnthropicProvider:
     PICTURES_TOKENS = 50_000
     PICTURES_CLEAR_AT_LEAST = 10_000
     context_off = False  # set once a 400 refused the context management (turn)
+    # What a ``compaction`` block becomes once context management is off (#453).
+    SUMMARY_TEXT = "(Earlier messages of this conversation were replaced by this summary of them.)\n\n{summary}"
+    NO_SUMMARY = "(Earlier messages of this conversation were replaced by a summary, which came back empty.)"
 
     def __init__(self, model: str, effort: str):
         import anthropic
@@ -193,12 +196,53 @@ class AnthropicProvider:
         })
         return {"edits": edits}
 
+    @classmethod
+    def uncompact(cls, history: list[Any]) -> bool:
+        """Rewrite ``history`` in place to start from its latest ``compaction``
+        block as plain text, for requests without context management (#453),
+        and say whether there was one. Without the compaction beta a request
+        holding the block may be refused, and the messages before it, which
+        the API does not read again once it has the block, would all be read
+        again: the history becomes what the model read, a user message
+        holding the summary followed by what came after it.
+
+        Thinking blocks from the summarized answer on are dropped: each one is
+        bound to what came before it as it was sent, which began at the
+        compaction block and does not any more. Rewritten once, the history
+        stays append-only from here, so the thinking of later answers is kept."""
+        def kind(block: Any) -> Any:
+            return block.get("type") if isinstance(block, dict) else getattr(block, "type", None)
+
+        at = next((i for i in range(len(history) - 1, -1, -1) if history[i].get("role") == "assistant"
+                   and isinstance(history[i].get("content"), list)
+                   and any(kind(b) == "compaction" for b in history[i]["content"])), None)
+        if at is None:
+            return False
+        blocks = history[at]["content"]
+        head = max(i for i, b in enumerate(blocks) if kind(b) == "compaction")
+        summary = blocks[head].get("content") if isinstance(blocks[head], dict) else getattr(blocks[head], "content", None)
+        thought = ("thinking", "redacted_thinking")
+        rest: list[Any] = [{"role": "assistant", "content": blocks[head + 1:]}, *history[at + 1:]]
+        out: list[Any] = [{"role": "user", "content": [
+            {"type": "text", "text": cls.SUMMARY_TEXT.format(summary=summary) if summary else cls.NO_SUMMARY}]}]
+        for m in rest:
+            if m.get("role") == "assistant" and isinstance(m.get("content"), list):
+                content = [b for b in m["content"] if kind(b) not in thought]
+                if not content:  # nothing but thinking: an empty message is refused
+                    continue
+                m = {**m, "content": content}
+            out.append(m)
+        history[:] = out
+        return True
+
     async def turn(self, system: str, tools: list[dict[str, Any]], history: list[Any]) -> AsyncIterator[dict[str, Any]]:
         import anthropic
 
         try:
             started = False
             while True:
+                if self.context_off:
+                    self.uncompact(history)
                 try:
                     async with self.client.beta.messages.stream(**self._request(system, tools, history)) as stream:
                         async for event in stream:
@@ -463,10 +507,12 @@ def portkey_endpoint(model: str | None) -> Endpoint | None:
     return Endpoint("portkey", model, url, key, headers)
 
 
-def resolve_endpoint() -> Endpoint | None:
-    """The configured model endpoint; None when no provider is set up."""
+def resolve_endpoint(model: str | None = None) -> Endpoint | None:
+    """The configured model endpoint; None when no provider is set up.
+    ``model`` is the model to call in place of ``EXUVIA_MODEL`` (or the
+    provider's default)."""
     choice = (os.environ.get("EXUVIA_PROVIDER") or "").lower()
-    model = os.environ.get("EXUVIA_MODEL")
+    model = model or os.environ.get("EXUVIA_MODEL")
     anthropic_key = os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")
     if not choice:
         if anthropic_key:
@@ -515,9 +561,27 @@ class LLMError(RuntimeError):
     """The model could not be reached or returned no text."""
 
 
-def _node_endpoint() -> Endpoint:
-    """The endpoint ``complete()`` and ``run_tools()`` call; LLMError when none is set up."""
-    endpoint = resolve_endpoint()
+MODEL_MAX = 200  # characters of a model id passed as ``model=``
+
+
+def _check_model(model: Any) -> str | None:
+    """``complete(model=...)`` and ``run_tools(model=...)``: None, or a model
+    id as a provider takes it (``claude-haiku-5-5``, ``deepseek/deepseek-v4-flash``,
+    ``@openai-prod/gpt-5``); anything else raises before a call is made."""
+    if model is None:
+        return None
+    if not isinstance(model, str):
+        raise TypeError(f"model= takes a model id as a string, not {type(model).__name__}")
+    if not model or len(model) > MODEL_MAX or any(c.isspace() or not c.isprintable() for c in model):
+        raise ValueError(f"model= is not a model id: {model[:MODEL_MAX]!r} (one word of at most {MODEL_MAX} characters, "
+                         "such as claude-haiku-5-5)")
+    return model
+
+
+def _node_endpoint(model: str | None = None) -> Endpoint:
+    """The endpoint ``complete()`` and ``run_tools()`` call, on ``model`` when
+    given; LLMError when none is set up."""
+    endpoint = resolve_endpoint(_check_model(model))
     if endpoint is None:
         import exuvia
 
@@ -530,7 +594,10 @@ def _node_endpoint() -> Endpoint:
     return endpoint
 
 
-def complete(prompt: str, *, system: str | None = None, max_tokens: int = 4000, timeout: float | None = None) -> str:
+def complete(
+    prompt: str, *, system: str | None = None, max_tokens: int = 4000, timeout: float | None = None,
+    model: str | None = None,
+) -> str:
     """Ask the configured model one question from inside a node and return its text.
 
         from exuvia import llm
@@ -548,11 +615,16 @@ def complete(prompt: str, *, system: str | None = None, max_tokens: int = 4000, 
     answer differently, so compute every number in code and pass it in.
     ``max_tokens`` covers the model's reasoning as well as its answer.
     ``timeout`` is how many seconds the call may take (the SDK's own limit,
-    ten minutes, when not given). Raises ``LLMError`` when no provider is
-    configured, the call fails or runs out of time, or the answer is empty
-    or cut off.
+    ten minutes, when not given). ``model`` is the model id to call on the
+    same provider, in place of its default (``EXUVIA_MODEL`` outside a
+    node): ``model="claude-haiku-5-5"`` with an Anthropic key, an OpenRouter
+    id such as ``"deepseek/deepseek-v4-flash"`` with an OpenRouter key. A
+    value that is not a model id raises ``ValueError`` before any call. Raises
+    ``LLMError`` when no provider is configured, the call fails (an id the
+    provider does not know among the reasons) or runs out of time, or the
+    answer is empty or cut off.
     """
-    endpoint = _node_endpoint()
+    endpoint = _node_endpoint(model)
     if endpoint.provider == "anthropic":
         import anthropic
 
@@ -915,6 +987,7 @@ def run_tools(
     timeout: float | None = None,
     max_tool_errors: int = 3,
     max_result_chars: int = 8000,
+    model: str | None = None,
 ) -> ToolRun:
     """Let the configured model call Python functions from inside a node until it answers.
 
@@ -934,7 +1007,8 @@ def run_tools(
 
     The model is the one ``complete()`` calls (the node's own key), on
     Anthropic or an OpenAI-compatible endpoint, called plainly (no thinking,
-    whatever the agent's settings). The call is blocking.
+    whatever the agent's settings), or the one ``model`` names on the same
+    provider, as for ``complete()``. The call is blocking.
 
     ``tools`` maps a name to a function, or to ``{"function": fn,
     "description": ..., "input_schema": {...}}``. Without a schema one is
@@ -975,7 +1049,7 @@ def run_tools(
     specs = {name: _tool(name, spec) for name, spec in tools.items()}
     if finish is not None and finish not in specs:
         raise ValueError(f"run_tools: finish={finish!r} is not one of the tools ({', '.join(specs) or 'none'})")
-    endpoint = _node_endpoint()
+    endpoint = _node_endpoint(model)
     chat = (_anthropic_chat if endpoint.provider == "anthropic" else _openai_chat)(endpoint, system, max_tokens, timeout)
     run = ToolRun()
     errors = 0

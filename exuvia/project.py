@@ -597,6 +597,9 @@ class Project:
         existing = self.path_for(name)
         if kind is None:
             kind = NODE_SUFFIXES[existing.suffix] if existing else "python"
+        if kind not in NODE_SUFFIXES.values():
+            # Not .sql by default: write_node(name, "python", source) once wrote the word python as SQL (#442).
+            raise ValueError(f"A node's kind is python or sql, not {str(kind)[:40]!r}.")
         suffix = ".py" if kind == "python" else ".sql"
         target = self.nodes_dir / f"{name}{suffix}"
         if existing and existing != target:
