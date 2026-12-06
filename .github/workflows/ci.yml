@@ -170,14 +170,16 @@ jobs:
       # the one the runner image has, over CDP: after the UI build, which
       # writes the chart script they load (exuvia/static/chart/chart.js). And
       # what a view's useQuery gives it, in the views runtime that build
-      # writes (tests/test_view_numbers.py). A hang is named, as in the shards.
-      - name: Email pictures and views (headless Chrome)
+      # writes (tests/test_view_numbers.py), and Tab through the hub's windowed
+      # lists (tests/test_hub_windowed.py). A hang is named, as in the shards.
+      - name: Email pictures, views and the hub's lists (headless Chrome)
         env:
           EXUVIA_TEST_CHROME: google-chrome
         run: |
           uv sync --extra dev --extra charts --python 3.12
           uv run --with pytest-timeout==2.4.0 pytest -q -rs --timeout 300 --timeout-method thread \
-            -o faulthandler_timeout=280 tests/test_render.py tests/test_view_numbers.py
+            -o faulthandler_timeout=280 tests/test_render.py tests/test_view_numbers.py \
+            tests/test_hub_windowed.py
 
       - name: CLI smoke (run example DAG headless)
         run: uv run exuvia run examples/markets && uv run exuvia status examples/markets
