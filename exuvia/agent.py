@@ -14,6 +14,8 @@ import difflib
 import html
 import inspect
 import json
+import math
+import re
 import struct
 import time
 import uuid
@@ -1244,14 +1246,26 @@ def _utc(ts: Any) -> str | None:
 
 
 def _cursor(ts: float) -> str:
-    """A post's time as ISO 8601 UTC to the microsecond, at or just before
-    it: read_timeline's ``before`` for the page after the post. (A run's
-    posts are a microsecond apart, so ``_utc``'s seconds would skip some.)"""
-    us = int(ts * 1_000_000)
-    when = datetime.fromtimestamp(us / 1_000_000, UTC)
-    if when.timestamp() > ts:  # rounded up past the post: it would come again
-        when = datetime.fromtimestamp((us - 1) / 1_000_000, UTC)
-    return when.isoformat(timespec="microseconds").replace("+00:00", "Z")
+    """A post's time as ISO 8601 UTC with nine decimals: read_timeline's
+    ``before`` for the page after the post, which ``_instant`` reads back as
+    exactly the stored time. (A run's posts are a microsecond apart and a
+    stored time is not a whole number of them, so a time rounded to
+    microseconds skips a post or gives one twice.)"""
+    whole = math.floor(ts)
+    return f"{datetime.fromtimestamp(whole, UTC):%Y-%m-%dT%H:%M:%S}{f'{ts - whole:.9f}'[1:]}Z"
+
+
+_DECIMALS = re.compile(r"(.*T\d\d:\d\d:\d\d)(\.\d+)(.*)")
+
+
+def _instant(text: str) -> float:
+    """An ISO date or date and time (UTC unless it says) as epoch seconds,
+    with every decimal it was written with: ``fromisoformat`` stops at six."""
+    text = text.strip().replace("Z", "+00:00")
+    cut = _DECIMALS.fullmatch(text)
+    when = datetime.fromisoformat(cut[1] + cut[3] if cut else text)
+    whole = (when if when.tzinfo else when.replace(tzinfo=UTC)).timestamp()
+    return whole + float("0" + cut[2]) if cut else whole
 
 
 def _run_summary(run: dict[str, Any]) -> dict[str, Any]:
@@ -1946,10 +1960,9 @@ class Agent:
         for key in times:
             if args.get(key):
                 try:
-                    when = datetime.fromisoformat(str(args[key]).replace("Z", "+00:00"))
+                    times[key] = _instant(str(args[key]))
                 except ValueError:
                     return False, f"{key}: {args[key]!r} is not an ISO date or date and time", {}
-                times[key] = (when if when.tzinfo else when.replace(tzinfo=UTC)).timestamp()
         try:
             got = timeline.listing(
                 ws, nodes=[node] if node else None, stage=args.get("stage"), by_hand=bool(args.get("by_hand")),
