@@ -39,7 +39,10 @@ workspace.py):
   at the run's parameters. Runs exuvia starts on its own (a schedule, a
   cascade) and ``exuvia run`` send to the addresses given; a run someone
   started in the workbench, the agent or the API sends a test to that
-  person alone; a live refresh or a backfill sends nothing.
+  person alone; a live refresh or a backfill sends nothing. A cascade sends
+  as the run that set it off (``timeline.as_trigger``): after a schedule, a
+  push or ``exuvia run`` to the addresses given, after someone's run a test
+  to that person.
   ``EXUVIA_MAIL_DOMAINS`` limits where nodes may send. Pictures in it
   (``exuvia.chart``, ``exuvia.image``, the view with ``picture=True``) are
   parts of the message; what the node could not draw itself a headless
@@ -578,7 +581,8 @@ IMAGE_TYPES = {"image/png", "image/jpeg", "image/gif"}
 # own, and `exuvia run` (the way to run a project from cron). A run someone
 # asked for any other way (the workbench, the agent, the API) sends a test to
 # that person alone. A live refresh or a backfill sends nothing: a view
-# being opened, or a year replayed, is not news.
+# being opened, or a year replayed, is not news. A cascade goes by the run that
+# set it off (timeline.as_trigger).
 SEND_TRIGGERS = ("schedule", "cascade", "cli")
 SILENT_TRIGGERS = ("live", "backfill")
 TABLE_FORMATS = (".csv", ".xlsx", ".parquet", ".json")
@@ -1478,11 +1482,16 @@ def send_run(ws: "Workspace", run_id: str, raw: Any, params: dict[str, Any]) -> 
                 log(f"email is off on this server (EXUVIA_SMTP_URL, EXUVIA_MAIL_FROM): \"{e['subject']}\" was not sent")
                 outcomes.add(e["subject"], e["to"], "not_sent", error="email is off on this server")
             return 0
-        trigger = run.get("trigger") or "manual"
+        from .timeline import as_trigger
+
+        # A cascade set off by someone's run sends as that run does.
+        own = run.get("trigger") or "manual"
+        trigger = as_trigger(own)
+        what = f"a {trigger} run" if own == trigger else f"a {own} after the {trigger} run"
         if trigger in SILENT_TRIGGERS:
             for e in emails:
-                log(f"a {trigger} run sends no email: \"{e['subject']}\" to {', '.join(e['to'])} was not sent")
-                outcomes.add(e["subject"], e["to"], "not_sent", error=f"a {trigger} run sends no email")
+                log(f"{what} sends no email: \"{e['subject']}\" to {', '.join(e['to'])} was not sent")
+                outcomes.add(e["subject"], e["to"], "not_sent", error=f"{what} sends no email")
             return 0
         me: str | None = None
         if trigger not in SEND_TRIGGERS:
@@ -1491,12 +1500,12 @@ def send_run(ws: "Workspace", run_id: str, raw: Any, params: dict[str, Any]) -> 
             if me is None:
                 for e in emails:
                     log(
-                        f"a {trigger} run emails only whoever started it, as a test, and no address is known for "
+                        f"{what} emails only whoever started it, as a test, and no address is known for "
                         f"them: \"{e['subject']}\" was not sent (a scheduled run, or `exuvia run`, sends it to "
                         f"{', '.join(e['to'])})"
                     )
                     outcomes.add(e["subject"], e["to"], "not_sent",
-                                 error=f"a {trigger} run emails whoever started it, and no address is known for them")
+                                 error=f"{what} emails whoever started it, and no address is known for them")
                 return 0
         base = public_url()
         ui = f"{base}{ws.api_prefix.removesuffix('api')}" if base else None
@@ -1509,8 +1518,9 @@ def send_run(ws: "Workspace", run_id: str, raw: Any, params: dict[str, Any]) -> 
             note = None
             if me is not None:
                 to, subject_prefix = [me], "[test] "
+                started = f"this {trigger} run" if own == trigger else f"the {trigger} run this {own} follows"
                 note = (
-                    f"A test: you started this {trigger} run, so it emails only you. "
+                    f"A test: you started {started}, so it emails only you. "
                     f"A scheduled run sends it to {', '.join(e['to'])}."
                 )
             else:
