@@ -4274,6 +4274,16 @@ With `--scheduler external` nothing fires on its own: the host calls
 `/api/schedule/tick` when it wants schedules evaluated and can sleep until the
 `next` time it returns.
 
+A project is loaded when it is first opened. With the internal scheduler the
+hub also loads, in the background as it starts, every project whose nodes
+have a schedule, and looks every minute for one whose files gained a
+schedule on disk; a tick leaves projects with no schedule unloaded. Each
+loaded project watches its files for edits made on disk with two inotify
+instances, and Linux allows 128 per user by default
+(`fs.inotify.max_user_instances`). Past that, a project looks for changes
+every second instead, and the log says so once: raise the limit to watch
+them all.
+
 ### Sharing projects
 
 Each project on a hub is one workflow, and it is shared the way a document

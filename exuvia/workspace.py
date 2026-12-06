@@ -601,6 +601,8 @@ class Workspace:
                 self.reload()
         return self.view_info(name)
 
+    _said_polling = False  # _watch_files fell back to polling, and said so (once a process)
+
     async def _watch_files(self, stop: threading.Event) -> None:
         """Reload when a project file changes. The watcher waits in Rust for
         up to 5 seconds at a time, so it runs on a thread of its own: on
@@ -644,13 +646,33 @@ class Workspace:
 
             def run() -> None:
                 error: BaseException | None = None
-                try:
-                    # The reload runs on this thread: it may wait for an API
-                    # or agent edit to finish.
-                    for _ in watch(*paths, debounce=200, stop_event=stop, raise_interrupt=False, **options):
-                        self.reload()
-                except BaseException as e:  # noqa: BLE001 - handed to the task that awaits it
-                    error = e
+                polling: dict[str, Any] = {}
+                while True:
+                    watching = False
+                    try:
+                        # The reload runs on this thread: it may wait for an API
+                        # or agent edit to finish.
+                        for _ in watch(*paths, debounce=200, stop_event=stop, raise_interrupt=False, **options, **polling):
+                            watching = True
+                            self.reload()
+                    except BaseException as e:  # noqa: BLE001 - handed to the task that awaits it
+                        # Each watcher is an inotify instance, and Linux allows
+                        # 128 per user by default: past that, look by polling.
+                        text = str(e)
+                        if polling or watching or not any(s in text for s in ("os error 24", "os error 28")):
+                            error = e
+                        else:
+                            polling = {"force_polling": True, "poll_delay_ms": 1000}
+                            if not Workspace._said_polling:
+                                Workspace._said_polling = True
+                                print(
+                                    f"exuvia: no more file watchers ({text}): projects loaded from now on look for "
+                                    "changes to their files every second instead. Raise the limit "
+                                    "(sysctl fs.inotify.max_user_instances, fs.inotify.max_user_watches) to watch them.",
+                                    file=sys.stderr,
+                                )
+                            continue
+                    break
                 with suppress(RuntimeError):  # the loop closed first
                     loop.call_soon_threadsafe(ended, error)
 

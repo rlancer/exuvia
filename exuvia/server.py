@@ -2995,10 +2995,10 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
     async def lifespan(_: FastAPI):
         hub.start()  # the runners every project shares warm now, not at the first run
         if SCHEDULER == "internal":
-            # Each workspace runs its own schedule loop, so every project has
-            # to be loaded. With an external scheduler they load on demand.
-            for pid in hub.ids():
-                await hub.get(pid)
+            # Each workspace runs its own schedule loop, so every project
+            # with a schedule is loaded, in the background; the others, and
+            # all of them with an external scheduler, load on first use.
+            hub.start_loading_scheduled()
         async with hub_mcp.running(), project_mcp.running():
             yield
         await hub.close()

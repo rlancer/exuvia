@@ -197,3 +197,69 @@ def test_file_watchers_hold_none_of_anyios_threads(tmp_path):
         assert ws._tasks == []
 
     asyncio.run(go())
+
+
+def test_a_hub_loads_at_start_only_the_projects_with_a_schedule(tmp_path, monkeypatch):
+    """Each loaded project holds two file watchers (inotify instances: Linux
+    allows 128 per user), and a hub of 300 took seconds to load before it
+    answered. Only a project with a schedule needs to be loaded to run it;
+    one that gains a schedule on disk is loaded at the next scan, and a
+    tick leaves the others unloaded too. The home page lists them all."""
+    from fastapi.testclient import TestClient
+
+    from exuvia import hub as hub_mod
+    from exuvia.server import create_hub_app
+
+    monkeypatch.setattr(hub_mod, "SCHEDULE_SCAN_S", 0.1)
+    hub = make_hub(tmp_path, "a", "b", "c")
+    (hub.root / "a" / "nodes" / "nums.py").write_text(
+        NODE.replace("@exuvia.node()", '@exuvia.node(schedule="0 6 * * *")'), encoding="utf-8"
+    )
+    app = create_hub_app(hub.root)
+    hub = app.state.hub
+    with TestClient(app) as client:
+        assert {p["id"] for p in client.get("/api/projects").json()["projects"]} == {"a", "b", "c"}
+        wait_for(lambda: "a" in hub._ctxs)
+        time.sleep(0.3)
+        assert set(hub._ctxs) == {"a"}
+        # A schedule set on disk (a git pull, say) while c is not loaded.
+        (hub.root / "c" / "exuvia.json").write_text('{"schedules": {"nums": "0 7 * * *"}}', encoding="utf-8")
+        wait_for(lambda: "c" in hub._ctxs)
+        assert "b" not in hub._ctxs
+        assert client.post("/api/schedule/tick").status_code == 200
+        assert set(hub._ctxs) == {"a", "c"}
+        assert client.get("/p/b/api/project").status_code == 200  # b loads on first use
+        assert set(hub._ctxs) == {"a", "b", "c"}
+
+
+def test_out_of_file_watchers_a_project_looks_by_polling_and_says_so_once(tmp_path, monkeypatch, capsys):
+    """Past fs.inotify.max_user_instances every watcher failed, each with a
+    "Task exception was never retrieved" in the log, and its project saw no
+    hand edits. Now it polls, and the log says so once."""
+    import watchfiles
+
+    real = watchfiles.watch
+
+    def watch(*paths, **kw):
+        if not kw.get("force_polling"):
+            raise RuntimeError("Error creating recommended watcher: Too many open files (os error 24)")
+        return real(*paths, **kw)
+
+    monkeypatch.setattr(watchfiles, "watch", watch)
+    monkeypatch.setattr(Workspace, "_said_polling", False)
+    hub = make_hub(tmp_path, "p0", "p1")
+
+    async def go():
+        ws = (await hub.get("p0")).ws
+        await hub.get("p1")
+        await asyncio.sleep(1.5)  # the first poll has looked
+        (ws.project.nodes_dir / "more.py").write_text(NODE.replace("nums", "more"), encoding="utf-8")
+        deadline = time.time() + 20
+        while "more" not in ws.graph.nodes and time.time() < deadline:
+            await asyncio.sleep(0.1)
+        assert "more" in ws.graph.nodes
+        assert not any(t.done() for t in ws._tasks)  # the watchers are still watching
+        await hub.close()
+
+    asyncio.run(go())
+    assert capsys.readouterr().err.count("no more file watchers") == 1
