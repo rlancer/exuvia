@@ -107,7 +107,7 @@ def test_no_summary_leaves_the_history_as_it_was():
 
 
 def test_other_providers_are_not_summarized(tmp_path, monkeypatch):
-    """Claude's history is not replaced on the client (#389: server-side compaction is still to be tried)."""
+    """Claude's history is not replaced on the client: the API compacts it (#389, test_anthropic_context.py)."""
     class Claude:
         name, model, label = "anthropic", "fake-1", "fake-1"
 

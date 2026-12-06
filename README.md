@@ -1784,7 +1784,8 @@ the view's current version, the whole of it up to 2000 pixels tall or one
 screen of `height`, `width` pixels wide (1024; 390 for a phone), in light or
 `dark` mode, at the run parameters in `params`; at most 2000 pixels a side
 and 3.75 MB, what the model API takes for each of many pictures in one
-conversation. Claude in the built-in agent
+conversation (with Claude, old ones are cleared from it: see "Sessions" under
+[The agent](#the-agent)). Claude in the built-in agent
 and MCP clients get it as an image; `POST /api/tools/screenshot_view`
 answers with `images: [{type, data}]`, the PNG in base64, and `exuvia tool
 screenshot_view` saves it to a file and prints the path. A model behind an
@@ -4008,8 +4009,14 @@ conversations they started.
 With an OpenAI-compatible provider (OpenRouter, Portkey, `openai`), a
 conversation whose history passes 300,000 characters has all of it replaced
 by a summary the model writes, followed by the person's latest message; the
-chat shows the whole conversation as before. Claude's history is not
-summarized yet.
+chat shows the whole conversation as before. With Claude, the API does it
+on the server: once a request's input reaches 150,000 tokens, Claude writes a
+summary of the conversation into the answer (a `compaction` block, stored with
+the history), and later requests start from that summary. The chat shows
+"thinking" while it is written. In the same requests the API clears old
+`screenshot_view` pictures: past 50,000 tokens, all but the latest two, and
+only when that takes out at least 10,000 tokens, so the prompt cache is not
+redone for each picture. The results of the other tools are not cleared.
 
 **Outside MCP servers.** The agent can use other tools as well as exuvia's
 own: your tracker, your docs, or your company's tools behind
