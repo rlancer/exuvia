@@ -48,7 +48,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import Iterator
+from typing import Any, BinaryIO, Iterator
 from urllib.parse import parse_qsl, quote, urlsplit
 
 import httpx
@@ -222,9 +222,7 @@ class S3Store:
             digest = hashlib.sha256()
             with open(tmp, "wb") as f:
                 for start in range(0, size, self.part_bytes):
-                    part = self._part(key, url, start, min(start + self.part_bytes, size) - 1, size)
-                    digest.update(part)
-                    f.write(part)
+                    self._part(key, url, start, min(start + self.part_bytes, size) - 1, size, f, digest)
             named = CONTENT_NAME.match(key.rsplit("/", 1)[-1])
             if named and digest.hexdigest()[:16] != named.group(1):
                 raise ArtifactStoreError(f"GET {key}: the download does not hash to its name ({digest.hexdigest()[:16]})")
@@ -234,23 +232,34 @@ class S3Store:
             if os.path.exists(tmp):
                 os.unlink(tmp)
 
-    def _part(self, key: str, url: str, first: int, last: int, size: int) -> bytes:
-        """Bytes ``first``..``last`` of a ``size``-byte object, or ArtifactStoreError."""
+    def _part(self, key: str, url: str, first: int, last: int, size: int, out: BinaryIO, digest: Any) -> None:
+        """Write bytes ``first``..``last`` of a ``size``-byte object to
+        ``out`` and ``digest``, or raise ArtifactStoreError. Streamed: a part
+        is never held whole, and an answer that is not the range asked for
+        is refused before its body is read (or as soon as it runs long)."""
         headers = self._signed("GET", url, headers={"Range": f"bytes={first}-{last}"})
-        res = self.http.get(url, headers=headers)
-        if res.status_code >= 300:
-            raise ArtifactStoreError(f"GET {key} bytes {first}-{last} -> {res.status_code} {res.text[:200]}")
-        body = res.content
-        if res.status_code == 206:
-            answered = res.headers.get("content-range")
-            if answered != f"bytes {first}-{last}/{size}":
-                raise ArtifactStoreError(f"GET {key}: asked for bytes {first}-{last}/{size}, got {answered}")
-        elif not (res.status_code == 200 and first == 0 and last == size - 1):
-            # A 200 is the whole object: right only when the whole object was asked for.
-            raise ArtifactStoreError(f"GET {key}: asked for bytes {first}-{last}, got the whole object ({res.status_code})")
-        if len(body) != last - first + 1:
-            raise ArtifactStoreError(f"GET {key}: bytes {first}-{last} came back as {len(body)} bytes")
-        return body
+        want = last - first + 1
+        got = 0
+        with self.http.stream("GET", url, headers=headers) as res:
+            if res.status_code >= 300:
+                res.read()
+                raise ArtifactStoreError(f"GET {key} bytes {first}-{last} -> {res.status_code} {res.text[:200]}")
+            if res.status_code == 206:
+                answered = res.headers.get("content-range")
+                if answered != f"bytes {first}-{last}/{size}":
+                    raise ArtifactStoreError(f"GET {key}: asked for bytes {first}-{last}/{size}, got {answered}")
+            elif not (res.status_code == 200 and first == 0 and last == size - 1):
+                # A 200 is the whole object: right only when the whole object was asked for.
+                raise ArtifactStoreError(f"GET {key}: asked for bytes {first}-{last}, got the whole object ({res.status_code})")
+            for chunk in res.iter_bytes():
+                got += len(chunk)
+                if got > want:
+                    break
+                digest.update(chunk)
+                out.write(chunk)
+        if got != want:
+            came = f"more than {want}" if got > want else str(got)
+            raise ArtifactStoreError(f"GET {key}: bytes {first}-{last} came back as {came} bytes")
 
     def delete(self, key: str) -> None:
         res = self._request("DELETE", self._url(key))
