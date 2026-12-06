@@ -4009,8 +4009,10 @@ to pick up again. `GET /api/agent` lists them; a signed-in person sees the
 conversations they started.
 With an OpenAI-compatible provider (OpenRouter, Portkey, `openai`), a
 conversation whose history passes 300,000 characters has all of it replaced
-by a summary the model writes, followed by the person's latest message; the
-chat shows the whole conversation as before. With Claude, the API does it
+by a summary the model writes, followed by the person's latest message and
+the tool results the model has not read yet, word for word (so neither of
+those counts towards the 300,000); the chat shows the whole conversation as
+before. With Claude, the API does it
 on the server: once a request's input reaches 150,000 tokens, Claude writes a
 summary of the conversation into the answer (a `compaction` block, stored with
 the history), and later requests start from that summary. The chat shows

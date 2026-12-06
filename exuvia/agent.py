@@ -42,8 +42,13 @@ MAX_TURNS = 30
 # whose history passes this many characters of JSON has all of it replaced by
 # a summary (_compact). Only the whole of it: a part left behind could be a
 # tool result without its call, or a call without the reasoning sent with it.
+# The person's message of the turn, and the round of tool results the model
+# has not read yet, are kept as they are after the summary, so they do not
+# count towards this: either, longer than this on its own, would otherwise
+# ask for a summary on every round (#449).
 COMPACT_CHARS = 300_000
 COMPACT_TOOL_TEXT = 3000  # characters of each tool call and result the summary is written from
+COMPACT_SAID_TEXT = 30_000  # characters of each message the summary is written from
 COMPACT_SYSTEM = (
     "You write the summary that replaces a long conversation between a user and an AI agent working on an "
     "exuvia data project (nodes, views, documents, runs) through tools. The agent continues from your summary "
@@ -2511,10 +2516,13 @@ class Agent:
             system += toolbox.instructions()
             tools = [*TOOLS, *toolbox.tools]
 
+        summarize = isinstance(provider, OpenAICompatProvider)
         for round_ in range(MAX_TURNS):
-            if isinstance(provider, OpenAICompatProvider) and len(json.dumps(history, default=str)) > COMPACT_CHARS:
+            if summarize and _summarizable(history, message + context) > COMPACT_CHARS:
                 yield {"type": "thinking"}
-                await _compact(provider, history, message + context, begun=round_ > 0)
+                # One summary that cannot be had is enough for a turn: the
+                # next round would ask again, for the same answer.
+                summarize = await _compact(provider, history, message + context, begun=round_ > 0)
             turn = None
             async for ev in provider.turn(system, tools, history):
                 if ev["type"] == "turn_end":
@@ -2557,6 +2565,31 @@ class Agent:
         self.ws.store.delete_agent_session(session_id)
 
 
+def _unread(history: list[Any]) -> int:
+    """Where the round the model has not answered yet starts: its call
+    message and the tool results after it, which a summary keeps as they
+    are (the model has not read them; summarized, a large result would be
+    gone before it was ever seen, and fetched again for the same end).
+    ``len(history)`` when the history does not end with tool results."""
+    if not history or history[-1].get("role") != "tool":
+        return len(history)
+    i = len(history) - 1
+    while i > 0 and history[i].get("role") == "tool":
+        i -= 1
+    return i if history[i].get("role") == "assistant" else len(history)
+
+
+def _summarizable(history: list[Any], request: str) -> int:
+    """Characters of ``history`` (as JSON) that a summary would take out: all
+    but the person's message of this turn and the round not yet answered,
+    which are kept as they are (_compact). Measured on this rather than on
+    the whole, a message or a round of results longer than COMPACT_CHARS on
+    its own does not ask for a summary on every round (#449)."""
+    unread = history[_unread(history):]
+    return (len(json.dumps(history, default=str)) - len(json.dumps(request))
+            - (len(json.dumps(unread, default=str)) if unread else 0))
+
+
 def _clip(text: Any, limit: int = COMPACT_TOOL_TEXT) -> str:
     text = text if isinstance(text, str) else json.dumps(text, default=str)
     return text if len(text) <= limit else text[:limit] + f"… ({len(text) - limit} more characters)"
@@ -2564,7 +2597,8 @@ def _clip(text: Any, limit: int = COMPACT_TOOL_TEXT) -> str:
 
 def _history_text(history: list[Any]) -> str:
     """An OpenAI-compatible history as plain text to summarize: what was said
-    in full, each tool call and result to its first COMPACT_TOOL_TEXT characters."""
+    to its first COMPACT_SAID_TEXT characters (in full, but for pasted data),
+    each tool call and result to its first COMPACT_TOOL_TEXT."""
     out = []
     for m in history:
         role, content = m.get("role"), m.get("content")
@@ -2572,21 +2606,25 @@ def _history_text(history: list[Any]) -> str:
             out.append(f"TOOL RESULT: {_clip(content)}")
             continue
         if content:
-            out.append(f"{str(role).upper()}: {content if isinstance(content, str) else _clip(content)}")
+            said = _clip(content, COMPACT_SAID_TEXT) if isinstance(content, str) else _clip(content)
+            out.append(f"{str(role).upper()}: {said}")
         for call in m.get("tool_calls") or []:
             fn = call.get("function", {})
             out.append(f"ASSISTANT CALLED {fn.get('name')}: {_clip(fn.get('arguments'))}")
     return "\n\n".join(out)
 
 
-async def _compact(provider: OpenAICompatProvider, history: list[Any], request: str, begun: bool) -> None:
+async def _compact(provider: OpenAICompatProvider, history: list[Any], request: str, begun: bool) -> bool:
     """Replace the whole of ``history`` with a summary of it, written by the
     same model, followed by the person's message of this turn (``request``)
     word for word, so no summary of a summary loses what was asked; ``begun``:
-    the turn's tool calls have started, and the summary covers them. The
-    transcript the workbench shows is kept apart and is not changed. If no
-    summary can be had, the history stays as it was."""
-    told = history if begun else history[:-1]  # before the tool calls, the last message is the request
+    the turn's tool calls have started, and the summary covers them, but for
+    the round the model has not answered yet (_unread), kept after the
+    request with its call. The transcript the workbench shows is kept apart
+    and is not changed. If no summary can be had, the history stays as it
+    was and this returns False."""
+    cut = _unread(history) if begun else len(history) - 1  # before the tool calls, the last message is the request
+    told, unread = history[:cut], history[cut:] if begun else []
     try:
         response = await provider.client.chat.completions.create(
             model=provider.model,
@@ -2600,16 +2638,18 @@ async def _compact(provider: OpenAICompatProvider, history: list[Any], request: 
         choice = response.choices[0] if response.choices else None
         summary = (choice.message.content or "").strip() if choice else ""
     except Exception:  # noqa: BLE001 - the turn goes on without a summary, as it would have before
-        return
+        return False
     if choice is None or not summary or choice.finish_reason == "length":  # none, or cut off before its end
-        return
+        return False
     if begun:
         request += "\n\n(You have begun on this: the summary says how far you got. Carry on from there.)"
     history[:] = [
         {"role": "user", "content": COMPACT_NOTE.format(summary=summary)},
         {"role": "assistant", "content": "Understood."},
         {"role": "user", "content": request},
+        *unread,
     ]
+    return True
 
 
 def _record(transcript: list[dict[str, Any]], ev: dict[str, Any]) -> None:
