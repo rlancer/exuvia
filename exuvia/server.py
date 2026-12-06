@@ -2926,6 +2926,8 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
 
     def sharing_store() -> Any:
         if hub.sharing is None:
+            if hub.users is not None or os.environ.get("EXUVIA_API_TOKEN"):  # EXUVIA_SHARING=off (hosting.py)
+                raise HTTPException(404, "no sharing on this hub (EXUVIA_SHARING=off): every project is everyone's who gets in")
             raise HTTPException(404, "no sharing on this hub: nobody has to sign in or send a token to get in")
         return hub.sharing
 
