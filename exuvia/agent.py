@@ -1016,7 +1016,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
     },
     {
         "name": "docs",
-        "read_only": False,
+        "read_only": True,
         "handler": "_tool_docs",
         "description": (
             "exuvia's documentation, for what the guide does not cover: the `exuvia` command line (every command "

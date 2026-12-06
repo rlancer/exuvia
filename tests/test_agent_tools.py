@@ -242,7 +242,7 @@ def test_rename_project(tmp_path):
 def test_viewers_get_the_new_read_tools():
     from exuvia.agent import READ_TOOLS
 
-    assert {"list_runs", "read_run", "list_packages"} <= READ_TOOLS
+    assert {"list_runs", "read_run", "list_packages", "docs", "version"} <= READ_TOOLS
     assert "delete_param" not in READ_TOOLS and "rename_project" not in READ_TOOLS
 
 
