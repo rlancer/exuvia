@@ -115,6 +115,17 @@ bun run doctor                     # Astryx's own checks of the setup and the co
 An export kept for a test alone says so: its doc comment starts "For tests"
 (`src/unusedExports.test.ts`).
 
+The doctor passes with a warning of some four hundred "purity" findings
+(`built-astryx-purity`, which `--built` turns on). Most are what this file
+allows: a raw element styled with StyleX where the frame is the app's own,
+a `stylex.create`, the icons of `src/icons.tsx`. The rule is the Astryx
+CLI's and takes no settings, so it cannot be told so; where it and this
+file disagree, this file is right. What it says still counts where it names
+a component for what a raw element does (a list, a heading, a button, a
+panel): read its findings for the files you changed,
+`bun run astryx doctor --built src/Timeline.tsx` for one file, and fix
+those. Its failures always count.
+
 Look at it in both colour modes and at a narrow width (the workbench stacks
 under 1100px, and its bars lose their words under 900px).
 
@@ -133,7 +144,9 @@ and nothing checks them: recapture them in the same PR with
 
 ## Astryx's own guide
 
-Written by `bun run astryx init`; it rewrites this block on an upgrade.
+Written by `bun run astryx init`; it rewrites this block on an upgrade. It
+is Astryx's guide for any app; where it says otherwise ("No <div>"), the
+rules above are this app's.
 
 <!-- ASTRYX:START -->
 Astryx v0.7.17 · 174 components
