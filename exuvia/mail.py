@@ -1308,12 +1308,15 @@ def node_email(
 def render_access(ws: "Workspace") -> tuple[dict[str, str], Callable[[], None]]:
     """The headers that let the browser (render.py) open this project's pages, and what
     to do once it has. A hub gives a short-lived share link to the one
-    project (Workspace.render_access, hub.py); a single project with
-    ``EXUVIA_AUTH=headers`` and no API token a short-lived pass of its own
-    (auth.RenderPasses, set up by server.create_app); one with an API token
-    gives that token; one without auth needs nothing. Each is made here, in
-    the server, for one picture, and revoked once it is taken: never in a
-    node's environment, a log or an email."""
+    project (Workspace.render_access, hub.py); a single project with any
+    auth (``EXUVIA_AUTH=headers``, ``EXUVIA_API_TOKEN`` or both) a
+    short-lived pass of its own (auth.RenderPasses, set up by
+    server.create_app), never the API token: the view's own code runs in
+    that browser. One without auth needs nothing. Each is made here, in the
+    server, for one picture, and revoked once it is taken: never in a
+    node's environment, a log or an email. A process that is not the
+    server (``exuvia run``, ``exuvia mcp`` on a folder) holds no passes the
+    server would know, and lets the browser in with ``EXUVIA_API_TOKEN``."""
     access = getattr(ws, "render_access", None)
     if access is not None:
         return access()

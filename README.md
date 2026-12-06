@@ -1758,15 +1758,16 @@ sends the email, so the run never waits. A chart takes a fraction of a
 second. On a hub the browser gets in with a share link to that one project,
 read-only, that lasts five minutes and is revoked once the picture is taken
 (it shows among the project's links meanwhile, as "picture (headless
-browser)", for an email's picture and the agent's `screenshot_view` alike); a single project with
-`EXUVIA_API_TOKEN` lets it in with the token. A single project served
-with `EXUVIA_AUTH=headers` and no `EXUVIA_API_TOKEN` gives the browser a
-pass of its own instead: random, made by the server for one picture and
+browser)", for an email's picture and the agent's `screenshot_view` alike). A single project
+with any auth (`EXUVIA_AUTH=headers`, `EXUVIA_API_TOKEN` or both) gives
+the browser a pass of its own, never the API token, since the view's own
+code runs in that browser: random, made by the server for one picture and
 kept in its memory only, revoked once the picture is taken and good for
-five minutes at most. It lets the browser read the view's page and what
-the view reads, as a share link lets a viewer (the page, the project, the
-live updates, the view, its npm modules, its outputs and SQL, and the
-re-run of its live nodes), and nothing else. A view that draws nothing
+five minutes at most (`exuvia run`, which is not the server and holds no
+pass it knows, lets the browser in with its `EXUVIA_API_TOKEN`). It lets
+the browser read the view's page and what the view reads, as a share link lets a viewer (the page, the project, the
+live updates, the view, its npm modules, its outputs and SQL, the
+project's documents, and the re-run of its live nodes), and nothing else. A view that draws nothing
 has no picture: the email goes with its link, and the run's log says the
 view drew nothing. What a view places with `position: absolute` or
 `fixed` is in the picture too. A DevTools port has no
@@ -3935,6 +3936,58 @@ def note(figures):
     return {"summary": llm.complete(figures.to_csv(index=False), system="Summarise these figures in two sentences.")}
 ```
 
+**A model that calls functions.** `llm.run_tools` lets the same model call
+Python functions from a node until it answers: for a model that has to look
+things up before it decides. `tools` maps a name to a function; its schema
+is built from the signature (`str`, `int`, `float`, `bool`, `list`, `dict`,
+`Optional`, `Literal`, a dataclass or a pydantic model; a parameter without
+a default is required) and its description is the docstring's first
+paragraph, or give `{"function": fn, "description": ..., "input_schema":
+{...}}`. An annotation it can't map raises `TypeError` before the model is
+called. `finish` names the tool whose arguments are the answer; the model
+is made to call it on the last of `max_turns` turns (10). It works on
+Claude (a plain call, without the agent's thinking or effort) and on
+OpenAI-compatible endpoints.
+
+```python
+import json
+from typing import Literal
+
+import pandas as pd
+from exuvia import llm
+
+def closes(ticker: str, days: int = 30) -> list[float]:
+    """Closing prices of a ticker, newest first."""
+    ...
+
+def submit(decision: Literal["keep", "drop"], reason: str) -> None:
+    """Submit the decision about this trade."""
+
+@exuvia.node
+def vetted(trades):
+    rows = []
+    for t in trades.to_dict("records"):
+        run = llm.run_tools(f"Keep or drop this trade? {t}", tools={"closes": closes, "submit": submit}, finish="submit")
+        rows.append({**t, **(run.answer or {}), "stopped": run.stopped, "calls": json.dumps(run.calls, default=str), **run.usage})
+    return pd.DataFrame(rows)
+```
+
+It returns a `ToolRun`: `answer` (the finish tool's arguments, or the
+model's final text when there is no `finish`), `calls` (each call's tool,
+arguments, the start of its result and whether it worked), `usage`
+(`input_tokens`, `output_tokens`, and `cost` where the provider reports it,
+as OpenRouter does), `turns`, and `stopped`. Running out of turns, 3 tool
+errors in a row (`max_tool_errors=`), a text reply where the finish call
+was due, or a reply cut off at `max_tokens` (per turn) leave `answer`
+`None` and say why in `stopped`, so a node can record it per row; what
+`complete()` raises for (no key, the API failing, `timeout=` per call)
+still raises `LLMError`, whose `run` holds the calls and usage so far. A
+function that raises sends the model the error to react to. A result goes
+to the model as text (anything but a string as JSON) cut to 8,000
+characters (`max_result_chars=`), JSON at whole items. A re-run can call
+other tools and answer differently: keep `calls` and `usage` in the output
+so a run can be audited.
+
 **Project notes.** Put an `AGENTS.md` next to `exuvia.json` (or an `instructions`
 string in it) to tell the agent about this project's data sources, helpers
 and conventions. It is appended to the system prompt on every turn, which is
@@ -5199,7 +5252,7 @@ exuvia/
   agent.py      agent tools + provider-neutral tool loop; report.py is how a finished run reads to it
   agent_mcp.py  outside MCP servers for the built-in agent
   mcp_server.py the agent's tools over MCP (`exuvia mcp`); mcp_http.py serves them at /mcp
-  llm.py        model providers: Anthropic, OpenAI-compatible (OpenRouter / Portkey / DeepSeek), and llm.complete for nodes
+  llm.py        model providers: Anthropic, OpenAI-compatible (OpenRouter / Portkey / DeepSeek), and llm.complete and llm.run_tools for nodes
   rowfilter.py  a table's filter from a prompt: the model writes the SQL condition, checked against the table
   docs.py, about.py, feedback.py  the agent's `docs`, `version` and `report_issue`
   server.py     FastAPI routes + SSE + static UI; serving.py runs it under uvicorn

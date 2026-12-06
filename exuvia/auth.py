@@ -142,8 +142,8 @@ RENDER_PASS_SECONDS = 300
 
 
 class RenderPasses:
-    """Passes for the headless browser (render.py) on a single project whose
-    sign-in proxy it can't pass (``EXUVIA_AUTH=headers``, no API token):
+    """Passes for the headless browser (render.py) on a single project with
+    auth (a sign-in proxy it can't pass, an API token it is not given):
     what a hub's five-minute share link is to a hub project. Each is random,
     made in this process for one picture, kept here in memory only, and
     gone when it is revoked or expires. ``routes_auth.require_auth`` lets a

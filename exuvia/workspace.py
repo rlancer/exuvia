@@ -209,8 +209,9 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin):
         self.api_prefix = "/api"
         # What lets the email renderer open this project's pages (render.py,
         # mail.render_access): a hub sets it to a short-lived share link, a
-        # single project behind a sign-in proxy to a pass (auth.RenderPasses);
-        # None means the API token, or nothing on a server without auth.
+        # single project with any auth (a sign-in proxy, an API token) to a
+        # pass (auth.RenderPasses); None: nothing on a server without auth, the
+        # API token in a process that is not the server (`exuvia run`).
         self.render_access: Callable[[], tuple[dict[str, str], Callable[[], None]]] | None = None
 
     # -- lifecycle ---------------------------------------------------------

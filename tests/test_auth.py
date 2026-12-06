@@ -158,6 +158,7 @@ def view_project(root):
     (root / "views" / "board" / "view.json").write_text('{"title": "Board", "reads": ["nums"]}', encoding="utf-8")
     (root / "views" / "board" / "App.tsx").write_text("export default function App() { return <p>hi</p>; }\n",
                                                        encoding="utf-8")
+    (root / "README.md").write_text("# Board\n", encoding="utf-8")
     return root
 
 
@@ -188,6 +189,11 @@ def test_a_render_pass_lets_the_browser_read_a_view_and_nothing_else(headers_mod
         r = client.post("/api/views/board/query", json={"sql": "select n from nums"}, headers=given)
         assert r.status_code == 200 and r.json()["rows"] == [[1]]
         assert client.post("/api/views/board/refresh", json={}, headers=given).status_code == 200
+        # A document, for a view's useDoc: read, never written or listed.
+        assert client.get("/api/docs/README", headers=given).status_code == 200
+        assert client.put("/api/docs/README", json={"source": "x"}, headers=given).status_code == 403
+        assert client.get("/api/docs", headers=given).status_code == 403
+        assert client.get("/api/docs/../env", headers=given).status_code in (403, 404)
         # As nobody in particular: never the operator, whom nobody signed in would be.
         assert client.get("/api/views/board/data/nums", headers=given).status_code == 200
 
@@ -233,15 +239,24 @@ def test_a_render_pass_lets_the_browser_read_a_view_and_nothing_else(headers_mod
         assert client.get("/api/project", headers=other).status_code == 401
 
 
-def test_only_a_proxy_without_a_token_makes_render_passes(headers_mode, tmp_path, monkeypatch):
-    """The API token lets the browser in where there is one, a hub its share
-    link; a server nobody signs in to needs nothing. None of them takes a pass."""
+def test_any_auth_makes_render_passes_and_none_needs_nothing(headers_mode, tmp_path, monkeypatch):
+    """A single project with any auth (a sign-in proxy, an API token or both)
+    lets the browser in with a pass, never the API token; a server nobody
+    signs in to needs nothing (a hub uses its share link: test_node_email.py)."""
     from exuvia import mail
 
-    monkeypatch.setenv("EXUVIA_API_TOKEN", "s3cret")
-    with TestClient(create_app(tmp_path / "p")) as client:
-        assert client.app.state.ws.render_access is None
-        assert mail.render_access(client.app.state.ws)[0] == {"Authorization": "Bearer s3cret"}
+    for mode, token in (("headers", None), ("headers", "s3cret"), ("token", "s3cret")):
+        monkeypatch.setenv("EXUVIA_AUTH", mode)
+        if token:
+            monkeypatch.setenv("EXUVIA_API_TOKEN", token)
+        with TestClient(create_app(tmp_path / f"{mode}{token}")) as client:
+            assert client.app.state.ws.render_access is not None, (mode, token)
+            given, done = mail.render_access(client.app.state.ws)
+            assert list(given) == ["X-Exuvia-Render"], (mode, token)
+            done()
+    # A process that is not the server (`exuvia run`) knows no passes: its token, if it has one.
+    from types import SimpleNamespace
+    assert mail.render_access(SimpleNamespace())[0] == {"Authorization": "Bearer s3cret"}
     monkeypatch.delenv("EXUVIA_API_TOKEN")
     monkeypatch.setenv("EXUVIA_AUTH", "token")
     with TestClient(create_app(tmp_path / "q")) as client:
@@ -255,6 +270,54 @@ def test_only_a_proxy_without_a_token_makes_render_passes(headers_mode, tmp_path
     done()
     done()  # twice is fine
     assert not passes.admits(given["X-Exuvia-Render"])
+
+
+@pytest.mark.parametrize("mode", ["token", "headers"])
+def test_with_an_api_token_the_browser_gets_a_pass_not_the_token(mode, headers_mode, tmp_path, monkeypatch):
+    """With EXUVIA_API_TOKEN (alone, or beside a sign-in proxy) the headless
+    browser gets a pass, not the token: the view's own code runs in that
+    browser and would otherwise send the operator's token with each of its
+    requests. The pass reads the view's page and its data, as behind a proxy;
+    the token works as it did."""
+    from exuvia import mail
+
+    monkeypatch.setenv("EXUVIA_AUTH", mode)
+    monkeypatch.setenv("EXUVIA_API_TOKEN", "s3cret")
+    operator = {"Authorization": "Bearer s3cret"}
+    fake_ui(tmp_path, monkeypatch)
+    with TestClient(create_app(view_project(tmp_path / "p"))) as client:
+        client.put("/api/nodes/nums", json={"source": TABLE, "kind": "python"}, headers=operator)
+        assert client.post("/api/nodes/nums/run", json={"wait": 60}, headers=operator).status_code == 200
+        given, done = mail.render_access(client.app.state.ws)
+        assert list(given) == ["X-Exuvia-Render"] and not any("s3cret" in v for v in given.values())
+
+        # The view's page and what it reads.
+        assert client.get("/?app=board", headers=given).text.endswith("<title>workbench</title>")
+        for path in ("/api/project", "/api/views/board", "/api/views/board/packages", "/api/views/board/data/nums"):
+            assert client.get(path, headers=given).status_code == 200, path
+        r = client.post("/api/views/board/query", json={"sql": "select n from nums"}, headers=given)
+        assert r.status_code == 200 and r.json()["rows"] == [[1]]
+        # Nothing else: no change, no other read (403, as behind a proxy).
+        for method, path, body in (("put", "/api/nodes/nums", {"source": NODE, "kind": "python"}),
+                                   ("post", "/api/nodes/nums/run", {}),
+                                   ("post", "/api/query", {"sql": "select 1"}),
+                                   ("get", "/api/env", None),
+                                   ("get", "/api/nodes/nums/data", None),
+                                   ("get", "/api/views/board/files/App.tsx", None)):
+            r = client.request(method.upper(), path, json=body, headers=given)
+            assert r.status_code == 403 and r.json()["detail"] == "a render pass only reads a view's page", path
+
+        # No pass, or one that is not one: as before.
+        assert client.get("/api/project").status_code == 401
+        for wrong in ("exr_" + "x" * 43, given["X-Exuvia-Render"] + "x"):
+            assert client.get("/api/project", headers={"X-Exuvia-Render": wrong}).status_code == 401
+        # The token works as it did, beside a pass too.
+        assert client.get("/api/env", headers=operator).status_code == 200
+        assert client.put("/api/nodes/nums", json={"source": TABLE, "kind": "python"},
+                          headers={**operator, **given}).status_code == 200
+
+        done()  # the picture is taken
+        assert client.get("/api/project", headers=given).status_code == 401
 
 
 def test_the_token_sign_in_redirects_to_a_path_on_this_host(tmp_path, monkeypatch):

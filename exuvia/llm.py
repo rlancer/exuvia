@@ -1,4 +1,4 @@
-"""LLM providers for the agent, and ``complete()`` for node code.
+"""LLM providers for the agent, and ``complete()`` and ``run_tools()`` for node code.
 
 The agent loop is provider-neutral; each provider owns its wire format and
 its own message history shape. Two implementations:
@@ -410,6 +410,21 @@ class LLMError(RuntimeError):
     """The model could not be reached or returned no text."""
 
 
+def _node_endpoint() -> Endpoint:
+    """The endpoint ``complete()`` and ``run_tools()`` call; LLMError when none is set up."""
+    endpoint = resolve_endpoint()
+    if endpoint is None:
+        import exuvia
+
+        if exuvia._runtime is not None:
+            raise LLMError(
+                "no model is configured for this node: a node does not get the server's model settings or keys; "
+                "set ANTHROPIC_API_KEY or OPENROUTER_API_KEY as a project variable"
+            )
+        raise LLMError("no model is configured (set EXUVIA_PROVIDER and its key)")
+    return endpoint
+
+
 def complete(prompt: str, *, system: str | None = None, max_tokens: int = 4000, timeout: float | None = None) -> str:
     """Ask the configured model one question from inside a node and return its text.
 
@@ -424,7 +439,7 @@ def complete(prompt: str, *, system: str | None = None, max_tokens: int = 4000, 
     a node never gets the server's model settings or keys (pool.py), so this
     is not the agent's model. Elsewhere it is the configured one
     (``EXUVIA_PROVIDER`` / ``EXUVIA_MODEL``, see the module docstring). The call is blocking, has no tools and keeps no
-    history. A node that calls it is not reproducible: a re-run can word the
+    history (``run_tools`` is the call with tools). A node that calls it is not reproducible: a re-run can word the
     answer differently, so compute every number in code and pass it in.
     ``max_tokens`` covers the model's reasoning as well as its answer.
     ``timeout`` is how many seconds the call may take (the SDK's own limit,
@@ -432,16 +447,7 @@ def complete(prompt: str, *, system: str | None = None, max_tokens: int = 4000, 
     configured, the call fails or runs out of time, or the answer is empty
     or cut off.
     """
-    endpoint = resolve_endpoint()
-    if endpoint is None:
-        import exuvia
-
-        if exuvia._runtime is not None:
-            raise LLMError(
-                "no model is configured for this node: a node does not get the server's model settings or keys; "
-                "set ANTHROPIC_API_KEY or OPENROUTER_API_KEY as a project variable"
-            )
-        raise LLMError("no model is configured (set EXUVIA_PROVIDER and its key)")
+    endpoint = _node_endpoint()
     if endpoint.provider == "anthropic":
         import anthropic
 
@@ -481,3 +487,421 @@ def complete(prompt: str, *, system: str | None = None, max_tokens: int = 4000, 
     if not text:
         raise LLMError("the model returned no text")
     return text
+
+
+# -- a tool-calling loop for node code ------------------------------------------------
+@dataclass
+class ToolRun:
+    """What ``run_tools`` did: see its docstring."""
+
+    answer: Any = None
+    calls: list[tuple[str, Any, str, bool]] = field(default_factory=list)  # (tool, args, result preview, ok)
+    usage: dict[str, Any] = field(default_factory=lambda: {"input_tokens": 0, "output_tokens": 0, "cost": None})
+    turns: int = 0
+    stopped: str | None = None
+
+
+PREVIEW_CHARS = 500  # of each tool result, kept in ToolRun.calls
+_NO_ANNOTATION = object()
+
+
+@dataclass
+class _Tool:
+    name: str
+    fn: Any
+    description: str
+    input_schema: dict[str, Any]
+    hints: dict[str, Any] | None  # parameter annotations to convert arguments by; None for an explicit schema
+
+    def wire(self) -> dict[str, Any]:
+        return {"name": self.name, "description": self.description, "input_schema": self.input_schema}
+
+
+@dataclass
+class _Reply:
+    text: str
+    calls: list[ToolCall]
+    stop: str | None  # why the run cannot go on after this turn: cut off, declined
+
+
+def _describe(fn: Any) -> str:
+    import inspect
+
+    doc = inspect.getdoc(fn) or ""
+    return " ".join(doc.split("\n\n")[0].split())
+
+
+def _schema(tp: Any, where: str) -> dict[str, Any]:
+    """A JSON schema for a parameter annotation; TypeError naming ``where`` for one it cannot map."""
+    import dataclasses
+    import types
+    import typing
+
+    if tp is _NO_ANNOTATION or tp is Any:
+        return {}
+    if tp is type(None):
+        return {"type": "null"}
+    simple = {str: "string", bool: "boolean", int: "integer", float: "number", list: "array", dict: "object"}
+    if tp in simple:
+        return {"type": simple[tp]}
+    origin, args = typing.get_origin(tp), typing.get_args(tp)
+    if origin is typing.Literal:
+        schema: dict[str, Any] = {"enum": list(args)}
+        kinds = {type(a) for a in args}
+        if len(kinds) == 1 and next(iter(kinds)) in simple:
+            schema["type"] = simple[next(iter(kinds))]
+        return schema
+    if origin in (typing.Union, types.UnionType):
+        return {"anyOf": [_schema(a, where) for a in args]}
+    if origin is list and len(args) == 1:
+        return {"type": "array", "items": _schema(args[0], where)}
+    if origin is dict and len(args) == 2:
+        return {"type": "object", "additionalProperties": _schema(args[1], where)}
+    if isinstance(tp, type) and callable(getattr(tp, "model_json_schema", None)):  # a pydantic model
+        return tp.model_json_schema()
+    if isinstance(tp, type) and dataclasses.is_dataclass(tp):
+        hints = typing.get_type_hints(tp)
+        props, required = {}, []
+        for f in dataclasses.fields(tp):
+            props[f.name] = _schema(hints.get(f.name, Any), f"{where}, field {f.name!r}")
+            if f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING:
+                required.append(f.name)
+        return {"type": "object", "properties": props, "required": required}
+    raise TypeError(
+        f"{where}: cannot turn the annotation {tp!r} into a JSON schema (it takes str, int, float, bool, list, dict, "
+        "Optional, Literal, a dataclass or a pydantic model); give the tool an explicit input_schema"
+    )
+
+
+def _tool(name: str, spec: Any) -> _Tool:
+    """One entry of ``run_tools(tools=...)``: a callable, or {"function", "description", "input_schema"}."""
+    import inspect
+    import typing
+
+    if isinstance(spec, dict):
+        fn = spec.get("function")
+        if not callable(fn):
+            raise TypeError(f"run_tools: tool {name!r} needs a callable under 'function'")
+        if "input_schema" in spec:
+            return _Tool(name, fn, spec.get("description") or _describe(fn) or name, spec["input_schema"], None)
+        built = _tool(name, fn)
+        built.description = spec.get("description") or built.description
+        return built
+    if not callable(spec):
+        raise TypeError(f"run_tools: tool {name!r} is not callable")
+    try:
+        hints = typing.get_type_hints(spec)
+    except Exception as e:  # an annotation naming something that is not there
+        raise TypeError(f"run_tools: tool {name!r}: cannot read its annotations: {e}") from e
+    props: dict[str, Any] = {}
+    required: list[str] = []
+    for p in inspect.signature(spec).parameters.values():
+        if p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD):
+            continue
+        props[p.name] = _schema(hints.get(p.name, _NO_ANNOTATION), f"run_tools: tool {name!r}, parameter {p.name!r}")
+        if p.default is p.empty:
+            required.append(p.name)
+    return _Tool(name, spec, _describe(spec) or name, {"type": "object", "properties": props, "required": required}, hints)
+
+
+def _convert(tp: Any, value: Any) -> Any:
+    """An argument as its annotation's type where that is a dataclass or a pydantic model (also in a list or Optional)."""
+    import dataclasses
+    import types
+    import typing
+
+    origin, args = typing.get_origin(tp), typing.get_args(tp)
+    if origin in (typing.Union, types.UnionType):
+        options = [a for a in args if a is not type(None)]
+        return value if value is None or len(options) != 1 else _convert(options[0], value)
+    if origin is list and args and isinstance(value, list):
+        return [_convert(args[0], v) for v in value]
+    if isinstance(tp, type) and isinstance(value, dict):
+        if callable(getattr(tp, "model_validate", None)):
+            return tp.model_validate(value)
+        if dataclasses.is_dataclass(tp):
+            hints = typing.get_type_hints(tp)
+            return tp(**{k: _convert(hints.get(k, Any), v) for k, v in value.items()})
+    return value
+
+
+def _cut(value: Any, limit: int) -> str:
+    """A tool's return value as text within ``limit`` characters. A longer
+    string keeps its start; JSON keeps whole items (the first ones of each list
+    or object it cuts) so it still parses. A note after it says it was cut."""
+    text = value if isinstance(value, str) else json.dumps(value, default=str)
+    if len(text) <= limit:
+        return text
+    note = f"\n(cut to fit {limit:,} of {len(text):,} characters: ask for less)"
+    room = max(limit - len(note), 0)
+    if isinstance(value, str):
+        return text[:room] + note
+    return json.dumps(_shrink(json.loads(text), room)) + note
+
+
+def _shrink(v: Any, room: int) -> Any:
+    """Plain JSON ``v`` cut to at most ``room`` characters as JSON: a list or an
+    object to its first items, a string to its start and an ellipsis."""
+    if len(json.dumps(v)) <= room:
+        return v
+    if isinstance(v, str):
+        n = room - 3
+        while n > 0 and (over := len(json.dumps(v[:n] + "…")) - room) > 0:
+            n -= over
+        return v[:n] + "…" if n > 0 else ""
+    if not isinstance(v, (list, dict)):
+        return v
+    pairs = list(v.items()) if isinstance(v, dict) else [(None, x) for x in v]
+    kept: list[tuple[Any, Any]] = []
+    used = 2  # the brackets
+    for key, item in pairs:
+        head = (0 if key is None else len(json.dumps(key)) + 2) + (2 if kept else 0)
+        size = len(json.dumps(item))
+        if used + head + size > room:
+            left = room - used - head
+            if left >= 40 and isinstance(item, (str, list, dict)):  # the first one that does not fit, itself cut
+                kept.append((key, _shrink(item, left)))
+            break
+        kept.append((key, item))
+        used += head + size
+    return dict(kept) if isinstance(v, dict) else [x for _, x in kept]
+
+
+def _anthropic_chat(endpoint: Endpoint, system: str | None, max_tokens: int, timeout: float | None) -> Any:
+    """A function that sends the conversation so far (plus new tool results) to Claude and reads the reply."""
+    import anthropic
+
+    client = anthropic.Anthropic()
+    messages: list[Any] = []
+
+    def ask(prompt: str | None, results: list[tuple[str, str, bool]], tools: list[_Tool], force: str | None,
+            usage: dict[str, Any]) -> _Reply:
+        if prompt is not None:
+            messages.append({"role": "user", "content": prompt})
+        if results:
+            messages.append({"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": i, "content": t, "is_error": e} for i, t, e in results
+            ]})
+        try:
+            # A plain call, as complete() makes: no thinking, so a tool can be forced.
+            message = client.messages.create(
+                model=endpoint.model,
+                max_tokens=max_tokens,
+                system=system or anthropic.NOT_GIVEN,
+                messages=messages,
+                tools=[t.wire() for t in tools],
+                tool_choice={"type": "tool", "name": force} if force else anthropic.NOT_GIVEN,
+                timeout=anthropic.NOT_GIVEN if timeout is None else timeout,
+            )
+        except anthropic.APITimeoutError as e:
+            raise LLMError(f"the model did not answer within {timeout:g}s") from e
+        except anthropic.APIError as e:
+            raise LLMError(f"Anthropic API error: {_err_text(e)}") from e
+        u = message.usage
+        usage["input_tokens"] += u.input_tokens + (u.cache_creation_input_tokens or 0) + (u.cache_read_input_tokens or 0)
+        usage["output_tokens"] += u.output_tokens
+        messages.append({"role": "assistant", "content": message.content})
+        text = "".join(b.text for b in message.content if b.type == "text")
+        calls = [
+            ToolCall(b.id, b.name, b.input if isinstance(b.input, dict) else None, "the arguments were not a JSON object")
+            for b in message.content if b.type == "tool_use"
+        ]
+        stop = {
+            "max_tokens": f"the reply was cut off at max_tokens={max_tokens}",
+            "refusal": "the model declined this request",
+            "model_context_window_exceeded": "the conversation outgrew the model's context window",
+        }.get(message.stop_reason or "")
+        return _Reply(text, calls, stop)
+
+    return ask
+
+
+def _openai_chat(endpoint: Endpoint, system: str | None, max_tokens: int, timeout: float | None) -> Any:
+    """``_anthropic_chat`` for an OpenAI-compatible endpoint."""
+    import openai
+
+    client = openai.OpenAI(api_key=endpoint.api_key, base_url=endpoint.base_url, default_headers=endpoint.headers or None)
+    messages: list[Any] = [{"role": "system", "content": system}] if system else []
+    limit = {} if timeout is None else {"timeout": timeout}
+
+    def ask(prompt: str | None, results: list[tuple[str, str, bool]], tools: list[_Tool], force: str | None,
+            usage: dict[str, Any]) -> _Reply:
+        if prompt is not None:
+            messages.append({"role": "user", "content": prompt})
+        for call_id, text, is_error in results:
+            messages.append({"role": "tool", "tool_call_id": call_id, "content": ("ERROR: " if is_error else "") + text})
+        forced = {"tool_choice": {"type": "function", "function": {"name": force}}} if force else {}
+        try:
+            response = client.chat.completions.create(
+                model=endpoint.model,
+                messages=messages,
+                tools=OpenAICompatProvider._tools([t.wire() for t in tools]),
+                max_tokens=max_tokens,
+                **forced,
+                **limit,
+            )
+        except openai.APITimeoutError as e:
+            raise LLMError(f"the model did not answer within {timeout:g}s") from e
+        except openai.APIError as e:
+            raise LLMError(f"{endpoint.provider} API error: {_err_text(e)}") from e
+        u = response.usage
+        if u is not None:
+            usage["input_tokens"] += u.prompt_tokens or 0
+            usage["output_tokens"] += u.completion_tokens or 0
+            cost = getattr(u, "cost", None)  # OpenRouter says what each call cost
+            if isinstance(cost, (int, float)):
+                usage["cost"] = (usage["cost"] or 0) + cost
+        choice = response.choices[0] if response.choices else None
+        if choice is None:
+            return _Reply("", [], "the model returned no reply")
+        calls, wire = [], []
+        for i, tc in enumerate(choice.message.tool_calls or []):
+            fn = getattr(tc, "function", None)
+            if fn is None:  # a custom tool call: run_tools offers none
+                continue
+            call_id = tc.id or f"call_{i}"
+            wire.append({"id": call_id, "type": "function", "function": {"name": fn.name, "arguments": fn.arguments or "{}"}})
+            try:
+                args = json.loads(fn.arguments or "{}")
+            except json.JSONDecodeError as e:
+                calls.append(ToolCall(call_id, fn.name, None, f"the arguments were not valid JSON: {e}"))
+                continue
+            calls.append(ToolCall(call_id, fn.name, args if isinstance(args, dict) else None, "the arguments were not a JSON object"))
+        msg: dict[str, Any] = {"role": "assistant", "content": choice.message.content}
+        if wire:
+            msg["tool_calls"] = wire
+        messages.append(msg)
+        stop = {
+            "length": f"the reply was cut off at max_tokens={max_tokens}",
+            "content_filter": "the model declined this request",
+        }.get(choice.finish_reason or "")
+        return _Reply(choice.message.content or "", calls, stop)
+
+    return ask
+
+
+def run_tools(
+    prompt: str,
+    *,
+    tools: dict[str, Any],
+    system: str | None = None,
+    finish: str | None = None,
+    max_turns: int = 10,
+    max_tokens: int = 4000,
+    timeout: float | None = None,
+    max_tool_errors: int = 3,
+    max_result_chars: int = 8000,
+) -> ToolRun:
+    """Let the configured model call Python functions from inside a node until it answers.
+
+        from typing import Literal
+        from exuvia import llm
+
+        def closes(ticker: str, days: int = 30) -> list[dict]:
+            # The docstring's first paragraph is what the model reads about the tool.
+            ...
+
+        def submit(decision: Literal["keep", "drop"], reason: str) -> None:
+            ...
+
+        run = llm.run_tools(f"Keep or drop this trade? {row}", tools={"closes": closes, "submit": submit},
+                            finish="submit")
+        run.answer   # {"decision": "drop", "reason": "..."}, or None with run.stopped saying why
+
+    The model is the one ``complete()`` calls (the node's own key), on
+    Anthropic or an OpenAI-compatible endpoint, called plainly (no thinking,
+    whatever the agent's settings). The call is blocking.
+
+    ``tools`` maps a name to a function, or to ``{"function": fn,
+    "description": ..., "input_schema": {...}}``. Without a schema one is
+    built from the signature: ``str``, ``int``, ``float``, ``bool``,
+    ``list``, ``dict`` (and ``list[X]``, ``dict[str, X]``), ``Optional``,
+    ``Literal``, a dataclass or a pydantic model (the function gets an
+    instance); a parameter without a default is required. The description
+    is the docstring's first paragraph. An annotation it cannot map raises
+    ``TypeError`` before the model is called.
+
+    A tool's return value goes back to the model as text (anything but a
+    string through ``json.dumps(default=str)``), cut to ``max_result_chars``
+    with a note; JSON is cut at whole items. A tool that raises sends the
+    model the error instead, and ``max_tool_errors`` errors in a row stop
+    the run.
+
+    ``finish`` names one of ``tools`` whose arguments are the answer: when
+    the model calls it (and it does not raise) the run ends, and on the last
+    of ``max_turns`` turns the model is made to call it. Without ``finish``
+    the answer is the model's final text.
+
+    Returns a ``ToolRun``: ``answer`` (the finish tool's arguments, or the
+    text), ``calls`` (``(tool, args, result_preview, ok)`` for each call),
+    ``usage`` (``input_tokens``, ``output_tokens`` and ``cost``, which is
+    None unless the provider reports it, as OpenRouter does), ``turns``, and
+    ``stopped``: None when there is an answer, else why there is none (out
+    of turns, the error cap, text where ``finish`` was due, a reply cut off
+    at ``max_tokens``, which is per turn). Those do not raise, so a node can
+    record them per row. Like ``complete()``, it raises ``LLMError`` when no
+    model is configured or a call fails or runs out of ``timeout`` (seconds,
+    per call); the error's ``run`` holds the run until then.
+
+    Outputs are not reproducible: a re-run can call other tools and answer
+    differently. Put ``calls`` and ``usage`` in the node's output so a run
+    can be audited.
+    """
+    specs = {name: _tool(name, spec) for name, spec in tools.items()}
+    if finish is not None and finish not in specs:
+        raise ValueError(f"run_tools: finish={finish!r} is not one of the tools ({', '.join(specs) or 'none'})")
+    endpoint = _node_endpoint()
+    chat = (_anthropic_chat if endpoint.provider == "anthropic" else _openai_chat)(endpoint, system, max_tokens, timeout)
+    run = ToolRun()
+    errors = 0
+    results: list[tuple[str, str, bool]] = []
+    for turn in range(1, max_turns + 1):
+        force = finish if finish and turn == max_turns else None
+        try:
+            reply = chat(prompt if turn == 1 else None, results, list(specs.values()), force, run.usage)
+        except LLMError as e:
+            e.run = run  # type: ignore[attr-defined]
+            raise
+        run.turns = turn
+        if reply.stop:
+            run.stopped = reply.stop
+            return run
+        if not reply.calls:
+            said = " ".join(reply.text.split())
+            if finish:
+                run.stopped = f"the model answered in text instead of calling {finish}" + (f": {said[:300]}" if said else "")
+            elif said:
+                run.answer = reply.text.strip()
+            else:
+                run.stopped = "the model returned no text"
+            return run
+        results = []
+        for call in reply.calls:
+            ok, text = _run_call(specs.get(call.name), call, max_result_chars)
+            run.calls.append((call.name, call.args, text[:PREVIEW_CHARS], ok))
+            if ok and call.name == finish:
+                run.answer = call.args
+                return run
+            errors = 0 if ok else errors + 1
+            if errors >= max_tool_errors:
+                run.stopped = f"{errors} tool errors in a row (max_tool_errors={max_tool_errors})"
+                return run
+            results.append((call.id, text, not ok))
+    run.stopped = f"no answer after max_turns={max_turns} turns"
+    return run
+
+
+def _run_call(tool: _Tool | None, call: ToolCall, limit: int) -> tuple[bool, str]:
+    """(ok, the text the model is sent) for one tool call."""
+    if tool is None:
+        return False, f"there is no tool {call.name!r}"
+    if call.args is None:
+        return False, call.parse_error or "the arguments were not a JSON object"
+    try:
+        args = call.args
+        if tool.hints is not None:
+            args = {k: _convert(tool.hints[k], v) if k in tool.hints else v for k, v in args.items()}
+        value = tool.fn(**args)
+    except Exception as e:  # noqa: BLE001 - the model sees what went wrong and can try again
+        return False, _cut(f"{type(e).__name__}: {e}", limit)
+    return True, _cut(value, limit)
