@@ -81,10 +81,11 @@ def ui_key(cache: Path) -> str:
         Path(env["GIT_INDEX_FILE"]).unlink(missing_ok=True)
 
 
-def build_ui(dest: Path, runtime: Path, env: dict[str, str]) -> None:
-    """The app into dest and the views runtime into runtime, side by side;
-    the runtime then moves to dest/view-runtime (the app build empties its
-    outDir, so the two cannot share one while running)."""
+def build_ui(dest: Path, runtime: Path, chart: Path, env: dict[str, str]) -> None:
+    """The app into dest, the views runtime into runtime and the email
+    renderer's chart script into chart, side by side; the two then move to
+    dest/view-runtime and dest/chart (the app build empties its outDir, so
+    they cannot share one while running)."""
     run(["bun", "install", "--backend=hardlink"], cwd=UI, env=env)
     bun = shutil.which("bun") or "bun"
     procs = [
@@ -92,11 +93,13 @@ def build_ui(dest: Path, runtime: Path, env: dict[str, str]) -> None:
         for args in (
             ["--outDir", str(dest), "--emptyOutDir"],
             ["-c", "vite.runtime.config.ts", "--outDir", str(runtime), "--emptyOutDir"],
+            ["-c", "vite.chart.config.ts", "--outDir", str(chart), "--emptyOutDir"],
         )
     ]
     if any([p.wait() for p in procs]):
         sys.exit("ui build failed")
     runtime.rename(dest / "view-runtime")
+    chart.rename(dest / "chart")
 
 
 def ui_build() -> None:
@@ -105,20 +108,23 @@ def ui_build() -> None:
     builds.mkdir(exist_ok=True)
     key = ui_key(builds.parent)
     cached = builds / key
+    if cached.is_dir() and not (cached / "chart").is_dir():  # cached before the chart script was part of it
+        shutil.rmtree(cached, ignore_errors=True)
     if cached.is_dir():
         print(f"ui: reusing the build of this ui/ ({key[:10]})")
     else:
         start = time.monotonic()
         tmp = builds / f"{key}.tmp-{os.getpid()}"
         runtime = builds / f"{key}.tmp-{os.getpid()}-runtime"
+        chart = builds / f"{key}.tmp-{os.getpid()}-chart"
         try:
-            build_ui(tmp, runtime, env)
+            build_ui(tmp, runtime, chart, env)
             tmp.rename(cached)
         except OSError:  # another worktree built the same ui/ meanwhile
             if not cached.is_dir():
                 raise
         finally:
-            for leftover in (tmp, runtime):
+            for leftover in (tmp, runtime, chart):
                 shutil.rmtree(leftover, ignore_errors=True)
         print(f"ui: built in {time.monotonic() - start:.0f}s ({key[:10]})")
     os.utime(cached)
