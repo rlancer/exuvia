@@ -237,6 +237,26 @@ from universe u join rolling_vol v using (ticker)
 group by 1
 ```
 
+Every setting, in Python as an argument of `@exuvia.node` and in SQL as a
+`-- name: value` line at the top of the file:
+
+| Setting | What it does | More |
+|---|---|---|
+| `schedule` | re-run on a cron, in the project's time zone | Execution model |
+| `cascade` | re-run when an upstream output changes (default on) | Execution model |
+| `params` | the run parameters the node reads with `exuvia.param` | Run parameters and replays |
+| `retries`, `retry_delay` | try a failed run again, and how long to wait first | Execution model |
+| `overlap` | a scheduled fire while the last run is going: `queue` (default) or `skip` | Execution model |
+| `timeout` | seconds before a run is stopped (default `EXUVIA_RUN_TIMEOUT`) | Execution model |
+| `live` | re-run when a view that reads it opens (`true`, or the seconds an output stays recent enough not to) | Live nodes |
+| `chart` | a Vega-Lite spec drawn over the output (below) | here |
+| `tags` | labels (SQL: comma-separated) the command menu finds the node by | The command menu |
+| `partition_by` | each run adds rows instead of replacing the output | Partitioned nodes |
+| `key`, `on_duplicate`, `merge` | a key no two rows share, what to do when they do, and updating rows by it | Keys, Partitioned nodes |
+| `runs_on` | run on a desktop runner with this label | Runners |
+| `push` | Python only: the output is uploaded, never computed | Push nodes |
+| `attach` | SQL only: another database to read (`-- attach: name = source`) | Attach |
+
 **A chart** (`chart`) shows in the node's Data tab, and in its notebook cell,
 over the output's rows. It draws every row of an output up to 50,000, and a
 random sample of 50,000 drawn from all of them past that (it says so under
@@ -3637,6 +3657,10 @@ empty file, stops exuvia with an error.
 | `EXUVIA_ACTIONS` | — | JSON list of the hosting app's links on each project (`label`, `url` with `{project}` and `{params}`, `description`) |
 | `EXUVIA_PROJECT_IDS` | `chosen` | `generated` = the server picks new projects' ids; the dialogs ask for a name only |
 | `EXUVIA_BROWSER_AUTH` | `token` | `open` = every page load gives the browser the auth cookie, so people never enter the token (private networks only; see "Auth" above) |
+| `EXUVIA_CORS_ORIGINS` | — | origins (comma-separated, e.g. `https://app.example.com`) whose browser pages may call the API, for an app on another origin (see "Embedding / using it inside another app") |
+| `EXUVIA_TEMPLATES_DIR` | — | on a hub: the folder of project templates, as `--templates` (see [Hub](#hub-many-projects-from-one-process)) |
+| `EXUVIA_DEPLOYED` | off | `1` = a deployed server (the image sets it): the **?** menu says the server is updated by deploying a new image rather than giving an install command (see "Version and updates" above) |
+| `EXUVIA_UPDATE_CHECK` | `on` | `off` = never ask PyPI whether a newer release is out |
 | `<NAME>_FILE` | — | read a secret setting from a file, e.g. `EXUVIA_API_TOKEN_FILE=/run/secrets/exuvia_api_token` (see "Secrets from files" above) |
 | `EXUVIA_SECRETS_KEY` | a key per project | the key (or `new,old` keys) that encrypts the projects' secrets; make one with `exuvia secrets-key` (see "Environment variables and secrets") |
 | `EXUVIA_FAILURE_WEBHOOK` | off | URL that failed runs are POSTed to, for projects without their own `failure_webhook` |
@@ -3646,6 +3670,8 @@ empty file, stops exuvia with an error.
 | `EXUVIA_SMTP_USERNAME`, `EXUVIA_SMTP_PASSWORD` | — | the relay's login, as an alternative to putting it in `EXUVIA_SMTP_URL`; used as they are (no percent-encoding), each also as `_FILE` |
 | `EXUVIA_MAIL_FROM` | — | the sender of exuvia's email (e.g. `exuvia <exuvia@example.com>`); needed with `EXUVIA_SMTP_URL` |
 | `EXUVIA_MAIL_DOMAINS` | any | the domains (comma-separated) that nodes may email with `exuvia.email`; other addresses are left out |
+| `EXUVIA_RENDER_URL` | off | the headless Chrome that draws email pictures of views and charts and the agent's `screenshot_view`: `http://` for its DevTools port, `ws://` or `wss://` for a CDP endpoint (see "Pictures of views: a headless browser" under [Email](#email-reports-and-alerts-from-a-node)) |
+| `EXUVIA_RENDER_SOURCE_URL` | `EXUVIA_PUBLIC_URL` | where that browser finds this server, e.g. `http://hub:7420` beside it in compose |
 | `EXUVIA_PUBLIC_URL` | — | where this server is reachable (e.g. `https://exuvia.example.com`), for links in failure webhooks and emails; on a hub with `EXUVIA_APPS_DOMAIN`, where its apps link back to the workbench |
 | `EXUVIA_APPS_DOMAIN` | off | on a hub: the domain whose subdomains open views as apps (`apps.example.com` gives `https://<name>.apps.example.com/`); needs `EXUVIA_PUBLIC_URL` (see "Apps at addresses of their own" under [Hub](#hub-many-projects-from-one-process)) |
 | `EXUVIA_MAX_PARALLEL` | 4 | concurrent node runs (control plane and executor) |
@@ -3655,6 +3681,7 @@ empty file, stops exuvia with an error.
 | `EXUVIA_RUNNER_WAIT` | 3600 | seconds a run of a `runs_on` node waits for a runner to take it before it fails (see "Runners") |
 | `EXUVIA_RUNNER_SILENCE` | 120 | seconds without a heartbeat after which a run a runner took fails |
 | `EXUVIA_BUNDLE_MAX_MB` | 50 | max project size shipped to a remote executor |
+| `EXUVIA_PUSH_MAX_MB` | 1024 | the largest upload a push node takes (see [Push nodes](#push-nodes-data-from-someones-desktop)) |
 | `EXUVIA_AGENT_PACKAGES` | `ask` | what the agent may do with packages: `ask` (requests wait for a person to approve them), `install`, or `off` (see "Packages") |
 | `EXUVIA_PACKAGES_CONCURRENCY` | 2 | package installs that run at once (a hub starting with many projects to install) |
 | `EXUVIA_PACKAGES_TIMEOUT` | 900 | seconds before a package install is stopped |
@@ -4110,10 +4137,10 @@ section named after each one has the details.
 | `exuvia init DIR` | scaffold a project: `nodes/`, a first node, `pyproject.toml` | Quick start |
 | `exuvia serve [DIR]` | the workbench for one project: UI, API, MCP at `/mcp`, scheduler. `--host`, `--port` (7420), `--executor URL`, `--scheduler` | Quick start, Deploying |
 | `exuvia hub DIR` | every project under `DIR` from one process. `--templates DIR`, and the options of `serve` | Hub |
-| `exuvia run [DIR] [NODE…]` | run stale nodes (or the named ones and their stale upstream) without the UI; non-zero exit when one fails. `--force`, `--param NAME=VALUE` | below |
+| `exuvia run [DIR] [NODE…]` | run stale nodes (or the named ones and their stale upstream) without the UI; non-zero exit when one fails. `--force`, `--full-refresh` (rebuild named partitioned nodes from empty), `--param NAME=VALUE` | below |
 | `exuvia status [DIR]` | each node's freshness. `--json`, `--param NAME=VALUE` | below |
 | `exuvia backfill [DIR] [NODE…] --param NAME` | replay the graph (or the named nodes) once per value: `--from` / `--to` for a date range (weekdays unless `--every-day`) or `--values A,B`; non-zero exit when a run fails. `--force`, `--with NAME=VALUE` | Run parameters and replays |
-| `exuvia mcp [DIR]` | the agent's tools over MCP on stdio: the project in `DIR`, or `--url URL` to relay to a running server or hub | MCP |
+| `exuvia mcp [DIR]` | the agent's tools over MCP on stdio: the project in `DIR`, or `--url URL` to relay to a running server or hub. `--executor URL` | MCP |
 | `exuvia tool [NAME] [INPUT]` | call one of the agent's tools and print its answer, for agents without a working MCP connection: `--url URL` (or `EXUVIA_URL`) or the project in `.`; no `NAME` lists them. `-a KEY=VALUE`, `--schema`, `--json` | When MCP doesn't connect |
 | `exuvia push NODE FILE [NODE FILE…] --url URL` | upload push nodes' outputs (`.parquet`, `.csv`, `.json`) from the machine that has the data; several are pushed, then cascaded once. `--param`, `--note`, `--no-cascade`, `--allow-http` | Push nodes |
 | `exuvia runner --url URL --label LABEL` | take the hub's runs of `runs_on` nodes with that label and run them on this machine, once you approve their code; `exuvia runner approve` approves code waiting for it. `--name`, `--once`, `--allow-http` | Runners |
@@ -4685,6 +4712,7 @@ headlessly or iframe the UI:
 | Route | |
 |---|---|
 | `GET /api/project` | graph + per-node status, and every view with its state (`?params={...}` for one parameter set) |
+| `GET /api/config` | `{ai_enabled, model, project, executor, scheduler, version}`: whether the agent has a model and which, the project's name, the executor's kind and the scheduler (`internal` or `external`) |
 | `PATCH /api/project` | rename (`name`: one line, at most 100 characters; empty goes back to the id), set the timezone |
 | `GET /api/params`, `PUT/DELETE /api/params/{name}` | run parameters and the values that have run |
 | `GET /api/env` | the project's environment variables and the requests to set one (`{variables: [{name, secret, value, readable, updated_at, updated_by}], requests: [{name, reason, origin, at}]}`); a secret's `value` is always `null`, and `readable` is false for one the server cannot decrypt |
@@ -5019,25 +5047,47 @@ wrangler (http://localhost:8787/).
 
 ```
 exuvia/
-  project.py    static graph discovery (ast / SQL identifiers)
+  __init__.py   what a node calls: node, param, partitions, post, email, chart, image, table, push, push_many
+  cli.py        the `exuvia` command; envcli.py (`exuvia env`), toolcli.py (`exuvia tool`), mirror.py (`exuvia mirror`)
+  project.py    static graph discovery (ast / SQL identifiers), view manifests, stages
   workspace.py  control plane: freshness, run orchestration, cascade, scheduler, watcher
   executor.py   Executor interface: LocalExecutor (warm pool) + RemoteExecutor (HTTP client)
   executor_service.py  `exuvia executor` HTTP service
   pool.py       pre-warmed single-use worker processes
   runner.py     per-node subprocess entry point
-  store.py      SQLite run history
+  desktop.py    `exuvia runner`: runs_on nodes on someone's machine; runners.py is the hub's half
+  pushing.py    push nodes: outputs uploaded from another machine (`exuvia push`, exuvia.push)
+  partitioned.py, keys.py, attach.py  partitioned outputs, unique keys, databases a SQL node attaches
+  artifacts.py  where outputs are kept (local disk or an S3 bucket); storage.py says what is on disk
+  outputs.py    the DuckDB sandbox SQL over outputs runs in; sqlcatalog.py, tablestats.py, exports.py, arrowstream.py
+  store.py      run history, schedules, agent sessions, code revisions; db.py is the SQLite / Postgres adapter
+  timeline.py   what nodes publish with exuvia.post
+  mail.py       email through an SMTP relay: sharing, access requests, failed runs, exuvia.email
+  render.py     pictures of views and charts, drawn by a headless Chrome over CDP
+  notify.py     the failure webhook
+  packages.py, npm.py  a project's Python packages and its views' npm packages
+  envvars.py    a project's environment variables and encrypted secrets
+  presence.py   who has the workbench open, and on which node
+  hub.py        many projects behind one server; sharing.py, groups.py, activity.py, apphosts.py (views at their own hostnames)
+  dataapi.py    the hub's read-only data API; datakeys.py its keys
   auth.py       who a request is from (EXUVIA_AUTH=headers: a sign-in proxy's headers)
   users.py      the user list: everyone who signed in, their identities, roles and disabled accounts
   hosting.py    settings for an app that hosts exuvia: sharing and tokens off, a link home, its project actions, generated ids
-  arrowstream.py  query results as an Arrow IPC stream
-  agent.py      agent tools + provider-neutral tool loop
-  llm.py        model providers: Anthropic, OpenAI-compatible (OpenRouter / Portkey / DeepSeek)
+  admin.py      what the hub's admin page shows about the server's settings
+  agent.py      agent tools + provider-neutral tool loop; report.py is how a finished run reads to it
+  agent_mcp.py  outside MCP servers for the built-in agent
+  mcp_server.py the agent's tools over MCP (`exuvia mcp`); mcp_http.py serves them at /mcp
+  llm.py        model providers: Anthropic, OpenAI-compatible (OpenRouter / Portkey / DeepSeek), and llm.complete for nodes
   rowfilter.py  a table's filter from a prompt: the model writes the SQL condition, checked against the table
-  server.py     FastAPI routes + SSE + static UI
+  docs.py, about.py, feedback.py  the agent's `docs`, `version` and `report_issue`
+  server.py     FastAPI routes + SSE + static UI; serving.py runs it under uvicorn
+  connectors/   data-source helpers nodes can import
 ui/             React + Astryx (components) + StyleX (styles) + React Flow + CodeMirror + Vega-Lite; ui/AGENTS.md says how it is built
 ui/src/views/   views runtime (sandboxed iframe), its postMessage protocol and the page's side of it
 examples/       demo projects
 site/           the website: landing page + docs portal (Astro, static)
+tests/          pytest; tests/e2e/ the container, email and agent-setup checks
+deploy/         Compose, Swarm and Kubernetes recipes
 ```
 
 ### Releasing
@@ -5076,7 +5126,7 @@ the package to public once (package settings → Change visibility).
 
 Prototype. Not yet: SSO in exuvia itself (people are identified only by a sign-in
 proxy's headers, or share a token), sharing one project with several
-groups (a project is in at most one), notifications when someone asks for access, executor autoscaling, non-Python runtimes, reading secrets from an external secret manager (Vault, a cloud's).
+groups (a project is in at most one), executor autoscaling, non-Python runtimes, reading secrets from an external secret manager (Vault, a cloud's).
 
 Found a bug, or something missing? Open an issue at
 [github.com/rlancer/exuvia/issues](https://github.com/rlancer/exuvia/issues). Your agent can draft one
