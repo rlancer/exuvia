@@ -387,6 +387,20 @@ def _sse(event: dict[str, Any]) -> str:
     return f"data: {json.dumps(event, default=str)}\n\n"
 
 
+class _ClosingStream(StreamingResponse):
+    """A StreamingResponse that closes its generator when the response ends.
+    Starlette cancels the sending task when the client goes; if that lands
+    while a chunk is being sent rather than inside the generator, the
+    generator is left suspended at its ``yield`` and its ``finally`` (leaving
+    presence, unsubscribing from the bus) waits for the garbage collector."""
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await self.body_iterator.aclose()  # type: ignore[attr-defined]
+
+
 def _export_format(fmt: str, allow_zip: bool = False) -> str:
     if allow_zip and (fmt or "").lower() == "zip":
         return "zip"
@@ -746,8 +760,10 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
             except ValueError as e:
                 raise HTTPException(400, str(e)) from e
             ctx.ws.reload()
+            # As it reads back (a \r\n reads as \n): the hash a GET gives.
+            saved = source_hash(ctx.ws.project.source(name))
         # The project, and the file's hash as saved: the base of the next save from the same editor.
-        return {**ctx.ws.snapshot(), "source_hash": source_hash(body.source)}
+        return {**ctx.ws.snapshot(), "source_hash": saved}
 
     @r.post("/nodes")
     def create_node(body: NodeCreate, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
@@ -1710,8 +1726,7 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
 
         async def gen():
             stop = asyncio.ensure_future(closing.wait())
-            if here:
-                ws.presence.join(here)
+            joined = bool(here) and ws.presence.join(here)
             try:
                 yield _sse({"type": "hello", "presence": ws.presence.sessions()})
                 while not closing.is_set() and not await request.is_disconnected():
@@ -1726,10 +1741,10 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
             finally:
                 stop.cancel()
                 ws.bus.unsubscribe(q)
-                if here:
+                if here and joined:
                     ws.presence.leave(here)
 
-        return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+        return _ClosingStream(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
     @r.get("/presence")
     def presence_list(ctx: Ctx = Depends(get_ctx)) -> list[dict[str, Any]]:
@@ -1742,6 +1757,9 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
         has unsaved edits to it. Open for viewers: looking is not changing."""
         if not presence.valid_session(body.session):
             raise HTTPException(400, "session: the tab's own id, as it opened /events with")
+        if body.node and not NODE_NAME.match(body.node):
+            # Everyone here is shown it: a node's name, not text of a viewer's choosing.
+            raise HTTPException(400, "node: a node's name")
         if not ctx.ws.presence.update(body.session, body.node, body.editing):
             raise HTTPException(409, "no event stream is open with that session: open /events?session=<id> first")
         return {"ok": True}

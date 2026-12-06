@@ -192,6 +192,9 @@ INDEXES = (
     "create index if not exists output_files_file on output_files(project, file)",
     "create index if not exists posts_time on posts(project, created_at)",
     "create index if not exists posts_node on posts(project, node, created_at)",
+    # Covers the per-node counts every GET /project and timeline page make
+    # (latest_posts, post_counts), so they read the index alone.
+    "create index if not exists posts_node_trigger on posts(project, node, trigger, created_at)",
 )
 
 # Columns each table had before scopes existed, in order (for the rebuild).
@@ -375,7 +378,12 @@ def _runs_add_emails(db: Database) -> None:
         db.query("alter table runs add column emails text")
 
 
-STEPS: tuple[Migration, ...] = (_baseline, _add_posts, _runs_add_emails)
+def _posts_index_node_trigger(db: Database) -> None:
+    """Step 4: the index that covers the timeline's per-node counts."""
+    db.query(next(ddl for ddl in INDEXES if " posts_node_trigger " in ddl))
+
+
+STEPS: tuple[Migration, ...] = (_baseline, _add_posts, _runs_add_emails, _posts_index_node_trigger)
 
 
 def open_store(project: "Project") -> "Store":
