@@ -229,6 +229,8 @@ def email_line(e: dict) -> str:
     line = f"   email  {e.get('status', '?').replace('_', ' ')}  \"{e.get('subject', '')}\" to {to}"
     if e.get("refused"):
         line += f" (refused: {', '.join(e['refused'])})"
+    if e.get("left_out"):
+        line += f" (EXUVIA_MAIL_DOMAINS left out: {', '.join(e['left_out'])})"
     if e.get("error"):
         line += f"  — {e['error']}"
     return line

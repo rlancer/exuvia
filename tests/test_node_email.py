@@ -241,6 +241,13 @@ def test_exuvia_run_prints_what_the_relay_said(tmp_path, relay, env, monkeypatch
     assert ' success  report\n   email  failed  "Daily report 2026-03-02" to desk@example.com, ops@other.org  — ConnectionRefusedError' in out
 
 
+def test_exuvia_run_names_what_the_mail_domains_left_out():
+    from exuvia.cli import email_line
+
+    line = email_line({"subject": "R", "to": ["a@example.com"], "status": "accepted", "left_out": ["b@evil.com"]})
+    assert line == '   email  accepted  "R" to a@example.com (EXUVIA_MAIL_DOMAINS left out: b@evil.com)'
+
+
 def test_exuvia_run_waits_for_an_email_slower_than_the_relay_timeout(tmp_path, relay, env, monkeypatch, capsys):  # noqa: F811
     """A picture can take the browser longer than mail.wait's default (a view
     may have 30 s to render): `exuvia run` still waits for what the relay

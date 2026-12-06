@@ -1417,7 +1417,8 @@ class _Job:
 
 class Outcomes:
     """What became of each email a run sent, kept on the run (``runs.emails``)
-    as a list of ``{subject, to, status, error?, refused?}``: ``queued`` when
+    as a list of ``{subject, to, status, error?, refused?, left_out?}``
+    (``left_out``: the addresses EXUVIA_MAIL_DOMAINS kept it from): ``queued`` when
     it is handed to its thread, then ``accepted`` (the relay took it; any
     addresses it refused are in ``refused``) or ``failed`` (``error`` says
     why). An email not sent at all is there too, as ``not_sent`` with the

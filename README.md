@@ -1667,7 +1667,8 @@ def morning_report(rolling_vol, sector_summary):
   each one's `subject`, `to` and `status`: `queued` once it is handed off,
   then `accepted` when the relay has taken it (any addresses it refused
   are in `refused`) or `failed` with the `error`; `not_sent`, with the
-  reason, for one that was never sent. The log says the same as it
+  reason, for one that was never sent. Addresses `EXUVIA_MAIL_DOMAINS`
+  left out are in `left_out`. The log says the same as it
   happens. `exuvia run` waits for the relay and prints a line for each
   under its node; it still exits 0 when every node succeeded:
 
