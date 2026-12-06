@@ -81,9 +81,11 @@ def check_name(name: str) -> str:
         )
     upper = name.upper()
     if upper.startswith(RESERVED_PREFIXES) or INDEX_CREDENTIAL.match(name):
-        raise EnvError(
-            f"{name} is one of exuvia's own settings, which nodes never get. Set it in the server's environment."
-        )
+        message = f"{name} is one of exuvia's own settings, which nodes never get. Set it in the server's environment."
+        if upper == "EXUVIA_MODEL":
+            message += (" A node picks its model in the call instead: llm.complete(..., model=\"claude-haiku-5-5\") "
+                        "or llm.run_tools(..., model=...).")
+        raise EnvError(message)
     if upper in RESERVED_NAMES:
         raise EnvError(f"{name} is set by exuvia for every run and cannot be changed per project.")
     return name
