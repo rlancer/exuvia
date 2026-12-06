@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Protocol
 
@@ -112,6 +113,7 @@ class AnthropicProvider:
     KEEP_PICTURES = 2
     PICTURES_TOKENS = 50_000
     PICTURES_CLEAR_AT_LEAST = 10_000
+    context_off = False  # set once a 400 refused the context management (turn)
 
     def __init__(self, model: str, effort: str):
         import anthropic
@@ -140,6 +142,37 @@ class AnthropicProvider:
             blocks.append({"type": "tool_result", "tool_use_id": i, "content": content, "is_error": e})
         history.append({"role": "user", "content": blocks})
 
+    def _request(self, system: str, tools: list[dict[str, Any]], history: list[Any]) -> dict[str, Any]:
+        context: dict[str, Any] = {}
+        if not self.context_off:
+            context = {"context_management": self.context_management(tools),
+                       "betas": [self.FALLBACK_BETA, self.COMPACT_BETA, self.CONTEXT_BETA]}
+        return {
+            "model": self.model,
+            "max_tokens": 64000,
+            "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
+            # And the conversation so far: each turn of the tool loop resends
+            # every earlier tool result, read from the cache rather than paid
+            # in full again.
+            "cache_control": {"type": "ephemeral"},
+            "thinking": {"type": "adaptive", "display": "summarized"},
+            "output_config": {"effort": self.effort},
+            "tools": [{**t, "eager_input_streaming": True} for t in tools],
+            "messages": history,
+            "betas": [self.FALLBACK_BETA],
+            "fallbacks": "default",
+            **context,
+        }
+
+    @classmethod
+    def refuses_context(cls, e: Any) -> bool:
+        """A 400 about the context management this provider sends, e.g.
+        claude-haiku-4-5's "does not support the 'compact_20260112' context
+        management strategy" (tried), or a gateway refusing the betas."""
+        text = str(getattr(e, "message", e)).lower()
+        return any(k in text for k in ("context_management", "context management", "compact", "clear_tool_uses",
+                                        cls.CONTEXT_BETA))
+
     def context_management(self, tools: list[dict[str, Any]]) -> dict[str, Any]:
         """The ``context_management`` of every request: clear old pictures,
         then compact the conversation once it is long."""
@@ -164,32 +197,30 @@ class AnthropicProvider:
         import anthropic
 
         try:
-            async with self.client.beta.messages.stream(
-                model=self.model,
-                max_tokens=64000,
-                system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
-                # And the conversation so far: each turn of the tool loop
-                # resends every earlier tool result, read from the cache
-                # rather than paid in full again.
-                cache_control={"type": "ephemeral"},
-                thinking={"type": "adaptive", "display": "summarized"},
-                output_config={"effort": self.effort},
-                tools=[{**t, "eager_input_streaming": True} for t in tools],
-                messages=history,
-                context_management=self.context_management(tools),
-                betas=[self.FALLBACK_BETA, self.COMPACT_BETA, self.CONTEXT_BETA],
-                fallbacks="default",
-            ) as stream:
-                async for event in stream:
-                    # A compaction block (the summary, in one delta) is kept in
-                    # the history with the rest of the answer; it shows as thinking.
-                    if event.type == "content_block_start" and event.content_block.type in ("thinking", "compaction"):
-                        yield {"type": "thinking"}
-                    elif event.type == "content_block_delta" and event.delta.type == "text_delta":
-                        yield {"type": "text", "text": event.delta.text}
-                    elif event.type == "content_block_start" and event.content_block.type == "tool_use":
-                        yield {"type": "tool_start", "id": event.content_block.id, "name": event.content_block.name}
-                response = await stream.get_final_message()
+            started = False
+            while True:
+                try:
+                    async with self.client.beta.messages.stream(**self._request(system, tools, history)) as stream:
+                        async for event in stream:
+                            started = True
+                            # A compaction block (the summary, in one delta) is kept in
+                            # the history with the rest of the answer; it shows as thinking.
+                            if event.type == "content_block_start" and event.content_block.type in ("thinking", "compaction"):
+                                yield {"type": "thinking"}
+                            elif event.type == "content_block_delta" and event.delta.type == "text_delta":
+                                yield {"type": "text", "text": event.delta.text}
+                            elif event.type == "content_block_start" and event.content_block.type == "tool_use":
+                                yield {"type": "tool_start", "id": event.content_block.id, "name": event.content_block.name}
+                        response = await stream.get_final_message()
+                    break
+                except anthropic.BadRequestError as e:
+                    if started or self.context_off or not self.refuses_context(e):
+                        raise
+                    # A model or gateway that refuses context management
+                    # (an older model, a proxy that drops betas): go on without it.
+                    self.context_off = True
+                    print(f"exuvia: {self.model} refused server-side context management, so conversations go on "
+                          f"without compaction or clearing old pictures: {e.message}", file=sys.stderr)
         except ValueError as e:  # tool-input JSON the SDK could not parse at all
             history.append({"role": "user", "content": f"(Your last tool call had malformed JSON input: {e}. Please retry.)"})
             yield {"type": "turn_end", "turn": Turn("retry")}

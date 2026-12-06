@@ -4017,6 +4017,9 @@ the history), and later requests start from that summary. The chat shows
 `screenshot_view` pictures: past 50,000 tokens, all but the latest two, and
 only when that takes out at least 10,000 tokens, so the prompt cache is not
 redone for each picture. The results of the other tools are not cleared.
+Where the model or a gateway in front of it refuses either (older models
+such as `claude-haiku-4-5` have no compaction), the server notes it on
+stderr and its conversations go on without both.
 
 **Outside MCP servers.** The agent can use other tools as well as exuvia's
 own: your tracker, your docs, or your company's tools behind

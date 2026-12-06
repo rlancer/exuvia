@@ -8,6 +8,8 @@ import asyncio
 import json
 from types import SimpleNamespace as NS
 
+import anthropic
+import httpx2
 from anthropic.types.beta import BetaCompactionBlock, BetaTextBlock, BetaThinkingBlock, BetaToolUseBlock
 
 from exuvia.agent import TOOLS, Agent
@@ -16,8 +18,8 @@ from exuvia.workspace import Workspace
 
 
 class FakeStream:
-    def __init__(self, blocks, stop_reason):
-        self.blocks, self.stop_reason = blocks, stop_reason
+    def __init__(self, blocks, stop_reason, fail_after=None):
+        self.blocks, self.stop_reason, self.fail_after = blocks, stop_reason, fail_after
 
     async def __aenter__(self):
         return self
@@ -33,6 +35,8 @@ class FakeStream:
             yield NS(type="content_block_start", content_block=b)
             if b.type == "text":
                 yield NS(type="content_block_delta", delta=NS(type="text_delta", text=b.text))
+        if self.fail_after is not None:  # an error once the answer has begun streaming
+            raise self.fail_after
 
     async def get_final_message(self):
         return NS(content=list(self.blocks), stop_reason=self.stop_reason)
@@ -47,7 +51,19 @@ class FakeAnthropic:
 
     def stream(self, **kw):
         self.sent.append(json.loads(json.dumps(kw, default=lambda o: o.model_dump(mode="json", exclude_none=True))))
-        return FakeStream(*self.answers.pop(0))
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):  # refused before anything streams, as the SDK does on a 400
+            raise answer
+        return FakeStream(*answer)
+
+
+def bad_request(message):
+    response = httpx2.Response(400, request=httpx2.Request("POST", "https://api.anthropic.com/v1/messages"))
+    body = {"type": "error", "error": {"type": "invalid_request_error", "message": message}}
+    return anthropic.BadRequestError(message, response=response, body=body)
+
+
+REFUSED = "'claude-haiku-4-5-20251001' does not support the 'compact_20260112' context management strategy."
 
 
 def provider(answers):
@@ -162,3 +178,51 @@ def test_a_summary_followed_by_a_tool_call_goes_on_with_the_call():
     end = asyncio.run(go())[-1]["turn"]
     assert end.status == "tool_use" and [c.name for c in end.calls] == ["list_nodes"]
     assert len(history) == 2  # no note added
+
+
+def run_turn(p, history):
+    async def go():
+        return [ev async for ev in p.turn("system", TOOLS, history)]
+
+    return asyncio.run(go())
+
+
+def test_a_model_that_refuses_context_management_goes_on_without_it(capsys):
+    p = provider([bad_request(REFUSED), ([text("ok")], "end_turn"), ([text("again")], "end_turn")])
+    history = [{"role": "user", "content": "hello"}]
+    events = run_turn(p, history)
+    assert [e["type"] for e in events] == ["text", "turn_end"] and events[-1]["turn"].status == "end"
+    refused, retried = p.client.sent
+    assert "context_management" in refused and "context_management" not in retried
+    # Exactly the request from before #389: the fallback beta alone, the rest unchanged.
+    assert retried["betas"] == ["server-side-fallback-2026-07-01"]
+    assert {k: v for k, v in refused.items() if k not in ("betas", "context_management")} == {
+        k: v for k, v in retried.items() if k != "betas"}
+    err = capsys.readouterr().err
+    assert err.startswith("exuvia: claude-opus-5-5 refused server-side context management") and REFUSED in err
+
+    # The next turn on the same provider goes without it from the start, and says nothing more.
+    history.append({"role": "user", "content": "more"})
+    run_turn(p, history)
+    assert len(p.client.sent) == 3 and "context_management" not in p.client.sent[2]
+    assert capsys.readouterr().err == ""
+
+
+def test_another_bad_request_is_not_retried():
+    p = provider([bad_request("messages.0.content: Field required")])
+    events = run_turn(p, [{"role": "user", "content": "hello"}])
+    assert events[-1]["turn"].status == "fatal" and "Field required" in events[0]["error"]
+    assert len(p.client.sent) == 1 and not p.context_off
+
+
+def test_a_refusal_after_the_answer_began_is_not_retried():
+    p = provider([([text("half")], "end_turn", bad_request(REFUSED))])
+    events = run_turn(p, [{"role": "user", "content": "hello"}])
+    assert [e["type"] for e in events] == ["text", "error", "turn_end"] and events[-1]["turn"].status == "fatal"
+    assert len(p.client.sent) == 1 and not p.context_off
+
+
+def test_a_second_refusal_is_not_retried_again():
+    p = provider([bad_request(REFUSED), bad_request("context_management: still refused")])
+    events = run_turn(p, [{"role": "user", "content": "hello"}])
+    assert events[-1]["turn"].status == "fatal" and len(p.client.sent) == 2
