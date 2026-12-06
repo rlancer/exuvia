@@ -264,3 +264,44 @@ def test_every_tool_is_one_entry_with_a_handler_and_a_read_only_flag():
     assert [t["name"] for t in TOOLS] == names and all(set(t) == {"name", "description", "input_schema"} for t in TOOLS)
     assert READ_TOOLS == {t["name"] for t in TOOL_SPECS if t["read_only"]}
     assert VIEW_TOOLS <= set(names) and "read_view" in VIEW_TOOLS
+
+
+def test_the_claude_loop_caches_the_conversation_as_well_as_the_guide():
+    """Each turn of the tool loop resends every earlier tool result: the
+    request marks the conversation for the cache, not only the system prompt."""
+    from types import SimpleNamespace
+
+    from exuvia.llm import AnthropicProvider
+
+    seen = {}
+
+    class Stream:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return False
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            raise StopAsyncIteration
+
+        async def get_final_message(self):
+            return SimpleNamespace(content=[], stop_reason="end_turn")
+
+    def stream(**kw):
+        seen.update(kw)
+        return Stream()
+
+    provider = object.__new__(AnthropicProvider)
+    provider.model, provider.effort = "m", "high"
+    provider.client = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(stream=stream)))
+
+    async def go():
+        return [ev async for ev in provider.turn("guide", [], [{"role": "user", "content": "hi"}])]
+
+    asyncio.run(go())
+    assert seen["cache_control"] == {"type": "ephemeral"}
+    assert seen["system"][0]["cache_control"] == {"type": "ephemeral"}
