@@ -9,8 +9,6 @@
 import { DataType, IntervalUnit, TimeUnit, tableFromIPC, type Table } from "apache-arrow";
 import type { Column } from "./api";
 
-export const ARROW_STREAM = "application/vnd.apache.arrow.stream";
-
 export interface ArrowMeta {
   columns?: Column[];
   kind?: "table";
@@ -18,10 +16,6 @@ export interface ArrowMeta {
   run_id?: string;
   run_params?: Record<string, unknown>;
   finished_at?: number | null;
-}
-
-export function isArrow(res: Response): boolean {
-  return (res.headers.get("Content-Type") ?? "").toLowerCase().startsWith(ARROW_STREAM);
 }
 
 /** The answer's batches, decoded as they arrive rather than once the whole body is in. */

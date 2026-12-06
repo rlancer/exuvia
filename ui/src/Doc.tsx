@@ -39,15 +39,26 @@ export interface DocLinkHandlers {
   onOpenDoc: (path: string) => void;
 }
 
-/** The project's documents, read again whenever the project changes (a save here, the agent, an editor on disk). */
+/** The documents as read for one snapshot of the project: the app bar, Files, the notebook and the timeline ask for them at once. */
+const docsOf = new WeakMap<Project, Promise<ProjectDoc[]>>();
+
+function readDocs(project: Project | null): Promise<ProjectDoc[]> {
+  const kept = project && docsOf.get(project);
+  if (kept) return kept;
+  const read = api.docs().then(
+    (r) => r.docs,
+    () => [],
+  );
+  if (project) docsOf.set(project, read);
+  return read;
+}
+
+/** The project's documents, read again whenever the project changes (a save here, the agent, an editor on disk), once for every user of that snapshot. */
 export function useDocs(project: Project | null): ProjectDoc[] | null {
   const [docs, setDocs] = useState<ProjectDoc[] | null>(null);
   useEffect(() => {
     let live = true;
-    api.docs().then(
-      (r) => live && setDocs(r.docs),
-      () => live && setDocs([]),
-    );
+    readDocs(project).then((d) => live && setDocs(d));
     return () => {
       live = false;
     };

@@ -17,11 +17,11 @@ import { Text } from "@astryxdesign/core/Text";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { percent, ResizeHandle, useResizable } from "@astryxdesign/core/Resizable";
 import { pixel } from "@astryxdesign/core/Resizable/utils";
-import { access, api, apiUrl, HUB_PROJECT, hubApi, type HubListing, setGraphParams, type Access, type Backfill, type CodeRevision, type EnvState, type HelperFile, type PackagesState, type Project, type ViewTask } from "./api";
+import { api, apiUrl, HUB_PROJECT, hubApi, type HubListing, setGraphParams, type Backfill, type CodeRevision, type EnvState, type HelperFile, type PackagesState, type Project, type ViewTask } from "./api";
 import { GraphParams } from "./GraphParams";
 import { useParamChange } from "./views/params";
 import type { Params } from "./views/protocol";
-import { AccessContext, accessState, NoAccess, useAccess, ViewOnlyBanner } from "./Access";
+import { useAccess, ViewOnlyBanner } from "./Access";
 import { Canvas } from "./Canvas";
 import { Inspector, Overview } from "./Inspector";
 import { SidePanel, SideRail, type AgentHandle, type SideTab } from "./AgentPanel";
@@ -47,7 +47,6 @@ import { hubCommands, LazyCommandMenu, RECENT_PROJECTS, useCommandMenuOpen } fro
 import { useMe } from "./useMe";
 import { StateDot } from "./ui/state";
 import { failed, Toasts } from "./toast";
-import { appViewOf } from "./appMode";
 import { barLayout } from "./barLayout";
 import { format, landing, parse, routeOf, type Layout, type Mode, type Route } from "./route";
 import { movedFrom, oneOf, usePersisted } from "./ui/usePersisted";
@@ -71,7 +70,6 @@ const RenameDialog = lazy(() => import("./RenameDialog").then((m) => ({ default:
 const NewNodeDialog = lazy(() => import("./NewNodeDialog").then((m) => ({ default: m.NewNodeDialog })));
 const PackagesDialog = lazy(() => import("./PackagesDialog").then((m) => ({ default: m.PackagesDialog })));
 const EnvDialog = lazy(() => import("./EnvDialog").then((m) => ({ default: m.EnvDialog })));
-const AppView = lazy(() => import("./AppView"));
 const Storage = lazy(() => import("./Storage").then((m) => ({ default: m.Storage })));
 const Schedule = lazy(() => import("./Schedule").then((m) => ({ default: m.Schedule })));
 const ProjectSettings = lazy(() => import("./ProjectSettings").then((m) => ({ default: m.ProjectSettings })));
@@ -80,8 +78,6 @@ const ViewCheck = lazy(() => import("./ViewCheck"));
 const ViewTasks = lazy(() => import("./ViewTask"));
 
 const embed = new URLSearchParams(location.search).has("embed");
-/** `?app=<view>`: that one view as an app, without the workbench (AppView.tsx). */
-const appView = appViewOf(location.search);
 
 /** Where the address points on load (route.ts). */
 const start = landing(parse(location.hash));
@@ -113,33 +109,8 @@ const sideTabs = oneOf<SideTab>("agent", "files", "history", "settings");
 const openClosed = oneOf("open", "closed");
 const layouts = oneOf<Layout>("canvas", "notebook");
 
-/**
- * A project's workbench. On a hub it first asks what this page may do there
- * (exuvia/sharing.py): someone the project isn't shared with gets a page to
- * request access, a viewer gets the workbench without what would change it.
- */
-export default function App() {
-  const [acc, setAcc] = useState<Access | null | undefined>(HUB_PROJECT ? undefined : null);
-  useEffect(() => {
-    // An older server has no /access: it shares nothing, so the page can do everything.
-    if (HUB_PROJECT) access().then(setAcc).catch(() => setAcc(null));
-  }, []);
-  if (acc === undefined) return null;
-  if (acc && acc.role === null) return <NoAccess access={acc} />;
-  return (
-    <AccessContext.Provider value={accessState(acc)}>
-      {appView ? (
-        <Suspense fallback={null}>
-          <AppView view={appView} />
-        </Suspense>
-      ) : (
-        <Workbench />
-      )}
-    </AccessContext.Provider>
-  );
-}
-
-function Workbench() {
+/** A project's workbench, inside what this page may do there (ProjectPage.tsx). */
+export function Workbench() {
   const { canEdit, access: acc } = useAccess();
   const [sharing, setSharing] = useState(false);
   const [forking, setForking] = useState(false);
@@ -511,6 +482,7 @@ function Workbench() {
   const [hubListing, setHubListing] = useState<HubListing | null>(null);
   const who = useMe();
   const hubAsked = useRef(false);
+  // Also the hub nav's listing (HubNav), so the page asks the hub once.
   const loadHubListing = useCallback(() => {
     hubApi.projects().then(setHubListing, () => setHubListing(null));
   }, []);
