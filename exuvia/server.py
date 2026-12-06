@@ -1710,6 +1710,7 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
 
         async def gen():
             stop = asyncio.ensure_future(closing.wait())
+            get: asyncio.Future[dict[str, Any]] | None = None
             if here:
                 ws.presence.join(here)
             try:
@@ -1725,6 +1726,8 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
                             yield ": ping\n\n"
             finally:
                 stop.cancel()
+                if get is not None:  # the tab went away while waiting: else "Task was destroyed but it is pending!"
+                    get.cancel()
                 ws.bus.unsubscribe(q)
                 if here:
                     ws.presence.leave(here)
