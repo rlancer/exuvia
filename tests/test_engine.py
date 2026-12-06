@@ -95,6 +95,60 @@ def test_static_parse_and_deps(tmp_path):
     assert g.topo_order() == ["a", "b", "c"]
 
 
+def test_load_parses_again_only_when_a_file_it_reads_changed(tmp_path, monkeypatch):
+    """Workspace loads the project at the start of every run, push, cascade
+    and tick, on the event loop: an unchanged project costs a stat per file,
+    and any change to a node, a helper, a view or exuvia.json is still seen.
+    A file changed within LOAD_SETTLE_NS is never trusted to its stamp."""
+    import os
+    import time
+
+    import exuvia.project as project_mod
+
+    py(tmp_path, "a", body="from lib.util import one\n    return pd.DataFrame({'x': [one()]})")
+    py(tmp_path, "b", params="a")
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "lib" / "util.py").write_text("def one():\n    return 1\n", encoding="utf-8")
+    p = Project(tmp_path)
+    (tmp_path / "views" / "dash").mkdir(parents=True)
+    (tmp_path / "views" / "dash" / "view.json").write_text('{"reads": ["a"]}', encoding="utf-8")
+
+    def age() -> None:  # every file last written a minute ago
+        old = time.time() - 60
+        for d, dirs, files in os.walk(tmp_path):
+            for f in [*files, *dirs]:
+                os.utime(os.path.join(d, f), (old, old))
+            os.utime(d, (old, old))
+
+    age()
+    g = p.load()
+    assert p.load() is g  # nothing changed: the same graph, not parsed again
+    parsed = []
+    parse_all = Project._parse_all
+    monkeypatch.setattr(Project, "_parse_all", lambda self: parsed.append(1) or parse_all(self))
+
+    def edited(path: Path, text: str) -> project_mod.Graph:
+        path.write_text(text, encoding="utf-8")
+        new = p.load()
+        age()
+        return new
+
+    g2 = edited(tmp_path / "lib" / "util.py", "def one():\n    return 2\n")
+    assert g2 is not g and g2.nodes["a"].code_hash != g.nodes["a"].code_hash
+    g3 = edited(tmp_path / "exuvia.json", '{"schedules": {"b": "0 * * * *"}}')
+    assert g3.nodes["b"].schedule == "0 * * * *" and p.config["schedules"] == {"b": "0 * * * *"}
+    g4 = edited(tmp_path / "views" / "dash" / "App.tsx", "export default () => null\n")
+    assert g4.views["dash"].hash != g3.views["dash"].hash
+    (tmp_path / "nodes" / "b.py").unlink()
+    assert "b" not in p.load().nodes
+    assert len(parsed) == 4
+    # A file written just now is parsed again on every load until it settles.
+    py(tmp_path, "c")
+    assert p.load() is not p.load()
+    monkeypatch.setattr(project_mod, "LOAD_SETTLE_NS", 0)
+    assert p.load() is p.load()
+
+
 def test_parse_errors_do_not_hide_nodes(tmp_path):
     write(tmp_path, "broken.py", "import exuvia\n@exuvia.node()\ndef broken(:\n")
     py(tmp_path, "orphan", params="missing")
