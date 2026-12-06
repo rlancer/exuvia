@@ -4415,7 +4415,9 @@ in the app bar beside Share, whose tooltip says which node they are on and
 whether they are editing it. A node's inspector says who else is on it, and
 while someone else has unsaved edits to it, a note above its code says so.
 Where nobody signs in (`exuvia serve`), another tab counts too, as "Another
-tab or person".
+tab or person". Someone who opened the project with a share link and is not
+signed in shows to others as "Someone with the share link", and sees that
+others are here and on which node, but not their names or user ids.
 
 Two people can still edit one node at once, and neither save is lost. Each
 save says which version of the file it started from, and one that started

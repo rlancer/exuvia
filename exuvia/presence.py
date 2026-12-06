@@ -11,7 +11,8 @@ Every change goes out on the project's event stream as
 ``{"type": "presence", "sessions": [...]}``, the whole list, so a page never
 has to ask. Each entry is who the session is (the signed-in person's name and
 user id, or none: a hub nobody signs in to, a share link, ``exuvia serve``),
-what it is on, and when it came.
+what it is on, and when it came. Someone let in by a share link alone gets
+the list without names, user ids or other tabs' session ids (``shown``).
 
 It lives in the process, beside the event bus it rides on: a hub run as
 several replicas sees, on each, the tabs whose streams that replica serves.
@@ -21,6 +22,8 @@ tab joins again as its stream reconnects.
 
 from __future__ import annotations
 
+import hashlib
+import secrets
 import threading
 import time
 from dataclasses import dataclass, field
@@ -60,6 +63,7 @@ class Presence:
     publish: Callable[[dict[str, Any]], None]
     _sessions: dict[str, _Session] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
+    _salt: bytes = field(default_factory=lambda: secrets.token_bytes(16))
 
     @staticmethod
     def _who() -> tuple[str | None, str | None, bool]:
@@ -69,6 +73,26 @@ class Presence:
         if ident.method == "link" and not ident.uid and not ident.id:
             return None, None, True
         return ident.id or None, ident.uid, False
+
+    @classmethod
+    def by_link(cls) -> bool:
+        """Whether the request being served was let in by a share link alone."""
+        return cls._who()[2]
+
+    def shown(self, sessions: list[dict[str, Any]], *, by_link: bool, own: str | None = None) -> list[dict[str, Any]]:
+        """``sessions`` as a viewer may see them. Someone let in by a share
+        link alone is not signed in: they see that others are here and on
+        which node, not who (no name, no user id). Nor do they get another
+        tab's session id (``own`` is theirs): every link visitor is the same
+        nobody to ``_owns``, so one could speak for another's tab with it.
+        In its place, an id of its own that stays the same for that tab."""
+        if not by_link:
+            return sessions
+        return [
+            s if own is not None and s["session"] == own
+            else {**s, "session": hashlib.sha256(self._salt + s["session"].encode()).hexdigest()[:32], "name": None, "user": None}
+            for s in sessions
+        ]
 
     def _owns(self, s: _Session) -> bool:
         """Whether the request being served is the one who opened ``s``: a

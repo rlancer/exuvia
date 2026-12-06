@@ -252,3 +252,46 @@ def test_an_event_stream_cleans_up_when_the_client_goes_mid_send():
         return list(done)  # before the loop's shutdown closes what is left
 
     assert asyncio.run(respond()) == ["left"]
+
+
+LINKED = Identity(user=None, email=None, method="link", link="a")
+
+
+def test_someone_with_a_share_link_sees_who_is_here_but_not_who_they_are(heard):
+    _, p = heard
+    with auth.signed_in(ALICE):
+        p.join("tab-a")
+        p.update("tab-a", "nums", True)
+    with auth.signed_in(LINKED):
+        p.join("tab-l1")
+        p.join("tab-l2")
+        assert p.by_link()
+    with auth.signed_in(ALICE):
+        assert not p.by_link()
+    everyone = p.sessions()
+    assert p.shown(everyone, by_link=False) == everyone  # a signed-in person sees it all
+    alice, l1, l2 = p.shown(everyone, by_link=True, own="tab-l1")
+    # Others: no name, user id or session id; still here and on their node.
+    assert (alice["name"], alice["user"], alice["node"], alice["editing"], alice["link"]) == (None, None, "nums", True, False)
+    assert alice["session"] != "tab-a" and l2["session"] != "tab-l2" and l1["session"] == "tab-l1"
+    assert valid_session(alice["session"])
+    # The same tab keeps the same id from one list to the next.
+    assert p.shown(p.sessions(), by_link=True)[0]["session"] == alice["session"]
+    # One link visitor can't say what another's tab is on: they never see its id.
+    with auth.signed_in(LINKED):
+        assert not p.update(l2["session"], "nums", False)
+
+
+def test_a_share_link_lists_presence_without_names(hub):
+    alice = {"X-Forwarded-User": "alice", "X-Forwarded-Email": "alice@example.com"}
+    assert hub.post("/api/projects", json={"id": "a"}, headers=alice).status_code == 200
+    link = hub.post("/api/projects/a/sharing/links", json={}, headers=alice).json()["token"]
+    assert hub.get("/p/a/api/presence", headers=alice).json() == []
+    ws = hub.app.state.hub._ctxs["a"].ws
+    with auth.signed_in(Identity(user="alice", email="alice@example.com", method="headers", uid="u-alice")):
+        ws.presence.join("tab-a")
+    [seen] = hub.get("/p/a/api/presence", headers=alice).json()
+    assert (seen["session"], seen["name"]) == ("tab-a", "alice")
+    [seen] = hub.get("/p/a/api/presence", headers={"X-Exuvia-Link": link}).json()
+    assert (seen["name"], seen["user"]) == (None, None) and seen["session"] != "tab-a"
+    assert "alice" not in str(seen)
