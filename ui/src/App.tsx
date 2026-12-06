@@ -841,7 +841,8 @@ export function Workbench() {
                         {project && <Canvas project={project} selected={selected} flash={flash} dark={dark} onSelect={setSelected} onOpenView={openView} onOpenPosts={(node) => openTimeline({ node, stage: null })} />}
                       </ReactFlowProvider>
                     )}
-                    {project && nodes.length === 0 && (
+                    {/* Only over a canvas with nothing on it: a view's card would sit under the text. */}
+                    {project && nodes.length === 0 && project.views.length === 0 && (
                       <div {...stylex.props(styles.emptyCanvas)}>
                         <EmptyState
                           xstyle={styles.emptyCard}
