@@ -316,8 +316,11 @@ def _start(target: Callable[..., None], *args: Any) -> None:
     t.start()
 
 
-def wait(timeout: float = TIMEOUT + 1) -> None:
-    """Block until messages in flight are handed over (tests, shutdown)."""
+def wait(timeout: float | None = TIMEOUT + 1) -> None:
+    """Block until messages in flight are handed over (tests, shutdown),
+    waiting at most ``timeout`` seconds for each; None waits for them all
+    to end, which every step's own timeout bounds (the relay's, and the
+    browser's for a picture)."""
     with _lock:
         threads = list(_threads)
     for t in threads:
