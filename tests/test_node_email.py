@@ -155,10 +155,21 @@ def test_a_run_started_by_hand_emails_only_whoever_started_it(tmp_path, relay, e
     assert text.startswith("A test: you started this manual run, so it emails only you.")
     assert "desk@example.com, ops@other.org" in text and "A test:" in html
 
-    # Nobody known: nothing is sent, and the log says why.
-    finals = report(ws, trigger="agent")
-    assert relay.take() == []
-    assert "no address is known for them" in ws.store.run(finals["report"]["id"])["log"]
+    # Nobody known: nothing is sent, and the log says why, in English.
+    for trigger, what in (("agent", "an agent run"), ("api", "an API run"), ("manual", "a manual run")):
+        finals = report(ws, trigger=trigger)
+        assert relay.take() == []
+        log = ws.store.run(finals["report"]["id"])["log"]
+        assert f"{what} emails only whoever started it" in log and "no address is known for them" in log
+        assert ws.store.run(finals["report"]["id"])["emails"][0]["error"].startswith(what)
+
+    # A test from an API run says so in its foot.
+    with auth.signed_in(me):
+        report(ws, trigger="api")
+    [m] = relay.take()
+    text = parts(m["msg"])[0]
+    assert text.startswith("A test: you started this API run, so it emails only you.")
+    assert "from an API run." in text
 
 
 def test_run_node_says_what_became_of_the_emails(tmp_path, relay, env):  # noqa: F811

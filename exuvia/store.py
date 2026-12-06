@@ -171,7 +171,7 @@ TABLES = {
     run_id text not null,         -- the run that posted it (timeline.py): kept only when that run succeeded
     node text not null,
     seq integer not null,         -- its place among the run's posts
-    trigger text not null,        -- the run's: manual and cli are hidden from the timeline unless asked for
+    trigger text not null,        -- the run's, or a cascade's the run it follows (timeline.as_trigger): runs someone asked for are hidden from the timeline unless asked for
     params text,                  -- json {name: value}: the run's parameters
     params_key text not null default '',
     started_by text,
