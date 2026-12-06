@@ -124,6 +124,20 @@ def test_the_guide_tells_the_agent_where_to_report(tmp_path):
     assert "report_issue" in text and "github.com/rlancer/exuvia" in text
 
 
+def test_the_guide_names_what_nodes_and_views_can_do(tmp_path):
+    """An agent learns a capability only from the guide or a tool's description:
+    each of these was added to exuvia and has to be discoverable there."""
+    text = Agent(Workspace(tmp_path)).instructions()
+    for said in (
+        "exuvia.email(", "exuvia.chart(", "exuvia.image(", "picture=True", "[test]", "`emails`",  # email
+        "exuvia.post(", "by_hand",  # timeline
+        "-- attach:", "push_many", "LazyFrame", "exports Arrow", "llm.complete(",  # nodes
+        "/export?format=parquet", "truncated", "409",  # over HTTP
+        "useSession()", "useDoc(", "<Link to=", "interact_view", "screenshot_view", "read_view_log",  # views
+    ):
+        assert said in text, said
+
+
 def test_list_packages_can_list_the_whole_environment(tmp_path):
     agent = Agent(Workspace(tmp_path))
     ok, text, _ = call(agent, "list_packages", {})
