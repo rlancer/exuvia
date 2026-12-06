@@ -200,7 +200,8 @@ def test_anthropic_asks_in_words_where_a_model_takes_no_forced_tool(anthropic_fa
     assert isinstance(asked["tool_choice"], anthropic.NotGiven)
     last = asked["messages"][-1]["content"]
     assert last[0]["type"] == "tool_result" and last[-1] == {
-        "type": "text", "text": "This is the last turn. Call the submit tool now with your answer."}
+        "type": "text", "text": "This is the last turn. Call only the submit tool now, with your best answer from what "
+                                "you have: no other tool will be run."}
 
     # On the first turn the prompt is a string: it is kept, with the request after it.
     anthropic_fake.requests.clear()

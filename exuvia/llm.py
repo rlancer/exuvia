@@ -708,7 +708,8 @@ def _anthropic_chat(endpoint: Endpoint, system: str | None, max_tokens: int, tim
                 said = last["content"]
                 last["content"] = [
                     *([{"type": "text", "text": said}] if isinstance(said, str) else said),
-                    {"type": "text", "text": f"This is the last turn. Call the {force} tool now with your answer."},
+                    {"type": "text", "text": f"This is the last turn. Call only the {force} tool now, with your best answer from what "
+                                             "you have: no other tool will be run."},
                 ]
                 message = create(anthropic.NOT_GIVEN)
         except anthropic.APITimeoutError as e:
