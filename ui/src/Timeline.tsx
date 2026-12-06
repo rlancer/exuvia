@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { colorVars, radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { Button } from "@astryxdesign/core/Button";
@@ -106,13 +106,26 @@ export function TimelinePage(props: {
     () => ({ nodes: filter.node ? [filter.node] : undefined, stage: filter.stage, byHand }),
     [filter.node, filter.stage, byHand],
   );
+  // What is shown, for a new post to land on top of it rather than replace it.
+  const shown = useRef<{ ask: typeof ask; posts: Post[]; more: boolean } | null>(null);
+  const [more, setMore] = useState(false);
   useEffect(() => {
     let live = true;
     api.timeline({ ...ask, limit: PAGE }).then(
       (p) => {
         if (!live) return;
+        const was = shown.current;
+        const last = p.posts[p.posts.length - 1];
+        // Older pages already read stay, unless the new first page no longer reaches them (more new posts than a page).
+        if (was && was.ask === ask && was.posts.length > PAGE && p.more && last && was.posts[0] && last.created_at <= was.posts[0].created_at) {
+          setPage(p);
+          setOlder(was.posts.filter((x) => x.created_at < last.created_at));
+          setMore(was.more);
+          return;
+        }
         setPage(p);
         setOlder([]);
+        setMore(p.more);
       },
       (e: Error) => live && notifyError(`Could not read the timeline: ${e.message}`),
     );
@@ -121,8 +134,9 @@ export function TimelinePage(props: {
     };
   }, [ask, stamp]);
   const posts = useMemo(() => [...(page?.posts ?? []), ...older], [page, older]);
-  const [more, setMore] = useState(false);
-  useEffect(() => setMore(!!page?.more), [page]);
+  useEffect(() => {
+    shown.current = { ask, posts, more };
+  }, [ask, posts, more]);
   const loadOlder = useCallback(() => {
     const last = posts[posts.length - 1];
     if (!last) return;
