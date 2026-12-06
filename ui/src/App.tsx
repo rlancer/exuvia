@@ -23,13 +23,11 @@ import { useParamChange } from "./views/params";
 import type { Params } from "./views/protocol";
 import { useAccess, ViewOnlyBanner } from "./Access";
 import { Canvas } from "./Canvas";
-import { Inspector, Overview } from "./Inspector";
+import { Overview } from "./Overview";
 import { SidePanel, SideRail, type AgentHandle, type SideTab } from "./AgentPanel";
-import { HistoryBrowser, HistoryRail } from "./History";
-import { TagBrowser } from "./Tags";
 import type { OpenView } from "./Views";
-import { FileTree, HelperEditor } from "./Files";
-import { DocsPage, useDocs, type DocLinkHandlers } from "./Doc";
+import { FileTree } from "./Files";
+import { useDocs, type DocLinkHandlers } from "./Doc";
 import { projectOpener, ViewOpenContext, ViewPageContext, type ViewPage } from "./views/frame";
 import { TimelinePage, useNewPosts, type TimelineFilter } from "./Timeline";
 import { codeGroup, DownloadMenu } from "./Export";
@@ -76,6 +74,17 @@ const ProjectSettings = lazy(() => import("./ProjectSettings").then((m) => ({ de
 const Notebook = lazy(() => import("./Notebook").then((m) => ({ default: m.Notebook })));
 const ViewCheck = lazy(() => import("./ViewCheck"));
 const ViewTasks = lazy(() => import("./ViewTask"));
+// What has an editor (CodeMirror) is fetched when first shown too: a node in
+// the inspector, a helper, the documents, the code's history and its tags.
+// The first screen (the canvas, the overview, the agent) has none but the
+// overview's query box, which fetches its own (Overview.tsx).
+const loadInspector = () => import("./Inspector");
+const Inspector = lazy(() => loadInspector().then((m) => ({ default: m.Inspector })));
+const HelperEditor = lazy(() => import("./HelperEditor").then((m) => ({ default: m.HelperEditor })));
+const DocsPage = lazy(() => import("./DocsPage").then((m) => ({ default: m.DocsPage })));
+const HistoryBrowser = lazy(() => import("./History").then((m) => ({ default: m.HistoryBrowser })));
+const HistoryRail = lazy(() => import("./History").then((m) => ({ default: m.HistoryRail })));
+const TagBrowser = lazy(() => import("./Tags").then((m) => ({ default: m.TagBrowser })));
 
 const embed = new URLSearchParams(location.search).has("embed");
 
@@ -335,6 +344,18 @@ export function Workbench() {
   useEffect(() => {
     if (project?.name) document.title = `${project.name} · exuvia`;
   }, [project?.name]);
+  // Once the first screen is drawn, the inspector's piece is fetched while the page is idle, so a node picked shows at once.
+  const loaded = !!project;
+  useEffect(() => {
+    if (!loaded) return;
+    const get = () => void loadInspector().catch(() => {});
+    if (typeof requestIdleCallback === "function") {
+      const id = requestIdleCallback(get, { timeout: 3000 });
+      return () => cancelIdleCallback(id);
+    }
+    const t = setTimeout(get, 500);
+    return () => clearTimeout(t);
+  }, [loaded]);
   const sel = nodes.find((n) => n.name === selected) ?? null;
   // Changes whenever any node's or view's code does: the history lists are read again.
   const codeTick = useMemo(
@@ -762,18 +783,22 @@ export function Workbench() {
                   onOpenDoc={(path) => setMode("doc", path)}
                 />
               ) : mode === "doc" && project ? (
-                <DocsPage
-                  project={project}
-                  dark={dark}
-                  open={docPath}
-                  onPick={(path) => setMode("doc", path)}
-                  onOpenNode={openNode}
-                  onOpenView={openView}
-                  onOpenDoc={(path) => setMode("doc", path)}
-                />
+                <Suspense fallback={<div {...stylex.props(styles.wide)} />}>
+                  <DocsPage
+                    project={project}
+                    dark={dark}
+                    open={docPath}
+                    onPick={(path) => setMode("doc", path)}
+                    onOpenNode={openNode}
+                    onOpenView={openView}
+                    onOpenDoc={(path) => setMode("doc", path)}
+                  />
+                </Suspense>
               ) : mode === "helper" && helper && project ? (
                 <section {...stylex.props(styles.wide)}>
-                  <HelperEditor key={helper} path={helper} project={project} dark={dark} onClose={toGraph} onOpenNode={(name) => { openNode(name); setShowCode((n) => n + 1); }} />
+                  <Suspense fallback={null}>
+                    <HelperEditor key={helper} path={helper} project={project} dark={dark} onClose={toGraph} onOpenNode={(name) => { openNode(name); setShowCode((n) => n + 1); }} />
+                  </Suspense>
                 </section>
               ) : mode === "history" ? (
                 <section {...stylex.props(styles.wide)}>
@@ -787,6 +812,7 @@ export function Workbench() {
                     {tag && <Button size="sm" variant="ghost" label="All history" tooltip="Every saved version of the code" onClick={() => setTag(null)} />}
                     <IconButton variant="ghost" size="sm" label="Close the history" tooltip="Close and go back to the graph" icon={<IconClose />} onClick={toGraph} />
                   </div>
+                  <Suspense fallback={null}>
                   {tag ? (
                     <TagBrowser
                       key={tag}
@@ -802,6 +828,7 @@ export function Workbench() {
                   ) : (
                     <HistoryBrowser filter={{}} tick={codeTick} dark={dark} layout="side" path={rev?.path} rev={rev?.id} deletedFilter onRestored={() => refresh()} />
                   )}
+                  </Suspense>
                 </section>
               ) : mode === "schedule" ? (
                 <Suspense fallback={<div {...stylex.props(styles.wide)} />}>
@@ -881,6 +908,7 @@ export function Workbench() {
                   ) : (
                   <section {...stylex.props(styles.pane)}>
                     {sel ? (
+                      <Suspense fallback={null}>
                       <Inspector
                         key={sel.name}
                         node={sel}
@@ -899,6 +927,7 @@ export function Workbench() {
                         present={onNode(present, sel.name)}
                         onEditing={setEditingNode}
                       />
+                      </Suspense>
                     ) : (
                       <Overview nodes={nodes} onSelect={setSelected} onCollapse={() => setInspectorKept("closed")} down={sheet} />
                     )}
@@ -926,6 +955,7 @@ export function Workbench() {
                 onTab={setSideTab}
                 files={<FileTree project={project} current={treeCurrent} onOpen={openFile} />}
                 history={
+                  <Suspense fallback={null}>
                   <HistoryRail
                     tick={codeTick}
                     tagTick={tagTick}
@@ -934,6 +964,7 @@ export function Workbench() {
                     currentTag={mode === "history" ? tag : null}
                     onOpenTag={openTag}
                   />
+                  </Suspense>
                 }
                 settings={
                   <Suspense fallback={null}>
