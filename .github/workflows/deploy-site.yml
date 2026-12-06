@@ -51,7 +51,7 @@ jobs:
       run:
         working-directory: site
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       # The bun version matches mise.toml; the cache is bun's package cache,
       # keyed on the lockfile.
@@ -59,7 +59,7 @@ jobs:
         with:
           bun-version: "1.4.5"
 
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
           key: bun-site-${{ runner.os }}-${{ hashFiles('site/bun.lock') }}

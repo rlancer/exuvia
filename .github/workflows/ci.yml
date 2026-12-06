@@ -10,7 +10,8 @@ name: CI
 # whether anything besides the site and Markdown changed, and when nothing did
 # the heavy jobs are skipped, which reports them as passing. If `changes`
 # itself fails they run anyway, so a broken filter never lets code through
-# untested. Pushes to main keep the paths filter; nothing requires checks there.
+# untested. Pushes to main keep the paths filter; no ruleset requires checks
+# there, but release.yml tags a commit only once this workflow passed on it.
 #
 # The README is also the agent's `docs` tool (exuvia/docs.py), and
 # tests/test_docs.py and tests/test_doc_links.py read it, AGENTS.md, deploy/
@@ -45,7 +46,7 @@ jobs:
     outputs:
       code: ${{ steps.diff.outputs.code }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         if: github.event_name == 'pull_request'
         with:
           fetch-depth: 0
@@ -77,7 +78,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
 
@@ -110,7 +111,7 @@ jobs:
           --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
           --health-interval 1s --health-timeout 5s --health-retries 60
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
 
@@ -134,7 +135,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
 
@@ -144,7 +145,7 @@ jobs:
         with:
           bun-version: "1.4.5"
 
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
           key: bun-ui-${{ runner.os }}-${{ hashFiles('ui/bun.lock') }}
@@ -176,7 +177,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
 
@@ -214,7 +215,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       # The cluster takes about 40 s to come up and needs nothing from the
       # image, so it starts now and comes up while the image builds.
@@ -224,9 +225,10 @@ jobs:
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
 
       # The layer cache lives in the Actions cache (scope `ci`, apart from
-      # image.yml's multi-arch one). Pushes to main write it; pull requests
-      # read main's, so a change that leaves ui/ and uv.lock alone skips the
-      # UI build and the dependency install. Pull requests don't write it:
+      # image.yml's pull request one). Pushes to main write it; pull requests
+      # and image.yml's release build read main's, so a change that leaves
+      # ui/ and uv.lock alone skips the UI build and the dependency install.
+      # Pull requests don't write it:
       # uploading the layers took about 80 s on a cold cache, more than a
       # later push to the pull request would save.
       # The runner's Docker uses the containerd image store, so its default

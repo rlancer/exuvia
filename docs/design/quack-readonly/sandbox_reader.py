@@ -1,10 +1,10 @@
 """A DuckLake reader inside exuvia's query sandbox. Usage: sandbox_reader.py PORT DATA_PATH
 
-exuvia's query/view sandbox (Workspace.query_connection in exuvia/workspace.py) turns off
-extension autoloading, limits file reads to a list (allowed_paths), then sets
-enable_external_access = false and lock_configuration = true. This checks whether a DuckLake
-reader attached over Quack with the reader token still works under that lock, and whether the
-lock still holds with the lake attached:
+exuvia's query/view sandbox (outputs_db in exuvia/outputs.py: outputs_connection, then
+lock_outputs) turns off extension autoloading, limits file reads to a list (allowed_paths),
+then sets enable_external_access = false and lock_configuration = true. This checks whether a
+DuckLake reader attached over Quack with the reader token still works under that lock, and
+whether the lock still holds with the lake attached:
 
   1. order: what has to happen before the lock (loading extensions, ATTACH)
   2. reads under the lock, including commits and tables made after it

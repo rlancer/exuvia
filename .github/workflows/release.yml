@@ -4,13 +4,20 @@ name: Release
 # version by hand: the package's version is its git tag (hatch-vcs), and this
 # job picks the next tag.
 #
-# On every push to main it compares the commit with the latest `v*` tag. When
-# the package changed since then (exuvia/, ui/, pyproject.toml, uv.lock, the
-# Dockerfile), it tags the commit with the next version and starts the two
-# release workflows on that tag:
+# Each time CI (ci.yml) passes on a push to main, it compares that commit with
+# the latest `v*` tag. When the package changed since then (exuvia/, ui/,
+# pyproject.toml, uv.lock, the Dockerfile), it tags the commit with the next
+# version and starts the two release workflows on that tag:
 #   publish.yml  → PyPI
 #   image.yml    → ghcr.io/rlancer/exuvia
 # A push that changes only docs, tests, the site or CI releases nothing.
+#
+# Waiting for CI is what lets publish.yml and image.yml skip the tests: the
+# tag only ever lands on a commit whose full suite passed on main, so neither
+# half of a release can fail on a test the other half never ran. A commit
+# whose CI run fails, or is cancelled by a newer push to main, is not tagged;
+# its changes go out with the next commit that passes. Re-running a failed CI
+# run on the newest commit and seeing it pass releases that commit.
 #
 # The next version is a patch bump (0.3.1 → 0.3.2). Labels on the merged pull
 # request change that: `release:minor` (0.3.1 → 0.4.0), `release:major`
@@ -28,9 +35,14 @@ name: Release
 # followed by the next version. If this job tagged but failed to start a
 # workflow, start that workflow by hand on the tag (Actions → Publish or
 # Image → Run workflow → pick the tag), or: gh workflow run publish.yml --ref v<version>
+# If one of the two ran and failed, the version is on one registry only:
+# re-run that run's failed job (its page → Re-run failed jobs, or
+# gh run rerun <run id> --failed) so the version reaches the other one too.
 
 on:
-  push:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
   workflow_dispatch:
     inputs:
@@ -50,6 +62,12 @@ concurrency:
 jobs:
   tag:
     name: Tag the next version and start its release
+    # A CI run on a pull request can also report branch `main` (a fork's
+    # branch of that name), so only a push's run counts.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -57,8 +75,10 @@ jobs:
       actions: write # start publish.yml and image.yml on it
       pull-requests: read # the merged pull request's release:* labels
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
+          # The commit CI passed on, not main's newest (workflow_run's default).
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0 # every tag, and the history back to the last one
 
       - name: Tag the next version if the package changed, then publish
@@ -67,15 +87,21 @@ jobs:
           EVENT: ${{ github.event_name }}
           BUMP_INPUT: ${{ inputs.bump }}
           REPO: ${{ github.repository }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
           last=$(git tag --list 'v[0-9]*' --sort=-v:refname | head -1)
           last=${last:-v0.0.0}
+          # A CI run re-run by hand on an older commit of main must not tag it.
+          if [ "$last" != "v0.0.0" ] && git merge-base --is-ancestor "$SHA" "$last"; then
+            echo "${SHA} is already in ${last}: nothing to release." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
 
           if [ "$EVENT" = "workflow_dispatch" ]; then
             bump=$BUMP_INPUT
             why="started by hand with bump=${bump}"
           else
-            changed=$(git diff --name-only "$last" HEAD -- \
+            changed=$(git diff --name-only "$last" "$SHA" -- \
               exuvia ui pyproject.toml uv.lock Dockerfile .dockerignore LICENSE \
               ':!ui/**/*.test.*' ':!ui/**/__tests__/**')
             if [ -z "$changed" ]; then
@@ -83,13 +109,17 @@ jobs:
               exit 0
             fi
             printf 'Package changes since %s:\n%s\n' "$last" "$changed"
-            labels=$(gh api "repos/${REPO}/commits/${GITHUB_SHA}/pulls" --jq '.[].labels[].name' || true)
+            labels=$(gh api "repos/${REPO}/commits/${SHA}/pulls" --jq '.[].labels[].name' || true)
+            # The bump asked for by any pull request since the last tag: one
+            # whose CI run a newer push cancelled was never released itself.
+            if [ "$last" = "v0.0.0" ]; then commits=$SHA; else commits=$(git rev-list "${last}..${SHA}"); fi
+            bumps=$(for c in $commits; do gh api "repos/${REPO}/commits/${c}/pulls" --jq '.[].labels[].name' || true; done)
             if printf '%s\n' "$labels" | grep -qx 'release:skip'; then
               echo "The merged pull request is labelled release:skip: nothing to release." | tee -a "$GITHUB_STEP_SUMMARY"
               exit 0
-            elif printf '%s\n' "$labels" | grep -qx 'release:major'; then
+            elif printf '%s\n' "$bumps" | grep -qx 'release:major'; then
               bump="major"
-            elif printf '%s\n' "$labels" | grep -qx 'release:minor'; then
+            elif printf '%s\n' "$bumps" | grep -qx 'release:minor'; then
               bump="minor"
             else
               bump="patch"
@@ -110,12 +140,12 @@ jobs:
             exit 0
           fi
 
-          git tag "$tag" "$GITHUB_SHA"
+          git tag "$tag" "$SHA"
           git push origin "refs/tags/${tag}"
           gh workflow run publish.yml --ref "$tag"
           gh workflow run image.yml --ref "$tag"
           {
-            echo "Tagged \`${tag}\` at ${GITHUB_SHA} (${why}) and started its release:"
+            echo "Tagged \`${tag}\` at ${SHA} (${why}) and started its release:"
             echo "- [Publish](${GITHUB_SERVER_URL}/${REPO}/actions/workflows/publish.yml) → PyPI"
             echo "- [Image](${GITHUB_SERVER_URL}/${REPO}/actions/workflows/image.yml) → ghcr.io/${REPO}"
           } | tee -a "$GITHUB_STEP_SUMMARY"

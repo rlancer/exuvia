@@ -166,7 +166,7 @@ or re-encodes the body.
   sizes clients see, for a few milliseconds at most (1,000,000-row batches
   took DuckDB 65 ms against 78 ms), so the server is unchanged.
 - **The auth middleware costs nothing measurable.** `require_auth`
-  (`server.py`) is a Starlette `@app.middleware("http")`, which re-streams
+  (`exuvia/routes_auth.py`) is a Starlette `@app.middleware("http")`, which re-streams
   every response body through itself, even for the data API it passes
   straight through. With it unregistered, in three alternating rounds:
   2,000,000 rows took 94–112 ms against 98–111 ms with it, and `select 1`
