@@ -636,7 +636,17 @@ def result_text(result: Any) -> tuple[bool, str]:
         parts.append(json.dumps(structured, default=str))
     text = "\n".join(parts) or "(the tool returned nothing)"
     if len(text) > MAX_RESULT:
-        text = text[:MAX_RESULT] + f"\n\n[cut at {MAX_RESULT} characters of {len(text)}]"
+        cut = None
+        if text.lstrip()[:1] in ("[", "{"):
+            # JSON is cut to whole items, as exuvia's own tools' answers are,
+            # never mid-value; agent.py imports this module, hence here.
+            from .agent import _fit
+
+            try:
+                cut = _fit(json.loads(text), MAX_RESULT, "ask the tool for less")
+            except ValueError:
+                pass
+        text = cut or text[:MAX_RESULT] + f"\n\n[cut at {MAX_RESULT} characters of {len(text)}]"
     return not bool(getattr(result, "is_error", False)), text
 
 

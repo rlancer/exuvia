@@ -124,6 +124,22 @@ def test_results_become_text():
     assert not ok and text == '{"a": 1}'
 
 
+def test_a_long_json_result_is_cut_to_whole_items():
+    from mcp_types import CallToolResult, TextContent
+
+    from exuvia.agent_mcp import MAX_RESULT
+
+    rows = [{"i": i, "text": "x" * 90} for i in range(2000)]
+    ok, text = result_text(CallToolResult(content=[TextContent(type="text", text=json.dumps(rows))]))
+    body, note = text.split("\n(cut to fit ", 1)
+    got = json.loads(body)  # whole JSON, not cut mid-value
+    assert ok and len(text) <= MAX_RESULT and 0 < len(got) < 2000 and got == rows[: len(got)]
+    assert note.startswith(f"{MAX_RESULT} characters: `the answer` to its first {len(got)} of 2000 items")
+    # Text that is not JSON is cut at the count, as before.
+    ok, text = result_text(CallToolResult(content=[TextContent(type="text", text="y" * (MAX_RESULT + 5))]))
+    assert text == "y" * MAX_RESULT + f"\n\n[cut at {MAX_RESULT} characters of {MAX_RESULT + 5}]"
+
+
 # -- a real server -------------------------------------------------------------------
 @pytest.fixture
 def other(tmp_path, monkeypatch):
@@ -256,6 +272,31 @@ def test_a_turn_that_never_stops_calling_tools_says_why_it_ended(tmp_path, monke
     errors = [e["error"] for e in events if e["type"] == "error"]
     assert errors and "Stopped after 3 rounds of tool calls" in errors[0]
     assert events[-1]["type"] == "done"
+
+
+def test_what_a_chat_read_is_kept_with_it_across_a_restart(tmp_path):
+    """A conversation's read versions are saved with it: after a restart, a
+    whole-file write over a save made since its read is still refused."""
+    def turn(agent, session, call):
+        agent.provider = ScriptedProvider([("", Turn("tool_use", [call])), ("Done.", Turn("end"))])
+
+        async def go():
+            agent.ws.bus.bind(asyncio.get_running_loop())
+            return [ev async for ev in agent.chat(session, "go", None)]
+
+        return next(e for e in asyncio.run(go()) if e["type"] == "tool_result")
+
+    Project(tmp_path / "here").write_node("nums", SRC, "python")
+    agent = Agent(Workspace(tmp_path / "here"))
+    assert turn(agent, "s1", ToolCall("c1", "read_node", {"name": "nums"}))["ok"]
+    agent.ws.store.close()
+
+    agent = Agent(Workspace(tmp_path / "here"))  # a restart
+    agent.ws.project.write_node("nums", SRC.replace("Three", "Their three"), "python")  # someone saves
+    r = turn(agent, "s1", ToolCall("c2", "write_node", {"name": "nums", "kind": "python", "source": SRC}))
+    assert not r["ok"] and "since you last read it" in r["summary"]
+    # Another conversation never read it: its write replaces it, as before.
+    assert turn(agent, "s2", ToolCall("c3", "write_node", {"name": "nums", "kind": "python", "source": SRC}))["ok"]
 
 
 def test_a_server_that_fails_does_not_stop_the_turn(tmp_path):

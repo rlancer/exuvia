@@ -1491,10 +1491,11 @@ def _input_problem(schema: dict[str, Any], args: Any) -> str | None:
     return None
 
 
-# Who is calling a tool, for the versions it has seen (Agent.seen): a chat of
-# the built-in agent, or an outside caller (its origin and the person signed in).
+# Who is calling a tool, for the versions it has seen: a chat of the built-in
+# agent (``chat:<session>``, Agent.chat_seen), or an outside caller (its origin
+# and the person signed in, Agent.seen).
 _reader: contextvars.ContextVar[str] = contextvars.ContextVar("exuvia_agent_reader", default="")
-SEEN_MAX = 5000  # versions remembered, the oldest forgotten first
+SEEN_MAX = 5000  # versions remembered for outside callers, the oldest forgotten first
 
 
 class Agent:
@@ -1514,7 +1515,10 @@ class Agent:
         # The version (hash, None: not there) of each file each reader last read
         # or wrote through these tools, so a write over a save made since is
         # refused, as a PUT with a stale ``base`` is (_changed_since_read).
+        # Outside callers' in memory, keyed (reader, *file); each chat's by
+        # file, saved with the conversation so a restart keeps them.
         self.seen: dict[tuple[str, ...], str | None] = {}
+        self.chat_seen: dict[str, dict[tuple[str, ...], str | None]] = {}
 
     @property
     def enabled(self) -> bool:
@@ -1570,18 +1574,24 @@ class Agent:
         return await out if inspect.isawaitable(out) else out
 
     # -- what each reader has seen --------------------------------------------
+    def _versions(self, key: tuple[str, ...]) -> tuple[dict[tuple[str, ...], str | None], tuple[str, ...]]:
+        """Where the caller's versions are kept, and file ``key``'s key there."""
+        reader = _reader.get()
+        chat = self.chat_seen.get(reader.removeprefix("chat:")) if reader.startswith("chat:") else None
+        return (chat, key) if chat is not None else (self.seen, (reader, *key))
+
     def _saw(self, key: tuple[str, ...], source: str | None) -> None:
         """The caller has read (or written) ``source`` of file ``key``; None: it is gone."""
-        k = (_reader.get(), *key)
-        self.seen.pop(k, None)
-        self.seen[k] = None if source is None else _hash(source)
+        seen, k = self._versions(key)
+        seen.pop(k, None)
+        seen[k] = None if source is None else _hash(source)
         while len(self.seen) > SEEN_MAX:
             del self.seen[next(iter(self.seen))]
 
     def _read_it(self, key: tuple[str, ...], now: str | None) -> bool:
         """Whether the caller last saw file ``key`` as ``now``, or never read it."""
-        k = (_reader.get(), *key)
-        return k not in self.seen or self.seen[k] == (None if now is None else _hash(now))
+        seen, k = self._versions(key)
+        return k not in seen or seen[k] == (None if now is None else _hash(now))
 
     def _changed_since_read(self, key: tuple[str, ...], now: str | None, label: str, **which: str) -> str | None:
         """Why a whole-file write must not replace ``now``: someone saved
@@ -2335,7 +2345,8 @@ class Agent:
             if toolbox is not None:
                 await toolbox.close()
             # Conversations are part of the project: they survive restarts.
-            self.ws.store.save_agent_session(session_id, history, transcript, by, by_user)
+            seen = [[list(k), v] for k, v in self.chat_seen.get(session_id, {}).items()]
+            self.ws.store.save_agent_session(session_id, history, transcript, by, by_user, seen)
             self.ws.bus.publish({"type": "agent", "session_id": session_id})
         yield {"type": "done"}
 
@@ -2401,6 +2412,7 @@ class Agent:
             saved = self.ws.store.agent_session(session_id)
             self.sessions[session_id] = saved["history"] if saved else []
             self.transcripts[session_id] = saved["events"] if saved else []
+            self.chat_seen[session_id] = {tuple(k): v for k, v in saved["seen"]} if saved else {}
         return self.sessions[session_id], self.transcripts[session_id]
 
     def conversations(self, *, user: str | None = None, name: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
@@ -2518,6 +2530,7 @@ class Agent:
     def reset(self, session_id: str) -> None:
         self.sessions.pop(session_id, None)
         self.transcripts.pop(session_id, None)
+        self.chat_seen.pop(session_id, None)
         self.ws.store.delete_agent_session(session_id)
 
 
