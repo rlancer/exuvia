@@ -27,7 +27,7 @@ from typing import Any, AsyncIterator
 from . import auth, docs, feedback, timeline
 from .agent_mcp import McpServers, Toolbox
 from .agent_mcp import enabled as mcp_enabled
-from .llm import Provider, resolve_provider
+from .llm import OpenAICompatProvider, Provider, resolve_provider
 from .envvars import EnvError
 from .npm import NpmError
 from .npm import declared as npm_declared
@@ -37,6 +37,25 @@ from .report import log_tail, node_report
 from .workspace import VIEW_STEP_ACTIONS, Workspace, acting_as, check_view_steps
 
 MAX_TURNS = 30
+
+# A conversation with an OpenAI-compatible provider (OpenRouter, Portkey, ...)
+# whose history passes this many characters of JSON has all of it replaced by
+# a summary (_compact). Only the whole of it: a part left behind could be a
+# tool result without its call, or a call without the reasoning sent with it.
+COMPACT_CHARS = 300_000
+COMPACT_TOOL_TEXT = 3000  # characters of each tool call and result the summary is written from
+COMPACT_SYSTEM = (
+    "You write the summary that replaces a long conversation between a user and an AI agent working on an "
+    "exuvia data project (nodes, views, documents, runs) through tools. The agent continues from your summary "
+    "alone, so leave out nothing it needs: what the user asked for and wants, in their words where it matters; "
+    "what has been done (files, nodes and views written or changed, runs and their outcomes); facts learned "
+    "(names, columns, numbers, errors and their causes, decisions and why); what is in progress and what is "
+    "still to do. Be specific and concise. Write only the summary."
+)
+COMPACT_NOTE = (
+    "(This conversation grew long, so its earlier messages were replaced by this summary of them. What you read "
+    "before it is not in front of you any more: read a file again before you change it.)\n\n<summary>\n{summary}\n</summary>"
+)
 
 # Every tool of the agent, one entry each: its schema, whether it changes
 # nothing in the project (``read_only``: all a viewer of a shared hub project
@@ -2491,7 +2510,10 @@ class Agent:
             system += toolbox.instructions()
             tools = [*TOOLS, *toolbox.tools]
 
-        for _ in range(MAX_TURNS):
+        for round_ in range(MAX_TURNS):
+            if isinstance(provider, OpenAICompatProvider) and len(json.dumps(history, default=str)) > COMPACT_CHARS:
+                yield {"type": "thinking"}
+                await _compact(provider, history, message + context, begun=round_ > 0)
             turn = None
             async for ev in provider.turn(system, tools, history):
                 if ev["type"] == "turn_end":
@@ -2532,6 +2554,61 @@ class Agent:
         self.transcripts.pop(session_id, None)
         self.chat_seen.pop(session_id, None)
         self.ws.store.delete_agent_session(session_id)
+
+
+def _clip(text: Any, limit: int = COMPACT_TOOL_TEXT) -> str:
+    text = text if isinstance(text, str) else json.dumps(text, default=str)
+    return text if len(text) <= limit else text[:limit] + f"… ({len(text) - limit} more characters)"
+
+
+def _history_text(history: list[Any]) -> str:
+    """An OpenAI-compatible history as plain text to summarize: what was said
+    in full, each tool call and result to its first COMPACT_TOOL_TEXT characters."""
+    out = []
+    for m in history:
+        role, content = m.get("role"), m.get("content")
+        if role == "tool":
+            out.append(f"TOOL RESULT: {_clip(content)}")
+            continue
+        if content:
+            out.append(f"{str(role).upper()}: {content if isinstance(content, str) else _clip(content)}")
+        for call in m.get("tool_calls") or []:
+            fn = call.get("function", {})
+            out.append(f"ASSISTANT CALLED {fn.get('name')}: {_clip(fn.get('arguments'))}")
+    return "\n\n".join(out)
+
+
+async def _compact(provider: OpenAICompatProvider, history: list[Any], request: str, begun: bool) -> None:
+    """Replace the whole of ``history`` with a summary of it, written by the
+    same model, followed by the person's message of this turn (``request``)
+    word for word, so no summary of a summary loses what was asked; ``begun``:
+    the turn's tool calls have started, and the summary covers them. The
+    transcript the workbench shows is kept apart and is not changed. If no
+    summary can be had, the history stays as it was."""
+    told = history if begun else history[:-1]  # before the tool calls, the last message is the request
+    try:
+        response = await provider.client.chat.completions.create(
+            model=provider.model,
+            messages=[
+                {"role": "system", "content": COMPACT_SYSTEM},
+                {"role": "user", "content": f"<conversation>\n{_history_text(told)}\n</conversation>\n\n"
+                                            "Write the summary of the conversation above."},
+            ],
+            max_tokens=4000,
+        )
+        choice = response.choices[0] if response.choices else None
+        summary = (choice.message.content or "").strip() if choice else ""
+    except Exception:  # noqa: BLE001 - the turn goes on without a summary, as it would have before
+        return
+    if choice is None or not summary or choice.finish_reason == "length":  # none, or cut off before its end
+        return
+    if begun:
+        request += "\n\n(You have begun on this: the summary says how far you got. Carry on from there.)"
+    history[:] = [
+        {"role": "user", "content": COMPACT_NOTE.format(summary=summary)},
+        {"role": "assistant", "content": "Understood."},
+        {"role": "user", "content": request},
+    ]
 
 
 def _record(transcript: list[dict[str, Any]], ev: dict[str, Any]) -> None:
