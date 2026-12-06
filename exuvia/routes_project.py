@@ -377,7 +377,10 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
             raise HTTPException(409, f"{body.name} already exists")
         src = body.source or ws.project.template(body.name, body.kind, body.deps, body.description)
         with ws.editing():
-            ws.project.write_node(body.name, src, body.kind)
+            try:
+                ws.project.write_node(body.name, src, body.kind)
+            except ValueError as e:
+                raise HTTPException(400, str(e)) from e
             ws.reload()
         return ws.snapshot()
 
