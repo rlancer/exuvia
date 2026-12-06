@@ -285,7 +285,9 @@ class _Page:
         return list(live)
 
     def settle(self) -> None:
-        """Until no request has been in flight for SETTLE seconds (at most PAGE_TIMEOUT)."""
+        """Until no request has been in flight for SETTLE seconds (at most
+        PAGE_TIMEOUT). Only requests count: a page that logs or animates all
+        the while still settles."""
         deadline = time.monotonic() + PAGE_TIMEOUT
         while time.monotonic() < deadline:
             seen = len(self.b.events)
@@ -297,7 +299,9 @@ class _Page:
                     pending.add(p["requestId"])
                 elif m in ("Network.loadingFinished", "Network.loadingFailed"):
                     pending.discard(p["requestId"])
-            if not pending and len(self.b.events) == seen:
+            started = any(e["method"] == "Network.requestWillBeSent" and e.get("sessionId") == self.session
+                          for e in self.b.events[seen:])
+            if not pending and not started:
                 return
 
     def close(self) -> None:

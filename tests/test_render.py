@@ -83,6 +83,8 @@ def site():
             asked.append({**self.headers, "path": self.path})
             phase = "'rendered'" if self.path.startswith("/fine") else "'runtime'"
             out = (SCHEME if self.path.startswith("/scheme") else PAGE.replace("PHASE", phase)).encode()
+            if self.path.endswith("/chatty"):  # a page that never stops logging
+                out += b"<script>setInterval(() => console.log('tick'), 100)</script>"
             if self.path.endswith("/elsewhere"):  # the same page, with a picture from another origin
                 port = self.server.server_address[1]
                 out += f'<img src="http://localhost:{port}/picture">'.encode()
@@ -133,6 +135,17 @@ def test_the_headers_go_to_this_server_only(browser, site):
     assert page["Authorization"] == "Bearer secret"
     [picture] = [a for a in asked if a["path"] == "/picture"]
     assert "Authorization" not in picture
+
+
+def test_a_page_that_keeps_logging_still_settles(browser, site):
+    """Settled means no request in flight for a moment, whatever else the page
+    does meanwhile (here, a console line every 100 ms)."""
+    import time
+
+    base, _ = site
+    started = time.monotonic()
+    render.render_view(f"{base}/fine/chatty", {}, 400, scale=1)
+    assert time.monotonic() - started < 10
 
 
 def first_pixel(png: bytes) -> tuple[int, int, int]:
