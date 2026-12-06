@@ -327,6 +327,19 @@ def test_the_agent_pages_back_through_the_timeline(tmp_path):
     assert not ok and "before" in text
 
 
+def test_a_timeline_cursor_reads_back_as_the_time_it_was_made_from():
+    """``next_before`` is the last post's stored time exactly, whatever the
+    clock said: a time rounded to microseconds skipped a post of the run."""
+    from exuvia.agent import _cursor, _instant
+
+    for i in range(5000):
+        ts = 1_796_551_933.0 + i * 0.0001237 - (i % 4) * 1e-6
+        assert _instant(_cursor(ts)) == ts
+    assert _cursor(1_796_551_933.25) == "2026-12-06T10:12:13.250000000Z"
+    assert _instant("2026-03-02") == _instant("2026-03-02T00:00:00Z") == _instant("2026-03-02T01:00:00+01:00")
+    assert _instant("2026-03-02T00:00:00.25") - _instant("2026-03-02") == 0.25
+
+
 def test_a_database_from_before_the_timeline_gets_its_table(tmp_path):
     from exuvia.db import SQLiteDatabase, migrate, schema_version
     from exuvia.store import STEPS, TABLES

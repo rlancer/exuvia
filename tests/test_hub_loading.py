@@ -189,7 +189,8 @@ def test_file_watchers_hold_none_of_anyios_threads(tmp_path):
         ws = (await hub.get("p0")).ws
         (ws.project.nodes_dir / "more.py").write_text(NODE.replace("nums", "more"), encoding="utf-8")
         deadline = time.time() + 20
-        while "more" not in ws.graph.nodes and time.time() < deadline:
+        # The watcher's thread loads the graph, then records the edit.
+        while not ("more" in ws.graph.nodes and ws.code_revisions(node="more")) and time.time() < deadline:
             await asyncio.sleep(0.1)
         assert "more" in ws.graph.nodes
         assert ws.code_revisions(node="more")[0]["origin"] == "file"
