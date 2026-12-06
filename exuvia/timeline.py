@@ -73,6 +73,8 @@ def run_trigger(run: dict[str, Any]) -> str:
         return trigger
     of = (run.get("cascade_from") or {}).get("trigger")
     return of if of and of not in CASCADES_AS_ITS_OWN else trigger
+
+
 PAGE_MAX = 200
 
 _VIEW_NAME = re.compile(r"^[a-z_][a-z0-9_]*$")
