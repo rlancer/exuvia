@@ -119,6 +119,73 @@ def test_sigv4_matches_the_aws_documented_example():
         "SignedHeaders=host;range;x-amz-content-sha256;x-amz-date, "
         "Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"
     )
+    # "PUT Object" from the same page: a body, signed by its SHA-256.
+    body = hashlib.sha256(b"Welcome to Amazon S3.").hexdigest()
+    headers = sigv4_headers(
+        "PUT",
+        "https://examplebucket.s3.amazonaws.com/test%24file.text",
+        {"Date": "Fri, 24 May 2013 00:00:00 GMT", "x-amz-storage-class": "REDUCED_REDUNDANCY"},
+        access_key="AKIAIOSFODNN7EXAMPLE",
+        secret_key="wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        region="us-east-1",
+        payload_hash=body,
+        now=dt.datetime(2013, 5, 24, tzinfo=dt.timezone.utc),
+    )
+    assert body == "44ce7dd67c959e0d3524ffac1771dfbba87d2b6b4b4e99e42034a8b803f8b072"
+    assert headers["Authorization"].endswith(
+        "Signature=98ad721746da40c64f1a55b78f14c238d841ea1380cd77a1b5971af0ece108bd"
+    )
+
+
+def test_an_upload_is_streamed_from_disk_and_signed_by_its_hash(tmp_path):
+    """put() never holds the file (#381): one PutObject with a
+    Content-Length, not chunked, its body read as it is sent, and a
+    signature over that body's SHA-256."""
+    import gc
+    import tracemalloc
+
+    seen: dict[str, object] = {}
+
+    class Sink(httpx.BaseTransport):
+        """Reads the request body as a socket would: chunk by chunk."""
+
+        def handle_request(self, request: httpx.Request) -> httpx.Response:
+            digest, size, most = hashlib.sha256(), 0, 0
+            for chunk in request.stream:
+                digest.update(chunk)
+                size += len(chunk)
+                most = max(most, len(chunk))
+            seen.update(headers=dict(request.headers), sha=digest.hexdigest(), size=size, most=most,
+                        url=str(request.url))
+            return httpx.Response(200)
+
+    store = S3Store("outputs", "pre", endpoint="http://s3.test", access_key="key", secret_key="secret",
+                    transport=Sink())
+    src = tmp_path / "big.bin"
+    data = os.urandom(16 * 1024 * 1024)
+    src.write_bytes(data)
+    del data
+    gc.collect()
+    tracemalloc.start()
+    try:
+        store.put("wf/n/big.bin", src)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 4 * 1024 * 1024, peak
+    headers = seen["headers"]
+    assert seen["size"] == 16 * 1024 * 1024 and seen["most"] <= 1024 * 1024
+    assert headers["content-length"] == str(seen["size"]) and "transfer-encoding" not in headers
+    assert headers["x-amz-content-sha256"] == seen["sha"]
+    when = dt.datetime.strptime(headers["x-amz-date"], "%Y%m%dT%H%M%SZ").replace(tzinfo=dt.timezone.utc)
+    again = sigv4_headers("PUT", seen["url"], {}, access_key="key", secret_key="secret", region="us-east-1",
+                          payload_hash=seen["sha"], now=when)
+    assert headers["authorization"] == again["Authorization"]
+    # An empty file is an empty object.
+    (tmp_path / "empty.json").write_bytes(b"")
+    store.put("wf/n/empty.json", tmp_path / "empty.json")
+    assert seen["size"] == 0 and seen["headers"]["content-length"] == "0"
+    assert seen["headers"]["x-amz-content-sha256"] == artifacts.EMPTY_SHA256
 
 
 def test_store_url_and_keys():

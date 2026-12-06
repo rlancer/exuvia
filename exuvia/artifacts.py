@@ -211,7 +211,20 @@ class S3Store:
         return self.http.request(method, url, content=content, headers=self._signed(method, url, payload_hash))
 
     def put(self, key: str, path: Path) -> None:
-        res = self._request("PUT", self._url(key), Path(path).read_bytes())
+        """Upload a file as ``key``: one PutObject, streamed from disk. The
+        signature covers the body's SHA-256, so the file is read twice (to
+        hash it, then to send it) and never held whole."""
+        url = self._url(key)
+        digest, size = hashlib.sha256(), 0
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                digest.update(chunk)
+                size += len(chunk)
+        headers = self._signed("PUT", url, digest.hexdigest())
+        # A known length, not chunked: PutObject needs Content-Length.
+        headers["Content-Length"] = str(size)
+        with open(path, "rb") as f:
+            res = self.http.request("PUT", url, content=f, headers=headers)
         if res.status_code >= 300:
             raise ArtifactStoreError(f"PUT {key} -> {res.status_code} {res.text[:200]}")
 
