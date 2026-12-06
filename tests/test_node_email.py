@@ -174,8 +174,13 @@ def test_run_node_says_what_became_of_the_emails(tmp_path, relay, env):  # noqa:
     with auth.signed_in(Identity(user="ann", email="ann@example.com", method="headers")):
         ok, text, _ = asyncio.run(agent._call("run_node", {"name": "report"}))
     got = json.loads(text)
-    assert ok and got["emails"] == agent.ws.store.run(got["run_id"])["emails"]
-    assert [(e["subject"], e["to"]) for e in got["emails"]] == [("[test] Daily report 2026-03-02", ["ann@example.com"])]
+    # As the run records them: `queued` until the relay has taken the message
+    # (it is sent after the run, off its thread), `accepted` once it has.
+    assert ok and [(e["subject"], e["to"]) for e in got["emails"]] == [("[test] Daily report 2026-03-02", ["ann@example.com"])]
+    assert got["emails"][0]["status"] in ("queued", "accepted")
+    mail.wait()
+    stored = agent.ws.store.run(got["run_id"])["emails"]
+    assert [(e["subject"], e["to"], e["status"]) for e in stored] == [("[test] Daily report 2026-03-02", ["ann@example.com"], "accepted")]
     assert [m["rcpt"] for m in relay.take()] == [["ann@example.com"]]
 
 
