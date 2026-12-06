@@ -77,6 +77,32 @@ def test_declared_params_parse_and_propagate(tmp_path):
     assert g.effective_params("signal") == ["as_of"]  # inherited from prices
 
 
+def test_graph_answers_match_a_walk_of_the_ancestors(tmp_path):
+    """Graph keeps each node's children and parameters after the first ask:
+    the answers are the ones walking the graph gives, partitioned nodes
+    (whose own parameters don't count) and cycles included, and a node's
+    status computed alone is its status among all of them."""
+    config(tmp_path, params={"as_of": {"type": "date", "default": "today"}, "region": {"type": "string", "default": "eu"}})
+    node = "import exuvia\n\n@exuvia.node({kw})\ndef {name}({deps}):\n    return {{'x': 1}}\n"
+    shapes = {
+        "a": ("params=['region']", ""), "p": ("params=['as_of'], partition_by='d'", "a"),
+        "b": ("params=['as_of']", "a"), "c": ("", "p, b"), "d": ("", "c"),
+        "x": ("", "y"), "y": ("params=['region']", "x"),  # a cycle
+    }
+    for name, (kw, deps) in shapes.items():
+        write(tmp_path, f"{name}.py", node.format(kw=kw, name=name, deps=deps))
+    ws = Workspace(tmp_path)
+    g = ws.graph
+    for name in g.nodes:
+        walked = {p for n in {name} | g.ancestors(name) if not g.nodes[n].partition_by for p in g.nodes[n].params}
+        assert g.effective_params(name) == sorted(walked)
+        assert g.downstream(name) == [n.name for n in g.nodes.values() if name in n.deps]
+    assert g.effective_params("p") == ["region"] and g.effective_params("d") == ["as_of", "region"]
+    whole = ws.status()
+    for name in g.nodes:
+        assert ws.status(only=name)[name] == whole[name]
+
+
 def test_sql_header_declares_params(tmp_path):
     config(tmp_path, **AS_OF)
     write(tmp_path, "day.sql", "-- one row\n-- params: as_of\nselect $as_of as d\n")

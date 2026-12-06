@@ -197,6 +197,12 @@ class Graph:
     nodes: dict[str, Node]
     views: dict[str, View] = field(default_factory=dict)
     stages: dict[str, Stage] = field(default_factory=dict)
+    # Built on first use: a graph's nodes and their deps do not change once
+    # Project.load returns it (a change loads a new Graph). Without them,
+    # downstream() scanned every node and effective_params() walked every
+    # ancestor, so status() and topo_order() were quadratic in the nodes.
+    _children: dict[str, list[str]] | None = field(default=None, init=False, repr=False, compare=False)
+    _params: dict[str, frozenset[str]] = field(default_factory=dict, init=False, repr=False, compare=False)
 
     def readers(self, name: str) -> list[str]:
         """Views that read node ``name``'s output."""
@@ -206,7 +212,13 @@ class Graph:
         return [d for d in self.nodes[name].deps if d in self.nodes]
 
     def downstream(self, name: str) -> list[str]:
-        return [n.name for n in self.nodes.values() if name in n.deps]
+        if self._children is None:
+            children: dict[str, list[str]] = {}
+            for n in self.nodes.values():
+                for d in dict.fromkeys(n.deps):
+                    children.setdefault(d, []).append(n.name)
+            self._children = children
+        return list(self._children.get(name, ()))
 
     def ancestors(self, name: str) -> set[str]:
         out: set[str] = set()
@@ -235,6 +247,21 @@ class Graph:
         A partitioned node's own parameters don't count: each run (one per
         ``as_of``, say) adds its partitions to one output, which downstream
         nodes read whole."""
+        if not self._params:
+            # Every node's at once, upstream first: a node's are its own and
+            # its upstream nodes' (which already hold their ancestors').
+            try:
+                order = self.topo_order()
+            except ValueError:  # a cycle: walk the ancestors each time
+                order = []
+            for n in order:
+                node = self.nodes[n]
+                names = set() if node.partition_by else set(node.params)
+                for d in self.upstream(n):
+                    names |= self._params[d]
+                self._params[n] = frozenset(names)
+        if name in self._params:
+            return sorted(self._params[name])
         names: set[str] = set()
         for n in {name} | self.ancestors(name):
             if not self.nodes[n].partition_by:

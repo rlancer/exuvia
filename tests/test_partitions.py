@@ -204,15 +204,17 @@ def test_compaction_never_changes_the_output_id(tmp_path, monkeypatch):
     for name, limit in (("loose", 1000), ("tight", 2)):
         monkeypatch.setattr(partitions, "COMPACT_AFTER", limit)
         ws = project(tmp_path / name)
-        for d in range(2, 9):
+        # Four days: with COMPACT_AFTER 2 (one period: dates group by year),
+        # the fourth file is the one that compacts them.
+        for d in range(2, 6):
             day(ws, f"2026-03-{d:02d}")
             if d == 3:
                 run(ws, ["total"])
         ids[name] = (ws.status()["prices"]["artifact_id"], len(manifest(ws)["files"]))
         assert ws.status()["total"]["state"] == "fresh"
-        assert ws.query("select count(*) from prices")["rows"] == [[14]]
+        assert ws.query("select count(*) from prices")["rows"] == [[8]]
     assert ids["loose"][0] == ids["tight"][0]
-    assert ids["loose"][1] == 7 and ids["tight"][1] < 7
+    assert ids["loose"][1] == 4 and ids["tight"][1] < 4
 
 
 def test_compaction_keeps_every_row(tmp_path):

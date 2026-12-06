@@ -569,7 +569,7 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
 
     @r.get("/project")
     def project(params: str | None = None, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        return ctx.ws.snapshot(resolve_params(ctx.ws, query_params(params)))
+        return ctx.ws.shared_snapshot(resolve_params(ctx.ws, query_params(params)))
 
     @r.patch("/project")
     def settings(body: SettingsReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
@@ -1726,6 +1726,7 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
 
         async def gen():
             stop = asyncio.ensure_future(closing.wait())
+            get: asyncio.Future[dict[str, Any]] | None = None
             joined = bool(here) and ws.presence.join(here)
             try:
                 yield _sse({"type": "hello", "presence": ws.presence.sessions()})
@@ -1740,6 +1741,8 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
                             yield ": ping\n\n"
             finally:
                 stop.cancel()
+                if get is not None:  # the tab went away while waiting: else "Task was destroyed but it is pending!"
+                    get.cancel()
                 ws.bus.unsubscribe(q)
                 if here and joined:
                     ws.presence.leave(here)

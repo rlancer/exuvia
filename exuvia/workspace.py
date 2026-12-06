@@ -95,6 +95,9 @@ _ALL_ROWS = 2**62  # the limit of an offset-only read
 QUEUED_RECHECK_S = 30
 # How often the local copies of outputs are trimmed to EXUVIA_ARTIFACT_CACHE_MB.
 CACHE_TRIM_EVERY_S = 10 * 60
+# The longest GET /project serves one computed snapshot while no event says
+# anything changed (shared_snapshot).
+SNAPSHOT_SECONDS = 1.0
 # What _execute returns for a failed attempt that will be tried again.
 RETRY = "retry"
 # Run statuses that leave a node's output good to read: "cached" is a run
@@ -277,6 +280,9 @@ class Workspace:
         # sql_tables' last answer, with the (bus version, params) it is for.
         self._sql_tables: tuple[tuple[int, str], list[dict[str, Any]]] | None = None
         self._sql_tables_lock = threading.Lock()
+        # shared_snapshot's last answer: ((bus version, graph, params key), when, snapshot).
+        self._snapshot: tuple[tuple[int, int, str], float, dict[str, Any]] | None = None
+        self._snapshot_lock = threading.Lock()
         self.graph: Graph = self.project.load()
         self.record_code(origin, author=author[0], author_user=author[1])
         self._node_locks: dict[tuple[str, str], asyncio.Lock] = {}
@@ -928,14 +934,15 @@ class Workspace:
             self.reload()
 
     # -- status ------------------------------------------------------------
-    def status(self, params: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
+    def status(self, params: dict[str, Any] | None = None, only: str | None = None) -> dict[str, dict[str, Any]]:
         """Per-node status for one parameter set (the defaults when omitted),
-        computed in topological order so staleness propagates."""
+        computed in topological order so staleness propagates. ``only``: just
+        that node and its ancestors, all its own status depends on."""
         g = self.graph
         params = self.resolve_params(params)
         out: dict[str, dict[str, Any]] = {}
         try:
-            order = g.topo_order()
+            order = g.topo_order(None if only is None else g.ancestors(only) | {only})
         except ValueError:
             order = sorted(g.nodes)
         current: dict[str, str | None] = {}
@@ -1038,6 +1045,22 @@ class Workspace:
             "stages": [g.to_dict() for g in self.graph.stages.values()],
         }
 
+    def shared_snapshot(self, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        """``snapshot`` for ``GET /project``, which every open workbench
+        fetches after each event: one computed answer serves them all until
+        the next event (or SNAPSHOT_SECONDS, for what changes without one,
+        such as another process's runs). Concurrent asks wait for the one
+        computing it. Not to be changed by the caller."""
+        resolved = self.resolve_params(params)
+        key = (self.bus.version, id(self.graph), params_key(resolved))
+        with self._snapshot_lock:
+            kept = self._snapshot
+            if kept is not None and kept[0] == key and time.monotonic() - kept[1] < SNAPSHOT_SECONDS:
+                return kept[2]
+            snap = self.snapshot(resolved)
+            self._snapshot = (key, time.monotonic(), snap)
+            return snap
+
     # -- views ---------------------------------------------------------------
     def _view_dict(self, view: View, status: dict[str, dict[str, Any]]) -> dict[str, Any]:
         """A view with its state for one parameter set, derived from the nodes
@@ -1098,6 +1121,7 @@ class Workspace:
         self._view_reports[name] = {
             "hash": digest, "phase": phase, "error": (error or "")[:2000] or None, "file": file, "line": line, "at": now,
         }
+        self.bus.touch()  # a view's ``browser`` in the snapshot changed (shared_snapshot)
 
     def log_view(self, name: str, digest: str, render: str, entries: list[dict[str, Any]]) -> None:
         """What version ``digest`` of a view wrote to the console of the
@@ -1519,7 +1543,8 @@ class Workspace:
         return self.read_doc(rel)
 
     def is_fresh(self, name: str, params: dict[str, Any] | None = None) -> bool:
-        return self.status(params).get(name, {}).get("state") == "fresh"
+        only = name if name in self.graph.nodes else None
+        return self.status(params, only=only).get(name, {}).get("state") == "fresh"
 
     # -- execution ---------------------------------------------------------
     async def run(
