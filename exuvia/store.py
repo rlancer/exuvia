@@ -184,6 +184,8 @@ TABLES = {
 INDEXES = (
     "create index if not exists runs_node on runs(project, node, queued_at)",
     "create index if not exists runs_node_key on runs(project, node, params_key, queued_at)",
+    "create index if not exists runs_recent on runs(project, queued_at)",
+    "create index if not exists runs_success on runs(project, node, params_key, status, finished_at)",
     "create index if not exists code_revisions_path on code_revisions(project, path, saved_at)",
     "create index if not exists code_revisions_node on code_revisions(project, node, saved_at)",
     "create index if not exists code_revisions_view on code_revisions(project, view_name, saved_at)",
@@ -375,7 +377,16 @@ def _runs_add_emails(db: Database) -> None:
         db.query("alter table runs add column emails text")
 
 
-STEPS: tuple[Migration, ...] = (_baseline, _add_posts, _runs_add_emails)
+def _runs_add_indexes(db: Database) -> None:
+    """Step 4: the project's latest runs (recent_runs, /api/runs) and each
+    node's last good one (last_success, which status() asks for every node)
+    without sorting all of them."""
+    for ddl in INDEXES:
+        if " runs_recent " in ddl or " runs_success " in ddl:
+            db.query(ddl)
+
+
+STEPS: tuple[Migration, ...] = (_baseline, _add_posts, _runs_add_emails, _runs_add_indexes)
 
 
 def open_store(project: "Project") -> "Store":
@@ -493,10 +504,12 @@ class Store:
         return [_row(r) for r in rows]
 
     def last_success(self, node: str, params_key: str = "") -> dict[str, Any] | None:
+        # The newest is picked by id first: sorting whole rows would carry
+        # every candidate's log through the sort (status() asks per node).
         rows = self._q(
-            "select * from runs where project=? and node=? and params_key=? and status='success' "
-            "order by finished_at desc limit 1",
-            (self.scope, node, params_key),
+            "select * from runs where project=? and id=(select id from runs where project=? and node=? "
+            "and params_key=? and status='success' order by finished_at desc limit 1)",
+            (self.scope, self.scope, node, params_key),
         )
         return _row(rows[0]) if rows else None
 
