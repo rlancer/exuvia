@@ -1,7 +1,7 @@
 import { useMemo, useRef } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
-import { CommandPalette, CommandPaletteInput } from "@astryxdesign/core/CommandPalette";
+import { CommandPalette, CommandPaletteInput, useCommandPaletteContext } from "@astryxdesign/core/CommandPalette";
 import { HStack } from "@astryxdesign/core/HStack";
 import { Kbd } from "@astryxdesign/core/Kbd";
 import { Text } from "@astryxdesign/core/Text";
@@ -24,7 +24,7 @@ const item = (c: Command): Item => ({ id: c.id, label: c.label, auxiliaryData: {
  * `commands` is read when the menu searches, so it lists the project as it is
  * then without the menu being made again on every change.
  */
-export function CommandMenu(props: {
+export interface CommandMenuProps {
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
   commands: () => Command[];
@@ -33,7 +33,11 @@ export function CommandMenu(props: {
   /** The order of its sections before anything is typed, where it is not the workbench's. */
   order?: readonly Group[];
   placeholder?: string;
-}) {
+  /** What was typed before the field had focus (LazyCommandMenu, hubCommands.tsx), asked once it has. */
+  takeTyped?: () => string;
+}
+
+export function CommandMenu(props: CommandMenuProps) {
   const latest = useRef(props);
   latest.current = props;
   // What the menu lists now, by id, for the one picked.
@@ -59,20 +63,7 @@ export function CommandMenu(props: {
       isOpen={props.isOpen}
       onOpenChange={props.onOpenChange}
       searchSource={source}
-      input={
-        <CommandPaletteInput
-          placeholder={props.placeholder ?? "Go to a node, view or doc, or run a command"}
-          onKeyDown={(e) => {
-            // Enter with nothing highlighted takes the best match, as typing a name and pressing Enter means.
-            if (e.key !== "Enter" || e.nativeEvent.isComposing || e.currentTarget.getAttribute("aria-activedescendant")) return;
-            const list = document.getElementById(e.currentTarget.getAttribute("aria-controls") ?? "");
-            const first = list?.querySelector<HTMLElement>('[role="option"]:not([aria-disabled="true"])');
-            if (!first) return;
-            e.preventDefault();
-            first.click();
-          }}
-        />
-      }
+      input={<MenuInput placeholder={props.placeholder ?? "Go to a node, view or doc, or run a command"} takeTyped={props.takeTyped} />}
       emptySearchText="Nothing matches"
       onValueChange={(id) => {
         const c = shown.current.get(id);
@@ -95,6 +86,30 @@ export function CommandMenu(props: {
             {c.shortcut && <Kbd keys={c.shortcut} xstyle={styles.end} />}
           </HStack>
         );
+      }}
+    />
+  );
+}
+
+/** The menu's field: Enter takes the best match, and what was typed before it had focus is put in it. */
+function MenuInput(props: { placeholder: string; takeTyped?: () => string }) {
+  const palette = useCommandPaletteContext();
+  return (
+    <CommandPaletteInput
+      placeholder={props.placeholder}
+      onFocus={() => {
+        const typed = props.takeTyped?.();
+        // After the palette's first search (of nothing, on opening), which the dialog's focus can come before.
+        if (typed) setTimeout(() => palette?.setSearch(typed), 0);
+      }}
+      onKeyDown={(e) => {
+        // Enter with nothing highlighted takes the best match, as typing a name and pressing Enter means.
+        if (e.key !== "Enter" || e.nativeEvent.isComposing || e.currentTarget.getAttribute("aria-activedescendant")) return;
+        const list = document.getElementById(e.currentTarget.getAttribute("aria-controls") ?? "");
+        const first = list?.querySelector<HTMLElement>('[role="option"]:not([aria-disabled="true"])');
+        if (!first) return;
+        e.preventDefault();
+        first.click();
       }}
     />
   );

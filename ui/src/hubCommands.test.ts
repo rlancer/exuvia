@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HubListing, HubProject } from "./api";
-import { hubCommands } from "./hubCommands";
+import { hubCommands, typedAhead } from "./hubCommands";
 
 const project = (id: string, opened_at: number | null, more: Partial<HubProject> = {}): HubProject => ({ id, name: id, nodes: 1, loaded: true, opened_at, ...more });
 
@@ -33,5 +33,23 @@ describe("hub commands", () => {
     expect(all.map((c) => c.id)).not.toContain("go:home");
     expect(hubCommands(listing, { place: { page: "admin" }, isAdmin: true }).map((c) => c.id)).not.toContain("go:admin");
     expect(hubCommands(listing, { place: { page: "admin" }, isAdmin: false }).map((c) => c.id)).toContain("go:home");
+  });
+});
+
+describe("keys typed while the menu loads (#396)", () => {
+  const key = (k: string, more: Partial<KeyboardEvent> = {}) => ({ key: k, ctrlKey: false, metaKey: false, altKey: false, isComposing: false, ...more });
+
+  it("keeps what is typed, Backspace included", () => {
+    let kept = "";
+    for (const k of ["v", "o", "x", "Backspace", "l", " "]) kept = typedAhead(kept, key(k)) ?? kept;
+    expect(kept).toBe("vol ");
+  });
+
+  it("leaves shortcuts and keys that are not typing alone", () => {
+    expect(typedAhead("a", key("k", { ctrlKey: true }))).toBeNull();
+    expect(typedAhead("a", key("k", { metaKey: true }))).toBeNull();
+    expect(typedAhead("a", key("ArrowDown"))).toBeNull();
+    expect(typedAhead("a", key("Shift"))).toBeNull();
+    expect(typedAhead("a", key("e", { isComposing: true }))).toBeNull();
   });
 });
