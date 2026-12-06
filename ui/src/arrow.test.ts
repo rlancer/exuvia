@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { tableFromArrays, tableToIPC } from "apache-arrow";
-import { ARROW_STREAM, arrowMeta, readArrow } from "./arrow";
+import { ARROW_STREAM } from "./api";
+import { arrowMeta, readArrow } from "./arrow";
 
 /** An Arrow IPC stream of `batches` record batches, with exuvia's schema metadata. */
 function ipcStream(batches: number): Uint8Array {

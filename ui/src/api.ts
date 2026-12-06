@@ -1,11 +1,20 @@
 import type { SqlDictionary, SqlTable } from "./sqlComplete";
-import { ARROW_STREAM, arrowMeta, isArrow, readArrow, toGrid } from "./arrow";
 import type { SavedEvent } from "./chat";
 import type { ActionKind, PackageModules, RequestSeen, StepResult, ViewStep } from "./views/protocol";
 import { noteAnswer } from "./session";
 import { APP_HOST } from "./appHost";
 
 export type State = "fresh" | "stale" | "new" | "failed" | "error" | "queued" | "running";
+
+/** What the query and data routes answer with when asked: an Arrow IPC stream (decoded by arrow.ts). */
+export const ARROW_STREAM = "application/vnd.apache.arrow.stream";
+
+function isArrow(res: Response): boolean {
+  return (res.headers.get("Content-Type") ?? "").toLowerCase().startsWith(ARROW_STREAM);
+}
+
+/** Arrow's decoder (apache-arrow, 400 kB) is fetched with the first table read, not with the page. */
+const arrow = () => import("./arrow");
 
 export interface Column {
   name: string;
@@ -658,8 +667,6 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   return (await send(method, url, body)).json() as Promise<T>;
 }
 
-/** A node's output: `limit` rows of a table from row `offset` on (read as Arrow), or its JSON value.
- * `part` picks one output of a node with several; `runId` the output of that run rather than the latest. */
 /**
  * The run parameters the workbench's graph is shown and run at (Parameters
  * in the project's bar, GraphParams.tsx): only the ones set to something
@@ -678,6 +685,8 @@ export const getGraphParams = (): Record<string, unknown> => graphParams;
 /** The graph's parameters for a request body: null when every one is at its default. */
 const graphParamsBody = () => (Object.keys(graphParams).length ? graphParams : null);
 
+/** A node's output: `limit` rows of a table from row `offset` on (read as Arrow), or its JSON value.
+ * `part` picks one output of a node with several; `runId` the output of that run rather than the latest. */
 async function nodeData(name: string, limit: number, part?: string, offset = 0, runId?: string): Promise<Preview> {
   const q = new URLSearchParams({ limit: String(limit) });
   if (offset) q.set("offset", String(offset));
@@ -686,6 +695,7 @@ async function nodeData(name: string, limit: number, part?: string, offset = 0, 
   else if (Object.keys(graphParams).length) q.set("params", JSON.stringify(graphParams));
   const res = await send("GET", `/api/nodes/${name}/data?${q}`, undefined, `${ARROW_STREAM}, application/json`);
   if (!isArrow(res)) return res.json() as Promise<Preview>;
+  const { arrowMeta, readArrow, toGrid } = await arrow();
   const table = await readArrow(res);
   const meta = arrowMeta(table);
   return { kind: "table", total: meta.total ?? table.numRows, run_id: meta.run_id, ...toGrid(table) };
@@ -693,7 +703,9 @@ async function nodeData(name: string, limit: number, part?: string, offset = 0, 
 
 /** DuckDB SQL over every output; `limit` rows of the result from row `offset` on (read as Arrow). */
 async function queryRows(sql: string, limit = 500, offset = 0): Promise<{ columns: Column[]; rows: unknown[][] }> {
-  return toGrid(await readArrow(await send("POST", "/api/query", { sql, limit, offset, params: graphParamsBody() }, ARROW_STREAM)));
+  const res = await send("POST", "/api/query", { sql, limit, offset, params: graphParamsBody() }, ARROW_STREAM);
+  const { readArrow, toGrid } = await arrow();
+  return toGrid(await readArrow(res));
 }
 
 const paramsQuery = (params?: Record<string, unknown>) =>
