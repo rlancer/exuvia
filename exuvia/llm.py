@@ -114,6 +114,7 @@ class AnthropicProvider:
     PICTURES_TOKENS = 50_000
     PICTURES_CLEAR_AT_LEAST = 10_000
     context_off = False  # set once a 400 refused the context management (turn)
+    thinking_off = False  # set once a 400 refused adaptive thinking (turn), e.g. claude-haiku-4-5
     # What a ``compaction`` block becomes once context management is off (#453).
     SUMMARY_TEXT = "(Earlier messages of this conversation were replaced by this summary of them.)\n\n{summary}"
     NO_SUMMARY = "(Earlier messages of this conversation were replaced by a summary, which came back empty.)"
@@ -150,6 +151,12 @@ class AnthropicProvider:
         if not self.context_off:
             context = {"context_management": self.context_management(tools),
                        "betas": [self.FALLBACK_BETA, self.COMPACT_BETA, self.CONTEXT_BETA]}
+        # A model without adaptive thinking (claude-haiku-4-5, tried) refuses
+        # the effort setting with it: both go.
+        thinking: dict[str, Any] = {} if self.thinking_off else {
+            "thinking": {"type": "adaptive", "display": "summarized"},
+            "output_config": {"effort": self.effort},
+        }
         return {
             "model": self.model,
             "max_tokens": 64000,
@@ -158,8 +165,7 @@ class AnthropicProvider:
             # every earlier tool result, read from the cache rather than paid
             # in full again.
             "cache_control": {"type": "ephemeral"},
-            "thinking": {"type": "adaptive", "display": "summarized"},
-            "output_config": {"effort": self.effort},
+            **thinking,
             "tools": [{**t, "eager_input_streaming": True} for t in tools],
             "messages": history,
             "betas": [self.FALLBACK_BETA],
@@ -167,11 +173,20 @@ class AnthropicProvider:
             **context,
         }
 
+    @staticmethod
+    def refuses_thinking(e: Any) -> bool:
+        """A 400 about the adaptive thinking this provider asks for:
+        claude-haiku-4-5 answers "adaptive thinking is not supported on this
+        model" (tried), before it says anything about context management."""
+        text = _err_text(e).lower()
+        return "adaptive thinking" in text or "thinking.type" in text
+
     @classmethod
     def refuses_context(cls, e: Any) -> bool:
         """A 400 about the context management this provider sends, e.g.
         claude-haiku-4-5's "does not support the 'compact_20260112' context
-        management strategy" (tried), or a gateway refusing the betas."""
+        management strategy" (tried, once thinking is off: with it on, the
+        model refuses the thinking first), or a gateway refusing the betas."""
         text = str(getattr(e, "message", e)).lower()
         return any(k in text for k in ("context_management", "context management", "compact", "clear_tool_uses",
                                         cls.CONTEXT_BETA))
@@ -258,13 +273,19 @@ class AnthropicProvider:
                         response = await stream.get_final_message()
                     break
                 except anthropic.BadRequestError as e:
+                    if not started and not self.thinking_off and self.refuses_thinking(e):
+                        # A model without adaptive thinking: go on without it, and without effort.
+                        self.thinking_off = True
+                        print(f"exuvia: {self.model} refused adaptive thinking, so conversations go on without "
+                              f"thinking or an effort setting: {_err_text(e)}", file=sys.stderr)
+                        continue
                     if started or self.context_off or not self.refuses_context(e):
                         raise
                     # A model or gateway that refuses context management
                     # (an older model, a proxy that drops betas): go on without it.
                     self.context_off = True
                     print(f"exuvia: {self.model} refused server-side context management, so conversations go on "
-                          f"without compaction or clearing old pictures: {e.message}", file=sys.stderr)
+                          f"without compaction or clearing old pictures: {_err_text(e)}", file=sys.stderr)
         except ValueError as e:  # tool-input JSON the SDK could not parse at all
             history.append({"role": "user", "content": f"(Your last tool call had malformed JSON input: {e}. Please retry.)"})
             yield {"type": "turn_end", "turn": Turn("retry")}
@@ -278,7 +299,7 @@ class AnthropicProvider:
                 yield ev
             return
         except anthropic.APIStatusError as e:
-            for ev in fatal(f"Anthropic API error {e.status_code}: {e.message}"):
+            for ev in fatal(_api_error("Anthropic", e)):
                 yield ev
             return
         except anthropic.APIConnectionError:
@@ -413,7 +434,7 @@ class OpenAICompatProvider:
                 yield ev
             return
         except openai.APIStatusError as e:
-            for ev in fatal(f"{self.name} API error {e.status_code}: {_err_text(e)}"):
+            for ev in fatal(_api_error(self.name, e)):
                 yield ev
             return
         except openai.APIConnectionError:
@@ -459,6 +480,15 @@ def _err_text(e: Any) -> str:
         if isinstance(err, dict):
             return str(err.get("message") or err)[:300]
     return str(getattr(e, "message", e))[:300]
+
+
+def _api_error(provider: str, e: Any) -> str:
+    """An API error for a person: the provider, the status and the API's own
+    message (not the SDK's repr with its request id); a 404 is most often a
+    model id the provider does not know."""
+    status = getattr(e, "status_code", None)
+    text = f"{provider} API error" + (f" {status}" if status else "") + f": {_err_text(e)}"
+    return text + (" (not found: check the model id)" if status == 404 else "")
 
 
 def fatal(msg: str) -> list[dict[str, Any]]:
@@ -639,7 +669,7 @@ def complete(
         except anthropic.APITimeoutError as e:
             raise LLMError(f"the model did not answer within {timeout:g}s") from e
         except anthropic.APIError as e:
-            raise LLMError(f"Anthropic API error: {_err_text(e)}") from e
+            raise LLMError(_api_error("Anthropic", e)) from e
         text = "".join(block.text for block in message.content if block.type == "text")
         cut_off = message.stop_reason == "max_tokens"
     else:
@@ -653,7 +683,7 @@ def complete(
         except openai.APITimeoutError as e:
             raise LLMError(f"the model did not answer within {timeout:g}s") from e
         except openai.APIError as e:
-            raise LLMError(f"{endpoint.provider} API error: {_err_text(e)}") from e
+            raise LLMError(_api_error(endpoint.provider, e)) from e
         choice = response.choices[0] if response.choices else None
         text = (choice.message.content or "") if choice else ""
         cut_off = bool(choice) and choice.finish_reason == "length"
@@ -892,7 +922,7 @@ def _anthropic_chat(endpoint: Endpoint, system: str | None, max_tokens: int, tim
         except anthropic.APITimeoutError as e:
             raise LLMError(f"the model did not answer within {timeout:g}s") from e
         except anthropic.APIError as e:
-            raise LLMError(f"Anthropic API error: {_err_text(e)}") from e
+            raise LLMError(_api_error("Anthropic", e)) from e
         u = message.usage
         usage["input_tokens"] += u.input_tokens + (u.cache_creation_input_tokens or 0) + (u.cache_read_input_tokens or 0)
         usage["output_tokens"] += u.output_tokens
@@ -939,7 +969,7 @@ def _openai_chat(endpoint: Endpoint, system: str | None, max_tokens: int, timeou
         except openai.APITimeoutError as e:
             raise LLMError(f"the model did not answer within {timeout:g}s") from e
         except openai.APIError as e:
-            raise LLMError(f"{endpoint.provider} API error: {_err_text(e)}") from e
+            raise LLMError(_api_error(endpoint.provider, e)) from e
         u = response.usage
         if u is not None:
             usage["input_tokens"] += u.prompt_tokens or 0

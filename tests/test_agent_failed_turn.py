@@ -63,7 +63,9 @@ def test_a_failed_turn_on_openrouter_is_taken_out_of_the_model_history(tmp_path)
     sent = []
     agent.provider = openrouter(sent)
     events = say(agent, "s1", "first")
-    assert any(e["type"] == "error" and "404" in e["error"] for e in events)
+    # The API's message, not the SDK's repr of the whole error.
+    assert [e["error"] for e in events if e["type"] == "error"] == [
+        "openrouter API error 404: No endpoints found for retired/model. (not found: check the model id)"]
     assert agent.sessions["s1"] == [] and agent.ws.store.agent_session("s1")["history"] == []
 
     agent.provider.model = "working/model"  # EXUVIA_MODEL set to a model it serves

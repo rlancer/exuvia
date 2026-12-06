@@ -459,6 +459,18 @@ def test_an_unmappable_annotation_fails_before_any_call(openai_fake):
     assert openai_fake.requests == []
 
 
+def test_a_model_id_the_provider_does_not_know_raises_with_the_status(anthropic_fake):
+    import httpx2
+
+    response = httpx2.Response(404, request=httpx2.Request("POST", "https://api.anthropic.com/v1/messages"))
+    message = "model: claude-no-such-model"
+    anthropic_fake.replies = [anthropic.NotFoundError(message, response=response,
+                                                      body={"error": {"type": "not_found_error", "message": message}})]
+    with pytest.raises(llm.LLMError) as info:
+        llm.run_tools("q", tools=TOOLS, model="claude-no-such-model")
+    assert str(info.value) == "Anthropic API error 404: model: claude-no-such-model (not found: check the model id)"
+
+
 def test_errors_complete_raises_for_still_raise_with_the_run_so_far(openai_fake, clean_env):
     openai_fake.replies = [
         oa_reply(calls=[("a", "base_rate", '{"sector": "tech"}')], usage=(7, 3)),

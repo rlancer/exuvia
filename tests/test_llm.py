@@ -372,6 +372,45 @@ def test_complete_asks_once_and_returns_the_text(monkeypatch):
 
 
 # -- model= (#455) --------------------------------------------------------------------------
+def test_an_api_error_says_its_status_and_a_404_names_the_model_id(clean_env):
+    """complete() on a model id the provider does not know: the status and what to check."""
+    import anthropic
+    import httpx2
+    import openai
+
+    def failing(module, status, message):
+        response = httpx2.Response(status, request=httpx2.Request("POST", "https://llm.example/v1/x"))
+        error = module.NotFoundError if status == 404 else module.InternalServerError
+        exc = error(message, response=response, body={"error": {"type": "x", "message": message}})
+
+        class Client:
+            def __init__(self, **kwargs):
+                self.messages = NS(create=self.create)
+                self.chat = NS(completions=NS(create=self.create))
+
+            def create(self, **kwargs):
+                raise exc
+
+        clean_env.setattr(module, "OpenAI" if module is openai else "Anthropic", Client)
+
+    clean_env.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+    failing(anthropic, 404, "model: claude-no-such-model")
+    with pytest.raises(llm.LLMError) as info:
+        llm.complete("hi", model="claude-no-such-model")
+    assert str(info.value) == "Anthropic API error 404: model: claude-no-such-model (not found: check the model id)"
+    failing(anthropic, 500, "Internal server error")
+    with pytest.raises(llm.LLMError) as info:
+        llm.complete("hi")
+    assert str(info.value) == "Anthropic API error 500: Internal server error"
+
+    clean_env.delenv("ANTHROPIC_API_KEY")
+    clean_env.setenv("OPENROUTER_API_KEY", "sk-or-test")
+    failing(openai, 404, "No endpoints found for retired/model.")
+    with pytest.raises(llm.LLMError) as info:
+        llm.complete("hi", model="retired/model")
+    assert str(info.value) == "openrouter API error 404: No endpoints found for retired/model. (not found: check the model id)"
+
+
 def test_complete_calls_the_model_it_is_given_on_either_provider(clean_env):
     import anthropic
     import openai
