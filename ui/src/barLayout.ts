@@ -23,14 +23,14 @@ export interface BarLayout {
 export const BAR = {
   padding: 32,
   gap: 12,
-  /** Graph, Views and Docs, with their counts. */
-  tabs: 240,
+  /** Graph, Views, Docs and Timeline, with their counts: what is assumed until the tabs are measured (BarHas.tabs). */
+  tabs: 290,
   toggleLabels: 173,
   toggleIcons: 66,
   /** One state's dot, number and word ("9 fresh"). */
   perState: 62,
   buttonsLabels: 252,
-  buttonsIcons: 80,
+  buttonsIcons: 88,
   /** Parameters (GraphParams.tsx), with its word or as an icon. */
   paramsLabel: 130,
   paramsIcon: 36,
@@ -50,10 +50,12 @@ export interface BarHas {
   buttons: boolean;
   toggle: boolean;
   params?: boolean;
+  /** The tabs' width as laid out, their counts and Timeline's "n new" included; BAR.tabs until measured. */
+  tabs?: number;
 }
 
 export function barWidth(l: BarLayout, has: BarHas): number {
-  let w = BAR.padding + BAR.tabs + BAR.gap; // the space that pushes the rest to the end
+  let w = BAR.padding + (has.tabs || BAR.tabs) + BAR.gap; // the space that pushes the rest to the end
   if (has.toggle) w += (l.toggleLabels ? BAR.toggleLabels : BAR.toggleIcons) + BAR.gap;
   if (l.counts && has.states) w += has.states * BAR.perState + BAR.gap;
   if (has.buttons) w += (l.buttonLabels ? BAR.buttonsLabels : BAR.buttonsIcons) + BAR.gap;
