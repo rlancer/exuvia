@@ -286,3 +286,21 @@ def test_executor_verifies_chunks(executor_url):
                 "inputs": {"d": {"kind": "table", "chunks": ["fedcba9876543210"]}}}
         assert c.post("/v1/runs/r1", json=spec).status_code == 409
         assert httpx.post(f"{executor_url}/v1/chunks/missing", json={"chunks": []}).status_code == 401
+
+
+def test_a_remote_run_keeps_its_state(remote_ws, tmp_path):
+    """exuvia.state() goes to the executor with the run and comes back with its result."""
+    write(tmp_path, "nodes/sweep.py", '''
+        import exuvia
+
+        @exuvia.node()
+        def sweep():
+            st = exuvia.state()
+            st["cursor"] = st.get("cursor", 0) + 1
+            return {"cursor": st["cursor"]}
+    ''')
+    remote_ws.reload()
+    for want in (1, 2):
+        finals = run(remote_ws, ["sweep"], force={"sweep"})
+        assert finals["sweep"]["status"] == "success", finals["sweep"]["error"]
+        assert remote_ws.store.node_state("sweep")["data"] == {"cursor": want}

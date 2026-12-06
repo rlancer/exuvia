@@ -103,6 +103,20 @@ const PAGES: PageSpec[] = [
     summary: "Declare the columns that identify a row, and a run that would store a duplicate or a null key fails instead.",
   },
   {
+    slug: "publishing",
+    group: "Build",
+    source: { heading: "Publishing: a node's output in a lake or warehouse" },
+    title: "Publishing",
+    summary: "Keep an Iceberg or Postgres table up to date from a node: each run sends only the partitions whose rows changed, with the credentials kept out of node code.",
+  },
+  {
+    slug: "state",
+    group: "Build",
+    source: { heading: "State: what a node keeps between runs" },
+    title: "State",
+    summary: "A cursor, a short work queue or when each item was last fetched, kept by exuvia.state() and saved only when the run succeeds.",
+  },
+  {
     slug: "attach",
     group: "Build",
     source: { heading: "Attach: other databases in a SQL node" },

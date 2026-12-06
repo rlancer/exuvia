@@ -35,8 +35,11 @@ dev = ["pytest>=8"]
 # vl-convert (about 85 MB), for installs that run nodes in exuvia's own
 # environment; a project can list vl-convert-python in its packages instead.
 charts = ["vl-convert-python>=1.7"]
-# EXUVIA_DB=postgresql://... (see exuvia/db.py)
+# EXUVIA_DB=postgresql://... (see exuvia/db.py), and Postgres destinations (exuvia/destinations.py)
 postgres = ["psycopg[binary]>=3.2"]
+# Iceberg destinations: publish="lake:<namespace>.<table>" (exuvia/destinations.py).
+# sql-sqlite: the SQL catalog, for catalogs kept in a database rather than behind a REST service.
+iceberg = ["pyiceberg[pyarrow,sql-sqlite]>=0.10"]
 # The MCP SDK is a core dependency now; the extra stays so that
 # `exuvia[mcp]` in existing install commands and MCP configs still resolves.
 mcp = []

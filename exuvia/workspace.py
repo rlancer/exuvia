@@ -69,6 +69,7 @@ from .executor import CappedLog, ExecRequest, ExecResult, LocalExecutor, make_ex
 from .pool import WarmPool
 from .notify import failure_webhook, payload, reports, send
 from .node_outputs import NodeOutputsMixin
+from .publishing import PublishMixin
 from .npm import Npm
 from .packages import Packages, missing_package
 from .keys import KeyViolation
@@ -114,7 +115,7 @@ def params_key(params: dict[str, Any]) -> str:
     return hashlib.sha256(canon.encode()).hexdigest()[:12]
 
 
-class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin):
+class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
     def __init__(
         self, root: str | Path, origin: str = "load", packages_store: Path | None = None, npm_store: Path | None = None,
         pool: WarmPool | None = None, author: tuple[str | None, str | None] = (None, None),
@@ -1195,6 +1196,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin):
                     run_id, "exuvia: not cascaded: the push asked to hold the nodes downstream until the others are in\n"
                 )
             self._finish(run_id, name, key, status="success", **fields)
+            await self._publish_after(run_id, name, key)
         started: list[str] = []
         up_to_date: list[str] = []
         running: dict[str, str] = {}
@@ -1376,16 +1378,18 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin):
             self._notify_failure(run_id)
         return status
 
-    def _notify_failure(self, run_id: str) -> None:
+    def _notify_failure(self, run_id: str, run: dict[str, Any] | None = None, event: str = "run.failed") -> None:
         """POST the failure webhook and send the failure email, each if one is
         configured for this run's trigger (see notify.py and mail.py). Never
-        raises: notifying is not the run."""
+        raises: notifying is not the run. ``run``: the run as reported, when
+        not as stored (a publish that failed after its run succeeded, with
+        ``event`` "publish.failed")."""
         try:
             hook = failure_webhook(self.project.config)
             emails = mail.failure_email(self.project.config)
             if hook is None and emails is None:
                 return
-            run = self.store.run(run_id)
+            run = run or self.store.run(run_id)
             if run is None:
                 return
             base = os.environ.get("EXUVIA_PUBLIC_URL", "").strip().rstrip("/")
@@ -1397,7 +1401,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin):
             if hook is not None:
                 url, triggers = hook
                 if reports(triggers, run.get("trigger")):
-                    send(url, payload(self.project.name, run, link))
+                    send(url, {**payload(self.project.name, run, link), "event": event})
         except Exception as e:  # noqa: BLE001 - nor may one channel's failure stop the other
             print(f"exuvia: failure webhook skipped for run {run_id}: {e}", file=sys.stderr)
         try:
@@ -1497,6 +1501,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin):
             env=envvars.run_env(env_rows),
             partition_by=node.partition_by,
             partitions=have,
+            # What it kept from its last runs (exuvia.state()); a full refresh starts from nothing.
+            state={} if full_refresh else (self.store.node_state(name) or {}).get("data") or {},
             timeout=node.timeout,
             cancelled=lambda: run_id in self._cancelled,
         )
@@ -1520,6 +1526,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin):
                     on_log(f"exuvia: the output was not stored: {error}\n")
                     return self._finish(run_id, name, key, status="failed", error=error)
                 status = self._finish(run_id, name, key, status="success", **fields)
+                self._save_state(run_id, name, res, full_refresh)
+                await self._publish_after(run_id, name, key)
                 await self._published(run_id, res, params)
                 return status
         finally:
@@ -1556,8 +1564,27 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin):
             rows=res.rows,
             schema=res.schema,
         )
+        self._save_state(run_id, name, res, full_refresh)
+        await self._publish_after(run_id, name, key)
         await self._published(run_id, res, params)
         return status
+
+    def _save_state(self, run_id: str, name: str, res: ExecResult, full_refresh: bool) -> None:
+        """Keep what a successful run left in exuvia.state() for the node's
+        next run. After the run is recorded: a crash between the two runs
+        the node again from its old state (the same rows twice, which a
+        partitioned node writes once), never past rows it didn't store."""
+        if res.state is None and not full_refresh:
+            return
+        data = res.state or {}
+        if res.state is None and not (self.store.node_state(name) or {}).get("data"):
+            return  # a full refresh of a node that keeps nothing
+        try:
+            self.store.set_node_state(name, data, run_id=run_id)
+        except Exception as e:  # noqa: BLE001 - the records database: the output is stored, say so in the log
+            self.store.append_log(run_id, f"exuvia: the node's state was not saved: {type(e).__name__}: {e}\n")
+            return
+        self.store.append_log(run_id, f"exuvia: state saved ({len(data)} key{'s' if len(data) != 1 else ''})\n")
 
     async def _published(self, run_id: str, res: ExecResult, params: dict[str, Any]) -> None:
         """What a node published, now that its run succeeded: its posts are

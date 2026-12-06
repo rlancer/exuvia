@@ -166,6 +166,49 @@ TABLES = {
     until integer,
     primary key (project, node, params_key, file, since)
 )""",
+    # What a node keeps between its runs (exuvia.state()): a cursor, a work
+    # queue, when each item was last checked. Written only when the run that
+    # changed it succeeds.
+    "node_state": """create table if not exists node_state (
+    project text not null default '',
+    node text not null,
+    data text not null,           -- json object
+    run_id text,                  -- the run that wrote it; null when set through the API
+    updated_at double precision not null,
+    updated_by text,              -- the signed-in person who set it through the API, by name
+    primary key (project, node)
+)""",
+    # What a node's output put in a destination table (destinations.py),
+    # one row per partition (value '' for an output that isn't partitioned):
+    # the digest of its rows when it was published, so a run publishes only
+    # the partitions whose rows changed since.
+    "published": """create table if not exists published (
+    project text not null default '',
+    node text not null,
+    params_key text not null default '',
+    target text not null,         -- <destination>:<table>, as the node's `publish` names it
+    value text not null,          -- the partition, as text; '' for an output that isn't partitioned
+    digest text not null,         -- the partition's digest (partitioned.py), or the output's artifact_id
+    rows integer not null,
+    commit_id text,               -- the destination's own id of the commit that wrote it
+    published_at double precision not null,
+    primary key (project, node, params_key, target, value)
+)""",
+    # The last time each node's output was published, or tried to be.
+    "publish_status": """create table if not exists publish_status (
+    project text not null default '',
+    node text not null,
+    params_key text not null default '',
+    target text not null,
+    run_id text,                  -- the run whose output it was
+    artifact_id text,             -- that output's id
+    attempted_at double precision not null,
+    ok integer not null,
+    error text,                   -- why it failed; null when it worked
+    commit_id text,               -- the destination's id of the last commit that worked
+    published_at double precision,  -- when the output last reached the destination in full
+    primary key (project, node, params_key, target)
+)""",
     "posts": """create table if not exists posts (
     project text not null default '',
     id text not null,
@@ -399,7 +442,15 @@ def _runs_add_cascade_from(db: Database) -> None:
         db.query("alter table runs add column cascade_from text")
 
 
-STEPS: tuple[Migration, ...] = (_baseline, _add_posts, _runs_add_emails, _add_indexes, _runs_add_cascade_from)
+def _add_state_and_publishing(db: Database) -> None:
+    """Step 6: what nodes keep between runs (#464) and what they published (#463)."""
+    for table in ("node_state", "published", "publish_status"):
+        db.query(TABLES[table])
+
+
+STEPS: tuple[Migration, ...] = (
+    _baseline, _add_posts, _runs_add_emails, _add_indexes, _runs_add_cascade_from, _add_state_and_publishing,
+)
 
 
 def open_store(project: "Project") -> "Store":
@@ -864,6 +915,88 @@ class Store:
             "on conflict(project, node) do update set cron=excluded.cron, last_fired=excluded.last_fired",
             (self.scope, node, cron, last_fired),
         )
+
+    # -- node state (exuvia.state()) ---------------------------------------
+    def node_state(self, node: str) -> dict[str, Any] | None:
+        """``{data, run_id, updated_at, updated_by}``, or None when ``node`` keeps none."""
+        rows = self._q(
+            "select data, run_id, updated_at, updated_by from node_state where project=? and node=?", (self.scope, node)
+        )
+        if not rows:
+            return None
+        r = rows[0]
+        return {**r, "data": json.loads(r["data"])}
+
+    def set_node_state(
+        self, node: str, data: dict[str, Any], *, run_id: str | None = None, updated_by: str | None = None
+    ) -> None:
+        self._q(
+            "insert into node_state(project, node, data, run_id, updated_at, updated_by) values(?,?,?,?,?,?) "
+            "on conflict(project, node) do update set data=excluded.data, run_id=excluded.run_id, "
+            "updated_at=excluded.updated_at, updated_by=excluded.updated_by",
+            (self.scope, node, json.dumps(data, sort_keys=True), run_id, time.time(), updated_by),
+        )
+
+    # -- publishing (destinations.py) ----------------------------------------
+    def published(self, node: str, params_key: str, target: str) -> dict[str, tuple[str, int]]:
+        """What ``node``'s output put in ``target``: {value: (digest, rows)}."""
+        rows = self._q(
+            "select value, digest, rows from published where project=? and node=? and params_key=? and target=?",
+            (self.scope, node, params_key, target),
+        )
+        return {r["value"]: (r["digest"], r["rows"]) for r in rows}
+
+    def record_published(
+        self, node: str, params_key: str, target: str, wrote: dict[str, tuple[str, int]], dropped: Iterable[str],
+        commit_id: str | None,
+    ) -> None:
+        """After a commit to ``target``: the partitions it wrote, and those it removed."""
+        now = time.time()
+        with self.db.transaction():
+            for value in dropped:
+                self._q(
+                    "delete from published where project=? and node=? and params_key=? and target=? and value=?",
+                    (self.scope, node, params_key, target, value),
+                )
+            for value, (digest, n) in wrote.items():
+                self._q(
+                    "insert into published(project, node, params_key, target, value, digest, rows, commit_id, "
+                    "published_at) values(?,?,?,?,?,?,?,?,?) on conflict(project, node, params_key, target, value) "
+                    "do update set digest=excluded.digest, rows=excluded.rows, commit_id=excluded.commit_id, "
+                    "published_at=excluded.published_at",
+                    (self.scope, node, params_key, target, value, digest, n, commit_id, now),
+                )
+
+    def forget_published(self, node: str, params_key: str, target: str) -> None:
+        """Forget what was published to ``target``, so the next publish sends the whole output."""
+        self._q(
+            "delete from published where project=? and node=? and params_key=? and target=?",
+            (self.scope, node, params_key, target),
+        )
+
+    def set_publish_status(
+        self, node: str, params_key: str, target: str, *, run_id: str | None, artifact_id: str | None,
+        ok: bool, error: str | None, commit_id: str | None,
+    ) -> None:
+        now = time.time()
+        self._q(
+            "insert into publish_status(project, node, params_key, target, run_id, artifact_id, attempted_at, ok, "
+            "error, commit_id, published_at) values(?,?,?,?,?,?,?,?,?,?,?) "
+            "on conflict(project, node, params_key, target) do update set run_id=excluded.run_id, "
+            "artifact_id=excluded.artifact_id, attempted_at=excluded.attempted_at, ok=excluded.ok, "
+            "error=excluded.error, commit_id=coalesce(excluded.commit_id, publish_status.commit_id), "
+            "published_at=coalesce(excluded.published_at, publish_status.published_at)",
+            (self.scope, node, params_key, target, run_id, artifact_id, now, int(ok), error, commit_id,
+             now if ok else None),
+        )
+
+    def publish_status(self, node: str) -> list[dict[str, Any]]:
+        rows = self._q(
+            "select params_key, target, run_id, artifact_id, attempted_at, ok, error, commit_id, published_at "
+            "from publish_status where project=? and node=? order by target, params_key",
+            (self.scope, node),
+        )
+        return [{**r, "ok": bool(r["ok"])} for r in rows]
 
     # -- agent sessions ----------------------------------------------------
     def agent_session(self, session_id: str) -> dict[str, Any] | None:
