@@ -688,16 +688,13 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "read_only": False,
         "handler": "_tool_run_node",
         "description": (
-            "Run a node (and any stale upstream nodes). Returns status, error + log tail on failure, "
-            "and on success the output schema, row count, and the first rows (`parts`, by name, for a node with "
-            "several outputs). `params` overrides run "
-            "parameters for this run (e.g. {\"as_of\": \"2026-03-02\"} to replay a past date); omitted "
-            "parameters use their defaults. `full_refresh` (partitioned nodes only) rebuilds the output from "
-            "empty: what the run returns becomes the whole output, and exuvia.partitions() is [] for it. "
-            "It waits up to `wait_seconds` (default 240, at most 900; 0 returns at once) for the run to end; a run "
-            "still going then keeps running and comes back as status `running` with its run_id and log so far: "
-            "follow it with read_run (which can wait too), stop it with cancel_run. Do not call run_node again "
-            "to check on it, that queues another run."
+            "Run a node (and any stale upstream nodes). Returns the error and log tail on failure; on success "
+            "the output schema, row count and first rows (`parts`, by name, for several outputs). `params` "
+            "overrides run parameters for this run (e.g. {\"as_of\": \"2026-03-02\"} to replay a past date). "
+            "`full_refresh` (partitioned nodes only) rebuilds the output from empty. It waits up to "
+            "`wait_seconds` (default 240, at most 900; 0 returns at once); a run still going then comes back as "
+            "status `running` with its run_id and log so far: follow it with read_run (which can wait too) or "
+            "stop it with cancel_run. Calling run_node again would queue another run."
         ),
         "input_schema": {
             "type": "object",
@@ -787,11 +784,9 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "read_only": False,
         "handler": "_stage_tool",
         "description": (
-            "Create or change a stage: one step of the graph (ingest, features, reports, ...) drawn as one "
-            "labelled region on the canvas, which the user can collapse into a single card with the stage's "
-            "combined state, and one section of the Notebook layout. Stored in exuvia.json; no node file changes, so nothing goes stale. `nodes` is the "
-            "whole list of the stage's nodes (a node moves out of any other stage); delete_stage removes one. "
-            "Split a graph into stages once it has more than about ten nodes, by what each step is for."
+            "Create or change a stage: one step of the graph (ingest, features, reports, ...), a labelled region "
+            "on the canvas and a section of the Notebook layout. Stored in exuvia.json, so nothing goes stale. "
+            "`nodes` is the stage's whole list of nodes (a node moves out of any other stage)."
         ),
         "input_schema": {
             "type": "object",
@@ -953,13 +948,12 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "read_only": False,
         "handler": "_tool_request_secret",
         "description": (
-            "Ask the user to set an API key, token or other secret a node needs, without it ever passing "
-            "through you: give only the variable's name and why it is needed. The user enters the value "
-            "themselves, in the workbench's Settings tab (Environment) or with `exuvia env set` in their own terminal, "
-            "and it is stored encrypted. The result says whether it is already set, and otherwise how the user "
-            "sets it (a link, a terminal command): pass that on. Never ask for the value in the chat, never "
-            "write one into a file, a node or a command, and never run `exuvia env set` yourself. Call "
-            "list_env to see when it is set, then run the node."
+            "Ask the user to set an API key, token or other secret a node needs, without it passing through "
+            "you: give only the variable's name and why. They enter the value themselves (the workbench's "
+            "Settings tab, or `exuvia env set` in their own terminal) and it is stored encrypted. The result says "
+            "whether it is set, and otherwise how they set it (a link, a command): pass that on. Never ask for the "
+            "value, write one into a file or command, or run `exuvia env set` yourself. list_env shows when it "
+            "is set; then run the node."
         ),
         "input_schema": {
             "type": "object",
@@ -1019,14 +1013,11 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "read_only": True,
         "handler": "_tool_docs",
         "description": (
-            "exuvia's documentation, for what the guide does not cover: the `exuvia` command line (every command "
-            "and its options) and updating exuvia, deploying a server or hub (Docker, "
-            "Compose, Kubernetes), auth and agent tokens, private package indexes and Kerberos, executors, record "
-            "databases, schedules on hosts that sleep, the HTTP API, embedding exuvia, MCP setup, views in depth, "
-            "the code's history in git or on GitHub (`exuvia mirror`). "
-            "With no input: the table of contents. `topic`: one section by its heading. `query`: the passages "
-            "that match some words, across every section. It is the README of the installed version, read "
-            "locally: no network."
+            "exuvia's documentation (the README of the installed version, read locally), for what the guide does "
+            "not cover: the `exuvia` command line, updating, deploying a server or hub, auth and tokens, package "
+            "indexes, executors, the HTTP API, MCP setup, views in depth, the code's history in git (`exuvia "
+            "mirror`). No input: the table of contents. `topic`: one section by its heading. `query`: the "
+            "passages that best match some words."
         ),
         "input_schema": {
             "type": "object",
@@ -1043,12 +1034,11 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "handler": "_tool_version",
         "description": (
             "Which exuvia this is and how to update it: the running `version`, how it was `install`ed (`uvx`, "
-            "`uv-tool`, `pipx`, `pip`, `source` for a clone, or `deployed` for a server run from the image), the "
-            "`latest` release on PyPI, `update` (`available`, `current`, `off`, `dev` or `error`) and `upgrade`: the "
-            "command that updates this install, or null on a deployed server, which whoever runs it updates by "
-            "deploying the new `image`. Through `exuvia mcp --url` it answers for the server and for the `exuvia` on "
-            "this machine, which can differ. An update takes effect when that exuvia restarts. Never update exuvia "
-            "unless the user asks you to."
+            "`uv-tool`, `pipx`, `pip`, `source`, or `deployed` from the image), the `latest` release, `update` "
+            "(`available`, `current`, `off`, `dev` or `error`) and `upgrade`: the command that updates this "
+            "install (null when deployed: whoever runs it deploys the new `image`). Through `exuvia mcp --url` it "
+            "answers for the server and for this machine's exuvia, which can differ. An update takes effect on "
+            "restart. Never update exuvia unless the user asks."
         ),
         "input_schema": {
             "type": "object",
@@ -1063,12 +1053,11 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "read_only": True,
         "handler": "_tool_report_issue",
         "description": (
-            "Tell the exuvia maintainers something is wrong or missing: a bug in exuvia itself, a tool that fails "
-            "on valid input, instructions that are wrong or confusing, a feature the user needs that does not "
-            "exist, or plain feedback. Reports are welcome, so use this when you hit a problem that is exuvia's, "
-            "not one in the user's own code or data. Sends nothing: it returns a draft GitHub issue and a link "
-            "that opens it prefilled, for the user to read and submit. Describe what you did, what happened and "
-            "what you expected, with the exact error text; leave out secrets and the user's data."
+            "Tell the exuvia maintainers something is wrong or missing in exuvia itself (a bug, a tool that fails "
+            "on valid input, wrong or confusing instructions, a missing feature, feedback), not in the user's own "
+            "code or data. Sends nothing: returns a draft GitHub issue and a link that opens it prefilled, for the "
+            "user to submit. Give what you did, what happened (the exact error) and what you expected; never "
+            "secrets or the user's data."
         ),
         "input_schema": {
             "type": "object",
