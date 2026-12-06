@@ -5140,6 +5140,7 @@ exuvia/
   project.py    static graph discovery (ast / SQL identifiers), view manifests, stages
   workspace.py  control plane: freshness, run orchestration, cascade, scheduler, watcher
   revisions.py  the workspace's code history: saved versions of a project's files, tags, restores
+  views.py      the workspace's views: their state, what browsers report, scripts replayed in them, their files
   executor.py   Executor interface: LocalExecutor (warm pool) + RemoteExecutor (HTTP client)
   executor_service.py  `exuvia executor` HTTP service
   pool.py       pre-warmed single-use worker processes
