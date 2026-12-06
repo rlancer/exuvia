@@ -675,8 +675,8 @@ select sector, avg(vol_20d) as avg_vol from rolling_vol join universe using (tic
 ## Attach: other databases in a SQL node
 
 A SQL node reads more than other nodes' outputs: anything DuckDB can
-attach. Name each database in the header, and it is attached read-only
-under that name before the SQL runs:
+attach. Name each database in the header, and it is attached under that
+name, read-only unless the node says otherwise, before the SQL runs:
 
 ```sql
 -- Revenue by customer: the CRM in Postgres, orders in a DuckDB file.
@@ -694,11 +694,16 @@ group by 1
   `-- attach: wh = 'warehouse' (TYPE iceberg, ENDPOINT 'https://catalog.example.com')`.
   DuckDB loads the extension a type needs. Several `attach` lines attach
   several databases.
-- **Read-only** unless the options say `READ_WRITE`.
-- **Secrets stay out of the file.** `${NAME}` is the project's variable or
-  secret `NAME` (see
+- **Read-only by default.** The options go into `ATTACH` as written, and
+  `READ_ONLY` is added unless they say `READ_ONLY` or `READ_WRITE`. It is a
+  default, not a guard: the node's own SQL can attach the same database
+  again `READ_WRITE`, as it can run any SQL.
+- **Secrets stay out of the file.** `${NAME}` is filled in when the node
+  runs, from the run's environment: the project's variable or secret `NAME`
+  (see
   [Environment variables and secrets](#environment-variables-and-secrets)),
-  filled in when the node runs. A secret's value never reaches the log.
+  or any other variable that environment has. Only the project's secrets
+  are masked in the log and in errors.
 - **Its tables are not nodes.** `crm.public.orders` is the CRM's table even
   when a node is called `orders`. An attached name can't be a node's name.
 - **Connectors**, for a source that needs code to set up: a module that
