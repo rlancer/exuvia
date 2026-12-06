@@ -934,18 +934,36 @@ class Workspace:
             self.reload()
 
     # -- status ------------------------------------------------------------
-    def status(self, params: dict[str, Any] | None = None, only: str | None = None) -> dict[str, dict[str, Any]]:
+    def status(
+        self, params: dict[str, Any] | None = None, only: str | None = None,
+        known: dict[str, dict[str, Any]] | None = None,
+    ) -> dict[str, dict[str, Any]]:
         """Per-node status for one parameter set (the defaults when omitted),
         computed in topological order so staleness propagates. ``only``: just
-        that node and its ancestors, all its own status depends on."""
+        that node and its ancestors, all its own status depends on; with
+        ``known``, the statuses of some of those ancestors, taken as they are
+        instead of computed again with their own ancestors (see run)."""
         g = self.graph
         params = self.resolve_params(params)
         out: dict[str, dict[str, Any]] = {}
+        current: dict[str, str | None] = {}
+        need: set[str] | None = None
+        if only is not None:
+            need, stack = {only}, list(g.upstream(only))
+            while stack:
+                cur = stack.pop()
+                if cur in need or cur in out:
+                    continue
+                if known and cur in known:
+                    out[cur] = known[cur]
+                    current[cur] = known[cur]["artifact_id"]
+                    continue
+                need.add(cur)
+                stack.extend(g.upstream(cur))
         try:
-            order = g.topo_order(None if only is None else g.ancestors(only) | {only})
+            order = g.topo_order(need)
         except ValueError:
             order = sorted(g.nodes)
-        current: dict[str, str | None] = {}
         paused = self.store.paused()
         sched_state = self.store.schedule_states()
         for name in order:
@@ -1542,9 +1560,11 @@ class Workspace:
                 self.reload()
         return self.read_doc(rel)
 
-    def is_fresh(self, name: str, params: dict[str, Any] | None = None) -> bool:
+    def is_fresh(
+        self, name: str, params: dict[str, Any] | None = None, known: dict[str, dict[str, Any]] | None = None
+    ) -> bool:
         only = name if name in self.graph.nodes else None
-        return self.status(params, only=only).get(name, {}).get("state") == "fresh"
+        return self.status(params, only=only, known=known).get(name, {}).get("state") == "fresh"
 
     # -- execution ---------------------------------------------------------
     async def run(
@@ -1612,12 +1632,40 @@ class Workspace:
             self._emit_run(run_ids[n])
         prev_artifacts = {n: status[n]["artifact_id"] for n in plan}
 
+        # Statuses carried through the batch, so that each node's check before
+        # it runs computes its own status and not again its ancestors' (a
+        # chain of n nodes cost O(n²) store queries): those outside the plan
+        # as the batch found them, and each planned one's once it has ended.
+        carried = {n: st for n, st in status.items() if n not in run_ids}
+
+        def known_for(name: str) -> dict[str, dict[str, Any]] | None:
+            """``carried``, less any of ``name``'s inputs whose output has
+            changed since (another batch ran it); None once the graph has
+            changed, when every status is computed again."""
+            if self.graph is not g:
+                return None
+            for d in g.upstream(name):
+                kept = carried.get(d)
+                if kept is not None:
+                    ls = self.store.last_success(d, kept["params_key"])
+                    if (ls["artifact_id"] if ls else None) != kept["artifact_id"]:
+                        del carried[d]
+            return carried
+
+        def ended(name: str) -> None:
+            known = known_for(name)
+            if known is not None:
+                with suppress(Exception):  # without it, the nodes downstream compute it themselves
+                    carried[name] = self.status(params, only=name, known=known)[name]
+
         tasks: dict[str, asyncio.Task[str]] = {}
 
         async def run_one(name: str) -> str:
             run_id, key = run_ids[name], keys[name]
             try:
-                return await attempts_of(name)
+                result = await attempts_of(name)
+                ended(name)
+                return result
             except asyncio.CancelledError:
                 if run_id not in self._cancelled:  # the workspace is stopping
                     raise
@@ -1653,7 +1701,9 @@ class Workspace:
                     # A runs_on node runs on someone's machine: waiting for
                     # it takes none of this machine's run slots.
                     async with self._slots if not node.runs_on else contextlib.nullcontext():
-                        if attempt == 1 and name not in force and self._is_fresh_ignoring_inflight(name, key, params):
+                        if attempt == 1 and name not in force and self._is_fresh_ignoring_inflight(
+                            name, key, params, known_for(name)
+                        ):
                             return self._finish(run_id, name, key, status="cached")
                         if run_id in self._cancelled:
                             return self._finish(run_id, name, key, status="failed", error="cancelled")
@@ -1838,10 +1888,12 @@ class Workspace:
         self._inflight[(name, key)] = run_id
         self._unfinished.setdefault((name, key), []).append(run_id)
 
-    def _is_fresh_ignoring_inflight(self, name: str, key: str, params: dict[str, Any]) -> bool:
+    def _is_fresh_ignoring_inflight(
+        self, name: str, key: str, params: dict[str, Any], known: dict[str, dict[str, Any]] | None = None
+    ) -> bool:
         run_id = self._inflight.pop((name, key), None)
         try:
-            return self.is_fresh(name, params)
+            return self.is_fresh(name, params, known)
         finally:
             if run_id:
                 self._inflight[(name, key)] = run_id

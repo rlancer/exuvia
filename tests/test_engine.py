@@ -1,6 +1,7 @@
 import asyncio
 import json
 import textwrap
+import time
 from pathlib import Path
 
 import pytest
@@ -101,7 +102,6 @@ def test_load_parses_again_only_when_a_file_it_reads_changed(tmp_path, monkeypat
     and any change to a node, a helper, a view or exuvia.json is still seen.
     A file changed within LOAD_SETTLE_NS is never trusted to its stamp."""
     import os
-    import time
 
     import exuvia.project as project_mod
 
@@ -209,6 +209,68 @@ def test_cascade_on_changed_output_and_stop_on_same(tmp_path):
     st = ws.status()
     assert st["b"]["state"] == "fresh"
     assert st["c"]["state"] == "stale"
+
+
+def fake_executor(ws, outputs=None, during=None):
+    """Runs nodes without a Python process: each writes a JSON output whose
+    id is ``outputs[name]`` (a new one each run when not given); ``during``
+    is called with the node's name while it runs."""
+    import uuid
+
+    from exuvia.executor import ExecResult
+
+    def execute(req, on_log):
+        if during is not None:
+            during(req.node)
+        Path(req.out_dir).mkdir(parents=True, exist_ok=True)
+        aid = (outputs or {}).get(req.node) or uuid.uuid4().hex
+        path = Path(req.out_dir) / f"{aid}.json"
+        path.write_text("[1]", encoding="utf-8")
+        return ExecResult(ok=True, artifact_id=aid, artifact_path=str(path), kind="json")
+
+    ws.executor.execute = execute
+
+
+def test_a_cascade_computes_each_nodes_status_once_not_its_ancestors_again(tmp_path):
+    """Each node of a batch checks its own freshness before it runs, with the
+    statuses of what the batch already ran carried to it: a chain of n nodes
+    costs O(n) store queries, not O(n²)."""
+    n = 40
+    py(tmp_path, "n0")
+    for i in range(1, n):
+        py(tmp_path, f"n{i}", params=f"n{i - 1}")
+    ws = Workspace(tmp_path)
+    fake_executor(ws)
+    run(ws, [f"n{n - 1}"])
+    computed = []
+    last_attempt = ws.store.last_attempt
+    ws.store.last_attempt = lambda *a: computed.append(a[0]) or last_attempt(*a)  # once per status computed
+    finals = run(ws, [f"n{i}" for i in range(n)], force={"n0"}, pull_upstream=False, recheck={f"n{i}" for i in range(n)})
+    assert {r["status"] for r in finals.values()} == {"success"}
+    assert len(computed) <= 3 * n, len(computed)  # the batch's start, each check, each end; was n²/2
+    assert all(s["state"] == "fresh" for s in ws.status().values())
+
+
+def test_a_batch_sees_an_input_another_batch_changed_while_it_ran(tmp_path):
+    """The statuses a batch carries are checked against each input's newest
+    output: one another run changed meanwhile makes the node run, not cache."""
+    py(tmp_path, "a")
+    py(tmp_path, "b")
+    py(tmp_path, "c", params="a, b")
+    ws = Workspace(tmp_path)
+    fake_executor(ws, outputs={"a": "same-a"})
+    run(ws, ["c"])
+    b_before = ws.status()["b"]["artifact_id"]
+
+    def during(name):
+        if name == "a":  # b gets a new output from elsewhere while a runs
+            rid = ws.store.create_run("b", "other", "manual", {}, "", None, None)
+            ws.store.update_run(rid, status="success", artifact_id="new-b", kind="json", finished_at=time.time())
+
+    fake_executor(ws, outputs={"a": "same-a"}, during=during)
+    finals = run(ws, ["a", "c"], force={"a"}, pull_upstream=False, recheck={"c"}, cascade=False)
+    assert b_before != "new-b"
+    assert finals["c"]["status"] == "success"  # b changed: c ran again, it was not "cached"
 
 
 def test_failure_skips_downstream_and_reports_error(tmp_path):
