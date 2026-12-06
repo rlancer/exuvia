@@ -51,6 +51,7 @@ import { movedFrom, oneOf, usePersisted } from "./ui/usePersisted";
 import { PresenceFaces } from "./Presence";
 import { onNode, others as othersOf, SESSION_ID, type PresenceSession } from "./presence";
 import { useAwake } from "./awake";
+import { shareProject } from "./share";
 
 /** `#env` opens the Environment dialog; `#env=<NAME>` on that variable (the
  * link request_secret gives, so a person sets a secret the agent asked for). */
@@ -240,12 +241,15 @@ export function Workbench() {
   // The run parameters the graph is shown and run at, where not their defaults (GraphParams.tsx).
   const [graphOverrides, setGraphOverrides] = useState<Params>({});
   const overridesRef = useRef<Params>({});
-  const refresh = useCallback(() => api.project(overridesRef.current).then(setProject).catch(() => {}), []);
+  // Each snapshot shares with the one before what did not change (share.ts): a node that didn't change is the
+  // object it was, so its card and its notebook cell are not drawn again for another node's run.
+  const takeProject = useCallback((p: Project) => setProject((prev) => shareProject(prev, p)), []);
+  const refresh = useCallback(() => api.project(overridesRef.current).then(takeProject).catch(() => {}), [takeProject]);
   const changeGraphParams = useParamChange(graphOverrides, (next, p) => {
     overridesRef.current = next;
     setGraphParams(next);
     setGraphOverrides(next);
-    setProject(p);
+    takeProject(p);
   });
   // A replay over a parameter's values: its progress, under Parameters.
   const [backfill, setBackfill] = useState<Backfill | null>(null);
