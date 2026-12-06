@@ -72,6 +72,26 @@ def test_a_query_returns_the_best_passages_first():
     assert ok and "Nothing in the documentation matches" in text
 
 
+def test_questions_about_recent_features_find_their_section():
+    # A rare word outweighs a common one ("fork" over "project"), a plural or
+    # -ing form finds its word ("renaming" for "rename"), and a whole API
+    # table does not outrank the section about the thing.
+    for query, best in (
+        ("fork a project", "Copying a project"),
+        ("rename project", "Renaming a project"),
+        ("polars lazyframe output", "Nodes"),
+        ("emails on a run status", "Email: reports"),
+        ("how do I email a chart", "Email: reports"),
+        ("attach postgres", "Attach:"),
+        ("push several nodes", "Push nodes"),
+        ("app hostname", "Apps at addresses of their own"),
+        ("who gets the test email", "Email: reports"),
+    ):
+        ok, text = docs.tool({"query": query})
+        first = re.findall(r"^## (.+)$", text, flags=re.MULTILINE)[0]
+        assert ok and best in first, (query, first)
+
+
 def test_bad_input_comes_back_to_the_model():
     assert docs.tool({"query": "the of"}) == (False, "INVALID_INPUT: `query` needs words to search for")
     ok, text = docs.tool({"topic": "Views", "query": "react"})

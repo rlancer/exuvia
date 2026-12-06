@@ -48,6 +48,25 @@ def test_write_run_query_roundtrip(tmp_path):
     ok, text, _ = call(agent, "list_nodes", {})
     names = {n["name"]: n for n in json.loads(text)}
     assert names["total"]["state"] == "fresh" and names["nums"]["kind"] == "python"
+    assert "cascade" not in names["total"] and "run_params" not in names["total"]  # defaults left out
+
+
+def test_wide_rows_are_cut_to_whole_rows_and_say_so(tmp_path):
+    """run_node and query_data answer at most 12,000 characters: wide rows used
+    to be cut mid-value, leaving JSON that does not parse and no word why."""
+    agent = Agent(Workspace(tmp_path))
+    wide = SRC.replace(
+        'return pd.DataFrame({"n": [1, 2, 3]})',
+        'return pd.DataFrame({f"column_{i}": ["some text value"] * 60 for i in range(80)})',
+    )
+    call(agent, "write_node", {"name": "wide", "kind": "python", "source": wide})
+    ok, text, _ = call(agent, "run_node", {"name": "wide"})
+    out = json.loads(text)
+    assert ok and len(text) <= 12000 and out["rows"] == 60
+    assert 0 < len(out["head"]) < 8 and out["head_note"].startswith(f"the first {len(out['head'])} of 8 rows")
+    ok, text, _ = call(agent, "query_data", {"sql": "select * from wide"})
+    rows, note = text.rsplit("\n", 1)
+    assert ok and len(text) <= 12000 and note.startswith(f"(the first {len(json.loads(rows))} of 50+ rows: they are wide")
 
 
 def test_failures_come_back_to_the_model(tmp_path):
@@ -71,6 +90,14 @@ def test_input_validation():
     assert "one of" in _validate("write_node", {"name": "a", "kind": "rust", "source": "x"})
     assert "unexpected" in _validate("read_node", {"name": "a", "extra": 1})
     assert "unknown tool" in _validate("rm_rf", {})
+    # What the schemas allow, the validator allows: an edit that deletes text,
+    # the empty name rename_project documents, a backfill over numbers.
+    assert _validate("edit_node", {"name": "a", "old_string": "x", "new_string": ""}) is None
+    assert _validate("rename_project", {"name": ""}) is None
+    assert "missing" in _validate("read_node", {"name": ""})
+    assert _validate("backfill", {"param": "k", "values": [1, 2.5, "x"]}) is None
+    assert "list of strings" in _validate("backfill", {"param": "k", "targets": [1]})
+    assert "must be one of" in _validate("write_view", {"name": "v", "actions": ["copyLink", "delete"]})
 
 
 def test_report_issue_drafts_but_sends_nothing(tmp_path):
@@ -114,6 +141,20 @@ def test_report_issue_validates_its_input(tmp_path):
 def test_the_guide_tells_the_agent_where_to_report(tmp_path):
     text = Agent(Workspace(tmp_path)).instructions()
     assert "report_issue" in text and "github.com/rlancer/exuvia" in text
+
+
+def test_the_guide_names_what_nodes_and_views_can_do(tmp_path):
+    """An agent learns a capability only from the guide or a tool's description:
+    each of these was added to exuvia and has to be discoverable there."""
+    text = Agent(Workspace(tmp_path)).instructions()
+    for said in (
+        "exuvia.email(", "exuvia.chart(", "exuvia.image(", "picture=True", "[test]", "`emails`",  # email
+        "exuvia.post(", "by_hand",  # timeline
+        "-- attach:", "push_many", "LazyFrame", "exports Arrow", "llm.complete(",  # nodes
+        "/export?format=parquet", "truncated", "409",  # over HTTP
+        "useSession()", "useDoc(", "<Link to=", "interact_view", "screenshot_view", "read_view_log",  # views
+    ):
+        assert said in text, said
 
 
 def test_list_packages_can_list_the_whole_environment(tmp_path):
@@ -201,7 +242,7 @@ def test_rename_project(tmp_path):
 def test_viewers_get_the_new_read_tools():
     from exuvia.agent import READ_TOOLS
 
-    assert {"list_runs", "read_run", "list_packages"} <= READ_TOOLS
+    assert {"list_runs", "read_run", "list_packages", "docs", "version"} <= READ_TOOLS
     assert "delete_param" not in READ_TOOLS and "rename_project" not in READ_TOOLS
 
 
@@ -223,3 +264,44 @@ def test_every_tool_is_one_entry_with_a_handler_and_a_read_only_flag():
     assert [t["name"] for t in TOOLS] == names and all(set(t) == {"name", "description", "input_schema"} for t in TOOLS)
     assert READ_TOOLS == {t["name"] for t in TOOL_SPECS if t["read_only"]}
     assert VIEW_TOOLS <= set(names) and "read_view" in VIEW_TOOLS
+
+
+def test_the_claude_loop_caches_the_conversation_as_well_as_the_guide():
+    """Each turn of the tool loop resends every earlier tool result: the
+    request marks the conversation for the cache, not only the system prompt."""
+    from types import SimpleNamespace
+
+    from exuvia.llm import AnthropicProvider
+
+    seen = {}
+
+    class Stream:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return False
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            raise StopAsyncIteration
+
+        async def get_final_message(self):
+            return SimpleNamespace(content=[], stop_reason="end_turn")
+
+    def stream(**kw):
+        seen.update(kw)
+        return Stream()
+
+    provider = object.__new__(AnthropicProvider)
+    provider.model, provider.effort = "m", "high"
+    provider.client = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(stream=stream)))
+
+    async def go():
+        return [ev async for ev in provider.turn("guide", [], [{"role": "user", "content": "hi"}])]
+
+    asyncio.run(go())
+    assert seen["cache_control"] == {"type": "ephemeral"}
+    assert seen["system"][0]["cache_control"] == {"type": "ephemeral"}

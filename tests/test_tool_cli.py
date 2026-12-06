@@ -16,7 +16,7 @@ import pytest
 
 from exuvia.nethttp import client_options, loopback, proxy_hint
 from exuvia.project import Project
-from exuvia.toolcli import parse_input
+from exuvia.toolcli import _first_sentence, parse_input
 
 SRC = '''import exuvia
 
@@ -82,6 +82,14 @@ def test_input_from_json_stdin_and_fields():
         parse_input("[1]", [])
     with pytest.raises(SystemExit, match="KEY=VALUE"):
         parse_input(None, ["novalue"])
+
+
+def test_the_tool_list_shows_each_tool_s_first_sentence():
+    # "e.g." does not end the sentence (read_file's description has one).
+    assert _first_sentence("Return one module, e.g. `lib/stats.py`, and its users. More.") == (
+        "Return one module, e.g. `lib/stats.py`, and its users."
+    )
+    assert _first_sentence("No full stop") == "No full stop"
 
 
 def test_a_workbench_on_this_machine_skips_the_proxy(monkeypatch):
