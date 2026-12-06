@@ -119,6 +119,73 @@ def test_sigv4_matches_the_aws_documented_example():
         "SignedHeaders=host;range;x-amz-content-sha256;x-amz-date, "
         "Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"
     )
+    # "PUT Object" from the same page: a body, signed by its SHA-256.
+    body = hashlib.sha256(b"Welcome to Amazon S3.").hexdigest()
+    headers = sigv4_headers(
+        "PUT",
+        "https://examplebucket.s3.amazonaws.com/test%24file.text",
+        {"Date": "Fri, 24 May 2013 00:00:00 GMT", "x-amz-storage-class": "REDUCED_REDUNDANCY"},
+        access_key="AKIAIOSFODNN7EXAMPLE",
+        secret_key="wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        region="us-east-1",
+        payload_hash=body,
+        now=dt.datetime(2013, 5, 24, tzinfo=dt.timezone.utc),
+    )
+    assert body == "44ce7dd67c959e0d3524ffac1771dfbba87d2b6b4b4e99e42034a8b803f8b072"
+    assert headers["Authorization"].endswith(
+        "Signature=98ad721746da40c64f1a55b78f14c238d841ea1380cd77a1b5971af0ece108bd"
+    )
+
+
+def test_an_upload_is_streamed_from_disk_and_signed_by_its_hash(tmp_path):
+    """put() never holds the file (#381): one PutObject with a
+    Content-Length, not chunked, its body read as it is sent, and a
+    signature over that body's SHA-256."""
+    import gc
+    import tracemalloc
+
+    seen: dict[str, object] = {}
+
+    class Sink(httpx.BaseTransport):
+        """Reads the request body as a socket would: chunk by chunk."""
+
+        def handle_request(self, request: httpx.Request) -> httpx.Response:
+            digest, size, most = hashlib.sha256(), 0, 0
+            for chunk in request.stream:
+                digest.update(chunk)
+                size += len(chunk)
+                most = max(most, len(chunk))
+            seen.update(headers=dict(request.headers), sha=digest.hexdigest(), size=size, most=most,
+                        url=str(request.url))
+            return httpx.Response(200)
+
+    store = S3Store("outputs", "pre", endpoint="http://s3.test", access_key="key", secret_key="secret",
+                    transport=Sink())
+    src = tmp_path / "big.bin"
+    data = os.urandom(16 * 1024 * 1024)
+    src.write_bytes(data)
+    del data
+    gc.collect()
+    tracemalloc.start()
+    try:
+        store.put("wf/n/big.bin", src)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 4 * 1024 * 1024, peak
+    headers = seen["headers"]
+    assert seen["size"] == 16 * 1024 * 1024 and seen["most"] <= 1024 * 1024
+    assert headers["content-length"] == str(seen["size"]) and "transfer-encoding" not in headers
+    assert headers["x-amz-content-sha256"] == seen["sha"]
+    when = dt.datetime.strptime(headers["x-amz-date"], "%Y%m%dT%H%M%SZ").replace(tzinfo=dt.timezone.utc)
+    again = sigv4_headers("PUT", seen["url"], {}, access_key="key", secret_key="secret", region="us-east-1",
+                          payload_hash=seen["sha"], now=when)
+    assert headers["authorization"] == again["Authorization"]
+    # An empty file is an empty object.
+    (tmp_path / "empty.json").write_bytes(b"")
+    store.put("wf/n/empty.json", tmp_path / "empty.json")
+    assert seen["size"] == 0 and seen["headers"]["content-length"] == "0"
+    assert seen["headers"]["x-amz-content-sha256"] == artifacts.EMPTY_SHA256
 
 
 def test_store_url_and_keys():
@@ -276,17 +343,132 @@ def test_an_answer_that_is_not_the_range_is_not_read(tmp_path):
         return httpx.MockTransport(handle)
 
     ignores = S3Store("outputs", "", endpoint="http://s3.test", access_key="key", secret_key="s",
-                      transport=handler(200, {}), part_bytes=10_000)
+                      transport=handler(200, {}), part_bytes=10_000, parallel_parts=1)
     with pytest.raises(artifacts.ArtifactStoreError, match="got the whole object"):
         ignores.fetch("wf/n/x.bin", tmp_path / "x.bin")
     assert len(read) <= 1
     read.clear()
     long = S3Store("outputs", "", endpoint="http://s3.test", access_key="key", secret_key="s",
-                   transport=handler(206, {"Content-Range": "bytes 0-9999/1000000"}), part_bytes=10_000)
+                   transport=handler(206, {"Content-Range": "bytes 0-9999/1000000"}), part_bytes=10_000,
+                   parallel_parts=1)
     with pytest.raises(artifacts.ArtifactStoreError, match="came back as more than 10000 bytes"):
         long.fetch("wf/n/x.bin", tmp_path / "x.bin")
     assert len(read) <= 12
     assert list(tmp_path.iterdir()) == []
+
+
+def test_parts_are_fetched_several_at_once(tmp_path):
+    """A download does not wait for one answer per part in turn (#379): up
+    to PARALLEL_PARTS are in flight, and the file still comes out whole and
+    in order, even when later parts land first."""
+    import threading
+
+    fake = FakeS3()
+    lock = threading.Lock()
+    now = {"in": 0, "most": 0}
+
+    def slow(request: httpx.Request) -> httpx.Response:
+        if request.method != "GET":
+            return fake.handle(request)
+        with lock:
+            now["in"] += 1
+            now["most"] = max(now["most"], now["in"])
+        # Earlier parts answer later.
+        first = int(request.headers["range"].removeprefix("bytes=").split("-")[0])
+        time.sleep(0.05 - first / 1_000_000)
+        try:
+            return fake.handle(request)
+        finally:
+            with lock:
+                now["in"] -= 1
+
+    store = S3Store("outputs", "", endpoint="http://s3.test", access_key="key", secret_key="s",
+                    transport=httpx.MockTransport(slow), part_bytes=1000)
+    data = os.urandom(20_500)
+    name, src = content_named(tmp_path, data)
+    store.put(f"wf/n/{name}", src)
+    assert store.fetch(f"wf/n/{name}", tmp_path / "out" / name)
+    assert (tmp_path / "out" / name).read_bytes() == data
+    assert now["most"] == artifacts.PARALLEL_PARTS
+    # One at a time, when asked.
+    now["most"] = 0
+    single = S3Store("outputs", "", endpoint="http://s3.test", access_key="key", secret_key="s",
+                     transport=httpx.MockTransport(slow), part_bytes=1000, parallel_parts=1)
+    assert single.fetch(f"wf/n/{name}", tmp_path / "again" / name)
+    assert now["most"] == 1 and (tmp_path / "again" / name).read_bytes() == data
+
+
+def test_a_failed_part_stops_the_others_and_is_the_error(tmp_path):
+    """When a later part fails while an earlier one is still coming, the
+    earlier one stops, and the error is the part that failed."""
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "HEAD":
+            return httpx.Response(200, headers={"Content-Length": "4000"})
+        first = int(request.headers["range"].removeprefix("bytes=").split("-")[0])
+        if first == 3000:
+            return httpx.Response(403, content=b"denied")
+
+        def trickle():
+            for _ in range(1000):
+                time.sleep(0.01)
+                yield b"x"
+        return httpx.Response(206, content=trickle(), headers={"Content-Range": f"bytes {first}-{first + 999}/4000"})
+
+    store = S3Store("outputs", "", endpoint="http://s3.test", access_key="key", secret_key="s",
+                    transport=httpx.MockTransport(handle), part_bytes=1000)
+    started = time.perf_counter()
+    with pytest.raises(artifacts.ArtifactStoreError, match="bytes 3000-3999 -> 403"):
+        store.fetch("wf/n/x.bin", tmp_path / "x.bin")
+    assert time.perf_counter() - started < 5  # not the 10 s the slow parts would take
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_part_whose_connection_drops_is_asked_for_again(tmp_path, monkeypatch):
+    """A dropped connection or a 5xx costs one part another GET, not the
+    whole download (#380); a part that keeps failing fails it, saying why,
+    and leaves no file."""
+    monkeypatch.setattr(artifacts, "PART_RETRY_DELAY", 0)
+    fake = FakeS3()
+    asked: dict[str, int] = {}
+    fail = {"how": "drop", "times": 1}
+
+    def flaky(request: httpx.Request) -> httpx.Response:
+        if request.method != "GET":
+            return fake.handle(request)
+        rng = request.headers["range"]
+        asked[rng] = asked.get(rng, 0) + 1
+        if rng.startswith("bytes=1000-") and asked[rng] <= fail["times"]:
+            if fail["how"] == "drop":
+                raise httpx.RemoteProtocolError("peer closed connection without sending complete message body")
+            return httpx.Response(int(fail["how"]), content=b"<Error>SlowDown</Error>")
+        return fake.handle(request)
+
+    store = S3Store("outputs", "", endpoint="http://s3.test", access_key="key", secret_key="s",
+                    transport=httpx.MockTransport(flaky), part_bytes=1000)
+    data = os.urandom(3500)
+    name, src = content_named(tmp_path, data)
+    store.put(f"wf/n/{name}", src)
+    out = tmp_path / "out" / name
+    for how in ("drop", "503"):
+        asked.clear()
+        fail.update(how=how, times=2)
+        assert store.fetch(f"wf/n/{name}", out)
+        assert out.read_bytes() == data
+        assert asked["bytes=1000-1999"] == 3 and asked["bytes=0-999"] == 1
+        out.unlink()
+    # Still failing on the last ask: the download fails, naming the part.
+    asked.clear()
+    fail.update(how="drop", times=3)
+    with pytest.raises(artifacts.ArtifactStoreError, match=r"bytes 1000-1999: RemoteProtocolError: .*asked 3 times"):
+        store.fetch(f"wf/n/{name}", out)
+    assert list(out.parent.iterdir()) == []
+    # A 4xx is an answer, not a hiccup: not asked again.
+    asked.clear()
+    fail.update(how="403", times=1)
+    with pytest.raises(artifacts.ArtifactStoreError, match="bytes 1000-1999 -> 403"):
+        store.fetch(f"wf/n/{name}", out)
+    assert asked["bytes=1000-1999"] == 1
+    assert list(out.parent.iterdir()) == []
 
 
 def exported_names(blob: bytes) -> list[str]:

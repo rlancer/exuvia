@@ -21,12 +21,15 @@ The value after ``=`` is one of:
   :class:`Connector` whose ``attach(con, alias)`` attaches it. For a source
   that needs code to set up (secrets, settings, several statements).
 
-``${NAME}`` in a target or its options is the project's variable or secret
-``NAME`` (see envvars.py), read when the node runs, so passwords stay out of
-node files. It is never written to a run's log or a stored output.
+``${NAME}`` in a target or its options is filled in from the run's
+environment when the node runs: the project's variable or secret ``NAME``
+(see envvars.py), or any other variable there, so passwords stay out of
+node files. Only the project's secrets are masked in a run's log and errors.
 
 A node can still write ``ATTACH`` statements before its query, as DuckDB
-allows: the header adds read-only by default, secrets, connectors, and
+allows (so read-only is a default, not a guard: the node's SQL can attach
+the same database again ``READ_WRITE``): the header adds read-only by
+default, secrets, connectors, and
 keeps the names out of the node's upstream nodes. Either way, the tables of
 an attached database are never read as other nodes' outputs, even when a
 table has a node's name.

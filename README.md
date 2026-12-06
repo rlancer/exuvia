@@ -678,8 +678,8 @@ select sector, avg(vol_20d) as avg_vol from rolling_vol join universe using (tic
 ## Attach: other databases in a SQL node
 
 A SQL node reads more than other nodes' outputs: anything DuckDB can
-attach. Name each database in the header, and it is attached read-only
-under that name before the SQL runs:
+attach. Name each database in the header, and it is attached under that
+name, read-only unless the node says otherwise, before the SQL runs:
 
 ```sql
 -- Revenue by customer: the CRM in Postgres, orders in a DuckDB file.
@@ -697,11 +697,16 @@ group by 1
   `-- attach: wh = 'warehouse' (TYPE iceberg, ENDPOINT 'https://catalog.example.com')`.
   DuckDB loads the extension a type needs. Several `attach` lines attach
   several databases.
-- **Read-only** unless the options say `READ_WRITE`.
-- **Secrets stay out of the file.** `${NAME}` is the project's variable or
-  secret `NAME` (see
+- **Read-only by default.** The options go into `ATTACH` as written, and
+  `READ_ONLY` is added unless they say `READ_ONLY` or `READ_WRITE`. It is a
+  default, not a guard: the node's own SQL can attach the same database
+  again `READ_WRITE`, as it can run any SQL.
+- **Secrets stay out of the file.** `${NAME}` is filled in when the node
+  runs, from the run's environment: the project's variable or secret `NAME`
+  (see
   [Environment variables and secrets](#environment-variables-and-secrets)),
-  filled in when the node runs. A secret's value never reaches the log.
+  or any other variable that environment has. Only the project's secrets
+  are masked in the log and in errors.
 - **Its tables are not nodes.** `crm.public.orders` is the CRM's table even
   when a node is called `orders`. An attached name can't be a node's name.
 - **Connectors**, for a source that needs code to set up: a module that
@@ -830,7 +835,10 @@ exuvia push model_scores scores.csv --url https://exuvia.example.com/p/research 
   data makes the same output and costs nothing. Until the cascade, the
   nodes downstream show `stale` and keep their last output, all built from
   the earlier inputs. A push's answer lists the nodes downstream it started
-  (`cascade`), and `POST /api/run` names, for each node it found `cached`,
+  (`cascade`); `POST /api/cascade` and `push_many` list those too, and
+  those downstream that were already up to date and left alone
+  (`up_to_date`), so pushing unchanged data starts nothing and says so.
+  `POST /api/run` names, for each node it found `cached`,
   the run that made its output (`cached: {node: {output_from, trigger,
   finished}}`): a cascade that has just rebuilt it, say.
 - **Licences.** Licensed data usually comes with limits on who else may see
@@ -2580,9 +2588,11 @@ already use: [Outputs in an existing bucket](#outputs-in-an-existing-bucket)
 says what exuvia touches in it and how to limit its credentials to its
 prefix, and [Schedules, auth and settings](#schedules-auth-and-settings)
 lists the `EXUVIA_S3_*` settings. Downloads are checked: an output is read
-in ranged GETs of at most 8 MiB, each answer must be exactly the range asked
-for, and the file must hash to the digest in its name, or the download fails
-and leaves nothing behind. The small rows beside the files (runs,
+in ranged GETs of at most 8 MiB, four at a time, each answer must be
+exactly the range asked for, and the file must hash to the digest in its
+name, or the download fails and leaves nothing behind. A part whose
+connection drops, or that the store answers with a 5xx, is asked for up
+to twice more first. The small rows beside the files (runs,
 schedules, code versions, conversations) go to SQLite or Postgres: see
 "Records".
 
@@ -4794,7 +4804,7 @@ headlessly or iframe the UI:
 | `POST /api/nodes` | create from a template |
 | `POST /api/nodes/{name}/run` | run a node; `{"wait": seconds}` waits and returns the same report the agent's `run_node` gets (status, error + log tail, or schema, rows and first rows; `running: true` if still going) |
 | `POST /api/nodes/{name}/push` | upload a push node's output: Parquet or JSON as the body, `?params=` a JSON object, `?note=` a line for the log, `?cascade=false` to start nothing downstream (see [Push nodes](#push-nodes-data-from-someones-desktop)); `cascade` in the answer lists what it started; 422 when the data can't be read |
-| `POST /api/cascade` | `{"nodes": [...], "params": {...}, "wait": seconds}`: run what is downstream of all the named nodes in one cascade, after pushing them with `?cascade=false`; with `wait`, reports as `POST /api/run` does |
+| `POST /api/cascade` | `{"nodes": [...], "params": {...}, "wait": seconds}`: run what is downstream of all the named nodes in one cascade, after pushing them with `?cascade=false`: `cascade` lists what it started, `up_to_date` what was already fresh; with `wait`, reports as `POST /api/run` does |
 | `POST /api/run` | bring the graph (or named nodes) up to date for a parameter set (`wait` as above: per-node status and each failure's error + log tail; `cached` names the run that made each output found current); `force: true` re-runs them even when fresh |
 | `GET /api/guide` | the agent's instructions for this project (conventions, parameters, project notes) and its tools with their input schemas, for an outside agent writing nodes over HTTP |
 | `POST /api/tools/{name}` | run one of those tools with the body as its input, as the agent would: `{"ok", "text", ...}`. A failed tool or a rejected input is still a 200 with `ok: false` and `text` saying why; an unknown tool is a 404. `exuvia mcp --url` relays MCP tool calls here (see "MCP") |
