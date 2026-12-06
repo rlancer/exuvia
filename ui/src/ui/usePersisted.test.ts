@@ -42,11 +42,25 @@ describe("a key that moved", () => {
   });
   afterEach(() => store.clear());
 
-  it("takes what was kept under a project's name over to its id, once", () => {
+  it("takes what was kept under a project's name over to its id", () => {
     store.set("exuvia-canvas:Put selling", '{"views":false}');
     expect(movedFrom("exuvia-canvas:wf", "exuvia-canvas:Put selling")).toBe("exuvia-canvas:wf");
     expect(store.get("exuvia-canvas:wf")).toBe('{"views":false}');
-    expect(store.has("exuvia-canvas:Put selling")).toBe(false);
+  });
+
+  it("never takes away what another project keeps under its id, when this one is named that", () => {
+    // Project `sales` keeps its canvas under its id; project `q4` was renamed "sales".
+    store.set("exuvia-canvas:sales", '{"views":false}');
+    movedFrom("exuvia-canvas:q4", "exuvia-canvas:sales");
+    movedFrom("exuvia-canvas:q4", "exuvia-canvas:sales"); // every render asks again
+    expect(store.get("exuvia-canvas:sales")).toBe('{"views":false}');
+  });
+
+  it("reads the store once per key, not on every render", () => {
+    const reads = vi.spyOn(localStorage, "getItem");
+    for (let i = 0; i < 5; i++) movedFrom("exuvia-readme:once", "exuvia-readme:Once");
+    expect(reads.mock.calls.length).toBeLessThanOrEqual(2);
+    reads.mockRestore();
   });
 
   it("keeps what the id already has", () => {
