@@ -17,7 +17,8 @@ headless Chrome beside them:
 
 Each picture is one connection and one fresh browser context (no cookies,
 no storage), closed when it is taken. ``render_view`` opens a view as an app
-(``?app=<view>``) with the headers that let it in, waits until the page says
+(``?app=<view>``) with the headers that let it in (sent to this server's
+origin only), waits until the page says
 the view rendered (``data-view-phase``, ui/src/AppView.tsx) and its requests
 have settled, and takes the whole view, as tall as it is, at twice the
 resolution, without the Tools button (``data-view-tools``); the agent's
@@ -96,6 +97,15 @@ def _endpoint(url: str) -> tuple[str, tuple[str, int] | None]:
     return f"{'wss' if scheme == 'https' else 'ws'}://localhost:{port}{path}", (parts.hostname, port)
 
 
+def _origin(url: str) -> str:
+    """``scheme://host[:port]`` as a browser writes it: lower case, no default port."""
+    parts = urlsplit(url)
+    scheme, host = parts.scheme.lower(), (parts.hostname or "").lower()
+    host = f"[{host}]" if ":" in host else host
+    port = parts.port
+    return f"{scheme}://{host}" + (f":{port}" if port and port != {"http": 80, "https": 443}.get(scheme) else "")
+
+
 class CDPError(RuntimeError):
     pass
 
@@ -115,6 +125,9 @@ class _Browser:
         self.ws = self._conn.__enter__()
         self.ids = itertools.count(1)
         self.events: list[dict[str, Any]] = []
+        # Called with each event as it arrives, for one that needs an answer
+        # at once (Fetch.requestPaused): it may post(), never send().
+        self.on_event: Any = None
 
     def close(self) -> None:
         try:
@@ -128,13 +141,23 @@ class _Browser:
     def __exit__(self, *exc: Any) -> None:
         self.close()
 
-    def send(self, method: str, params: dict[str, Any] | None = None, session: str | None = None,
-             timeout: float = PAGE_TIMEOUT) -> dict[str, Any]:
+    def post(self, method: str, params: dict[str, Any] | None = None, session: str | None = None) -> int:
+        """Send a command without waiting for its answer; returns its id."""
         mid = next(self.ids)
         msg: dict[str, Any] = {"id": mid, "method": method, "params": params or {}}
         if session:
             msg["sessionId"] = session
         self.ws.send(json.dumps(msg))
+        return mid
+
+    def _event(self, data: dict[str, Any]) -> None:
+        self.events.append(data)
+        if self.on_event is not None:
+            self.on_event(data)
+
+    def send(self, method: str, params: dict[str, Any] | None = None, session: str | None = None,
+             timeout: float = PAGE_TIMEOUT) -> dict[str, Any]:
+        mid = self.post(method, params, session)
         deadline = time.monotonic() + timeout
         while True:
             left = deadline - time.monotonic()
@@ -146,7 +169,7 @@ class _Browser:
                     raise CDPError(f"{method}: {data['error'].get('message')}")
                 return data.get("result") or {}
             if "method" in data:
-                self.events.append(data)
+                self._event(data)
 
     def pump(self, seconds: float) -> None:
         """Take in the events that arrive within ``seconds``."""
@@ -157,7 +180,7 @@ class _Browser:
             except TimeoutError:
                 return
             if "method" in data:
-                self.events.append(data)
+                self._event(data)
 
 
 class _Page:
@@ -183,6 +206,27 @@ class _Page:
     def size(self, width: int, height: int, scale: int = 2) -> None:
         self.cmd("Emulation.setDeviceMetricsOverride",
                  {"width": width, "height": height, "deviceScaleFactor": scale, "mobile": False})
+
+    def let_in(self, url: str, headers: dict[str, str]) -> None:
+        """Send ``headers`` with every request to ``url``'s origin, and with
+        no other. (Network.setExtraHTTPHeaders would send them everywhere:
+        to any address a view's code sent its frame to, an API token too.)"""
+        origin = _origin(url)
+        names = {k.lower() for k in headers}
+
+        def paused(e: dict[str, Any]) -> None:
+            if e.get("method") != "Fetch.requestPaused" or e.get("sessionId") != self.session:
+                return
+            p = e["params"]
+            go: dict[str, Any] = {"requestId": p["requestId"]}
+            if _origin(p["request"]["url"]) == origin:  # what the pattern lets through, checked again
+                have = [{"name": k, "value": v} for k, v in p["request"].get("headers", {}).items()
+                        if k.lower() not in names]
+                go["headers"] = have + [{"name": k, "value": v} for k, v in headers.items()]
+            self.b.post("Fetch.continueRequest", go, self.session)
+
+        self.b.on_event = paused
+        self.cmd("Fetch.enable", {"patterns": [{"urlPattern": f"{origin}/*", "requestStage": "Request"}]})
 
     def eval(self, expression: str, context: int | None = None, timeout: float = PAGE_TIMEOUT) -> Any:
         params: dict[str, Any] = {"expression": expression, "awaitPromise": True, "returnByValue": True}
@@ -277,7 +321,7 @@ def render_view(
             if dark:
                 page.cmd("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": "dark"}]})
             if headers:
-                page.cmd("Network.setExtraHTTPHeaders", {"headers": headers})
+                page.let_in(url, headers)
             nav = page.cmd("Page.navigate", {"url": url})
             if nav.get("errorText"):
                 raise RuntimeError(f"the browser could not open {url}: {nav['errorText']}")

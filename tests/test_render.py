@@ -80,9 +80,12 @@ def site():
 
     class H(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
-            asked.append(dict(self.headers))
+            asked.append({**self.headers, "path": self.path})
             phase = "'rendered'" if self.path.startswith("/fine") else "'runtime'"
             out = (SCHEME if self.path.startswith("/scheme") else PAGE.replace("PHASE", phase)).encode()
+            if self.path.endswith("/elsewhere"):  # the same page, with a picture from another origin
+                port = self.server.server_address[1]
+                out += f'<img src="http://localhost:{port}/picture">'.encode()
             self.send_response(401 if self.path.startswith("/locked") else 200)
             self.send_header("Content-Type", "text/html")
             self.send_header("Content-Length", str(len(out)))
@@ -118,6 +121,18 @@ def test_a_view_is_drawn_whole_once_it_rendered(browser, site):
     assert size(png) == (2 * 592, 2 * 1500)  # as tall as the view inside its frame
     assert asked[-1]["X-Exuvia-Link"] == "exs_x"  # the page opened with the headers it was given
     assert size(render.render_view(f"{base}/fine", {}, 400, max_height=600)) == (800, 1200)
+
+
+def test_the_headers_go_to_this_server_only(browser, site):
+    """What lets the browser in (an API token, a share link) is sent with
+    requests to the page's own origin, not to anywhere its code points the
+    browser at (here a picture from another origin: localhost, not 127.0.0.1)."""
+    base, asked = site
+    render.render_view(f"{base}/fine/elsewhere", {"Authorization": "Bearer secret"}, 400, height=300, scale=1)
+    [page] = [a for a in asked if a["path"] == "/fine/elsewhere"]
+    assert page["Authorization"] == "Bearer secret"
+    [picture] = [a for a in asked if a["path"] == "/picture"]
+    assert "Authorization" not in picture
 
 
 def first_pixel(png: bytes) -> tuple[int, int, int]:
