@@ -3640,9 +3640,9 @@ starts, with the reason.
 A tab nobody is using lets go of the server, so a host that stops a person's
 hub when it is idle can: once a tab has been hidden for a minute, or has had
 no input for ten, its project page and app pages close their event stream and
-stop refreshing (`ui/src/awake.ts`). Working in a view counts as input
-while the view holds the focus. Any input, or the tab coming back into
-view, reconnects and catches up. This is on for every hub.
+stop refreshing (`ui/src/awake.ts`). Clicking, typing or scrolling in a
+view counts as input. Any input, or the tab coming back into view,
+reconnects and catches up. This is on for every hub.
 
 **Secrets from files.** Each setting that holds a secret can come from a file
 instead: set `<NAME>_FILE` to its path, such as

@@ -9,8 +9,8 @@ import { useEffect, useRef, useState } from "react";
  *
  * Asleep: hidden for a minute, or ten minutes without input. Any input, or
  * the tab coming back into view, wakes it at once. Input inside a view's
- * frame never reaches this page, so while the focus is in a frame (someone
- * clicked or typed in the view) and the window has it, that counts as input.
+ * frame never reaches this page, so the frame says when it has some
+ * (views/runtime.tsx) and its host passes that on with `noteInput`.
  */
 export const HIDDEN_MS = 60_000;
 export const IDLE_MS = 10 * 60_000;
@@ -20,12 +20,15 @@ export function isAwake(s: { hiddenSince: number | null; lastInput: number; now:
   return s.now - s.lastInput < IDLE_MS;
 }
 
-/** Whether someone is working in a view: its (sandboxed) frame holds the focus of a window that has it. */
-export function inFrame(doc: Pick<Document, "hasFocus" | "activeElement">): boolean {
-  return doc.hasFocus() && doc.activeElement?.tagName === "IFRAME";
+/** What `noteInput` dispatches on the window: input the page did not see itself. */
+const NOTED = "exuvia:input";
+
+/** Count as input something the page can't see: someone clicking, typing or scrolling in a view's frame (views/host.ts). */
+export function noteInput(): void {
+  window.dispatchEvent(new Event(NOTED));
 }
 
-const INPUT = ["pointerdown", "pointermove", "keydown", "wheel", "touchstart", "focus"] as const;
+const INPUT = ["pointerdown", "pointermove", "keydown", "wheel", "touchstart", "focus", NOTED] as const;
 
 export function useAwake(): boolean {
   const [awake, setAwake] = useState(true);
@@ -34,7 +37,6 @@ export function useAwake(): boolean {
 
   useEffect(() => {
     const check = () => {
-      if (inFrame(document)) lastInput.current = Date.now();
       setAwake(isAwake({ hiddenSince: hiddenSince.current, lastInput: lastInput.current, now: Date.now() }));
     };
     const onInput = () => {

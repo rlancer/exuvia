@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { HIDDEN_MS, IDLE_MS, inFrame, isAwake } from "./awake";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { HIDDEN_MS, IDLE_MS, isAwake, noteInput } from "./awake";
 
 describe("isAwake", () => {
   const now = 1_000_000_000;
@@ -16,12 +16,14 @@ describe("isAwake", () => {
   });
 });
 
-describe("inFrame", () => {
-  const doc = (focus: boolean, tag: string) =>
-    ({ hasFocus: () => focus, activeElement: { tagName: tag } }) as unknown as Pick<Document, "hasFocus" | "activeElement">;
-  it("counts the focus in a view's frame as use, while the window has it", () => {
-    expect(inFrame(doc(true, "IFRAME"))).toBe(true);
-    expect(inFrame(doc(false, "IFRAME"))).toBe(false);
-    expect(inFrame(doc(true, "BODY"))).toBe(false);
+describe("noteInput", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it("tells the page of input it could not see, as an event on the window", () => {
+    const target = new EventTarget();
+    vi.stubGlobal("window", target);
+    let seen = 0;
+    target.addEventListener("exuvia:input", () => seen++);
+    noteInput();
+    expect(seen).toBe(1);
   });
 });

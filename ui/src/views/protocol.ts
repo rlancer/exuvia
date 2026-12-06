@@ -257,7 +257,9 @@ export type ToHost =
   | { channel: typeof CHANNEL; type: "status"; phase: "compiled" | "rendered" }
   | { channel: typeof CHANNEL; type: "status"; phase: ErrorPhase; error: string; file?: string; line?: number; stack?: string; ms?: number }
   | ({ channel: typeof CHANNEL; type: "console" } & ConsoleMessage)
-  | ({ channel: typeof CHANNEL; type: "scripted"; id: number } & ScriptOutcome);
+  | ({ channel: typeof CHANNEL; type: "scripted"; id: number } & ScriptOutcome)
+  // Someone clicked, typed or scrolled in the view: the page can't see input in a frame (awake.ts).
+  | { channel: typeof CHANNEL; type: "input" };
 
 export type ToFrame =
   | { channel: typeof CHANNEL; type: "runtime"; source: string }
@@ -288,6 +290,7 @@ export function isToHost(data: unknown): data is ToHost {
   switch (d.type) {
     case "boot":
     case "ready":
+    case "input":
       return true;
     case "status":
       return typeof d.phase === "string";

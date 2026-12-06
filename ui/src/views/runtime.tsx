@@ -274,6 +274,21 @@ window.addEventListener("message", (e: MessageEvent) => {
   }
 });
 
+// Input here never reaches the page that hosts the frame, which stops
+// refreshing when nobody has used it for a while (awake.ts): say that the
+// view is in use, at most once every few seconds.
+const INPUT_EVERY_MS = 5000;
+let inputSaid = -INPUT_EVERY_MS;
+function sayInput(e: Event): void {
+  // Only a person's: a script's steps (clicks the page itself dispatches) are not use.
+  if (!e.isTrusted || performance.now() - inputSaid < INPUT_EVERY_MS) return;
+  inputSaid = performance.now();
+  post({ type: "input" });
+}
+for (const name of ["pointerdown", "pointermove", "keydown", "wheel", "touchstart"]) {
+  window.addEventListener(name, sayInput, { capture: true, passive: true });
+}
+
 watchConsole();
 window.addEventListener("error", (e) => report("runtime", e.error ?? e.message));
 window.addEventListener("unhandledrejection", (e) => report("runtime", e.reason));
