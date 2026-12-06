@@ -64,7 +64,7 @@ TABLES = {
     partition_by text,      -- and the column it is partitioned by
     unique_key text,        -- json [column]: the key its whole output was checked against (keys.py)
     logic_hash text,        -- code_hash with descriptions taken out (project.logic_text): what freshness compares
-    emails text,            -- json [{subject, to, status, error, refused}]: what became of each exuvia.email (mail.Outcomes)
+    emails text,            -- json [{subject, to, status, error, refused, left_out}]: what became of each exuvia.email (mail.Outcomes)
     primary key (project, id)
 )""",
     "schedules": """create table if not exists schedules (

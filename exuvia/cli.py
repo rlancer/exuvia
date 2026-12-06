@@ -200,7 +200,9 @@ def cmd_run(args: argparse.Namespace) -> None:
             ws.executor.close()
         from . import mail
 
-        await asyncio.to_thread(mail.wait)  # what the relay said about each email
+        # What the relay said about each email; pictures can take the browser
+        # longer than the relay's own timeout, so no limit of our own.
+        await asyncio.to_thread(mail.wait, None)
         failed = 0
         for name, run in finals.items():
             status = (run or {}).get("status")
@@ -227,6 +229,8 @@ def email_line(e: dict) -> str:
     line = f"   email  {e.get('status', '?').replace('_', ' ')}  \"{e.get('subject', '')}\" to {to}"
     if e.get("refused"):
         line += f" (refused: {', '.join(e['refused'])})"
+    if e.get("left_out"):
+        line += f" (EXUVIA_MAIL_DOMAINS left out: {', '.join(e['left_out'])})"
     if e.get("error"):
         line += f"  — {e['error']}"
     return line

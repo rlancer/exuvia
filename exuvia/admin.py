@@ -62,12 +62,14 @@ def _url(label: str, env: str, default: str, note: str = "") -> dict[str, Any]:
 
 def _smtp_relay() -> dict[str, Any]:
     """The relay's address, from EXUVIA_SMTP_URL or the file its _FILE names."""
-    from .mail import setting
+    from .mail import check_url, setting
 
     note = "Sharing, access requests, failed runs and what nodes send are emailed through it."
     try:
         url = setting("EXUVIA_SMTP_URL")
-    except ValueError as e:  # names the file, never its contents
+        if url:
+            check_url(url)  # what shown_url would keep of a bad one can be part of its password
+    except ValueError as e:  # names the setting or the file, never what is in them
         return _item("Email relay", "EXUVIA_SMTP_URL", f"off: {e}", is_set=True, note=note)
     return _item("Email relay", "EXUVIA_SMTP_URL", shown_url(url) if url else "off: no email is sent",
                  is_set=bool(url), note=note)

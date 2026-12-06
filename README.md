@@ -1677,7 +1677,9 @@ def morning_report(rolling_vol, sector_summary):
   run someone started in the workbench, through the agent or the API sends
   a `[test]` copy to that person alone, saying who a scheduled run would
   send it to, so trying a node out shows what the email looks like without
-  mailing the team; nobody signed in, nothing sent. A live refresh and a
+  mailing the team; nobody signed in, nothing sent. A node that reruns
+  downstream of a run started by hand is a cascade, though, and sends to
+  `to`: running an upstream node by hand can email the team. A live refresh and a
   backfill send nothing: a view being opened, or a year replayed, is not
   news. The run's log says what went where, and why anything didn't.
 - **What became of each email is kept on its run**, apart from the run's
@@ -1686,7 +1688,8 @@ def morning_report(rolling_vol, sector_summary):
   each one's `subject`, `to` and `status`: `queued` once it is handed off,
   then `accepted` when the relay has taken it (any addresses it refused
   are in `refused`) or `failed` with the `error`; `not_sent`, with the
-  reason, for one that was never sent. The log says the same as it
+  reason, for one that was never sent. Addresses `EXUVIA_MAIL_DOMAINS`
+  left out are in `left_out`. The log says the same as it
   happens. `exuvia run` waits for the relay and prints a line for each
   under its node; it still exits 0 when every node succeeded:
 
@@ -3378,7 +3381,9 @@ them; skipped downstream nodes are not reported, only the node that broke):
 ```
 
 `triggers` is `"all"` or a list of `schedule`, `cascade`, `manual`,
-`backfill` (default `["schedule", "cascade"]`). `EXUVIA_FAILURE_WEBHOOK` (and
+`backfill`, `live` and `cli` (default `["schedule", "cascade"]`). `cli` is
+`exuvia run`: a project run from cron that way reports its failures only
+with `cli` in the list (or `"all"`). `EXUVIA_FAILURE_WEBHOOK` (and
 `EXUVIA_FAILURE_TRIGGERS`, comma-separated) set one for every project on a
 host or hub; a project's own `failure_webhook` wins, and `false` turns it off
 for that project. The webhook URL is often a secret, and `exuvia.json` is kept
@@ -3448,7 +3453,7 @@ points at your own). On Python 3.13 and later (not the 3.12 image) that check
 is strict: a CA certificate without a key usage extension is turned away with
 "CA cert does not include key usage extension", so an older internal CA may
 need reissuing, or the relay can be used on `smtp://`. A user name and password in the URL log in (percent-encode
-an `@`, `:` or `/` in them). Or leave them out of the URL and set
+an `@`, `:`, `/`, `?` or `#` in them; a URL with anything after its host and port is turned away). Or leave them out of the URL and set
 `EXUVIA_SMTP_USERNAME` and `EXUVIA_SMTP_PASSWORD`, which are used as they are,
 with nothing to encode; giving a login in both places is an error. Each of
 the three can come from a file, as a mounted secret usually does:
@@ -3666,7 +3671,7 @@ empty file, stops exuvia with an error.
 | `EXUVIA_SECRETS_KEY` | a key per project | the key (or `new,old` keys) that encrypts the projects' secrets; make one with `exuvia secrets-key` (see "Environment variables and secrets") |
 | `EXUVIA_FAILURE_WEBHOOK` | off | URL that failed runs are POSTed to, for projects without their own `failure_webhook` |
 | `EXUVIA_FAILURE_EMAIL` | off | addresses (comma-separated) that failed runs are emailed to, for projects without their own `failure_email`; needs `EXUVIA_SMTP_URL` |
-| `EXUVIA_FAILURE_TRIGGERS` | `schedule,cascade` | which failed runs the env webhook and env email report (`all`, or any of `schedule`, `cascade`, `manual`, `backfill`) |
+| `EXUVIA_FAILURE_TRIGGERS` | `schedule,cascade` | which failed runs the env webhook and env email report (`all`, or any of `schedule`, `cascade`, `manual`, `backfill`, `live`, `cli`) |
 | `EXUVIA_SMTP_URL` | off | the SMTP relay exuvia sends email through: `smtp://host[:port]`, `smtp+starttls://…` or `smtps://…`, with `user:password@` to log in (see "Email" above) |
 | `EXUVIA_SMTP_USERNAME`, `EXUVIA_SMTP_PASSWORD` | — | the relay's login, as an alternative to putting it in `EXUVIA_SMTP_URL`; used as they are (no percent-encoding), each also as `_FILE` |
 | `EXUVIA_MAIL_FROM` | — | the sender of exuvia's email (e.g. `exuvia <exuvia@example.com>`); needed with `EXUVIA_SMTP_URL` |
