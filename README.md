@@ -2583,9 +2583,9 @@ already use: [Outputs in an existing bucket](#outputs-in-an-existing-bucket)
 says what exuvia touches in it and how to limit its credentials to its
 prefix, and [Schedules, auth and settings](#schedules-auth-and-settings)
 lists the `EXUVIA_S3_*` settings. Downloads are checked: an output is read
-in ranged GETs of at most 8 MiB, each answer must be exactly the range asked
-for, and the file must hash to the digest in its name, or the download fails
-and leaves nothing behind. The small rows beside the files (runs,
+in ranged GETs of at most 8 MiB, four at a time, each answer must be
+exactly the range asked for, and the file must hash to the digest in its
+name, or the download fails and leaves nothing behind. The small rows beside the files (runs,
 schedules, code versions, conversations) go to SQLite or Postgres: see
 "Records".
 

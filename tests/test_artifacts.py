@@ -276,16 +276,83 @@ def test_an_answer_that_is_not_the_range_is_not_read(tmp_path):
         return httpx.MockTransport(handle)
 
     ignores = S3Store("outputs", "", endpoint="http://s3.test", access_key="key", secret_key="s",
-                      transport=handler(200, {}), part_bytes=10_000)
+                      transport=handler(200, {}), part_bytes=10_000, parallel_parts=1)
     with pytest.raises(artifacts.ArtifactStoreError, match="got the whole object"):
         ignores.fetch("wf/n/x.bin", tmp_path / "x.bin")
     assert len(read) <= 1
     read.clear()
     long = S3Store("outputs", "", endpoint="http://s3.test", access_key="key", secret_key="s",
-                   transport=handler(206, {"Content-Range": "bytes 0-9999/1000000"}), part_bytes=10_000)
+                   transport=handler(206, {"Content-Range": "bytes 0-9999/1000000"}), part_bytes=10_000,
+                   parallel_parts=1)
     with pytest.raises(artifacts.ArtifactStoreError, match="came back as more than 10000 bytes"):
         long.fetch("wf/n/x.bin", tmp_path / "x.bin")
     assert len(read) <= 12
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_parts_are_fetched_several_at_once(tmp_path):
+    """A download does not wait for one answer per part in turn (#379): up
+    to PARALLEL_PARTS are in flight, and the file still comes out whole and
+    in order, even when later parts land first."""
+    import threading
+
+    fake = FakeS3()
+    lock = threading.Lock()
+    now = {"in": 0, "most": 0}
+
+    def slow(request: httpx.Request) -> httpx.Response:
+        if request.method != "GET":
+            return fake.handle(request)
+        with lock:
+            now["in"] += 1
+            now["most"] = max(now["most"], now["in"])
+        # Earlier parts answer later.
+        first = int(request.headers["range"].removeprefix("bytes=").split("-")[0])
+        time.sleep(0.05 - first / 1_000_000)
+        try:
+            return fake.handle(request)
+        finally:
+            with lock:
+                now["in"] -= 1
+
+    store = S3Store("outputs", "", endpoint="http://s3.test", access_key="key", secret_key="s",
+                    transport=httpx.MockTransport(slow), part_bytes=1000)
+    data = os.urandom(20_500)
+    name, src = content_named(tmp_path, data)
+    store.put(f"wf/n/{name}", src)
+    assert store.fetch(f"wf/n/{name}", tmp_path / "out" / name)
+    assert (tmp_path / "out" / name).read_bytes() == data
+    assert now["most"] == artifacts.PARALLEL_PARTS
+    # One at a time, when asked.
+    now["most"] = 0
+    single = S3Store("outputs", "", endpoint="http://s3.test", access_key="key", secret_key="s",
+                     transport=httpx.MockTransport(slow), part_bytes=1000, parallel_parts=1)
+    assert single.fetch(f"wf/n/{name}", tmp_path / "again" / name)
+    assert now["most"] == 1 and (tmp_path / "again" / name).read_bytes() == data
+
+
+def test_a_failed_part_stops_the_others_and_is_the_error(tmp_path):
+    """When a later part fails while an earlier one is still coming, the
+    earlier one stops, and the error is the part that failed."""
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "HEAD":
+            return httpx.Response(200, headers={"Content-Length": "4000"})
+        first = int(request.headers["range"].removeprefix("bytes=").split("-")[0])
+        if first == 3000:
+            return httpx.Response(403, content=b"denied")
+
+        def trickle():
+            for _ in range(1000):
+                time.sleep(0.01)
+                yield b"x"
+        return httpx.Response(206, content=trickle(), headers={"Content-Range": f"bytes {first}-{first + 999}/4000"})
+
+    store = S3Store("outputs", "", endpoint="http://s3.test", access_key="key", secret_key="s",
+                    transport=httpx.MockTransport(handle), part_bytes=1000)
+    started = time.perf_counter()
+    with pytest.raises(artifacts.ArtifactStoreError, match="bytes 3000-3999 -> 403"):
+        store.fetch("wf/n/x.bin", tmp_path / "x.bin")
+    assert time.perf_counter() - started < 5  # not the 10 s the slow parts would take
     assert list(tmp_path.iterdir()) == []
 
 
