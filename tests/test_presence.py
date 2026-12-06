@@ -217,3 +217,38 @@ def test_a_save_with_crlf_answers_the_hash_a_get_gives(client, url):
     assert saved.status_code == 200
     assert saved.json()["source_hash"] == client.get(url).json()["source_hash"]
     assert client.put(url, json={"source": MINE, "base": saved.json()["source_hash"]}).status_code == 200
+
+
+def test_an_event_stream_cleans_up_when_the_client_goes_mid_send():
+    """A client gone while a chunk is being sent leaves the generator at its
+    yield: the response still closes it, so the tab leaves presence then,
+    not whenever the garbage collector gets to it."""
+    import asyncio
+
+    from starlette.requests import ClientDisconnect
+
+    from exuvia.server import _ClosingStream
+
+    done: list[str] = []
+
+    async def gen():
+        try:
+            yield "data: 1\n\n"
+            yield "data: 2\n\n"
+        finally:
+            done.append("left")
+
+    async def send(message):
+        if message["type"] == "http.response.body":
+            raise OSError("the client went away")
+
+    async def receive():
+        await asyncio.sleep(3600)
+
+    async def respond() -> list[str]:
+        stream = gen()  # held, as a traceback's frames hold it in a server
+        with pytest.raises(ClientDisconnect):
+            await _ClosingStream(stream)({"type": "http", "asgi": {"spec_version": "2.4"}}, receive, send)
+        return list(done)  # before the loop's shutdown closes what is left
+
+    assert asyncio.run(respond()) == ["left"]

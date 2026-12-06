@@ -387,6 +387,20 @@ def _sse(event: dict[str, Any]) -> str:
     return f"data: {json.dumps(event, default=str)}\n\n"
 
 
+class _ClosingStream(StreamingResponse):
+    """A StreamingResponse that closes its generator when the response ends.
+    Starlette cancels the sending task when the client goes; if that lands
+    while a chunk is being sent rather than inside the generator, the
+    generator is left suspended at its ``yield`` and its ``finally`` (leaving
+    presence, unsubscribing from the bus) waits for the garbage collector."""
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await self.body_iterator.aclose()  # type: ignore[attr-defined]
+
+
 def _export_format(fmt: str, allow_zip: bool = False) -> str:
     if allow_zip and (fmt or "").lower() == "zip":
         return "zip"
@@ -1730,7 +1744,7 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
                 if here and joined:
                     ws.presence.leave(here)
 
-        return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+        return _ClosingStream(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
     @r.get("/presence")
     def presence_list(ctx: Ctx = Depends(get_ctx)) -> list[dict[str, Any]]:
