@@ -540,11 +540,11 @@ def run_failed(to: list[str], project: str, run: dict[str, Any], *, ui: str | No
     error = (run.get("error") or "").strip() or "no error message"
     if len(error) > MAX_ERROR:
         error = error[: MAX_ERROR - 1] + "…"
-    last = error.splitlines()[-1]  # tracebacks end with the exception
+    first = error.splitlines()[0]  # a run's error is "Type: message": this names the exception
     lines = [
         f"{run['node']} failed in {project} ({run.get('trigger')} run, finished {_when(run.get('finished_at'))}).",
         "",
-        last,
+        first,
     ]
     params = run.get("params") or {}
     if params:
@@ -554,7 +554,7 @@ def run_failed(to: list[str], project: str, run: dict[str, Any], *, ui: str | No
         lines += ["", f"Open the project: {ui}"]
     if api:
         lines += [f"The run: {api}"]
-    subject = f"[exuvia] {project} / {run['node']} failed: {last[:120]}"
+    subject = f"[exuvia] {project} / {run['node']} failed: {first[:120]}"
     return send(to, subject, "\n".join(lines) + _footer(), f"the failure of {run['node']}")
 
 
