@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CHANNEL, isToFrame, isToHost } from "./protocol";
 import { ViewBridge, type BridgeOptions } from "./host";
-import { VALUE_MAX, along, evaluate, keyOf, valueText } from "./script";
+import type { ViewStep } from "./protocol";
+import { VALUE_MAX, along, evaluate, keyOf, runSteps, valueText } from "./script";
 
 describe("a script's steps", () => {
   it("reads a place as pixels or a share of the element, the middle when not said", () => {
@@ -42,6 +43,13 @@ describe("a script's steps", () => {
     expect(await evaluate("const n = 1;", { charts })).toBeUndefined();
     await expect(evaluate("charts[3].view", { charts })).rejects.toThrow(/undefined/);
     await expect(evaluate("return (", { charts })).rejects.toThrow(SyntaxError);
+  });
+
+  it("refuses a step that names two actions, rather than doing the first", async () => {
+    const step = { click: ".a", read: ".b" } as unknown as ViewStep;
+    expect(await runSteps([step, { read: ".c" }], () => ({ charts: [] }), () => 7)).toEqual([
+      { ok: false, ms: 7, error: "a step does one thing, and this one names click and read: make each its own step" },
+    ]);
   });
 });
 

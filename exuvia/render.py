@@ -58,15 +58,36 @@ PHASE = (
 # What lets the browser into a page (mail.render_access), for an error that
 # says it was not.
 LET_IN = (
-    "a hub lets it in with a short-lived share link, a single project with its EXUVIA_API_TOKEN; "
-    "with EXUVIA_AUTH=headers and no EXUVIA_API_TOKEN it has no way in"
+    "a hub lets it in with a short-lived share link, a single project with its EXUVIA_API_TOKEN, "
+    "or a short-lived pass with EXUVIA_AUTH=headers and no token"
 )
 # How tall a frame's content is. The root's box, not its scrollHeight, which
-# is never less than the window: the root holds its children's margins.
-CONTENT_HEIGHT = (
-    "Math.max(Math.ceil(document.documentElement.getBoundingClientRect().height),"
-    " document.body ? document.body.scrollHeight : 0)"
-)
+# is never less than the window: the root holds its children's margins. With
+# what is positioned out of the flow, which the root's box leaves out: where
+# an absolute box ends on the page, unless a box around it clips it; where a
+# fixed one ends on the screen, or, for one reaching the window's foot (a
+# bar at the bottom, a whole-window layout), its own height. Hidden ones
+# don't count. 0: the view drew nothing.
+CONTENT_HEIGHT = """(() => {
+  let h = Math.max(Math.ceil(document.documentElement.getBoundingClientRect().height),
+                   document.body ? document.body.scrollHeight : 0);
+  for (const el of document.querySelectorAll('body *')) {
+    const s = getComputedStyle(el);
+    if ((s.position !== 'absolute' && s.position !== 'fixed') || s.visibility !== 'visible') continue;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) continue;
+    let clipped = false;
+    for (let p = el.parentElement; p && p !== document.body && !clipped; p = p.parentElement) {
+      const ps = getComputedStyle(p);
+      clipped = ps.overflowX !== 'visible' || ps.overflowY !== 'visible';
+    }
+    if (clipped) continue;
+    const end = s.position === 'absolute' ? r.bottom + window.scrollY
+      : r.bottom < window.innerHeight ? r.bottom : r.height;
+    h = Math.max(h, Math.ceil(end));
+  }
+  return h;
+})()"""
 SETTLED = (
     "document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))))"
 )
@@ -377,7 +398,10 @@ def render_view(
                 # As tall as the view is (it scrolls inside its frame), within
                 # max_height: its content's height, not the frame's, which is
                 # the window's however short the view.
-                heights = [h for h in page.frame_eval(CONTENT_HEIGHT) if isinstance(h, int) and h > 0]
+                heights = [h for h in page.frame_eval(CONTENT_HEIGHT) if isinstance(h, int)]
+                if heights and max(heights) <= 0:  # not a picture of an empty page as tall as the window
+                    raise RuntimeError("the view drew nothing")
+                # A view whose frame could not be measured: one window.
                 page.size(width, min(max(heights, default=800), max_height), scale)
                 page.settle()
             try:

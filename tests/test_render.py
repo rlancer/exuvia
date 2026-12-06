@@ -20,6 +20,7 @@ import pandas as pd
 import pytest
 
 from exuvia import mail, render
+from tests.test_mail import relay  # noqa: F401 - the fixture
 
 CHART_JS = Path(__file__).parent.parent / "exuvia" / "static" / "chart" / "chart.js"
 
@@ -38,6 +39,26 @@ SHORT = """<!doctype html><meta charset="utf-8">
   <iframe sandbox="allow-scripts" srcdoc="<!doctype html><body style='margin:0'><p style='margin:16px'>hi</p></body>"></iframe>
 </div>
 """
+# A view whose frame's body is BODY.
+FRAME = """<!doctype html><meta charset="utf-8">
+<style>body{margin:0} iframe{border:0;width:100%;height:100vh;display:block}</style>
+<div data-view-phase="rendered">
+  <iframe sandbox="allow-scripts" srcdoc="<!doctype html><body style='margin:0'>BODY</body>"></iframe>
+</div>
+"""
+LINE = "<p style='margin:16px'>hi</p>"
+# Out of the flow, which the root's box leaves out (#429): a box placed 300 px down.
+PLACED = {
+    "/empty": "",  # a view that drew nothing
+    "/absolute": LINE + "<div style='position:absolute;top:300px;left:0;width:50px;height:200px;background:red'></div>",
+    "/fixed": LINE + "<div style='position:fixed;top:300px;left:0;width:50px;height:200px;background:red'></div>",
+    # A bar at the window's foot stays one: the picture is as tall as the line.
+    "/bar": LINE + "<div style='position:fixed;bottom:0;left:0;right:0;height:30px;background:red'></div>",
+    # What a box around it clips, and what is hidden, take no room.
+    "/clipped": LINE + "<div style='position:relative;overflow:hidden;height:20px'>"
+                       "<div style='position:absolute;top:300px;width:50px;height:200px'></div></div>"
+                       "<div style='position:absolute;top:900px;width:50px;height:200px;visibility:hidden'></div>",
+}
 # A view whose colors follow the color mode, as the workbench's theme does.
 SCHEME = """<!doctype html><meta charset="utf-8">
 <style>body{margin:0;background:#ffffff} @media (prefers-color-scheme: dark){body{background:#000000}}</style>
@@ -90,6 +111,7 @@ def site():
             asked.append({**self.headers, "path": self.path})
             phase = "'rendered'" if self.path.startswith("/fine") else "'runtime'"
             out = (SCHEME if self.path.startswith("/scheme") else SHORT if self.path.startswith("/short")
+                   else FRAME.replace("BODY", PLACED[self.path]) if self.path in PLACED
                    else PAGE.replace("PHASE", phase)).encode()
             if self.path.endswith("/chatty"):  # a page that never stops logging
                 out += b"<script>setInterval(() => console.log('tick'), 100)</script>"
@@ -155,6 +177,28 @@ def test_a_short_view_is_drawn_as_tall_as_it_is(browser, site):
     assert w == 400 and 40 <= h <= 60
 
 
+def test_what_is_out_of_the_flow_counts_toward_the_height(browser, site):
+    """An absolute or fixed box is in the picture (#429), not cut off below
+    the line of text; a bar fixed to the window's foot, a clipped box and a
+    hidden one don't make it taller."""
+    base, _ = site
+    for path in ("/absolute", "/fixed"):
+        assert size(render.render_view(f"{base}{path}", {}, 400, scale=1)) == (400, 500), path
+    w, h = size(render.render_view(f"{base}/bar", {}, 400, scale=1))
+    assert w == 400 and 40 <= h <= 60
+    w, h = size(render.render_view(f"{base}/clipped", {}, 400, scale=1))
+    assert w == 400 and 60 <= h <= 80  # the line and the 20 px box that clips
+
+
+def test_a_view_that_drew_nothing_has_no_picture(browser, site):
+    """Not a blank picture as tall as the window (#429): the email says why it has none."""
+    base, _ = site
+    with pytest.raises(RuntimeError, match="the view drew nothing"):
+        render.render_view(f"{base}/empty", {}, 592)
+    # One screen of a set height is still that screen.
+    assert size(render.render_view(f"{base}/empty", {}, 390, height=300, scale=1)) == (390, 300)
+
+
 def test_the_headers_go_to_this_server_only(browser, site):
     """What lets the browser in (an API token, a share link) is sent with
     requests to the page's own origin, not to anywhere its code points the
@@ -208,6 +252,76 @@ def test_a_view_that_failed_or_was_turned_away_is_not_drawn(browser, site):
         render.render_view(f"{base}/fail", {}, 592)
     with pytest.raises(RuntimeError, match="the page answered 401: the browser was not let in .*EXUVIA_API_TOKEN"):
         render.render_view(f"{base}/locked", {}, 592)
+
+
+UI = Path(__file__).parent.parent / "exuvia" / "static" / "index.html"
+SIGNED_IN = r'''
+import exuvia
+
+@exuvia.node(params=["as_of"])
+def report(level):
+    exuvia.email("desk@example.com", "With a picture", "# Today", view="board", picture=True)
+    return level
+'''
+
+
+@pytest.mark.skipif(not UI.exists(), reason="the UI is not built (python scripts/dev.py ui-build)")
+def test_a_picture_behind_a_sign_in_proxy_without_a_token(browser, tmp_path, monkeypatch, relay):  # noqa: F811
+    """#376: a single project behind a sign-in proxy (EXUVIA_AUTH=headers),
+    with no API token, lets the browser in with a pass of its own for the
+    picture, and the pass is nowhere in the run's log or the email."""
+    import socket
+    import time
+
+    import httpx
+    import uvicorn
+
+    from exuvia.server import create_app
+    from tests.test_node_email import parts, project
+
+    for name in ("EXUVIA_API_TOKEN", "EXUVIA_BROWSER_AUTH", "EXUVIA_AUTH_USER_HEADER", "EXUVIA_AUTH_EMAIL_HEADER",
+                 "EXUVIA_AUTH_TRUSTED_PROXIES", "EXUVIA_DB", "EXUVIA_MAIL_DOMAINS"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("EXUVIA_AUTH", "headers")
+    root = project(tmp_path / "p")
+    (root / "nodes" / "report.py").write_text(SIGNED_IN.lstrip(), encoding="utf-8")
+    (root / "views" / "board" / "App.tsx").write_text(
+        "export default function App() { return <p style={{margin: 16}}>Level board</p>; }\n", encoding="utf-8")
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    base = f"http://127.0.0.1:{port}"
+    monkeypatch.setenv("EXUVIA_RENDER_SOURCE_URL", base)
+    app = create_app(root)
+    passes: list[tuple] = []
+    access = mail.render_access
+    monkeypatch.setattr(mail, "render_access", lambda ws: passes.append(made := access(ws)) or made)
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 30
+        while not server.started and time.monotonic() < deadline:
+            time.sleep(0.05)
+        alice = {"X-Forwarded-User": "alice", "X-Forwarded-Email": "alice@example.com"}
+        r = httpx.post(f"{base}/api/nodes/report/run", json={"wait": 120}, headers=alice, timeout=150)
+        assert r.status_code == 200, r.text
+        [m] = relay.take()
+        _, html, _ = parts(m["msg"])
+        [png] = [p.get_content() for p in m["msg"].walk() if p.get_content_type() == "image/png"]
+        w, h = size(png)
+        assert w == 2 * mail.CONTENT_WIDTH and 40 <= h <= 200  # one line of text, at twice the resolution
+        assert 'alt="Desk board"' in html
+        [(made, done)] = passes
+        token = made["X-Exuvia-Render"]
+        run = httpx.get(f"{base}/api/runs", headers=alice).json()[0]
+        log = httpx.get(f"{base}/api/runs/{run['id']}", headers=alice).json().get("log") or ""
+        assert "no picture" not in log and token not in log and token not in m["msg"].as_string()
+        # Revoked once the picture was taken.
+        assert httpx.get(f"{base}/api/project", headers=made).status_code == 401
+    finally:
+        server.should_exit = True
+        thread.join(10)
 
 
 def test_the_browser_address_forms():

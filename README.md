@@ -1759,9 +1759,16 @@ read-only, that lasts five minutes and is revoked once the picture is taken
 (it shows among the project's links meanwhile, as "picture (headless
 browser)", for an email's picture and the agent's `screenshot_view` alike); a single project with
 `EXUVIA_API_TOKEN` lets it in with the token. A single project served
-with `EXUVIA_AUTH=headers` has no way to let the browser in unless
-`EXUVIA_API_TOKEN` is set too: without it the email goes with its link and
-no picture, and the run's log says the page answered 401. A DevTools port has no
+with `EXUVIA_AUTH=headers` and no `EXUVIA_API_TOKEN` gives the browser a
+pass of its own instead: random, made by the server for one picture and
+kept in its memory only, revoked once the picture is taken and good for
+five minutes at most. It lets the browser read the view's page and what
+the view reads, as a share link lets a viewer (the page, the project, the
+live updates, the view, its npm modules, its outputs and SQL, and the
+re-run of its live nodes), and nothing else. A view that draws nothing
+has no picture: the email goes with its link, and the run's log says the
+view drew nothing. What a view places with `position: absolute` or
+`fixed` is in the picture too. A DevTools port has no
 password of its own: keep it on a private network, reachable from the
 server only. A view's npm packages come from the server too (see
 [npm packages for views](#npm-packages-for-views)), so the browser needs to
