@@ -160,7 +160,9 @@ def record(ws: "Workspace", run_id: str, raw: Any, params: dict[str, Any]) -> in
                 "params": run.get("params") or {},
                 "params_key": run.get("params_key") or "",
                 "started_by": run.get("started_by"),
-                "created_at": now,
+                # Each its own instant (a microsecond apart, the first newest), so
+                # a page that ends inside the run goes on from it (``before``).
+                "created_at": now - seq * 1e-6,
                 "body": p["markdown"],
                 "view": snaps[view] if view else None,
             })

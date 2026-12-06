@@ -172,6 +172,27 @@ def test_filters_and_pages(tmp_path):
         assert client.get("/api/timeline", params={"stage": "nope"}).status_code == 404
 
 
+def test_paging_does_not_skip_the_rest_of_a_run_that_posted_several(tmp_path):
+    """``before`` is the last post's ``created_at``: the posts of one run
+    must not share it, or those past the page's end are never shown."""
+    root = project(tmp_path)
+    (root / "nodes" / "alerts.py").write_text(
+        ALERTS.replace('exuvia.post(f"**level** is {v}", view="board")',
+                       'for i in range(3):\n            exuvia.post(f"post {i}")'),
+        encoding="utf-8",
+    )
+    with TestClient(create_app(root)) as client:
+        scheduled(client.app.state.ws)
+        seen, before = [], None
+        while True:
+            page = client.get("/api/timeline", params={"limit": 2, **({"before": before} if before else {})}).json()
+            seen += [p["markdown"] for p in page["posts"]]
+            if not page["more"]:
+                break
+            before = page["posts"][-1]["created_at"]
+        assert seen == ["post 0", "post 1", "post 2"]
+
+
 def test_a_post_naming_a_view_that_does_not_exist_keeps_its_text(tmp_path):
     root = project(tmp_path)
     (root / "nodes" / "alerts.py").write_text(
