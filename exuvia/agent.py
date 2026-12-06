@@ -596,7 +596,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "A selector is CSS (`.overview canvas`, `[data-testid=period]`), or `text=Run` for the innermost "
             'element that says so. A place is pixels from the element\'s left and top, or a share of it: '
             '["20%", "50%"]. A step waits up to 3 seconds for its element; the first step that fails ends the '
-            "script. The steps change nothing in the project: they cannot run nodes, and the view's own actions "
+            "script, and a script that takes over 40 seconds in all comes back with no step results. The steps change nothing in the project: they cannot run nodes, and the view's own actions "
             "(copyLink, share, run) need a real click. Needs a workbench open on the project in a browser."
         ),
         "input_schema": {
@@ -1273,7 +1273,7 @@ def rolling_vol(returns):
 - read_timeline reads it: before answering what changed or what the project reported lately, read it rather than guessing from the current outputs.
 
 ## Email
-- A Python node can email while it runs: `exuvia.email(to, subject, markdown, view="<view>", attach={"<file>.csv": df})`, for a daily report, an alert or a table of what changed. The Markdown becomes an HTML email (tables, `[[node:…]]` and `[[view:…]]` links); `exuvia.table(df, limit=20)` writes a table as Markdown. `view=` adds a button that opens the view at the run's parameters (the view is linked, not drawn into the email). `attach` takes tables as `.csv`, `.xlsx`, `.parquet` or `.json` by file name, text, or bytes.
+- A Python node can email while it runs: `exuvia.email(to, subject, markdown, view="<view>", attach={"<file>.csv": df})`, for a daily report, an alert or a table of what changed. The Markdown becomes an HTML email (tables, `[[node:…]]` and `[[view:…]]` links); `exuvia.table(df, limit=20)` writes a table as Markdown. `view=` adds a button that opens the view at the run's parameters; `picture=True` also draws the view into the email, when the server has a headless browser (EXUVIA_RENDER_URL), and links to it otherwise. `attach` takes tables as `.csv`, `.xlsx`, `.parquet` or `.json` by file name, text, or bytes.
 - Like a post, an email is sent only if its run succeeds, and not from cache. Put the email in the node that reads everything it reports on, with a schedule, and behind an `if` for alerts. Only runs exuvia starts on its own (schedule, cascade) and `exuvia run` email `to`; a run you or the user start sends a `[test]` copy to the signed-in user alone, and a live refresh or a backfill sends nothing. To see what a node emails, run it and read the run's log, which says what went where (or why nothing was sent, e.g. email is off on the server).
 
 ## Stages

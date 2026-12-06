@@ -1056,7 +1056,8 @@ with their SQL) and that frame's console.
 
 A selector is CSS, or `text=Run` for the innermost element that says so; a
 place is `[x, y]` within the element, in pixels or as a share (`"25%"`).
-The first step that fails ends the script. `eval` sees `charts`, each Vega
+The first step that fails ends the script, and the steps have 40 seconds
+in all (past that the tool answers with no step results). `eval` sees `charts`, each Vega
 chart on the page as `{el, view, spec, vgSpec}`:
 
 ```json
@@ -1714,8 +1715,9 @@ read-only, that lasts five minutes and is revoked once the picture is taken
 (it shows among the project's links meanwhile); a single project with
 `EXUVIA_API_TOKEN` lets it in with the token. A DevTools port has no
 password of its own: keep it on a private network, reachable from the
-server only. A view that imports npm packages needs the browser to reach
-their CDN, as anyone's browser does. Opening a view re-runs the live nodes
+server only. A view's npm packages come from the server too (see
+[npm packages for views](#npm-packages-for-views)), so the browser needs to
+reach the server and nothing else. Opening a view re-runs the live nodes
 it reads, as anyone's opening it does. Text in a view is set in the fonts
 the browser has (the headless shell has DejaVu), so it can differ a little
 from the workbench.
