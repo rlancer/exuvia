@@ -35,7 +35,9 @@ must then hash to its name. A download that fails either check raises and
 leaves no file, so a wrong byte never reaches a run. Parts also keep every
 answer small enough for a proxy in front of the store to hold and check whole.
 ``PARALLEL_PARTS`` parts are in flight at once, each written to its place in
-the file, so a download does not wait for one first byte per part.
+the file, so a download does not wait for one first byte per part; a part
+whose connection drops, or that the store answers with a 5xx, is asked for
+again (``PART_RETRIES``) before the download fails.
 """
 
 from __future__ import annotations
@@ -62,12 +64,20 @@ ARTIFACTS_DIR = ".exuvia/artifacts/"
 PART_BYTES = 8 * 1024 * 1024
 # How many parts of one download are asked for at once.
 PARALLEL_PARTS = 4
+# How many more times a part is asked for after a dropped connection or a 5xx
+# (S3's 503 "slow down" among them), and the first wait before that, doubling.
+PART_RETRIES = 2
+PART_RETRY_DELAY = 0.25
 # An output's file name: the first 16 hex digits of its SHA-256, then the extension.
 CONTENT_NAME = re.compile(r"^([0-9a-f]{16})\.[A-Za-z0-9]+$")
 
 
 class ArtifactStoreError(RuntimeError):
     pass
+
+
+class _Transient(ArtifactStoreError):
+    """An answer worth asking again for (a 5xx)."""
 
 
 class _Stopped(ArtifactStoreError):
@@ -287,11 +297,25 @@ class S3Store:
 
     def _part(self, key: str, url: str, first: int, last: int, size: int, path: Path, stop: threading.Event) -> None:
         """Bytes ``first``..``last`` of a ``size``-byte object, written at
-        their offset in ``path``, or ArtifactStoreError."""
+        their offset in ``path``; asked for again after a dropped connection
+        or a 5xx, up to PART_RETRIES times. ArtifactStoreError when they
+        can't be had."""
         try:
-            with open(path, "r+b") as out:
-                out.seek(first)
-                self._get_part(key, url, first, last, size, out, stop)
+            for attempt in range(PART_RETRIES + 1):
+                try:
+                    with open(path, "r+b") as out:
+                        out.seek(first)
+                        self._get_part(key, url, first, last, size, out, stop)
+                    return
+                except (httpx.TransportError, _Transient) as e:
+                    if stop.is_set():
+                        raise _Stopped(f"GET {key} bytes {first}-{last}: stopped") from e
+                    if attempt == PART_RETRIES:
+                        raise ArtifactStoreError(
+                            f"GET {key} bytes {first}-{last}: {type(e).__name__}: {e} (asked {attempt + 1} times)"
+                        ) from e
+                    if stop.wait(PART_RETRY_DELAY * 2**attempt):
+                        raise _Stopped(f"GET {key} bytes {first}-{last}: stopped") from e
         except BaseException:
             stop.set()  # the download has failed: the other parts stop
             raise
@@ -309,7 +333,8 @@ class S3Store:
         with self.http.stream("GET", url, headers=headers) as res:
             if res.status_code >= 300:
                 res.read()
-                raise ArtifactStoreError(f"GET {key} bytes {first}-{last} -> {res.status_code} {res.text[:200]}")
+                error = _Transient if res.status_code >= 500 else ArtifactStoreError
+                raise error(f"GET {key} bytes {first}-{last} -> {res.status_code} {res.text[:200]}")
             if res.status_code == 206:
                 answered = res.headers.get("content-range")
                 if answered != f"bytes {first}-{last}/{size}":

@@ -2585,7 +2585,9 @@ prefix, and [Schedules, auth and settings](#schedules-auth-and-settings)
 lists the `EXUVIA_S3_*` settings. Downloads are checked: an output is read
 in ranged GETs of at most 8 MiB, four at a time, each answer must be
 exactly the range asked for, and the file must hash to the digest in its
-name, or the download fails and leaves nothing behind. The small rows beside the files (runs,
+name, or the download fails and leaves nothing behind. A part whose
+connection drops, or that the store answers with a 5xx, is asked for up
+to twice more first. The small rows beside the files (runs,
 schedules, code versions, conversations) go to SQLite or Postgres: see
 "Records".
 

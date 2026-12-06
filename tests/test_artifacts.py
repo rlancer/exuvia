@@ -356,6 +356,54 @@ def test_a_failed_part_stops_the_others_and_is_the_error(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
+def test_a_part_whose_connection_drops_is_asked_for_again(tmp_path, monkeypatch):
+    """A dropped connection or a 5xx costs one part another GET, not the
+    whole download (#380); a part that keeps failing fails it, saying why,
+    and leaves no file."""
+    monkeypatch.setattr(artifacts, "PART_RETRY_DELAY", 0)
+    fake = FakeS3()
+    asked: dict[str, int] = {}
+    fail = {"how": "drop", "times": 1}
+
+    def flaky(request: httpx.Request) -> httpx.Response:
+        if request.method != "GET":
+            return fake.handle(request)
+        rng = request.headers["range"]
+        asked[rng] = asked.get(rng, 0) + 1
+        if rng.startswith("bytes=1000-") and asked[rng] <= fail["times"]:
+            if fail["how"] == "drop":
+                raise httpx.RemoteProtocolError("peer closed connection without sending complete message body")
+            return httpx.Response(int(fail["how"]), content=b"<Error>SlowDown</Error>")
+        return fake.handle(request)
+
+    store = S3Store("outputs", "", endpoint="http://s3.test", access_key="key", secret_key="s",
+                    transport=httpx.MockTransport(flaky), part_bytes=1000)
+    data = os.urandom(3500)
+    name, src = content_named(tmp_path, data)
+    store.put(f"wf/n/{name}", src)
+    out = tmp_path / "out" / name
+    for how in ("drop", "503"):
+        asked.clear()
+        fail.update(how=how, times=2)
+        assert store.fetch(f"wf/n/{name}", out)
+        assert out.read_bytes() == data
+        assert asked["bytes=1000-1999"] == 3 and asked["bytes=0-999"] == 1
+        out.unlink()
+    # Still failing on the last ask: the download fails, naming the part.
+    asked.clear()
+    fail.update(how="drop", times=3)
+    with pytest.raises(artifacts.ArtifactStoreError, match=r"bytes 1000-1999: RemoteProtocolError: .*asked 3 times"):
+        store.fetch(f"wf/n/{name}", out)
+    assert list(out.parent.iterdir()) == []
+    # A 4xx is an answer, not a hiccup: not asked again.
+    asked.clear()
+    fail.update(how="403", times=1)
+    with pytest.raises(artifacts.ArtifactStoreError, match="bytes 1000-1999 -> 403"):
+        store.fetch(f"wf/n/{name}", out)
+    assert asked["bytes=1000-1999"] == 1
+    assert list(out.parent.iterdir()) == []
+
+
 def exported_names(blob: bytes) -> list[str]:
     with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as tar:
         return tar.getnames()
