@@ -3925,9 +3925,14 @@ model is active.
 with `exuvia.llm.complete`. A node never gets the server's model settings or
 keys (see "Execution model"), so the node's own key picks the provider: set
 `ANTHROPIC_API_KEY` or `OPENROUTER_API_KEY` as a project, group or hub
-variable, and it calls that provider's default model. It raises `LLMError`
-when no key is set, or when the reply is empty or cut off, so a node never
-stores half an answer. `timeout=` (seconds) bounds the call.
+variable, and it calls that provider's default model, or the one `model=`
+names on that provider: `model="claude-haiku-5-5"` with an Anthropic key, an
+OpenRouter id such as `model="deepseek/deepseek-v4-flash"` with an
+OpenRouter key (a cheaper model for a node that asks about thousands of
+rows). It raises `LLMError` when no key is set, when the provider refuses
+the model, or when the reply is empty or cut off, so a node never stores
+half an answer; a `model=` that is not a model id at all raises
+`ValueError` before any call. `timeout=` (seconds) bounds the call.
 
 ```python
 from exuvia import llm
@@ -3949,7 +3954,8 @@ called. `finish` names the tool whose arguments are the answer; the model
 is made to call it on the last of `max_turns` turns (10), or asked to
 in words on a model that takes no forced tool call (Claude Opus 5.5 is one). It works on
 Claude (a plain call, without the agent's thinking or effort) and on
-OpenAI-compatible endpoints.
+OpenAI-compatible endpoints, on the provider's default model or the one
+`model=` names, as for `complete`.
 
 ```python
 import json
