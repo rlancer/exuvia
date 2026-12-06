@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Protocol
 
@@ -74,6 +75,45 @@ class Provider(Protocol):
 class AnthropicProvider:
     name = "anthropic"
     FALLBACK_BETA = "server-side-fallback-2026-07-01"
+    # Context management on the server (#389, #388); the history sent stays
+    # append-only, which keeps the prompt cache and the model's kept thinking.
+    COMPACT_BETA = "compact-2026-01-12"
+    CONTEXT_BETA = "context-management-2025-06-27"
+    # Once a request's input reaches this many tokens, the API summarizes the
+    # conversation so far into a ``compaction`` block at the head of its
+    # answer; what came before that block is not read again. The API's own
+    # default (it takes no less than 50,000): a sixth of the 1M window of the
+    # current models, claude-opus-5-5 among them, so a history with a few
+    # large tool results on top never comes near it, and small enough that
+    # what every round re-reads stays cheap.
+    COMPACT_TOKENS = 150_000
+    # The API's default summary can come back empty when tools are defined
+    # (the model calls a tool instead of writing it), so say what to write.
+    COMPACT_INSTRUCTIONS = (
+        "Write a summary of the conversation so far, between a user and an AI agent working on an exuvia data "
+        "project (nodes, views, documents, runs) through tools. The agent continues from your summary alone, so "
+        "leave out nothing it needs: what the user asked for and wants, in their words where it matters; what has "
+        "been done (files, nodes and views written or changed, runs and their outcomes); facts learned (names, "
+        "columns, numbers, errors and their causes, decisions and why); what is in progress and what is still to "
+        "do. Be specific and concise. Wrap the summary in <summary></summary> tags. Do not call any tools while "
+        "writing it; respond with text only."
+    )
+    # Sent when a compacting answer stopped at the summary (compacted_silently).
+    AFTER_COMPACTION = (
+        "(The conversation was summarized just now, and nothing came after the summary. Carry on from it: "
+        "answer or do what the latest request in it asks.)"
+    )
+    # Old screenshot_view pictures are cleared on the server: all but the
+    # latest KEEP_PICTURES, once the input passes PICTURES_TOKENS, and only
+    # when that takes out at least PICTURES_CLEAR_AT_LEAST tokens (clearing
+    # re-writes the cache after the first picture cleared, so not one at a
+    # time). ``keep`` counts only the tool uses that may be cleared: the
+    # other tools are excluded and never cleared.
+    PICTURE_TOOL = "screenshot_view"
+    KEEP_PICTURES = 2
+    PICTURES_TOKENS = 50_000
+    PICTURES_CLEAR_AT_LEAST = 10_000
+    context_off = False  # set once a 400 refused the context management (turn)
 
     def __init__(self, model: str, effort: str):
         import anthropic
@@ -102,33 +142,85 @@ class AnthropicProvider:
             blocks.append({"type": "tool_result", "tool_use_id": i, "content": content, "is_error": e})
         history.append({"role": "user", "content": blocks})
 
+    def _request(self, system: str, tools: list[dict[str, Any]], history: list[Any]) -> dict[str, Any]:
+        context: dict[str, Any] = {}
+        if not self.context_off:
+            context = {"context_management": self.context_management(tools),
+                       "betas": [self.FALLBACK_BETA, self.COMPACT_BETA, self.CONTEXT_BETA]}
+        return {
+            "model": self.model,
+            "max_tokens": 64000,
+            "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
+            # And the conversation so far: each turn of the tool loop resends
+            # every earlier tool result, read from the cache rather than paid
+            # in full again.
+            "cache_control": {"type": "ephemeral"},
+            "thinking": {"type": "adaptive", "display": "summarized"},
+            "output_config": {"effort": self.effort},
+            "tools": [{**t, "eager_input_streaming": True} for t in tools],
+            "messages": history,
+            "betas": [self.FALLBACK_BETA],
+            "fallbacks": "default",
+            **context,
+        }
+
+    @classmethod
+    def refuses_context(cls, e: Any) -> bool:
+        """A 400 about the context management this provider sends, e.g.
+        claude-haiku-4-5's "does not support the 'compact_20260112' context
+        management strategy" (tried), or a gateway refusing the betas."""
+        text = str(getattr(e, "message", e)).lower()
+        return any(k in text for k in ("context_management", "context management", "compact", "clear_tool_uses",
+                                        cls.CONTEXT_BETA))
+
+    def context_management(self, tools: list[dict[str, Any]]) -> dict[str, Any]:
+        """The ``context_management`` of every request: clear old pictures,
+        then compact the conversation once it is long."""
+        edits: list[dict[str, Any]] = []
+        names = [t["name"] for t in tools]
+        if self.PICTURE_TOOL in names:
+            edits.append({
+                "type": "clear_tool_uses_20250919",
+                "trigger": {"type": "input_tokens", "value": self.PICTURES_TOKENS},
+                "keep": {"type": "tool_uses", "value": self.KEEP_PICTURES},
+                "clear_at_least": {"type": "input_tokens", "value": self.PICTURES_CLEAR_AT_LEAST},
+                "exclude_tools": [n for n in names if n != self.PICTURE_TOOL],
+            })
+        edits.append({
+            "type": "compact_20260112",
+            "trigger": {"type": "input_tokens", "value": self.COMPACT_TOKENS},
+            "instructions": self.COMPACT_INSTRUCTIONS,
+        })
+        return {"edits": edits}
+
     async def turn(self, system: str, tools: list[dict[str, Any]], history: list[Any]) -> AsyncIterator[dict[str, Any]]:
         import anthropic
 
         try:
-            async with self.client.beta.messages.stream(
-                model=self.model,
-                max_tokens=64000,
-                system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
-                # And the conversation so far: each turn of the tool loop
-                # resends every earlier tool result, read from the cache
-                # rather than paid in full again.
-                cache_control={"type": "ephemeral"},
-                thinking={"type": "adaptive", "display": "summarized"},
-                output_config={"effort": self.effort},
-                tools=[{**t, "eager_input_streaming": True} for t in tools],
-                messages=history,
-                betas=[self.FALLBACK_BETA],
-                fallbacks="default",
-            ) as stream:
-                async for event in stream:
-                    if event.type == "content_block_start" and event.content_block.type == "thinking":
-                        yield {"type": "thinking"}
-                    elif event.type == "content_block_delta" and event.delta.type == "text_delta":
-                        yield {"type": "text", "text": event.delta.text}
-                    elif event.type == "content_block_start" and event.content_block.type == "tool_use":
-                        yield {"type": "tool_start", "id": event.content_block.id, "name": event.content_block.name}
-                response = await stream.get_final_message()
+            started = False
+            while True:
+                try:
+                    async with self.client.beta.messages.stream(**self._request(system, tools, history)) as stream:
+                        async for event in stream:
+                            started = True
+                            # A compaction block (the summary, in one delta) is kept in
+                            # the history with the rest of the answer; it shows as thinking.
+                            if event.type == "content_block_start" and event.content_block.type in ("thinking", "compaction"):
+                                yield {"type": "thinking"}
+                            elif event.type == "content_block_delta" and event.delta.type == "text_delta":
+                                yield {"type": "text", "text": event.delta.text}
+                            elif event.type == "content_block_start" and event.content_block.type == "tool_use":
+                                yield {"type": "tool_start", "id": event.content_block.id, "name": event.content_block.name}
+                        response = await stream.get_final_message()
+                    break
+                except anthropic.BadRequestError as e:
+                    if started or self.context_off or not self.refuses_context(e):
+                        raise
+                    # A model or gateway that refuses context management
+                    # (an older model, a proxy that drops betas): go on without it.
+                    self.context_off = True
+                    print(f"exuvia: {self.model} refused server-side context management, so conversations go on "
+                          f"without compaction or clearing old pictures: {e.message}", file=sys.stderr)
         except ValueError as e:  # tool-input JSON the SDK could not parse at all
             history.append({"role": "user", "content": f"(Your last tool call had malformed JSON input: {e}. Please retry.)"})
             yield {"type": "turn_end", "turn": Turn("retry")}
@@ -166,7 +258,20 @@ class AnthropicProvider:
             yield {"type": "turn_end", "turn": Turn("retry")}
             return
         calls = [ToolCall(b.id, b.name, b.input if isinstance(b.input, dict) else None) for b in uses]
+        if not calls and self.compacted_silently(response.content):
+            history.append({"role": "user", "content": self.AFTER_COMPACTION})
+            yield {"type": "turn_end", "turn": Turn("retry")}
+            return
         yield {"type": "turn_end", "turn": Turn("tool_use" if calls else "end", calls)}
+
+    @staticmethod
+    def compacted_silently(content: list[Any]) -> bool:
+        """The answer is a summary and nothing to show: no text, no tool call
+        after the compaction block. Tried on claude-opus-5-5: when the last
+        message asked for an answer, the reply to it after compacting was a
+        thinking block alone, so the person would get no answer."""
+        kinds = [getattr(b, "type", None) for b in content]
+        return "compaction" in kinds and not {"text", "tool_use"} & set(kinds[kinds.index("compaction"):])
 
 
 # -- OpenAI-compatible (OpenRouter, DeepSeek, vLLM, Ollama, …) ------------------
@@ -682,17 +787,36 @@ def _anthropic_chat(endpoint: Endpoint, system: str | None, max_tokens: int, tim
             messages.append({"role": "user", "content": [
                 {"type": "tool_result", "tool_use_id": i, "content": t, "is_error": e} for i, t, e in results
             ]})
-        try:
-            # A plain call, as complete() makes: no thinking, so a tool can be forced.
-            message = client.messages.create(
+
+        def create(choice: Any) -> Any:
+            # A plain call, as complete() makes: no thinking, whatever the agent's settings.
+            return client.messages.create(
                 model=endpoint.model,
                 max_tokens=max_tokens,
                 system=system or anthropic.NOT_GIVEN,
                 messages=messages,
                 tools=[t.wire() for t in tools],
-                tool_choice={"type": "tool", "name": force} if force else anthropic.NOT_GIVEN,
+                tool_choice=choice,
                 timeout=anthropic.NOT_GIVEN if timeout is None else timeout,
             )
+
+        try:
+            try:
+                message = create({"type": "tool", "name": force} if force else anthropic.NOT_GIVEN)
+            except anthropic.BadRequestError as e:
+                # Some models take no forced tool_choice (Opus 5.5 and others answer 400: "tool_choice: type
+                # "tool" and "any" are not supported for this model"): ask in words instead. A model that
+                # answers in text all the same ends the run as "answered in text" (run_tools).
+                if not force or "tool_choice" not in _err_text(e):
+                    raise
+                last = messages[-1]
+                said = last["content"]
+                last["content"] = [
+                    *([{"type": "text", "text": said}] if isinstance(said, str) else said),
+                    {"type": "text", "text": f"This is the last turn. Call only the {force} tool now, with your best answer from what "
+                                             "you have: no other tool will be run."},
+                ]
+                message = create(anthropic.NOT_GIVEN)
         except anthropic.APITimeoutError as e:
             raise LLMError(f"the model did not answer within {timeout:g}s") from e
         except anthropic.APIError as e:
@@ -829,7 +953,8 @@ def run_tools(
 
     ``finish`` names one of ``tools`` whose arguments are the answer: when
     the model calls it (and it does not raise) the run ends, and on the last
-    of ``max_turns`` turns the model is made to call it. Without ``finish``
+    of ``max_turns`` turns the model is made to call it (asked to in words,
+    where a model takes no forced tool call). Without ``finish``
     the answer is the model's final text.
 
     Returns a ``ToolRun``: ``answer`` (the finish tool's arguments, or the
