@@ -21,7 +21,7 @@ from exuvia.pushing import PushError, encode
 from exuvia.server import create_app
 from exuvia.workspace import Workspace
 
-from test_engine import py, run
+from test_engine import py, run, write
 
 TOKEN = "push-test-token"
 PARQUET = {"Content-Type": "application/vnd.apache.parquet"}
@@ -329,6 +329,118 @@ def test_the_api_holds_a_push_and_cascades_from_several(tmp_path):
         assert r["ok"] and r["cascade"] == []
 
 
+GATED_JOINED = """
+import exuvia
+import time
+from pathlib import Path
+
+@exuvia.node()
+def joined(lookup_a, lookup_b, facts):
+    import pandas as pd
+    for _ in range(6000):  # until the test opens the gate
+        if Path("gate").exists():
+            break
+        time.sleep(0.01)
+    return pd.DataFrame({'a': [len(lookup_a)], 'b': [len(lookup_b)], 'f': [len(facts)]})
+"""
+
+
+def gated_star(tmp_path):
+    """``star``, built once from one row each, with ``joined`` then waiting
+    for the gate file each time it runs."""
+    star(tmp_path)
+    write(tmp_path, "joined.py", GATED_JOINED)
+    (tmp_path / "gate").touch()
+    ws = Workspace(tmp_path)
+    for name in ("lookup_a", "lookup_b", "facts"):
+        push(ws, name, frame(1), tmp=tmp_path)
+    (tmp_path / "gate").unlink()
+    return ws
+
+
+async def push_held(ws, tmp_path, name, n):
+    path = tmp_path / f"{name}-{n}.parquet"
+    path.write_bytes(parquet(frame(n)))
+    assert (await ws.push(name, path, "parquet", cascade=False))["status"] == "success"
+
+
+def gated(ws, tmp_path, go):
+    """Run ``go``; however it ends, open the gate and let the runs finish,
+    so a check that fails does not leave joined waiting."""
+
+    async def main():
+        ws.bus.bind(asyncio.get_running_loop())
+        try:
+            await go()
+        finally:
+            (tmp_path / "gate").touch()
+            pending = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+            await asyncio.gather(*pending, return_exceptions=True)
+
+    asyncio.run(main())
+
+
+async def until_running(ws, name, runs):
+    """Until ``name`` has ``runs`` runs and the newest has read its inputs."""
+    for _ in range(3000):
+        got = ws.store.runs_for(name)
+        if len(got) == runs and got[0]["status"] == "running":
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"{name} did not start")
+
+
+def test_a_cascade_leaves_what_a_run_in_flight_brings_up_to_date(tmp_path):
+    """A second cascade with nothing new lists none of the first's nodes:
+    joined is running on the inputs there are, and summary waits for it
+    in the first (#424)."""
+    ws = gated_star(tmp_path)
+    built = {n: len(ws.store.runs_for(n)) for n in ("joined", "summary")}
+
+    async def go():
+        await push_held(ws, tmp_path, "lookup_a", 2)
+        first, task, _ = ws.cascade_from(["lookup_a"])
+        assert first == ["joined", "summary"]
+        await until_running(ws, "joined", built["joined"] + 1)
+        assert ws.cascade_from(["lookup_a", "facts"]) == ([], None, ["joined", "summary"])
+        (tmp_path / "gate").touch()
+        await task
+
+    gated(ws, tmp_path, go)
+    for n in ("joined", "summary"):
+        runs = ws.store.runs_for(n)
+        assert len(runs) == built[n] + 1 and runs[0]["status"] == "success"
+    assert ws.preview("summary", limit=1)["rows"][0] == [2, 1, 1]
+
+
+def test_a_cascade_runs_again_what_started_before_its_input(tmp_path):
+    """joined started before the new facts: it is run again. A run still
+    queued, which has not read its inputs, takes in what comes before it
+    starts, so a third cascade is left to it."""
+    ws = gated_star(tmp_path)
+    built = len(ws.store.runs_for("joined"))
+
+    async def go():
+        await push_held(ws, tmp_path, "lookup_a", 2)
+        _, first, _ = ws.cascade_from(["lookup_a"])
+        await until_running(ws, "joined", built + 1)
+        await push_held(ws, tmp_path, "facts", 5)
+        again, second, up_to_date = ws.cascade_from(["facts"])
+        assert (again, up_to_date) == (["joined", "summary"], [])
+        await asyncio.sleep(0.2)  # the second's joined waits for the first's
+        assert ws.store.runs_for("joined")[0]["status"] == "queued"
+        await push_held(ws, tmp_path, "lookup_b", 3)
+        assert ws.cascade_from(["lookup_b"]) == ([], None, ["joined", "summary"])
+        (tmp_path / "gate").touch()
+        await first
+        await second
+
+    gated(ws, tmp_path, go)
+    assert [r["status"] for r in ws.store.runs_for("joined")[:2]] == ["success", "success"]
+    assert ws.preview("joined", limit=1)["rows"][0] == [2, 3, 5]
+    assert ws.preview("summary", limit=1)["rows"][0] == [2, 3, 5]
+
+
 def test_pushing_and_cascading_need_edit_access():
     from exuvia.server import _needed_role
 
@@ -367,10 +479,15 @@ def test_push_many_from_python_and_the_command_line(served, tmp_path):
     assert out.stdout.splitlines()[-1] == "cascading to joined, summary"
     assert out.stdout.startswith("pushed lookup_a: 5 rows") and "pushed facts: 7 rows" in out.stdout
     # The same data again changes nothing, and says so (#383), once the
-    # cascade above is over (a node still running is not up to date yet).
-    from exuvia.pushing import cascade_from
+    # cascade above is over (a node still running is left to its run, #424).
+    import httpx
 
-    assert cascade_from(url, ["lookup_a", "facts"], token=TOKEN, wait=60)["running"] is False
+    deadline = time.monotonic() + 60
+    while any(r["status"] in ("queued", "running") for r in httpx.get(
+        f"{url}/api/runs", headers={"Authorization": f"Bearer {TOKEN}"}
+    ).raise_for_status().json()):
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
     out = subprocess.run([sys.executable, "-m", "exuvia.cli", "push", *files, "--url", url],
                          capture_output=True, text=True, env=env)
     assert out.returncode == 0, out.stderr

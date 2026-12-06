@@ -836,7 +836,8 @@ exuvia push model_scores scores.csv --url https://exuvia.example.com/p/research 
   nodes downstream show `stale` and keep their last output, all built from
   the earlier inputs. A push's answer lists the nodes downstream it started
   (`cascade`); `POST /api/cascade` and `push_many` list those too, and
-  those downstream that were already up to date and left alone
+  those downstream that were already up to date, or that a run already
+  going on the same inputs will bring up to date, and are left alone
   (`up_to_date`), so pushing unchanged data starts nothing and says so.
   `POST /api/run` names, for each node it found `cached`,
   the run that made its output (`cached: {node: {output_from, trigger,

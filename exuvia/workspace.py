@@ -1188,17 +1188,29 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin):
         run does from one node. Only what is not fresh runs, so naming a
         node whose output did not change costs nothing. Returns the nodes the
         run takes in, its task (None when there are none), and the nodes
-        downstream that were already up to date and are left as they are.
+        downstream that were already up to date, or that a run in flight
+        brings up to date, and are left as they are.
         KeyError: no such node."""
         self.graph = self.project.load()
         for name in names:
             if name not in self.graph.nodes:
                 raise KeyError(f"no node named {name}")
         downstream = sorted(self._cascade_set(list(names)) - set(names))
-        status = self.status(params) if downstream else {}
+        resolved = self.resolve_params(params) if downstream else {}
+        status = self.status(resolved) if downstream else {}
         # As run() plans: a fresh node is left alone (one below a stale node
-        # is stale too, so it is taken in).
-        targets = [n for n in downstream if status[n]["state"] != "fresh"]
+        # is stale too, so it is taken in). So is one a run in flight will
+        # bring up to date (#424), unless something it reads is run here or
+        # something run here reads it (that run would not wait for it).
+        stale = [n for n in downstream if status[n]["state"] != "fresh"]
+        held = {n for n in stale if (n, status[n]["params_key"]) in self._inflight}
+        while True:
+            targets = [n for n in stale if n not in held]
+            gone = {d for t in targets for d in self.graph.upstream(t) if d in held}
+            gone |= {n for n in held if not self._in_flight_covers(n, resolved, status, set(targets))}
+            if not gone:
+                break
+            held -= gone
         up_to_date = [n for n in downstream if n not in targets]
         if not targets:
             return [], None, up_to_date
@@ -1210,6 +1222,45 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin):
             self.run(targets, params=params, trigger="cascade", pull_upstream=False, cascade=False), context=context
         )
         return targets, task, up_to_date
+
+    def _in_flight_covers(
+        self, name: str, params: dict[str, Any], status: dict[str, dict[str, Any]], targets: set[str]
+    ) -> bool:
+        """Whether ``name``'s run in flight makes the output a cascade asked
+        for now would. It must run ``name`` for these parameters, and either
+        not have read its inputs yet (it reads them once what it waits for in
+        its own batch has ended, and is cached or runs on what is there
+        then), or be running on the code and the inputs there are now. Not
+        when anything it reads runs here, or is in flight in another batch
+        (or at all, once it has read them): that output comes after it."""
+        g = self.graph
+        run_id = self._inflight.get((name, status[name]["params_key"]))
+        run = self.store.run(run_id) if run_id else None
+        if run is None or run_id in self._cancelled:
+            return False
+        if (run.get("params") or {}) != self.partitioned_params(name, params):
+            return False
+        deps = g.upstream(name)
+        # A run is in _executing from before it reads its inputs; they are
+        # recorded with its status "running" (_execute).
+        started = run_id in self._executing
+        if started and not (
+            run["status"] == "running" and same_code(run, g.nodes[name])
+            and (run.get("inputs") or {}) == {d: status[d]["artifact_id"] for d in deps}
+        ):
+            return False
+        for d in deps:
+            if d in targets:
+                return False
+            other = self._inflight.get((d, status[d]["params_key"]))
+            if other is None:
+                continue
+            if started:
+                return False
+            dep_run = self.store.run(other)
+            if dep_run is None or dep_run["batch_id"] != run["batch_id"]:
+                return False
+        return True
 
     async def _wait_to_retry(self, run_id: str, delay: float) -> bool:
         """Sleep before a retry. False when the run was cancelled meanwhile."""
