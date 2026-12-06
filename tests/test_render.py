@@ -192,7 +192,7 @@ def test_a_view_that_failed_or_was_turned_away_is_not_drawn(browser, site):
     base, _ = site
     with pytest.raises(RuntimeError, match=r"did not render \(runtime error\)"):
         render.render_view(f"{base}/fail", {}, 592)
-    with pytest.raises(RuntimeError, match="the page answered 401"):
+    with pytest.raises(RuntimeError, match="the page answered 401: the browser was not let in .*EXUVIA_API_TOKEN"):
         render.render_view(f"{base}/locked", {}, 592)
 
 

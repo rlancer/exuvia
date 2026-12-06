@@ -1743,7 +1743,10 @@ sends the email, so the run never waits. A chart takes a fraction of a
 second. On a hub the browser gets in with a share link to that one project,
 read-only, that lasts five minutes and is revoked once the picture is taken
 (it shows among the project's links meanwhile); a single project with
-`EXUVIA_API_TOKEN` lets it in with the token. A DevTools port has no
+`EXUVIA_API_TOKEN` lets it in with the token. A single project served
+with `EXUVIA_AUTH=headers` has no way to let the browser in unless
+`EXUVIA_API_TOKEN` is set too: without it the email goes with its link and
+no picture, and the run's log says the page answered 401. A DevTools port has no
 password of its own: keep it on a private network, reachable from the
 server only. A view's npm packages come from the server too (see
 [npm packages for views](#npm-packages-for-views)), so the browser needs to

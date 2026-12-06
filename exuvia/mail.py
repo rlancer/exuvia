@@ -1300,7 +1300,9 @@ def render_access(ws: "Workspace") -> tuple[dict[str, str], Callable[[], None]]:
     """The headers that let the browser (render.py) open this project's pages, and what
     to do once it has. A hub gives a short-lived share link to the one
     project (Workspace.render_access, hub.py); a single project with an API
-    token gives that token; one without auth needs nothing."""
+    token gives that token; one without auth needs nothing. One with
+    ``EXUVIA_AUTH=headers`` and no token has nothing to give: the page
+    answers 401 and render.py says why."""
     access = getattr(ws, "render_access", None)
     if access is not None:
         return access()

@@ -55,6 +55,12 @@ PHASE = (
     "(() => { const el = document.querySelector('[data-view-phase]');"
     " return el ? el.getAttribute('data-view-phase') : null; })()"
 )
+# What lets the browser into a page (mail.render_access), for an error that
+# says it was not.
+LET_IN = (
+    "a hub lets it in with a short-lived share link, a single project with its EXUVIA_API_TOKEN; "
+    "with EXUVIA_AUTH=headers and no EXUVIA_API_TOKEN it has no way in"
+)
 # How tall a frame's content is. The root's box, not its scrollHeight, which
 # is never less than the window: the root holds its children's margins.
 CONTENT_HEIGHT = (
@@ -349,8 +355,10 @@ def render_view(
                 p = e["params"]
                 if e["method"] == "Network.responseReceived" and p.get("type") == "Document" and p.get("frameId") == main:
                     status = p["response"]["status"]
+                    if status in (401, 403):
+                        raise RuntimeError(f"the page answered {status}: the browser was not let in ({LET_IN})")
                     if status >= 400:
-                        raise RuntimeError(f"the page answered {status} (is the browser let in? see render.py)")
+                        raise RuntimeError(f"the page answered {status}")
                     break
             deadline = time.monotonic() + PAGE_TIMEOUT
             phase = None
