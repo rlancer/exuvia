@@ -11,7 +11,8 @@ Every change goes out on the project's event stream as
 ``{"type": "presence", "sessions": [...]}``, the whole list, so a page never
 has to ask. Each entry is who the session is (the signed-in person's name and
 user id, or none: a hub nobody signs in to, a share link, ``exuvia serve``),
-what it is on, and when it came.
+what it is on, and when it came. Changes that come together (a restart
+reconnects every tab at once) go out as one list, ANNOUNCE_S after the first.
 
 It lives in the process, beside the event bus it rides on: a hub run as
 several replicas sees, on each, the tabs whose streams that replica serves.
@@ -32,6 +33,8 @@ from . import auth
 # longer or stranger is not one.
 MAX_SESSION = 64
 MAX_NODE = 128
+# How long the announcement of a change waits for others to go out with it.
+ANNOUNCE_S = 0.25
 
 
 def valid_session(session: str | None) -> bool:
@@ -58,8 +61,11 @@ class _Session:
 @dataclass
 class Presence:
     publish: Callable[[dict[str, Any]], None]
+    # How long an announcement waits for more changes to go out with it (0: not at all).
+    delay: float = ANNOUNCE_S
     _sessions: dict[str, _Session] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
+    _pending: threading.Timer | None = None
 
     @staticmethod
     def _who() -> tuple[str | None, str | None, bool]:
@@ -125,4 +131,20 @@ class Presence:
             return sorted((s.as_dict(k) for k, s in self._sessions.items()), key=lambda d: (d["since"], d["session"]))
 
     def _announce(self) -> None:
+        """Send the list; with ``delay``, once for every change in that time:
+        when 300 tabs joined at once, each join sent the whole list to every
+        tab, and the work grew with the cube of the tabs."""
+        if self.delay <= 0:
+            self._send()
+            return
+        with self._lock:
+            if self._pending is not None:
+                return  # one is on its way, and will carry this change
+            self._pending = timer = threading.Timer(self.delay, self._send)
+            timer.daemon = True
+        timer.start()
+
+    def _send(self) -> None:
+        with self._lock:
+            self._pending = None
         self.publish({"type": "presence", "sessions": self.sessions()})

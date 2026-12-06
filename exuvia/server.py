@@ -386,6 +386,25 @@ def _sse(event: dict[str, Any]) -> str:
     return f"data: {json.dumps(event, default=str)}\n\n"
 
 
+def _sse_shared(event: dict[str, Any]) -> str:
+    """``_sse`` for an event of the bus, which hands the same dict to every
+    open stream: the last events' text is kept, so each is serialized once,
+    not once per tab (a presence list to 300 tabs was 300 dumps of it)."""
+    kept = _SSE_KEPT.get(id(event))
+    if kept is not None and kept[0] is event:
+        return kept[1]
+    text = _sse(event)
+    _SSE_KEPT[id(event)] = (event, text)  # holding the event keeps its id from being reused
+    if len(_SSE_KEPT) > 256:
+        with suppress(KeyError, RuntimeError):  # another app's loop trimmed it first (tests run several)
+            del _SSE_KEPT[next(iter(_SSE_KEPT))]
+    return text
+
+
+# _sse_shared's last events and their text, oldest first.
+_SSE_KEPT: dict[int, tuple[dict[str, Any], str]] = {}
+
+
 class _ClosingStream(StreamingResponse):
     """A StreamingResponse that closes its generator when the response ends.
     Starlette cancels the sending task when the client goes; if that lands
@@ -1733,7 +1752,7 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
                     get = asyncio.ensure_future(q.get())
                     await asyncio.wait({get, stop}, timeout=15, return_when=asyncio.FIRST_COMPLETED)
                     if get.done():
-                        yield _sse(get.result())
+                        yield _sse_shared(get.result())
                     else:
                         get.cancel()
                         if not closing.is_set():

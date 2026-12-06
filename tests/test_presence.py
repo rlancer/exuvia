@@ -27,7 +27,7 @@ BOB = Identity(user="bob", email="bob@example.com", method="headers", uid="u-bob
 @pytest.fixture
 def heard():
     events: list[dict] = []
-    return events, Presence(events.append)
+    return events, Presence(events.append, delay=0)  # each change announced at once
 
 
 def test_a_session_is_here_while_its_stream_is_open(heard):
@@ -252,3 +252,42 @@ def test_an_event_stream_cleans_up_when_the_client_goes_mid_send():
         return list(done)  # before the loop's shutdown closes what is left
 
     assert asyncio.run(respond()) == ["left"]
+
+
+def test_changes_that_come_together_are_announced_once():
+    """A restart reconnects every tab at once: each join sent the whole list
+    to every tab, so the work grew with the cube of the tabs. Changes within
+    ``delay`` of the first go out as one list."""
+    import time
+
+    events: list[dict] = []
+    p = Presence(events.append, delay=0.1)
+    for i in range(50):
+        p.join(f"tab-{i}")
+    p.update("tab-3", "nums", False)
+    deadline = time.time() + 5
+    while not events and time.time() < deadline:
+        time.sleep(0.02)
+    time.sleep(0.2)
+    assert len(events) == 1 and len(events[0]["sessions"]) == 50
+    assert events[0]["sessions"][3]["node"] == "nums"
+    p.leave("tab-0")
+    deadline = time.time() + 5
+    while len(events) < 2 and time.time() < deadline:
+        time.sleep(0.02)
+    assert len(events) == 2 and len(events[1]["sessions"]) == 49
+
+
+def test_an_event_for_every_stream_is_serialized_once(monkeypatch):
+    """The bus hands one dict to every open stream: its text is made once."""
+    from exuvia import server
+
+    made: list[dict] = []
+    sse = server._sse
+    monkeypatch.setattr(server, "_sse", lambda e: made.append(e) or sse(e))
+    event = {"type": "presence", "sessions": [{"session": "tab-a"}]}
+    texts = {server._sse_shared(event) for _ in range(300)}
+    assert texts == {sse(event)} and len(made) == 1
+    same = {"type": "presence", "sessions": [{"session": "tab-a"}]}  # equal, but another event
+    server._sse_shared(same)
+    assert len(made) == 2
