@@ -66,6 +66,11 @@ lost when the session ends.
   data.
 - **Report** the issues you opened or commented on, with their links, when
   you finish.
+- **In a round of issue fixes** (`/fix-issues`,
+  `.claude/commands/fix-issues.md`) the rule is stricter: what is small is
+  fixed in the round, not filed, and only what was seen to happen and is
+  too large for the round becomes an issue. The round ends with fewer open
+  issues than it began with.
 
 ## Publishing videos to YouTube
 
