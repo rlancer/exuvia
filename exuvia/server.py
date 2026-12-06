@@ -386,6 +386,25 @@ def _sse(event: dict[str, Any]) -> str:
     return f"data: {json.dumps(event, default=str)}\n\n"
 
 
+def _sse_shared(event: dict[str, Any]) -> str:
+    """``_sse`` for an event of the bus, which hands the same dict to every
+    open stream: the last events' text is kept, so each is serialized once,
+    not once per tab (a presence list to 300 tabs was 300 dumps of it)."""
+    kept = _SSE_KEPT.get(id(event))
+    if kept is not None and kept[0] is event:
+        return kept[1]
+    text = _sse(event)
+    _SSE_KEPT[id(event)] = (event, text)  # holding the event keeps its id from being reused
+    if len(_SSE_KEPT) > 256:
+        with suppress(KeyError, RuntimeError):  # another app's loop trimmed it first (tests run several)
+            del _SSE_KEPT[next(iter(_SSE_KEPT))]
+    return text
+
+
+# _sse_shared's last events and their text, oldest first.
+_SSE_KEPT: dict[int, tuple[dict[str, Any], str]] = {}
+
+
 class _ClosingStream(StreamingResponse):
     """A StreamingResponse that closes its generator when the response ends.
     Starlette cancels the sending task when the client goes; if that lands
@@ -1252,20 +1271,24 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
     async def cascade_from(body: CascadeReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         """Run what is downstream of all of ``nodes`` at once, as their own
         new outputs would have: one cascade after several related pushes
-        made with ``cascade=false``. Fresh nodes are served from cache.
+        made with ``cascade=false``. ``cascade`` lists the nodes it started,
+        ``up_to_date`` those downstream that were fresh and are left alone.
         ``wait`` (seconds) waits for it and reports as ``POST /api/run``
         does."""
         ws = ctx.ws
-        if not body.nodes:
+        nodes = list(dict.fromkeys(body.nodes))
+        if not nodes:
             raise HTTPException(400, "name the nodes to cascade from")
-        for n in body.nodes:
+        for n in nodes:
             _need(ws, n)
         params = resolve_params(ws, body.params)
         try:
-            targets, task = ws.cascade_from(body.nodes, params)
+            targets, task, up_to_date = ws.cascade_from(nodes, params)
         except KeyError as e:
             raise HTTPException(404, str(e.args[0])) from e
-        out: dict[str, Any] = {"ok": True, "nodes": body.nodes, "cascade": targets, "params": params}
+        out: dict[str, Any] = {
+            "ok": True, "nodes": nodes, "cascade": targets, "up_to_date": up_to_date, "params": params,
+        }
         if body.wait is None or task is None:
             return out
         finals = await _await_run(task, body.wait)
@@ -1718,6 +1741,7 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
         ws = ctx.ws
         q = ws.bus.subscribe()
         here = session if presence.valid_session(session) else None
+        by_link = ws.presence.by_link()  # what this tab may see of the others (presence.py)
 
         # Ends when the server shuts down: uvicorn waits for every open
         # response, and this one is open for as long as a tab is (serving.py).
@@ -1727,13 +1751,22 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
             stop = asyncio.ensure_future(closing.wait())
             get: asyncio.Future[dict[str, Any]] | None = None
             joined = bool(here) and ws.presence.join(here)
+            own = here if joined else None
             try:
-                yield _sse({"type": "hello", "presence": ws.presence.sessions()})
+                yield _sse({"type": "hello", "presence": ws.presence.shown(ws.presence.sessions(), by_link=by_link, own=own)})
                 while not closing.is_set() and not await request.is_disconnected():
+                    # A tab whose connection died without closing (a laptop
+                    # asleep) stops its heartbeat: any stream takes it off.
+                    ws.presence.sweep()
                     get = asyncio.ensure_future(q.get())
                     await asyncio.wait({get, stop}, timeout=15, return_when=asyncio.FIRST_COMPLETED)
                     if get.done():
-                        yield _sse(get.result())
+                        event = get.result()
+                        if by_link and event.get("type") == "presence":
+                            # Its own text: what a link visitor may see of the list (presence.py).
+                            yield _sse({**event, "sessions": ws.presence.shown(event["sessions"], by_link=True, own=own)})
+                        else:
+                            yield _sse_shared(event)
                     else:
                         get.cancel()
                         if not closing.is_set():
@@ -1751,7 +1784,7 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
     @r.get("/presence")
     def presence_list(ctx: Ctx = Depends(get_ctx)) -> list[dict[str, Any]]:
         """Who has the workbench open, on which node (presence.py)."""
-        return ctx.ws.presence.sessions()
+        return ctx.ws.presence.shown(ctx.ws.presence.sessions(), by_link=ctx.ws.presence.by_link())
 
     @r.post("/presence")
     def presence_update(body: PresenceReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
@@ -1860,9 +1893,10 @@ APP_SCOPE = "exuvia.app"
 
 def _shown_path(request: Request) -> str:
     """The path in the browser's address bar: on an app's host the hub
-    routes ``/`` as ``/p/<project>/``, and a redirect has to go back to ``/``."""
+    routes ``/`` as ``/p/<project>/``, and a redirect has to go back to ``/``.
+    Always one leading slash: ``//host/`` in a Location is another site."""
     app = request.scope.get(APP_SCOPE)
-    return (app["path"] if app else request.url.path) or "/"
+    return "/" + (app["path"] if app else request.url.path).lstrip("/\\")
 
 
 def _token_ok(request: Request, api_token: str) -> bool:
@@ -2973,10 +3007,10 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
     async def lifespan(_: FastAPI):
         hub.start()  # the runners every project shares warm now, not at the first run
         if SCHEDULER == "internal":
-            # Each workspace runs its own schedule loop, so every project has
-            # to be loaded. With an external scheduler they load on demand.
-            for pid in hub.ids():
-                await hub.get(pid)
+            # Each workspace runs its own schedule loop, so every project
+            # with a schedule is loaded, in the background; the others, and
+            # all of them with an external scheduler, load on first use.
+            hub.start_loading_scheduled()
         async with hub_mcp.running(), project_mcp.running():
             yield
         await hub.close()

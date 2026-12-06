@@ -13,7 +13,7 @@ describe("barLayout", () => {
   });
 
   it("then the buttons' words, then the counts", () => {
-    expect(barLayout(700, editor)).toEqual({ toggleLabels: false, buttonLabels: false, counts: true });
+    expect(barLayout(750, editor)).toEqual({ toggleLabels: false, buttonLabels: false, counts: true });
     expect(barLayout(450, editor)).toEqual({ toggleLabels: false, buttonLabels: false, counts: false });
     expect(barLayout(300, editor)).toEqual({ toggleLabels: false, buttonLabels: false, counts: false });
   });
@@ -29,7 +29,20 @@ describe("barLayout", () => {
   });
 
   it("keeps more words for a viewer, who has no buttons", () => {
-    expect(barLayout(700, { states: 3, buttons: false, toggle: true })).toEqual({ toggleLabels: true, buttonLabels: true, counts: true });
+    expect(barLayout(750, { states: 3, buttons: false, toggle: true })).toEqual({ toggleLabels: true, buttonLabels: true, counts: true });
+  });
+
+  it("counts the tabs as measured, Timeline's new posts included (#394)", () => {
+    // 600px: tabs with a Timeline badge, two states and an editor's buttons leave no room for the counts.
+    const has = { states: 2, buttons: true, toggle: true, tabs: 340 };
+    const l = barLayout(600, has);
+    expect(l.counts).toBe(false);
+    expect(barWidth(l, has)).toBeLessThanOrEqual(600);
+    expect(barWidth(l, has)).toBeGreaterThan(barWidth(l, { ...has, tabs: 240 }));
+  });
+
+  it("assumes the four tabs until they are measured", () => {
+    expect(barLayout(600, { states: 2, buttons: true, toggle: true }).counts).toBe(false);
   });
 
   it("counts more states as wider", () => {

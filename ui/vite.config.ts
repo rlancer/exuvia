@@ -40,6 +40,6 @@ export default defineConfig({
   build: {
     outDir: "../exuvia/static",
     emptyOutDir: true,
-    chunkSizeWarningLimit: 2500,
+    chunkSizeWarningLimit: 1000,
   },
 });

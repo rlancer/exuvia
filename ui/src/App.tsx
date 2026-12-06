@@ -23,13 +23,11 @@ import { useParamChange } from "./views/params";
 import type { Params } from "./views/protocol";
 import { useAccess, ViewOnlyBanner } from "./Access";
 import { Canvas } from "./Canvas";
-import { Inspector, Overview } from "./Inspector";
+import { Overview } from "./Overview";
 import { SidePanel, SideRail, type AgentHandle, type SideTab } from "./AgentPanel";
-import { HistoryBrowser, HistoryRail } from "./History";
-import { TagBrowser } from "./Tags";
 import type { OpenView } from "./Views";
-import { FileTree, HelperEditor } from "./Files";
-import { DocsPage, useDocs, type DocLinkHandlers } from "./Doc";
+import { FileTree } from "./Files";
+import { useDocs, type DocLinkHandlers } from "./Doc";
 import { projectOpener, ViewOpenContext, ViewPageContext, type ViewPage } from "./views/frame";
 import { TimelinePage, useNewPosts, type TimelineFilter } from "./Timeline";
 import { codeGroup, DownloadMenu } from "./Export";
@@ -53,6 +51,9 @@ import { movedFrom, oneOf, usePersisted } from "./ui/usePersisted";
 import { PresenceFaces } from "./Presence";
 import { onNode, others as othersOf, SESSION_ID, type PresenceSession } from "./presence";
 import { useAwake } from "./awake";
+import { shareProject } from "./share";
+import type { Posted } from "./Inspector";
+import { publishPageEvent } from "./pageEvents";
 
 /** `#env` opens the Environment dialog; `#env=<NAME>` on that variable (the
  * link request_secret gives, so a person sets a secret the agent asked for). */
@@ -76,6 +77,17 @@ const ProjectSettings = lazy(() => import("./ProjectSettings").then((m) => ({ de
 const Notebook = lazy(() => import("./Notebook").then((m) => ({ default: m.Notebook })));
 const ViewCheck = lazy(() => import("./ViewCheck"));
 const ViewTasks = lazy(() => import("./ViewTask"));
+// What has an editor (CodeMirror) is fetched when first shown too: a node in
+// the inspector, a helper, the documents, the code's history and its tags.
+// The first screen (the canvas, the overview, the agent) has none but the
+// overview's query box, which fetches its own (Overview.tsx).
+const loadInspector = () => import("./Inspector");
+const Inspector = lazy(() => loadInspector().then((m) => ({ default: m.Inspector })));
+const HelperEditor = lazy(() => import("./HelperEditor").then((m) => ({ default: m.HelperEditor })));
+const DocsPage = lazy(() => import("./DocsPage").then((m) => ({ default: m.DocsPage })));
+const HistoryBrowser = lazy(() => import("./History").then((m) => ({ default: m.HistoryBrowser })));
+const HistoryRail = lazy(() => import("./History").then((m) => ({ default: m.HistoryRail })));
+const TagBrowser = lazy(() => import("./Tags").then((m) => ({ default: m.TagBrowser })));
 
 const embed = new URLSearchParams(location.search).has("embed");
 
@@ -127,8 +139,8 @@ export function Workbench() {
   const [cfg, setCfg] = useState<{ ai_enabled: boolean; model: string } | null>(null);
   const [selected, setSelected] = useState<string | null>(start.node ?? null);
   const [logs, setLogs] = useState<Record<string, string>>({});
-  // Counts the "timeline" events: a run's posts are kept a moment after the run is seen to finish.
-  const [postTick, setPostTick] = useState(0);
+  // The "timeline" events, per node: a run's posts are kept a moment after the run is seen to finish.
+  const [posted, setPosted] = useState<Record<string, Posted>>({});
   const [flash, setFlash] = useState<Record<string, number>>({});
   const [newOpen, setNewOpen] = useState(false);
   // The agent panel: as it was left, else open where there is room beside the graph.
@@ -231,12 +243,15 @@ export function Workbench() {
   // The run parameters the graph is shown and run at, where not their defaults (GraphParams.tsx).
   const [graphOverrides, setGraphOverrides] = useState<Params>({});
   const overridesRef = useRef<Params>({});
-  const refresh = useCallback(() => api.project(overridesRef.current).then(setProject).catch(() => {}), []);
+  // Each snapshot shares with the one before what did not change (share.ts): a node that didn't change is the
+  // object it was, so its card and its notebook cell are not drawn again for another node's run.
+  const takeProject = useCallback((p: Project) => setProject((prev) => shareProject(prev, p)), []);
+  const refresh = useCallback(() => api.project(overridesRef.current).then(takeProject).catch(() => {}), [takeProject]);
   const changeGraphParams = useParamChange(graphOverrides, (next, p) => {
     overridesRef.current = next;
     setGraphParams(next);
     setGraphOverrides(next);
-    setProject(p);
+    takeProject(p);
   });
   // A replay over a parameter's values: its progress, under Parameters.
   const [backfill, setBackfill] = useState<Backfill | null>(null);
@@ -264,8 +279,10 @@ export function Workbench() {
     es.onerror = () => setConn(false);
     es.onmessage = (m) => {
       const e = JSON.parse(m.data);
+      // The agent panel follows a turn running elsewhere on this stream, not one of its own (pageEvents.ts).
+      publishPageEvent(e);
       if (e.type === "graph" || e.type === "run" || e.type === "timeline" || e.type === "hello") refreshSoon();
-      if (e.type === "timeline") setPostTick((n) => n + 1);
+      if (e.type === "timeline" && e.node) setPosted((p) => ({ ...p, [e.node]: { n: (p[e.node]?.n ?? 0) + 1, run: e.run_id ?? null } }));
       if (e.type === "log") setLogs((l) => ({ ...l, [e.run_id]: (l[e.run_id] ?? "") + e.text }));
       if (e.type === "packages" || e.type === "hello") refreshPkgs();
       if (e.type === "env" || e.type === "hello") refreshEnv();
@@ -293,10 +310,15 @@ export function Workbench() {
 
   // Say what this tab is on: the node selected, and whether it has unsaved edits to it.
   // Before the stream's first hello the server doesn't know the tab yet (a 409): the hello says it again.
+  // Said again every 30 s (exuvia/presence.py HEARTBEAT_S): a tab not heard from for 90 s is taken off the list,
+  // since a connection that died without closing (a laptop asleep) can leave its stream open for minutes.
   useEffect(() => {
-    if (!hello) return;
-    api.presence(SESSION_ID, selected, editingNode && !!selected).catch(() => {});
-  }, [hello, selected, editingNode]);
+    if (!hello || !awake) return; // an idle tab has let go of its stream: it is not here
+    const say = () => api.presence(SESSION_ID, selected, editingNode && !!selected).catch(() => {});
+    say();
+    const beat = setInterval(say, 30_000);
+    return () => clearInterval(beat);
+  }, [hello, awake, selected, editingNode]);
 
   useEffect(() => {
     if (!rerun.length || !pkgs) return;
@@ -335,6 +357,18 @@ export function Workbench() {
   useEffect(() => {
     if (project?.name) document.title = `${project.name} · exuvia`;
   }, [project?.name]);
+  // Once the first screen is drawn, the inspector's piece is fetched while the page is idle, so a node picked shows at once.
+  const loaded = !!project;
+  useEffect(() => {
+    if (!loaded) return;
+    const get = () => void loadInspector().catch(() => {});
+    if (typeof requestIdleCallback === "function") {
+      const id = requestIdleCallback(get, { timeout: 3000 });
+      return () => cancelIdleCallback(id);
+    }
+    const t = setTimeout(get, 500);
+    return () => clearTimeout(t);
+  }, [loaded]);
   const sel = nodes.find((n) => n.name === selected) ?? null;
   // Changes whenever any node's or view's code does: the history lists are read again.
   const codeTick = useMemo(
@@ -415,12 +449,14 @@ export function Workbench() {
   const phone = useMediaQuery("(max-width: 560px)");
   // The project's bar shows the richest layout that fits its width (barLayout.ts).
   const [barRef, barPx] = useWidth<HTMLDivElement>();
+  const [tabsRef, tabsPx] = useWidth<HTMLElement>();
   const countedStates = COUNTED.filter((s) => counts[s]).length;
   const fit = barLayout(barPx, {
     states: mode === "graph" ? countedStates : 0,
     buttons: canEdit && mode === "graph",
     toggle: mode === "graph" && nodes.length > 0 && !phone,
     params: mode === "graph" && !!project?.params.length,
+    tabs: tabsPx,
   });
   const sheet = useMediaQuery("(max-width: 1100px)");
   const openNode = (name: string) => {
@@ -649,7 +685,7 @@ export function Workbench() {
             <div {...stylex.props(styles.main)}>
               {/* The project's bar: its two faces, and what the graph is doing and can be told to do. */}
               <div ref={barRef} {...stylex.props(styles.bar, styles.workBar)}>
-                <TabList role="tablist" value={mode === "views" || mode === "graph" || mode === "doc" || mode === "timeline" ? mode : ""} onChange={(v) => (v === "timeline" ? openTimeline(timelineFilter) : setMode(v as Mode))} xstyle={[styles.modes, phone && styles.modesScroll]}>
+                <TabList ref={tabsRef} role="tablist" value={mode === "views" || mode === "graph" || mode === "doc" || mode === "timeline" ? mode : ""} onChange={(v) => (v === "timeline" ? openTimeline(timelineFilter) : setMode(v as Mode))} xstyle={[styles.modes, phone && styles.modesScroll]}>
                   <Tab value="graph" label="Graph" />
                   <Tab value="views" label="Views" endContent={project?.views.length && !phone ? <Badge label={project.views.length} /> : undefined} />
                   <Tab value="doc" label="Docs" endContent={docs?.length && !phone ? <Badge label={docs.length} /> : undefined} />
@@ -762,18 +798,22 @@ export function Workbench() {
                   onOpenDoc={(path) => setMode("doc", path)}
                 />
               ) : mode === "doc" && project ? (
-                <DocsPage
-                  project={project}
-                  dark={dark}
-                  open={docPath}
-                  onPick={(path) => setMode("doc", path)}
-                  onOpenNode={openNode}
-                  onOpenView={openView}
-                  onOpenDoc={(path) => setMode("doc", path)}
-                />
+                <Suspense fallback={<div {...stylex.props(styles.wide)} />}>
+                  <DocsPage
+                    project={project}
+                    dark={dark}
+                    open={docPath}
+                    onPick={(path) => setMode("doc", path)}
+                    onOpenNode={openNode}
+                    onOpenView={openView}
+                    onOpenDoc={(path) => setMode("doc", path)}
+                  />
+                </Suspense>
               ) : mode === "helper" && helper && project ? (
                 <section {...stylex.props(styles.wide)}>
-                  <HelperEditor key={helper} path={helper} project={project} dark={dark} onClose={toGraph} onOpenNode={(name) => { openNode(name); setShowCode((n) => n + 1); }} />
+                  <Suspense fallback={null}>
+                    <HelperEditor key={helper} path={helper} project={project} dark={dark} onClose={toGraph} onOpenNode={(name) => { openNode(name); setShowCode((n) => n + 1); }} />
+                  </Suspense>
                 </section>
               ) : mode === "history" ? (
                 <section {...stylex.props(styles.wide)}>
@@ -787,6 +827,7 @@ export function Workbench() {
                     {tag && <Button size="sm" variant="ghost" label="All history" tooltip="Every saved version of the code" onClick={() => setTag(null)} />}
                     <IconButton variant="ghost" size="sm" label="Close the history" tooltip="Close and go back to the graph" icon={<IconClose />} onClick={toGraph} />
                   </div>
+                  <Suspense fallback={null}>
                   {tag ? (
                     <TagBrowser
                       key={tag}
@@ -802,6 +843,7 @@ export function Workbench() {
                   ) : (
                     <HistoryBrowser filter={{}} tick={codeTick} dark={dark} layout="side" path={rev?.path} rev={rev?.id} deletedFilter onRestored={() => refresh()} />
                   )}
+                  </Suspense>
                 </section>
               ) : mode === "schedule" ? (
                 <Suspense fallback={<div {...stylex.props(styles.wide)} />}>
@@ -839,7 +881,8 @@ export function Workbench() {
                         {project && <Canvas project={project} selected={selected} flash={flash} dark={dark} onSelect={setSelected} onOpenView={openView} onOpenPosts={(node) => openTimeline({ node, stage: null })} />}
                       </ReactFlowProvider>
                     )}
-                    {project && nodes.length === 0 && (
+                    {/* Only over a canvas with nothing on it: a view's card would sit under the text. */}
+                    {project && nodes.length === 0 && project.views.length === 0 && (
                       <div {...stylex.props(styles.emptyCanvas)}>
                         <EmptyState
                           xstyle={styles.emptyCard}
@@ -881,12 +924,13 @@ export function Workbench() {
                   ) : (
                   <section {...stylex.props(styles.pane)}>
                     {sel ? (
+                      <Suspense fallback={null}>
                       <Inspector
                         key={sel.name}
                         node={sel}
                         nodes={nodes}
                         logs={logs}
-                        postTick={postTick}
+                        posted={posted[sel.name]}
                         dark={dark}
                         aiEnabled={aiOn}
                         onAskAI={askAI}
@@ -899,6 +943,7 @@ export function Workbench() {
                         present={onNode(present, sel.name)}
                         onEditing={setEditingNode}
                       />
+                      </Suspense>
                     ) : (
                       <Overview nodes={nodes} onSelect={setSelected} onCollapse={() => setInspectorKept("closed")} down={sheet} />
                     )}
@@ -926,6 +971,7 @@ export function Workbench() {
                 onTab={setSideTab}
                 files={<FileTree project={project} current={treeCurrent} onOpen={openFile} />}
                 history={
+                  <Suspense fallback={null}>
                   <HistoryRail
                     tick={codeTick}
                     tagTick={tagTick}
@@ -934,6 +980,7 @@ export function Workbench() {
                     currentTag={mode === "history" ? tag : null}
                     onOpenTag={openTag}
                   />
+                  </Suspense>
                 }
                 settings={
                   <Suspense fallback={null}>

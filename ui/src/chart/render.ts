@@ -5,10 +5,11 @@
 // a view. Built by `bun run build` into exuvia/static/chart/chart.js.
 import * as vega from "vega";
 import * as vegaLite from "vega-lite";
+import { inlineOnly } from "./inlineOnly";
 
 async function exuviaChart(spec: vegaLite.TopLevelSpec, scale = 2): Promise<string> {
   const compiled = vegaLite.compile(spec).spec;
-  const view = new vega.View(vega.parse(compiled), { renderer: "none" });
+  const view = new vega.View(vega.parse(compiled), { renderer: "none", loader: inlineOnly(vega.loader()) });
   try {
     return await view.toImageURL("png", scale);
   } finally {

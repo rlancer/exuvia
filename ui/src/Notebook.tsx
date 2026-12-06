@@ -17,7 +17,8 @@ import { chartedPart, NodeChart, OutputPicker, useNodePreview, useOutputPart, us
 import { OutputChartPick, OutputRows, useOutputTable } from "./OutputTable";
 import { PAGE_ROWS } from "./rowWindow";
 import { notebook, type Cell, type Section } from "./notebookOrder";
-import { ago, fmtNum } from "./util";
+import { fmtNum } from "./util";
+import { Ago } from "./clock";
 import { failed } from "./toast";
 import { IconChevronRight, IconCode, IconCollapse, IconContents, IconDoc, IconLayers, IconPlay, IconUncollapse, IconWindow } from "./icons";
 import { DocMarkdown, useDocs } from "./Doc";
@@ -107,9 +108,18 @@ export function Notebook(props: {
     [onEdit],
   );
 
-  const register = (id: string) => (el: HTMLElement | null) => {
-    if (el) cells.current.set(id, el);
-    else cells.current.delete(id);
+  // One callback per entry, kept: a new one on every render would draw every (memo'd) cell again.
+  const refs = useRef(new Map<string, (el: HTMLElement | null) => void>());
+  const register = (id: string) => {
+    let r = refs.current.get(id);
+    if (!r) {
+      r = (el: HTMLElement | null) => {
+        if (el) cells.current.set(id, el);
+        else cells.current.delete(id);
+      };
+      refs.current.set(id, r);
+    }
+    return r;
   };
 
   // The contents: beside the notebook where there is room (open by itself on a
@@ -551,6 +561,8 @@ const NodeCell = memo(function NodeCell(props: {
   const busy = node.state === "running" || node.state === "queued";
   const status = statusOf(node.state);
   const problem = node.parse_error || (node.state === "failed" || node.state === "error" ? node.reason : null);
+  const meta = [node.rows != null ? `${fmtNum(node.rows)} rows` : null, node.output_kind === "multi" ? `${node.schema?.length ?? 0} outputs` : null].filter(Boolean);
+  const finished = !busy && !!node.finished_at;
   const ref = (e: HTMLElement | null) => {
     setEl(e);
     props.cellRef(e);
@@ -576,9 +588,9 @@ const NodeCell = memo(function NodeCell(props: {
           {node.state}
         </Text>
         <Text type="supporting" color="secondary" hasTabularNumbers maxLines={1} xstyle={styles.meta}>
-          {[node.rows != null ? `${fmtNum(node.rows)} rows` : null, node.output_kind === "multi" ? `${node.schema?.length ?? 0} outputs` : null, busy ? null : ago(node.finished_at)]
-            .filter(Boolean)
-            .join(" · ")}
+          {meta.join(" · ")}
+          {/* When it last ran, kept true by the clock without drawing the cell again. */}
+          {finished ? <>{meta.length ? " · " : ""}<Ago ts={node.finished_at} /></> : null}
         </Text>
         <span {...stylex.props(styles.grow)} />
         {canEdit && (

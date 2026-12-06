@@ -50,6 +50,11 @@ class PushError(RuntimeError):
     """The push did not happen, or the data it sent could not be read."""
 
 
+class UnreadablePush(ValueError):
+    """The server could not read what was pushed. Its message is the
+    reader's error, its type name first, as a run's error reads."""
+
+
 def max_bytes() -> int:
     try:
         mb = float(os.environ.get("EXUVIA_PUSH_MAX_MB", "") or DEFAULT_MAX_MB)
@@ -80,19 +85,24 @@ def save_pushed(path: Path, fmt: str, out_dir: Path) -> dict[str, Any]:
     exactly as a node's return value is (runner.save_artifact). Blocking."""
     from .runner import save_artifact
 
-    if fmt == "parquet":
-        # Read as Arrow, so its column types are stored as they are (see
-        # runner._as_frame); a file pandas wrote with an index still goes
-        # through pandas there, as it always has.
-        import pyarrow.parquet as pq
-
-        value: Any = pq.read_table(path)
-    elif fmt == "json":
-        value = json.loads(Path(path).read_text(encoding="utf-8"))
-        if value is None:
-            raise ValueError("the JSON is null: nothing to store")
-    else:
+    if fmt not in FORMATS:
         raise ValueError(f"format must be parquet or json, not {fmt!r}")
+    try:
+        if fmt == "parquet":
+            # Read as Arrow, so its column types are stored as they are (see
+            # runner._as_frame); a file pandas wrote with an index still goes
+            # through pandas there, as it always has.
+            import pyarrow.parquet as pq
+
+            value: Any = pq.read_table(path)
+        else:
+            value = json.loads(Path(path).read_text(encoding="utf-8"))
+    except Exception as e:  # noqa: BLE001 - any reader's error, without the server's path
+        # The upload sits in a temporary file on the server: its path means
+        # nothing to whoever pushed, and says where the server keeps projects.
+        raise UnreadablePush(f"{type(e).__name__}: {str(e).replace(str(path), 'the pushed file')}") from None
+    if value is None:
+        raise ValueError("the JSON is null: nothing to store")
     return save_artifact(value, out_dir)
 
 
@@ -205,7 +215,8 @@ def cascade_from(
     """Run what is downstream of all of ``nodes`` on the exuvia at ``url``,
     in one cascade (``POST /api/cascade``): after pushing them with
     ``cascade=False``. ``wait``: seconds to wait for it, to have its report.
-    Returns the server's answer (``cascade``: the nodes it runs)."""
+    Returns the server's answer (``cascade``: the nodes it runs;
+    ``up_to_date``: those downstream already fresh, left alone)."""
     from .remote import Unreachable
 
     body: dict[str, Any] = {"nodes": list(nodes)}
@@ -245,7 +256,8 @@ def push_many(
     """Push several related push nodes' outputs (``{node: value}``, each
     value as for ``push``), then cascade once from all of them, so nothing
     downstream runs on half-updated inputs. Returns ``{"runs": {node: run},
-    "cascade": [the nodes downstream it started]}``. A push that fails
+    "cascade": [the nodes downstream it started], "up_to_date": [those
+    downstream that were already fresh]}``. A push that fails
     raises PushError before the cascade, naming the ones already recorded:
     push again (unchanged data makes the same output and costs nothing)."""
     if not values:
@@ -259,7 +271,7 @@ def push_many(
             done = f" ({', '.join(runs)} already pushed, nothing cascaded)" if runs else ""
             raise PushError(f"{node}: {e}{done}") from None
     answer = cascade_from(url, list(runs), params=params, token=token, allow_http=allow_http)
-    return {"runs": runs, "cascade": answer.get("cascade", [])}
+    return {"runs": runs, "cascade": answer.get("cascade", []), "up_to_date": answer.get("up_to_date", [])}
 
 
 def cancel_run(url: str, run_id: str, *, token: str | None = None, allow_http: bool = False) -> None:

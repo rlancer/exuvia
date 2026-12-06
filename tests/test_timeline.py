@@ -156,6 +156,24 @@ def test_posts_from_runs_someone_asked_for_are_hidden_unless_asked_for(tmp_path)
         assert nodes["alerts"]["posted"]["count"] == 1
 
 
+def test_a_cascade_posts_as_the_run_that_set_it_off(tmp_path):
+    ws = Workspace(project(tmp_path))
+    scheduled(ws)
+    # level run by hand: alerts reruns as a cascade, and its post is hidden
+    # like the manual run's own would be, under that run's trigger.
+    (tmp_path / "level.txt").write_text("8", encoding="utf-8")
+    run(ws, ["level"], force={"level"})
+    assert ws.store.runs_for("alerts")[0]["trigger"] == "cascade"
+    shown = timeline.listing(ws)["posts"]
+    assert [p["markdown"] for p in shown] == ["**level** is 7"]
+    mine = timeline.listing(ws, by_hand=True)["posts"]
+    assert [(p["markdown"], p["trigger"], p["by_hand"]) for p in mine][0] == ("**level** is 8", "manual", True)
+    # A schedule's cascade posts to everyone.
+    (tmp_path / "level.txt").write_text("9", encoding="utf-8")
+    run(ws, ["level"], force={"level"}, trigger="schedule")
+    assert [(p["markdown"], p["trigger"]) for p in timeline.listing(ws)["posts"]][0] == ("**level** is 9", "cascade")
+
+
 def test_filters_and_pages(tmp_path):
     root = project(tmp_path)
     with TestClient(create_app(root)) as client:
@@ -279,6 +297,34 @@ def test_the_agent_reads_the_timeline(tmp_path):
     ok, text, _ = asyncio.run(call("read_timeline", {"node": "nope"}))
     assert not ok
     assert "## Timeline" in agent.instructions() and "exuvia.post" in agent.instructions()
+
+
+def test_the_agent_pages_back_through_the_timeline(tmp_path):
+    """read_timeline's ``next_before`` reads every post once, a page at a
+    time, though a run's posts are a microsecond apart."""
+    import time
+
+    agent = Agent(Workspace(project(tmp_path)))
+    now = time.time()
+    rows = [
+        {"id": f"{run}{seq}", "run_id": run, "node": "alerts", "seq": seq, "trigger": "schedule",
+         "created_at": now - hours * 3600 - seq * 1e-6, "body": f"{run} {seq}"}
+        for run, hours, n in (("a", 0, 3), ("b", 1, 4), ("c", 2, 1)) for seq in range(n)
+    ]
+    agent.ws.store.add_posts(rows)
+    seen, args = [], {"limit": 2}
+    for _ in range(10):
+        ok, text, _ = asyncio.run(agent._call("read_timeline", args))
+        got = json.loads(text)
+        assert ok, text
+        seen += [p["id"] for p in got["posts"]]
+        if not got["more"]:
+            assert "next_before" not in got
+            break
+        args = {"limit": 2, "before": got["next_before"]}
+    assert seen == [r["id"] for r in rows]
+    ok, text, _ = asyncio.run(agent._call("read_timeline", {"before": "last week"}))
+    assert not ok and "before" in text
 
 
 def test_a_database_from_before_the_timeline_gets_its_table(tmp_path):

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextvars
 import difflib
 import html
 import inspect
@@ -29,7 +30,7 @@ from .envvars import EnvError
 from .npm import NpmError
 from .npm import declared as npm_declared
 from .packages import PackagesError, agent_mode, missing_package
-from .project import NODE_NAME, NODE_SUFFIXES, README, coerce_param, doc_path, doc_summary
+from .project import NODE_NAME, NODE_SUFFIXES, README, VIEW_DIR, _hash, coerce_param, doc_path, doc_summary
 from .report import log_tail, node_report
 from .workspace import VIEW_STEP_ACTIONS, Workspace, acting_as, check_view_steps
 
@@ -66,7 +67,8 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "handler": "_tool_write_node",
         "description": (
             "Create or overwrite a node file. `source` is the complete file contents. "
-            "Returns the parsed deps or a parse error. Writing does not run the node; call run_node after."
+            "Returns the parsed deps or a parse error. Writing does not run the node; call run_node after. "
+            "Refused when the file was saved since you last read it."
         ),
         "input_schema": {
             "type": "object",
@@ -209,7 +211,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "when it was posted; `not_fresh` lists read nodes that were out of date then). The project's "
             "record of what its analysis said, run by run: read it before answering what changed or what the "
             "project reported. Posts from runs someone asked for (by hand, the agent, the API) are left out "
-            "unless `by_hand`."
+            "unless `by_hand`. `more: true` means older posts follow: pass `next_before` as `before` for them."
         ),
         "input_schema": {
             "type": "object",
@@ -218,6 +220,10 @@ TOOL_SPECS: list[dict[str, Any]] = [
                 "stage": {"type": "string", "description": "only posts of this stage's nodes"},
                 "since": {"type": "string", "description": "only posts from this time on: an ISO date or date and time (UTC)"},
                 "by_hand": {"type": "boolean", "description": "include posts from runs someone asked for"},
+                "before": {
+                    "type": "string",
+                    "description": "only posts older than this: the `next_before` of the answer before, to read the next page",
+                },
                 "limit": {"type": "integer", "description": "how many posts, default 20, at most 100"},
             },
             "additionalProperties": False,
@@ -626,7 +632,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "headless browser the server draws email pictures with (EXUVIA_RENDER_URL). Use it once a view "
             "renders, to see what rendering without an error does not show: an empty chart, overlapping labels, "
             "a table cut off, colors that vanish in dark mode, a layout that breaks at a phone's width. The "
-            "whole view, as tall as it is (up to 4000 px), unless `height` asks for just the first screen. "
+            "whole view, as tall as it is (up to 2000 px), unless `height` asks for just the first screen. "
             "`params` sets the view's run parameters (as its link does). The picture comes back as an image "
             "(`images` over HTTP); a model that takes no images gets only the text. Without a browser set up on "
             "the server it says so: then interact_view and read_view_log are how to check the view."
@@ -689,7 +695,8 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "handler": "_tool_run_node",
         "description": (
             "Run a node (and any stale upstream nodes). Returns the error and log tail on failure; on success "
-            "the output schema, row count and first rows (`parts`, by name, for several outputs). `params` "
+            "the output schema, row count and first rows (`parts`, by name, for several outputs), and `emails`: "
+            "what became of each `exuvia.email`, as read_run says. `params` "
             "overrides run parameters for this run (e.g. {\"as_of\": \"2026-03-02\"} to replay a past date). "
             "`full_refresh` (partitioned nodes only) rebuilds the output from empty. It waits up to "
             "`wait_seconds` (default 240, at most 900; 0 returns at once); a run still going then comes back as "
@@ -1090,7 +1097,12 @@ VIEW_TOOLS = frozenset(t["name"] for t in TOOL_SPECS if t["handler"] == "_view_t
 
 RUNS_LIMIT = 100
 SHOT_WIDTH = 1024  # screenshot_view's default width, CSS pixels
-SHOT_MAX = 4000  # and the most it takes for either side
+# The most screenshot_view takes for either side: the model API refuses a
+# request with more than 20 images when one is larger, and the pictures stay
+# in a conversation's history (they are not taken out again: changing an
+# earlier turn would undo the prompt cache and the model's kept thinking).
+SHOT_MAX = 2000
+SHOT_BYTES = 3_750_000  # and the largest PNG: 5 MB as base64, the API's limit for one image
 RUN_LOG_LINES = 200
 RUN_WAIT_DEFAULT = 240  # seconds run_node waits: under the ~300 s idle timeout of common MCP clients
 RUN_WAIT_MAX = 900  # the stdio relay's own timeout (mcp_server.REMOTE_TIMEOUT)
@@ -1111,13 +1123,96 @@ def _leading_rows(rows: list[dict[str, Any]], budget: int) -> list[dict[str, Any
     return kept
 
 
-def _clipped(text: str) -> str:
-    """``text`` within ANSWER_MAX characters, saying where it was cut, so a
-    model never reads JSON that stops mid-value without a word."""
-    if len(text) <= ANSWER_MAX:
+# Longest JSON answer of any tool, in characters (run_node and query_data
+# keep to ANSWER_MAX); a longer one is cut by _fit to whole items.
+TOOL_ANSWER_MAX = 40000
+# How to get what a cut answer left out, by tool.
+CUT_HINTS = {
+    "run_node": "query_data reads the output, read_run the whole log",
+    "list_runs": "ask for a smaller `limit`, or one node's runs with `name`",
+    "read_run": "a smaller `log_lines` shows less of the log",
+    "read_timeline": "ask for a smaller `limit`, or one node or stage, and page back with `before`",
+    "list_nodes": "read_node and query_data show one node at a time",
+    "list_revisions": "read_revision shows one version",
+    "list_packages": "leave out `environment`",
+    "read_tag": "read_tag with `path` shows one file",
+}
+LOG_KEYS = ("log_tail", "log", "printed")  # strings whose end matters more than their start
+
+
+def _largest(holder: dict[str, Any], whole: dict[int, Any]) -> list[Any]:
+    """[size, parent, key, path] of the largest list (not in ``whole``) or
+    long string in ``holder["answer"]``, by its length as JSON; [] if none."""
+    best: list[Any] = []
+
+    def walk(parent: Any, key: Any, path: str) -> None:
+        v = parent[key]
+        if isinstance(v, dict):
+            for k in v:
+                walk(v, k, f"{path}.{k}" if path else str(k))
+            return
+        if isinstance(v, list):
+            for i in range(len(v)):
+                walk(v, i, f"{path}[{i}]")
+            if not v or id(v) in whole:
+                return
+        elif not isinstance(v, str) or len(v) <= 100:
+            return
+        size = len(json.dumps(v))
+        if not best or size > best[0]:
+            best[:] = [size, parent, key, path]
+
+    walk(holder, "answer", "")
+    return best
+
+
+def _fit(value: Any, limit: int, more: str = "") -> str:
+    """``value`` as JSON within ``limit`` characters. One that is longer is cut
+    where it is largest, a list to its first items and a string to its start
+    (a log to its end), until it fits; the JSON stays whole, and a line after
+    it says what was cut and ``more``: how to get the rest. A model never reads
+    JSON that stops mid-value."""
+    text = json.dumps(value, default=str)
+    if len(text) <= limit:
         return text
-    keep = ANSWER_MAX - 80
-    return text[:keep] + f"\n(cut at {keep} of {len(text)} characters)"
+    holder = {"answer": json.loads(text)}  # a copy to cut, of plain values
+    room = limit - 400  # for the note
+    cut: dict[str, list[Any]] = {}  # path -> [kept, of] or [kept, of, "first" | "last"] for a string
+    whole: dict[int, Any] = {}  # lists down to one item too large itself (kept, so ids stay theirs): cut inside it
+    for _ in range(200):
+        excess = len(json.dumps(holder["answer"])) - room
+        best = _largest(holder, whole) if excess > 0 else []
+        if not best:
+            break
+        _, parent, key, path = best
+        path = path or "the answer"
+        v = parent[key]
+        if isinstance(v, list):
+            keep, dropped = len(v), 0
+            while keep > 1 and dropped < excess:
+                keep -= 1
+                dropped += len(json.dumps(v[keep])) + 2
+            if keep == len(v):  # one item, too large itself: cut inside it
+                whole[id(v)] = v
+                continue
+            parent[key] = v[:keep]
+            if keep == 1:
+                whole[id(parent[key])] = parent[key]
+            cut.setdefault(path, [0, len(v)])[0] = keep
+        else:
+            tail = key in LOG_KEYS
+            if path in cut:  # cut before: without its mark
+                v = v[1:] if tail else v[:-1]
+            encoded = len(json.dumps(v))  # escapes make it longer than the string
+            keep = max(int((encoded - excess - 20) * len(v) / encoded), 0)
+            parent[key] = ("…" + v[len(v) - keep:]) if tail else (v[:keep] + "…")
+            cut.setdefault(path, [0, len(v), "last" if tail else "first"])[0] = keep
+    said = [
+        f"`{path}` to its {how[0]} {kept} of {of} characters" if how else f"`{path}` to its first {kept} of {of} items"
+        for path, (kept, of, *how) in cut.items()
+    ]
+    more = f". For the rest, {more}" if more else ""
+    return json.dumps(holder["answer"]) + f"\n(cut to fit {limit} characters: {'; '.join(said)}{more})"
 
 
 def _report_text(report: dict[str, Any]) -> str:
@@ -1138,8 +1233,7 @@ def _report_text(report: dict[str, Any]) -> str:
             if len(shown) < len(h["head"]):
                 h["head_note"] = f"the first {len(shown)} of {len(h['head'])} rows: they are wide; query_data reads more"
                 h["head"] = shown
-        text = json.dumps(report, default=str)
-    return _clipped(text)
+    return _fit(report, ANSWER_MAX, CUT_HINTS["run_node"])
 
 
 def _utc(ts: Any) -> str | None:
@@ -1147,6 +1241,17 @@ def _utc(ts: Any) -> str | None:
     if not isinstance(ts, (int, float)):
         return None
     return datetime.fromtimestamp(ts, UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def _cursor(ts: float) -> str:
+    """A post's time as ISO 8601 UTC to the microsecond, at or just before
+    it: read_timeline's ``before`` for the page after the post. (A run's
+    posts are a microsecond apart, so ``_utc``'s seconds would skip some.)"""
+    us = int(ts * 1_000_000)
+    when = datetime.fromtimestamp(us / 1_000_000, UTC)
+    if when.timestamp() > ts:  # rounded up past the post: it would come again
+        when = datetime.fromtimestamp((us - 1) / 1_000_000, UTC)
+    return when.isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
 def _run_summary(run: dict[str, Any]) -> dict[str, Any]:
@@ -1270,7 +1375,7 @@ def rolling_vol(returns):
 - Runs you did not start (a schedule, a cascade, someone else): list_runs shows them, and read_run gives one run's error and log. A run that outlasts run_node's wait comes back `running`: follow it with read_run, never another run_node. Nodes that take minutes should `print(..., flush=True)` their progress, so the log shows how far they got.
 - Add a `chart` when a node's output is naturally visual (time series, distributions, rankings).
 - Imports go inside the function or at module top; available packages: {packages}; list_packages with `environment: true` lists every installed package. Do not pip install. A package that is not listed goes in the project's `pyproject.toml` under `[project] dependencies`, which exuvia installs from: {packages_how}
-- Only delete or rename nodes when asked. Keep edits minimal: change part of a node, helper, view file or document with edit_node / edit_file / edit_view_file / edit_doc (exact string replacement; the result shows the diff) rather than resending the whole file.
+- Only delete or rename nodes when asked. Keep edits minimal: change part of a node, helper, view file or document with edit_node / edit_file / edit_view_file / edit_doc (exact string replacement; the result shows the diff) rather than resending the whole file. A whole-file write (write_node, write_file, write_doc, write_view_file) is refused when someone saved the file since you last read it: read it again and make your change on what is there now.
 - Every save of a node, view file, `lib/` helper, document or config file is kept as a revision: list_revisions and read_revision show old code, restore_node, restore_view_file and restore_doc bring a version back. A tag names the whole project's code at one save, like a git tag: list_tags, and read_tag to compare one with the code now. Create or delete a tag only when the user asks.
 - For anything about exuvia this guide does not cover (the `exuvia` command line and its options, updating exuvia, deploying it, hubs, auth and tokens, executors, package indexes, the HTTP API, MCP setup), read `docs` before you answer or act: it is the documentation of the installed version. Do not answer those from memory, and do not guess at commands or flags. `version` says which exuvia is running and the command that updates it; update only when the user asks.
 - The code's history as git commits (to browse, keep on GitHub or back up) is the `exuvia mirror` command, run in the user's own terminal so it pushes with their own git sign-in. Read `docs` with topic `The history in git`, then give them the command for this project: `--url` with the project's address (`<hub>/p/<project>` on a hub; ask if you don't know it), `--remote` or `--github`, and their agent token in `EXUVIA_API_TOKEN`. Run it yourself only with a shell on their machine and when asked. Never ask for or write a git token.
@@ -1294,11 +1399,11 @@ def rolling_vol(returns):
 ## Timeline
 - A Python node publishes to the project's timeline while it runs with `exuvia.post(markdown, view="<view>")` (SQL nodes can't): a threshold crossed, a data problem worked around, a weekly summary. Post only when there is something to say (an `if` around the call): a scheduled node that posts every run fills the timeline with noise. A post is kept only if its run succeeds, and a node served from cache posts nothing new; at most 10 posts per run, 64 KB each; `[[node:…]]` and `[[view:…]]` links work.
 - `view=` shows the view under the post pinned to the outputs and code of that run, so it keeps showing what it showed: give the posting node every node that view reads as a parameter, so it runs after them.
-- Posts from runs someone asked for (by hand, you, the API) are hidden by default, so trying a node out does not post to everyone: to see what a node posts, run it and read_timeline with `by_hand`. Before answering what changed or what the project reported lately, read_timeline rather than guessing from the current outputs.
+- Posts from runs someone asked for (by hand, you, the API), and from the cascade such a run sets off downstream, are hidden by default, so trying a node out does not post to everyone: to see what a node posts, run it and read_timeline with `by_hand`. Before answering what changed or what the project reported lately, read_timeline rather than guessing from the current outputs.
 
 ## Email
 - A Python node emails while it runs: `exuvia.email(to, subject, markdown, view="<view>", picture=False, attach={"top.csv": df})`. The Markdown becomes an HTML email (tables, `[[node:…]]` and `[[view:…]]` links). `exuvia.table(df, limit=20)` writes a table as Markdown; `exuvia.chart(df, spec)` (Vega-Lite without `data`) and `exuvia.image(png_bytes_or_figure, alt=...)` return the Markdown for a picture in it. `view=` adds a button that opens the view at the run's parameters, and `picture=True` also draws the view above it. Pictures need the server's render browser (a chart also draws with vl-convert); without it the email goes with `alt` text or the link alone. `attach` takes tables as `.csv`, `.xlsx`, `.parquet` or `.json` by file name, text, bytes, or a JSON-able value as `.json`.
-- Like a post, an email is sent only if its run succeeds, and not from cache: put it in the node that reads everything it reports on, with a schedule, and behind an `if` for alerts. Only runs exuvia starts on its own (schedule, cascade) and `exuvia run` email `to`; a run you or the user start sends a `[test]` copy to the signed-in user alone (but a node downstream that it sets off runs as a cascade, and emails `to`), and a live refresh or a backfill sends nothing. read_run's `emails` says what became of each: queued, accepted, failed (with `error`) or not_sent (with why, e.g. email is off on the server).
+- Like a post, an email is sent only if its run succeeds, and not from cache: put it in the node that reads everything it reports on, with a schedule, and behind an `if` for alerts. Only runs exuvia starts on its own (schedule, cascade) and `exuvia run` email `to`; a run you or the user start sends a `[test]` copy to the signed-in user alone, and so does the cascade it sets off downstream (a cascade after a schedule or a push emails `to`), and a live refresh or a backfill sends nothing. read_run's `emails` says what became of each: queued, accepted, failed (with `error`) or not_sent (with why, e.g. email is off on the server).
 
 ## Stages
 - A stage is one step of the graph (ingest, features, models, reports): a labelled region on the canvas that collapses into one card with the stage's combined state, and a section of the Notebook layout (its `description` is the section's text). Stages live in exuvia.json, so arranging them never makes an output stale. When a graph grows past about ten nodes, or the user asks, set_stage its nodes by what each step is for, and put each new node in its stage.
@@ -1372,6 +1477,12 @@ def _input_problem(schema: dict[str, Any], args: Any) -> str | None:
     return None
 
 
+# Who is calling a tool, for the versions it has seen (Agent.seen): a chat of
+# the built-in agent, or an outside caller (its origin and the person signed in).
+_reader: contextvars.ContextVar[str] = contextvars.ContextVar("exuvia_agent_reader", default="")
+SEEN_MAX = 5000  # versions remembered, the oldest forgotten first
+
+
 class Agent:
     def __init__(self, ws: Workspace, command: str = "serve"):
         self.ws = ws
@@ -1386,6 +1497,10 @@ class Agent:
         # The people's outside MCP servers (agent_mcp.py), set by the server
         # that hosts this agent; None: the agent has exuvia's tools only.
         self.mcp: McpServers | None = None
+        # The version (hash, None: not there) of each file each reader last read
+        # or wrote through these tools, so a write over a save made since is
+        # refused, as a PUT with a stale ``base`` is (_changed_since_read).
+        self.seen: dict[tuple[str, ...], str | None] = {}
 
     @property
     def enabled(self) -> bool:
@@ -1396,22 +1511,36 @@ class Agent:
         return self.provider.label if self.provider else ""
 
     # -- tools ---------------------------------------------------------------
-    async def call_tool(self, name: str, args: Any, origin: str = "agent") -> tuple[bool, str, dict[str, Any]]:
+    async def call_tool(
+        self, name: str, args: Any, origin: str = "agent", reader: str | None = None
+    ) -> tuple[bool, str, dict[str, Any]]:
         """Run one tool for any caller: this agent's loop, an MCP client
         (``exuvia mcp``) or ``POST /api/tools/{name}``. Inputs are validated
         first, and a bad input or a crash comes back as a failed result, so
         the caller's model can read it and try again. Code changed and nodes
-        run are recorded as ``origin``'s."""
+        run are recorded as ``origin``'s. ``reader`` names the caller whose
+        reads a write is checked against (default: ``origin`` and the person
+        signed in)."""
         problem = _validate(name, args)
         if problem:
             return False, f"INVALID_INPUT: {problem}", {}
+        token = _reader.set(reader or f"{origin}:{auth.current_id() or ''}")
         try:
-            return await self._call(name, args, origin)
+            ok, text, extra = await self._call(name, args, origin)
         except Exception as e:  # noqa: BLE001 - surface tool crashes to the model, not the user
             return False, (
                 f"{type(e).__name__}: {e}\n\n(An unexpected error inside exuvia. If your input was valid, "
                 "this is a bug: tell the user and offer to report it with `report_issue`.)"
             ), {}
+        finally:
+            _reader.reset(token)
+        if len(text) > TOOL_ANSWER_MAX and text[:1] in "[{":
+            # A long JSON answer is cut to whole items, saying so, never mid-value.
+            try:
+                text = _fit(json.loads(text), TOOL_ANSWER_MAX, CUT_HINTS.get(name, "ask for less"))
+            except ValueError:
+                pass
+        return ok, text, extra
 
     async def _call(self, name: str, args: dict[str, Any], origin: str = "agent") -> tuple[bool, str, dict[str, Any]]:
         """Returns (ok, text-for-model, ui-extra). Code the tool changes is
@@ -1425,6 +1554,46 @@ class Agent:
             return False, f"unknown tool {name}", {}
         out = getattr(self, spec["handler"])(name, args, origin)
         return await out if inspect.isawaitable(out) else out
+
+    # -- what each reader has seen --------------------------------------------
+    def _saw(self, key: tuple[str, ...], source: str | None) -> None:
+        """The caller has read (or written) ``source`` of file ``key``; None: it is gone."""
+        k = (_reader.get(), *key)
+        self.seen.pop(k, None)
+        self.seen[k] = None if source is None else _hash(source)
+        while len(self.seen) > SEEN_MAX:
+            del self.seen[next(iter(self.seen))]
+
+    def _read_it(self, key: tuple[str, ...], now: str | None) -> bool:
+        """Whether the caller last saw file ``key`` as ``now``, or never read it."""
+        k = (_reader.get(), *key)
+        return k not in self.seen or self.seen[k] == (None if now is None else _hash(now))
+
+    def _changed_since_read(self, key: tuple[str, ...], now: str | None, label: str, **which: str) -> str | None:
+        """Why a whole-file write must not replace ``now``: someone saved
+        (or deleted) the file since the caller last read it, as a PUT with a
+        stale ``base`` is refused. None when the caller saw this version, or
+        never read the file (a write that means to replace whatever is there)."""
+        if self._read_it(key, now):
+            return None
+        if now is None:
+            return f"{label} not written: it was deleted since you last read it. Ask the user before writing it again."
+        rev = self.ws.store.code_revision_of(_hash(now), **which)
+        by = f" by {rev['author']}" if rev and rev.get("author") else ""
+        return (
+            f"{label} not written: it was saved{by} since you last read it, and this would replace that save. "
+            "Read it again and make your change on what is there now (an edit tool changes only part of it)."
+        )
+
+    def _edit_note(self, key: tuple[str, ...], before: str, after: str, label: str) -> dict[str, Any]:
+        """After an edit (a replacement, safe on any version): the caller has
+        seen the result if it had seen what the edit started from, and is
+        told when it had not."""
+        if self._read_it(key, before):
+            self._saw(key, after)
+            return {}
+        return {"note": f"{label} had been saved by someone else since you last read it: your edit went into "
+                        "that version. Read it again before writing it whole."}
 
     def _tool_list_nodes(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
         ws = self.ws
@@ -1449,16 +1618,24 @@ class Agent:
     def _tool_read_node(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
         ws = self.ws
         try:
-            return True, ws.project.source(args["name"]), {"node": args["name"]}
+            source = ws.project.source(args["name"])
         except KeyError:
             return False, f"no node named {args['name']}", {}
+        self._saw(("node", args["name"]), source)
+        return True, source, {"node": args["name"]}
 
     def _tool_write_node(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
         ws = self.ws
-        with ws.editing():
-            ws.project.write_node(args["name"], args["source"], args["kind"])
+        node = args["name"]
+        with ws.editing():  # check and write under one hold
+            now = ws.project.source(node) if ws.project.path_for(node) is not None else None
+            stale = self._changed_since_read(("node", node), now, node, node=node)
+            if stale:
+                return False, stale, {"node": node}
+            ws.project.write_node(node, args["source"], args["kind"])
             ws.reload()
-        return self._node_written(args["name"], {"written": args["name"]})
+            self._saw(("node", node), ws.project.source(node))
+        return self._node_written(node, {"written": node})
 
     def _tool_edit_node(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
         ws = self.ws
@@ -1473,8 +1650,9 @@ class Agent:
                 return False, f"{node} not changed: {error}", {"node": node}
             ws.project.write_node(node, after, NODE_SUFFIXES[path.suffix])
             ws.reload()
+            note = self._edit_note(("node", node), before, ws.project.source(node), node)
         rel = path.relative_to(ws.project.root).as_posix()
-        return self._node_written(node, {"edited": node, "replacements": count}, edit_diff(before, after, rel))
+        return self._node_written(node, {"edited": node, "replacements": count, **note}, edit_diff(before, after, rel))
 
     def _node_written(
         self, node: str, out: dict[str, Any], diff: str | None = None
@@ -1499,6 +1677,7 @@ class Agent:
             except KeyError:
                 return False, f"no node named {args['name']}", {}
             ws.reload()
+        self._saw(("node", args["name"]), None)
         return True, f"deleted {args['name']}", {}
 
     def _tool_read_revision(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
@@ -1529,6 +1708,7 @@ class Agent:
             ws.restore_node(args["name"], args["hash"])
         except KeyError as e:
             return False, str(e.args[0]), {}
+        self._saw(("node", args["name"]), ws.project.source(args["name"]))
         return True, f"restored {args['name']} to version {args['hash']}", {"node": args["name"]}
 
     def _tool_list_files(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
@@ -1539,12 +1719,16 @@ class Agent:
         ws = self.ws
         path = args["path"]
         try:
+            key = ("file", path)
             if name == "read_file":
                 info = ws.read_helper(path)
+                self._saw(key, info["source"])
                 used = f"# used by: {', '.join(info['used_by']) or 'no node yet'}\n"
                 return True, used + info["source"], {"file": path}
             if name == "delete_file":
-                return True, json.dumps(ws.delete_helper(path)), {}
+                result = ws.delete_helper(path)
+                self._saw(key, None)
+                return True, json.dumps(result), {}
             if name == "edit_file":
                 with ws.editing():  # read and write under one hold
                     before = ws.read_helper(path)["source"]
@@ -1552,9 +1736,19 @@ class Agent:
                     if error:
                         return False, f"{path} not changed: {error}", {"file": path}
                     result = ws.write_helper(path, after)
-                result = {**result, "replacements": count, "diff": edit_diff(before, after, path)}
+                    note = self._edit_note(key, before, ws.read_helper(path)["source"], path)
+                result = {**result, "replacements": count, "diff": edit_diff(before, after, path), **note}
             else:
-                result = ws.write_helper(path, args["source"])
+                with ws.editing():  # check and write under one hold
+                    try:
+                        now: str | None = ws.read_helper(path)["source"]
+                    except KeyError:
+                        now = None
+                    stale = self._changed_since_read(key, now, path, path=path)
+                    if stale:
+                        return False, stale, {"file": path}
+                    result = ws.write_helper(path, args["source"])
+                    self._saw(key, ws.read_helper(path)["source"])
         except ValueError as e:
             return False, str(e), {}
         except KeyError:
@@ -1572,11 +1766,15 @@ class Agent:
         try:
             if name == "read_doc":
                 info = ws.read_doc(path)
+                self._saw(("doc", info["path"]), info["source"])
                 return True, info["source"], {"doc": info["path"]}
             if name == "delete_doc":
-                return True, json.dumps(ws.delete_doc(path)), {}
+                result = ws.delete_doc(path)
+                self._saw(("doc", result["deleted"]), None)
+                return True, json.dumps(result), {}
             if name == "restore_doc":
                 info = ws.restore_doc(path, args["hash"])
+                self._saw(("doc", info["path"]), info["source"])
                 return True, f"restored {info['path']} to version {args['hash']}", {"doc": info["path"]}
             if name == "edit_doc":
                 with ws.editing():  # read and write under one hold
@@ -1586,9 +1784,21 @@ class Agent:
                     if error:
                         return False, f"{info['path']} not changed: {error}", {"doc": info["path"]}
                     result = ws.write_doc(path, after)
-                result = {**result, "replacements": count, "diff": edit_diff(before, after, result["path"])}
+                    saved = ws.read_doc(result["path"])["source"]
+                    note = self._edit_note(("doc", result["path"]), before, saved, result["path"])
+                result = {**result, "replacements": count, "diff": edit_diff(before, after, result["path"]), **note}
             else:
-                result = ws.write_doc(path, args["source"])
+                with ws.editing():  # check and write under one hold
+                    rel = ws.project.doc_file(path)[0]
+                    try:
+                        now: str | None = ws.read_doc(rel)["source"]
+                    except KeyError:
+                        now = None
+                    stale = self._changed_since_read(("doc", rel), now, rel, path=rel)
+                    if stale:
+                        return False, stale, {"doc": rel}
+                    result = ws.write_doc(path, args["source"])
+                    self._saw(("doc", rel), ws.read_doc(rel)["source"])
         except ValueError as e:
             return False, str(e), {}
         except KeyError as e:
@@ -1658,7 +1868,7 @@ class Agent:
             queuing.cancel()
         done, _ = await asyncio.wait({task}, timeout=wait)
         if not done:
-            return True, _clipped(json.dumps(_running_report(ws, target, queued), default=str)), {"node": target}
+            return True, _fit(_running_report(ws, target, queued), ANSWER_MAX, CUT_HINTS["read_run"]), {"node": target}
         ok, report = await node_report(ws, target, params, task.result())
         return ok, _report_text(report), {"node": target}
 
@@ -1732,22 +1942,28 @@ class Agent:
         node = args.get("node")
         if node and node not in ws.graph.nodes and ws.project.path_for(node) is None:
             return False, f"no node named {node}", {}
-        since = None
-        if args.get("since"):
-            try:
-                when = datetime.fromisoformat(str(args["since"]).replace("Z", "+00:00"))
-            except ValueError:
-                return False, f"since: {args['since']!r} is not an ISO date or date and time", {}
-            since = (when if when.tzinfo else when.replace(tzinfo=UTC)).timestamp()
+        times: dict[str, float | None] = {"since": None, "before": None}
+        for key in times:
+            if args.get(key):
+                try:
+                    when = datetime.fromisoformat(str(args[key]).replace("Z", "+00:00"))
+                except ValueError:
+                    return False, f"{key}: {args[key]!r} is not an ISO date or date and time", {}
+                times[key] = (when if when.tzinfo else when.replace(tzinfo=UTC)).timestamp()
         try:
             got = timeline.listing(
                 ws, nodes=[node] if node else None, stage=args.get("stage"), by_hand=bool(args.get("by_hand")),
-                since=since, limit=min(args.get("limit") or 20, 100),
+                since=times["since"], before=times["before"], limit=min(args.get("limit") or 20, 100),
             )
         except KeyError:
             return False, f"no stage named {args.get('stage')}", {}
         posts = [{**p, "created_at": _utc(p["created_at"])} for p in got["posts"]]
-        out = {"posts": posts, "more": got["more"], "hidden_by_hand": 0 if args.get("by_hand") else got["counts"]["by_hand"]}
+        # Long posts: as many whole ones as fit, and the next page starts after them.
+        shown = _leading_rows(posts, TOOL_ANSWER_MAX - 1000) or posts[:1]
+        more = got["more"] or len(shown) < len(posts)
+        out = {"posts": shown, "more": more, "hidden_by_hand": 0 if args.get("by_hand") else got["counts"]["by_hand"]}
+        if more and shown:
+            out["next_before"] = _cursor(got["posts"][len(shown) - 1]["created_at"])
         if not posts:
             out["note"] = "nothing posted yet: a node posts with exuvia.post(markdown, view=...) while it runs"
         return True, json.dumps(out, default=str), {"node": node} if node else {}
@@ -1952,7 +2168,9 @@ class Agent:
         headers, done = mail.render_access(ws)
         try:
             # At one pixel per CSS pixel: what a model reads, at a quarter of the size.
-            png = await asyncio.to_thread(render.render_view, url, headers, width, height=height, dark=dark, scale=1)
+            png = await asyncio.to_thread(
+                render.render_view, url, headers, width, SHOT_MAX, height=height, dark=dark, scale=1
+            )
         except Exception as e:  # noqa: BLE001 - a picture that fails is the tool's answer, not a crash
             return False, f"no picture of {view}: {type(e).__name__}: {e}", extra
         finally:
@@ -1961,6 +2179,11 @@ class Agent:
             except Exception:  # noqa: BLE001
                 pass
         w, h = struct.unpack(">II", png[16:24]) if png[:8] == b"\x89PNG\r\n\x1a\n" else (width, height or 0)
+        if len(png) > SHOT_BYTES:
+            return False, (
+                f"no picture of {view}: at {w}x{h} px it is {len(png) / 1e6:.1f} MB, more than a model takes "
+                f"({SHOT_BYTES / 1e6:.2f} MB). Take a narrower `width` or a shorter `height`."
+            ), extra
         mode = "dark" if dark else "light"
         shown = ", ".join(f"{k}={v}" for k, v in sorted(params.items()))
         text = (
@@ -1995,6 +2218,8 @@ class Agent:
                 if counts:
                     head += f"\nin its console: {counts} (read_view_log shows them)"
                 order = sorted(info["sources"], key=lambda f: (f["path"] != "view.json", f["path"]))
+                for f in order:
+                    self._saw(("view", view, f["path"]), f["source"])
                 return True, "\n\n".join([head, *(f"--- {f['path']} ---\n{f['source']}" for f in order)]), extra
             if name == "delete_view":
                 return True, json.dumps(ws.delete_view(view)), {}
@@ -2007,7 +2232,18 @@ class Agent:
                         manifest[k] = html.unescape(manifest[k])
                 info = ws.write_view_manifest(view, manifest)
             elif name == "write_view_file":
-                info = ws.write_view_file(view, args["path"], args["source"])
+                path, key = args["path"], ("view", view, args["path"])
+                with ws.editing():  # check and write under one hold
+                    try:
+                        now: str | None = ws.project.read_view_file(view, path)
+                    except KeyError:
+                        now = None
+                    rel = f"{VIEW_DIR}/{view}/{path}"
+                    stale = self._changed_since_read(key, now, rel, path=rel)
+                    if stale:
+                        return False, stale, extra
+                    info = ws.write_view_file(view, path, args["source"])
+                    self._saw(key, ws.project.read_view_file(view, path))
             elif name == "edit_view_file":
                 path = args["path"]
                 with ws.editing():  # read and write under one hold
@@ -2016,11 +2252,15 @@ class Agent:
                     if error:
                         return False, f"{path} not changed: {error}", extra
                     info = ws.write_view_file(view, path, after)
-                edited = {"replacements": count, "diff": edit_diff(before, after, f"views/{view}/{path}")}
+                    saved = ws.project.read_view_file(view, path)
+                    note = self._edit_note(("view", view, path), before, saved, f"{VIEW_DIR}/{view}/{path}")
+                edited = {"replacements": count, "diff": edit_diff(before, after, f"views/{view}/{path}"), **note}
             elif name == "delete_view_file":
                 info = ws.delete_view_file(view, args["path"])
+                self._saw(("view", view, args["path"]), None)
             else:  # restore_view_file
                 info = ws.restore_view_file(view, args["path"], args["hash"])
+                self._saw(("view", view, args["path"]), ws.project.read_view_file(view, args["path"]))
         except ValueError as e:
             return False, str(e), {}
         except KeyError as e:
@@ -2074,7 +2314,7 @@ class Agent:
         toolbox: Toolbox | None = None
         try:
             toolbox = await self._toolbox()
-            async for ev in self._loop(provider, history, message, selected, toolbox):
+            async for ev in self._loop(provider, history, message, selected, toolbox, f"chat:{session_id}"):
                 _record(transcript, ev)
                 yield ev
         finally:
@@ -2209,7 +2449,7 @@ class Agent:
 
     async def _loop(
         self, provider: Provider, history: list[Any], message: str, selected: str | None,
-        toolbox: Toolbox | None = None,
+        toolbox: Toolbox | None = None, reader: str | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
 
         context = ""
@@ -2248,7 +2488,7 @@ class Agent:
                     ok, text = await toolbox.call(call.name, call.args)
                     extra = {"mcp": toolbox.server_of(call.name)}
                 else:
-                    ok, text, extra = await self.call_tool(call.name, call.args)
+                    ok, text, extra = await self.call_tool(call.name, call.args, reader=reader)
                 # Pictures go to the model, not into the transcript the workbench keeps.
                 images = extra.pop("images", None) if isinstance(extra, dict) else None
                 if images:

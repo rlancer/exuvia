@@ -138,7 +138,7 @@ def _runs() -> list[dict[str, Any]]:
         _item("Email from", "EXUVIA_MAIL_FROM", _env("EXUVIA_MAIL_FROM") or "not set",
               note="Needed with the relay: without it no email is sent."),
         _item("Nodes may email", "EXUVIA_MAIL_DOMAINS", _env("EXUVIA_MAIL_DOMAINS") or "any address",
-              note="The domains exuvia.email may send to."),
+              note="The domains exuvia.email and a project's failure_email may send to."),
         _url("This server's address", "EXUVIA_PUBLIC_URL", "not set", "For links in failure reports and emails."),
         _item("Views as apps at", "EXUVIA_APPS_DOMAIN",
               f"<name>.{_env('EXUVIA_APPS_DOMAIN').removeprefix('*.')}" if _env("EXUVIA_APPS_DOMAIN") else "the hub's own address only",

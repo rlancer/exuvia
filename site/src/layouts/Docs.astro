@@ -647,7 +647,7 @@ const icon = (d: string) => `<svg viewBox="0 0 16 16" width="16" height="16" ari
 </style>
 
 <script>
-  type Entry = { url: string; title: string; group: string; headings: { id: string; text: string }[]; text: string };
+  import { search as find, type Entry } from "../lib/search";
 
   const box = document.querySelector<HTMLElement>("[data-search]");
   if (box) {
@@ -657,35 +657,13 @@ const icon = (d: string) => `<svg viewBox="0 0 16 16" width="16" height="16" ari
     const load = () => (index ??= fetch(box.dataset.index!).then((r) => r.json()));
 
     const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
-    const mark = (text: string, q: string) => {
-      const i = text.toLowerCase().indexOf(q);
-      return i < 0 ? esc(text) : `${esc(text.slice(0, i))}<mark>${esc(text.slice(i, i + q.length))}</mark>${esc(text.slice(i + q.length))}`;
-    };
 
     async function search() {
-      const q = input.value.trim().toLowerCase();
+      const q = input.value.trim();
       if (q.length < 2) return void (list.hidden = true);
-      const hits: { score: number; url: string; title: string; detail: string }[] = [];
-      for (const page of await load()) {
-        if (page.title.toLowerCase().includes(q)) {
-          hits.push({ score: 3, url: page.url, title: mark(page.title, q), detail: esc(page.group) });
-        }
-        for (const h of page.headings) {
-          if (h.text.toLowerCase().includes(q)) {
-            hits.push({ score: 2, url: `${page.url}#${h.id}`, title: mark(h.text, q), detail: esc(page.title) });
-          }
-        }
-        const at = page.text.toLowerCase().indexOf(q);
-        if (at >= 0) {
-          const from = Math.max(0, at - 40);
-          const snippet = (from ? "…" : "") + page.text.slice(from, at + q.length + 60).trim() + "…";
-          hits.push({ score: 1, url: page.url, title: esc(page.title), detail: mark(snippet, q) });
-        }
-      }
-      hits.sort((a, b) => b.score - a.score);
+      const hits = find(await load(), q);
       list.innerHTML = hits.length
         ? hits
-            .slice(0, 8)
             .map((h) => `<li><a href="${h.url}"><b>${h.title}</b><span>${h.detail}</span></a></li>`)
             .join("")
         : `<li class="none">Nothing matches "${esc(input.value.trim())}".</li>`;

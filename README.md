@@ -267,7 +267,10 @@ y, for points) or click a category, and the rows under it show only what was
 picked, out of the whole output, not only the rows drawn: the count is every
 row in the selection, read with SQL once the selection stops moving. Clear
 shows them all again. A chart that sets its own `params`, or layers, facets
-or concatenates views, is drawn as written, without the link. A node
+or concatenates views, is drawn as written, without the link. A chart
+draws the output's rows and loads nothing else: a `url` in its spec (a
+layer's `data`, a lookup, an image) is not fetched, here or in an email,
+as a view fetches nothing. A node
 with several outputs opens on the one its chart draws (its first table).
 A filter on the rows (below) narrows the chart too: it draws the rows that
 pass it, and says how many. Pointed at, the chart shows its tools in its top
@@ -675,8 +678,8 @@ select sector, avg(vol_20d) as avg_vol from rolling_vol join universe using (tic
 ## Attach: other databases in a SQL node
 
 A SQL node reads more than other nodes' outputs: anything DuckDB can
-attach. Name each database in the header, and it is attached read-only
-under that name before the SQL runs:
+attach. Name each database in the header, and it is attached under that
+name, read-only unless the node says otherwise, before the SQL runs:
 
 ```sql
 -- Revenue by customer: the CRM in Postgres, orders in a DuckDB file.
@@ -694,11 +697,16 @@ group by 1
   `-- attach: wh = 'warehouse' (TYPE iceberg, ENDPOINT 'https://catalog.example.com')`.
   DuckDB loads the extension a type needs. Several `attach` lines attach
   several databases.
-- **Read-only** unless the options say `READ_WRITE`.
-- **Secrets stay out of the file.** `${NAME}` is the project's variable or
-  secret `NAME` (see
+- **Read-only by default.** The options go into `ATTACH` as written, and
+  `READ_ONLY` is added unless they say `READ_ONLY` or `READ_WRITE`. It is a
+  default, not a guard: the node's own SQL can attach the same database
+  again `READ_WRITE`, as it can run any SQL.
+- **Secrets stay out of the file.** `${NAME}` is filled in when the node
+  runs, from the run's environment: the project's variable or secret `NAME`
+  (see
   [Environment variables and secrets](#environment-variables-and-secrets)),
-  filled in when the node runs. A secret's value never reaches the log.
+  or any other variable that environment has. Only the project's secrets
+  are masked in the log and in errors.
 - **Its tables are not nodes.** `crm.public.orders` is the CRM's table even
   when a node is called `orders`. An attached name can't be a node's name.
 - **Connectors**, for a source that needs code to set up: a module that
@@ -827,7 +835,10 @@ exuvia push model_scores scores.csv --url https://exuvia.example.com/p/research 
   data makes the same output and costs nothing. Until the cascade, the
   nodes downstream show `stale` and keep their last output, all built from
   the earlier inputs. A push's answer lists the nodes downstream it started
-  (`cascade`), and `POST /api/run` names, for each node it found `cached`,
+  (`cascade`); `POST /api/cascade` and `push_many` list those too, and
+  those downstream that were already up to date and left alone
+  (`up_to_date`), so pushing unchanged data starts nothing and says so.
+  `POST /api/run` names, for each node it found `cached`,
   the run that made its output (`cached: {node: {output_from, trigger,
   finished}}`): a cascade that has just rebuilt it, say.
 - **Licences.** Licensed data usually comes with limits on who else may see
@@ -1583,12 +1594,14 @@ def vol_alerts(rolling_vol, sector_summary):  # every node vol_board reads: it r
   from runs someone asked for (by hand, the agent, `exuvia run`, the API)
   are kept but hidden unless **Runs started by someone too** is ticked, so
   trying a node out doesn't post to everyone; those from a schedule, a
-  cascade, a live refresh or a replay (a backfill) always show. The tab
+  cascade, a live refresh or a replay (a backfill) always show. A cascade
+  set off by someone's run posts as that run does: hidden, under its
+  trigger. The tab
   counts the posts this browser hasn't seen, and on the canvas a node that
   has posted says when on its card, a link to its posts. A viewer of a
   shared project reads the timeline too.
-- **The agent** reads it with `read_timeline` (by node, stage or time),
-  so "what changed this week?" is answered from what the project said,
+- **The agent** reads it with `read_timeline` (by node, stage or time,
+  and back a page at a time with `before`), so "what changed this week?" is answered from what the project said,
   not guessed from today's outputs. Its guide tells it how to post and
   to post only when there is something to say.
 - **Over HTTP:** `GET /api/timeline` (`node`, repeatable, or `stage`;
@@ -1683,14 +1696,17 @@ def morning_report(rolling_vol, sector_summary):
   run someone started in the workbench, through the agent or the API sends
   a `[test]` copy to that person alone, saying who a scheduled run would
   send it to, so trying a node out shows what the email looks like without
-  mailing the team; nobody signed in, nothing sent. A node that reruns
-  downstream of a run started by hand is a cascade, though, and sends to
-  `to`: running an upstream node by hand can email the team. A live refresh and a
+  mailing the team; nobody signed in, nothing sent. A cascade sends as
+  the run that set it off: the nodes downstream of a run started by hand
+  rerun as a cascade (with that person's name on their runs) and send
+  them `[test]` copies too, while a cascade after a schedule, a push or
+  `exuvia run` sends to `to`. A live refresh and a
   backfill send nothing: a view being opened, or a year replayed, is not
   news. The run's log says what went where, and why anything didn't.
 - **What became of each email is kept on its run**, apart from the run's
   own result: an email that fails never fails the run. `emails` on the run
-  (`GET /api/runs/{id}`, the agent's `read_run` and `list_runs`) lists
+  (`GET /api/runs/{id}`, the agent's `read_run`, `list_runs` and
+  `run_node`) lists
   each one's `subject`, `to` and `status`: `queued` once it is handed off,
   then `accepted` when the relay has taken it (any addresses it refused
   are in `refused`) or `failed` with the `error`; `not_sent`, with the
@@ -1706,7 +1722,9 @@ def morning_report(rolling_vol, sector_summary):
 - **`EXUVIA_MAIL_DOMAINS`** (`example.com,partner.org`) limits the
   addresses nodes may email to those domains, on a hub where many people
   write nodes. Addresses outside them are left out, and the run's log
-  names them.
+  names them. It holds a project's `failure_email` to the same domains
+  (the server's log names what it leaves out); `EXUVIA_FAILURE_EMAIL` is
+  the admin's and is not limited.
 ### Pictures of views: a headless browser
 
 A view runs in a browser, so a picture of one (`picture=True`) takes a
@@ -1727,7 +1745,7 @@ Grafana with its image renderer. Any of these will do:
 
 | Variable | |
 |---|---|
-| `EXUVIA_RENDER_URL` | the browser: `http://` for a Chrome's DevTools port, `ws://` or `wss://` for a CDP endpoint |
+| `EXUVIA_RENDER_URL` | the browser: `http://` for a Chrome's DevTools port (`https://` for a TLS proxy in front of one, which passes on `localhost` as the Host), `ws://` or `wss://` for a CDP endpoint |
 | `EXUVIA_RENDER_SOURCE_URL` | where that browser finds the server (default `EXUVIA_PUBLIC_URL`): `http://hub:7420` beside it in compose |
 
 For each picture the server opens a fresh browser context, loads the view
@@ -1738,8 +1756,12 @@ Tools button: about 2 to 3 seconds a view, after the run, on the thread that
 sends the email, so the run never waits. A chart takes a fraction of a
 second. On a hub the browser gets in with a share link to that one project,
 read-only, that lasts five minutes and is revoked once the picture is taken
-(it shows among the project's links meanwhile); a single project with
-`EXUVIA_API_TOKEN` lets it in with the token. A DevTools port has no
+(it shows among the project's links meanwhile, as "picture (headless
+browser)", for an email's picture and the agent's `screenshot_view` alike); a single project with
+`EXUVIA_API_TOKEN` lets it in with the token. A single project served
+with `EXUVIA_AUTH=headers` has no way to let the browser in unless
+`EXUVIA_API_TOKEN` is set too: without it the email goes with its link and
+no picture, and the run's log says the page answered 401. A DevTools port has no
 password of its own: keep it on a private network, reachable from the
 server only. A view's npm packages come from the server too (see
 [npm packages for views](#npm-packages-for-views)), so the browser needs to
@@ -1749,9 +1771,11 @@ the browser has (the headless shell has DejaVu), so it can differ a little
 from the workbench.
 
 The same browser takes the agent's pictures of views (`screenshot_view`):
-the view's current version, the whole of it up to 4000 pixels tall or one
+the view's current version, the whole of it up to 2000 pixels tall or one
 screen of `height`, `width` pixels wide (1024; 390 for a phone), in light or
-`dark` mode, at the run parameters in `params`. Claude in the built-in agent
+`dark` mode, at the run parameters in `params`; at most 2000 pixels a side
+and 3.75 MB, what the model API takes for each of many pictures in one
+conversation. Claude in the built-in agent
 and MCP clients get it as an image; `POST /api/tools/screenshot_view`
 answers with `images: [{type, data}]`, the PNG in base64, and `exuvia tool
 screenshot_view` saves it to a file and prints the path. A model behind an
@@ -2575,9 +2599,11 @@ already use: [Outputs in an existing bucket](#outputs-in-an-existing-bucket)
 says what exuvia touches in it and how to limit its credentials to its
 prefix, and [Schedules, auth and settings](#schedules-auth-and-settings)
 lists the `EXUVIA_S3_*` settings. Downloads are checked: an output is read
-in ranged GETs of at most 8 MiB, each answer must be exactly the range asked
-for, and the file must hash to the digest in its name, or the download fails
-and leaves nothing behind. The small rows beside the files (runs,
+in ranged GETs of at most 8 MiB, four at a time, each answer must be
+exactly the range asked for, and the file must hash to the digest in its
+name, or the download fails and leaves nothing behind. A part whose
+connection drops, or that the store answers with a 5xx, is asked for up
+to twice more first. The small rows beside the files (runs,
 schedules, code versions, conversations) go to SQLite or Postgres: see
 "Records".
 
@@ -3366,7 +3392,9 @@ that machine.
 
 ### Schedules, auth and settings
 
-**Hosts that sleep or scale to zero.** An in-process scheduler can't fire while
+#### Hosts that sleep or scale to zero
+
+An in-process scheduler can't fire while
 its process is asleep. Run the control plane with `--scheduler external` and
 have something call `POST /api/schedule/tick` every minute or so: a Cloudflare
 Durable Object alarm or Cron Trigger, a Kubernetes CronJob, or system cron.
@@ -3375,7 +3403,9 @@ catch-up run, for the latest missed slot (and its date), and paused schedules
 skip their backlog. Replay any other missed dates with `POST /api/backfill`
 (or `exuvia backfill`).
 
-**Failure notifications.** Give a project a webhook and exuvia POSTs JSON to
+#### Failure notifications
+
+Give a project a webhook and exuvia POSTs JSON to
 it when a scheduled or cascade run fails (manual runs have someone watching
 them; skipped downstream nodes are not reported, only the node that broke):
 
@@ -3437,12 +3467,15 @@ the same `triggers`:
 `EXUVIA_FAILURE_EMAIL` (comma-separated addresses) does it for every project
 on a host or hub, reporting the runs `EXUVIA_FAILURE_TRIGGERS` names; a
 project's own `failure_email` wins, and `false` turns it off for that
-project. The subject names the project, the node and the exception; the body
+project. A project's own addresses are held to `EXUVIA_MAIL_DOMAINS`, as a
+node's are. The subject names the project, the node and the exception; the body
 has the params, the error (trimmed to 2000 characters), and with
 `EXUVIA_PUBLIC_URL` links to the project and to the run's record. A project
 can have a webhook and an email both.
 
-**Email.** exuvia sends email through an SMTP relay you name, and sends none
+#### Email
+
+exuvia sends email through an SMTP relay you name, and sends none
 until you do:
 
 ```bash
@@ -3491,7 +3524,9 @@ Nobody gets email about a change they made themselves, and a disabled user
 gets none. Each message is one try off the request or run that caused it,
 with a 10 s timeout; a failed delivery is printed to stderr and not retried.
 
-**Version and updates.** The **?** button in the workbench's top bar shows
+#### Version and updates
+
+The **?** button in the workbench's top bar shows
 the running version and whether a newer release is out (`GET /api/about`).
 A new release is never a toast or a banner: the button gets a small dot until
 someone opens the menu, and the menu says how to update. On someone's own
@@ -3504,7 +3539,9 @@ installed another way. The server asks PyPI at most every 6 hours, and only
 while someone has the workbench open; `EXUVIA_UPDATE_CHECK=off` turns the
 check off, for a server that should not reach the internet.
 
-**Auth.** Set `EXUVIA_API_TOKEN` on a hosted control plane: API clients send
+#### Auth
+
+Set `EXUVIA_API_TOKEN` on a hosted control plane: API clients send
 `Authorization: Bearer <token>`; browsers open `/?token=<token>` once and get
 an HttpOnly cookie. On a hub that only a private network can reach, set
 `EXUVIA_BROWSER_AUTH=open` so people never handle the token: every page load
@@ -3514,7 +3551,9 @@ a 401, so agents and MCP clients keep using the token. It lets in anyone who
 can load the page, so use it only behind a VPN or an internal-only address. Always set `EXUVIA_EXECUTOR_TOKEN` on a networked executor
 — it runs arbitrary code by design.
 
-**Signed-in users from a proxy.** When something in front of exuvia
+#### Signed-in users from a proxy
+
+When something in front of exuvia
 already signs people in (a company SSO gateway, oauth2-proxy, an ingress
 with an auth step) and passes who they are in request headers, set
 `EXUVIA_AUTH=headers`. exuvia reads the user name from
@@ -3537,7 +3576,9 @@ else. The proxy must also drop any of these headers a client sends itself.
 cannot pass through the proxy send the token instead, and are recorded as
 nobody. `EXUVIA_BROWSER_AUTH` has no effect in this mode.
 
-**Agent tokens.** Signed-in people connect their own agents with a token of
+#### Agent tokens
+
+Signed-in people connect their own agents with a token of
 their own, so nobody has to handle the shared `EXUVIA_API_TOKEN`. In the
 account menu (the profile icon in the top bar) on a hub, **Connect an
 agent** makes one (name it for where it goes, such as "Claude Code on my laptop") and shows the commands for Claude Code,
@@ -3566,7 +3607,9 @@ own 401), not exuvia's. A hub that nobody signs in to keeps the
 **Connect agent** button in its top bar, for the shared token. Hub exports carry the tokens' hashes with the user
 list, so tokens keep working after an import.
 
-**Users and admins.** Everyone who signs in is recorded in a user list on
+#### Users and admins
+
+Everyone who signs in is recorded in a user list on
 their first request, with no approval step: the sign-in proxy already
 decides who gets in. Each user has a stable id, the name and email their
 latest sign-in gave, a role (`admin` or `member`), whether they are
@@ -3599,7 +3642,9 @@ for a minute, so with several replicas on one database a disabled user can
 take up to a minute to be turned away by the others. Without `EXUVIA_AUTH`,
 there is no user list.
 
-**Hosting exuvia in another app.** An app can give its own users exuvia:
+#### Hosting exuvia in another app
+
+An app can give its own users exuvia:
 one hub per person (or per team) behind the app's sign-in, on an address of
 the app's, with the app's proxy setting `X-Forwarded-User` /
 `X-Forwarded-Email` (`EXUVIA_AUTH=headers`). The hub's own UI is then the
@@ -3644,7 +3689,9 @@ stop refreshing (`ui/src/awake.ts`). Clicking, typing or scrolling in a
 view counts as input. Any input, or the tab coming back into view,
 reconnects and catches up. This is on for every hub.
 
-**Secrets from files.** Each setting that holds a secret can come from a file
+#### Secrets from files
+
+Each setting that holds a secret can come from a file
 instead: set `<NAME>_FILE` to its path, such as
 `EXUVIA_API_TOKEN_FILE=/run/secrets/exuvia_api_token` for a Docker or Swarm
 secret, or a file in a Kubernetes secret volume. Surrounding whitespace is
@@ -3654,6 +3701,8 @@ dropped. This works for `EXUVIA_API_TOKEN`, `EXUVIA_EXECUTOR_TOKEN`,
 `AWS_*` keys, and the package index credentials `UV_INDEX_<NAME>_USERNAME`
 and `UV_INDEX_<NAME>_PASSWORD` (see "Packages"). Setting both forms to different values, or naming a missing or
 empty file, stops exuvia with an error.
+
+#### Settings
 
 | Env | Default | |
 |---|---|---|
@@ -3683,8 +3732,8 @@ empty file, stops exuvia with an error.
 | `EXUVIA_SMTP_URL` | off | the SMTP relay exuvia sends email through: `smtp://host[:port]`, `smtp+starttls://…` or `smtps://…`, with `user:password@` to log in (see "Email" above) |
 | `EXUVIA_SMTP_USERNAME`, `EXUVIA_SMTP_PASSWORD` | — | the relay's login, as an alternative to putting it in `EXUVIA_SMTP_URL`; used as they are (no percent-encoding), each also as `_FILE` |
 | `EXUVIA_MAIL_FROM` | — | the sender of exuvia's email (e.g. `exuvia <exuvia@example.com>`); needed with `EXUVIA_SMTP_URL` |
-| `EXUVIA_MAIL_DOMAINS` | any | the domains (comma-separated) that nodes may email with `exuvia.email`; other addresses are left out |
-| `EXUVIA_RENDER_URL` | off | the headless Chrome that draws email pictures of views and charts and the agent's `screenshot_view`: `http://` for its DevTools port, `ws://` or `wss://` for a CDP endpoint (see "Pictures of views: a headless browser" under [Email](#email-reports-and-alerts-from-a-node)) |
+| `EXUVIA_MAIL_DOMAINS` | any | the domains (comma-separated) that nodes may email with `exuvia.email`, and a project's `failure_email` may name; other addresses are left out |
+| `EXUVIA_RENDER_URL` | off | the headless Chrome that draws email pictures of views and charts and the agent's `screenshot_view`: `http://` for its DevTools port (`https://` through a TLS proxy), `ws://` or `wss://` for a CDP endpoint (see "Pictures of views: a headless browser" under [Email](#email-reports-and-alerts-from-a-node)) |
 | `EXUVIA_RENDER_SOURCE_URL` | `EXUVIA_PUBLIC_URL` | where that browser finds this server, e.g. `http://hub:7420` beside it in compose |
 | `EXUVIA_PUBLIC_URL` | — | where this server is reachable (e.g. `https://exuvia.example.com`), for links in failure webhooks and emails; on a hub with `EXUVIA_APPS_DOMAIN`, where its apps link back to the workbench |
 | `EXUVIA_APPS_DOMAIN` | off | on a hub: the domain whose subdomains open views as apps (`apps.example.com` gives `https://<name>.apps.example.com/`); needs `EXUVIA_PUBLIC_URL` (see "Apps at addresses of their own" under [Hub](#hub-many-projects-from-one-process)) |
@@ -3772,7 +3821,9 @@ The agent runs a tool loop over the live workspace: `list_nodes`, `read_node`,
 `write_node`, `edit_node`, `delete_node`, `list_files` / `read_file` /
 `write_file` / `edit_file` / `delete_file` (shared helpers under `lib/`;
 the `edit_` tools change part of a file by exact string replacement and
-return the diff, so a one-line fix doesn't resend the whole file), `list_docs` /
+return the diff, so a one-line fix doesn't resend the whole file; a
+`write_` tool is refused, as a save with a stale `base` is, when someone
+saved the file since that conversation or caller last read it), `list_docs` /
 `read_doc` / `write_doc` / `edit_doc` / `delete_doc` / `restore_doc` (the
 project's README and `docs/`, see "Documents"), `list_views` / `read_view` /
 `read_view_log` (what the view wrote to the browser's console) /
@@ -3952,6 +4003,11 @@ tags, parameters, packages, secrets, `docs`, `version` and `report_issue`)
 and a `guide` tool. The agent's instructions (how exuvia
 works, this project's parameters and `AGENTS.md`) are the server's
 instructions, and `guide` returns them for clients that don't pass those on.
+Each tool carries MCP's `readOnlyHint`: true for those that only read (`guide`,
+`list_*`, `read_*`, `query_data`, `screenshot_view`, `docs`, `version`,
+`report_issue`, and the hub's `list_projects`, `list_people`, `list_groups`,
+`get_group` and `get_project_sharing`), false for the rest, so a client can
+let the reads through without asking you.
 
 ```bash
 exuvia mcp my-project                                # open the project in this process
@@ -4274,6 +4330,16 @@ With `--scheduler external` nothing fires on its own: the host calls
 `/api/schedule/tick` when it wants schedules evaluated and can sleep until the
 `next` time it returns.
 
+A project is loaded when it is first opened. With the internal scheduler the
+hub also loads, in the background as it starts, every project whose nodes
+have a schedule, and looks every minute for one whose files gained a
+schedule on disk; a tick leaves projects with no schedule unloaded. Each
+loaded project watches its files for edits made on disk with two inotify
+instances, and Linux allows 128 per user by default
+(`fs.inotify.max_user_instances`). Past that, a project looks for changes
+every second instead, and the log says so once: raise the limit to watch
+them all.
+
 ### Sharing projects
 
 Each project on a hub is one workflow, and it is shared the way a document
@@ -4409,7 +4475,9 @@ in the app bar beside Share, whose tooltip says which node they are on and
 whether they are editing it. A node's inspector says who else is on it, and
 while someone else has unsaved edits to it, a note above its code says so.
 Where nobody signs in (`exuvia serve`), another tab counts too, as "Another
-tab or person".
+tab or person". Someone who opened the project with a share link and is not
+signed in shows to others as "Someone with the share link", and sees that
+others are here and on which node, but not their names or user ids.
 
 Two people can still edit one node at once, and neither save is lost. Each
 save says which version of the file it started from, and one that started
@@ -4428,7 +4496,10 @@ version someone has saved over since is refused, and the editor offers
 
 A tab is "here" for as long as its event stream is open
 (`GET /api/events?session=<id>`), so a closed tab leaves at once, and it
-says what it is on with `POST /api/presence`. A tab hidden for a minute,
+says what it is on with `POST /api/presence`, again every 30 seconds. A tab
+not heard from for 90 seconds is off the list until it is heard from again:
+a laptop put to sleep can leave its connection open on the server for
+minutes. A tab hidden for a minute,
 or left ten minutes without input, closes its stream and leaves too; it
 comes back as soon as it is used again. Presence lives in the
 process: on a hub run as several replicas, each knows the tabs it serves.
@@ -4764,7 +4835,7 @@ headlessly or iframe the UI:
 | `POST /api/nodes` | create from a template |
 | `POST /api/nodes/{name}/run` | run a node; `{"wait": seconds}` waits and returns the same report the agent's `run_node` gets (status, error + log tail, or schema, rows and first rows; `running: true` if still going) |
 | `POST /api/nodes/{name}/push` | upload a push node's output: Parquet or JSON as the body, `?params=` a JSON object, `?note=` a line for the log, `?cascade=false` to start nothing downstream (see [Push nodes](#push-nodes-data-from-someones-desktop)); `cascade` in the answer lists what it started; 422 when the data can't be read |
-| `POST /api/cascade` | `{"nodes": [...], "params": {...}, "wait": seconds}`: run what is downstream of all the named nodes in one cascade, after pushing them with `?cascade=false`; with `wait`, reports as `POST /api/run` does |
+| `POST /api/cascade` | `{"nodes": [...], "params": {...}, "wait": seconds}`: run what is downstream of all the named nodes in one cascade, after pushing them with `?cascade=false`: `cascade` lists what it started, `up_to_date` what was already fresh; with `wait`, reports as `POST /api/run` does |
 | `POST /api/run` | bring the graph (or named nodes) up to date for a parameter set (`wait` as above: per-node status and each failure's error + log tail; `cached` names the run that made each output found current); `force: true` re-runs them even when fresh |
 | `GET /api/guide` | the agent's instructions for this project (conventions, parameters, project notes) and its tools with their input schemas, for an outside agent writing nodes over HTTP |
 | `POST /api/tools/{name}` | run one of those tools with the body as its input, as the agent would: `{"ok", "text", ...}`. A failed tool or a rejected input is still a 200 with `ok: false` and `text` saying why; an unknown tool is a 404. `exuvia mcp --url` relays MCP tool calls here (see "MCP") |
@@ -4793,7 +4864,7 @@ headlessly or iframe the UI:
 | `POST /api/schedule/tick` | evaluate schedules now (for external schedulers) |
 | `GET /api/schedule` | when the graph runs by itself: `nodes` (each scheduled node, soonest first: `cron`, `source`, `paused`, `next`, `upcoming` fire times, `last` scheduled run, `cascades`), `live` (live nodes and the views that refresh them), `timezone` and `scheduler` |
 | `GET /api/events` | SSE: graph changes, run status, live logs, scripts for an open workbench to replay in a view (`view_task`), and who is here (`presence`). With `?session=<id>` (the tab's own) the tab is here while the stream is open |
-| `GET /api/presence`, `POST /api/presence` | who has the workbench open, on which node / say what this tab is on (`{session, node, editing}`; a viewer may) |
+| `GET /api/presence`, `POST /api/presence` | who has the workbench open, on which node / say what this tab is on (`{session, node, editing}`; a viewer may), again every 30 s: a session not heard from for 90 s is off the list |
 | `GET /api/me` | who the request is from: `{auth, user, tokens, host}`, `user` being `{id, user, email, method, uid, role}` (`id` the name records show, `uid` the user id) or null (in a hub, at `<url>/api/me`); `tokens`, whether people can make agent tokens and data keys here; `host`, what an app hosting the server adds (`home`, `actions`, `project_ids`: see "Hosting exuvia in another app") |
 | `GET /api/users`, `PATCH /api/users/{id}` | the server's user list, for admins (`{role}` `admin`/`member`, `{disabled}`); in a hub, at `<url>/api/users` (see "Users and admins") |
 | `POST /api/agent` | SSE: agent turn |

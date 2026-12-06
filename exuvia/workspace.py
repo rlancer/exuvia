@@ -52,7 +52,7 @@ import time
 import uuid
 import zipfile
 from contextlib import contextmanager, suppress
-from contextvars import Context, ContextVar
+from contextvars import Context, ContextVar, copy_context
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Coroutine, Iterator
@@ -73,7 +73,7 @@ from . import sqlcatalog
 from .packages import Packages, missing_package
 from .keys import KeyViolation, enforce_file
 from .partitioned import Manifest, PartitionError, Writer, commit, in_range, prune, sort_values
-from .pushing import save_pushed
+from .pushing import UnreadablePush, save_pushed
 from .project import (
     NODE_SUFFIXES, VIEW_DIR, VIEW_MANIFEST, Graph, Node, Project, View, _hash, _validate_cron, check_stage, clean_name,
     doc_links, doc_name, doc_path, doc_title, same_code,
@@ -601,6 +601,8 @@ class Workspace:
                 self.reload()
         return self.view_info(name)
 
+    _said_polling = False  # _watch_files fell back to polling, and said so (once a process)
+
     async def _watch_files(self, stop: threading.Event) -> None:
         """Reload when a project file changes. The watcher waits in Rust for
         up to 5 seconds at a time, so it runs on a thread of its own: on
@@ -644,13 +646,33 @@ class Workspace:
 
             def run() -> None:
                 error: BaseException | None = None
-                try:
-                    # The reload runs on this thread: it may wait for an API
-                    # or agent edit to finish.
-                    for _ in watch(*paths, debounce=200, stop_event=stop, raise_interrupt=False, **options):
-                        self.reload()
-                except BaseException as e:  # noqa: BLE001 - handed to the task that awaits it
-                    error = e
+                polling: dict[str, Any] = {}
+                while True:
+                    watching = False
+                    try:
+                        # The reload runs on this thread: it may wait for an API
+                        # or agent edit to finish.
+                        for _ in watch(*paths, debounce=200, stop_event=stop, raise_interrupt=False, **options, **polling):
+                            watching = True
+                            self.reload()
+                    except BaseException as e:  # noqa: BLE001 - handed to the task that awaits it
+                        # Each watcher is an inotify instance, and Linux allows
+                        # 128 per user by default: past that, look by polling.
+                        text = str(e)
+                        if polling or watching or not any(s in text for s in ("os error 24", "os error 28")):
+                            error = e
+                        else:
+                            polling = {"force_polling": True, "poll_delay_ms": 1000}
+                            if not Workspace._said_polling:
+                                Workspace._said_polling = True
+                                print(
+                                    f"exuvia: no more file watchers ({text}): projects loaded from now on look for "
+                                    "changes to their files every second instead. Raise the limit "
+                                    "(sysctl fs.inotify.max_user_instances, fs.inotify.max_user_watches) to watch them.",
+                                    file=sys.stderr,
+                                )
+                            continue
+                    break
                 with suppress(RuntimeError):  # the loop closed first
                     loop.call_soon_threadsafe(ended, error)
 
@@ -934,18 +956,36 @@ class Workspace:
             self.reload()
 
     # -- status ------------------------------------------------------------
-    def status(self, params: dict[str, Any] | None = None, only: str | None = None) -> dict[str, dict[str, Any]]:
+    def status(
+        self, params: dict[str, Any] | None = None, only: str | None = None,
+        known: dict[str, dict[str, Any]] | None = None,
+    ) -> dict[str, dict[str, Any]]:
         """Per-node status for one parameter set (the defaults when omitted),
         computed in topological order so staleness propagates. ``only``: just
-        that node and its ancestors, all its own status depends on."""
+        that node and its ancestors, all its own status depends on; with
+        ``known``, the statuses of some of those ancestors, taken as they are
+        instead of computed again with their own ancestors (see run)."""
         g = self.graph
         params = self.resolve_params(params)
         out: dict[str, dict[str, Any]] = {}
+        current: dict[str, str | None] = {}
+        need: set[str] | None = None
+        if only is not None:
+            need, stack = {only}, list(g.upstream(only))
+            while stack:
+                cur = stack.pop()
+                if cur in need or cur in out:
+                    continue
+                if known and cur in known:
+                    out[cur] = known[cur]
+                    current[cur] = known[cur]["artifact_id"]
+                    continue
+                need.add(cur)
+                stack.extend(g.upstream(cur))
         try:
-            order = g.topo_order(None if only is None else g.ancestors(only) | {only})
+            order = g.topo_order(need)
         except ValueError:
             order = sorted(g.nodes)
-        current: dict[str, str | None] = {}
         paused = self.store.paused()
         sched_state = self.store.schedule_states()
         for name in order:
@@ -1542,9 +1582,11 @@ class Workspace:
                 self.reload()
         return self.read_doc(rel)
 
-    def is_fresh(self, name: str, params: dict[str, Any] | None = None) -> bool:
+    def is_fresh(
+        self, name: str, params: dict[str, Any] | None = None, known: dict[str, dict[str, Any]] | None = None
+    ) -> bool:
         only = name if name in self.graph.nodes else None
-        return self.status(params, only=only).get(name, {}).get("state") == "fresh"
+        return self.status(params, only=only, known=known).get(name, {}).get("state") == "fresh"
 
     # -- execution ---------------------------------------------------------
     async def run(
@@ -1612,12 +1654,40 @@ class Workspace:
             self._emit_run(run_ids[n])
         prev_artifacts = {n: status[n]["artifact_id"] for n in plan}
 
+        # Statuses carried through the batch, so that each node's check before
+        # it runs computes its own status and not again its ancestors' (a
+        # chain of n nodes cost O(n²) store queries): those outside the plan
+        # as the batch found them, and each planned one's once it has ended.
+        carried = {n: st for n, st in status.items() if n not in run_ids}
+
+        def known_for(name: str) -> dict[str, dict[str, Any]] | None:
+            """``carried``, less any of ``name``'s inputs whose output has
+            changed since (another batch ran it); None once the graph has
+            changed, when every status is computed again."""
+            if self.graph is not g:
+                return None
+            for d in g.upstream(name):
+                kept = carried.get(d)
+                if kept is not None:
+                    ls = self.store.last_success(d, kept["params_key"])
+                    if (ls["artifact_id"] if ls else None) != kept["artifact_id"]:
+                        del carried[d]
+            return carried
+
+        def ended(name: str) -> None:
+            known = known_for(name)
+            if known is not None:
+                with suppress(Exception):  # without it, the nodes downstream compute it themselves
+                    carried[name] = self.status(params, only=name, known=known)[name]
+
         tasks: dict[str, asyncio.Task[str]] = {}
 
         async def run_one(name: str) -> str:
             run_id, key = run_ids[name], keys[name]
             try:
-                return await attempts_of(name)
+                result = await attempts_of(name)
+                ended(name)
+                return result
             except asyncio.CancelledError:
                 if run_id not in self._cancelled:  # the workspace is stopping
                     raise
@@ -1653,7 +1723,9 @@ class Workspace:
                     # A runs_on node runs on someone's machine: waiting for
                     # it takes none of this machine's run slots.
                     async with self._slots if not node.runs_on else contextlib.nullcontext():
-                        if attempt == 1 and name not in force and self._is_fresh_ignoring_inflight(name, key, params):
+                        if attempt == 1 and name not in force and self._is_fresh_ignoring_inflight(
+                            name, key, params, known_for(name)
+                        ):
                             return self._finish(run_id, name, key, status="cached")
                         if run_id in self._cancelled:
                             return self._finish(run_id, name, key, status="failed", error="cancelled")
@@ -1688,10 +1760,14 @@ class Workspace:
             ]
             downstream = self._cascade_set(changed) - set(plan)
             if downstream:
+                # The cascade emails and posts as this run does (timeline.as_trigger).
+                context = copy_context()
+                context.run(timeline.CASCADE_OF.set, trigger)
                 self.spawn(
                     self.run(
                         sorted(downstream), params=params, trigger="cascade", pull_upstream=False, cascade=False
-                    )
+                    ),
+                    context=context,
                 )
         return finals
 
@@ -1747,7 +1823,7 @@ class Workspace:
                 if node.partition_by and res["kind"] not in ("table", "none"):
                     raise PartitionError(f"{name} is partitioned by `{node.partition_by}`: push a table")
             except Exception as e:  # noqa: BLE001 - unreadable data fails the run, as a node that raises does
-                error = f"{type(e).__name__}: {e}"
+                error = str(e) if isinstance(e, UnreadablePush) else f"{type(e).__name__}: {e}"
                 self.store.append_log(run_id, f"exuvia: could not read the pushed {fmt}: {error}\n")
                 self._finish(run_id, name, key, status="failed", error=error)
                 return self.store.run(run_id) or {}
@@ -1789,27 +1865,39 @@ class Workspace:
             self._finish(run_id, name, key, status="success", **fields)
         started: list[str] = []
         if cascade and (prev is None or prev["artifact_id"] != fields["artifact_id"]):
-            started, _ = self.cascade_from([name], params)
+            started, _, _ = self.cascade_from([name], params)
         return {**(self.store.run(run_id) or {}), "cascade": started}
 
     def cascade_from(
         self, names: list[str], params: dict[str, Any] | None = None
-    ) -> tuple[list[str], asyncio.Task[Any] | None]:
+    ) -> tuple[list[str], asyncio.Task[Any] | None, list[str]]:
         """Start one cascade from all of ``names`` together: every node
         downstream of any of them that cascades, in one run, as a push or a
-        run does from one node. What is already fresh is served from cache,
-        so naming a node whose output did not change costs nothing. Returns
-        the nodes the run takes in, and its task (None when there are none).
+        run does from one node. Only what is not fresh runs, so naming a
+        node whose output did not change costs nothing. Returns the nodes the
+        run takes in, its task (None when there are none), and the nodes
+        downstream that were already up to date and are left as they are.
         KeyError: no such node."""
         self.graph = self.project.load()
         for name in names:
             if name not in self.graph.nodes:
                 raise KeyError(f"no node named {name}")
         downstream = sorted(self._cascade_set(list(names)) - set(names))
-        if not downstream:
-            return [], None
-        task = self.spawn(self.run(downstream, params=params, trigger="cascade", pull_upstream=False, cascade=False))
-        return downstream, task
+        status = self.status(params) if downstream else {}
+        # As run() plans: a fresh node is left alone (one below a stale node
+        # is stale too, so it is taken in).
+        targets = [n for n in downstream if status[n]["state"] != "fresh"]
+        up_to_date = [n for n in downstream if n not in targets]
+        if not targets:
+            return [], None, up_to_date
+        # A push's cascade (and this one, after several pushes) is news, as a
+        # schedule's is: it emails and posts to everyone (timeline.as_trigger).
+        context = copy_context()
+        context.run(timeline.CASCADE_OF.set, "push")
+        task = self.spawn(
+            self.run(targets, params=params, trigger="cascade", pull_upstream=False, cascade=False), context=context
+        )
+        return targets, task, up_to_date
 
     async def _wait_to_retry(self, run_id: str, delay: float) -> bool:
         """Sleep before a retry. False when the run was cancelled meanwhile."""
@@ -1838,10 +1926,12 @@ class Workspace:
         self._inflight[(name, key)] = run_id
         self._unfinished.setdefault((name, key), []).append(run_id)
 
-    def _is_fresh_ignoring_inflight(self, name: str, key: str, params: dict[str, Any]) -> bool:
+    def _is_fresh_ignoring_inflight(
+        self, name: str, key: str, params: dict[str, Any], known: dict[str, dict[str, Any]] | None = None
+    ) -> bool:
         run_id = self._inflight.pop((name, key), None)
         try:
-            return self.is_fresh(name, params)
+            return self.is_fresh(name, params, known)
         finally:
             if run_id:
                 self._inflight[(name, key)] = run_id

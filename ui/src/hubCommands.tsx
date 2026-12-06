@@ -3,9 +3,10 @@
  * page of it: its home and admin pages, its groups and its projects, so any
  * project is a few keys away from wherever you are.
  */
-import { lazy, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useHotkeys } from "@astryxdesign/core/hooks";
 import type { HubListing } from "./api";
+import type { CommandMenuProps } from "./CommandMenu";
 import type { Command } from "./commands";
 import { workbenchUrl } from "./HubNav";
 import { IconFolder, IconGraph, IconHome, IconSliders } from "./icons";
@@ -62,8 +63,57 @@ export function hubCommands(
   return out;
 }
 
-/** The command menu, loaded when it is first opened. */
-export const LazyCommandMenu = lazy(() => import("./CommandMenu").then((m) => ({ default: m.CommandMenu })));
+const LoadedCommandMenu = lazy(() => import("./CommandMenu").then((m) => ({ default: m.CommandMenu })));
+
+/**
+ * What a key typed before the menu's field has focus does to what is kept
+ * for it: the text it comes to, or null for a key that is not typing.
+ */
+export function typedAhead(kept: string, e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "isComposing">): string | null {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return null;
+  if (e.key === "Backspace") return kept.slice(0, -1);
+  return e.key.length === 1 ? kept + e.key : null;
+}
+
+/**
+ * The command menu, loaded when it is first opened. What is typed between
+ * Ctrl+K and its field taking focus (the load, then a frame) is kept and
+ * handed to the field, rather than lost or typed into what had focus before.
+ */
+export function LazyCommandMenu(props: Omit<CommandMenuProps, "takeTyped">) {
+  const typed = useRef("");
+  const focused = useRef(false);
+  const { onOpenChange } = props;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (focused.current) return;
+      if (e.key === "Escape") {
+        onOpenChange(false);
+        return;
+      }
+      // Shortcuts (Ctrl+K again shuts the menu) go on as they would.
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      // Typing is kept; any other key (Enter, Tab, an arrow) is the menu's, and goes to nothing else.
+      typed.current = typedAhead(typed.current, e) ?? typed.current;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onOpenChange]);
+  const takeTyped = useCallback(() => {
+    focused.current = true;
+    const t = typed.current;
+    typed.current = "";
+    return t;
+  }, []);
+  // Its own boundary, so this part is mounted, and keeps the keys, while the menu loads.
+  return (
+    <Suspense fallback={null}>
+      <LoadedCommandMenu {...props} takeTyped={takeTyped} />
+    </Suspense>
+  );
+}
 
 /** Whether the command menu is open, and Ctrl+K (⌘K on a Mac) to open and shut it, anywhere on the page, even while typing. */
 export function useCommandMenuOpen(): [boolean, (open: boolean) => void] {

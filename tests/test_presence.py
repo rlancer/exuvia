@@ -27,7 +27,7 @@ BOB = Identity(user="bob", email="bob@example.com", method="headers", uid="u-bob
 @pytest.fixture
 def heard():
     events: list[dict] = []
-    return events, Presence(events.append)
+    return events, Presence(events.append, delay=0)  # each change announced at once
 
 
 def test_a_session_is_here_while_its_stream_is_open(heard):
@@ -219,6 +219,70 @@ def test_a_save_with_crlf_answers_the_hash_a_get_gives(client, url):
     assert client.put(url, json={"source": MINE, "base": saved.json()["source_hash"]}).status_code == 200
 
 
+@pytest.mark.parametrize("read, write, edit, args, url", [
+    ("read_node", "write_node", "edit_node", {"name": "nums"}, "/api/nodes/nums"),
+    ("read_doc", "write_doc", "edit_doc", {"path": "docs/plan.md"}, "/api/docs/docs/plan.md"),
+    ("read_file", "write_file", "edit_file", {"path": "lib/util.py"}, "/api/files/lib/util.py"),
+])
+def test_the_agent_does_not_write_over_a_save_made_since_it_read(client, read, write, edit, args, url):
+    """A whole-file write by the agent is refused, as a PUT with a stale base
+    is, when the file was saved since the agent last read it; an edit (a
+    replacement) goes into that save and says so."""
+    def tool(name, headers=None, **more):
+        body = {**args, **more}
+        if name == "write_node":
+            body["kind"] = "python"
+        return client.post(f"/api/tools/{name}", json=body, headers=headers).json()
+
+    client.put(url, json={"source": NODE})
+    assert tool(read)["ok"]
+    assert client.put(url, json={"source": THEIRS}).status_code == 200  # a person saves meanwhile
+
+    r = tool(write, source=MINE)
+    assert not r["ok"] and "since you last read it" in r["text"] and "Read it again" in r["text"]
+    assert client.get(url).json()["source"] == THEIRS
+
+    # An edit is a replacement: it goes into their save, and the agent hears of it.
+    r = tool(edit, old_string='"n": 2', new_string='"n": 4')
+    assert r["ok"] and "since you last read it" in r["text"]
+    assert not tool(write, source=MINE)["ok"]  # it still has not read their save whole
+
+    assert tool(read)["ok"]
+    assert tool(write, source=MINE)["ok"] and tool(write, source=NODE)["ok"]  # what it wrote, it has seen
+    assert client.get(url).json()["source"] == NODE
+    # An edit of the version it read leaves it up to date.
+    assert tool(edit, old_string='"n": 1', new_string='"n": 5')["ok"]
+    assert tool(write, source=MINE)["ok"]
+
+    # A caller that never read the file replaces it, as before.
+    client.put(url, json={"source": THEIRS})
+    assert tool(write, headers={"X-Exuvia-Origin": "mcp"}, source=NODE)["ok"]
+    assert client.get(url).json()["source"] == NODE
+
+
+def test_the_agent_does_not_write_over_a_view_file_saved_since_it_read(tmp_path):
+    import asyncio
+
+    from exuvia.agent import Agent
+    from exuvia.workspace import Workspace
+
+    agent = Agent(Workspace(tmp_path))
+
+    def tool(name, args, reader="chat:a"):
+        return asyncio.run(agent.call_tool(name, args, reader=reader))
+
+    app = "export default function App() { return <div>one</div>; }\n"
+    assert tool("write_view", {"name": "board", "title": "Board"})[0]
+    assert tool("write_view_file", {"name": "board", "path": "App.tsx", "source": app})[0]
+    agent.ws.write_view_file("board", "App.tsx", app.replace("one", "theirs"))  # someone else saves
+    ok, text, _ = tool("write_view_file", {"name": "board", "path": "App.tsx", "source": app.replace("one", "mine")})
+    assert not ok and "views/board/App.tsx not written" in text
+    # Another conversation that never read it replaces it; this one reads first.
+    assert tool("write_view_file", {"name": "board", "path": "App.tsx", "source": app}, reader="chat:b")[0]
+    assert tool("read_view", {"name": "board"})[0]
+    assert tool("write_view_file", {"name": "board", "path": "App.tsx", "source": app.replace("one", "mine")})[0]
+
+
 def test_an_event_stream_cleans_up_when_the_client_goes_mid_send():
     """A client gone while a chunk is being sent leaves the generator at its
     yield: the response still closes it, so the tab leaves presence then,
@@ -252,3 +316,128 @@ def test_an_event_stream_cleans_up_when_the_client_goes_mid_send():
         return list(done)  # before the loop's shutdown closes what is left
 
     assert asyncio.run(respond()) == ["left"]
+
+
+LINKED = Identity(user=None, email=None, method="link", link="a")
+
+
+def test_someone_with_a_share_link_sees_who_is_here_but_not_who_they_are(heard):
+    _, p = heard
+    with auth.signed_in(ALICE):
+        p.join("tab-a")
+        p.update("tab-a", "nums", True)
+    with auth.signed_in(LINKED):
+        p.join("tab-l1")
+        p.join("tab-l2")
+        assert p.by_link()
+    with auth.signed_in(ALICE):
+        assert not p.by_link()
+    everyone = p.sessions()
+    assert p.shown(everyone, by_link=False) == everyone  # a signed-in person sees it all
+    alice, l1, l2 = p.shown(everyone, by_link=True, own="tab-l1")
+    # Others: no name, user id or session id; still here and on their node.
+    assert (alice["name"], alice["user"], alice["node"], alice["editing"], alice["link"]) == (None, None, "nums", True, False)
+    assert alice["session"] != "tab-a" and l2["session"] != "tab-l2" and l1["session"] == "tab-l1"
+    assert valid_session(alice["session"])
+    # The same tab keeps the same id from one list to the next.
+    assert p.shown(p.sessions(), by_link=True)[0]["session"] == alice["session"]
+    # One link visitor can't say what another's tab is on: they never see its id.
+    with auth.signed_in(LINKED):
+        assert not p.update(l2["session"], "nums", False)
+
+
+def test_a_share_link_lists_presence_without_names(hub):
+    alice = {"X-Forwarded-User": "alice", "X-Forwarded-Email": "alice@example.com"}
+    assert hub.post("/api/projects", json={"id": "a"}, headers=alice).status_code == 200
+    link = hub.post("/api/projects/a/sharing/links", json={}, headers=alice).json()["token"]
+    assert hub.get("/p/a/api/presence", headers=alice).json() == []
+    ws = hub.app.state.hub._ctxs["a"].ws
+    with auth.signed_in(Identity(user="alice", email="alice@example.com", method="headers", uid="u-alice")):
+        ws.presence.join("tab-a")
+    [seen] = hub.get("/p/a/api/presence", headers=alice).json()
+    assert (seen["session"], seen["name"]) == ("tab-a", "alice")
+    [seen] = hub.get("/p/a/api/presence", headers={"X-Exuvia-Link": link}).json()
+    assert (seen["name"], seen["user"]) == (None, None) and seen["session"] != "tab-a"
+    assert "alice" not in str(seen)
+
+
+def test_a_tab_not_heard_from_is_taken_off_until_it_is_heard_again(heard):
+    """A laptop put to sleep leaves its stream open on the server for up to
+    a quarter of an hour. Its tab's heartbeat (POST /presence, the same
+    again) stops: after AWAY_S any stream's sweep takes it off the list."""
+    import time
+
+    from exuvia import presence as presence_mod
+
+    events, p = heard
+    p.join("tab-a")
+    p.join("tab-b")
+    p.update("tab-a", "nums", False)
+    p.sweep()
+    assert len(p.sessions()) == 2  # both heard from just now
+    n = len(events)
+    p._sessions["tab-a"].heard = time.monotonic() - presence_mod.AWAY_S - 1  # asleep
+    p._next_away = 0.0
+    p.sweep()
+    assert [s["session"] for s in p.sessions()] == ["tab-b"]
+    assert events[-1]["sessions"] == p.sessions() and len(events) == n + 1
+    p.sweep()  # nothing more to take off: not announced again
+    assert len(events) == n + 1
+
+    assert p.update("tab-a", "nums", False)  # it wakes: its heartbeat brings it back, as it was
+    [a, _] = p.sessions()
+    assert (a["session"], a["node"]) == ("tab-a", "nums") and len(events) == n + 2
+
+    p._sessions["tab-a"].heard -= presence_mod.AWAY_S + 1
+    p._next_away = 0.0
+    p.sweep()
+    assert p.join("tab-a")  # a new stream from it (EventSource reconnects) brings it back too
+    assert [s["session"] for s in p.sessions()] == ["tab-a", "tab-b"]
+    p.leave("tab-a")
+    assert [s["session"] for s in p.sessions()] == ["tab-a", "tab-b"]  # its first stream closing: one is left
+    p._sessions["tab-a"].heard -= presence_mod.AWAY_S + 1
+    p._next_away = 0.0
+    p.sweep()
+    n = len(events)
+    p.leave("tab-a")  # the dead stream's write failing at last: it is gone already, nothing to say
+    assert len(events) == n and [s["session"] for s in p.sessions()] == ["tab-b"]
+    assert p.join("tab-a") and len(p.sessions()) == 2  # and the id can come again
+
+
+def test_changes_that_come_together_are_announced_once():
+    """A restart reconnects every tab at once: each join sent the whole list
+    to every tab, so the work grew with the cube of the tabs. Changes within
+    ``delay`` of the first go out as one list."""
+    import time
+
+    events: list[dict] = []
+    p = Presence(events.append, delay=0.1)
+    for i in range(50):
+        p.join(f"tab-{i}")
+    p.update("tab-3", "nums", False)
+    deadline = time.time() + 5
+    while not events and time.time() < deadline:
+        time.sleep(0.02)
+    time.sleep(0.2)
+    assert len(events) == 1 and len(events[0]["sessions"]) == 50
+    assert events[0]["sessions"][3]["node"] == "nums"
+    p.leave("tab-0")
+    deadline = time.time() + 5
+    while len(events) < 2 and time.time() < deadline:
+        time.sleep(0.02)
+    assert len(events) == 2 and len(events[1]["sessions"]) == 49
+
+
+def test_an_event_for_every_stream_is_serialized_once(monkeypatch):
+    """The bus hands one dict to every open stream: its text is made once."""
+    from exuvia import server
+
+    made: list[dict] = []
+    sse = server._sse
+    monkeypatch.setattr(server, "_sse", lambda e: made.append(e) or sse(e))
+    event = {"type": "presence", "sessions": [{"session": "tab-a"}]}
+    texts = {server._sse_shared(event) for _ in range(300)}
+    assert texts == {sse(event)} and len(made) == 1
+    same = {"type": "presence", "sessions": [{"session": "tab-a"}]}  # equal, but another event
+    server._sse_shared(same)
+    assert len(made) == 2

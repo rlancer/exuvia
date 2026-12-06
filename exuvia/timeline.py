@@ -18,7 +18,9 @@ The timeline shows posts newest first. Posts from runs exuvia started on its
 own (a schedule, a cascade, a live refresh, a backfill) always show; posts
 from runs someone asked for (by hand in the workbench, the agent, ``exuvia
 run``, the API) are kept but left out unless asked for, so trying a node out
-does not fill the timeline.
+does not fill the timeline. A cascade goes by the run that set it off
+(``as_trigger``): one that follows a run someone asked for posts as that run
+did, under its trigger, and is left out with it.
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ import json
 import re
 import time
 import uuid
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -40,7 +43,26 @@ MAX_CHARS = 64 * 1024
 # Runs exuvia starts on its own. Posts from any other run (someone asked for
 # it) are hidden from the timeline unless asked for.
 AUTOMATIC = ("schedule", "cascade", "live", "backfill")
+# The trigger of the run a cascade follows, set in the cascade's task by
+# Workspace.run (and "push" by Workspace.cascade_from). Unset outside one.
+CASCADE_OF: ContextVar[str | None] = ContextVar("exuvia_cascade_of", default=None)
+# Runs whose cascade is news like a schedule's: what they set off emails the
+# addresses a node names and posts to everyone.
+CASCADES_AS_ITS_OWN = ("schedule", "cascade", "cli", "push")
 PAGE = 50
+
+
+def as_trigger(trigger: str) -> str:
+    """The trigger a run's emails and posts go by (mail.send_run, record):
+    its own, but a cascade that follows a run someone asked for (the
+    workbench, the agent, the API), a live refresh or a backfill goes by that
+    run's trigger, so trying a node out mails and posts nothing more
+    downstream than it does itself. A cascade after a schedule, a push or
+    ``exuvia run`` stays a cascade."""
+    if trigger != "cascade":
+        return trigger
+    of = CASCADE_OF.get()
+    return of if of and of not in CASCADES_AS_ITS_OWN else trigger
 PAGE_MAX = 200
 
 _VIEW_NAME = re.compile(r"^[a-z_][a-z0-9_]*$")
@@ -156,7 +178,7 @@ def record(ws: "Workspace", run_id: str, raw: Any, params: dict[str, Any]) -> in
                 "run_id": run_id,
                 "node": run["node"],
                 "seq": seq,
-                "trigger": run["trigger"],
+                "trigger": as_trigger(run["trigger"]),
                 "params": run.get("params") or {},
                 "params_key": run.get("params_key") or "",
                 "started_by": run.get("started_by"),

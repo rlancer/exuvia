@@ -1,5 +1,43 @@
 import { describe, expect, it } from "vitest";
-import { columnChars, pagesFor, pagesToDrop, rowWindow } from "./rowWindow";
+import { columnChars, pagesFor, pagesToDrop, rowWindow, sizedWindow } from "./rowWindow";
+
+describe("sizedWindow", () => {
+  // 100 rows, every third one a line taller (a description).
+  const heights = Array.from({ length: 100 }, (_, i) => (i % 3 === 0 ? 85 : 65));
+  const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
+  const at = (scrollTop: number, viewport = 400) => sizedWindow({ heights, scrollTop, viewport, overscan: 2 });
+
+  it("draws the rows in view and the overscan, with the rest as space of their real height", () => {
+    const w = at(0);
+    expect(w.start).toBe(0);
+    // 0..399 px: rows 0-5 (85+65+65+85+65+65 = 430 reaches past 400), then 2 more.
+    expect(w.end).toBe(8);
+    expect(w.padTop).toBe(0);
+    expect(w.padTop + sum(heights.slice(w.start, w.end)) + w.padBottom).toBe(sum(heights));
+  });
+
+  it("follows the scroll, keeping the list's full height", () => {
+    const top = sum(heights.slice(0, 40)) + 10; // 10 px into row 40
+    const w = at(top);
+    expect(w.start).toBe(38);
+    expect(w.padTop).toBe(sum(heights.slice(0, 38)));
+    expect(w.end).toBeGreaterThan(40);
+    expect(w.padTop + sum(heights.slice(w.start, w.end)) + w.padBottom).toBe(sum(heights));
+  });
+
+  it("ends at the last row, and copes with a scroll past the end or above the start", () => {
+    const past = at(1e7);
+    expect(past.end).toBe(100);
+    expect(past.start).toBe(97);
+    expect(past.padBottom).toBe(0);
+    expect(at(-50).start).toBe(0);
+    expect(sizedWindow({ heights: [], scrollTop: 0, viewport: 400 })).toEqual({ start: 0, end: 0, padTop: 0, padBottom: 0 });
+  });
+
+  it("draws every row of a list shorter than the view", () => {
+    expect(sizedWindow({ heights: [65, 85, 65], scrollTop: 0, viewport: 900 })).toEqual({ start: 0, end: 3, padTop: 0, padBottom: 0 });
+  });
+});
 
 describe("rowWindow", () => {
   const at = (scrollTop: number, total = 1000) => rowWindow({ scrollTop, viewport: 300, rowHeight: 30, total, overscan: 5 });

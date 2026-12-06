@@ -35,6 +35,7 @@ import { ActivityPanel } from "./CanvasActivity";
 import { nodeCard, StateCounts, stripeColor } from "./ui/nodeCard";
 import { ContentsPanel, type Entry } from "./Contents";
 import { notebook } from "./notebookOrder";
+import { useClock } from "./clock";
 
 const PinnedView = lazy(() => import("./PinnedView"));
 
@@ -55,6 +56,8 @@ type CardData = { g: GraphNode; selected: boolean; flash: number; dim: boolean; 
 /** A node of the graph: its state (stripe, dot, word), its name and kind, what it is for and what it last made. */
 const Card = memo(function Card({ data }: NodeProps<Node<CardData>>) {
   const { g, selected, flash, dim, onPosts } = data;
+  // Its "8m ago" and "in 2d" keep true by the clock: a new snapshot of the project leaves an unchanged card alone.
+  useClock();
   const busy = g.state === "running" || g.state === "queued";
   const status = statusOf(g.state);
   return (
@@ -227,6 +230,16 @@ function layout(v: Visible): Record<string, { x: number; y: number }> {
   return out;
 }
 
+/** Whether a node of the canvas is drawn as it was: the same kind, place and size, and the same data (each value the same object). */
+function sameNode(a: Node, b: Node): boolean {
+  if (a.type !== b.type || a.position.x !== b.position.x || a.position.y !== b.position.y) return false;
+  if (a.width !== b.width || a.height !== b.height || a.zIndex !== b.zIndex || a.dragHandle !== b.dragHandle) return false;
+  const da = a.data as Record<string, unknown>;
+  const db = b.data as Record<string, unknown>;
+  const keys = Object.keys(db);
+  return keys.length === Object.keys(da).length && keys.every((k) => da[k] === db[k]);
+}
+
 /** What the canvas remembers per project in this browser: folded stages, whether views show, whether Activity and the contents are open. */
 type Prefs = { collapsed: string[]; views: boolean; activity: boolean | null; contents: boolean };
 
@@ -257,7 +270,13 @@ export function Canvas(props: {
   /** A node's posts on the timeline, from the mark on its card. */
   onOpenPosts?: (node: string) => void;
 }) {
-  const { project, selected, flash, dark, onSelect, onOpenView, onOpenPosts } = props;
+  const { project, selected, flash, dark, onSelect, onOpenView } = props;
+  // The cards' link to their posts, one function for as long as the canvas is here: the page hands a new one on every render.
+  const postsTo = useRef(props.onOpenPosts);
+  postsTo.current = props.onOpenPosts;
+  const hasPosts = !!props.onOpenPosts;
+  const openPosts = useCallback((node: string) => postsTo.current?.(node), []);
+  const onOpenPosts = hasPosts ? openPosts : undefined;
   const nodes = project.nodes;
   const views = project.views;
   const stages = useMemo(() => project.stages ?? [], [project.stages]);
@@ -367,10 +386,16 @@ export function Canvas(props: {
       }
     });
     // Each keeps the size React Flow measured it at: a node drawn again with
-    // none counts as new, and the graph as not yet measured.
+    // none counts as new, and the graph as not yet measured. One that has not
+    // changed at all is the object it was, so its card is not drawn again.
     setRfNodes((old) => {
-      const measured = new Map(old.map((n) => [n.id, n.measured]));
-      return [...frames, ...items].map((n) => (measured.get(n.id) ? { ...n, measured: measured.get(n.id) } : n));
+      const was = new Map(old.map((n) => [n.id, n]));
+      return [...frames, ...items].map((n) => {
+        const o = was.get(n.id);
+        if (!o) return n;
+        if (sameNode(o, n)) return o;
+        return o.measured ? { ...n, measured: o.measured } : n;
+      });
     });
 
     const busy = new Set<string>();

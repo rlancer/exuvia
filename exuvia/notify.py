@@ -74,7 +74,8 @@ def payload(project: str, run: dict[str, Any], url: str | None = None) -> dict[s
     error = (run.get("error") or "").strip()
     if len(error) > MAX_ERROR:
         error = error[: MAX_ERROR - 1] + "…"
-    first = error.splitlines()[-1] if error else "no error message"  # tracebacks end with the exception
+    # A run's error is "Type: message": the first line names the exception.
+    first = error.splitlines()[0] if error else "no error message"
     text = f"exuvia: {project} / {run['node']} failed ({run.get('trigger')}): {first[:300]}"
     if url:
         text += f"\n{url}"
