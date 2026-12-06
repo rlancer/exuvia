@@ -3834,7 +3834,10 @@ The agent runs a tool loop over the live workspace: `list_nodes`, `read_node`,
 the `edit_` tools change part of a file by exact string replacement and
 return the diff, so a one-line fix doesn't resend the whole file; a
 `write_` tool is refused, as a save with a stale `base` is, when someone
-saved the file since that conversation or caller last read it), `list_docs` /
+saved the file since that conversation or caller last read it; a
+conversation's reads are saved with it and outlast a restart, an outside
+caller's are kept in memory, the latest 5,000, until the server restarts),
+`list_docs` /
 `read_doc` / `write_doc` / `edit_doc` / `delete_doc` / `restore_doc` (the
 project's README and `docs/`, see "Documents"), `list_views` / `read_view` /
 `read_view_log` (what the view wrote to the browser's console) /
@@ -3937,6 +3940,11 @@ turn if one is still running. **New chat** keeps the one before, and a new
 chat lists the latest under **Recent chats**, titled by what was first asked,
 to pick up again. `GET /api/agent` lists them; a signed-in person sees the
 conversations they started.
+With an OpenAI-compatible provider (OpenRouter, Portkey, `openai`), a
+conversation whose history passes 300,000 characters has all of it replaced
+by a summary the model writes, followed by the person's latest message; the
+chat shows the whole conversation as before. Claude's history is not
+summarized yet.
 
 **Outside MCP servers.** The agent can use other tools as well as exuvia's
 own: your tracker, your docs, or your company's tools behind
