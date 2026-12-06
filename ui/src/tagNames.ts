@@ -2,7 +2,7 @@ import type { TagFile } from "./api";
 
 /*
  * Code tags, as the workbench checks and words them. The server has the last
- * say (exuvia/workspace.py TAG_NAME); this only explains a name before it is sent.
+ * say (exuvia/revisions.py TAG_NAME); this only explains a name before it is sent.
  */
 
 const TAG_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9_])?$/;

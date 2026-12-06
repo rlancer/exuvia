@@ -5139,6 +5139,9 @@ exuvia/
   cli.py        the `exuvia` command; envcli.py (`exuvia env`), toolcli.py (`exuvia tool`), mirror.py (`exuvia mirror`)
   project.py    static graph discovery (ast / SQL identifiers), view manifests, stages
   workspace.py  control plane: freshness, run orchestration, cascade, scheduler, watcher
+  revisions.py  the workspace's code history: saved versions of a project's files, tags, restores
+  views.py      the workspace's views: their state, what browsers report, scripts replayed in them, their files
+  node_outputs.py  the workspace's stored outputs: their files, partition commits, preview, stats, SQL over them
   executor.py   Executor interface: LocalExecutor (warm pool) + RemoteExecutor (HTTP client)
   executor_service.py  `exuvia executor` HTTP service
   pool.py       pre-warmed single-use worker processes

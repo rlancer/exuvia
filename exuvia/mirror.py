@@ -430,7 +430,7 @@ def commits_by_revision(git: Git, tip: str, prefix: str | None = None) -> dict[s
     return out
 
 
-# What a tag's name starts with and holds (workspace.TAG_NAME is stricter): never a dash first.
+# What a tag's name starts with and holds (revisions.TAG_NAME is stricter): never a dash first.
 _TAG_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
