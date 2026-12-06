@@ -2284,8 +2284,8 @@ it at start.
 - **Nodes don't get exuvia's own settings.** A node's process starts from the
   server's environment minus every `EXUVIA_*` and `PORTKEY_*` variable and
   package index credentials (`UV_INDEX_<NAME>_USERNAME` / `_PASSWORD`), with
-  their `_FILE` forms. So node code, which the agent may have written, never
-  sees the API or executor token, the database URL or the failure webhook.
+  their `_FILE` forms. So node code, which the agent may have written, is
+  not handed the API or executor token, the database URL or the failure webhook.
   Nor do the keys exuvia spends itself: the agent's model keys
   (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENROUTER_API_KEY`,
   `OPEN_ROUTER_KEY`, `OPENAI_API_KEY`) and, when outputs go to a bucket
@@ -2298,6 +2298,17 @@ it at start.
   a node that calls a model or the bucket itself gets its key there, as a
   secret of the project, its group or the hub. The installer keeps the
   index credentials, because uv needs them.
+- **That guards against accidents; it is not a sandbox.** With the local
+  executor a node runs as the same operating-system user as the server, so
+  code that goes looking can read what that user can: the server's own
+  environment (on Linux, through `/proc`), exuvia's database and, on a hub,
+  what the hub keeps for every project, secrets included. Anyone who can
+  edit a project can write a node. So on a hub with the local executor,
+  everyone who can edit a project is trusted with the hub's machine: let in
+  only people you would give a shell there. For anyone else, run nodes on a
+  [remote executor](#architecture-control-plane--executors): a node there
+  can read what that container holds (the executor's token, and the code
+  and inputs of the projects it runs) and nothing on the control plane.
 - **Ad-hoc SQL reads outputs only.** `query_data` and `POST /api/query` run
   DuckDB in the server's process, on a connection locked like a view's (see
   "Rendering a view"). It can read every node's outputs, but no other file
