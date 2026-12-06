@@ -222,6 +222,17 @@ def test_the_guide_names_what_nodes_and_views_can_do(tmp_path):
         assert said in text, said
 
 
+def test_the_guide_says_what_rows_makes_of_large_numbers(tmp_path):
+    """rows() in a view (ui/src/views/sdk.ts) keeps a 64-bit integer or a
+    DECIMAL a number only where a double holds it exactly; the guide said all
+    64-bit integers became numbers."""
+    text = Agent(Workspace(tmp_path)).instructions()
+    assert "64-bit integers become numbers" not in text
+    assert "a 64-bit integer becomes a number within ±2^53 and a string of digits beyond it" in text
+    assert "a DECIMAL a number when that keeps its digits at its scale, else a string of digits" in text
+    assert "model=" in text  # llm.complete picks a model in the call (#455)
+
+
 def test_list_packages_can_list_the_whole_environment(tmp_path):
     agent = Agent(Workspace(tmp_path))
     ok, text, _ = call(agent, "list_packages", {})

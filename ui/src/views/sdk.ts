@@ -6,6 +6,7 @@
  */
 import { createElement, useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { DataType, tableFromIPC, type Table } from "apache-arrow";
+import { decimal, integer } from "../numbers";
 import {
   NO_ACTIONS,
   openTarget,
@@ -240,26 +241,48 @@ function when(ms: unknown, kind: "date" | "naive" | "utc"): unknown {
   return kind === "date" ? iso.slice(0, 10) : kind === "naive" ? iso.slice(0, -1) : iso;
 }
 
+/** The DuckDB type of each column, from the `exuvia` metadata the server's Arrow stream carries. */
+function duckTypes(t: Table): (string | undefined)[] {
+  try {
+    const columns = JSON.parse(t.schema.metadata.get("exuvia") ?? "{}").columns as { name: string; type: string }[] | undefined;
+    if (Array.isArray(columns) && columns.length === t.schema.fields.length && columns.every((c, i) => c?.name === t.schema.fields[i].name)) {
+      return columns.map((c) => c.type);
+    }
+  } catch {
+    // no metadata, or not ours: Arrow's types alone
+  }
+  return [];
+}
+
 /**
- * Arrow rows as plain objects. 64-bit integers become numbers when they fit;
- * a date column gives `"YYYY-MM-DD"` strings, a timestamp ISO strings
+ * Arrow rows as plain objects. A number that is wider than a JS number in
+ * Arrow (a 64-bit integer, a 128-bit HUGEINT such as a SUM over a BIGINT
+ * column, a DECIMAL) is a number when it is one exactly (an integer within
+ * ±2^53, a decimal a double gives back), else a string of its digits
+ * (`"18446744073709551615"`, `"12345678901234567890.12"`); a date column
+ * gives `"YYYY-MM-DD"` strings, a timestamp ISO strings
  * (`"2024-09-25T13:05:07.123"`, with a `Z` when the column has a time zone).
  * Both sort as strings and are what Vega-Lite's `"temporal"` reads.
  */
 export function rows<T = Record<string, unknown>>(t: Table | null | undefined): T[] {
   if (!t) return [];
   const times: [string, "date" | "naive" | "utc"][] = [];
-  for (const f of t.schema.fields) {
+  const decimals: [string, number, boolean][] = [];
+  const types = duckTypes(t);
+  t.schema.fields.forEach((f, i) => {
     if (DataType.isDate(f.type)) times.push([f.name, "date"]);
     else if (DataType.isTimestamp(f.type)) times.push([f.name, (f.type as { timezone?: string | null }).timezone ? "utc" : "naive"]);
-  }
+    // DuckDB sends a UHUGEINT as a signed 128-bit decimal: read it unsigned.
+    else if (DataType.isDecimal(f.type)) decimals.push([f.name, f.type.scale, types[i] === "UHUGEINT"]);
+  });
   const out: T[] = [];
   for (const row of t) {
     const o = (row as unknown as { toJSON(): Record<string, unknown> }).toJSON();
     for (const k in o) {
       const v = o[k];
-      if (typeof v === "bigint" && v <= BigInt(Number.MAX_SAFE_INTEGER) && v >= BigInt(Number.MIN_SAFE_INTEGER)) o[k] = Number(v);
+      if (typeof v === "bigint") o[k] = integer(v);
     }
+    for (const [k, scale, unsigned] of decimals) o[k] = decimal(o[k], scale, unsigned);
     for (const [k, kind] of times) o[k] = when(o[k], kind);
     out.push(o as T);
   }

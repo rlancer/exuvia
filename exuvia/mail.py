@@ -541,6 +541,16 @@ def _when(ts: float | None) -> str:
     return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%d %H:%M UTC") if ts else "?"
 
 
+def _which_run(run: dict[str, Any]) -> str:
+    """"schedule run"; for a cascade, the run that set it off: "cascade run
+    after a push of raw_orders (run 812)", "… after a schedule run of …"."""
+    of = run.get("cascade_from") or {}
+    if run.get("trigger") != "cascade" or not of.get("node"):
+        return f"{trigger_word(run.get('trigger') or 'manual')} run"
+    how = "a push" if of.get("trigger") == "push" else a_run(of.get("trigger") or "manual")
+    return f"cascade run after {how} of {of['node']} (run {of.get('id')})"
+
+
 def run_failed(to: list[str], project: str, run: dict[str, Any], *, ui: str | None, api: str | None) -> bool:
     """Tell ``to`` that a run failed. ``ui``: the project's page; ``api``:
     the run's record (both None without EXUVIA_PUBLIC_URL)."""
@@ -549,7 +559,7 @@ def run_failed(to: list[str], project: str, run: dict[str, Any], *, ui: str | No
         error = error[: MAX_ERROR - 1] + "…"
     first = error.splitlines()[0]  # a run's error is "Type: message": this names the exception
     lines = [
-        f"{run['node']} failed in {project} ({run.get('trigger')} run, finished {_when(run.get('finished_at'))}).",
+        f"{run['node']} failed in {project} ({_which_run(run)}, finished {_when(run.get('finished_at'))}).",
         "",
         first,
     ]

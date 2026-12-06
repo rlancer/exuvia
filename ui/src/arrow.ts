@@ -8,6 +8,7 @@
  */
 import { DataType, IntervalUnit, TimeUnit, tableFromIPC, type Table } from "apache-arrow";
 import type { Column } from "./api";
+import { decimal, integer } from "./numbers";
 
 export interface ArrowMeta {
   columns?: Column[];
@@ -36,17 +37,6 @@ export function arrowMeta(table: Table): ArrowMeta {
 type Convert = (v: unknown) => unknown;
 
 const pad = (n: number, width = 2) => String(n).padStart(width, "0");
-
-/** An unscaled integer, as its decimal digits, with the point `scale` places from the right. */
-function scaled(digits: string, scale: number): number | string {
-  if (scale <= 0) {
-    const n = Number(digits);
-    return Number.isSafeInteger(n) ? n : digits;
-  }
-  const negative = digits.startsWith("-");
-  const body = (negative ? digits.slice(1) : digits).padStart(scale + 1, "0");
-  return Number(`${negative ? "-" : ""}${body.slice(0, -scale)}.${body.slice(-scale)}`);
-}
 
 /** Milliseconds since the epoch as ISO text: to the microsecond when there are any, `Z` when the column has a zone. */
 function isoTimestamp(ms: number, zoned: boolean): string {
@@ -91,17 +81,20 @@ function monthDayNano(v: Int32Array): string {
   return parts.join(" ");
 }
 
-/** How to turn one Arrow value of `type` into a plain value a table cell or a chart can take. */
-function converter(type: DataType): Convert {
-  if (DataType.isDictionary(type)) return converter(type.dictionary);
-  if (DataType.isInt(type)) {
-    return (v) => {
-      if (typeof v !== "bigint") return v;
-      const n = Number(v);
-      return Number.isSafeInteger(n) ? n : v.toString();
-    };
+/**
+ * How to turn one Arrow value of `type` into a plain value a table cell or a
+ * chart can take. A wide number is a number when it is one exactly, else its
+ * exact digits (numbers.ts). `duck`: the column's DuckDB type, from the
+ * stream's metadata, for what Arrow's type alone leaves out (a UHUGEINT
+ * arrives as a signed decimal).
+ */
+function converter(type: DataType, duck?: string): Convert {
+  if (DataType.isDictionary(type)) return converter(type.dictionary, duck);
+  if (DataType.isInt(type)) return (v) => (typeof v === "bigint" ? integer(v) : v);
+  if (DataType.isDecimal(type)) {
+    const unsigned = duck === "UHUGEINT";
+    return (v) => decimal(v, type.scale, unsigned);
   }
-  if (DataType.isDecimal(type)) return (v) => scaled(String(v), type.scale);
   if (DataType.isDate(type)) return (v) => new Date(v as number).toISOString().slice(0, 10);
   if (DataType.isTimestamp(type)) {
     const zoned = !!type.timezone;
@@ -115,7 +108,8 @@ function converter(type: DataType): Convert {
     return (v) => `\\x${Array.from(v as Uint8Array, (b) => b.toString(16).padStart(2, "0")).join("")}`;
   }
   if (DataType.isList(type) || DataType.isFixedSizeList(type)) {
-    const item = converter(type.children[0].type);
+    // UHUGEINT[] or UHUGEINT[3]: its items are UHUGEINTs.
+    const item = converter(type.children[0].type, duck?.replace(/\[\d*\]$/, ""));
     return (v) => Array.from(v as Iterable<unknown>, (x) => (x == null ? null : item(x)));
   }
   if (DataType.isStruct(type)) {
@@ -145,7 +139,7 @@ export function toGrid(table: Table): { columns: Column[]; rows: unknown[][] } {
   const columns =
     named && named.length === fields.length ? named : fields.map((f) => ({ name: f.name, type: String(f.type) }));
   const vectors = fields.map((_, i) => table.getChildAt(i)!);
-  const convert = fields.map((f) => converter(f.type));
+  const convert = fields.map((f, i) => converter(f.type, named === columns ? columns[i].type : undefined));
   const rows: unknown[][] = new Array(table.numRows);
   for (let r = 0; r < table.numRows; r++) {
     const row = new Array(fields.length);

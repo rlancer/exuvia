@@ -246,6 +246,23 @@ def test_anthropic_loop_is_a_plain_call_and_forces_finish_last(anthropic_fake):
 
 
 @pytest.mark.parametrize("provider", ["openai", "anthropic"])
+def test_every_turn_calls_the_model_it_is_given(request, provider):
+    """#455: model= picks the model on the configured provider, for every turn of the run."""
+    fake = request.getfixturevalue(f"{provider}_fake")
+    reply = oa_reply if provider == "openai" else an_reply
+    fake.replies = [reply(calls=[("a", "base_rate", {"sector": "tech"} if provider == "anthropic"
+                                  else '{"sector": "tech"}')]),
+                    reply(text="0.12", **({"finish": "stop"} if provider == "openai" else {"stop": "end_turn"}))]
+    model = "deepseek/deepseek-v4-flash" if provider == "openai" else "claude-haiku-5-5"
+    run = llm.run_tools("Rate?", tools=TOOLS, model=model)
+    assert run.answer == "0.12" and [r["model"] for r in fake.requests] == [model, model]
+    # Without it, the default is as before.
+    fake.replies = [reply(text="0.12", **({"finish": "stop"} if provider == "openai" else {"stop": "end_turn"}))]
+    llm.run_tools("Rate?", tools=TOOLS)
+    assert fake.requests[-1]["model"] == ("some/model" if provider == "openai" else llm.ANTHROPIC_DEFAULT)
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic"])
 def test_each_stopped_reason_returns_what_was_done(request, provider):
     fake = request.getfixturevalue(f"{provider}_fake")
     if provider == "openai":
@@ -440,6 +457,18 @@ def test_an_unmappable_annotation_fails_before_any_call(openai_fake):
     with pytest.raises(ValueError, match="finish='submit' is not one of the tools"):
         llm.run_tools("q", tools={"ok": price_history}, finish="submit")
     assert openai_fake.requests == []
+
+
+def test_a_model_id_the_provider_does_not_know_raises_with_the_status(anthropic_fake):
+    import httpx2
+
+    response = httpx2.Response(404, request=httpx2.Request("POST", "https://api.anthropic.com/v1/messages"))
+    message = "model: claude-no-such-model"
+    anthropic_fake.replies = [anthropic.NotFoundError(message, response=response,
+                                                      body={"error": {"type": "not_found_error", "message": message}})]
+    with pytest.raises(llm.LLMError) as info:
+        llm.run_tools("q", tools=TOOLS, model="claude-no-such-model")
+    assert str(info.value) == "Anthropic API error 404: model: claude-no-such-model (not found: check the model id)"
 
 
 def test_errors_complete_raises_for_still_raise_with_the_run_so_far(openai_fake, clean_env):

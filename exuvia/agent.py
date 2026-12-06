@@ -42,8 +42,13 @@ MAX_TURNS = 30
 # whose history passes this many characters of JSON has all of it replaced by
 # a summary (_compact). Only the whole of it: a part left behind could be a
 # tool result without its call, or a call without the reasoning sent with it.
+# The person's message of the turn, and the round of tool results the model
+# has not read yet, are kept as they are after the summary, so they do not
+# count towards this: either, longer than this on its own, would otherwise
+# ask for a summary on every round (#449).
 COMPACT_CHARS = 300_000
 COMPACT_TOOL_TEXT = 3000  # characters of each tool call and result the summary is written from
+COMPACT_SAID_TEXT = 30_000  # characters of each message the summary is written from
 COMPACT_SYSTEM = (
     "You write the summary that replaces a long conversation between a user and an AI agent working on an "
     "exuvia data project (nodes, views, documents, runs) through tools. The agent continues from your summary "
@@ -1421,7 +1426,7 @@ def rolling_vol(returns):
 - A view only reads: the outputs of the nodes in `reads` and nothing else, and it never runs anything by itself (opening it re-runs the `live` nodes it depends on; a button can ask an editor to confirm a run, `run()` below). Computation belongs in nodes: when a view needs data no node produces, add or change a node and list it in `reads`; make that node live when it should be current each time the view opens.
 - Views show in the Views mode of the UI, in a sandboxed iframe with no network access. The entry file's `export default` is a React component. Imports: the view's own files by relative path (`./Chart`, `./styles.css`, `./data.json`); `react` (19), `react-dom`, `apache-arrow`, `vega-embed` and `exuvia`, which every view has; and the npm packages in the project's `package.json`, {view_packages}. Add an npm package with add_view_packages rather than writing a chart or table library by hand; one that loads tiles, fonts or data from the network will not work. Vega-Lite: `import embed from "vega-embed"` (the default export), and give a chart with `width: "container"` an element that has a width of its own.
 - A view's code runs only in a browser, so check what you write before calling it done. `browser` in write_view_file's result (and read_view's, list_views') says whether an open workbench rendered it or hit a compile or runtime error (with file and line: fix it); "not rendered" means nothing is known, so say that rather than that it works. A view that rendered can still draw nothing: read its `console` and read_view_log (Vega warns there about a field it did not find or an encoding it dropped; a temporary `console.log` of your own shows there too). A control a person operates (a brush, a filter, a tab, a button, a sortable table) is untested until interact_view has tried it: a drag that leaves the signal empty, or a filter that sets off no query, is broken. Give elements you will reach a class or a `data-testid`. screenshot_view shows how it looks (an empty chart, overlapping labels, colors lost in dark mode, a phone's width). When there is no open workbench or no render browser, say what is untested and ask the user to look.
-- Data comes from `exuvia`: `useTable(node)` / `useJson(node)` (a read node's current output; `useTable("fit.coefs")` for one output of a node with several), `useQuery(sql)` (DuckDB over the read nodes only, `<node>__runs` for history), each `{data, error, loading}` and reloading when an output changes; `rows(table)` turns an Arrow table into plain objects (a date column becomes `"YYYY-MM-DD"` strings and a timestamp ISO strings, ready for a Vega-Lite `"temporal"` field; 64-bit integers become numbers); `useParams()` gives `[values, setParams, declared]` (setting parameters changes what is shown, it never runs nodes); `useDark()`; `useRefreshing(node?)` (true while a read node is being re-run, e.g. a live node refreshing as the view opened: show a small "updating" note rather than blanking the view); `download(node | {sql}, format)` saves a read node's output or a query's whole result as csv, xlsx, parquet or json. A link out of the view is `<Link to="doc:backtest">method</Link>` (also `node:<name>`, `view:<name>`), or `open("doc:backtest")` from code; a plain `<a href>` does nothing in the sandbox. `useDoc("backtest")` gives the Markdown (`{data: {name, title, text}, error, loading}`) of a document listed in the manifest's `docs`. Style with the page's CSS variables (`var(--text)`, `--muted`, `--line`, `--panel`, `--accent`, `--mono`), which follow light and dark mode.
+- Data comes from `exuvia`: `useTable(node)` / `useJson(node)` (a read node's current output; `useTable("fit.coefs")` for one output of a node with several), `useQuery(sql)` (DuckDB over the read nodes only, `<node>__runs` for history), each `{data, error, loading}` and reloading when an output changes; `rows(table)` turns an Arrow table into plain objects (a date column becomes `"YYYY-MM-DD"` strings and a timestamp ISO strings, ready for a Vega-Lite `"temporal"` field; a 64-bit integer becomes a number within ±2^53 and a string of digits beyond it, a DECIMAL a number when that keeps its digits at its scale, else a string of digits); `useParams()` gives `[values, setParams, declared]` (setting parameters changes what is shown, it never runs nodes); `useDark()`; `useRefreshing(node?)` (true while a read node is being re-run, e.g. a live node refreshing as the view opened: show a small "updating" note rather than blanking the view); `download(node | {sql}, format)` saves a read node's output or a query's whole result as csv, xlsx, parquet or json. A link out of the view is `<Link to="doc:backtest">method</Link>` (also `node:<name>`, `view:<name>`), or `open("doc:backtest")` from code; a plain `<a href>` does nothing in the sandbox. `useDoc("backtest")` gives the Markdown (`{data: {name, title, text}, error, loading}`) of a document listed in the manifest's `docs`. Style with the page's CSS variables (`var(--text)`, `--muted`, `--line`, `--panel`, `--accent`, `--mono`), which follow light and dark mode.
 - `useSession()` says who is looking and where: `user` (`{id, name}`, null when nobody signed in), `role` (viewer, editor or owner), `link` (a share link let them in), `project` (`{id, name}`), `hub`, `surface` (workbench, app, canvas or timeline), `address` (the view as an app, with its parameters) and `actions` (`{copyLink, share, run}`: whether each would be done here now). Use it to show controls only to someone who can use them, never to hide data: a viewer can read every output anyway. The page does an action in its own UI, only if the manifest's `actions` lists it and only from a click (call it in an event handler, never as the view loads): `copyLink()` copies `address`; `share()` opens the Share dialog; `run(nodes?)` asks the person to confirm running read nodes (none given: those missing or stale) for the parameters shown, resolving with `{started}`. Add an action only when the user wants that button, and show it only when `useSession().actions.<name>` is true.
 - The canvas draws every view as a small card under the nodes it reads. `canvas: true` (write_view) pins it on the canvas instead, rendered live (`{"width": 560, "height": 360}` sets its size; the Notebook layout renders it too): for an overview of the whole graph, such as a status board.
 
@@ -2504,6 +2509,10 @@ class Agent:
             if st.get("reason") and st.get("state") in ("failed", "error"):
                 context += f"; error: {st['reason']}"
             context += ").</ui_context>"
+        # The model history as it was before this turn: a turn that fails
+        # (#443) is taken back out of it, so the next message does not follow
+        # an unanswered one. What the chat shows keeps the message and the error.
+        before = list(history)
         provider.add_user(history, message + context)
         system = self.instructions()
         tools = TOOLS
@@ -2511,50 +2520,114 @@ class Agent:
             system += toolbox.instructions()
             tools = [*TOOLS, *toolbox.tools]
 
-        for round_ in range(MAX_TURNS):
-            if isinstance(provider, OpenAICompatProvider) and len(json.dumps(history, default=str)) > COMPACT_CHARS:
-                yield {"type": "thinking"}
-                await _compact(provider, history, message + context, begun=round_ > 0)
-            turn = None
-            async for ev in provider.turn(system, tools, history):
-                if ev["type"] == "turn_end":
-                    turn = ev["turn"]
-                else:
-                    yield ev
-            if turn is None or turn.status in ("end", "fatal"):
-                break
-            if turn.status == "retry":
-                continue
+        summarize = isinstance(provider, OpenAICompatProvider)
+        calls: list[Any] = []  # the calls of the round being run, until their results are in the history
+        results: list[Any] = []
+        answered = False  # the model has answered in this turn: a stopped turn keeps what it did
+        try:
+            for round_ in range(MAX_TURNS):
+                if summarize and _summarizable(history, message + context) > COMPACT_CHARS:
+                    yield {"type": "thinking"}
+                    # One summary that cannot be had is enough for a turn: the
+                    # next round would ask again, for the same answer.
+                    summarize = await _compact(provider, history, message + context, begun=round_ > 0)
+                turn = None
+                async for ev in provider.turn(system, tools, history):
+                    if ev["type"] == "turn_end":
+                        turn = ev["turn"]
+                    else:
+                        yield ev
+                if turn is None or turn.status == "fatal":
+                    history[:] = before
+                    break
+                answered = True
+                if turn.status == "end":
+                    break
+                if turn.status == "retry":
+                    continue
 
-            results = []
-            for call in turn.calls:
-                args = call.args or {}
-                yield {"type": "tool", "id": call.id, "name": call.name, "input": _ui_input(call.name, args)}
-                if call.parse_error:
-                    ok, text, extra = False, f"INVALID_INPUT: {call.parse_error}", {}
-                elif toolbox is not None and call.name in toolbox:
-                    ok, text = await toolbox.call(call.name, call.args)
-                    extra = {"mcp": toolbox.server_of(call.name)}
-                else:
-                    ok, text, extra = await self.call_tool(call.name, call.args, reader=reader)
-                # Pictures go to the model, not into the transcript the workbench keeps.
-                images = extra.pop("images", None) if isinstance(extra, dict) else None
-                if images:
-                    extra = {**extra, "pictures": len(images)}
-                yield {"type": "tool_result", "id": call.id, "name": call.name, "ok": ok, "summary": text[:400], **extra}
-                results.append((call.id, text, not ok, images) if images else (call.id, text, not ok))
-            provider.add_tool_results(history, results)
-        else:  # never a turn without tool calls: say why it stopped, or it looks finished
-            yield {
-                "type": "error",
-                "error": f"Stopped after {MAX_TURNS} rounds of tool calls in one message. Send another message to let it go on.",
-            }
+                calls, results = list(turn.calls), []
+                for call in turn.calls:
+                    args = call.args or {}
+                    yield {"type": "tool", "id": call.id, "name": call.name, "input": _ui_input(call.name, args)}
+                    if call.parse_error:
+                        ok, text, extra = False, f"INVALID_INPUT: {call.parse_error}", {}
+                    elif toolbox is not None and call.name in toolbox:
+                        ok, text = await toolbox.call(call.name, call.args)
+                        extra = {"mcp": toolbox.server_of(call.name)}
+                    else:
+                        ok, text, extra = await self.call_tool(call.name, call.args, reader=reader)
+                    # Pictures go to the model, not into the transcript the workbench keeps.
+                    images = extra.pop("images", None) if isinstance(extra, dict) else None
+                    if images:
+                        extra = {**extra, "pictures": len(images)}
+                    yield {"type": "tool_result", "id": call.id, "name": call.name, "ok": ok, "summary": text[:400], **extra}
+                    results.append((call.id, text, not ok, images) if images else (call.id, text, not ok))
+                provider.add_tool_results(history, results)
+                calls = []
+            else:  # never a turn without tool calls: say why it stopped, or it looks finished
+                yield {
+                    "type": "error",
+                    "error": f"Stopped after {MAX_TURNS} rounds of tool calls in one message. Send another message to let it go on.",
+                }
+        except (asyncio.CancelledError, GeneratorExit):
+            _stopped(provider, history, before if not answered else None, calls, results)
+            raise
+        except BaseException:
+            history[:] = before
+            raise
 
     def reset(self, session_id: str) -> None:
         self.sessions.pop(session_id, None)
         self.transcripts.pop(session_id, None)
         self.chat_seen.pop(session_id, None)
         self.ws.store.delete_agent_session(session_id)
+
+
+STOPPED_NOTE = "(The user stopped this turn here.)"
+NOT_RUN = "Not run: the user stopped the turn before this call."
+
+
+def _stopped(provider: Provider, history: list[Any], before: list[Any] | None, calls: list[Any], results: list[Any]) -> None:
+    """The model history of a turn the person stopped (#443). Before the
+    model answered anything the message is taken back out, as for a turn that
+    failed. Once it has, what was done is kept, since a stopped turn's tool
+    calls may have changed the project: the calls of the round cut short get
+    their results (those that ran, and NOT_RUN for the rest), so no call is
+    left without one, and a closing note says the turn stopped there.
+    ``before``: the history before the turn, when the model had not answered."""
+    if before is not None:
+        history[:] = before
+        return
+    if calls:
+        done = {r[0] for r in results}
+        provider.add_tool_results(history, [*results, *((c.id, NOT_RUN, True) for c in calls if c.id not in done)])
+    history.append({"role": "assistant", "content": STOPPED_NOTE})
+
+
+def _unread(history: list[Any]) -> int:
+    """Where the round the model has not answered yet starts: its call
+    message and the tool results after it, which a summary keeps as they
+    are (the model has not read them; summarized, a large result would be
+    gone before it was ever seen, and fetched again for the same end).
+    ``len(history)`` when the history does not end with tool results."""
+    if not history or history[-1].get("role") != "tool":
+        return len(history)
+    i = len(history) - 1
+    while i > 0 and history[i].get("role") == "tool":
+        i -= 1
+    return i if history[i].get("role") == "assistant" else len(history)
+
+
+def _summarizable(history: list[Any], request: str) -> int:
+    """Characters of ``history`` (as JSON) that a summary would take out: all
+    but the person's message of this turn and the round not yet answered,
+    which are kept as they are (_compact). Measured on this rather than on
+    the whole, a message or a round of results longer than COMPACT_CHARS on
+    its own does not ask for a summary on every round (#449)."""
+    unread = history[_unread(history):]
+    return (len(json.dumps(history, default=str)) - len(json.dumps(request))
+            - (len(json.dumps(unread, default=str)) if unread else 0))
 
 
 def _clip(text: Any, limit: int = COMPACT_TOOL_TEXT) -> str:
@@ -2564,7 +2637,8 @@ def _clip(text: Any, limit: int = COMPACT_TOOL_TEXT) -> str:
 
 def _history_text(history: list[Any]) -> str:
     """An OpenAI-compatible history as plain text to summarize: what was said
-    in full, each tool call and result to its first COMPACT_TOOL_TEXT characters."""
+    to its first COMPACT_SAID_TEXT characters (in full, but for pasted data),
+    each tool call and result to its first COMPACT_TOOL_TEXT."""
     out = []
     for m in history:
         role, content = m.get("role"), m.get("content")
@@ -2572,21 +2646,25 @@ def _history_text(history: list[Any]) -> str:
             out.append(f"TOOL RESULT: {_clip(content)}")
             continue
         if content:
-            out.append(f"{str(role).upper()}: {content if isinstance(content, str) else _clip(content)}")
+            said = _clip(content, COMPACT_SAID_TEXT) if isinstance(content, str) else _clip(content)
+            out.append(f"{str(role).upper()}: {said}")
         for call in m.get("tool_calls") or []:
             fn = call.get("function", {})
             out.append(f"ASSISTANT CALLED {fn.get('name')}: {_clip(fn.get('arguments'))}")
     return "\n\n".join(out)
 
 
-async def _compact(provider: OpenAICompatProvider, history: list[Any], request: str, begun: bool) -> None:
+async def _compact(provider: OpenAICompatProvider, history: list[Any], request: str, begun: bool) -> bool:
     """Replace the whole of ``history`` with a summary of it, written by the
     same model, followed by the person's message of this turn (``request``)
     word for word, so no summary of a summary loses what was asked; ``begun``:
-    the turn's tool calls have started, and the summary covers them. The
-    transcript the workbench shows is kept apart and is not changed. If no
-    summary can be had, the history stays as it was."""
-    told = history if begun else history[:-1]  # before the tool calls, the last message is the request
+    the turn's tool calls have started, and the summary covers them, but for
+    the round the model has not answered yet (_unread), kept after the
+    request with its call. The transcript the workbench shows is kept apart
+    and is not changed. If no summary can be had, the history stays as it
+    was and this returns False."""
+    cut = _unread(history) if begun else len(history) - 1  # before the tool calls, the last message is the request
+    told, unread = history[:cut], history[cut:] if begun else []
     try:
         response = await provider.client.chat.completions.create(
             model=provider.model,
@@ -2600,16 +2678,18 @@ async def _compact(provider: OpenAICompatProvider, history: list[Any], request: 
         choice = response.choices[0] if response.choices else None
         summary = (choice.message.content or "").strip() if choice else ""
     except Exception:  # noqa: BLE001 - the turn goes on without a summary, as it would have before
-        return
+        return False
     if choice is None or not summary or choice.finish_reason == "length":  # none, or cut off before its end
-        return
+        return False
     if begun:
         request += "\n\n(You have begun on this: the summary says how far you got. Carry on from there.)"
     history[:] = [
         {"role": "user", "content": COMPACT_NOTE.format(summary=summary)},
         {"role": "assistant", "content": "Understood."},
         {"role": "user", "content": request},
+        *unread,
     ]
+    return True
 
 
 def _record(transcript: list[dict[str, Any]], ev: dict[str, Any]) -> None:

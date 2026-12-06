@@ -915,6 +915,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin):
         recheck: set[str] | None = None,
         full_refresh: set[str] | None = None,
         on_queued: Callable[[dict[str, str]], None] | None = None,
+        cascade_of: dict[str, dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Run targets (and stale ancestors) for one parameter set.
         ``recheck`` are targets to queue even while they are fresh, and to
@@ -924,6 +925,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin):
         even when fresh): what the run returns becomes the whole output.
         ``on_queued`` is called with {node: run id} once the runs are
         queued, before any of them starts (not at all when nothing runs).
+        ``cascade_of``: for a cascade, {node: the run that set it off,
+        ``{node, id, trigger}``}, recorded with each node's run.
         Returns {node: final run row}."""
         self.graph = self.project.load()
         g = self.graph
@@ -963,7 +966,9 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin):
         for n in plan:
             keys[n] = self.node_params(n, params)[1]
             own = self.partitioned_params(n, params)
-            run_ids[n] = self.store.create_run(n, batch, trigger, own, keys[n], started_by, started_by_user)
+            run_ids[n] = self.store.create_run(
+                n, batch, trigger, own, keys[n], started_by, started_by_user, (cascade_of or {}).get(n)
+            )
             self._in_flight(n, keys[n], run_ids[n])
             self._emit_run(run_ids[n])
         prev_artifacts = {n: status[n]["artifact_id"] for n in plan}
@@ -1074,12 +1079,24 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin):
             ]
             downstream = self._cascade_set(changed) - set(plan)
             if downstream:
+                # Each node's run names the run that set it off: of the
+                # changed nodes it reads from, the last to run in this batch
+                # (the nearest upstream), with this run's trigger as its
+                # emails and posts go by it.
+                by = timeline.as_trigger(trigger)
+                parents: dict[str, dict[str, Any]] = {}
+                for d in downstream:
+                    up = self.graph.ancestors(d)
+                    n = next((c for c in reversed(changed) if c in up), None)
+                    if n is not None:
+                        parents[d] = {"node": n, "id": finals[n]["id"], "trigger": by}
                 # The cascade emails and posts as this run does (timeline.as_trigger).
                 context = copy_context()
                 context.run(timeline.CASCADE_OF.set, trigger)
                 self.spawn(
                     self.run(
-                        sorted(downstream), params=params, trigger="cascade", pull_upstream=False, cascade=False
+                        sorted(downstream), params=params, trigger="cascade", pull_upstream=False, cascade=False,
+                        cascade_of=parents,
                     ),
                     context=context,
                 )
@@ -1093,10 +1110,11 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin):
         push node ``name``'s output, for one parameter set: one run,
         triggered ``push``, whose new output cascades like a computed one.
         Returns the run, with ``cascade``: the nodes downstream it started
-        (none when the output did not change). ``cascade=False`` starts none,
-        for a client pushing several related nodes that then cascades once
-        from all of them (``cascade_from``), so nothing downstream is built
-        from half-updated inputs. KeyError: no such node; ValueError: not a
+        (none when the output did not change), and as ``cascade_from``
+        gives them, ``up_to_date`` and ``already_running``.
+        ``cascade=False`` starts none, for a client pushing several related
+        nodes that then cascades once from all of them (``cascade_from``),
+        so nothing downstream is built from half-updated inputs. KeyError: no such node; ValueError: not a
         push node, or parameters that don't resolve. Data that can't be read
         is a failed run, as a node that raises is."""
         self.graph = self.project.load()
@@ -1178,20 +1196,26 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin):
                 )
             self._finish(run_id, name, key, status="success", **fields)
         started: list[str] = []
+        up_to_date: list[str] = []
+        running: dict[str, str] = {}
         if cascade and (prev is None or prev["artifact_id"] != fields["artifact_id"]):
-            started, _, _ = self.cascade_from([name], params)
-        return {**(self.store.run(run_id) or {}), "cascade": started}
+            started, _, up_to_date, running = self.cascade_from([name], params)
+        return {
+            **(self.store.run(run_id) or {}), "cascade": started, "up_to_date": up_to_date, "already_running": running,
+        }
 
     def cascade_from(
         self, names: list[str], params: dict[str, Any] | None = None
-    ) -> tuple[list[str], asyncio.Task[Any] | None, list[str]]:
+    ) -> tuple[list[str], asyncio.Task[Any] | None, list[str], dict[str, str]]:
         """Start one cascade from all of ``names`` together: every node
         downstream of any of them that cascades, in one run, as a push or a
         run does from one node. Only what is not fresh runs, so naming a
         node whose output did not change costs nothing. Returns the nodes the
-        run takes in, its task (None when there are none), and the nodes
-        downstream that were already up to date, or that a run in flight
-        brings up to date, and are left as they are.
+        run takes in, its task (None when there are none), the nodes
+        downstream that were already up to date, and those a run in flight
+        brings up to date, {node: that run's id}: both are left as they are.
+        Each node's run names the run that set it off (``cascade_from``): of
+        the latest runs of ``names`` it reads from, the one that ended last.
         KeyError: no such node."""
         self.graph = self.project.load()
         for name in names:
@@ -1213,17 +1237,28 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin):
             if not gone:
                 break
             held -= gone
-        up_to_date = [n for n in downstream if n not in targets]
+        up_to_date = [n for n in downstream if n not in targets and n not in held]
+        running = {n: self._inflight[(n, status[n]["params_key"])] for n in sorted(held)}
         if not targets:
-            return [], None, up_to_date
+            return [], None, up_to_date, running
+        made = {n: self.store.last_success(n, status[n]["params_key"]) for n in names}
+        parents: dict[str, dict[str, Any]] = {}
+        for t in targets:
+            up = self.graph.ancestors(t)
+            last = max(
+                (r for n, r in made.items() if r and n in up), key=lambda r: r.get("finished_at") or 0, default=None
+            )
+            if last is not None:
+                parents[t] = {"node": last["node"], "id": last["id"], "trigger": timeline.run_trigger(last)}
         # A push's cascade (and this one, after several pushes) is news, as a
         # schedule's is: it emails and posts to everyone (timeline.as_trigger).
         context = copy_context()
         context.run(timeline.CASCADE_OF.set, "push")
         task = self.spawn(
-            self.run(targets, params=params, trigger="cascade", pull_upstream=False, cascade=False), context=context
+            self.run(targets, params=params, trigger="cascade", pull_upstream=False, cascade=False, cascade_of=parents),
+            context=context,
         )
-        return targets, task, up_to_date
+        return targets, task, up_to_date, running
 
     def _in_flight_covers(
         self, name: str, params: dict[str, Any], status: dict[str, dict[str, Any]], targets: set[str]

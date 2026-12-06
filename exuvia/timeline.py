@@ -63,6 +63,18 @@ def as_trigger(trigger: str) -> str:
         return trigger
     of = CASCADE_OF.get()
     return of if of and of not in CASCADES_AS_ITS_OWN else trigger
+
+
+def run_trigger(run: dict[str, Any]) -> str:
+    """``as_trigger`` for a run that has ended, outside its task: a
+    cascade's goes by the trigger its ``cascade_from`` recorded."""
+    trigger = run.get("trigger") or "manual"
+    if trigger != "cascade":
+        return trigger
+    of = (run.get("cascade_from") or {}).get("trigger")
+    return of if of and of not in CASCADES_AS_ITS_OWN else trigger
+
+
 PAGE_MAX = 200
 
 _VIEW_NAME = re.compile(r"^[a-z_][a-z0-9_]*$")

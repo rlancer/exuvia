@@ -90,16 +90,22 @@ def _iso(ts: float | None) -> str | None:
 def payload(project: str, run: dict[str, Any], url: str | None = None) -> dict[str, Any]:
     """The JSON body. ``text`` makes it a valid Slack (or Discord ``/slack``)
     incoming-webhook message as it is; the other fields are for receivers
-    that want structure."""
+    that want structure. A cascade's names the run that set it off,
+    ``cascade_from``: ``{node, id, trigger}``, its trigger as
+    ``timeline.as_trigger`` resolves it (absent for any other run)."""
     error = (run.get("error") or "").strip()
     if len(error) > MAX_ERROR:
         error = error[: MAX_ERROR - 1] + "…"
     # A run's error is "Type: message": the first line names the exception.
     first = error.splitlines()[0] if error else "no error message"
-    text = f"exuvia: {project} / {run['node']} failed ({run.get('trigger')}): {first[:300]}"
+    of = run.get("cascade_from") if run.get("trigger") == "cascade" else None
+    how = str(run.get("trigger"))
+    if of:
+        how += f" after {of.get('trigger')} run {of.get('id')} of {of.get('node')}"
+    text = f"exuvia: {project} / {run['node']} failed ({how}): {first[:300]}"
     if url:
         text += f"\n{url}"
-    return {
+    body: dict[str, Any] = {
         "text": text,
         "event": "run.failed",
         "project": project,
@@ -113,6 +119,9 @@ def payload(project: str, run: dict[str, Any], url: str | None = None) -> dict[s
         "finished_at": _iso(run.get("finished_at")),
         "url": url,
     }
+    if of:
+        body["cascade_from"] = {"node": of.get("node"), "id": of.get("id"), "trigger": of.get("trigger")}
+    return body
 
 
 def _post(url: str, body: dict[str, Any]) -> None:

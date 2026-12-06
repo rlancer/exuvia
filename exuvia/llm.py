@@ -125,6 +125,9 @@ class AnthropicProvider:
     PICTURES_CLEAR_AT_LEAST = 10_000
     context_off = False  # set once a 400 refused the context management (turn)
     thinking_off = False  # set once a 400 refused adaptive thinking or effort (turn)
+    # What a ``compaction`` block becomes once context management is off (#453).
+    SUMMARY_TEXT = "(Earlier messages of this conversation were replaced by this summary of them.)\n\n{summary}"
+    NO_SUMMARY = "(Earlier messages of this conversation were replaced by a summary, which came back empty.)"
 
     def __init__(self, model: str, effort: str):
         import anthropic
@@ -217,12 +220,53 @@ class AnthropicProvider:
         })
         return {"edits": edits}
 
+    @classmethod
+    def uncompact(cls, history: list[Any]) -> bool:
+        """Rewrite ``history`` in place to start from its latest ``compaction``
+        block as plain text, for requests without context management (#453),
+        and say whether there was one. Without the compaction beta a request
+        holding the block may be refused, and the messages before it, which
+        the API does not read again once it has the block, would all be read
+        again: the history becomes what the model read, a user message
+        holding the summary followed by what came after it.
+
+        Thinking blocks from the summarized answer on are dropped: each one is
+        bound to what came before it as it was sent, which began at the
+        compaction block and does not any more. Rewritten once, the history
+        stays append-only from here, so the thinking of later answers is kept."""
+        def kind(block: Any) -> Any:
+            return block.get("type") if isinstance(block, dict) else getattr(block, "type", None)
+
+        at = next((i for i in range(len(history) - 1, -1, -1) if history[i].get("role") == "assistant"
+                   and isinstance(history[i].get("content"), list)
+                   and any(kind(b) == "compaction" for b in history[i]["content"])), None)
+        if at is None:
+            return False
+        blocks = history[at]["content"]
+        head = max(i for i, b in enumerate(blocks) if kind(b) == "compaction")
+        summary = blocks[head].get("content") if isinstance(blocks[head], dict) else getattr(blocks[head], "content", None)
+        thought = ("thinking", "redacted_thinking")
+        rest: list[Any] = [{"role": "assistant", "content": blocks[head + 1:]}, *history[at + 1:]]
+        out: list[Any] = [{"role": "user", "content": [
+            {"type": "text", "text": cls.SUMMARY_TEXT.format(summary=summary) if summary else cls.NO_SUMMARY}]}]
+        for m in rest:
+            if m.get("role") == "assistant" and isinstance(m.get("content"), list):
+                content = [b for b in m["content"] if kind(b) not in thought]
+                if not content:  # nothing but thinking: an empty message is refused
+                    continue
+                m = {**m, "content": content}
+            out.append(m)
+        history[:] = out
+        return True
+
     async def turn(self, system: str, tools: list[dict[str, Any]], history: list[Any]) -> AsyncIterator[dict[str, Any]]:
         import anthropic
 
         try:
             started = False
             while True:
+                if self.context_off:
+                    self.uncompact(history)
                 try:
                     async with self.client.beta.messages.stream(**self._request(system, tools, history)) as stream:
                         async for event in stream:
@@ -245,13 +289,13 @@ class AnthropicProvider:
                         # adaptive thinking and effort, as it was asked before.
                         self.thinking_off = True
                         print(f"exuvia: {self.model} refused adaptive thinking or effort, so conversations go on "
-                              f"without them: {e.message}", file=sys.stderr)
+                              f"without them: {_err_text(e)}", file=sys.stderr)
                     elif not self.context_off and self.refuses_context(e):
                         # A model or gateway that refuses context management
                         # (an older model, a proxy that drops betas): go on without it.
                         self.context_off = True
                         print(f"exuvia: {self.model} refused server-side context management, so conversations go on "
-                              f"without compaction or clearing old pictures: {e.message}", file=sys.stderr)
+                              f"without compaction or clearing old pictures: {_err_text(e)}", file=sys.stderr)
                     else:
                         raise
         except ValueError as e:  # tool-input JSON the SDK could not parse at all
@@ -267,7 +311,7 @@ class AnthropicProvider:
                 yield ev
             return
         except anthropic.APIStatusError as e:
-            for ev in fatal(f"Anthropic API error {e.status_code}: {e.message}"):
+            for ev in fatal(_api_error("Anthropic", e)):
                 yield ev
             return
         except anthropic.APIConnectionError:
@@ -402,7 +446,7 @@ class OpenAICompatProvider:
                 yield ev
             return
         except openai.APIStatusError as e:
-            for ev in fatal(f"{self.name} API error {e.status_code}: {_err_text(e)}"):
+            for ev in fatal(_api_error(self.name, e)):
                 yield ev
             return
         except openai.APIConnectionError:
@@ -448,6 +492,15 @@ def _err_text(e: Any) -> str:
         if isinstance(err, dict):
             return str(err.get("message") or err)[:300]
     return str(getattr(e, "message", e))[:300]
+
+
+def _api_error(provider: str, e: Any) -> str:
+    """An API error for a person: the provider, the status and the API's own
+    message (not the SDK's repr with its request id); a 404 is most often a
+    model id the provider does not know."""
+    status = getattr(e, "status_code", None)
+    text = f"{provider} API error" + (f" {status}" if status else "") + f": {_err_text(e)}"
+    return text + (" (not found: check the model id)" if status == 404 else "")
 
 
 def fatal(msg: str) -> list[dict[str, Any]]:
@@ -548,6 +601,23 @@ class LLMError(RuntimeError):
     """The model could not be reached or returned no text."""
 
 
+MODEL_MAX = 200  # characters of a model id passed as ``model=``
+
+
+def _check_model(model: Any) -> str | None:
+    """``complete(model=...)`` and ``run_tools(model=...)``: None, or a model
+    id as a provider takes it (``claude-haiku-5-5``, ``deepseek/deepseek-v4-flash``,
+    ``@openai-prod/gpt-5``); anything else raises before a call is made."""
+    if model is None:
+        return None
+    if not isinstance(model, str):
+        raise TypeError(f"model= takes a model id as a string, not {type(model).__name__}")
+    if not model or len(model) > MODEL_MAX or any(c.isspace() or not c.isprintable() for c in model):
+        raise ValueError(f"model= is not a model id: {model[:MODEL_MAX]!r} (one word of at most {MODEL_MAX} characters, "
+                         "such as claude-haiku-5-5)")
+    return model
+
+
 # A model endpoint the host gives every node: an OpenAI-compatible base URL
 # that takes no key, such as a gateway in front of the model that adds the
 # key itself (and may decide which models a node can use). The server's own
@@ -575,7 +645,8 @@ def _node_endpoint(model: str | None = None) -> Endpoint:
     """The endpoint ``complete()`` and ``run_tools()`` call, with ``model`` in
     place of its own when given: the configured one (in a node, the node's
     own key), else the host's (``host_endpoint``). LLMError when there is
-    neither."""
+    neither; ``model`` that is not a model id raises before any call (_check_model)."""
+    model = _check_model(model)
     endpoint = resolve_endpoint()
     if endpoint is not None:
         return replace(endpoint, model=model) if model else endpoint
@@ -621,9 +692,11 @@ def complete(
     answer differently, so compute every number in code and pass it in.
     ``max_tokens`` covers the model's reasoning as well as its answer.
     ``timeout`` is how many seconds the call may take (the SDK's own limit,
-    ten minutes, when not given). Raises ``LLMError`` when no provider is
-    configured, the call fails or runs out of time, or the answer is empty
-    or cut off.
+    ten minutes, when not given). A ``model`` that is not a model id (not
+    a string, empty, spaces in it) raises before any call. Raises
+    ``LLMError`` when no provider is configured, the call fails (an id the
+    provider does not know among the reasons) or runs out of time, or the
+    answer is empty or cut off.
     """
     endpoint = _node_endpoint(model)
     if endpoint.provider == "anthropic":
@@ -640,7 +713,7 @@ def complete(
         except anthropic.APITimeoutError as e:
             raise LLMError(f"the model did not answer within {timeout:g}s") from e
         except anthropic.APIError as e:
-            raise LLMError(f"Anthropic API error: {_err_text(e)}") from e
+            raise LLMError(_api_error("Anthropic", e)) from e
         text = "".join(block.text for block in message.content if block.type == "text")
         cut_off = message.stop_reason == "max_tokens"
     else:
@@ -654,7 +727,7 @@ def complete(
         except openai.APITimeoutError as e:
             raise LLMError(f"the model did not answer within {timeout:g}s") from e
         except openai.APIError as e:
-            raise LLMError(f"{endpoint.provider} API error: {_err_text(e)}") from e
+            raise LLMError(_api_error(endpoint.provider, e)) from e
         choice = response.choices[0] if response.choices else None
         text = (choice.message.content or "") if choice else ""
         cut_off = bool(choice) and choice.finish_reason == "length"
@@ -893,7 +966,7 @@ def _anthropic_chat(endpoint: Endpoint, system: str | None, max_tokens: int, tim
         except anthropic.APITimeoutError as e:
             raise LLMError(f"the model did not answer within {timeout:g}s") from e
         except anthropic.APIError as e:
-            raise LLMError(f"Anthropic API error: {_err_text(e)}") from e
+            raise LLMError(_api_error("Anthropic", e)) from e
         u = message.usage
         usage["input_tokens"] += u.input_tokens + (u.cache_creation_input_tokens or 0) + (u.cache_read_input_tokens or 0)
         usage["output_tokens"] += u.output_tokens
@@ -940,7 +1013,7 @@ def _openai_chat(endpoint: Endpoint, system: str | None, max_tokens: int, timeou
         except openai.APITimeoutError as e:
             raise LLMError(f"the model did not answer within {timeout:g}s") from e
         except openai.APIError as e:
-            raise LLMError(f"{endpoint.provider} API error: {_err_text(e)}") from e
+            raise LLMError(_api_error(endpoint.provider, e)) from e
         u = response.usage
         if u is not None:
             usage["input_tokens"] += u.prompt_tokens or 0

@@ -151,6 +151,20 @@ def test_names_exuvia_keeps_for_itself_or_cannot_set_are_refused(name):
         envvars.check_name(name)
 
 
+def test_exuvia_model_says_how_a_node_picks_its_model():
+    """#455: a node does not get EXUVIA_MODEL; it passes model= to the call."""
+    for name in ("EXUVIA_MODEL", "exuvia_model"):
+        with pytest.raises(EnvError) as refused:
+            envvars.check_name(name)
+        text = str(refused.value)
+        assert text.startswith(f"{name} is one of exuvia's own settings, which nodes never get. "
+                               "Set it in the server's environment. ")
+        assert 'llm.complete(..., model="claude-haiku-5-5")' in text and "llm.run_tools(..., model=...)" in text
+    with pytest.raises(EnvError) as other:
+        envvars.check_name("EXUVIA_API_TOKEN")
+    assert "model=" not in str(other.value)
+
+
 def test_values_are_checked():
     assert envvars.check_value("-----BEGIN KEY-----\nabc\n-----END KEY-----").startswith("-----")
     for bad in ("a\x00b", "x" * (envvars.MAX_VALUE_CHARS + 1)):

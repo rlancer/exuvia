@@ -180,9 +180,10 @@ export function GroupDialog(props: {
                           {rows}
                         </List>
                       )}
-                      row={(p) => (
+                      row={(p, place) => (
                         <ListItem
                           key={p.id}
+                          {...place}
                           href={`/p/${encodeURIComponent(p.id)}/`}
                           label={p.name || p.id}
                           description={p.id}
