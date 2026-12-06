@@ -82,6 +82,7 @@ def test_a_host_names_an_app_by_its_first_label():
     assert cfg.name_of("board.apps.example.com") == "board"
     assert cfg.name_of("Board.Apps.Example.com:8443") == "board"
     assert cfg.name_of("board.apps.example.com.") == "board"
+    assert cfg.name_of("board.apps.example.com.:8443") == "board"  # a trailing dot before the port
     assert cfg.name_of("apps.example.com") is None
     assert cfg.name_of("a.b.apps.example.com") is None  # one level only, as the wildcard certificate
     assert cfg.name_of("exuvia.example.com") is None

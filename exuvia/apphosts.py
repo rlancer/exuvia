@@ -90,10 +90,10 @@ class AppsConfig:
         """The app name a ``Host`` header asks for (None: not an app host)."""
         if not host:
             return None
-        h = host.strip().lower().rstrip(".")
+        h = host.strip().lower()
         if h.startswith("["):
             return None
-        h = h.rsplit(":", 1)[0] if ":" in h else h
+        h = (h.rsplit(":", 1)[0] if ":" in h else h).rstrip(".")
         suffix = "." + self.domain
         if not h.endswith(suffix):
             return None
