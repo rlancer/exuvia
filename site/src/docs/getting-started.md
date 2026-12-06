@@ -49,6 +49,7 @@ my-research/
     hello.py      the first node
   lib/            shared Python helpers, imported by nodes
   views/          custom UI over node outputs
+  docs/           the project's documents, in Markdown
   pyproject.toml  the packages the nodes import
   .gitignore      ignores .exuvia/, .env and .venv/
 ```

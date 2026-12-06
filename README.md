@@ -4134,7 +4134,7 @@ section named after each one has the details.
 
 | Command | What it does | More |
 | --- | --- | --- |
-| `exuvia init DIR` | scaffold a project: `nodes/`, a first node, `pyproject.toml` | Quick start |
+| `exuvia init DIR` | scaffold a project: `nodes/` with a first node, `lib/`, `views/`, `docs/` and `pyproject.toml` | Quick start |
 | `exuvia serve [DIR]` | the workbench for one project: UI, API, MCP at `/mcp`, scheduler. `--host`, `--port` (7420), `--executor URL`, `--scheduler` | Quick start, Deploying |
 | `exuvia hub DIR` | every project under `DIR` from one process. `--templates DIR`, and the options of `serve` | Hub |
 | `exuvia run [DIR] [NODE…]` | run stale nodes (or the named ones and their stale upstream) without the UI; non-zero exit when one fails. `--force`, `--full-refresh` (rebuild named partitioned nodes from empty), `--param NAME=VALUE` | below |

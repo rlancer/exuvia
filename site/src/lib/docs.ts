@@ -120,7 +120,7 @@ const PAGES: PageSpec[] = [
     slug: "views",
     group: "Build",
     source: { heading: "Views" },
-    summary: "Your own interface over node outputs, written as front-end code: React and TypeScript files, sandboxed and read-only.",
+    summary: "Your own interface over node outputs, written as front-end code: React and TypeScript files, sandboxed and read-only, with links into the project, actions it can ask for, and the agent checking how it renders.",
   },
   {
     slug: "live-nodes",
@@ -155,7 +155,7 @@ const PAGES: PageSpec[] = [
     group: "Build",
     source: { heading: "Email: reports and alerts from a node" },
     title: "Email from nodes",
-    summary: "Nodes email Markdown reports with exuvia.email: tables, a link to a view at the run's parameters, attachments, and who gets it from a scheduled run or a test.",
+    summary: "Nodes email Markdown reports with exuvia.email: tables, charts and pictures of views drawn by a headless browser, attachments, who gets it from a scheduled run or a test, and what became of each email.",
   },
   {
     slug: "downloads",
@@ -192,7 +192,7 @@ const PAGES: PageSpec[] = [
     slug: "deploying",
     group: "Run",
     source: { heading: "Deploying" },
-    summary: "The published image, ready hubs for Compose, Swarm and Kubernetes, auth, and every environment variable.",
+    summary: "The published image, ready hubs for Compose, Swarm and Kubernetes, auth, email through an SMTP relay, hosting exuvia inside another app, and every environment variable.",
   },
   {
     slug: "storage",
@@ -213,7 +213,7 @@ const PAGES: PageSpec[] = [
     group: "Run",
     source: { heading: "Hub: many projects from one process" },
     title: "Hub",
-    summary: "Serve every project under one directory from a single process, shared with people, grouped into folders that share access and secrets, and read from your own apps with data API keys.",
+    summary: "Serve every project under one directory from a single process, shared with people, grouped into folders that share access and secrets, with views as apps at their own hostnames, who else is here, renaming and copying projects, and data API keys for your own apps.",
   },
   {
     slug: "http-api",
