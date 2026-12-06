@@ -71,6 +71,14 @@ def test_input_validation():
     assert "one of" in _validate("write_node", {"name": "a", "kind": "rust", "source": "x"})
     assert "unexpected" in _validate("read_node", {"name": "a", "extra": 1})
     assert "unknown tool" in _validate("rm_rf", {})
+    # What the schemas allow, the validator allows: an edit that deletes text,
+    # the empty name rename_project documents, a backfill over numbers.
+    assert _validate("edit_node", {"name": "a", "old_string": "x", "new_string": ""}) is None
+    assert _validate("rename_project", {"name": ""}) is None
+    assert "missing" in _validate("read_node", {"name": ""})
+    assert _validate("backfill", {"param": "k", "values": [1, 2.5, "x"]}) is None
+    assert "list of strings" in _validate("backfill", {"param": "k", "targets": [1]})
+    assert "must be one of" in _validate("write_view", {"name": "v", "actions": ["copyLink", "delete"]})
 
 
 def test_report_issue_drafts_but_sends_nothing(tmp_path):

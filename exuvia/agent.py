@@ -97,7 +97,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
                     "type": "string",
                     "description": "Text to replace, copied exactly from the file (indentation included)",
                 },
-                "new_string": {"type": "string", "description": "What replaces it"},
+                "new_string": {"type": "string", "minLength": 0, "description": "What replaces it; empty deletes it"},
                 "replace_all": {
                     "type": "boolean",
                     "description": "Replace every occurrence; otherwise `old_string` must appear exactly once",
@@ -177,7 +177,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
                     "type": "string",
                     "description": "Text to replace, copied exactly from the file (indentation included)",
                 },
-                "new_string": {"type": "string", "description": "What replaces it"},
+                "new_string": {"type": "string", "minLength": 0, "description": "What replaces it; empty deletes it"},
                 "replace_all": {
                     "type": "boolean",
                     "description": "Replace every occurrence; otherwise `old_string` must appear exactly once",
@@ -281,7 +281,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "properties": {
                 "path": {"type": "string", "description": "README.md, or a document under docs/: `docs/plan.md`, or just `plan`"},
                 "old_string": {"type": "string", "description": "Text to replace, copied exactly from the document"},
-                "new_string": {"type": "string", "description": "What replaces it"},
+                "new_string": {"type": "string", "minLength": 0, "description": "What replaces it; empty deletes it"},
                 "replace_all": {
                     "type": "boolean",
                     "description": "Replace every occurrence; otherwise `old_string` must appear exactly once",
@@ -539,7 +539,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
                     "type": "string",
                     "description": "Text to replace, copied exactly from the file (indentation included)",
                 },
-                "new_string": {"type": "string", "description": "What replaces it"},
+                "new_string": {"type": "string", "minLength": 0, "description": "What replaces it; empty deletes it"},
                 "replace_all": {
                     "type": "boolean",
                     "description": "Replace every occurrence; otherwise `old_string` must appear exactly once",
@@ -843,7 +843,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
         ),
         "input_schema": {
             "type": "object",
-            "properties": {"name": {"type": "string", "description": "the new name: one line, at most 100 characters"}},
+            "properties": {"name": {"type": "string", "minLength": 0, "description": "the new name: one line, at most 100 characters"}},
             "required": ["name"],
             "additionalProperties": False,
         },
@@ -1320,7 +1320,7 @@ def _input_problem(schema: dict[str, Any], args: Any) -> str | None:
         if schema["properties"][key].get("type") == "array":
             if not isinstance(args.get(key), list) or not args[key]:
                 return f"missing or invalid `{key}`: a non-empty list"
-        elif not isinstance(args.get(key), str) or not args[key]:
+        elif not isinstance(args.get(key), str) or (not args[key] and schema["properties"][key].get("minLength") != 0):
             return f"missing or invalid `{key}`"
     for key, prop in schema["properties"].items():
         if "enum" in prop and key in args and args[key] not in prop["enum"]:
@@ -1337,10 +1337,13 @@ def _input_problem(schema: dict[str, Any], args: Any) -> str | None:
             least = prop.get("minimum", 1)
             return f"`{key}` must be a positive whole number" if least == 1 else f"`{key}` must be a whole number from {least}"
         if prop.get("type") == "array" and key in args:
-            # A list holds strings unless the schema says its items are objects.
-            item, word = (dict, "objects") if prop.get("items", {}).get("type") == "object" else (str, "strings")
+            # A list holds strings unless its items say otherwise (`{}`: anything).
+            items = prop.get("items", {"type": "string"})
+            item, word = {"object": (dict, "objects"), "string": (str, "strings")}.get(items.get("type"), (object, "values"))
             if not (isinstance(args[key], list) and all(isinstance(v, item) for v in args[key])):
                 return f"`{key}` must be a list of {word}"
+            if "enum" in items and any(v not in items["enum"] for v in args[key]):
+                return f"each of `{key}` must be one of {items['enum']}"
     extra = set(args) - set(schema["properties"])
     if extra:
         return f"unexpected field(s): {', '.join(sorted(extra))}"
