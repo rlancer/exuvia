@@ -31,7 +31,7 @@ from typing import Any
 
 SITE = "https://exuvia.lobster.mp/"
 OMITTED = {"Contributing", "License"}  # notes for working on exuvia from a clone, and the licence text
-MAX_SECTION = 24_000  # characters: a longer section is sent as its opening and a list of subsections
+MAX_SECTION = 28_000  # characters: a longer section is sent as its opening and a list of subsections
 MAX_PASSAGE = 1_500  # characters of one matching paragraph
 MAX_MATCHES = 4  # sections a query returns passages from
 PASSAGES_PER_MATCH = 3
