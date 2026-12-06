@@ -1120,8 +1120,9 @@ RUNS_LIMIT = 100
 SHOT_WIDTH = 1024  # screenshot_view's default width, CSS pixels
 # The most screenshot_view takes for either side: the model API refuses a
 # request with more than 20 images when one is larger, and the pictures stay
-# in a conversation's history (they are not taken out again: changing an
-# earlier turn would undo the prompt cache and the model's kept thinking).
+# in a conversation's history (the client never takes them out: changing an
+# earlier turn would undo the prompt cache and the model's kept thinking;
+# with Claude the API clears old ones on the server, llm.AnthropicProvider).
 SHOT_MAX = 2000
 SHOT_BYTES = 3_750_000  # and the largest PNG: 5 MB as base64, the API's limit for one image
 RUN_LOG_LINES = 200
