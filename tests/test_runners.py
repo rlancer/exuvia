@@ -31,6 +31,7 @@ from lib.fx import RATE
 
 @exuvia.node(runs_on="desk")
 def feed():
+    exuvia.state()["runs"] = exuvia.state().get("runs", 0) + 1
     return pd.DataFrame({{"px": [1.0, 2.0], "rate": [RATE, RATE], "key": [os.environ["FEED_KEY"]] * 2,
                          "other": [os.environ.get("OTH" + "ER")] * 2, "v": [{v}] * 2}})
 '''
@@ -214,6 +215,8 @@ def test_a_runner_runs_approved_code_and_sends_the_output_back(served, tmp_path)
         assert "k-123" not in run_["log"]
         assert _latest(ws, "doubled")["status"] == "success"
         assert any("run " in line and "done" in line for line in lines)
+        # What it keeps between runs comes back with its result (the refused run kept nothing).
+        assert ws.store.node_state("feed")["data"] == {"runs": 1}
 
         # Changed code asks again: a no in a terminal fails the run, a yes runs it.
         project(ws.project.root, v=2)

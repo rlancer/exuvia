@@ -652,6 +652,9 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
     os.environ.update(spec.get("env") or {})
     params = spec.get("params") or {}
     exuvia._runtime = {"node": spec["node"], "params": params}  # what exuvia.param() reads
+    # What the node kept from its last runs (exuvia.state()); saved by the
+    # control plane only if this run succeeds.
+    exuvia._runtime["state"] = exuvia.State(spec.get("state") if isinstance(spec.get("state"), dict) else None)
     partition_by = spec.get("partition_by")
     have: list[str] = list(spec.get("partitions") or [])
     if partition_by:
@@ -681,6 +684,9 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
     # What the node published with exuvia.post and exuvia.email: kept with
     # the run, only if it succeeds.
     extra = {k: exuvia._runtime[k] for k in ("posts", "emails") if exuvia._runtime.get(k)}
+    changed = exuvia._runtime["state"]._changed()  # ValueError when too big: the run fails, the state stays
+    if changed is not None:
+        extra["state"] = changed
     return {**saved, **extra}
 
 

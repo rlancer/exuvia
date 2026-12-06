@@ -59,6 +59,7 @@ def node(
     on_duplicate: str = "error",
     merge: bool = False,
     runs_on: str | None = None,
+    publish: str | None = None,
 ) -> Any:
     """Mark a function as a exuvia node.
 
@@ -127,6 +128,13 @@ def node(
             sources that send part of a day at a time. A merge never removes
             a row: a full refresh rebuilds the output from what the run
             returns.
+        publish: ``"<destination>:<table>"``, e.g. ``"lake:options.ohlc"``:
+            after each run that stores a new output, exuvia writes it to that
+            table of a destination named in the project's or the server's
+            settings (an Iceberg catalog, Postgres). A partitioned node sends
+            only the partitions whose rows changed, each replacing the same
+            partition in the table; any other node replaces the whole table.
+            The credentials stay on the server: node code never sees them.
 
     The decorator is a no-op at runtime; exuvia reads these keyword arguments
     from the source with ``ast`` so they must be literals.
@@ -149,6 +157,7 @@ def node(
             "on_duplicate": on_duplicate,
             "merge": merge,
             "runs_on": runs_on,
+            "publish": publish,
         }
         return f
 
@@ -195,6 +204,127 @@ def partitions() -> list[str]:
             f"node `{rt['node']}` is not partitioned: exuvia.partitions() is for @exuvia.node(partition_by=...)."
         )
     return list(rt["partitions"])
+
+
+# How much a node may keep in exuvia.state(), as JSON.
+STATE_MAX_BYTES = 1_000_000
+
+
+class State:
+    """What a node keeps between its runs: :func:`exuvia.state`. A dict of
+    JSON values (``state["cursor"] = 37``, ``state.get("cursor", 0)``),
+    saved when the run succeeds and given back to its next run. A run that
+    fails saves nothing, so its retry starts from where it did."""
+
+    def __init__(self, data: dict[str, Any] | None = None):
+        import json
+
+        self._data: dict[str, Any] = json.loads(json.dumps(data or {}))
+        self._start = json.dumps(self._data, sort_keys=True)
+
+    @staticmethod
+    def _check(key: Any, value: Any) -> None:
+        import json
+
+        if not isinstance(key, str):
+            raise TypeError(f"exuvia.state() keys are text, not {type(key).__name__}")
+        try:
+            json.dumps(value, allow_nan=False)
+        except (TypeError, ValueError) as e:
+            raise TypeError(
+                f"exuvia.state()[{key!r}] must be a JSON value (text, a number, True/False, None, "
+                f"or a list or dict of those): {e}"
+            ) from e
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self._data.get(key, default)
+
+    def set(self, key: str, value: Any) -> None:
+        self[key] = value
+
+    def __getitem__(self, key: str) -> Any:
+        return self._data[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        import json
+
+        self._check(key, value)
+        self._data[key] = json.loads(json.dumps(value))  # a copy: changing the list later doesn't change the state
+
+    def __delitem__(self, key: str) -> None:
+        del self._data[key]
+
+    def pop(self, key: str, default: Any = _MISSING) -> Any:
+        return self._data.pop(key) if default is _MISSING else self._data.pop(key, default)
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._data
+
+    def __iter__(self) -> Any:
+        return iter(self._data)
+
+    def __len__(self) -> int:
+        return len(self._data)
+
+    def keys(self) -> Any:
+        return self._data.keys()
+
+    def items(self) -> Any:
+        return self._data.items()
+
+    def update(self, other: dict[str, Any] | None = None, **kw: Any) -> None:
+        for k, v in {**(other or {}), **kw}.items():
+            self[k] = v
+
+    def clear(self) -> None:
+        self._data.clear()
+
+    def to_dict(self) -> dict[str, Any]:
+        import json
+
+        return json.loads(json.dumps(self._data))
+
+    def __repr__(self) -> str:
+        return f"exuvia.State({self._data!r})"
+
+    def _changed(self) -> dict[str, Any] | None:
+        """What to save: the whole state when it differs from what the run
+        started with, else None. ValueError when it is too big to keep."""
+        import json
+
+        text = json.dumps(self._data, sort_keys=True)
+        if text == self._start:
+            return None
+        if len(text.encode()) > STATE_MAX_BYTES:
+            raise ValueError(
+                f"exuvia.state() holds {len(text.encode()) / 1e6:.1f} MB, over the {STATE_MAX_BYTES / 1e6:g} MB "
+                "it may: keep a cursor or a short list there, and return the data itself as the node's output"
+            )
+        return json.loads(text)
+
+
+_REPL_STATE: State | None = None
+
+
+def state() -> State:
+    """Inside a Python node's run: what the node kept from its last runs, a
+    dict of JSON values it can read and change (``exuvia.state()["cursor"] =
+    37``). The changes are saved only if the run succeeds, and its next run
+    gets them back. For a cursor through a source too big to read in one
+    run, a short work queue, or when each item was last checked; the data
+    itself belongs in the output. At most 1 MB. A full refresh starts from
+    an empty state. Outside a node run (a REPL, a unit test) it is an empty
+    state that is never saved."""
+    global _REPL_STATE
+    rt = _runtime
+    if rt is None:
+        if _REPL_STATE is None:
+            _REPL_STATE = State()
+        return _REPL_STATE
+    st = rt.get("state")
+    if st is None:
+        st = rt["state"] = State()
+    return st
 
 
 def post(markdown: str, *, view: str | None = None) -> None:

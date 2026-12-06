@@ -255,6 +255,7 @@ Every setting, in Python as an argument of `@exuvia.node` and in SQL as a
 | `partition_by` | each run adds rows instead of replacing the output | Partitioned nodes |
 | `key`, `on_duplicate`, `merge` | a key no two rows share, what to do when they do, and updating rows by it | Keys, Partitioned nodes |
 | `runs_on` | run on a desktop runner with this label | Runners |
+| `publish` | after each new output, write it to a table in a lake or warehouse (`"lake:options.ohlc"`) | Publishing |
 | `push` | Python only: the output is uploaded, never computed | Push nodes |
 | `attach` | SQL only: another database to read (`-- attach: name = source`) | Attach |
 
@@ -674,6 +675,140 @@ select sector, avg(vol_20d) as avg_vol from rolling_vol join universe using (tic
 - It works on any node that returns one table, pushed outputs included. The
   check runs in DuckDB on the control plane, over what the run wrote, so it
   is the same for Python and SQL nodes and for local and remote executors.
+
+## Publishing: a node's output in a lake or warehouse
+
+A node can keep a table somewhere else up to date: an Iceberg table in a
+lake (R2 Data Catalog, a REST catalog over S3 or MinIO, ...) or a Postgres
+table. Name the table with `publish`, and after every run that stores a
+new output exuvia writes it there:
+
+```python
+@exuvia.node(partition_by="date", key=["date", "series_id"], schedule="15 18 * * 1-5",
+             publish="lake:options.yields")
+def yields():
+    have = exuvia.partitions()
+    return fetch_yields(since=have[-5] if len(have) >= 5 else "2016-01-01")
+```
+
+```sql
+-- partition_by: date
+-- publish: wh:analytics.daily_sales
+select order_date as date, sum(amount) as sales from orders group by 1
+```
+
+`lake` and `wh` are destinations, set up by name in the project's
+`exuvia.json`, or in the server's environment for every project on it. A
+destination holds the credentials; node code never sees them:
+
+```json
+{
+  "destinations": {
+    "lake": {"kind": "iceberg", "uri": "https://catalog.cloudflarestorage.com/<account>/<bucket>",
+             "warehouse": "<account>_<bucket>", "token": "${LAKE_TOKEN}"},
+    "wh": {"kind": "postgres", "url": "postgresql://loader:${WH_PASSWORD}@db.internal/analytics"}
+  }
+}
+```
+
+```bash
+# the server's, for every project on a hub (a project's own of the same name wins)
+EXUVIA_DESTINATIONS='{"lake": {"kind": "iceberg", "uri": "https://catalog.example.com", "warehouse": "main", "token": "${EXUVIA_LAKE_TOKEN}"}}'
+```
+
+- **What a run sends.** A partitioned node sends only the partitions whose
+  rows changed since they were last published there (each has a digest of
+  its rows, see [Partitioned nodes](#partitioned-nodes-a-history-that-grows-each-run)):
+  one commit deletes those partitions from the table and writes them
+  again, and every other partition stays as it is. A correction to one day
+  rewrites that day; a run that changes nothing sends nothing. Partitions
+  the node never wrote, such as history another loader put in the table,
+  are never touched; a partition it published and no longer holds (after a
+  full refresh) is deleted. Any other table output replaces the whole
+  table when it changes. With `merge=True` the merged partition is sent
+  whole.
+- **Nothing twice, nothing missed.** What reached the table is recorded per
+  partition only once the destination's commit has worked, so a publish
+  that fails sends the same partitions next time, and one that worked is
+  never sent again. Duplicate rows can't reach it either: a `key` is
+  checked before the output is stored.
+- **The table.** Made on the first publish from the output's columns,
+  partitioned by the `partition_by` column; a column a later output adds
+  is added to it. Timestamps are written in microseconds and unsigned
+  integers as signed ones. A column whose type changes so the table can't
+  hold it fails the publish: change the table, or publish to a new one.
+- **When it fails.** A publish is tried three times (5 then 10 seconds
+  apart). If it still fails, the run stays a success (its output is
+  stored, and nodes downstream read that, not the table); the error is in
+  the run's log and the node's publish status, and it is reported as a
+  failed run is: the [failure webhook](#failure-notifications) (with
+  `"event": "publish.failed"`) and the failure email. The next run sends
+  what the table is missing, or send it now with
+  `POST /api/nodes/{name}/publish` (`{"full": true}` sends the whole output
+  again, for a table emptied or rebuilt outside exuvia).
+  `GET /api/nodes/{name}/publish` shows where it publishes, where the
+  destination is set up (never its settings), and how each publish went.
+- **Run parameters.** A node whose output is kept per value of its
+  parameters can't publish (one table can't hold them all); a partitioned
+  node fills one history over `as_of` and publishes it.
+- **Downstream nodes run after the publish**, so a cascade sees the table
+  as it is.
+- **A copy of the project publishes to the same tables**, and starts with
+  no record of what is in them: its first runs rewrite the partitions they
+  hold. Point the copy's `publish` at other tables first.
+
+Destinations:
+
+| `kind` | Settings | Table | Install |
+|---|---|---|---|
+| `iceberg` | every setting but `kind`, `projects` and `catalog` is a [pyiceberg catalog property](https://py.iceberg.apache.org/configuration/): `uri`, `warehouse`, `token`, `type` (`rest` by default, `sql`, `glue`, ...), `s3.endpoint`, `s3.access-key-id`, ...; `catalog` is the catalog's name (default: the destination's), which a SQL catalog keeps with each table | `<namespace>.<table>` | `pip install 'exuvia[iceberg]'` |
+| `postgres` | `url`: a `postgresql://` URL | `<schema>.<table>`, or `<table>` in `public` | `pip install 'exuvia[postgres]'` |
+
+**Where the credentials come from.** In `exuvia.json`, `${NAME}` is one of
+the project's [variables or secrets](#environment-variables-and-secrets).
+In `EXUVIA_DESTINATIONS`, `${NAME}` reads only the server's `EXUVIA_*`
+variables, which node processes never get, so a hub's lake credentials
+stay out of every node's reach; a server destination may also list the
+`"projects"` (ids) that may publish to it. A project's own destination
+uses its own secrets, which its nodes can read like any variable: use the
+server's for credentials node code must not have.
+
+## State: what a node keeps between runs
+
+Some loaders carry a little from one run to the next that isn't their
+output: a cursor through a source too big to read in one run, a short
+queue of items to check again later, when each item was last fetched.
+`exuvia.state()` keeps it:
+
+```python
+@exuvia.node(partition_by="date", key=["date", "market"], schedule="0 */6 * * *")
+def markets():
+    st = exuvia.state()                      # what the last good run left, {} the first time
+    page = st.get("cursor", 0)
+    rows, page = sweep_catalog(start=page, pages=60)
+    st["cursor"] = page                      # saved only if this run succeeds
+    st["recheck"] = sorted(set(st.get("recheck", [])) | still_open(rows))[:20000]
+    return rows
+```
+
+- **A dict of JSON values**: text, numbers, booleans, None, and lists and
+  dicts of those, read and set like a dict (`st["k"]`, `st.get`, `del`,
+  `st.update`, `st.clear()`). A value that isn't JSON fails at once.
+- **Saved with a run that succeeds, and only then.** A run that fails, or
+  an attempt that is retried, saves nothing, so the retry and the next run
+  start from where the last good run left off. It is saved after the run's
+  output is stored: should the server stop between the two, the next run
+  repeats a page rather than skipping one (a partitioned node with a `key`
+  stores the repeat once).
+- **One per node**, whatever parameters a run has, at most 1 MB as JSON (a
+  run that leaves more fails). The data itself belongs in the output.
+- **A full refresh starts from an empty state**, and what that run leaves
+  replaces it.
+- `GET /api/nodes/{name}/state` shows it, with the run that saved it, and
+  `PUT /api/nodes/{name}/state` (`{"state": {...}}`) replaces it: set a
+  cursor back, or `{}` to start over. Python nodes only, wherever they run
+  (the project's executor, a remote one, or a runner); outside a run (a
+  notebook, a test) `exuvia.state()` is an empty state that is never saved.
 
 ## Attach: other databases in a SQL node
 
@@ -2661,7 +2796,9 @@ records and the Parquet footers, never an output's rows.
 
 **What it is not.** exuvia is the only writer: outputs are made by runs
 and pushes, not by other engines writing into a table, and other tools read
-the files rather than a table format with a catalog (Iceberg, Delta).
+the files rather than a table format with a catalog (Iceberg, Delta). To
+keep a table in a lake or warehouse up to date from a node, publish to it
+(see [Publishing](#publishing-a-nodes-output-in-a-lake-or-warehouse)).
 Nothing is ever removed to save space, so a node that runs often grows;
 Storage shows by how much.
 
@@ -3802,6 +3939,7 @@ empty file, stops exuvia with an error.
 | `HTTPS_PROXY` / `NO_PROXY` | direct | the proxy that package installs, exuvia's other outbound HTTPS and nodes' own requests go through, and the hosts reached without it (see "Package installs on an isolated network" and "Nodes that can't reach their data" above) |
 | `EXUVIA_EXECUTOR_DIR` | temp | executor scratch space |
 | `EXUVIA_CHUNK_TTL_DAYS` | 7 | days an executor keeps a partitioned input's file that no run has used |
+| `EXUVIA_DESTINATIONS` | — | JSON object of the destinations nodes may `publish` to, by name, for every project on the server; `${NAME}` in it reads the server's `EXUVIA_*` variables (see [Publishing](#publishing-a-nodes-output-in-a-lake-or-warehouse)) |
 | `EXUVIA_COMPACT_AFTER` | 30 | files a partitioned output may have beyond one per year before each year's files are merged into one (see "Storage") |
 | `EXUVIA_PROVIDER` | auto | `anthropic`, `openrouter`, `portkey`, or `openai` (any OpenAI-compatible server) |
 | `EXUVIA_MODEL` | per provider | agent model (see below) |

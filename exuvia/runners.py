@@ -174,6 +174,7 @@ class Broker:
             "env": used_env(req.env, files),
             "partition_by": req.partition_by,
             "partitions": req.partitions,
+            "state": req.state,
             "timeout": req.timeout,
         }
         job = Job(req.run_id, project, label, req.node, spec, req.out_dir, on_log)
@@ -304,6 +305,7 @@ class Broker:
                 schema=result.get("schema") if isinstance(result.get("schema"), list) else None,
                 posts=result.get("posts") if isinstance(result.get("posts"), list) else None,
                 emails=result.get("emails") if isinstance(result.get("emails"), list) else None,
+                state=result.get("state") if isinstance(result.get("state"), dict) else None,
             )
             if res.ok and res.kind not in (None, "none"):
                 if job.output is None or job.output[:2] != (res.kind, res.artifact_id):

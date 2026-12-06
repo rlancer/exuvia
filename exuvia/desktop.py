@@ -338,6 +338,7 @@ class DesktopRunner:
             env=job.get("env") or {},
             partition_by=job.get("partition_by"),
             partitions=job.get("partitions") or [],
+            state=job.get("state") if isinstance(job.get("state"), dict) else {},
             timeout=job.get("timeout"),
             cancelled=beat.gone.is_set,
         )
@@ -346,7 +347,7 @@ class DesktopRunner:
         result: dict[str, Any] = {
             "ok": res.ok, "error": res.error, "kind": res.kind, "artifact_id": res.artifact_id,
             "rows": res.rows, "schema": res.schema, "posts": res.posts,
-            "emails": res.emails,
+            "emails": res.emails, "state": res.state,
         }
         if res.ok and res.kind not in (None, "none") and res.artifact_path:
             result["_output"] = res.artifact_path

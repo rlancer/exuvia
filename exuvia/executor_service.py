@@ -244,6 +244,7 @@ def create_executor_app() -> FastAPI:
             env=env,
             partition_by=spec.get("partition_by") if isinstance(spec.get("partition_by"), str) else None,
             partitions=[str(v) for v in spec.get("partitions") or []],
+            state=spec.get("state") if isinstance(spec.get("state"), dict) else {},
             timeout=_timeout(spec.get("timeout")),
         )
         loop = asyncio.get_running_loop()

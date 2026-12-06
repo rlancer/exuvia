@@ -150,6 +150,8 @@ class ExecRequest:
     # the node reads with exuvia.partitions().
     partition_by: str | None = None
     partitions: list[str] = field(default_factory=list)
+    # What the node kept from its last runs (exuvia.state()).
+    state: dict[str, Any] = field(default_factory=dict)
     # Seconds the attempt may take (the node's ``timeout``); None: RUN_TIMEOUT_S.
     timeout: float | None = None
     # Whether the run was cancelled before its process started (the control
@@ -180,6 +182,9 @@ class ExecResult:
     # What it emailed with exuvia.email (mail.compose), sent if it succeeds
     # (mail.send_run).
     emails: list[dict[str, Any]] | None = None
+    # What the node keeps for its next run (exuvia.state()), when the run
+    # changed it; saved only if the run succeeds. None: unchanged.
+    state: dict[str, Any] | None = None
 
     @classmethod
     def from_runner(cls, d: dict[str, Any]) -> "ExecResult":
@@ -193,6 +198,7 @@ class ExecResult:
             schema=d.get("schema"),
             posts=d.get("posts") if isinstance(d.get("posts"), list) else None,
             emails=d.get("emails") if isinstance(d.get("emails"), list) else None,
+            state=d.get("state") if isinstance(d.get("state"), dict) else None,
         )
 
 
@@ -278,6 +284,7 @@ class LocalExecutor:
                 "env": req.env,
                 "partition_by": req.partition_by,
                 "partitions": req.partitions,
+                "state": req.state,
                 "out_dir": str(req.out_dir),
                 "result_path": str(result_path),
             }
@@ -519,6 +526,7 @@ class RemoteExecutor:
                 "env": req.env,
                 "partition_by": req.partition_by,
                 "partitions": req.partitions,
+                "state": req.state,
                 "timeout": req.timeout,
             }
             result: dict[str, Any] | None = None

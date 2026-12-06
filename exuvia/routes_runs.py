@@ -17,6 +17,7 @@ from typing import Any, Callable
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
+from . import auth
 from .exports import code_archive, zip_response
 from .http_util import resolve_params
 from .pushing import format_of, max_bytes
@@ -81,9 +82,28 @@ class BackfillReq(BaseModel):
     force: bool = False
 
 
+class PublishReq(BaseModel):
+    params: dict[str, Any] | None = None
+    # Forget what was published and send the whole output again (after the
+    # table was emptied or rebuilt outside exuvia, say).
+    full: bool = False
+
+
+class StateReq(BaseModel):
+    state: dict[str, Any]
+
+
 class ScheduleReq(BaseModel):
     paused: bool | None = None
     cron: str | None = None  # "" turns the schedule off; null drops the override
+
+
+def _node(ctx: Ctx, name: str) -> Any:
+    _need(ctx.ws, name)
+    node = ctx.ws.graph.nodes.get(name)
+    if node is None:
+        raise HTTPException(404, f"no node named {name}")
+    return node
 
 
 def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
@@ -110,6 +130,52 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
             return {"ok": True, "params": params, "running": True}
         ok, report = await node_report(ctx.ws, name, params, finals)
         return {"ok": ok, "params": params, "running": False, **report}
+
+    @r.get("/nodes/{name}/publish")
+    def publish_status(name: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Where the node publishes its output (its ``publish``), the
+        destination's kind and where it is set up (never its settings), and
+        how each publish of it last went: ``status``, one entry per
+        parameter set and table, with ``ok``, ``error``, ``commit_id`` and
+        how many ``partitions`` the table holds from it."""
+        node = _node(ctx, name)
+        return ctx.ws.publish_status(node.name)
+
+    @r.post("/nodes/{name}/publish")
+    async def publish_node(name: str, body: PublishReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Publish the node's current output now: what its table lacks, or
+        with ``full`` all of it. For a publish that failed after its run, or
+        a table that was emptied. Answers ``{ok, written, dropped,
+        commit_id}`` or ``{ok: false, error}``."""
+        node = _node(ctx, name)
+        if not node.publish:
+            raise HTTPException(400, f'{name} publishes nowhere: give it publish="<destination>:<table>"')
+        params = resolve_params(ctx.ws, body.params)
+        _, key = ctx.ws.node_params(name, params)
+        return await ctx.ws.publish_now(name, key, full=body.full)
+
+    @r.get("/nodes/{name}/state")
+    def node_state(name: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """What the node keeps between its runs (``exuvia.state()``): ``state``,
+        and the run that last saved it (``run_id``; null when it was set
+        here) and when."""
+        _need(ctx.ws, name)
+        st = ctx.ws.store.node_state(name) or {"data": {}, "run_id": None, "updated_at": None, "updated_by": None}
+        return {"node": name, "state": st["data"], "run_id": st["run_id"], "updated_at": st["updated_at"],
+                "updated_by": st["updated_by"]}
+
+    @r.put("/nodes/{name}/state")
+    def set_node_state(name: str, body: StateReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Replace what the node keeps between its runs, e.g. ``{"state": {}}``
+        to start a sweep over, or a cursor set back. Its next run gets it."""
+        _need(ctx.ws, name)
+        import exuvia
+
+        text = json.dumps(body.state, sort_keys=True)
+        if len(text.encode()) > exuvia.STATE_MAX_BYTES:
+            raise HTTPException(413, f"a node's state is at most {exuvia.STATE_MAX_BYTES / 1e6:g} MB of JSON")
+        ctx.ws.store.set_node_state(name, body.state, updated_by=auth.current_id())
+        return node_state(name, ctx)
 
     @r.post("/nodes/{name}/push")
     async def push_node(
