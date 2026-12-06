@@ -45,9 +45,10 @@ uploading one.
 - **Test before the PR.** `python scripts/dev.py sync` and
   `python scripts/dev.py ui-build` set up; then
   `uvx ruff@0.14.0 check exuvia tests scripts` and
-  `uv run --with pytest-xdist==3.8.0 pytest -n 4 -q -p no:cacheprovider`
+  `uv run --with pytest-xdist==3.8.0 --with pytest-timeout==2.4.0 pytest -n 4 -q -p no:cacheprovider --timeout 300 --timeout-method thread -o faulthandler_timeout=280`
   (with `EXUVIA_TEST_CHROME=/usr/bin/google-chrome` where there is a
-  Chrome, or the browser tests are skipped); for `ui/`,
+  Chrome, or the browser tests are skipped; a test that hangs is named,
+  with its stack, after 300 s, as in CI); for `ui/`,
   `bun run typecheck && bun run test && bun run build` there; for docs,
   `cd site && bun run build`. A test that fails once is a bug to find, in
   the test or the code: never skip or disable one, and never rerun past
