@@ -19,6 +19,16 @@ Selection (``resolve_provider``):
     portkey extras   PORTKEY_BASE_URL (a self-hosted gateway) · PORTKEY_CONFIG ·
                      PORTKEY_PROVIDER · PORTKEY_VIRTUAL_KEY, sent as x-portkey-* headers
 
+Node code calls a model with ``complete()`` and ``run_tools()``; ``model=``
+picks the model for one call, on whichever endpoint the node has. A node does
+not get the settings above (pool.py): its endpoint is its own key, set as a
+project, group or hub variable (``ANTHROPIC_API_KEY``, ``OPENROUTER_API_KEY``),
+or else the one the host gives every node:
+    EXUVIA_NODE_LLM_BASE_URL   an OpenAI-compatible base URL that needs no key
+                               (a gateway that adds its own); the server passes
+                               it to node processes as it is
+    EXUVIA_NODE_LLM_MODEL      the model a call without ``model=`` gets there
+
 Every provider's ``turn`` yields UI events (``thinking`` / ``text`` /
 ``tool_start`` / ``error``) and ends with exactly one
 ``{"type": "turn_end", "status": ..., "calls": [...]}`` where status is
@@ -31,7 +41,7 @@ from __future__ import annotations
 import json
 import os
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, AsyncIterator, Protocol
 
 ANTHROPIC_DEFAULT = "claude-opus-5-5"
@@ -515,22 +525,53 @@ class LLMError(RuntimeError):
     """The model could not be reached or returned no text."""
 
 
-def _node_endpoint() -> Endpoint:
-    """The endpoint ``complete()`` and ``run_tools()`` call; LLMError when none is set up."""
+# A model endpoint the host gives every node: an OpenAI-compatible base URL
+# that takes no key, such as a gateway in front of the model that adds the
+# key itself (and may decide which models a node can use). The server's own
+# environment sets them and node processes get them unchanged (pool.py), the
+# only EXUVIA_* settings they do; a project cannot set them (envvars.py).
+NODE_LLM_BASE_URL = "EXUVIA_NODE_LLM_BASE_URL"
+NODE_LLM_MODEL = "EXUVIA_NODE_LLM_MODEL"  # the model a call without model= gets
+# The OpenAI SDK will not start without a key; the endpoint ignores this one.
+NODE_LLM_PLACEHOLDER_KEY = "no-key"
+
+
+def host_endpoint(model: str | None = None) -> Endpoint | None:
+    """The keyless endpoint the host gives nodes (``EXUVIA_NODE_LLM_BASE_URL``);
+    None when the host gives none."""
+    url = (os.environ.get(NODE_LLM_BASE_URL) or "").strip()
+    if not url:
+        return None
+    model = model or (os.environ.get(NODE_LLM_MODEL) or "").strip()
+    if not model:
+        raise LLMError(f"no model is named for the host's model endpoint: pass model=, or set {NODE_LLM_MODEL} on the server")
+    return Endpoint("host", model, url, NODE_LLM_PLACEHOLDER_KEY)
+
+
+def _node_endpoint(model: str | None = None) -> Endpoint:
+    """The endpoint ``complete()`` and ``run_tools()`` call, with ``model`` in
+    place of its own when given: the configured one (in a node, the node's
+    own key), else the host's (``host_endpoint``). LLMError when there is
+    neither."""
     endpoint = resolve_endpoint()
-    if endpoint is None:
-        import exuvia
+    if endpoint is not None:
+        return replace(endpoint, model=model) if model else endpoint
+    endpoint = host_endpoint(model)
+    if endpoint is not None:
+        return endpoint
+    import exuvia
 
-        if exuvia._runtime is not None:
-            raise LLMError(
-                "no model is configured for this node: a node does not get the server's model settings or keys; "
-                "set ANTHROPIC_API_KEY or OPENROUTER_API_KEY as a project variable"
-            )
-        raise LLMError("no model is configured (set EXUVIA_PROVIDER and its key)")
-    return endpoint
+    if exuvia._runtime is not None:
+        raise LLMError(
+            "no model is configured for this node: a node does not get the server's model settings or keys; "
+            f"set ANTHROPIC_API_KEY or OPENROUTER_API_KEY as a project variable (or the server's {NODE_LLM_BASE_URL})"
+        )
+    raise LLMError("no model is configured (set EXUVIA_PROVIDER and its key)")
 
 
-def complete(prompt: str, *, system: str | None = None, max_tokens: int = 4000, timeout: float | None = None) -> str:
+def complete(
+    prompt: str, *, system: str | None = None, max_tokens: int = 4000, timeout: float | None = None, model: str | None = None
+) -> str:
     """Ask the configured model one question from inside a node and return its text.
 
         from exuvia import llm
@@ -542,8 +583,17 @@ def complete(prompt: str, *, system: str | None = None, max_tokens: int = 4000, 
     In a node the model comes from the node's own key, set as a project,
     group or hub variable (``ANTHROPIC_API_KEY`` or ``OPENROUTER_API_KEY``):
     a node never gets the server's model settings or keys (pool.py), so this
-    is not the agent's model. Elsewhere it is the configured one
-    (``EXUVIA_PROVIDER`` / ``EXUVIA_MODEL``, see the module docstring). The call is blocking, has no tools and keeps no
+    is not the agent's model. Without a key of its own a node calls the
+    endpoint the host gives nodes, if it gives one (``EXUVIA_NODE_LLM_BASE_URL``,
+    OpenAI-compatible and keyless). Elsewhere it is the configured one
+    (``EXUVIA_PROVIDER`` / ``EXUVIA_MODEL``, see the module docstring).
+
+    ``model`` names the model for this call (``"claude-sonnet-5-5"`` on
+    Anthropic, ``"anthropic/claude-sonnet-5.5"`` on OpenRouter or a gateway),
+    in place of the endpoint's default: the provider's own default, or on
+    the host's endpoint ``EXUVIA_NODE_LLM_MODEL``. It does not change the
+    endpoint, and a model the endpoint does not serve fails the call (no
+    other model is tried). The call is blocking, has no tools and keeps no
     history (``run_tools`` is the call with tools). A node that calls it is not reproducible: a re-run can word the
     answer differently, so compute every number in code and pass it in.
     ``max_tokens`` covers the model's reasoning as well as its answer.
@@ -552,7 +602,7 @@ def complete(prompt: str, *, system: str | None = None, max_tokens: int = 4000, 
     configured, the call fails or runs out of time, or the answer is empty
     or cut off.
     """
-    endpoint = _node_endpoint()
+    endpoint = _node_endpoint(model)
     if endpoint.provider == "anthropic":
         import anthropic
 
@@ -915,6 +965,7 @@ def run_tools(
     timeout: float | None = None,
     max_tool_errors: int = 3,
     max_result_chars: int = 8000,
+    model: str | None = None,
 ) -> ToolRun:
     """Let the configured model call Python functions from inside a node until it answers.
 
@@ -932,9 +983,11 @@ def run_tools(
                             finish="submit")
         run.answer   # {"decision": "drop", "reason": "..."}, or None with run.stopped saying why
 
-    The model is the one ``complete()`` calls (the node's own key), on
-    Anthropic or an OpenAI-compatible endpoint, called plainly (no thinking,
-    whatever the agent's settings). The call is blocking.
+    The model is the one ``complete()`` calls (the node's own key, or the
+    host's endpoint), on Anthropic or an OpenAI-compatible endpoint, called
+    plainly (no thinking, whatever the agent's settings); ``model`` picks
+    another one on the same endpoint, as in ``complete()``. The call is
+    blocking.
 
     ``tools`` maps a name to a function, or to ``{"function": fn,
     "description": ..., "input_schema": {...}}``. Without a schema one is
@@ -975,7 +1028,7 @@ def run_tools(
     specs = {name: _tool(name, spec) for name, spec in tools.items()}
     if finish is not None and finish not in specs:
         raise ValueError(f"run_tools: finish={finish!r} is not one of the tools ({', '.join(specs) or 'none'})")
-    endpoint = _node_endpoint()
+    endpoint = _node_endpoint(model)
     chat = (_anthropic_chat if endpoint.provider == "anthropic" else _openai_chat)(endpoint, system, max_tokens, timeout)
     run = ToolRun()
     errors = 0
