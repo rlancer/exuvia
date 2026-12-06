@@ -124,6 +124,7 @@ class AnthropicProvider:
     PICTURES_TOKENS = 50_000
     PICTURES_CLEAR_AT_LEAST = 10_000
     context_off = False  # set once a 400 refused the context management (turn)
+    thinking_off = False  # set once a 400 refused adaptive thinking or effort (turn)
 
     def __init__(self, model: str, effort: str):
         import anthropic
@@ -165,8 +166,10 @@ class AnthropicProvider:
             # every earlier tool result, read from the cache rather than paid
             # in full again.
             "cache_control": {"type": "ephemeral"},
-            "thinking": {"type": "adaptive", "display": "summarized"},
-            "output_config": {"effort": self.effort},
+            **({} if self.thinking_off else {
+                "thinking": {"type": "adaptive", "display": "summarized"},
+                "output_config": {"effort": self.effort},
+            }),
             "tools": [{**t, "eager_input_streaming": True} for t in tools],
             "messages": history,
             "betas": [self.FALLBACK_BETA],
@@ -176,12 +179,23 @@ class AnthropicProvider:
 
     @classmethod
     def refuses_context(cls, e: Any) -> bool:
-        """A 400 about the context management this provider sends, e.g.
-        claude-haiku-4-5's "does not support the 'compact_20260112' context
-        management strategy" (tried), or a gateway refusing the betas."""
+        """A 400 about the context management this provider sends: a model
+        without compaction ("does not support the 'compact_20260112' context
+        management strategy"), or a gateway refusing the betas. claude-haiku-4-5
+        says that only once adaptive thinking and effort are dropped: it
+        refuses those first (refuses_thinking; tried, 2026-12-06)."""
         text = str(getattr(e, "message", e)).lower()
         return any(k in text for k in ("context_management", "context management", "compact", "clear_tool_uses",
                                         cls.CONTEXT_BETA))
+
+    @staticmethod
+    def refuses_thinking(e: Any) -> bool:
+        """A 400 about the adaptive thinking or the effort this provider sends,
+        from a model without them. claude-haiku-4-5 says "adaptive thinking is
+        not supported on this model", or for effort alone "This model does not
+        support the effort parameter." (tried, 2026-12-06)."""
+        text = str(getattr(e, "message", e)).lower()
+        return any(k in text for k in ("adaptive thinking", "thinking.type", "effort", "output_config"))
 
     def context_management(self, tools: list[dict[str, Any]]) -> dict[str, Any]:
         """The ``context_management`` of every request: clear old pictures,
@@ -224,13 +238,22 @@ class AnthropicProvider:
                         response = await stream.get_final_message()
                     break
                 except anthropic.BadRequestError as e:
-                    if started or self.context_off or not self.refuses_context(e):
+                    if started:
                         raise
-                    # A model or gateway that refuses context management
-                    # (an older model, a proxy that drops betas): go on without it.
-                    self.context_off = True
-                    print(f"exuvia: {self.model} refused server-side context management, so conversations go on "
-                          f"without compaction or clearing old pictures: {e.message}", file=sys.stderr)
+                    if not self.thinking_off and self.refuses_thinking(e):
+                        # An older model (claude-haiku-4-5): go on without
+                        # adaptive thinking and effort, as it was asked before.
+                        self.thinking_off = True
+                        print(f"exuvia: {self.model} refused adaptive thinking or effort, so conversations go on "
+                              f"without them: {e.message}", file=sys.stderr)
+                    elif not self.context_off and self.refuses_context(e):
+                        # A model or gateway that refuses context management
+                        # (an older model, a proxy that drops betas): go on without it.
+                        self.context_off = True
+                        print(f"exuvia: {self.model} refused server-side context management, so conversations go on "
+                              f"without compaction or clearing old pictures: {e.message}", file=sys.stderr)
+                    else:
+                        raise
         except ValueError as e:  # tool-input JSON the SDK could not parse at all
             history.append({"role": "user", "content": f"(Your last tool call had malformed JSON input: {e}. Please retry.)"})
             yield {"type": "turn_end", "turn": Turn("retry")}
