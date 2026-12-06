@@ -107,10 +107,13 @@ const styles = stylex.create({
 
 ```bash
 bun run typecheck
-bun run test
+bun run test                       # also fails on an exported value nothing but a test uses
 bun run build                      # also what `exuvia serve` shows
 bun run doctor                     # Astryx's own checks of the setup and the code
 ```
+
+An export kept for a test alone says so: its doc comment starts "For tests"
+(`src/unusedExports.test.ts`).
 
 Look at it in both colour modes and at a narrow width (the workbench stacks
 under 1100px, and its bars lose their words under 900px).
