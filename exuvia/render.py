@@ -55,6 +55,12 @@ PHASE = (
     "(() => { const el = document.querySelector('[data-view-phase]');"
     " return el ? el.getAttribute('data-view-phase') : null; })()"
 )
+# How tall a frame's content is. The root's box, not its scrollHeight, which
+# is never less than the window: the root holds its children's margins.
+CONTENT_HEIGHT = (
+    "Math.max(Math.ceil(document.documentElement.getBoundingClientRect().height),"
+    " document.body ? document.body.scrollHeight : 0)"
+)
 SETTLED = (
     "document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))))"
 )
@@ -360,9 +366,11 @@ def render_view(
             page.eval(HIDE_TOOLS)
             page.settle()
             if height is None:
-                # As tall as the view is (it scrolls inside its frame), within max_height.
-                heights = [h for h in page.frame_eval("document.documentElement.scrollHeight") if isinstance(h, int)]
-                page.size(width, min(max([800, *heights]), max_height), scale)
+                # As tall as the view is (it scrolls inside its frame), within
+                # max_height: its content's height, not the frame's, which is
+                # the window's however short the view.
+                heights = [h for h in page.frame_eval(CONTENT_HEIGHT) if isinstance(h, int) and h > 0]
+                page.size(width, min(max(heights, default=800), max_height), scale)
                 page.settle()
             try:
                 page.eval(SETTLED, timeout=5)

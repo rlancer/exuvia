@@ -31,6 +31,13 @@ PAGE = """<!doctype html><meta charset="utf-8">
 </div>
 <script>setTimeout(() => document.querySelector('[data-view-phase]').setAttribute('data-view-phase', PHASE), 300)</script>
 """
+# A view of one line of text, in a frame as tall as the window.
+SHORT = """<!doctype html><meta charset="utf-8">
+<style>body{margin:0} iframe{border:0;width:100%;height:100vh;display:block}</style>
+<div data-view-phase="rendered">
+  <iframe sandbox="allow-scripts" srcdoc="<!doctype html><body style='margin:0'><p style='margin:16px'>hi</p></body>"></iframe>
+</div>
+"""
 # A view whose colors follow the color mode, as the workbench's theme does.
 SCHEME = """<!doctype html><meta charset="utf-8">
 <style>body{margin:0;background:#ffffff} @media (prefers-color-scheme: dark){body{background:#000000}}</style>
@@ -82,7 +89,8 @@ def site():
         def do_GET(self):
             asked.append({**self.headers, "path": self.path})
             phase = "'rendered'" if self.path.startswith("/fine") else "'runtime'"
-            out = (SCHEME if self.path.startswith("/scheme") else PAGE.replace("PHASE", phase)).encode()
+            out = (SCHEME if self.path.startswith("/scheme") else SHORT if self.path.startswith("/short")
+                   else PAGE.replace("PHASE", phase)).encode()
             if self.path.endswith("/chatty"):  # a page that never stops logging
                 out += b"<script>setInterval(() => console.log('tick'), 100)</script>"
             if self.path.endswith("/elsewhere"):  # the same page, with a picture from another origin
@@ -123,6 +131,14 @@ def test_a_view_is_drawn_whole_once_it_rendered(browser, site):
     assert size(png) == (2 * 592, 2 * 1500)  # as tall as the view inside its frame
     assert asked[-1]["X-Exuvia-Link"] == "exs_x"  # the page opened with the headers it was given
     assert size(render.render_view(f"{base}/fine", {}, 400, max_height=600)) == (800, 1200)
+
+
+def test_a_short_view_is_drawn_as_tall_as_it_is(browser, site):
+    """Not the window's height: one line of text is a picture of one line
+    (its margins included)."""
+    base, _ = site
+    w, h = size(render.render_view(f"{base}/short", {}, 400, scale=1))
+    assert w == 400 and 40 <= h <= 60
 
 
 def test_the_headers_go_to_this_server_only(browser, site):
