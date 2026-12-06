@@ -2267,6 +2267,11 @@ class Agent:
                 yield {"type": "tool_result", "id": call.id, "name": call.name, "ok": ok, "summary": text[:400], **extra}
                 results.append((call.id, text, not ok, images) if images else (call.id, text, not ok))
             provider.add_tool_results(history, results)
+        else:  # never a turn without tool calls: say why it stopped, or it looks finished
+            yield {
+                "type": "error",
+                "error": f"Stopped after {MAX_TURNS} rounds of tool calls in one message. Send another message to let it go on.",
+            }
 
     def reset(self, session_id: str) -> None:
         self.sessions.pop(session_id, None)

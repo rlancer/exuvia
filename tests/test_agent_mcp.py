@@ -246,6 +246,18 @@ def test_the_agent_uses_the_askers_servers_only(tmp_path, other):
     assert not any(n.startswith("other__") for n in names) and "MCP servers" not in system
 
 
+def test_a_turn_that_never_stops_calling_tools_says_why_it_ended(tmp_path, monkeypatch):
+    from exuvia import agent as agent_mod
+
+    monkeypatch.setattr(agent_mod, "MAX_TURNS", 3)
+    agent = Agent(Workspace(tmp_path / "here"))
+    agent.provider = ScriptedProvider([("", Turn("tool_use", [ToolCall(f"c{i}", "list_nodes", {})])) for i in range(3)])
+    events = chat(agent, auth.Identity("alice", None, "headers", uid="u-alice"))
+    errors = [e["error"] for e in events if e["type"] == "error"]
+    assert errors and "Stopped after 3 rounds of tool calls" in errors[0]
+    assert events[-1]["type"] == "done"
+
+
 def test_a_server_that_fails_does_not_stop_the_turn(tmp_path):
     agent = Agent(Workspace(tmp_path / "here"))
     agent.mcp = store(tmp_path, people=False, allow_private=False)
