@@ -353,6 +353,26 @@ def test_failure_email_from_the_environment_and_opting_out(tmp_path, relay, monk
     assert relay.take() == []
 
 
+def test_failure_email_is_held_to_the_mail_domains(tmp_path, relay, monkeypatch, capsys):
+    # The project file is its editors'; EXUVIA_MAIL_DOMAINS is the admin's limit.
+    monkeypatch.setenv("EXUVIA_MAIL_DOMAINS", "example.com")
+    project(tmp_path, failure_email=["ops@example.com", "someone@elsewhere.test"])
+    ws = Workspace(tmp_path)
+    run(ws, ["boom"], trigger="schedule")
+    assert [m["rcpt"] for m in relay.take()] == [["ops@example.com"]]
+    assert "leaves out someone@elsewhere.test" in capsys.readouterr().err
+
+    project(tmp_path, failure_email="someone@elsewhere.test")
+    run(ws, ["boom"], force={"boom"}, trigger="schedule")
+    assert relay.take() == []
+
+    # The admin's own EXUVIA_FAILURE_EMAIL is the admin's to set.
+    monkeypatch.setenv("EXUVIA_FAILURE_EMAIL", "oncall@elsewhere.test")
+    project(tmp_path)
+    run(ws, ["boom"], force={"boom"}, trigger="schedule")
+    assert [m["rcpt"] for m in relay.take()] == [["oncall@elsewhere.test"]]
+
+
 def test_failure_email_and_webhook_go_together(tmp_path, relay, monkeypatch):
     import httpx
 

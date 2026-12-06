@@ -40,7 +40,8 @@ workspace.py):
   cascade) and ``exuvia run`` send to the addresses given; a run someone
   started in the workbench, the agent or the API sends a test to that
   person alone; a live refresh or a backfill sends nothing.
-  ``EXUVIA_MAIL_DOMAINS`` limits where nodes may send. Pictures in it
+  ``EXUVIA_MAIL_DOMAINS`` limits where nodes (and a project's
+  ``failure_email``) may send. Pictures in a node's message
   (``exuvia.chart``, ``exuvia.image``, the view with ``picture=True``) are
   parts of the message; what the node could not draw itself a headless
   browser (render.py, ``EXUVIA_RENDER_URL``) draws as the email is sent.
@@ -511,6 +512,9 @@ def failure_email(config: dict[str, Any]) -> tuple[list[str], frozenset[str] | N
         "failure_email": ["a@example.com", "b@example.com"]
         "failure_email": {"to": "a@example.com", "triggers": "all"}
         "failure_email": false
+
+    A project's own addresses are held to ``EXUVIA_MAIL_DOMAINS``, like a
+    node's: the project file is its editors', the limit the admin's.
     """
     if "failure_email" in config:
         raw = config["failure_email"]
@@ -520,6 +524,9 @@ def failure_email(config: dict[str, Any]) -> tuple[list[str], frozenset[str] | N
             to, triggers = _addresses(raw.get("to")), _triggers(raw.get("triggers"))
         else:
             to, triggers = _addresses(raw), DEFAULT_TRIGGERS
+        to, left_out = _allowed(to)
+        if left_out:
+            print(f"exuvia: EXUVIA_MAIL_DOMAINS leaves out {', '.join(left_out)}: failed runs are not emailed to them", file=sys.stderr)
         return (to, triggers) if to else None
     to = _addresses(os.environ.get("EXUVIA_FAILURE_EMAIL", "").split(","))
     if not to:
