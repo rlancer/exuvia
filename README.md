@@ -4428,7 +4428,10 @@ version someone has saved over since is refused, and the editor offers
 
 A tab is "here" for as long as its event stream is open
 (`GET /api/events?session=<id>`), so a closed tab leaves at once, and it
-says what it is on with `POST /api/presence`. A tab hidden for a minute,
+says what it is on with `POST /api/presence`, again every 30 seconds. A tab
+not heard from for 90 seconds is off the list until it is heard from again:
+a laptop put to sleep can leave its connection open on the server for
+minutes. A tab hidden for a minute,
 or left ten minutes without input, closes its stream and leaves too; it
 comes back as soon as it is used again. Presence lives in the
 process: on a hub run as several replicas, each knows the tabs it serves.
@@ -4793,7 +4796,7 @@ headlessly or iframe the UI:
 | `POST /api/schedule/tick` | evaluate schedules now (for external schedulers) |
 | `GET /api/schedule` | when the graph runs by itself: `nodes` (each scheduled node, soonest first: `cron`, `source`, `paused`, `next`, `upcoming` fire times, `last` scheduled run, `cascades`), `live` (live nodes and the views that refresh them), `timezone` and `scheduler` |
 | `GET /api/events` | SSE: graph changes, run status, live logs, scripts for an open workbench to replay in a view (`view_task`), and who is here (`presence`). With `?session=<id>` (the tab's own) the tab is here while the stream is open |
-| `GET /api/presence`, `POST /api/presence` | who has the workbench open, on which node / say what this tab is on (`{session, node, editing}`; a viewer may) |
+| `GET /api/presence`, `POST /api/presence` | who has the workbench open, on which node / say what this tab is on (`{session, node, editing}`; a viewer may), again every 30 s: a session not heard from for 90 s is off the list |
 | `GET /api/me` | who the request is from: `{auth, user, tokens, host}`, `user` being `{id, user, email, method, uid, role}` (`id` the name records show, `uid` the user id) or null (in a hub, at `<url>/api/me`); `tokens`, whether people can make agent tokens and data keys here; `host`, what an app hosting the server adds (`home`, `actions`, `project_ids`: see "Hosting exuvia in another app") |
 | `GET /api/users`, `PATCH /api/users/{id}` | the server's user list, for admins (`{role}` `admin`/`member`, `{disabled}`); in a hub, at `<url>/api/users` (see "Users and admins") |
 | `POST /api/agent` | SSE: agent turn |

@@ -293,10 +293,15 @@ export function Workbench() {
 
   // Say what this tab is on: the node selected, and whether it has unsaved edits to it.
   // Before the stream's first hello the server doesn't know the tab yet (a 409): the hello says it again.
+  // Said again every 30 s (exuvia/presence.py HEARTBEAT_S): a tab not heard from for 90 s is taken off the list,
+  // since a connection that died without closing (a laptop asleep) can leave its stream open for minutes.
   useEffect(() => {
-    if (!hello) return;
-    api.presence(SESSION_ID, selected, editingNode && !!selected).catch(() => {});
-  }, [hello, selected, editingNode]);
+    if (!hello || !awake) return; // an idle tab has let go of its stream: it is not here
+    const say = () => api.presence(SESSION_ID, selected, editingNode && !!selected).catch(() => {});
+    say();
+    const beat = setInterval(say, 30_000);
+    return () => clearInterval(beat);
+  }, [hello, awake, selected, editingNode]);
 
   useEffect(() => {
     if (!rerun.length || !pkgs) return;

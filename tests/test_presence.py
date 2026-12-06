@@ -254,6 +254,49 @@ def test_an_event_stream_cleans_up_when_the_client_goes_mid_send():
     assert asyncio.run(respond()) == ["left"]
 
 
+def test_a_tab_not_heard_from_is_taken_off_until_it_is_heard_again(heard):
+    """A laptop put to sleep leaves its stream open on the server for up to
+    a quarter of an hour. Its tab's heartbeat (POST /presence, the same
+    again) stops: after AWAY_S any stream's sweep takes it off the list."""
+    import time
+
+    from exuvia import presence as presence_mod
+
+    events, p = heard
+    p.join("tab-a")
+    p.join("tab-b")
+    p.update("tab-a", "nums", False)
+    p.sweep()
+    assert len(p.sessions()) == 2  # both heard from just now
+    n = len(events)
+    p._sessions["tab-a"].heard = time.monotonic() - presence_mod.AWAY_S - 1  # asleep
+    p._next_away = 0.0
+    p.sweep()
+    assert [s["session"] for s in p.sessions()] == ["tab-b"]
+    assert events[-1]["sessions"] == p.sessions() and len(events) == n + 1
+    p.sweep()  # nothing more to take off: not announced again
+    assert len(events) == n + 1
+
+    assert p.update("tab-a", "nums", False)  # it wakes: its heartbeat brings it back, as it was
+    [a, _] = p.sessions()
+    assert (a["session"], a["node"]) == ("tab-a", "nums") and len(events) == n + 2
+
+    p._sessions["tab-a"].heard -= presence_mod.AWAY_S + 1
+    p._next_away = 0.0
+    p.sweep()
+    assert p.join("tab-a")  # a new stream from it (EventSource reconnects) brings it back too
+    assert [s["session"] for s in p.sessions()] == ["tab-a", "tab-b"]
+    p.leave("tab-a")
+    assert [s["session"] for s in p.sessions()] == ["tab-a", "tab-b"]  # its first stream closing: one is left
+    p._sessions["tab-a"].heard -= presence_mod.AWAY_S + 1
+    p._next_away = 0.0
+    p.sweep()
+    n = len(events)
+    p.leave("tab-a")  # the dead stream's write failing at last: it is gone already, nothing to say
+    assert len(events) == n and [s["session"] for s in p.sessions()] == ["tab-b"]
+    assert p.join("tab-a") and len(p.sessions()) == 2  # and the id can come again
+
+
 def test_changes_that_come_together_are_announced_once():
     """A restart reconnects every tab at once: each join sent the whole list
     to every tab, so the work grew with the cube of the tabs. Changes within

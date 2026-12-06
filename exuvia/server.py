@@ -1749,6 +1749,9 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
             try:
                 yield _sse({"type": "hello", "presence": ws.presence.sessions()})
                 while not closing.is_set() and not await request.is_disconnected():
+                    # A tab whose connection died without closing (a laptop
+                    # asleep) stops its heartbeat: any stream takes it off.
+                    ws.presence.sweep()
                     get = asyncio.ensure_future(q.get())
                     await asyncio.wait({get, stop}, timeout=15, return_when=asyncio.FIRST_COMPLETED)
                     if get.done():
