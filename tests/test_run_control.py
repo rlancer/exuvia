@@ -191,13 +191,13 @@ def test_cancelling_a_queued_run_skips_what_waits_for_it_but_not_what_it_waits_f
 
 
 def test_a_node_timeout_stops_a_hung_attempt(tmp_path):
-    waits_for(tmp_path, kw="timeout=8")
+    waits_for(tmp_path, kw="timeout=3")
     ws = Workspace(tmp_path)
     started = time.monotonic()
     res = run(ws, ["slow"])["slow"]
     assert time.monotonic() - started < 60
     assert res["status"] == "failed"
-    assert res["error"] == "timed out after 8s (the node's timeout)"
+    assert res["error"] == "timed out after 3s (the node's timeout)"
     assert "the attempt was stopped" in ws.store.run(res["id"])["log"]
 
 
