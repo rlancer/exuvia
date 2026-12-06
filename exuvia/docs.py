@@ -41,6 +41,7 @@ STOPWORDS = {
     "which", "with", "you", "your",
 }
 HEADING = re.compile(r"^(#{2,3}) (.+?)\s*$")
+SUBHEADING = re.compile(r"#{4,6} (.+?)\s*")  # a heading inside a `###` section
 FENCE = re.compile(r"^\s*(```|~~~)")
 
 
@@ -119,7 +120,23 @@ def _full(top: Section) -> str:
 
 
 def _paragraphs(text: str) -> list[str]:
-    """Blocks separated by blank lines, a fenced code block kept whole."""
+    """Blocks separated by blank lines, a fenced code block kept whole. A
+    `####` heading opens the paragraph after it as a bold title, as the
+    README wrote those before they were headings; one before a table or
+    code is dropped."""
+    out, title = [], None
+    for p in _blocks(text):
+        if m := SUBHEADING.fullmatch(p):
+            title = m.group(1)
+            continue
+        if title and not NOT_PROSE.match(p):
+            p = f"**{title}{'' if title[-1] in '.:?!' else '.'}** {p}"
+        out.append(p)
+        title = None
+    return out
+
+
+def _blocks(text: str) -> list[str]:
     out, cur, in_code = [], [], False
     for line in text.splitlines():
         if FENCE.match(line):

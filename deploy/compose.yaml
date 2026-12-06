@@ -58,8 +58,28 @@
 #                      router below (README "Apps at addresses of their own")
 #   EXUVIA_DEFAULT_ACCESS  who else can open a new project: private, view
 #                      (default) or edit; its creator can pick (README "Sharing projects")
+#   EXUVIA_SMTP_URL    email (failed runs, what nodes send, sharing notices)
+#                      through an SMTP relay: smtp://relay.internal:25,
+#                      smtp+starttls://user:pw@smtp.example.com:587 or
+#                      smtps://...; needs EXUVIA_MAIL_FROM, and EXUVIA_PUBLIC_URL
+#                      for the links in each message (README "Email", under
+#                      "Schedules, auth and settings")
+#   EXUVIA_MAIL_FROM   the sender, e.g. exuvia <exuvia@example.com>
 #   ANTHROPIC_API_KEY  optional: turns on the built-in agent (or OPENROUTER_API_KEY);
 #                      the workbench's Agent tab says so to whoever opens it
+#
+# Hosting exuvia in another app: one hub per person or team behind the app's
+# sign-in proxy (EXUVIA_AUTH=headers), where the app decides these (README
+# "Hosting exuvia in another app"; a value exuvia can't use stops it at start):
+#   EXUVIA_SHARING     `off`: no sharing; every project is everyone's who gets in
+#   EXUVIA_TOKENS      `off`: no agent tokens or data API keys
+#   EXUVIA_HOME_URL / EXUVIA_HOME_LABEL  a link back to the app in the top bar
+#                      (the label defaults to the URL's host name)
+#   EXUVIA_ACTIONS     the app's links on each project's top bar, as JSON, in
+#                      single quotes in .env: EXUVIA_ACTIONS='[{"label": "Post",
+#                      "url": "https://app.example.com/w/{project}?params={params}"}]'
+#   EXUVIA_PROJECT_IDS `generated`: the server picks new projects' ids, and
+#                      the dialogs ask for a name only
 #
 # For a single project at / instead of a hub, replace `command` with
 #   ["exuvia", "serve", "/data/project", "--host", "0.0.0.0", "--port", "7420"]
@@ -107,6 +127,14 @@ services:
       EXUVIA_DEFAULT_ACCESS: ${EXUVIA_DEFAULT_ACCESS:-}
       EXUVIA_APPS_DOMAIN: ${EXUVIA_APPS_DOMAIN:-}
       EXUVIA_PUBLIC_URL: ${EXUVIA_PUBLIC_URL:-}
+      EXUVIA_SMTP_URL: ${EXUVIA_SMTP_URL:-}
+      EXUVIA_MAIL_FROM: ${EXUVIA_MAIL_FROM:-}
+      EXUVIA_SHARING: ${EXUVIA_SHARING:-}
+      EXUVIA_TOKENS: ${EXUVIA_TOKENS:-}
+      EXUVIA_HOME_URL: ${EXUVIA_HOME_URL:-}
+      EXUVIA_HOME_LABEL: ${EXUVIA_HOME_LABEL:-}
+      EXUVIA_ACTIONS: ${EXUVIA_ACTIONS:-}
+      EXUVIA_PROJECT_IDS: ${EXUVIA_PROJECT_IDS:-}
       # Pictures of views (and charts) in the emails nodes send, drawn by the
       # headless Chrome below: EXUVIA_RENDER_URL=http://browser:9222 in .env,
       # and `docker compose --profile browser up -d`. Without it, emails

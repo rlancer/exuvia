@@ -109,6 +109,18 @@ def test_headings_inside_code_blocks_are_not_sections():
     assert "## not a heading" in secs[0].text
 
 
+def test_a_subheading_titles_the_paragraph_after_it():
+    """`####` headings stay inside their `###` section, and search and the
+    summary read each as the bold title of the paragraph it heads."""
+    text = "### Settings\n\n#### Email\n\nSMTP relay.\n\n#### Auth.\n\nA token.\n\n#### Table\n\n| a | b |\n"
+    assert docs._paragraphs(text)[1:] == ["**Email.** SMTP relay.", "**Auth.** A token.", "| a | b |"]
+    [section] = docs._split("## Top\n\n" + text)[1:]
+    assert section.title == "Settings" and "#### Email" in section.text
+    assert docs.summary(section) == "Covers: Email; Auth."
+    found = [s for s in docs.sections() if s.title == "Schedules, auth and settings"]
+    assert docs.summary(found[0]).startswith("Covers: Hosts that sleep or scale to zero; Failure notifications; Email;")
+
+
 def test_an_installed_copy_reads_the_readme_from_the_package_metadata(monkeypatch):
     """A wheel has no README.md file: its METADATA carries it, and that is
     what the tool reads outside a source checkout."""

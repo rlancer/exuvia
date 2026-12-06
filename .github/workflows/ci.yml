@@ -12,6 +12,11 @@ name: CI
 # itself fails they run anyway, so a broken filter never lets code through
 # untested. Pushes to main keep the paths filter; nothing requires checks there.
 #
+# The README is also the agent's `docs` tool (exuvia/docs.py), and
+# tests/test_docs.py and tests/test_doc_links.py read it, AGENTS.md, deploy/
+# and site/src. So when the heavy jobs are skipped, `docs` runs those two test
+# files instead, and the required `test` check counts its result.
+#
 # Both heavy jobs overlap their slow parts to keep a run short. The Python
 # tests run as three shards side by side (each on one pytest worker per core),
 # beside the UI build; `test` gathers them into the one required check. The container job brings the kind cluster up
@@ -60,7 +65,7 @@ jobs:
             printf 'Code changes:\n%s\n' "$code"
           else
             echo "code=false" >> "$GITHUB_OUTPUT"
-            echo "Only the site and Markdown changed: skipping tests and the image build."
+            echo "Only the site and Markdown changed: only the docs tests run, and no image build."
           fi
 
   # ruff with its default rules (the code's `# noqa` comments are written for
@@ -162,23 +167,43 @@ jobs:
       - name: CLI smoke (run example DAG headless)
         run: uv run exuvia run examples/markets && uv run exuvia status examples/markets
 
+  # The tests that read the README and the other docs, for a change to only
+  # the site or Markdown (otherwise the shards run them with the rest).
+  docs:
+    name: Docs tests (site and Markdown only)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.code != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+
+      - name: tests/test_docs.py, tests/test_doc_links.py
+        run: |
+          uv sync --extra dev --extra charts --python 3.12
+          uv run pytest -q tests/test_docs.py tests/test_doc_links.py
+
   # The check the `main` ruleset requires, by this name: it passes when every
   # shard and the UI job passed, or were skipped because only the site or
-  # Markdown changed; it fails when any of them failed or was cancelled.
+  # Markdown changed (and then the docs tests passed); it fails when any of
+  # them failed or was cancelled.
   test:
     name: Python tests + UI build
-    needs: [changes, pytest, ui]
+    needs: [changes, pytest, ui, docs]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Every shard and the UI job
+      - name: Every shard, the UI job and the docs tests
         env:
           PYTEST: ${{ needs.pytest.result }}
           UI: ${{ needs.ui.result }}
+          DOCS: ${{ needs.docs.result }}
         run: |
-          echo "Python tests: $PYTEST, UI build: $UI"
-          for r in "$PYTEST" "$UI"; do
+          echo "Python tests: $PYTEST, UI build: $UI, docs tests: $DOCS"
+          for r in "$PYTEST" "$UI" "$DOCS"; do
             case "$r" in success|skipped) ;; *) exit 1 ;; esac
           done
 

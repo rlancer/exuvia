@@ -56,16 +56,16 @@ ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
 # EXUVIA_DEPLOYED: the help menu tells people that whoever runs this server
 # updates it (a new image), instead of a command for an install they don't have.
 WORKDIR /app
-# Dependencies first, in their own layer: it depends only on the lockfile, so
+# libgssapi-krb5-2: the Kerberos library the gssapi wheel links (a few MB).
+# Before the dependencies, so a lockfile change does not run apt-get again.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libgssapi-krb5-2 \
+ && rm -rf /var/lib/apt/lists/*
+# Dependencies next, in their own layer: it depends only on the lockfile, so
 # it builds while the ui stage does and stays cached when only code changes
 # (ci.yml keeps the layer cache between runs).
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-install-project --no-editable && rm -rf /root/.cache
-# libgssapi-krb5-2: the Kerberos library the gssapi wheel links (a few MB).
-# After the dependencies, so adding it left their cached layer as it was.
-RUN apt-get update \
- && apt-get install -y --no-install-recommends libgssapi-krb5-2 \
- && rm -rf /var/lib/apt/lists/*
 COPY README.md LICENSE ./
 COPY exuvia/ ./exuvia/
 COPY --from=ui /src/exuvia/static ./exuvia/static
