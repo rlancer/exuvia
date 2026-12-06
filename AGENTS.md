@@ -21,9 +21,11 @@ nothing else) and what its hierarchy is: read it before changing `ui/`.
   checks pass. A merge to `main` deploys the website
   (`.github/workflows/deploy-site.yml`). A merge to `main` that changes the
   package (`exuvia/`, `ui/`, `pyproject.toml`, `uv.lock`, the Dockerfile) is
-  a release: `release.yml` tags the next patch version and publishes to
-  PyPI (`publish.yml`) and GHCR (`image.yml`), and neither can be undone.
-  The version comes from that tag; never write one into a file. A
+  a release: once CI has passed on that commit on `main`, `release.yml`
+  tags the next patch version and publishes to PyPI (`publish.yml`) and
+  GHCR (`image.yml`), and neither can be undone. So put changes that belong
+  together in one PR rather than one release each. The version comes from
+  that tag; never write one into a file. A
   `release:minor`, `release:major` or `release:skip` label on the PR
   changes the bump; add one only when asked to. If GitHub says "Auto merge
   is not allowed for this repository", leave the PR open and say so.
@@ -32,8 +34,40 @@ nothing else) and what its hierarchy is: read it before changing `ui/`.
   the same branch and push; auto-merge picks the PR up once it is green.
   Fix what the failure points at, nothing more. Stop after 3 failed
   attempts and report which check fails and why.
+- **Where `gh pr` is refused** (a cloud session allows only `gh api`):
+  open the PR with
+  `gh api repos/rlancer/exuvia/pulls -f title=... -f head=<branch> -f base=main -F body=@<file>`,
+  turn on auto-merge with
+  `gh api -X PUT repos/rlancer/exuvia/pulls/<n>/ccr/auto_merge -f merge_method=squash`,
+  and subscribe to the PR's activity instead of watching its checks.
+- **Test before the PR.** `python scripts/dev.py sync` and
+  `python scripts/dev.py ui-build` set up; then
+  `uvx ruff@0.14.0 check exuvia tests scripts` and
+  `uv run --with pytest-xdist==3.8.0 pytest -n 4 -q -p no:cacheprovider`
+  (with `EXUVIA_TEST_CHROME=/usr/bin/google-chrome` where there is a
+  Chrome, or the browser tests are skipped); for `ui/`,
+  `bun run typecheck && bun run test && bun run build` there; for docs,
+  `cd site && bun run build`. A test that fails once is a bug to find, in
+  the test or the code: never skip or disable one, and never rerun past
+  it. Code that calls an outside API (a model, a mail server) is tried
+  against the real one before it ships, on the model or service a user
+  gets by default.
+- **After a release merges, check it**: CI on `main`, then Release, Publish
+  and Image on the new tag
+  (`gh api "repos/rlancer/exuvia/actions/runs?per_page=15"`), and that PyPI
+  and `ghcr.io/rlancer/exuvia` have the same version. A version on one and
+  not the other is finished by re-running the failed job on its tag
+  (README, "Releasing").
+- **Close what you fixed.** A squash merge closes only some of the issues
+  its message names: list what is still open and close each fixed one by
+  hand, with a comment naming the PR and the version. A partly fixed issue
+  stays open with a comment saying what remains.
+- **After your PR merges**, carry on from `main` with
+  `git fetch origin main && git merge origin/main`: no reset and no
+  force-push on a branch that has been pushed.
 - Report the PR link when you finish, with whether auto-merge is on, whether
-  CI is green, what you tested and what you did not.
+  CI is green, the version it released and whether PyPI and GHCR both have
+  it, what you tested and what you did not.
 
 ## File an issue for anything you run into
 
@@ -64,8 +98,34 @@ lost when the session ends.
   output, what you expected, the exuvia version or commit, and how to
   reproduce it. Leave out secrets, tokens, credentials and anyone's private
   data.
+- **Nothing security-sensitive in an issue.** The repo is public: a way
+  around the sign-in, a credential that reaches code it should not, a
+  hole in the sandbox goes to the owner in your final message, not into an
+  issue, a PR description or a commit message.
 - **Report** the issues you opened or commented on, with their links, when
   you finish.
+- **In a round of issue fixes** (`/fix-issues`,
+  `.claude/commands/fix-issues.md`) the rule is stricter: what is small is
+  fixed in the round, not filed, and only what was seen to happen and is
+  too large for the round becomes an issue. The round ends with fewer open
+  issues than it began with.
+
+## What the owner has decided
+
+Don't reopen these, and don't file issues against them.
+
+- "We don't need to protect against things an admin would configure": no
+  guards against a hub's own admin or its configuration.
+- On a hub with the local executor, node code runs as the hub's OS user.
+  That is documented (README, "Execution model"), not to be isolated.
+- A fresh process for each node run is the design (`exuvia/pool.py`): no
+  reuse of workers and no fork server (#404, parked).
+- Issues labelled `parked` are left alone until the owner takes the label
+  off.
+- A question of product behaviour (what a person sees by default, who is
+  notified, anything in the sign-in) is the owner's: ask, with the options
+  and your recommendation, rather than guess or leave it for the final
+  report.
 
 ## Publishing videos to YouTube
 
