@@ -928,14 +928,15 @@ class Workspace:
             self.reload()
 
     # -- status ------------------------------------------------------------
-    def status(self, params: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
+    def status(self, params: dict[str, Any] | None = None, only: str | None = None) -> dict[str, dict[str, Any]]:
         """Per-node status for one parameter set (the defaults when omitted),
-        computed in topological order so staleness propagates."""
+        computed in topological order so staleness propagates. ``only``: just
+        that node and its ancestors, all its own status depends on."""
         g = self.graph
         params = self.resolve_params(params)
         out: dict[str, dict[str, Any]] = {}
         try:
-            order = g.topo_order()
+            order = g.topo_order(None if only is None else g.ancestors(only) | {only})
         except ValueError:
             order = sorted(g.nodes)
         current: dict[str, str | None] = {}
@@ -1517,7 +1518,8 @@ class Workspace:
         return self.read_doc(rel)
 
     def is_fresh(self, name: str, params: dict[str, Any] | None = None) -> bool:
-        return self.status(params).get(name, {}).get("state") == "fresh"
+        only = name if name in self.graph.nodes else None
+        return self.status(params, only=only).get(name, {}).get("state") == "fresh"
 
     # -- execution ---------------------------------------------------------
     async def run(
