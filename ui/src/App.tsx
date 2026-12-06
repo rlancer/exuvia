@@ -53,6 +53,7 @@ import { onNode, others as othersOf, SESSION_ID, type PresenceSession } from "./
 import { useAwake } from "./awake";
 import { shareProject } from "./share";
 import type { Posted } from "./Inspector";
+import { publishPageEvent } from "./pageEvents";
 
 /** `#env` opens the Environment dialog; `#env=<NAME>` on that variable (the
  * link request_secret gives, so a person sets a secret the agent asked for). */
@@ -278,6 +279,8 @@ export function Workbench() {
     es.onerror = () => setConn(false);
     es.onmessage = (m) => {
       const e = JSON.parse(m.data);
+      // The agent panel follows a turn running elsewhere on this stream, not one of its own (pageEvents.ts).
+      publishPageEvent(e);
       if (e.type === "graph" || e.type === "run" || e.type === "timeline" || e.type === "hello") refreshSoon();
       if (e.type === "timeline" && e.node) setPosted((p) => ({ ...p, [e.node]: { n: (p[e.node]?.n ?? 0) + 1, run: e.run_id ?? null } }));
       if (e.type === "log") setLogs((l) => ({ ...l, [e.run_id]: (l[e.run_id] ?? "") + e.text }));
