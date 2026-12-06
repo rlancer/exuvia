@@ -45,7 +45,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "name": "list_nodes",
         "read_only": True,
         "handler": "_tool_list_nodes",
-        "description": "List every node in the graph with its kind, upstream deps, description, schedule, freshness state, and output schema (columns + dtypes) and row count when it has run.",
+        "description": "List every node in the graph with its kind, upstream deps, description, schedule (its next fire in UTC), `cascade: false` when it has that, freshness state, and output schema (columns + dtypes) and row count when it has run.",
         "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
@@ -1447,10 +1447,14 @@ class Agent:
                     "name", "kind", "deps", "helpers", "description", "schedule", "cascade", "params", "run_params",
                     "stage", "state", "reason", "rows", "schema",
                 )
-                if n.get(k) not in (None, [], "")
+                # Defaults left out: every node cascades unless it says otherwise.
+                if n.get(k) not in (None, [], "", {}) and not (k == "cascade" and n[k] is True)
             }
             for n in snap["nodes"]
         ]
+        for n in nodes:
+            if isinstance(n.get("schedule"), dict) and "next" in n["schedule"]:
+                n["schedule"] = {**n["schedule"], "next": _utc(n["schedule"]["next"])}
         return True, json.dumps(nodes, default=str), {}
 
     def _tool_read_node(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:

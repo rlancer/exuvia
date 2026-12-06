@@ -48,6 +48,7 @@ def test_write_run_query_roundtrip(tmp_path):
     ok, text, _ = call(agent, "list_nodes", {})
     names = {n["name"]: n for n in json.loads(text)}
     assert names["total"]["state"] == "fresh" and names["nums"]["kind"] == "python"
+    assert "cascade" not in names["total"] and "run_params" not in names["total"]  # defaults left out
 
 
 def test_wide_rows_are_cut_to_whole_rows_and_say_so(tmp_path):
