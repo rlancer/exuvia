@@ -2509,6 +2509,10 @@ class Agent:
             if st.get("reason") and st.get("state") in ("failed", "error"):
                 context += f"; error: {st['reason']}"
             context += ").</ui_context>"
+        # The model history as it was before this turn: a turn that fails
+        # (#443) is taken back out of it, so the next message does not follow
+        # an unanswered one. What the chat shows keeps the message and the error.
+        before = list(history)
         provider.add_user(history, message + context)
         system = self.instructions()
         tools = TOOLS
@@ -2517,52 +2521,88 @@ class Agent:
             tools = [*TOOLS, *toolbox.tools]
 
         summarize = isinstance(provider, OpenAICompatProvider)
-        for round_ in range(MAX_TURNS):
-            if summarize and _summarizable(history, message + context) > COMPACT_CHARS:
-                yield {"type": "thinking"}
-                # One summary that cannot be had is enough for a turn: the
-                # next round would ask again, for the same answer.
-                summarize = await _compact(provider, history, message + context, begun=round_ > 0)
-            turn = None
-            async for ev in provider.turn(system, tools, history):
-                if ev["type"] == "turn_end":
-                    turn = ev["turn"]
-                else:
-                    yield ev
-            if turn is None or turn.status in ("end", "fatal"):
-                break
-            if turn.status == "retry":
-                continue
+        calls: list[Any] = []  # the calls of the round being run, until their results are in the history
+        results: list[Any] = []
+        answered = False  # the model has answered in this turn: a stopped turn keeps what it did
+        try:
+            for round_ in range(MAX_TURNS):
+                if summarize and _summarizable(history, message + context) > COMPACT_CHARS:
+                    yield {"type": "thinking"}
+                    # One summary that cannot be had is enough for a turn: the
+                    # next round would ask again, for the same answer.
+                    summarize = await _compact(provider, history, message + context, begun=round_ > 0)
+                turn = None
+                async for ev in provider.turn(system, tools, history):
+                    if ev["type"] == "turn_end":
+                        turn = ev["turn"]
+                    else:
+                        yield ev
+                if turn is None or turn.status == "fatal":
+                    history[:] = before
+                    break
+                answered = True
+                if turn.status == "end":
+                    break
+                if turn.status == "retry":
+                    continue
 
-            results = []
-            for call in turn.calls:
-                args = call.args or {}
-                yield {"type": "tool", "id": call.id, "name": call.name, "input": _ui_input(call.name, args)}
-                if call.parse_error:
-                    ok, text, extra = False, f"INVALID_INPUT: {call.parse_error}", {}
-                elif toolbox is not None and call.name in toolbox:
-                    ok, text = await toolbox.call(call.name, call.args)
-                    extra = {"mcp": toolbox.server_of(call.name)}
-                else:
-                    ok, text, extra = await self.call_tool(call.name, call.args, reader=reader)
-                # Pictures go to the model, not into the transcript the workbench keeps.
-                images = extra.pop("images", None) if isinstance(extra, dict) else None
-                if images:
-                    extra = {**extra, "pictures": len(images)}
-                yield {"type": "tool_result", "id": call.id, "name": call.name, "ok": ok, "summary": text[:400], **extra}
-                results.append((call.id, text, not ok, images) if images else (call.id, text, not ok))
-            provider.add_tool_results(history, results)
-        else:  # never a turn without tool calls: say why it stopped, or it looks finished
-            yield {
-                "type": "error",
-                "error": f"Stopped after {MAX_TURNS} rounds of tool calls in one message. Send another message to let it go on.",
-            }
+                calls, results = list(turn.calls), []
+                for call in turn.calls:
+                    args = call.args or {}
+                    yield {"type": "tool", "id": call.id, "name": call.name, "input": _ui_input(call.name, args)}
+                    if call.parse_error:
+                        ok, text, extra = False, f"INVALID_INPUT: {call.parse_error}", {}
+                    elif toolbox is not None and call.name in toolbox:
+                        ok, text = await toolbox.call(call.name, call.args)
+                        extra = {"mcp": toolbox.server_of(call.name)}
+                    else:
+                        ok, text, extra = await self.call_tool(call.name, call.args, reader=reader)
+                    # Pictures go to the model, not into the transcript the workbench keeps.
+                    images = extra.pop("images", None) if isinstance(extra, dict) else None
+                    if images:
+                        extra = {**extra, "pictures": len(images)}
+                    yield {"type": "tool_result", "id": call.id, "name": call.name, "ok": ok, "summary": text[:400], **extra}
+                    results.append((call.id, text, not ok, images) if images else (call.id, text, not ok))
+                provider.add_tool_results(history, results)
+                calls = []
+            else:  # never a turn without tool calls: say why it stopped, or it looks finished
+                yield {
+                    "type": "error",
+                    "error": f"Stopped after {MAX_TURNS} rounds of tool calls in one message. Send another message to let it go on.",
+                }
+        except (asyncio.CancelledError, GeneratorExit):
+            _stopped(provider, history, before if not answered else None, calls, results)
+            raise
+        except BaseException:
+            history[:] = before
+            raise
 
     def reset(self, session_id: str) -> None:
         self.sessions.pop(session_id, None)
         self.transcripts.pop(session_id, None)
         self.chat_seen.pop(session_id, None)
         self.ws.store.delete_agent_session(session_id)
+
+
+STOPPED_NOTE = "(The user stopped this turn here.)"
+NOT_RUN = "Not run: the user stopped the turn before this call."
+
+
+def _stopped(provider: Provider, history: list[Any], before: list[Any] | None, calls: list[Any], results: list[Any]) -> None:
+    """The model history of a turn the person stopped (#443). Before the
+    model answered anything the message is taken back out, as for a turn that
+    failed. Once it has, what was done is kept, since a stopped turn's tool
+    calls may have changed the project: the calls of the round cut short get
+    their results (those that ran, and NOT_RUN for the rest), so no call is
+    left without one, and a closing note says the turn stopped there.
+    ``before``: the history before the turn, when the model had not answered."""
+    if before is not None:
+        history[:] = before
+        return
+    if calls:
+        done = {r[0] for r in results}
+        provider.add_tool_results(history, [*results, *((c.id, NOT_RUN, True) for c in calls if c.id not in done)])
+    history.append({"role": "assistant", "content": STOPPED_NOTE})
 
 
 def _unread(history: list[Any]) -> int:
