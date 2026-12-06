@@ -1,0 +1,446 @@
+"""A hub's sharing and groups over HTTP: ``_sharing_routes`` (who a project
+is shared with, general access, ownership, share links and ``/s/<token>``,
+access requests; sharing.py) and ``_group_routes`` (groups, their people
+and variables, and putting a project in one; groups.py).
+``create_hub_app`` (server.py) installs both."""
+
+from __future__ import annotations
+
+import html
+import time as _time
+from typing import Any, Callable
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from pydantic import BaseModel
+
+from . import auth, mail
+from .envvars import EnvError, public as envvars_public
+from .project import NODE_NAME
+from .routes_apps import APP_SCOPE
+from .routes_base import EnvVarReq
+from .sharing import GRANT_ROLES, LINK_COOKIE, MAX_LINK_DAYS, at_least
+
+
+class SharingPatch(BaseModel):
+    general: str | None = None  # private | view | edit
+    owner: str | None = None  # a user id: hand the project over
+
+
+class ShareReq(BaseModel):
+    user: str | None = None  # a user id, or
+    email: str | None = None  # an email, for someone who may not have signed in yet
+    role: str = "viewer"  # viewer | editor
+
+
+class GroupCreate(BaseModel):
+    name: str
+
+
+class GroupPatch(BaseModel):
+    name: str | None = None
+    owner: str | None = None  # a user id: hand the group over
+
+
+class ProjectGroupReq(BaseModel):
+    group: str | None = None  # a group id; null: take the project out of its group
+
+
+class LinkReq(BaseModel):
+    name: str = ""
+    expires_in_days: float | None = None  # unset: until revoked
+
+
+class AccessReq(BaseModel):
+    role: str = "viewer"
+    message: str = ""
+
+
+class ApproveReq(BaseModel):
+    role: str | None = None  # default: what was asked for
+
+
+def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], store: Callable[[], Any]) -> None:
+    """The routes that share a hub project (sharing.py): who it is shared
+    with, general access, ownership, share links and access requests. Only
+    the owner (or an admin, or the hub's API token) changes them; anyone who
+    can open the project sees who else can."""
+
+    def by() -> str | None:
+        return auth.current_uid()
+
+    def people_on(sh: Any) -> None:
+        if not sh.people:
+            raise HTTPException(400, "nobody signs in on this hub (see EXUVIA_AUTH), so it is shared by link only")
+
+    def answer(project: str) -> dict[str, Any]:
+        sh = store()
+        role = require(project, "viewer")
+        manage = role == "owner"
+        from .sharing import default_general
+
+        out: dict[str, Any] = {
+            "project": project, "you": role, "can_manage": manage, "people_enabled": sh.people,
+            "default_access": default_general(), **sh.describe(project),
+            "people": sh.members(project) if sh.people else [],
+        }
+        if manage:
+            out["links"] = sh.links(project)
+            out["requests"] = sh.requests(project) if sh.people else []
+        return out
+
+    @app.get("/api/projects/{project}/sharing")
+    def sharing_get(project: str) -> dict[str, Any]:
+        """Who the project is shared with and how. The owner also gets its
+        share links and the access requests waiting for an answer."""
+        return answer(project)
+
+    @app.patch("/api/projects/{project}/sharing")
+    def sharing_patch(project: str, body: SharingPatch) -> dict[str, Any]:
+        """Change general access (``private``, ``view``, ``edit``) or hand
+        the project to another owner (the old owner stays on as an editor)."""
+        sh = store()
+        require(project, "owner")
+        try:
+            if body.general is not None:
+                people_on(sh)
+                sh.set_general(project, body.general)
+            if body.owner is not None:
+                people_on(sh)
+                before = sh.rules(project, fresh=True).owner_id
+                sh.set_owner(project, body.owner, by=by())
+                mail.HubNotices(sh.users).owner_changed(
+                    before, body.owner, kind="project", name=hub.project_name(project), link=mail.project_link(project),
+                )
+        except KeyError:
+            raise HTTPException(404, f"no user {body.owner}") from None
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        return answer(project)
+
+    @app.put("/api/projects/{project}/sharing/people")
+    def sharing_grant(project: str, body: ShareReq) -> dict[str, Any]:
+        """Share the project with someone (or change their role): ``user`` is a
+        user id, or ``email`` names someone who may not have signed in yet."""
+        sh = store()
+        require(project, "owner")
+        people_on(sh)
+        try:
+            before = sh.rules(project, fresh=True).members
+            principal = sh.grant(project, body.role, user_id=body.user, email=body.email, by=by())
+        except KeyError:
+            raise HTTPException(404, f"no user {body.user}") from None
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        mail.HubNotices(sh.users).granted(
+            principal, before.get(principal), body.role,
+            kind="project", name=hub.project_name(project), link=mail.project_link(project),
+        )
+        return answer(project)
+
+    @app.delete("/api/projects/{project}/sharing/people/{principal}")
+    def sharing_revoke(project: str, principal: str) -> dict[str, Any]:
+        """Stop sharing with someone (``user:<id>`` or ``email:<address>``).
+        Anyone can take themselves off a project they were shared on."""
+        from .sharing import email_principal, user_principal
+
+        sh = store()
+        ident = auth.current()
+        mine = bool(ident and ident.uid) and principal in (
+            user_principal(ident.uid or ""), email_principal(ident.email or "") if ident and ident.email else "",
+        )
+        require(project, "viewer" if mine else "owner")
+        if not sh.revoke(project, principal):
+            raise HTTPException(404, f"project {project} is not shared with {principal}")
+        return answer(project) if at_least(sh.current_role(project), "viewer") else {"ok": True, "left": True}
+
+    @app.post("/api/projects/{project}/sharing/links", status_code=201)
+    def sharing_link_create(project: str, body: LinkReq, request: Request) -> dict[str, Any]:
+        """A read-only share link. ``token`` and ``url`` are in this answer only."""
+        sh = store()
+        require(project, "owner")
+        expires = None
+        if body.expires_in_days is not None:
+            if not 0 < body.expires_in_days <= MAX_LINK_DAYS:
+                raise HTTPException(400, f"expires_in_days must be more than 0 and at most {MAX_LINK_DAYS}")
+            expires = _time.time() + body.expires_in_days * 86400
+        row, token = sh.create_link(project, body.name, expires, by=by())
+        return {**row, "token": token, "url": f"/s/{token}"}
+
+    @app.delete("/api/projects/{project}/sharing/links/{lid}")
+    def sharing_link_revoke(project: str, lid: str) -> dict[str, Any]:
+        sh = store()
+        require(project, "owner")
+        if not sh.revoke_link(project, lid):
+            raise HTTPException(404, f"no link {lid}")
+        return answer(project)
+
+    @app.post("/api/projects/{project}/sharing/requests", status_code=201)
+    def sharing_request(project: str, body: AccessReq) -> dict[str, Any]:
+        """Ask the owner for ``role`` on a project you can't open (or only view)."""
+        from .hub import PROJECT_ID
+        from .sharing import RANK
+
+        sh = store()
+        people_on(sh)
+        ident = auth.current()
+        if ident is None or not ident.uid:
+            raise HTTPException(403, "sign in to request access")
+        if not PROJECT_ID.match(project) or not hub.exists(project):
+            raise HTTPException(404, f"no project {project}")
+        if body.role not in GRANT_ROLES:
+            raise HTTPException(400, f"role must be one of {', '.join(GRANT_ROLES)}")
+        role = sh.current_role(project)
+        if RANK[role] >= RANK[body.role]:
+            raise HTTPException(400, f"you already have {role} access to {project}")
+        asked = sh.request_of(project, ident.uid)
+        sh.request_access(project, ident.uid, body.role, body.message)
+        if asked is None or asked["role"] != body.role:  # asking again for the same role sends nothing new
+            mail.HubNotices(sh.users).requested(
+                sh.rules(project).owner_id, ident.uid, body.role, body.message,
+                name=hub.project_name(project), link=mail.project_link(project),
+            )
+        return {"ok": True, "requested": sh.request_of(project, ident.uid)}
+
+    @app.post("/api/projects/{project}/sharing/requests/{uid}/approve")
+    def sharing_approve(project: str, uid: str, body: ApproveReq) -> dict[str, Any]:
+        sh = store()
+        require(project, "owner")
+        try:
+            asked = sh.request_of(project, uid)
+            principal = sh.approve(project, uid, body.role, by=by())
+        except KeyError:
+            raise HTTPException(404, f"no request from {uid}") from None
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        mail.HubNotices(sh.users).granted(
+            principal, None, body.role or (asked or {}).get("role") or "viewer",
+            kind="project", name=hub.project_name(project), link=mail.project_link(project), approved=True,
+        )
+        return answer(project)
+
+    @app.delete("/api/projects/{project}/sharing/requests/{uid}")
+    def sharing_dismiss(project: str, uid: str) -> dict[str, Any]:
+        """Dismiss a request (the owner), or withdraw your own."""
+        sh = store()
+        ident = auth.current()
+        mine = bool(ident and ident.uid == uid)
+        if not mine:
+            require(project, "owner")
+        if not sh.drop_request(project, uid):
+            raise HTTPException(404, f"no request from {uid}")
+        return answer(project) if not mine else {"ok": True}
+
+    @app.get("/s/{token}", include_in_schema=False)
+    def share_link(token: str, request: Request, app: str | None = None) -> Any:
+        """Open a share link: the browser keeps it in a cookie for that one
+        project's pages and API, and lands on its workbench, or with
+        ``?app=<view>`` on that one view as an app (full screen, no
+        workbench around it)."""
+        sh = hub.sharing
+        project = sh.link_project(token) if sh is not None else None
+        if project is None or not hub.exists(project):
+            msg = "This share link doesn't work: it was revoked, it expired, or its project is gone. Ask whoever sent it for a new one."
+            return HTMLResponse(f"<!doctype html><title>exuvia: link not found</title><p>{html.escape(msg)}</p>", status_code=404)
+        # On an app's own host (apphosts.py) the link opens that app, and only
+        # when it is a link to the app's project; the cookie covers the host.
+        host_app = request.scope.get(APP_SCOPE)
+        if host_app is not None and host_app["project"] != project:
+            msg = "This share link is for another project than the app at this address."
+            return HTMLResponse(f"<!doctype html><title>exuvia: link not found</title><p>{html.escape(msg)}</p>", status_code=404)
+        to = "/" if host_app is not None else f"/p/{project}/"
+        if app and NODE_NAME.match(app) and not (host_app is not None and app == host_app["view"]):
+            to += f"?app={app}"  # a view name, so the address stays on this project
+        resp = RedirectResponse(to, status_code=303)
+        expires = sh.link_expiry(token)
+        max_age = int(expires - _time.time()) if expires else 400 * 86400
+        resp.set_cookie(LINK_COOKIE, token, max_age=max(max_age, 1), path="/" if host_app is not None else f"/p/{project}/",
+                        httponly=True, samesite="lax", secure=request.url.scheme == "https")
+        return resp
+
+
+def _group_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], role_on: Callable[[str], str | None]) -> None:
+    """The routes of a hub's groups (groups.py): anyone signed in creates
+    one; its owner manages its people; its editors set its variables and,
+    with the project's owner, put projects in it."""
+    gs = hub.groups
+
+    def by() -> str | None:
+        return auth.current_uid()
+
+    def group_role(gid: str, need: str) -> str:
+        """The request's role on a group, at least ``need`` (404: no such
+        group, or one the request has no role on; 403: not enough)."""
+        role = gs.role(gid, auth.current())
+        if role is None:
+            raise HTTPException(404, f"no group {gid}")
+        if not at_least(role, need):
+            what = "change its variables or projects" if need == "editor" else "do that"
+            raise HTTPException(403, f"only an {'editor' if need == 'editor' else 'owner'} of group "
+                                     f"{gs.describe(gid)['name']} can {what}")
+        return role
+
+    def people_on() -> None:
+        if not gs.people:
+            raise HTTPException(400, "nobody signs in on this hub (see EXUVIA_AUTH), so a group has no people to add")
+
+    def env_answer(gid: str) -> dict[str, Any]:
+        return {"variables": envvars_public(hub.group_env(gid).rows()), "requests": []}
+
+    def answer(gid: str) -> dict[str, Any]:
+        role = group_role(gid, "viewer")
+        projects = []
+        for pid in gs.projects(gid):
+            if hub.exists(pid):
+                projects.append({"id": pid, "name": hub.project_name(pid), "access": role_on(pid)})
+        return {
+            **gs.describe(gid), "you": role, "can_edit": at_least(role, "editor"), "can_manage": role == "owner",
+            "people_enabled": gs.people, "people": gs.members(gid) if gs.people else [],
+            "projects": projects, **env_answer(gid),
+        }
+
+    def env_error(e: Exception) -> HTTPException:
+        return HTTPException(400, str(e))
+
+    @app.get("/api/groups")
+    def groups_list() -> dict[str, Any]:
+        """The groups this request has a role on."""
+        ident = auth.current()
+        return {"groups": gs.visible(ident), "can_create": ident is None or bool(ident.uid), "people": gs.people}
+
+    @app.post("/api/groups", status_code=201)
+    def group_create(body: GroupCreate) -> dict[str, Any]:
+        """A new group, owned by whoever creates it."""
+        ident = auth.current()
+        if ident is not None and not ident.uid:
+            raise HTTPException(403, "sign in to create a group")
+        try:
+            gid = gs.create(body.name, by())
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        return answer(gid)
+
+    @app.get("/api/groups/{gid}")
+    def group_get(gid: str) -> dict[str, Any]:
+        """The group: its owner and people, its projects and its variables
+        (names, and plain values: a secret's value is never sent back)."""
+        return answer(gid)
+
+    @app.patch("/api/groups/{gid}")
+    def group_patch(gid: str, body: GroupPatch) -> dict[str, Any]:
+        """Rename the group, or hand it to another owner (the old owner stays
+        on as an editor)."""
+        group_role(gid, "owner")
+        try:
+            if body.name is not None:
+                gs.rename(gid, body.name)
+            if body.owner is not None:
+                people_on()
+                before = (gs.describe(gid)["owner"] or {}).get("id")
+                gs.set_owner(gid, body.owner, by=by())
+                mail.HubNotices(gs.users).owner_changed(
+                    before, body.owner, kind="group", name=gs.describe(gid)["name"], link=mail.group_link(gid),
+                )
+        except KeyError:
+            raise HTTPException(404, f"no user {body.owner}") from None
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        hub.env_changed(gs.projects(gid))
+        return answer(gid)
+
+    @app.delete("/api/groups/{gid}")
+    def group_delete(gid: str) -> dict[str, Any]:
+        """Delete the group and its variables. Its projects stay, outside any group."""
+        group_role(gid, "owner")
+        projects = gs.delete(gid)
+        hub.env_changed(projects)
+        return {"ok": True, "projects": projects}
+
+    @app.put("/api/groups/{gid}/people")
+    def group_grant(gid: str, body: ShareReq) -> dict[str, Any]:
+        """Add someone to the group (or change their role): a ``viewer`` can
+        open its projects, an ``editor`` can change and run them and set the
+        group's variables."""
+        group_role(gid, "owner")
+        people_on()
+        try:
+            before = {m["principal"]: m["role"] for m in gs.members(gid)}
+            principal = gs.grant(gid, body.role, user_id=body.user, email=body.email, by=by())
+        except KeyError:
+            raise HTTPException(404, f"no user {body.user}") from None
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        mail.HubNotices(gs.users).granted(
+            principal, before.get(principal), body.role, kind="group", name=gs.describe(gid)["name"],
+            link=mail.group_link(gid),
+        )
+        return answer(gid)
+
+    @app.delete("/api/groups/{gid}/people/{principal}")
+    def group_revoke(gid: str, principal: str) -> dict[str, Any]:
+        """Take someone off the group. Anyone can leave a group they are in."""
+        from .sharing import email_principal, user_principal
+
+        ident = auth.current()
+        mine = bool(ident and ident.uid) and principal in (
+            user_principal(ident.uid or ""), email_principal(ident.email or "") if ident and ident.email else "",
+        )
+        group_role(gid, "viewer" if mine else "owner")
+        if not gs.revoke(gid, principal):
+            raise HTTPException(404, f"group {gid} has no {principal}")
+        return answer(gid) if gs.role(gid, auth.current()) else {"ok": True, "left": True}
+
+    @app.get("/api/groups/{gid}/env")
+    def group_env_list(gid: str) -> dict[str, Any]:
+        group_role(gid, "viewer")
+        return env_answer(gid)
+
+    @app.put("/api/groups/{gid}/env/{name}")
+    def group_env_put(gid: str, name: str, body: EnvVarReq) -> dict[str, Any]:
+        """Set one of the group's variables: every project in it gets it,
+        unless the project sets the same name itself."""
+        group_role(gid, "editor")
+        try:
+            hub.group_env(gid).set(name, body.value, body.secret, auth.current_id())
+        except EnvError as e:
+            raise env_error(e) from e
+        hub.env_changed(gs.projects(gid))
+        return env_answer(gid)
+
+    @app.delete("/api/groups/{gid}/env/{name}")
+    def group_env_delete(gid: str, name: str) -> dict[str, Any]:
+        group_role(gid, "editor")
+        if hub.group_env(gid).delete(name):
+            hub.env_changed(gs.projects(gid))
+        return env_answer(gid)
+
+    @app.put("/api/projects/{project}/group")
+    def project_group(project: str, body: ProjectGroupReq) -> dict[str, Any]:
+        """Put a project in a group, move it to another, or (``group``: null)
+        take it out. Adding needs editor on the group and ownership of the
+        project: the group's people get their role on the project, and
+        everyone who can edit the project can read the group's secrets.
+        Taking it out needs either."""
+        require(project, "viewer")
+        ident = auth.current()
+        mine = role_on(project) == "owner"
+        current = gs.group_of(project, fresh=True)
+        target = body.group or None
+        if current is not None and current["id"] == target:
+            return {"project": project, "group": current}
+        if current is not None and not mine and not at_least(gs.role(current["id"], ident), "editor"):
+            raise HTTPException(
+                403, f"only the owner of project {project} or an editor of group {current['name']} can take it out of the group")
+        if target is not None:
+            role = gs.role(target, ident)
+            if role is None:
+                raise HTTPException(404, f"no group {target}")
+            if not at_least(role, "editor"):
+                raise HTTPException(403, f"only an editor of group {gs.describe(target)['name']} can add projects to it")
+            if not mine:
+                raise HTTPException(
+                    403, f"only the owner of project {project} can put it in a group: the group's people get access "
+                         "to it, and its editors can read the group's secrets")
+        gs.set_project_group(project, target, by=by())
+        hub.env_changed([project])
+        return {"project": project, "group": gs.group_of(project, fresh=True)}

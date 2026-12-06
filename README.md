@@ -5172,6 +5172,7 @@ exuvia/
   rowfilter.py  a table's filter from a prompt: the model writes the SQL condition, checked against the table
   docs.py, about.py, feedback.py  the agent's `docs`, `version` and `report_issue`
   server.py     FastAPI routes + SSE + static UI; serving.py runs it under uvicorn
+  routes_*.py   server.py's routes by area: routes_project (settings, code), _runs, _data (outputs, SQL), _views (and the timeline), _auth (sign-in), _agent_mcp, _runners, _hub, _sharing (and groups), _apps (app hosts); routes_base what they share
   connectors/   data-source helpers nodes can import
 ui/             React + Astryx (components) + StyleX (styles) + React Flow + CodeMirror + Vega-Lite; ui/AGENTS.md says how it is built
 ui/src/views/   views runtime (sandboxed iframe), its postMessage protocol and the page's side of it

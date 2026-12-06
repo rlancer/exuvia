@@ -9,7 +9,7 @@ themselves, so a client needs only the address (README "MCP"):
 * ``exuvia serve``: ``<server>/mcp`` serves its project.
 
 The tools run in this process, as ``POST /api/tools/{name}`` does: nothing is
-relayed. The endpoint sits behind the same auth as the API (server.py
+relayed. The endpoint sits behind the same auth as the API (routes_auth.py
 ``require_auth``): the shared ``EXUVIA_API_TOKEN`` or a person's agent token
 as ``Authorization: Bearer``, so the client works as that person. Changes and
 runs are recorded with the origin ``mcp``. On a hub with sharing

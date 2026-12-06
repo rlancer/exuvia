@@ -1070,7 +1070,7 @@ export type AgentMcpTest =
   | { ok: true; tools: { name: string; description: string }[] }
   | { ok: false; error: string; signin?: boolean };
 
-/** What the OAuth callback page posts to the window that opened it (exuvia/server.py). */
+/** What the OAuth callback page posts to the window that opened it (exuvia/routes_agent_mcp.py). */
 export type AgentMcpSignedIn = AgentMcpTest & { type: "exuvia-mcp-oauth"; name: string };
 
 /** Your MCP servers for the built-in agent (`/api/me/mcp`, not under a project; exuvia/agent_mcp.py). */
@@ -1310,7 +1310,7 @@ export const access = async () => (await sendTo("GET", apiUrl("/api/access"))).j
 const sharingUrl = (project: string, rest = "") => `/api/projects/${encodeURIComponent(project)}/sharing${rest}`;
 const json = async <T,>(r: Promise<Response>) => (await r).json() as Promise<T>;
 
-/** A hub project's sharing (exuvia/server.py `_sharing_routes`). */
+/** A hub project's sharing (exuvia/routes_sharing.py `_sharing_routes`). */
 export const sharingApi = {
   get: (p: string) => json<Sharing>(sendTo("GET", sharingUrl(p))),
   patch: (p: string, change: { general?: GeneralAccess; owner?: string }) => json<Sharing>(sendTo("PATCH", sharingUrl(p), change)),
@@ -1364,7 +1364,7 @@ export type AdminApp = {
 
 const appsUrl = (project: string, rest = "") => `/api/projects/${encodeURIComponent(project)}/apps${rest}`;
 
-/** A hub project's app addresses (exuvia/server.py `_app_routes`): its owner sets and removes them. */
+/** A hub project's app addresses (exuvia/routes_apps.py `_app_routes`): its owner sets and removes them. */
 export const appsApi = {
   get: (p: string) => json<AppAddresses>(sendTo("GET", appsUrl(p))),
   put: (p: string, name: string, view: string) => json<AppAddresses>(sendTo("PUT", appsUrl(p, `/${encodeURIComponent(name)}`), { view })),
@@ -1374,7 +1374,7 @@ export const appsApi = {
 const groupUrl = (gid: string, rest = "") => `/api/groups/${encodeURIComponent(gid)}${rest}`;
 const envOf = (g: Group): EnvState => ({ variables: g.variables, requests: [] });
 
-/** A hub's groups (exuvia/server.py `_group_routes`). */
+/** A hub's groups (exuvia/routes_sharing.py `_group_routes`). */
 export const groupApi = {
   list: () => json<{ groups: HubGroup[]; can_create: boolean; people: boolean }>(sendTo("GET", "/api/groups")),
   create: (name: string) => json<Group>(sendTo("POST", "/api/groups", { name })),
