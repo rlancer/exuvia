@@ -1587,8 +1587,8 @@ def vol_alerts(rolling_vol, sector_summary):  # every node vol_board reads: it r
   counts the posts this browser hasn't seen, and on the canvas a node that
   has posted says when on its card, a link to its posts. A viewer of a
   shared project reads the timeline too.
-- **The agent** reads it with `read_timeline` (by node, stage or time),
-  so "what changed this week?" is answered from what the project said,
+- **The agent** reads it with `read_timeline` (by node, stage or time,
+  and back a page at a time with `before`), so "what changed this week?" is answered from what the project said,
   not guessed from today's outputs. Its guide tells it how to post and
   to post only when there is something to say.
 - **Over HTTP:** `GET /api/timeline` (`node`, repeatable, or `stage`;

@@ -209,7 +209,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "when it was posted; `not_fresh` lists read nodes that were out of date then). The project's "
             "record of what its analysis said, run by run: read it before answering what changed or what the "
             "project reported. Posts from runs someone asked for (by hand, the agent, the API) are left out "
-            "unless `by_hand`."
+            "unless `by_hand`. `more: true` means older posts follow: pass `next_before` as `before` for them."
         ),
         "input_schema": {
             "type": "object",
@@ -218,6 +218,10 @@ TOOL_SPECS: list[dict[str, Any]] = [
                 "stage": {"type": "string", "description": "only posts of this stage's nodes"},
                 "since": {"type": "string", "description": "only posts from this time on: an ISO date or date and time (UTC)"},
                 "by_hand": {"type": "boolean", "description": "include posts from runs someone asked for"},
+                "before": {
+                    "type": "string",
+                    "description": "only posts older than this: the `next_before` of the answer before, to read the next page",
+                },
                 "limit": {"type": "integer", "description": "how many posts, default 20, at most 100"},
             },
             "additionalProperties": False,
@@ -1149,6 +1153,17 @@ def _utc(ts: Any) -> str | None:
     return datetime.fromtimestamp(ts, UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
+def _cursor(ts: float) -> str:
+    """A post's time as ISO 8601 UTC to the microsecond, at or just before
+    it: read_timeline's ``before`` for the page after the post. (A run's
+    posts are a microsecond apart, so ``_utc``'s seconds would skip some.)"""
+    us = int(ts * 1_000_000)
+    when = datetime.fromtimestamp(us / 1_000_000, UTC)
+    if when.timestamp() > ts:  # rounded up past the post: it would come again
+        when = datetime.fromtimestamp((us - 1) / 1_000_000, UTC)
+    return when.isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
 def _run_summary(run: dict[str, Any]) -> dict[str, Any]:
     out = {k: v for k, v in run.items() if k not in ("queued_at", "started_at", "finished_at") and v not in (None, "", {}, [])}
     for k in ("queued_at", "started_at", "finished_at"):
@@ -1732,22 +1747,25 @@ class Agent:
         node = args.get("node")
         if node and node not in ws.graph.nodes and ws.project.path_for(node) is None:
             return False, f"no node named {node}", {}
-        since = None
-        if args.get("since"):
-            try:
-                when = datetime.fromisoformat(str(args["since"]).replace("Z", "+00:00"))
-            except ValueError:
-                return False, f"since: {args['since']!r} is not an ISO date or date and time", {}
-            since = (when if when.tzinfo else when.replace(tzinfo=UTC)).timestamp()
+        times: dict[str, float | None] = {"since": None, "before": None}
+        for key in times:
+            if args.get(key):
+                try:
+                    when = datetime.fromisoformat(str(args[key]).replace("Z", "+00:00"))
+                except ValueError:
+                    return False, f"{key}: {args[key]!r} is not an ISO date or date and time", {}
+                times[key] = (when if when.tzinfo else when.replace(tzinfo=UTC)).timestamp()
         try:
             got = timeline.listing(
                 ws, nodes=[node] if node else None, stage=args.get("stage"), by_hand=bool(args.get("by_hand")),
-                since=since, limit=min(args.get("limit") or 20, 100),
+                since=times["since"], before=times["before"], limit=min(args.get("limit") or 20, 100),
             )
         except KeyError:
             return False, f"no stage named {args.get('stage')}", {}
         posts = [{**p, "created_at": _utc(p["created_at"])} for p in got["posts"]]
         out = {"posts": posts, "more": got["more"], "hidden_by_hand": 0 if args.get("by_hand") else got["counts"]["by_hand"]}
+        if got["more"] and got["posts"]:
+            out["next_before"] = _cursor(got["posts"][-1]["created_at"])
         if not posts:
             out["note"] = "nothing posted yet: a node posts with exuvia.post(markdown, view=...) while it runs"
         return True, json.dumps(out, default=str), {"node": node} if node else {}
