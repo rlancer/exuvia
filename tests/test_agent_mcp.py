@@ -291,7 +291,7 @@ def test_what_a_chat_read_is_kept_with_it_across_a_restart(tmp_path):
 
         return next(e for e in asyncio.run(go()) if e["type"] == "tool_result")
 
-    Project(tmp_path / "here").write_node("nums", "python", SRC)
+    Project(tmp_path / "here").write_node("nums", SRC, "python")
     agent = Agent(Workspace(tmp_path / "here"))
     assert turn(agent, "s1", ToolCall("c1", "read_node", {"name": "nums"}))["ok"]
     agent.ws.store.close()
