@@ -10,6 +10,7 @@ Workers start without exuvia's own settings and keys (``node_environ``):
 node code, which the agent may have written, has no use for the API or
 executor token, the database URL, package index credentials, the agent's
 model provider key or the output bucket's credentials, so it never sees them.
+The one exception is the model endpoint a host gives nodes (NODE_SETTINGS).
 """
 
 from __future__ import annotations
@@ -23,10 +24,17 @@ import threading
 from pathlib import Path
 from typing import Mapping
 
+from .llm import NODE_LLM_BASE_URL, NODE_LLM_MODEL
+
 # exuvia's own settings, which node code never needs: its tokens, database
 # URL, failure webhook and Portkey gateway (EXUVIA_*, PORTKEY_*), and a package
 # index's credentials, which only the installer uses. Each `_FILE` form too.
 OWN_PREFIXES = ("EXUVIA_", "PORTKEY_")
+# exuvia settings that are for nodes: the keyless model endpoint a host gives
+# them for llm.complete() and llm.run_tools() (llm.host_endpoint). They hold no
+# secret, and only the server's environment sets them (a project cannot,
+# envvars.RESERVED_PREFIXES), so they pass through unchanged.
+NODE_SETTINGS = frozenset({NODE_LLM_BASE_URL, NODE_LLM_MODEL})
 INDEX_CREDENTIAL = re.compile(r"^UV_INDEX_[A-Z0-9_]+_(USERNAME|PASSWORD)(_FILE)?$")
 # The keys exuvia itself spends: the agent's model provider (llm.py), and,
 # when outputs go to a bucket (EXUVIA_ARTIFACT_STORE), that bucket's
@@ -54,7 +62,7 @@ def node_environ(base: Mapping[str, str] | None = None, *, index: bool = True) -
     keys = server_keys(env)
     return {
         k: v for k, v in env.items()
-        if not k.startswith(OWN_PREFIXES) and k not in keys and not (index and INDEX_CREDENTIAL.match(k))
+        if (k in NODE_SETTINGS or not k.startswith(OWN_PREFIXES)) and k not in keys and not (index and INDEX_CREDENTIAL.match(k))
     }
 
 

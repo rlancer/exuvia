@@ -93,6 +93,17 @@ def test_node_environ():
     assert {"UV_INDEX_CORP_USERNAME", "UV_INDEX_CORP_PASSWORD_FILE"} <= node_environ(env, index=False).keys()
 
 
+def test_nodes_get_the_hosts_model_endpoint_only_when_it_is_set():
+    from exuvia import llm
+
+    base = {"PATH": "/bin", "EXUVIA_DB": "postgresql://x", "EXUVIA_MODEL": "m"}
+    assert node_environ(base) == {"PATH": "/bin"}
+    host = {llm.NODE_LLM_BASE_URL: "http://gateway.example/v1", llm.NODE_LLM_MODEL: "vendor/model"}
+    assert node_environ({**base, **host}) == {"PATH": "/bin", **host}
+    # Only those two of exuvia's settings: nothing else that starts the same.
+    assert node_environ({**base, "EXUVIA_NODE_LLM_API_KEY": "k"}) == {"PATH": "/bin"}
+
+
 def test_nodes_do_not_get_the_servers_own_keys():
     providers = {"ANTHROPIC_API_KEY": "a", "ANTHROPIC_AUTH_TOKEN": "t", "OPENROUTER_API_KEY": "o", "OPEN_ROUTER_KEY": "o",
                  "OPENAI_API_KEY": "k", "ANTHROPIC_API_KEY_FILE": "/run/secrets/a"}
