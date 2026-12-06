@@ -591,6 +591,8 @@ IMAGE_TYPES = {"image/png", "image/jpeg", "image/gif"}
 # being opened, or a year replayed, is not news. A cascade goes by the run that
 # set it off (timeline.as_trigger).
 SEND_TRIGGERS = ("schedule", "cascade", "cli")
+# How a trigger reads in a sentence ("an API run"), where it is not its own name.
+TRIGGER_WORDS = {"api": "API", "mcp": "MCP"}
 SILENT_TRIGGERS = ("live", "backfill")
 TABLE_FORMATS = (".csv", ".xlsx", ".parquet", ".json")
 
@@ -1288,7 +1290,7 @@ def node_email(
 
     shown = ", ".join(f"{k}={v}" for k, v in sorted(params.items()) if v not in (None, ""))
     where = f"the {node} node in {project}" + (f" ({shown})" if shown else "")
-    foot_text = f"Sent by {where}, from a {trigger} run."
+    foot_text = f"Sent by {where}, from {a_run(trigger)}."
     project_line = f"Open the project: {ui}" if ui else ""
     foot_html = escape(foot_text) + (
         f" <a href=\"{escape(ui)}\" style=\"color:#57606a;\">Open the project</a>" if ui else ""
@@ -1306,10 +1308,12 @@ def node_email(
 def render_access(ws: "Workspace") -> tuple[dict[str, str], Callable[[], None]]:
     """The headers that let the browser (render.py) open this project's pages, and what
     to do once it has. A hub gives a short-lived share link to the one
-    project (Workspace.render_access, hub.py); a single project with an API
-    token gives that token; one without auth needs nothing. One with
-    ``EXUVIA_AUTH=headers`` and no token has nothing to give: the page
-    answers 401 and render.py says why."""
+    project (Workspace.render_access, hub.py); a single project with
+    ``EXUVIA_AUTH=headers`` and no API token a short-lived pass of its own
+    (auth.RenderPasses, set up by server.create_app); one with an API token
+    gives that token; one without auth needs nothing. Each is made here, in
+    the server, for one picture, and revoked once it is taken: never in a
+    node's environment, a log or an email."""
     access = getattr(ws, "render_access", None)
     if access is not None:
         return access()
@@ -1465,6 +1469,16 @@ class Outcomes:
             pass
 
 
+def trigger_word(trigger: str) -> str:
+    return TRIGGER_WORDS.get(trigger, trigger)
+
+
+def a_run(trigger: str) -> str:
+    """"a schedule run", "an agent run", "an API run"."""
+    word = trigger_word(trigger)
+    return f"{'an' if word[:1].lower() in 'aeiou' or word == 'MCP' else 'a'} {word} run"
+
+
 def send_run(ws: "Workspace", run_id: str, raw: Any, params: dict[str, Any]) -> int:
     """Send what a successful run emailed (``exuvia.email``), as its trigger
     allows (see SEND_TRIGGERS), and say in the run's log what went where.
@@ -1496,7 +1510,7 @@ def send_run(ws: "Workspace", run_id: str, raw: Any, params: dict[str, Any]) -> 
         # A cascade set off by someone's run sends as that run does.
         own = run.get("trigger") or "manual"
         trigger = as_trigger(own)
-        what = f"a {trigger} run" if own == trigger else f"a {own} after the {trigger} run"
+        what = a_run(trigger) if own == trigger else f"a {own} after the {trigger_word(trigger)} run"
         if trigger in SILENT_TRIGGERS:
             for e in emails:
                 log(f"{what} sends no email: \"{e['subject']}\" to {', '.join(e['to'])} was not sent")
@@ -1527,7 +1541,8 @@ def send_run(ws: "Workspace", run_id: str, raw: Any, params: dict[str, Any]) -> 
             note = None
             if me is not None:
                 to, subject_prefix = [me], "[test] "
-                started = f"this {trigger} run" if own == trigger else f"the {trigger} run this {own} follows"
+                word = trigger_word(trigger)
+                started = f"this {word} run" if own == trigger else f"the {word} run this {own} follows"
                 note = (
                     f"A test: you started {started}, so it emails only you. "
                     f"A scheduled run sends it to {', '.join(e['to'])}."

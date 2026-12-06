@@ -262,11 +262,23 @@ def _truncated(text: str) -> str:
 
 def _stem(word: str) -> str:
     """A word without a plural or verb ending, so `renaming` finds `rename`
-    and `emails` finds `email` (it is matched at the start of a word)."""
+    and `emails` finds `email` (it is matched at the start of a word, see
+    ``_pattern``). `-ies` and `-ied` end in `y`: `copies` looks for `copy`."""
+    for end in ("ies", "ied"):
+        if len(word) - len(end) >= 3 and word.endswith(end):
+            return word[: -len(end)] + "y"
     for end in ("ing", "ed", "es", "s", "e"):
         if len(word) - len(end) >= 4 and word.endswith(end):
             return word[: -len(end)]
     return word
+
+
+def _pattern(term: str) -> re.Pattern[str]:
+    """Where ``term`` starts a word. A stem of four letters or more that ends
+    in `y` ends in `y` or `i` there: `copy` finds `copies` and `copied`, and
+    `series`, stemmed to `sery`, finds `series`."""
+    body = re.escape(term[:-1]) + "[yi]" if len(term) >= 4 and term.endswith("y") else re.escape(term)
+    return re.compile(r"\b" + body)
 
 
 def _terms(query: str) -> list[str]:
@@ -314,7 +326,7 @@ def search(query: str) -> str | None:
     terms = _terms(query)
     if not terms:
         return None
-    patterns = [re.compile(r"\b" + re.escape(t)) for t in terms]
+    patterns = [_pattern(t) for t in terms]
     index = _index()
     weights = []
     for p in patterns:

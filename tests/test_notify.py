@@ -171,6 +171,73 @@ def test_triggers_option_and_cascade(tmp_path, receiver):
     assert [b["trigger"] for b in receiver.bodies] == ["manual", "backfill"]
 
 
+def cascading(root: Path) -> None:
+    """``source`` makes a new output each run; ``fragile`` below it breaks."""
+    node(
+        root,
+        "source",
+        """
+        import exuvia, time
+
+        @exuvia.node()
+        def source():
+            return {"t": time.time_ns()}
+        """,
+    )
+    node(
+        root,
+        "fragile",
+        """
+        import exuvia
+
+        @exuvia.node()
+        def fragile(source):
+            raise RuntimeError("cannot read source")
+        """,
+    )
+
+
+def cascade_after(ws, trigger: str) -> None:
+    """Run ``source`` as ``trigger`` and let the cascade to ``fragile`` fail."""
+    run(ws, ["source"], force={"source"}, trigger=trigger)
+    assert ws.store.runs_for("fragile")[0]["trigger"] == "cascade"
+    assert ws.store.runs_for("fragile")[0]["status"] == "failed"
+
+
+def test_a_cascade_is_reported_as_the_run_that_set_it_off(tmp_path, receiver):
+    """As a cascade emails and posts (timeline.as_trigger): after a schedule,
+    a push or `exuvia run` it is reported, after someone's run it is not."""
+    project(tmp_path, failure_webhook=HOOK)
+    cascading(tmp_path)
+    ws = Workspace(tmp_path)
+    for trigger in ("manual", "agent", "api"):
+        cascade_after(ws, trigger)
+    assert receiver.bodies == []
+    for trigger in ("schedule", "cli"):
+        cascade_after(ws, trigger)
+    assert [(b["node"], b["trigger"]) for b in receiver.bodies] == [("fragile", "cascade")] * 2
+
+    async def pushed():  # a push's cascade (cascade_from)
+        ws.bus.bind(asyncio.get_running_loop())
+        await ws.run(["source"], force={"source"}, cascade=False)
+        started, task, _ = ws.cascade_from(["source"])
+        assert "fragile" in started
+        await task
+
+    drive(ws, pushed)
+    assert len(receiver.bodies) == 3
+
+    # A list someone wrote means what it says: "cascade" is every cascade,
+    # and "manual" is a manual run and what it sets off.
+    project(tmp_path, failure_webhook={"url": HOOK, "triggers": ["cascade"]})
+    cascade_after(ws, "manual")
+    assert len(receiver.bodies) == 4
+    project(tmp_path, failure_webhook={"url": HOOK, "triggers": ["manual"]})
+    cascade_after(ws, "manual")
+    cascade_after(ws, "schedule")
+    assert len(receiver.bodies) == 5
+
+
 def test_env_fallback_and_project_opt_out(tmp_path, receiver, monkeypatch):
     monkeypatch.setenv("EXUVIA_FAILURE_WEBHOOK", HOOK + "/hub")
     project(tmp_path)

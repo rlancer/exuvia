@@ -15,8 +15,11 @@ const STOPWORDS = new Set(
   "a an and are as at be by can do does for from how i in is it me my of on or the this that to we what when where which with you your".split(" "),
 );
 
-/** exuvia/docs.py `_stem`: a word without a plural or verb ending. */
+/** exuvia/docs.py `_stem`: a word without a plural or verb ending; `-ies` and `-ied` end in `y`. */
 export function stem(word: string): string {
+  for (const end of ["ies", "ied"]) {
+    if (word.length - end.length >= 3 && word.endsWith(end)) return word.slice(0, -end.length) + "y";
+  }
   for (const end of ["ing", "ed", "es", "s", "e"]) {
     if (word.length - end.length >= 4 && word.endsWith(end)) return word.slice(0, -end.length);
   }
@@ -29,6 +32,9 @@ export function terms(query: string): string[] {
 }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** exuvia/docs.py `_pattern`: a stem of four letters or more that ends in `y`
+ * ends in `y` or `i` in the text (`copy` finds `copies`, `sery` finds `series`). */
+const stemSource = (t: string) => (t.length >= 4 && t.endsWith("y") ? `${escapeRe(t.slice(0, -1))}[yi]` : escapeRe(t));
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
 /** Marks every word that starts with one of the stems. */
@@ -47,9 +53,11 @@ export function search(pages: Entry[], query: string, limit = 8): Hit[] {
   const literal = query.trim().toLowerCase();
   const stems = terms(query);
   // Only stop words ("how to"): look for the words as typed.
-  const patterns = (stems.length ? stems : [literal]).map((t) => new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRe(t)}`, "iu"));
+  const patterns = stems.length
+    ? stems.map((t) => new RegExp(`(?<![\\p{L}\\p{N}_])${stemSource(t)}`, "iu"))
+    : [new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRe(literal)}`, "iu")];
   const words = stems.length
-    ? new RegExp(`(?<![\\p{L}\\p{N}_])(?:${stems.map(escapeRe).join("|")})[\\p{L}\\p{N}_]*`, "giu")
+    ? new RegExp(`(?<![\\p{L}\\p{N}_])(?:${stems.map(stemSource).join("|")})[\\p{L}\\p{N}_]*`, "giu")
     : new RegExp(escapeRe(literal), "gi");
   const weights = patterns.map((p) => {
     const df = pages.filter((page) => p.test(page.text) || p.test(page.title)).length;

@@ -303,6 +303,8 @@ export async function evaluate(code: string, scope: EvalScope): Promise<unknown>
 }
 
 async function run(step: ViewStep, scope: () => EvalScope): Promise<Partial<StepResult>> {
+  const named = STEP_ACTIONS.filter((a) => a in step);
+  if (named.length > 1) throw new Error(`a step does one thing, and this one names ${named.join(" and ")}: make each its own step`);
   if ("click" in step) return click(step.click, step.at);
   if ("hover" in step) return hover(step.hover, step.at);
   if ("fill" in step) return fill(step.fill, step.value);

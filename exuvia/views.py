@@ -85,7 +85,10 @@ def check_view_steps(steps: Any) -> list[dict[str, Any]]:
             if not isinstance(step, dict):
                 raise ValueError("a step is an object")
             named = [a for a in VIEW_STEP_ACTIONS if a in step]
-            if len(named) != 1:
+            if len(named) > 1:  # the browser would do the first and skip the rest
+                raise ValueError(f"a step does one thing, and this one names {' and '.join(named)}: "
+                                 "make each its own step")
+            if not named:
                 raise ValueError(f"a step names one of {', '.join(VIEW_STEP_ACTIONS)}")
             action = named[0]
             also = {"click": ("at",), "hover": ("at",), "fill": ("value",), "press": ("on",), "drag": ("from", "to", "moves"), "wait_for": ("timeout",)}

@@ -836,7 +836,8 @@ exuvia push model_scores scores.csv --url https://exuvia.example.com/p/research 
   nodes downstream show `stale` and keep their last output, all built from
   the earlier inputs. A push's answer lists the nodes downstream it started
   (`cascade`); `POST /api/cascade` and `push_many` list those too, and
-  those downstream that were already up to date and left alone
+  those downstream that were already up to date, or that a run already
+  going on the same inputs will bring up to date, and are left alone
   (`up_to_date`), so pushing unchanged data starts nothing and says so.
   `POST /api/run` names, for each node it found `cached`,
   the run that made its output (`cached: {node: {output_from, trigger,
@@ -1759,9 +1760,16 @@ read-only, that lasts five minutes and is revoked once the picture is taken
 (it shows among the project's links meanwhile, as "picture (headless
 browser)", for an email's picture and the agent's `screenshot_view` alike); a single project with
 `EXUVIA_API_TOKEN` lets it in with the token. A single project served
-with `EXUVIA_AUTH=headers` has no way to let the browser in unless
-`EXUVIA_API_TOKEN` is set too: without it the email goes with its link and
-no picture, and the run's log says the page answered 401. A DevTools port has no
+with `EXUVIA_AUTH=headers` and no `EXUVIA_API_TOKEN` gives the browser a
+pass of its own instead: random, made by the server for one picture and
+kept in its memory only, revoked once the picture is taken and good for
+five minutes at most. It lets the browser read the view's page and what
+the view reads, as a share link lets a viewer (the page, the project, the
+live updates, the view, its npm modules, its outputs and SQL, and the
+re-run of its live nodes), and nothing else. A view that draws nothing
+has no picture: the email goes with its link, and the run's log says the
+view drew nothing. What a view places with `position: absolute` or
+`fixed` is in the picture too. A DevTools port has no
 password of its own: keep it on a private network, reachable from the
 server only. A view's npm packages come from the server too (see
 [npm packages for views](#npm-packages-for-views)), so the browser needs to
@@ -3418,7 +3426,8 @@ skip their backlog. Replay any other missed dates with `POST /api/backfill`
 
 Give a project a webhook and exuvia POSTs JSON to
 it when a scheduled or cascade run fails (manual runs have someone watching
-them; skipped downstream nodes are not reported, only the node that broke):
+them, and so does a cascade one of them sets off; skipped downstream nodes are
+not reported, only the node that broke):
 
 ```json
 { "failure_webhook": "https://hooks.slack.com/services/T000/B000/XXXX" }
@@ -3431,8 +3440,11 @@ them; skipped downstream nodes are not reported, only the node that broke):
 `triggers` is `"all"` or a list of `schedule`, `cascade`, `manual`,
 `backfill`, `live` and `cli` (default `["schedule", "cascade"]`). `cli` is
 `exuvia run`: a project run from cron that way reports its failures only
-with `cli` in the list (or `"all"`). `EXUVIA_FAILURE_WEBHOOK` (and
-`EXUVIA_FAILURE_TRIGGERS`, comma-separated) set one for every project on a
+with `cli` in the list (or `"all"`). By default a cascade is reported as
+the run that set it off, as it emails and posts: after a schedule, a push or
+`exuvia run`, not after a run someone started in the workbench, the agent or
+the API. A list that names `cascade` reports every cascade.
+`EXUVIA_FAILURE_WEBHOOK` (and `EXUVIA_FAILURE_TRIGGERS`, comma-separated) set one for every project on a
 host or hub; a project's own `failure_webhook` wins, and `false` turns it off
 for that project. The webhook URL is often a secret, and `exuvia.json` is kept
 in code revisions and usually committed, so prefer the env var for those.
@@ -3834,7 +3846,10 @@ The agent runs a tool loop over the live workspace: `list_nodes`, `read_node`,
 the `edit_` tools change part of a file by exact string replacement and
 return the diff, so a one-line fix doesn't resend the whole file; a
 `write_` tool is refused, as a save with a stale `base` is, when someone
-saved the file since that conversation or caller last read it), `list_docs` /
+saved the file since that conversation or caller last read it; a
+conversation's reads are saved with it and outlast a restart, an outside
+caller's are kept in memory, the latest 5,000, until the server restarts),
+`list_docs` /
 `read_doc` / `write_doc` / `edit_doc` / `delete_doc` / `restore_doc` (the
 project's README and `docs/`, see "Documents"), `list_views` / `read_view` /
 `read_view_log` (what the view wrote to the browser's console) /
@@ -3937,6 +3952,11 @@ turn if one is still running. **New chat** keeps the one before, and a new
 chat lists the latest under **Recent chats**, titled by what was first asked,
 to pick up again. `GET /api/agent` lists them; a signed-in person sees the
 conversations they started.
+With an OpenAI-compatible provider (OpenRouter, Portkey, `openai`), a
+conversation whose history passes 300,000 characters has all of it replaced
+by a summary the model writes, followed by the person's latest message; the
+chat shows the whole conversation as before. Claude's history is not
+summarized yet.
 
 **Outside MCP servers.** The agent can use other tools as well as exuvia's
 own: your tracker, your docs, or your company's tools behind
@@ -4846,7 +4866,7 @@ headlessly or iframe the UI:
 | `POST /api/nodes` | create from a template |
 | `POST /api/nodes/{name}/run` | run a node; `{"wait": seconds}` waits and returns the same report the agent's `run_node` gets (status, error + log tail, or schema, rows and first rows; `running: true` if still going) |
 | `POST /api/nodes/{name}/push` | upload a push node's output: Parquet or JSON as the body, `?params=` a JSON object, `?note=` a line for the log, `?cascade=false` to start nothing downstream (see [Push nodes](#push-nodes-data-from-someones-desktop)); `cascade` in the answer lists what it started; 422 when the data can't be read |
-| `POST /api/cascade` | `{"nodes": [...], "params": {...}, "wait": seconds}`: run what is downstream of all the named nodes in one cascade, after pushing them with `?cascade=false`: `cascade` lists what it started, `up_to_date` what was already fresh; with `wait`, reports as `POST /api/run` does |
+| `POST /api/cascade` | `{"nodes": [...], "params": {...}, "wait": seconds}`: run what is downstream of all the named nodes in one cascade, after pushing them with `?cascade=false`: `cascade` lists what it started, `up_to_date` what was already fresh or is being brought up to date by a run already going; with `wait`, reports as `POST /api/run` does |
 | `POST /api/run` | bring the graph (or named nodes) up to date for a parameter set (`wait` as above: per-node status and each failure's error + log tail; `cached` names the run that made each output found current); `force: true` re-runs them even when fresh |
 | `GET /api/guide` | the agent's instructions for this project (conventions, parameters, project notes) and its tools with their input schemas, for an outside agent writing nodes over HTTP |
 | `POST /api/tools/{name}` | run one of those tools with the body as its input, as the agent would: `{"ok", "text", ...}`. A failed tool or a rejected input is still a 200 with `ok: false` and `text` saying why; an unknown tool is a 404. `exuvia mcp --url` relays MCP tool calls here (see "MCP") |

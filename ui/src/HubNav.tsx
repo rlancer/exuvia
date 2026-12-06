@@ -11,6 +11,7 @@ import { notifyError } from "./toast";
 import { IconFolder, IconGraph, IconHome, IconPlus, IconSliders } from "./icons";
 import { sortProjects } from "./projectOrder";
 import { useMe } from "./useMe";
+import { WindowedRows } from "./ui/WindowedRows";
 
 /** Where on the hub the page is: its home, its admin page (whose sections are the admin panel's own links, AdminPage.tsx), or a project's workbench. */
 export type HubPlace = { page: "home" } | { page: "admin" } | { page: "project"; id: string };
@@ -72,6 +73,10 @@ function useListing(given: HubListing | null | undefined, onChanged?: () => void
   return given !== undefined ? [given, () => onChanged?.()] : [own, ask];
 }
 
+/** A project's row in the nav until one is drawn and measured (WindowedRows: a hub of hundreds draws the rows in view). */
+const NAV_ROW = { row: 28 };
+const rowsHolder = (rows: ReactNode[]) => <div>{rows}</div>;
+
 /** The drag's type: a project's id, dragged in the nav to another group. */
 const PROJECT_DRAG = "application/x-exuvia-project";
 
@@ -129,6 +134,8 @@ export function HubNav(props: {
   onNewGroup?: () => void;
   /** The nav moved a project to another group: the page loads its listing again. */
   onChanged?: () => void;
+  /** The page's listing is on its way: the nav holds its place meanwhile, so the page doesn't shift when it comes. */
+  isLoading?: boolean;
 }) {
   const { place } = props;
   const [listing, reload] = useListing(props.listing, props.onChanged);
@@ -139,14 +146,14 @@ export function HubNav(props: {
   // The project being dragged to another group, and the folder it is over ("" for none).
   const [dragging, setDragging] = useState<HubProject | null>(null);
   const [over, setOver] = useState<string | null>(null);
-  if (!listing) return null;
+  if (!listing && !props.isLoading) return null;
   const collapsed = railOnly || folded;
 
   // An admin, or the operator (the API token, or a hub nobody signs in to): as the home page decides.
-  const isAdmin = !!listing.hub_env?.can_edit || who?.user?.role === "admin";
-  const projects = sortProjects(listing.projects, "used");
+  const isAdmin = !!listing?.hub_env?.can_edit || who?.user?.role === "admin";
+  const projects = listing ? sortProjects(listing.projects, "used") : [];
   const current = place.page === "project" ? place.id : null;
-  const groups = [...(listing.groups ?? [])].sort((a, b) => a.name.localeCompare(b.name));
+  const groups = [...(listing?.groups ?? [])].sort((a, b) => a.name.localeCompare(b.name));
   const inGroup = new Map<string, HubProject[]>(groups.map((g) => [g.id, []]));
   const ungrouped: HubProject[] = [];
   for (const p of projects) {
@@ -156,7 +163,7 @@ export function HubNav(props: {
   const { onNewProject, onNewGroup } = props;
 
   /** Without sharing everyone owns every project; with it, the owner does (admins are owners everywhere). */
-  const owns = (p: HubProject) => !listing.sharing || p.access === "owner";
+  const owns = (p: HubProject) => !listing?.sharing || p.access === "owner";
   const edits = (gid: string) => groups.some((g) => g.id === gid && g.access !== "viewer");
   /**
    * Whether a project can be dropped on a folder (a group's id, "" for none),
@@ -291,7 +298,7 @@ export function HubNav(props: {
                 }
               >
                 {inside.length ? (
-                  inside.map((p) => item(p, true))
+                  <WindowedRows items={inside} row={(p) => item(p, true)} guess={NAV_ROW} wrap={rowsHolder} />
                 ) : (
                   <SideNavItem label="No projects" isDisabled xstyle={styles.nested} />
                 )}
@@ -301,7 +308,7 @@ export function HubNav(props: {
           {dropZone(
             "",
             <>
-              {ungrouped.map((p) => item(p, false))}
+              <WindowedRows items={ungrouped} row={(p) => item(p, false)} guess={NAV_ROW} wrap={rowsHolder} />
               {outOpen && <SideNavItem label="Drop here for no group" isDisabled />}
             </>,
             outOpen && styles.out,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GraphNode, NodeStage, ProjectView } from "./api";
-import { activity, countStates, lineage, visible, worstState } from "./canvasGraph";
+import { activity, countStates, hiddenOnBlank, lineage, visible, worstState } from "./canvasGraph";
 
 const node = (name: string, deps: string[] = [], extra: Partial<GraphNode> = {}): GraphNode =>
   ({ name, deps, state: "fresh", schedule: null, finished_at: null, last_run: null, ...extra }) as GraphNode;
@@ -17,6 +17,25 @@ const NODES = [
   node("summary", ["vol", "universe"]),
 ];
 const STAGES = [stage("ingest", ["universe", "prices", "gone"]), stage("features", ["returns", "vol"]), stage("empty", ["gone"])];
+
+describe("hiddenOnBlank", () => {
+  const shown = (nodes: GraphNode[], views: ProjectView[], showViews: boolean) =>
+    hiddenOnBlank(visible(nodes, views, [], { collapsed: new Set(), showViews }), views);
+
+  it("counts the views hidden on a canvas they leave blank (#432)", () => {
+    expect(shown([], [view("board", ["x"]), view("chart", [])], false)).toBe(2);
+  });
+
+  it("says nothing while anything is drawn", () => {
+    expect(shown([], [view("board", ["x"])], true)).toBe(0);
+    expect(shown([node("x")], [view("board", ["x"])], false)).toBe(0);
+    expect(shown([], [view("pinned", [], { width: 400, height: 300 }), view("board", [])], false)).toBe(0);
+  });
+
+  it("leaves an empty project to the workbench's own empty state", () => {
+    expect(shown([], [], false)).toBe(0);
+  });
+});
 
 describe("visible", () => {
   it("draws every node, frames open stages and leaves out empty ones", () => {

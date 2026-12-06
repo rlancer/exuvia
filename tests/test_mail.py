@@ -345,6 +345,21 @@ def test_a_failure_is_named_by_its_exception_whatever_its_message(relay):
     assert "Error:\nRuntimeError: boom\nsecond line" in m["msg"].get_content().replace("\r\n", "\n")
 
 
+def test_a_cascade_after_someones_run_emails_no_failure(tmp_path, relay):
+    """The failure email goes by the run a cascade follows, as the webhook
+    does: not the team for a node someone is trying out upstream."""
+    from tests.test_notify import cascade_after, cascading
+
+    project(tmp_path, failure_email="ops@example.com")
+    cascading(tmp_path)
+    ws = Workspace(tmp_path)
+    cascade_after(ws, "manual")
+    assert relay.take() == []
+    cascade_after(ws, "schedule")
+    [m] = relay.take()
+    assert m["msg"]["Subject"] == "[exuvia] desk / fragile failed: RuntimeError: cannot read source"
+
+
 def test_failure_email_from_the_environment_and_opting_out(tmp_path, relay, monkeypatch):
     monkeypatch.setenv("EXUVIA_FAILURE_EMAIL", "ops@example.com, oncall@example.com")
     project(tmp_path)

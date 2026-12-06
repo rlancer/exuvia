@@ -19,6 +19,7 @@ import { groupApi, type Group, type GroupRef, type HubGroup, type HubProject, ty
 import { EnvEditor, type EnvClient } from "./EnvDialog";
 import { AddPeople, ROLE_LABEL } from "./Share";
 import { AppDialog } from "./ui/AppDialog";
+import { WindowedRows } from "./ui/WindowedRows";
 import { IconPlus } from "./icons";
 
 /** A group role, as the people picker offers it (exuvia/groups.py). */
@@ -30,6 +31,9 @@ export const GROUP_ROLES = [
 const ROLE_WORD: Record<Role, string> = { viewer: "a viewer", editor: "an editor", owner: "the owner" };
 
 type Tab = "projects" | "variables" | "people";
+
+/** A project's row in a group's list until one is drawn and measured (WindowedRows: a group of hundreds draws the rows in view). */
+const GROUP_ROW = { row: 59 };
 
 const styles = stylex.create({
   tabs: { alignSelf: "flex-start" },
@@ -168,8 +172,15 @@ export function GroupDialog(props: {
                     </HStack>
                   )}
                   {g.projects.length ? (
-                    <List hasDividers edge="flush">
-                      {g.projects.map((p) => (
+                    <WindowedRows
+                      items={g.projects}
+                      guess={GROUP_ROW}
+                      wrap={(rows) => (
+                        <List hasDividers edge="flush">
+                          {rows}
+                        </List>
+                      )}
+                      row={(p) => (
                         <ListItem
                           key={p.id}
                           href={`/p/${encodeURIComponent(p.id)}/`}
@@ -188,8 +199,8 @@ export function GroupDialog(props: {
                             ) : undefined
                           }
                         />
-                      ))}
-                    </List>
+                      )}
+                    />
                   ) : (
                     <Text color="secondary">No projects in this group yet.</Text>
                   )}

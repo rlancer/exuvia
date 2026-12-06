@@ -90,6 +90,7 @@ TABLES = {
     created_at double precision,
     started_by text,           -- the signed-in person who started it, by name (see auth.py); null when nobody was
     started_by_user text,      -- the same person's user id (users.py)
+    seen text,                 -- json: [[file key, hash or null], ...], what the agent last read of each file
     primary key (project, id)
 )""",
     "stored_artifacts": """create table if not exists stored_artifacts (
@@ -170,7 +171,7 @@ TABLES = {
     run_id text not null,         -- the run that posted it (timeline.py): kept only when that run succeeded
     node text not null,
     seq integer not null,         -- its place among the run's posts
-    trigger text not null,        -- the run's: manual and cli are hidden from the timeline unless asked for
+    trigger text not null,        -- the run's, or a cascade's the run it follows (timeline.as_trigger): runs someone asked for are hidden from the timeline unless asked for
     params text,                  -- json {name: value}: the run's parameters
     params_key text not null default '',
     started_by text,
@@ -217,6 +218,7 @@ AGENT_SESSION_ADDED = (
     ("created_at", "double precision"),
     ("started_by", "text"),
     ("started_by_user", "text"),
+    ("seen", "text"),
 )
 
 # How long a conversation's title is in the list of conversations.
@@ -855,13 +857,18 @@ class Store:
     # -- agent sessions ----------------------------------------------------
     def agent_session(self, session_id: str) -> dict[str, Any] | None:
         rows = self._q(
-            "select history, events, updated_at from agent_sessions where project=? and id=?",
+            "select history, events, updated_at, seen from agent_sessions where project=? and id=?",
             (self.scope, session_id),
         )
         if not rows:
             return None
         r = rows[0]
-        return {"history": json.loads(r["history"]), "events": json.loads(r["events"]), "updated_at": r["updated_at"]}
+        return {
+            "history": json.loads(r["history"]),
+            "events": json.loads(r["events"]),
+            "updated_at": r["updated_at"],
+            "seen": json.loads(r["seen"]) if r["seen"] else [],
+        }
 
     def save_agent_session(
         self,
@@ -870,15 +877,18 @@ class Store:
         events: list[Any],
         started_by: str | None = None,
         started_by_user: str | None = None,
+        seen: list[Any] | None = None,
     ) -> None:
-        """Save a conversation. Its title (the first thing asked), when it was
-        started and who started it are set by the first save and kept."""
+        """Save a conversation, with ``seen``: the version of each file its
+        agent last read (agent.py). Its title (the first thing asked), when it
+        was started and who started it are set by the first save and kept."""
         now = time.time()
         self._q(
             "insert into agent_sessions(project, id, history, events, updated_at, title, created_at, started_by, "
-            "started_by_user) values(?,?,?,?,?,?,?,?,?) "
+            "started_by_user, seen) values(?,?,?,?,?,?,?,?,?,?) "
             "on conflict(project, id) do update set history=excluded.history, events=excluded.events, "
-            "updated_at=excluded.updated_at, title=coalesce(agent_sessions.title, excluded.title)",
+            "updated_at=excluded.updated_at, title=coalesce(agent_sessions.title, excluded.title), "
+            "seen=excluded.seen",
             (
                 self.scope,
                 session_id,
@@ -889,6 +899,7 @@ class Store:
                 now,
                 started_by,
                 started_by_user,
+                json.dumps(seen or []),
             ),
         )
 

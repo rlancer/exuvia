@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Suspense, useCallback, useEffect, useState, type ReactNode } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { colorVars, radiusVars, sizeVars, spacingVars, typographyVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { Badge } from "@astryxdesign/core/Badge";
@@ -44,7 +44,7 @@ import { Toasts } from "./toast";
 import { isProjectSort, recentWork, SORT_LABEL, sortProjects, type ProjectSort } from "./projectOrder";
 import { RenameDialog } from "./RenameDialog";
 import { ago } from "./util";
-import { sizedWindow, type RowWindow } from "./rowWindow";
+import { WindowedRows } from "./ui/WindowedRows";
 
 /** A project id from what is typed in the id field: spaces and other characters become `-`. */
 export const toProjectId = (s: string) =>
@@ -374,6 +374,7 @@ export default function Hub() {
           onNewProject={setNewIn}
           onNewGroup={() => setNewGroup(true)}
           onChanged={load}
+          isLoading={!listing && !err && !needToken}
         />
         <div ref={setScroller} {...stylex.props(styles.scroll)}>
           <main {...stylex.props(styles.main)}>
@@ -574,72 +575,29 @@ export default function Hub() {
   );
 }
 
-/** From this many projects on, the list draws only the rows in view: a hub of hundreds is not hundreds of rows drawn at once. */
-const WINDOW_FROM = 60;
 type RowKind = "plain" | "described";
 /** A row's height until one is drawn and measured: without a description under its name, and with one. */
 const ROW_GUESS: Record<RowKind, number> = { plain: 65, described: 85 };
 const kindOf = (p: HubProject): RowKind => (p.description ? "described" : "plain");
-const ALL_ROWS: RowWindow = { start: 0, end: Number.MAX_SAFE_INTEGER, padTop: 0, padBottom: 0 };
 
-/**
- * The projects as rows. A long list draws the rows in view of the page's
- * scroller and some either side (sizedWindow), with space standing for the
- * rest, so the page scrolls as if every row were there. Tab and Shift+Tab
- * still go row by row: the browser scrolls the row focused into view, which
- * draws the ones past it.
- */
+/** The projects as rows, a long list drawn a window at a time in the page's scroller (WindowedRows). */
 function ProjectRows({ projects, row, scroller }: { projects: HubProject[]; row: (p: HubProject) => ReactNode; scroller: HTMLElement | null }) {
-  const windowed = projects.length > WINDOW_FROM;
-  const box = useRef<HTMLDivElement>(null);
-  const [sizes, setSizes] = useState(ROW_GUESS);
-  const heights = useMemo(() => projects.map((p) => sizes[kindOf(p)]), [projects, sizes]);
-  // At first, the rows a window's height holds from the top: never every row, even for the one render before the list is measured.
-  const [win, setWin] = useState<RowWindow>(() => (windowed ? sizedWindow({ heights, scrollTop: 0, viewport: window.innerHeight }) : ALL_ROWS));
-  const read = useCallback(() => {
-    const el = box.current;
-    if (!windowed || !el || !scroller) return;
-    const top = scroller.getBoundingClientRect().top - el.getBoundingClientRect().top;
-    const next = sizedWindow({ heights, scrollTop: top, viewport: scroller.clientHeight });
-    // Only a scroll that changes which rows are drawn draws again.
-    setWin((w) => (w.start === next.start && w.end === next.end && w.padTop === next.padTop && w.padBottom === next.padBottom ? w : next));
-  }, [windowed, scroller, heights]);
-  useLayoutEffect(() => {
-    if (!windowed || !scroller) return;
-    read();
-    scroller.addEventListener("scroll", read, { passive: true });
-    const seen = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(read);
-    seen?.observe(scroller);
-    return () => {
-      scroller.removeEventListener("scroll", read);
-      seen?.disconnect();
-    };
-  }, [windowed, scroller, read]);
-  const shown = windowed ? projects.slice(win.start, win.end) : projects;
-  // Each kind of row's real height, from the rows drawn (the last one drawn has no divider under it).
-  useLayoutEffect(() => {
-    if (!windowed) return;
-    const items = box.current?.querySelector("ul")?.children;
-    if (!items) return;
-    const found: Partial<Record<RowKind, number>> = {};
-    for (let i = 0; i < Math.min(items.length - 1, shown.length); i++) found[kindOf(shown[i])] ??= items[i].getBoundingClientRect().height;
-    const off = (Object.keys(found) as RowKind[]).filter((k) => Math.abs(found[k]! - sizes[k]) > 0.5);
-    if (off.length) setSizes((s) => ({ ...s, ...found }));
-  });
   return (
-    <div ref={box} {...stylex.props(styles.list)}>
-      {windowed && win.padTop > 0 && <div {...stylex.props(spacer.height(win.padTop))} />}
-      <List hasDividers density="spacious">
-        {shown.map(row)}
-      </List>
-      {windowed && win.padBottom > 0 && <div {...stylex.props(spacer.height(win.padBottom))} />}
-    </div>
+    <WindowedRows
+      items={projects}
+      row={row}
+      kindOf={kindOf}
+      guess={ROW_GUESS}
+      scroller={scroller}
+      xstyle={styles.list}
+      wrap={(rows) => (
+        <List hasDividers density="spacious">
+          {rows}
+        </List>
+      )}
+    />
   );
 }
-
-const spacer = stylex.create({
-  height: (px: number) => ({ height: `${px}px`, flexShrink: 0 }),
-});
 
 const GROUP_ROLE_WORD ={ viewer: "you can view", editor: "you can edit", owner: "yours" } as const;
 

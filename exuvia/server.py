@@ -59,7 +59,6 @@ from .users import open_users
 from .workspace import SCHEDULER, Workspace
 
 STATIC = Path(__file__).parent / "static"
-# Stored output files by extension (see runner.save_artifact), and how each is served.
 
 
 class PresenceReq(BaseModel):
@@ -300,7 +299,13 @@ def create_app(root: str | Path) -> FastAPI:
     app = FastAPI(title="exuvia", lifespan=lifespan)
     # One project: the user list lives in its database (or the shared one).
     users = open_users(ws.store.db) if auth.identifies_people() else None
-    _install_common(app, users)
+    # Behind a sign-in proxy with no API token, the headless browser drawing a
+    # view (render.py) can get in no other way: a pass of its own per picture
+    # (auth.RenderPasses, mail.render_access).
+    passes = auth.RenderPasses() if auth.header_auth() and not os.environ.get("EXUVIA_API_TOKEN") else None
+    if passes is not None:
+        ws.render_access = passes.issue
+    _install_common(app, users, render_passes=passes)
     ws.runners = Broker()
     # Whoever gets in can change this one project, and so take its runs.
     _runner_routes(app, ws.runners, lambda _project: True, _operator_or_admin)

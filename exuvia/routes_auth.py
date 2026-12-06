@@ -41,6 +41,21 @@ _HUB_API = re.compile(r"^/p/[^/]+/api(/|$)")
 _MCP_PATH = re.compile(r"^(/p/[^/]+)?/mcp/?$")  # mcp_http.py: auth as the API
 # Anything under a hub project: its workbench page and its API.
 _HUB_PROJECT_PATH = re.compile(r"^/p/([^/]+)(/|$)")
+# What a render pass (auth.RenderPasses) lets the headless browser do on a
+# single project: what the page of a view as an app (``/?app=<view>``) loads
+# to draw it, and no more. GETs: the page and the UI's files, the project
+# (the graph the page draws the view from), the live updates, the views
+# runtime, and a view with its npm modules and the outputs it reads
+# (``/views/{name}/data`` answers only for the nodes in its ``reads``).
+# POSTs: a view's SQL (read-only, over its ``reads``) and its refresh (its
+# live nodes re-run, as anyone's opening it does): what a hub's share link
+# lets a viewer do there too (server._needed_role). Nothing that changes the
+# project, reports for a view, the agent, settings or another view's files.
+_RENDER_GETS = re.compile(
+    r"^/(assets/[^/].*)?$"
+    r"|^/api/(project|events|view-runtime/runtime\.js|views/[^/]+(/packages|/data/[^/]+)?)$"
+)
+_RENDER_POSTS = re.compile(r"^/api/views/[^/]+/(query|refresh)$")
 
 
 def _shown_path(request: Request) -> str:
@@ -79,13 +94,26 @@ def _operator_or_admin() -> bool:
     return ident is None or ident.role == "admin"
 
 
-def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve", sharing: Any = None) -> None:
+def _render_scope(request: Request) -> bool:
+    """Whether a request is one a render pass lets in (_RENDER_GETS, _RENDER_POSTS)."""
+    path = request.url.path
+    if "/." in path:  # no way out of /assets
+        return False
+    if request.method in ("GET", "HEAD"):
+        return bool(_RENDER_GETS.match(path))
+    return request.method == "POST" and bool(_RENDER_POSTS.match(path))
+
+
+def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve", sharing: Any = None,
+                    render_passes: auth.RenderPasses | None = None) -> None:
     """CORS, who is signed in (EXUVIA_AUTH) and the optional shared-secret
     auth, for both app shapes. ``users`` is the user list each sign-in is
     recorded in (None when nobody signs in: EXUVIA_AUTH=token). ``command``
     is the CLI command this app is (``serve`` or ``hub``). ``sharing`` is a
     hub's sharing rules (sharing.py), whose share links let a request into
-    one project without signing in."""
+    one project without signing in. ``render_passes``: a single project's
+    passes for the headless browser (auth.RenderPasses), which let it read
+    a view's page without signing in."""
     origins = [o for o in os.environ.get("EXUVIA_CORS_ORIGINS", "").split(",") if o]
     if origins:  # e.g. https://lobster.mp when embedded in another app
         app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["*"], allow_headers=["*"])
@@ -294,6 +322,17 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
         # in particular. The hub's API token, when the request has it too, wins.
         if link is not None and not (api_token and _token_ok(request, api_token)):
             with auth.signed_in(auth.Identity(user=None, email=None, method="link", link=link)):
+                return await call_next(request)
+        # A render pass (a single project's headless browser, drawing a view):
+        # the view's page and what it reads, as nobody in particular, like a
+        # share link alone. Anything else it asks for is refused, as a hub
+        # refuses a viewer (403: the page carries on without it, where a 401
+        # would have it ask the person to sign in again).
+        given = request.headers.get(auth.RENDER_PASS_HEADER)
+        if render_passes is not None and given and render_passes.admits(given):
+            if not _render_scope(request):
+                return JSONResponse({"detail": "a render pass only reads a view's page"}, status_code=403)
+            with auth.signed_in(auth.Identity(user=None, email=None, method="link")):
                 return await call_next(request)
         if not api_token:  # header auth alone: nobody gets in without the headers
             return unidentified(path)

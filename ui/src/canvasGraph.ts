@@ -77,6 +77,15 @@ export function visible(
   return { items, links, frames, at };
 }
 
+/**
+ * How many views the canvas leaves out when that leaves it with nothing on
+ * it: a project with views and no nodes, its views toggled off. The canvas
+ * says so then, or it would be blank with no hint (#432). 0 otherwise.
+ */
+export function hiddenOnBlank(v: Visible, views: ProjectView[]): number {
+  return v.items.length ? 0 : views.filter((x) => !x.canvas).length;
+}
+
 /** How many of a set of nodes are in each state. */
 export function countStates(nodes: GraphNode[]): Partial<Record<State, number>> {
   const out: Partial<Record<State, number>> = {};

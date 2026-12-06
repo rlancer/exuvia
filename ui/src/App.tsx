@@ -99,18 +99,25 @@ const goTo = (r: Route) => history.replaceState(null, "", format(r) || location.
 /** The states the project's bar counts, in its order. */
 const COUNTED = ["fresh", "stale", "new", "failed", "error", "running"] as const;
 
-/** An element's width, as it is laid out now and whenever it changes. */
-function useWidth<T extends HTMLElement>(): [(el: T | null) => void, number] {
+/**
+ * An element's width, as it is laid out now and whenever it changes. With
+ * `whole`, the width of what is in it, scrolled sideways or not: the tabs'
+ * own width, which stays the same when the bar makes them scroll (#430).
+ */
+function useWidth<T extends HTMLElement>(whole = false): [(el: T | null) => void, number] {
   const [el, setEl] = useState<T | null>(null);
   const [width, setWidth] = useState(() => window.innerWidth);
   useLayoutEffect(() => {
     if (!el) return;
-    setWidth(el.clientWidth);
+    const read = () => setWidth(whole ? el.scrollWidth : el.clientWidth);
+    read();
     if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+    const ro = new ResizeObserver(read);
     ro.observe(el);
+    // What is in it changes width (a tab's count) while it scrolls and keeps its own.
+    if (whole) for (const c of el.children) ro.observe(c);
     return () => ro.disconnect();
-  }, [el]);
+  }, [el, whole]);
   return [setEl, width];
 }
 
@@ -449,7 +456,7 @@ export function Workbench() {
   const phone = useMediaQuery("(max-width: 560px)");
   // The project's bar shows the richest layout that fits its width (barLayout.ts).
   const [barRef, barPx] = useWidth<HTMLDivElement>();
-  const [tabsRef, tabsPx] = useWidth<HTMLElement>();
+  const [tabsRef, tabsPx] = useWidth<HTMLElement>(true);
   const countedStates = COUNTED.filter((s) => counts[s]).length;
   const fit = barLayout(barPx, {
     states: mode === "graph" ? countedStates : 0,
@@ -457,6 +464,8 @@ export function Workbench() {
     toggle: mode === "graph" && nodes.length > 0 && !phone,
     params: mode === "graph" && !!project?.params.length,
     tabs: tabsPx,
+    reconnecting: !conn,
+    compact,
   });
   const sheet = useMediaQuery("(max-width: 1100px)");
   const openNode = (name: string) => {
@@ -685,15 +694,15 @@ export function Workbench() {
             <div {...stylex.props(styles.main)}>
               {/* The project's bar: its two faces, and what the graph is doing and can be told to do. */}
               <div ref={barRef} {...stylex.props(styles.bar, styles.workBar)}>
-                <TabList ref={tabsRef} role="tablist" value={mode === "views" || mode === "graph" || mode === "doc" || mode === "timeline" ? mode : ""} onChange={(v) => (v === "timeline" ? openTimeline(timelineFilter) : setMode(v as Mode))} xstyle={[styles.modes, phone && styles.modesScroll]}>
+                <TabList ref={tabsRef} role="tablist" value={mode === "views" || mode === "graph" || mode === "doc" || mode === "timeline" ? mode : ""} onChange={(v) => (v === "timeline" ? openTimeline(timelineFilter) : setMode(v as Mode))} xstyle={[styles.modes, (phone || fit.tabsScroll) && styles.modesScroll]}>
                   <Tab value="graph" label="Graph" />
                   <Tab value="views" label="Views" endContent={project?.views.length && !phone ? <Badge label={project.views.length} /> : undefined} />
                   <Tab value="doc" label="Docs" endContent={docs?.length && !phone ? <Badge label={docs.length} /> : undefined} />
                   <Tab value="timeline" label="Timeline" endContent={newPosts && !phone ? <Badge variant="info" label={`${newPosts} new`} /> : undefined} />
                 </TabList>
-                {/* Two ways to read the same graph: drawn, or top to bottom as a notebook. On a phone, one button that switches. */}
+                {/* Two ways to read the same graph: drawn, or top to bottom as a notebook. On a phone (or a bar with no room), one button that switches. */}
                 {mode === "graph" && nodes.length > 0 &&
-                  (phone ? (
+                  (phone || fit.toggleOne ? (
                     <IconButton
                       variant="ghost"
                       label={layout === "notebook" ? "Show as a canvas" : "Show as a notebook"}
@@ -708,7 +717,7 @@ export function Workbench() {
                     </SegmentedControl>
                   ))}
                 <span {...stylex.props(styles.grow)} />
-                {!conn && <Badge variant="error" label="Reconnecting…" />}
+                {!conn && <Badge variant="error" label="Reconnecting…" xstyle={styles.counts} />}
                 {/* The graph's own state and actions: with the graph, not with the views. The project's settings are the side panel's. */}
                 {mode === "graph" && (<>
                 {fit.counts && !phone && (
@@ -1143,6 +1152,7 @@ const styles = stylex.create({
   modesScroll: { flexShrink: 1, minWidth: 0, overflowX: "auto", scrollbarWidth: "none" },
   grow: { flexGrow: 1 },
   // The state counts are on the canvas's nodes too: the last of the bar's layouts leaves them out.
+  // "Reconnecting…" keeps its word too: the tabs scroll first (barLayout.ts).
   counts: { flexShrink: 0, whiteSpace: "nowrap" },
   workspace: {
     display: "grid",

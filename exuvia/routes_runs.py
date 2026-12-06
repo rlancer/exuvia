@@ -181,7 +181,8 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         """Run what is downstream of all of ``nodes`` at once, as their own
         new outputs would have: one cascade after several related pushes
         made with ``cascade=false``. ``cascade`` lists the nodes it started,
-        ``up_to_date`` those downstream that were fresh and are left alone.
+        ``up_to_date`` those downstream that were fresh, or that a run already
+        going brings up to date, and are left alone.
         ``wait`` (seconds) waits for it and reports as ``POST /api/run``
         does."""
         ws = ctx.ws

@@ -20,12 +20,16 @@ inherit it; background loops start with an empty context.
 
 from __future__ import annotations
 
+import hmac
 import ipaddress
 import os
+import secrets
+import threading
+import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass
-from typing import Any, Iterator, Mapping
+from typing import Any, Callable, Iterator, Mapping
 
 MODES = ("token", "headers")
 DEFAULT_USER_HEADER = "X-Forwarded-User"
@@ -129,6 +133,51 @@ def header_auth() -> HeaderAuth | None:
         email_header=os.environ.get("EXUVIA_AUTH_EMAIL_HEADER", "").strip() or DEFAULT_EMAIL_HEADER,
         trusted=tuple(nets),
     )
+
+
+RENDER_PASS_HEADER = "X-Exuvia-Render"
+# How long a render pass lasts at most: a hub's picture link's five minutes
+# (hub.RENDER_LINK_SECONDS). It is revoked as soon as the picture is taken.
+RENDER_PASS_SECONDS = 300
+
+
+class RenderPasses:
+    """Passes for the headless browser (render.py) on a single project whose
+    sign-in proxy it can't pass (``EXUVIA_AUTH=headers``, no API token):
+    what a hub's five-minute share link is to a hub project. Each is random,
+    made in this process for one picture, kept here in memory only, and
+    gone when it is revoked or expires. ``routes_auth.require_auth`` lets a
+    request with one into the view pages' reads only."""
+
+    def __init__(self) -> None:
+        self._live: dict[str, float] = {}  # pass -> when it expires (monotonic)
+        self._lock = threading.Lock()
+
+    def issue(self, seconds: float = RENDER_PASS_SECONDS) -> tuple[dict[str, str], Callable[[], None]]:
+        """The header the browser sends, and what revokes it (mail.render_access)."""
+        token = "exr_" + secrets.token_urlsafe(32)
+        with self._lock:
+            now = time.monotonic()
+            self._live = {t: until for t, until in self._live.items() if until > now}
+            self._live[token] = now + seconds
+
+        def revoke() -> None:
+            with self._lock:
+                self._live.pop(token, None)
+
+        return {RENDER_PASS_HEADER: token}, revoke
+
+    def admits(self, token: str | None) -> bool:
+        """Whether ``token`` is a pass that has not expired or been revoked."""
+        if not token:
+            return False
+        now, given = time.monotonic(), token.encode()
+        with self._lock:
+            live = [t for t, until in self._live.items() if until > now]
+        found = False
+        for t in live:  # every one compared, in constant time
+            found |= hmac.compare_digest(t.encode(), given)
+        return found
 
 
 _IDENTITY: ContextVar[Identity | None] = ContextVar("exuvia_identity", default=None)
