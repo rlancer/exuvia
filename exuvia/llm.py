@@ -114,6 +114,9 @@ class AnthropicProvider:
     PICTURES_TOKENS = 50_000
     PICTURES_CLEAR_AT_LEAST = 10_000
     context_off = False  # set once a 400 refused the context management (turn)
+    # What a ``compaction`` block becomes once context management is off (#453).
+    SUMMARY_TEXT = "(Earlier messages of this conversation were replaced by this summary of them.)\n\n{summary}"
+    NO_SUMMARY = "(Earlier messages of this conversation were replaced by a summary, which came back empty.)"
 
     def __init__(self, model: str, effort: str):
         import anthropic
@@ -193,12 +196,53 @@ class AnthropicProvider:
         })
         return {"edits": edits}
 
+    @classmethod
+    def uncompact(cls, history: list[Any]) -> bool:
+        """Rewrite ``history`` in place to start from its latest ``compaction``
+        block as plain text, for requests without context management (#453),
+        and say whether there was one. Without the compaction beta a request
+        holding the block may be refused, and the messages before it, which
+        the API does not read again once it has the block, would all be read
+        again: the history becomes what the model read, a user message
+        holding the summary followed by what came after it.
+
+        Thinking blocks from the summarized answer on are dropped: each one is
+        bound to what came before it as it was sent, which began at the
+        compaction block and does not any more. Rewritten once, the history
+        stays append-only from here, so the thinking of later answers is kept."""
+        def kind(block: Any) -> Any:
+            return block.get("type") if isinstance(block, dict) else getattr(block, "type", None)
+
+        at = next((i for i in range(len(history) - 1, -1, -1) if history[i].get("role") == "assistant"
+                   and isinstance(history[i].get("content"), list)
+                   and any(kind(b) == "compaction" for b in history[i]["content"])), None)
+        if at is None:
+            return False
+        blocks = history[at]["content"]
+        head = max(i for i, b in enumerate(blocks) if kind(b) == "compaction")
+        summary = blocks[head].get("content") if isinstance(blocks[head], dict) else getattr(blocks[head], "content", None)
+        thought = ("thinking", "redacted_thinking")
+        rest: list[Any] = [{"role": "assistant", "content": blocks[head + 1:]}, *history[at + 1:]]
+        out: list[Any] = [{"role": "user", "content": [
+            {"type": "text", "text": cls.SUMMARY_TEXT.format(summary=summary) if summary else cls.NO_SUMMARY}]}]
+        for m in rest:
+            if m.get("role") == "assistant" and isinstance(m.get("content"), list):
+                content = [b for b in m["content"] if kind(b) not in thought]
+                if not content:  # nothing but thinking: an empty message is refused
+                    continue
+                m = {**m, "content": content}
+            out.append(m)
+        history[:] = out
+        return True
+
     async def turn(self, system: str, tools: list[dict[str, Any]], history: list[Any]) -> AsyncIterator[dict[str, Any]]:
         import anthropic
 
         try:
             started = False
             while True:
+                if self.context_off:
+                    self.uncompact(history)
                 try:
                     async with self.client.beta.messages.stream(**self._request(system, tools, history)) as stream:
                         async for event in stream:
