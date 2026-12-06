@@ -3427,7 +3427,7 @@ points at your own). On Python 3.13 and later (not the 3.12 image) that check
 is strict: a CA certificate without a key usage extension is turned away with
 "CA cert does not include key usage extension", so an older internal CA may
 need reissuing, or the relay can be used on `smtp://`. A user name and password in the URL log in (percent-encode
-an `@`, `:` or `/` in them). Or leave them out of the URL and set
+an `@`, `:`, `/`, `?` or `#` in them; a URL with anything after its host and port is turned away). Or leave them out of the URL and set
 `EXUVIA_SMTP_USERNAME` and `EXUVIA_SMTP_PASSWORD`, which are used as they are,
 with nothing to encode; giving a login in both places is an error. Each of
 the three can come from a file, as a mounted secret usually does:

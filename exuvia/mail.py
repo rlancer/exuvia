@@ -13,7 +13,7 @@ sender::
 ``smtp+starttls://`` (port 587) and ``smtps://`` (port 465) insist on TLS and
 check the relay's certificate against the system's CAs (``SSL_CERT_FILE``
 adds your own). A user name and password in the URL log in; percent-encode
-any ``@``, ``:`` or ``/`` in them. Or leave them out of the URL and set
+any ``@``, ``:``, ``/``, ``?`` or ``#`` in them. Or leave them out of the URL and set
 ``EXUVIA_SMTP_USERNAME`` and ``EXUVIA_SMTP_PASSWORD``, taken as they are.
 Each of the three can come from a file, ``<NAME>_FILE`` (a mounted secret):
 the CLI reads those at start, and ``relay()`` reads them too when exuvia was
@@ -103,26 +103,44 @@ def _warn_once(key: str, text: str) -> None:
     print(f"exuvia: {text}", file=sys.stderr)
 
 
+_ENCODE = (
+    "percent-encode any @, :, /, ? or # in its user name and password, "
+    "or set EXUVIA_SMTP_USERNAME and EXUVIA_SMTP_PASSWORD"
+)
+
+
+def check_url(url: str) -> Any:
+    """``EXUVIA_SMTP_URL`` split (urlsplit), or ValueError when it can't name
+    a relay. The message never quotes the URL, which may hold a password.
+
+    A relay URL is ``scheme://[user:password@]host[:port]`` and nothing
+    more: anything after the host is turned away, since it is most often
+    the rest of a password with an unencoded ``/``, ``?`` or ``#`` in it
+    (``smtp://me:p@ss/word@host`` reads as the host ``ss``, the path
+    ``/word@host``)."""
+    parts = urlsplit(url.strip())
+    if parts.scheme.lower() not in SCHEMES:
+        raise ValueError(f"EXUVIA_SMTP_URL must start with {', '.join(s + '://' for s in SCHEMES)}")
+    if not parts.hostname:
+        raise ValueError("EXUVIA_SMTP_URL names no host")
+    try:
+        parts.port  # noqa: B018 - raises for a port that is not a number
+    except ValueError:
+        # urllib's own message would quote what came after the ":".
+        raise ValueError(f"EXUVIA_SMTP_URL has a port that is not a number ({_ENCODE})") from None
+    if parts.path not in ("", "/") or parts.query or parts.fragment or "?" in url or "#" in url:
+        raise ValueError(f"EXUVIA_SMTP_URL has something after its host and port ({_ENCODE})")
+    return parts
+
+
 def parse_relay(url: str, sender: str, user: str | None = None, password: str | None = None) -> Relay:
     """The relay a ``EXUVIA_SMTP_URL`` names, logging in as ``user`` with
     ``password`` (``EXUVIA_SMTP_USERNAME`` / ``_PASSWORD``) when the URL
     carries no credentials of its own. ValueError when it can't be used; the
     message never quotes the URL, which may hold a password."""
-    parts = urlsplit(url.strip())
+    parts = check_url(url)
     scheme = parts.scheme.lower()
-    if scheme not in SCHEMES:
-        raise ValueError(f"EXUVIA_SMTP_URL must start with {', '.join(s + '://' for s in SCHEMES)}")
-    if not parts.hostname:
-        raise ValueError("EXUVIA_SMTP_URL names no host")
-    try:
-        port = parts.port or SCHEMES[scheme]
-    except ValueError:
-        # Often a password with an unencoded "/" or "@" in it: urllib's own
-        # message would quote that part of it.
-        raise ValueError(
-            "EXUVIA_SMTP_URL has a port that is not a number (percent-encode any @, : or / "
-            "in its user name and password, or set EXUVIA_SMTP_USERNAME and EXUVIA_SMTP_PASSWORD)"
-        ) from None
+    port = parts.port or SCHEMES[scheme]
     name, addr = parseaddr(sender)
     if "@" not in addr:
         raise ValueError(f"EXUVIA_MAIL_FROM {sender!r} is not an email address")
