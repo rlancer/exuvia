@@ -220,7 +220,7 @@ def test_a_cascade_is_reported_as_the_run_that_set_it_off(tmp_path, receiver):
     async def pushed():  # a push's cascade (cascade_from)
         ws.bus.bind(asyncio.get_running_loop())
         await ws.run(["source"], force={"source"}, cascade=False)
-        started, task, _ = ws.cascade_from(["source"])
+        started, task, _, _ = ws.cascade_from(["source"])
         assert "fragile" in started
         await task
 
@@ -236,6 +236,59 @@ def test_a_cascade_is_reported_as_the_run_that_set_it_off(tmp_path, receiver):
     cascade_after(ws, "manual")
     cascade_after(ws, "schedule")
     assert len(receiver.bodies) == 5
+
+
+def test_a_cascade_names_the_run_that_set_it_off(tmp_path, receiver):
+    """The webhook says which run a failed cascade followed (#447):
+    ``cascade_from`` with its node, id and trigger, and the text says so
+    too. A run that is not a cascade has none."""
+    project(tmp_path, failure_webhook=HOOK)
+    cascading(tmp_path)
+    ws = Workspace(tmp_path)
+    cascade_after(ws, "schedule")
+    source = ws.store.runs_for("source")[0]
+    [body] = receiver.bodies
+    assert body["trigger"] == "cascade"
+    assert body["cascade_from"] == {"node": "source", "id": source["id"], "trigger": "schedule"}
+    assert body["text"].startswith(
+        f"exuvia: desk / fragile failed (cascade after schedule run {source['id']} of source): RuntimeError"
+    )
+    assert ws.store.runs_for("fragile")[0]["cascade_from"] == body["cascade_from"]
+
+    run(ws, ["boom"], trigger="schedule")
+    assert "cascade_from" not in receiver.bodies[-1]
+    assert ws.store.runs_for("boom")[0].get("cascade_from") is None
+
+
+def chain(root: Path) -> None:
+    """``source`` (new output each run) -> ``mid`` -> ``leaf``, which breaks."""
+    cascading(root)
+    node(root, "mid", "import exuvia\n\n@exuvia.node()\ndef mid(source):\n    return source\n")
+    node(root, "leaf", "import exuvia\n\n@exuvia.node()\ndef leaf(mid):\n    raise RuntimeError('no')\n")
+
+
+@pytest.mark.parametrize("first, resolved", [("schedule", "cascade"), ("api", "api")])
+def test_a_cascade_after_a_cascade_names_the_run_it_follows(tmp_path, receiver, first, resolved):
+    """A cascade started from a node a cascade built (POST /api/cascade
+    after it) names that cascade's run, with its trigger as as_trigger
+    resolves it: a cascade after a schedule stays one, a cascade after
+    someone's API run goes by that run."""
+    project(tmp_path)
+    chain(tmp_path)
+    ws = Workspace(tmp_path)
+    run(ws, ["source"], force={"source"}, trigger=first)
+    mid, source = ws.store.runs_for("mid")[0], ws.store.runs_for("source")[0]
+    # The nearest changed node upstream of each: source, for both.
+    assert mid["cascade_from"] == {"node": "source", "id": source["id"], "trigger": first}
+    assert ws.store.runs_for("leaf")[0]["cascade_from"] == mid["cascade_from"]
+
+    async def again():
+        started, task, _, _ = ws.cascade_from(["mid"])
+        assert started == ["leaf"]  # it failed: not up to date
+        await task
+
+    drive(ws, again)
+    assert ws.store.runs_for("leaf")[0]["cascade_from"] == {"node": "mid", "id": mid["id"], "trigger": resolved}
 
 
 def test_env_fallback_and_project_opt_out(tmp_path, receiver, monkeypatch):

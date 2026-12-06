@@ -285,7 +285,7 @@ def test_pushes_held_from_the_cascade_then_cascaded_once(tmp_path):
 
     async def cascade():
         ws.bus.bind(asyncio.get_running_loop())
-        targets, task, _ = ws.cascade_from(["lookup_a", "lookup_b", "facts"])
+        targets, task, _, _ = ws.cascade_from(["lookup_a", "lookup_b", "facts"])
         return targets, await task
 
     targets, finals = asyncio.run(cascade())
@@ -399,10 +399,12 @@ def test_a_cascade_leaves_what_a_run_in_flight_brings_up_to_date(tmp_path):
 
     async def go():
         await push_held(ws, tmp_path, "lookup_a", 2)
-        first, task, _ = ws.cascade_from(["lookup_a"])
+        first, task, _, _ = ws.cascade_from(["lookup_a"])
         assert first == ["joined", "summary"]
         await until_running(ws, "joined", built["joined"] + 1)
-        assert ws.cascade_from(["lookup_a", "facts"]) == ([], None, ["joined", "summary"])
+        # Not up to date yet: left to the first cascade's runs, by id (#447).
+        going = {n: ws.store.runs_for(n)[0]["id"] for n in ("joined", "summary")}
+        assert ws.cascade_from(["lookup_a", "facts"]) == ([], None, [], going)
         (tmp_path / "gate").touch()
         await task
 
@@ -422,15 +424,16 @@ def test_a_cascade_runs_again_what_started_before_its_input(tmp_path):
 
     async def go():
         await push_held(ws, tmp_path, "lookup_a", 2)
-        _, first, _ = ws.cascade_from(["lookup_a"])
+        _, first, _, _ = ws.cascade_from(["lookup_a"])
         await until_running(ws, "joined", built + 1)
         await push_held(ws, tmp_path, "facts", 5)
-        again, second, up_to_date = ws.cascade_from(["facts"])
-        assert (again, up_to_date) == (["joined", "summary"], [])
+        again, second, up_to_date, running = ws.cascade_from(["facts"])
+        assert (again, up_to_date, running) == (["joined", "summary"], [], {})
         await asyncio.sleep(0.2)  # the second's joined waits for the first's
         assert ws.store.runs_for("joined")[0]["status"] == "queued"
         await push_held(ws, tmp_path, "lookup_b", 3)
-        assert ws.cascade_from(["lookup_b"]) == ([], None, ["joined", "summary"])
+        going = {n: ws.store.runs_for(n)[0]["id"] for n in ("joined", "summary")}  # the second cascade's
+        assert ws.cascade_from(["lookup_b"]) == ([], None, [], going)
         (tmp_path / "gate").touch()
         await first
         await second
@@ -491,7 +494,7 @@ def test_push_many_from_python_and_the_command_line(served, tmp_path):
     out = subprocess.run([sys.executable, "-m", "exuvia.cli", "push", *files, "--url", url],
                          capture_output=True, text=True, env=env)
     assert out.returncode == 0, out.stderr
-    assert out.stdout.splitlines()[-1] == "nothing downstream to run: joined, summary already up to date"
+    assert out.stdout.splitlines()[-1] == "already up to date: joined, summary"
     again = exuvia.push_many(url, {"lookup_a": files[1], "facts": files[3]}, token=TOKEN)
     assert again["cascade"] == [] and again["up_to_date"] == ["joined", "summary"]
     out = subprocess.run([sys.executable, "-m", "exuvia.cli", "push", *files[:2], "--url", url, "--no-cascade"],
@@ -505,3 +508,66 @@ def test_push_many_from_python_and_the_command_line(served, tmp_path):
     out = subprocess.run([sys.executable, "-m", "exuvia.cli", "push", *files, "facts", "--url", url],
                          capture_output=True, text=True, env=env)
     assert out.returncode != 0 and "each node with its file" in out.stderr
+
+
+def runs_at(url):
+    import httpx
+
+    return httpx.get(f"{url}/api/runs", headers={"Authorization": f"Bearer {TOKEN}"}).raise_for_status().json()
+
+
+def idle(url):
+    """Until no run is queued or running at ``url``."""
+    deadline = time.monotonic() + 60
+    while going := [r for r in runs_at(url) if r["status"] in ("queued", "running")]:
+        assert time.monotonic() < deadline, going
+        time.sleep(0.05)
+
+
+def test_a_push_tells_up_to_date_from_left_to_a_run_already_going(served, tmp_path):
+    """What a cascade leaves alone is either up to date or brought up to
+    date by a run already going, named with that run's id (#447): in the
+    answer, from Python and on the command line."""
+    url, root = served
+    star(root)
+    write(root, "joined.py", GATED_JOINED)
+    py(root, "side", params="lookup_b", body="return lookup_b")
+    files = {}
+    for name, n in (("lookup_a", 1), ("lookup_b", 1), ("facts", 1), ("lookup_a", 2)):
+        files[name, n] = tmp_path / f"{name}-{n}.csv"
+        files[name, n].write_text("x\n" + "".join(f"{i}\n" for i in range(n)), encoding="utf-8")
+    (root / "gate").touch()
+    exuvia.push_many(url, {n: str(files[n, 1]) for n in ("lookup_a", "lookup_b", "facts")}, token=TOKEN)
+    idle(url)
+    (root / "gate").unlink()
+    going: dict[str, str] = {}
+    try:
+        pushed = exuvia.push(url, "lookup_a", str(files["lookup_a", 2]), token=TOKEN)
+        assert pushed["cascade"] == ["joined", "summary"]
+        assert pushed["up_to_date"] == [] and pushed["already_running"] == {}
+        deadline = time.monotonic() + 60
+        while not any(r["node"] == "joined" and r["status"] == "running" for r in runs_at(url)):
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        going = {r["node"]: r["id"] for r in runs_at(url) if r["status"] in ("queued", "running")}
+        assert set(going) == {"joined", "summary"}
+
+        # The same data again: side is up to date; joined and summary are
+        # left to the runs going, which read these inputs.
+        same = {"lookup_a": str(files["lookup_a", 2]), "lookup_b": str(files["lookup_b", 1])}
+        done = exuvia.push_many(url, same, token=TOKEN)
+        assert done["cascade"] == [] and done["up_to_date"] == ["side"]
+        assert done["already_running"] == going
+        env = {**os.environ, "EXUVIA_API_TOKEN": TOKEN}
+        args = [a for pair in same.items() for a in pair]
+        out = subprocess.run([sys.executable, "-m", "exuvia.cli", "push", *args, "--url", url],
+                             capture_output=True, text=True, env=env)
+        assert out.returncode == 0, out.stderr
+        assert out.stdout.splitlines()[-2:] == [
+            "already up to date: side",
+            f"already running: joined (run {going['joined']}), summary (run {going['summary']})",
+        ]
+    finally:
+        (root / "gate").touch()
+        idle(url)
+    assert [r["status"] for r in runs_at(url) if r["id"] in going.values()] == ["success", "success"]
