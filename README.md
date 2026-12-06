@@ -4447,7 +4447,8 @@ revision its code was at). A copy keeps no link to the original after that:
 neither sees the other's later changes.
 
 The API is `POST /api/projects/{project}/fork` with `{id, name, access,
-group}`; the answer says what the copy still needs: `needs` (the variables
+group}`, all optional (without `id`, one is made from the name); the
+answer says what the copy still needs: `needs` (the variables
 to set), `paused` (the scheduled nodes) and `no_data` (push and `runs_on`
 nodes). The hub's MCP has it as `fork_project`.
 

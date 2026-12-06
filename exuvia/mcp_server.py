@@ -95,7 +95,13 @@ HUB_TOOLS: list[dict[str, Any]] = [
         "input_schema": {
             "type": "object",
             "properties": {
-                "id": {"type": "string", "description": "1-64 letters, digits, `-` or `_`, starting with a letter or digit; it is in the project's URL."},
+                "id": {
+                    "type": "string",
+                    "description": (
+                        "1-64 letters, digits, `-` or `_`, starting with a letter or digit; it is in the project's URL. "
+                        "Leave it out for one made from the name (a hub that picks ids itself takes none)."
+                    ),
+                },
                 "name": {"type": "string", "description": "A display name (defaults to the id)."},
                 "template": {"type": "string", "description": "A template from list_projects to start from."},
                 "group": {"type": "string", "description": "A group id (list_groups) to start it in; needs editor on the group."},
@@ -104,7 +110,6 @@ HUB_TOOLS: list[dict[str, Any]] = [
                     "description": "On a hub with sharing: what everyone else signed in gets (default: the hub's).",
                 },
             },
-            "required": ["id"],
             "additionalProperties": False,
         },
     },
@@ -120,7 +125,7 @@ HUB_TOOLS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "project": {"type": "string", "description": "The project to copy, as list_projects shows it."},
-                "id": {"type": "string", "description": "The copy's id: 1-64 letters, digits, `-` or `_`."},
+                "id": {"type": "string", "description": "The copy's id: 1-64 letters, digits, `-` or `_` (default: one made from its name)."},
                 "name": {"type": "string", "description": "The copy's display name (default: \"Copy of <name>\")."},
                 "group": {"type": "string", "description": "A group id (list_groups) to start it in; needs editor on the group."},
                 "access": {
@@ -128,7 +133,7 @@ HUB_TOOLS: list[dict[str, Any]] = [
                     "description": "On a hub with sharing: what everyone else signed in gets (default: the hub's).",
                 },
             },
-            "required": ["project", "id"],
+            "required": ["project"],
             "additionalProperties": False,
         },
     },
@@ -405,10 +410,10 @@ async def hub_api_call(name: str, args: dict[str, Any], request: HubRequest, bas
         body: Any = None
         if name == "create_project":
             method, path = "POST", "/api/projects"
-            body = {k: arg(k, k == "id") for k in ("id", "name", "template", "group", "access") if args.get(k) is not None or k == "id"}
+            body = {k: arg(k) for k in ("id", "name", "template", "group", "access") if args.get(k) is not None}
         elif name == "fork_project":
             method, path = "POST", f"/api/projects/{project()}/fork"
-            body = {k: arg(k, k == "id") for k in ("id", "name", "group", "access") if args.get(k) is not None or k == "id"}
+            body = {k: arg(k) for k in ("id", "name", "group", "access") if args.get(k) is not None}
         elif name == "list_people":
             limit = args.get("limit", 20)
             if isinstance(limit, bool) or not isinstance(limit, int):
