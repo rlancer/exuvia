@@ -231,7 +231,7 @@ def test_a_cascade_emails_as_the_run_that_set_it_off(tmp_path, relay, env):  # n
         ws.bus.bind(asyncio.get_running_loop())
         with auth.signed_in(me):
             await ws.run(["level"], force={"level"}, cascade=False)
-            started, task, _ = ws.cascade_from(["level"])
+            started, task, _, _ = ws.cascade_from(["level"])
         assert started == ["report"]
         await task
 

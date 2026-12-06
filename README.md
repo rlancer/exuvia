@@ -835,10 +835,15 @@ exuvia push model_scores scores.csv --url https://exuvia.example.com/p/research 
   data makes the same output and costs nothing. Until the cascade, the
   nodes downstream show `stale` and keep their last output, all built from
   the earlier inputs. A push's answer lists the nodes downstream it started
-  (`cascade`); `POST /api/cascade` and `push_many` list those too, and
-  those downstream that were already up to date, or that a run already
-  going on the same inputs will bring up to date, and are left alone
-  (`up_to_date`), so pushing unchanged data starts nothing and says so.
+  (`cascade`), and those it left alone: the ones already up to date
+  (`up_to_date`), and the ones a run already going on the same inputs will
+  bring up to date (`already_running`, `{node: that run's id}`).
+  `POST /api/cascade` and `push_many` answer the same way, so pushing
+  unchanged data starts nothing and says so: `exuvia push` prints
+  `already up to date: side` and `already running: joined (run 3f9c2a1b7d4e)`.
+  (Before `already_running`, `up_to_date` held both kinds; it now holds only
+  the nodes that are up to date, and an older `exuvia push` leaves the others
+  out.)
   `POST /api/run` names, for each node it found `cached`,
   the run that made its output (`cached: {node: {output_from, trigger,
   finished}}`): a cascade that has just rebuilt it, say.
@@ -1196,7 +1201,7 @@ export default function App() {
 | `useQuery(sql)`, `query(sql)` | DuckDB SQL that sees only the read nodes (`<node>` and `<node>__runs`; `<node>.<name>` for several outputs), as an Arrow `Table` |
 | `useParams()`, `getParams()`, `setParams(values)` | the run parameters the view shows; setting them changes which outputs it reads, never runs anything |
 | `onChange(fn)` | called with the nodes whose output was replaced |
-| `rows(table)` | Arrow rows as plain objects: 64-bit integers become numbers when they fit, a date column gives `"YYYY-MM-DD"` strings and a timestamp ISO strings (`"2024-09-25T13:05:07.123"`, ending in `Z` when the column has a time zone) |
+| `rows(table)` | Arrow rows as plain objects: a wide number (BIGINT, UBIGINT, HUGEINT such as a `sum` over a BIGINT column, DECIMAL) is a number when it is one exactly (an integer within ±2^53, a decimal a double gives back), else a string of its digits (`"18446744073709551615"`), a date column gives `"YYYY-MM-DD"` strings and a timestamp ISO strings (`"2024-09-25T13:05:07.123"`, ending in `Z` when the column has a time zone) |
 | `useView()`, `useDark()` | the view's name, title and reads; whether the page is in dark mode |
 | `useRefreshing(node?)` | true while a node the view reads (or `node`) is being re-run, such as a live node refreshing as the view opened; the hooks keep the data they have until the new output lands |
 | `download(node \| {sql}, format, filename?)` | save a read node's whole output (`download("prices", "xlsx")`) or a query's whole result (`download({sql: "select …"}, "csv")`) as a file: `csv`, `xlsx`, `parquet` or `json`, for the parameters the view shows. The frame cannot save files itself, so the page does |
@@ -3468,6 +3473,21 @@ in code revisions and usually committed, so prefer the env var for those.
 }
 ```
 
+A cascade's failure names the run that set it off, in `text` (`failed
+(cascade after push run 812 of raw_orders)`) and as `cascade_from`, with
+that run's node, id and trigger; the field is absent for any other run.
+Its `trigger` is that run's (`push`, `schedule`, `api`, …); when that run
+was a cascade itself (`POST /api/cascade` from a node a cascade built), the
+trigger that cascade is reported by: `cascade`, or that of someone's run it
+followed. Of several runs upstream, it names the nearest:
+
+```json
+"cascade_from": { "node": "raw_orders", "id": "812", "trigger": "push" }
+```
+
+The failure email says the same in words: "orders_daily failed in desk
+(cascade run after a push of raw_orders (run 812), finished …)".
+
 `text` makes it a Slack incoming-webhook message as it is (for Discord, add
 `/slack` to the webhook URL); the other fields are for your own receiver.
 `error` is trimmed to 2000 characters. `url` is the run's record (error and
@@ -4938,8 +4958,8 @@ headlessly or iframe the UI:
 | `GET /api/views/{name}/data/{node}/export`, `POST /api/views/{name}/query/export` | the two routes above as downloads, like `/api/nodes/{node}/export` and `/api/query/export` |
 | `POST /api/nodes` | create from a template |
 | `POST /api/nodes/{name}/run` | run a node; `{"wait": seconds}` waits and returns the same report the agent's `run_node` gets (status, error + log tail, or schema, rows and first rows; `running: true` if still going) |
-| `POST /api/nodes/{name}/push` | upload a push node's output: Parquet or JSON as the body, `?params=` a JSON object, `?note=` a line for the log, `?cascade=false` to start nothing downstream (see [Push nodes](#push-nodes-data-from-someones-desktop)); `cascade` in the answer lists what it started; 422 when the data can't be read |
-| `POST /api/cascade` | `{"nodes": [...], "params": {...}, "wait": seconds}`: run what is downstream of all the named nodes in one cascade, after pushing them with `?cascade=false`: `cascade` lists what it started, `up_to_date` what was already fresh or is being brought up to date by a run already going; with `wait`, reports as `POST /api/run` does |
+| `POST /api/nodes/{name}/push` | upload a push node's output: Parquet or JSON as the body, `?params=` a JSON object, `?note=` a line for the log, `?cascade=false` to start nothing downstream (see [Push nodes](#push-nodes-data-from-someones-desktop)); `cascade` in the answer lists what it started, `up_to_date` and `already_running` what it left alone, as for `POST /api/cascade`; 422 when the data can't be read |
+| `POST /api/cascade` | `{"nodes": [...], "params": {...}, "wait": seconds}`: run what is downstream of all the named nodes in one cascade, after pushing them with `?cascade=false`: `cascade` lists what it started, `up_to_date` what was already fresh, `already_running` what a run already going brings up to date (`{node: run id}`); with `wait`, reports as `POST /api/run` does |
 | `POST /api/run` | bring the graph (or named nodes) up to date for a parameter set (`wait` as above: per-node status and each failure's error + log tail; `cached` names the run that made each output found current); `force: true` re-runs them even when fresh |
 | `GET /api/guide` | the agent's instructions for this project (conventions, parameters, project notes) and its tools with their input schemas, for an outside agent writing nodes over HTTP |
 | `POST /api/tools/{name}` | run one of those tools with the body as its input, as the agent would: `{"ok", "text", ...}`. A failed tool or a rejected input is still a 200 with `ok: false` and `text` saying why; an unknown tool is a 404. `exuvia mcp --url` relays MCP tool calls here (see "MCP") |

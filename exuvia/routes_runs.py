@@ -127,7 +127,8 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         ``push``; new output cascades downstream, unless ``cascade=false``:
         then nothing downstream runs until ``POST /api/cascade`` names this
         node with the others pushed alongside it. ``cascade`` in the answer
-        lists the nodes downstream it started."""
+        lists the nodes downstream it started, ``up_to_date`` and
+        ``already_running`` those it left alone, as ``POST /api/cascade``."""
         ws = ctx.ws
         _need(ws, name)
         # A page on another site can POST a form or a no-cors fetch here
@@ -174,15 +175,19 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         if run.get("status") != "success":
             raise HTTPException(422, f"the pushed data could not be read: {run.get('error')} (run {run.get('id')})")
         run.pop("log", None)
-        return {"ok": True, "run": run, "cascade": run.pop("cascade", [])}
+        return {
+            "ok": True, "run": run, "cascade": run.pop("cascade", []),
+            "up_to_date": run.pop("up_to_date", []), "already_running": run.pop("already_running", {}),
+        }
 
     @r.post("/cascade")
     async def cascade_from(body: CascadeReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         """Run what is downstream of all of ``nodes`` at once, as their own
         new outputs would have: one cascade after several related pushes
         made with ``cascade=false``. ``cascade`` lists the nodes it started,
-        ``up_to_date`` those downstream that were fresh, or that a run already
-        going brings up to date, and are left alone.
+        ``up_to_date`` those downstream that were fresh, and
+        ``already_running`` those a run already going brings up to date
+        ({node: that run's id}): both are left alone.
         ``wait`` (seconds) waits for it and reports as ``POST /api/run``
         does."""
         ws = ctx.ws
@@ -193,11 +198,12 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
             _need(ws, n)
         params = resolve_params(ws, body.params)
         try:
-            targets, task, up_to_date = ws.cascade_from(nodes, params)
+            targets, task, up_to_date, running = ws.cascade_from(nodes, params)
         except KeyError as e:
             raise HTTPException(404, str(e.args[0])) from e
         out: dict[str, Any] = {
-            "ok": True, "nodes": nodes, "cascade": targets, "up_to_date": up_to_date, "params": params,
+            "ok": True, "nodes": nodes, "cascade": targets, "up_to_date": up_to_date,
+            "already_running": running, "params": params,
         }
         if body.wait is None or task is None:
             return out

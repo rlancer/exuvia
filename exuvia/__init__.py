@@ -173,7 +173,8 @@ def push_many(url: str, values: dict[str, Any], **kw: Any) -> dict[str, Any]:
     exuvia at ``url``, then cascade once from all of them, so nothing
     downstream is built while some still hold the old data. Returns
     ``{"runs": {node: run}, "cascade": [nodes started], "up_to_date":
-    [nodes downstream already fresh]}``; see
+    [nodes downstream already fresh], "already_running": {node: id of the
+    run already going that brings it up to date}}``; see
     ``exuvia.pushing.push_many``."""
     from .pushing import push_many as _push_many
 

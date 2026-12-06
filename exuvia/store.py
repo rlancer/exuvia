@@ -65,6 +65,7 @@ TABLES = {
     unique_key text,        -- json [column]: the key its whole output was checked against (keys.py)
     logic_hash text,        -- code_hash with descriptions taken out (project.logic_text): what freshness compares
     emails text,            -- json [{subject, to, status, error, refused, left_out}]: what became of each exuvia.email (mail.Outcomes)
+    cascade_from text,      -- a cascade's: json {node, id, trigger} of the run that set it off (trigger as timeline.as_trigger resolves it)
     primary key (project, id)
 )""",
     "schedules": """create table if not exists schedules (
@@ -226,7 +227,7 @@ TITLE_CHARS = 80
 
 RUN_COLS = (
     "id,node,batch_id,trigger,status,queued_at,started_at,finished_at,"
-    "artifact_id,kind,rows,error,params,params_key,started_by,started_by_user,version,partition_by,unique_key,emails"
+    "artifact_id,kind,rows,error,params,params_key,started_by,started_by_user,version,partition_by,unique_key,emails,cascade_from"
 )
 
 # One changed file for ``Store.record_code``: (path, node, view, hash,
@@ -392,7 +393,13 @@ def _add_indexes(db: Database) -> None:
             db.query(ddl)
 
 
-STEPS: tuple[Migration, ...] = (_baseline, _add_posts, _runs_add_emails, _add_indexes)
+def _runs_add_cascade_from(db: Database) -> None:
+    """Step 5: the run a cascade follows (#447)."""
+    if "cascade_from" not in db.columns("runs"):
+        db.query("alter table runs add column cascade_from text")
+
+
+STEPS: tuple[Migration, ...] = (_baseline, _add_posts, _runs_add_emails, _add_indexes, _runs_add_cascade_from)
 
 
 def open_store(project: "Project") -> "Store":
@@ -452,14 +459,18 @@ class Store:
         params_key: str = "",
         started_by: str | None = None,
         started_by_user: str | None = None,
+        cascade_from: dict[str, Any] | None = None,
     ) -> str:
+        """A queued run. ``cascade_from``: for a cascade, the run that set it
+        off, ``{node, id, trigger}``."""
         run_id = uuid.uuid4().hex[:12]
         self._q(
             "insert into runs (project, id, node, batch_id, trigger, status, queued_at, params, params_key, "
-            "started_by, started_by_user) values (?,?,?,?,?,?,?,?,?,?,?)",
+            "started_by, started_by_user, cascade_from) values (?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 self.scope, run_id, node, batch_id, trigger, "queued", time.time(),
                 json.dumps(params or {}, sort_keys=True), params_key, started_by, started_by_user,
+                json.dumps(cascade_from, sort_keys=True) if cascade_from else None,
             ),
         )
         return run_id
@@ -1143,7 +1154,7 @@ def _dump(obj: Any) -> Any:
 def _row(r: dict[str, Any]) -> dict[str, Any]:
     d = dict(r)
     d.pop("project", None)
-    for k in ("inputs", "schema", "params", "emails"):
+    for k in ("inputs", "schema", "params", "emails", "cascade_from"):
         if d.get(k):
             d[k] = json.loads(d[k])
     return d

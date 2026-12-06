@@ -88,6 +88,14 @@ jobs:
   # The Python tests in three jobs at once, each a third of the test files
   # (.github/scripts/test_shard.py, which weighs them by test_times.json so
   # the shards take about as long), on one pytest worker per core.
+  #
+  # A test that hangs is named rather than holding the job until its timeout
+  # (#454). Past 280 s faulthandler prints every thread's stack (where it
+  # hangs); at 300 s pytest-timeout ends it. Its `thread` method fires even in
+  # a wait in native code, which the `signal` one does not interrupt: it ends
+  # the pytest worker, and xdist reports the test the worker was running and
+  # starts another. The slowest test takes about 10 s, and a test's own waits
+  # for a run are at most 150 s.
   pytest:
     name: Python tests (${{ matrix.shard }}/3)
     needs: changes
@@ -126,7 +134,8 @@ jobs:
         run: |
           uv sync --extra dev --extra postgres --extra charts --python 3.12
           mapfile -t files < <(python3 .github/scripts/test_shard.py "$SHARD" 3)
-          uv run --with pytest-xdist==3.8.0 pytest -q -n auto "${files[@]}"
+          uv run --with pytest-xdist==3.8.0 --with pytest-timeout==2.4.0 pytest -q -n auto \
+            --timeout 300 --timeout-method thread -o faulthandler_timeout=280 "${files[@]}"
 
   ui:
     name: UI build, email pictures, CLI smoke
@@ -159,11 +168,16 @@ jobs:
 
       # Pictures for emails (exuvia/render.py) drawn by a real headless Chrome,
       # the one the runner image has, over CDP: after the UI build, which
-      # writes the chart script they load (exuvia/static/chart/chart.js).
-      - name: Email pictures (headless Chrome)
+      # writes the chart script they load (exuvia/static/chart/chart.js). And
+      # what a view's useQuery gives it, in the views runtime that build
+      # writes (tests/test_view_numbers.py). A hang is named, as in the shards.
+      - name: Email pictures and views (headless Chrome)
         env:
           EXUVIA_TEST_CHROME: google-chrome
-        run: uv sync --extra dev --extra charts --python 3.12 && uv run pytest -q tests/test_render.py -rs
+        run: |
+          uv sync --extra dev --extra charts --python 3.12
+          uv run --with pytest-timeout==2.4.0 pytest -q -rs --timeout 300 --timeout-method thread \
+            -o faulthandler_timeout=280 tests/test_render.py tests/test_view_numbers.py
 
       - name: CLI smoke (run example DAG headless)
         run: uv run exuvia run examples/markets && uv run exuvia status examples/markets
@@ -184,7 +198,8 @@ jobs:
       - name: tests/test_docs.py, tests/test_doc_links.py
         run: |
           uv sync --extra dev --extra charts --python 3.12
-          uv run pytest -q tests/test_docs.py tests/test_doc_links.py
+          uv run --with pytest-timeout==2.4.0 pytest -q --timeout 300 --timeout-method thread \
+            -o faulthandler_timeout=280 tests/test_docs.py tests/test_doc_links.py
 
   # The check the `main` ruleset requires, by this name: it passes when every
   # shard and the UI job passed, or were skipped because only the site or
@@ -226,7 +241,8 @@ jobs:
 
       # The layer cache lives in the Actions cache (scope `ci`, apart from
       # image.yml's pull request one). Pushes to main write it; pull requests
-      # and image.yml's release build read main's, so a change that leaves
+      # (here and in image.yml's `check`) and image.yml's release build read
+      # main's, so a change that leaves
       # ui/ and uv.lock alone skips the UI build and the dependency install.
       # Pull requests don't write it:
       # uploading the layers took about 80 s on a cold cache, more than a

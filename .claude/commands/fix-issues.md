@@ -69,7 +69,7 @@ A round that closes ten and files ten has not done its job.
 ### Commands
 
 - Set up: `python scripts/dev.py sync`, `python scripts/dev.py ui-build`
-- Python: `EXUVIA_TEST_CHROME=/usr/bin/google-chrome uv run --with pytest-xdist==3.8.0 pytest -n 4 -q -p no:cacheprovider`
+- Python: `EXUVIA_TEST_CHROME=/usr/bin/google-chrome uv run --with pytest-xdist==3.8.0 --with pytest-timeout==2.4.0 pytest -n 4 -q -p no:cacheprovider --timeout 300 --timeout-method thread -o faulthandler_timeout=280`
   (about 1,200 tests, two to three minutes); `uvx ruff@0.14.0 check exuvia tests scripts`
 - UI: `cd ui && bun run typecheck && bun run test && bun run build`
 - Site and docs: `cd site && bun run build`;

@@ -329,10 +329,12 @@ def cmd_push(args: argparse.Namespace) -> None:
 
     kw = {"params": _cli_params(args.param) or None, "note": args.note, "allow_http": args.allow_http}
     fresh: list[str] = []
+    going: dict[str, str] = {}
     try:
         if len(files) == 1:
             run = push(args.url, args.node, args.file, cascade=not args.no_cascade, **kw)
             runs, started = {args.node: run}, run.get("cascade") or []
+            fresh, going = run.get("up_to_date") or [], run.get("already_running") or {}
         else:
             if args.no_cascade:
                 runs = {}
@@ -347,17 +349,21 @@ def cmd_push(args: argparse.Namespace) -> None:
             else:
                 done = push_many(args.url, files, **kw)
                 runs, started = done["runs"], done["cascade"]
-                fresh = done.get("up_to_date") or []
+                fresh, going = done.get("up_to_date") or [], done.get("already_running") or {}
     except PushError as e:
         raise SystemExit(str(e)) from None
     for node, run in runs.items():
         print(f"pushed {node}: {shape(run)}, output {run.get('artifact_id')} (run {run.get('id')})")
     if args.no_cascade:
         print("nothing downstream was started (--no-cascade)")
-    elif started:
+        return
+    if started:
         print(f"cascading to {', '.join(started)}")
-    elif fresh:
-        print(f"nothing downstream to run: {', '.join(fresh)} already up to date")
+    if fresh:
+        print(f"already up to date: {', '.join(fresh)}")
+    if going:
+        # Left to a run already going, which brings it up to date (#424).
+        print("already running: " + ", ".join(f"{n} (run {r})" for n, r in going.items()))
 
 
 def cmd_cancel(args: argparse.Namespace) -> None:

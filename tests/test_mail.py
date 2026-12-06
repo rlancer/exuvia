@@ -358,6 +358,27 @@ def test_a_cascade_after_someones_run_emails_no_failure(tmp_path, relay):
     cascade_after(ws, "schedule")
     [m] = relay.take()
     assert m["msg"]["Subject"] == "[exuvia] desk / fragile failed: RuntimeError: cannot read source"
+    # It names the run that set the cascade off (#447).
+    source = ws.store.runs_for("source")[0]["id"]
+    assert f"fragile failed in desk (cascade run after a schedule run of source (run {source}), finished " in (
+        m["msg"].get_content()
+    )
+
+
+def test_a_failed_cascade_after_a_push_says_so(relay):
+    run_ = {"node": "orders_daily", "id": "r2", "trigger": "cascade", "error": "KeyError: 'sku'",
+            "cascade_from": {"node": "raw_orders", "id": "812", "trigger": "push"}}
+    mail.run_failed(["ops@example.com"], "desk", run_, ui=None, api=None)
+    [m] = relay.take()
+    assert "orders_daily failed in desk (cascade run after a push of raw_orders (run 812), finished ?)." in (
+        m["msg"].get_content()
+    )
+    # Someone's API run, as TRIGGER_WORDS writes it; a run that is not a cascade, as before.
+    run_["cascade_from"]["trigger"] = "api"
+    mail.run_failed(["ops@example.com"], "desk", run_, ui=None, api=None)
+    assert "(cascade run after an API run of raw_orders (run 812)," in relay.take()[0]["msg"].get_content()
+    mail.run_failed(["ops@example.com"], "desk", {**run_, "trigger": "schedule"}, ui=None, api=None)
+    assert "orders_daily failed in desk (schedule run, finished ?)." in relay.take()[0]["msg"].get_content()
 
 
 def test_failure_email_from_the_environment_and_opting_out(tmp_path, relay, monkeypatch):
