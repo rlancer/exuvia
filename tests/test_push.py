@@ -380,6 +380,11 @@ def test_push_many_from_python_and_the_command_line(served, tmp_path):
     out = subprocess.run([sys.executable, "-m", "exuvia.cli", "push", *files[:2], "--url", url, "--no-cascade"],
                          capture_output=True, text=True, env=env)
     assert out.returncode == 0 and "nothing downstream was started" in out.stdout
+    # A failed push in the batch says which were already pushed, as push_many does (#384).
+    out = subprocess.run([sys.executable, "-m", "exuvia.cli", "push", *files[:2], "nope", files[1], "--url", url,
+                          "--no-cascade"], capture_output=True, text=True, env=env)
+    assert out.returncode != 0
+    assert "nope: " in out.stderr and "(lookup_a already pushed, nothing cascaded)" in out.stderr, out.stderr
     out = subprocess.run([sys.executable, "-m", "exuvia.cli", "push", *files, "facts", "--url", url],
                          capture_output=True, text=True, env=env)
     assert out.returncode != 0 and "each node with its file" in out.stderr

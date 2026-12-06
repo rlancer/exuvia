@@ -335,7 +335,14 @@ def cmd_push(args: argparse.Namespace) -> None:
             runs, started = {args.node: run}, run.get("cascade") or []
         else:
             if args.no_cascade:
-                runs = {n: push(args.url, n, f, cascade=False, **kw) for n, f in files.items()}
+                runs = {}
+                for n, f in files.items():
+                    try:
+                        runs[n] = push(args.url, n, f, cascade=False, **kw)
+                    except PushError as e:
+                        # As push_many says: the ones before it have new output.
+                        done = f" ({', '.join(runs)} already pushed, nothing cascaded)" if runs else ""
+                        raise PushError(f"{n}: {e}{done}") from None
                 started = []
             else:
                 done = push_many(args.url, files, **kw)
