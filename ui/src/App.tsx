@@ -507,15 +507,18 @@ function Workbench() {
     if (menuOpen) api.helpers().then((r) => setHelpers(r.files), () => {});
   }, [menuOpen]);
   // On a hub, its other projects to switch to, read when the page loads and again when the menu opens
-  // (none for someone who may not list them).
+  // (none for someone who may not list them). The hub's nav shows the same listing.
   const [hubListing, setHubListing] = useState<HubListing | null>(null);
   const who = useMe();
   const hubAsked = useRef(false);
+  const loadHubListing = useCallback(() => {
+    hubApi.projects().then(setHubListing, () => setHubListing(null));
+  }, []);
   useEffect(() => {
     if (!HUB_PROJECT || (hubAsked.current && !menuOpen)) return;
     hubAsked.current = true;
-    hubApi.projects().then(setHubListing, () => setHubListing(null));
-  }, [menuOpen]);
+    loadHubListing();
+  }, [menuOpen, loadHubListing]);
   /** What the command menu lists: what can be done here, then every node, view, document and helper, and on a hub its other projects. */
   const commands = (): Command[] => {
     const out: Command[] = [];
@@ -666,7 +669,7 @@ function Workbench() {
       )}
       <div {...stylex.props(styles.body)}>
         {/* On a hub, its left nav: home, admin and the other projects (HubNav.tsx). */}
-        {HUB_PROJECT && !embed && <HubNav place={{ page: "project", id: HUB_PROJECT }} />}
+        {HUB_PROJECT && !embed && <HubNav place={{ page: "project", id: HUB_PROJECT }} listing={hubListing} onChanged={loadHubListing} />}
         <div {...stylex.props(styles.content, !canEdit && styles.contentBanner)}>
           {!canEdit && <ViewOnlyBanner />}
 

@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import unicodedata
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, tzinfo
 from pathlib import Path
@@ -31,7 +32,7 @@ PARAM_TYPES = ("date", "string", "number", "boolean")
 # A project's display name (exuvia.json `name`): what lists and the app bar
 # show. Its id (the folder, the URL) never changes; the name can.
 NAME_MAX = 100
-_NAME_BAD = re.compile(r"[\x00-\x1f\x7f\u2028\u2029]")
+_NAME_BAD = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]")  # controls, line breaks, bidi overrides
 HELPER_DIR = "lib"
 HELPER_MAX_BYTES = 512 * 1024
 _MODULE_PART = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -273,6 +274,8 @@ def clean_name(name: str) -> str:
     means none (the project shows its id). ValueError for one longer than
     NAME_MAX or with a line break or other control character in it."""
     name = name.strip()
+    if all(unicodedata.category(c) in ("Cf", "Zs") for c in name):  # nothing visible (U+200B, U+FEFF): none
+        return ""
     if _NAME_BAD.search(name):
         raise ValueError("a project name is one line, without tabs or control characters")
     if len(name) > NAME_MAX:

@@ -3638,7 +3638,8 @@ starts, with the reason.
 A tab nobody is using lets go of the server, so a host that stops a person's
 hub when it is idle can: once a tab has been hidden for a minute, or has had
 no input for ten, its project page and app pages close their event stream and
-stop refreshing (`ui/src/awake.ts`). Any input, or the tab coming back into
+stop refreshing (`ui/src/awake.ts`). Working in a view counts as input
+while the view holds the focus. Any input, or the tab coming back into
 view, reconnects and catches up. This is on for every hub.
 
 **Secrets from files.** Each setting that holds a secret can come from a file
@@ -4247,7 +4248,7 @@ exuvia hub ./projects --templates ./templates --scheduler external
 | `GET /api/projects` | list projects (`{projects, templates, auth}`; `auth`: whether clients need the API token) |
 | `GET /api/tools` | the project tools, as each project's `/guide` lists them (for `exuvia mcp --url <hub>`) |
 | `POST /mcp` | MCP over Streamable HTTP for every project (see "MCP"); `POST /p/{project}/mcp` for that one |
-| `POST /api/projects` | create one (`{id, name, template}`; templates come from `--templates` / `EXUVIA_TEMPLATES_DIR`) |
+| `POST /api/projects` | create one (`{id, name, template}`; templates come from `--templates` / `EXUVIA_TEMPLATES_DIR`; without `id`, one is made from the name) |
 | `POST /api/projects/{project}/fork` | a copy of its code as a new project the caller owns (`{id, name, access, group}`; see [Copying a project](#copying-a-project)); answers what the copy still needs (`needs`, `paused`, `no_data`) |
 | `PUT /api/projects/{project}/template` | replace its code with a template's (`{template}`): node files and views not in the template are removed (each view folder is replaced whole), the name, run history and stored outputs are kept, and removed files stay restorable from their revisions |
 | `PATCH /api/projects/{project}` | rename one (`{name}`; empty goes back to its id): its display name only, the id stays (see [Renaming a project](#renaming-a-project)); anyone who can edit it |
@@ -4484,7 +4485,8 @@ revision its code was at). A copy keeps no link to the original after that:
 neither sees the other's later changes.
 
 The API is `POST /api/projects/{project}/fork` with `{id, name, access,
-group}`; the answer says what the copy still needs: `needs` (the variables
+group}`, all optional (without `id`, one is made from the name); the
+answer says what the copy still needs: `needs` (the variables
 to set), `paused` (the scheduled nodes) and `no_data` (push and `runs_on`
 nodes). The hub's MCP has it as `fork_project`.
 
@@ -4788,7 +4790,7 @@ headlessly or iframe the UI:
 | `GET /api/schedule` | when the graph runs by itself: `nodes` (each scheduled node, soonest first: `cron`, `source`, `paused`, `next`, `upcoming` fire times, `last` scheduled run, `cascades`), `live` (live nodes and the views that refresh them), `timezone` and `scheduler` |
 | `GET /api/events` | SSE: graph changes, run status, live logs, scripts for an open workbench to replay in a view (`view_task`), and who is here (`presence`). With `?session=<id>` (the tab's own) the tab is here while the stream is open |
 | `GET /api/presence`, `POST /api/presence` | who has the workbench open, on which node / say what this tab is on (`{session, node, editing}`; a viewer may) |
-| `GET /api/me` | who the request is from: `{auth, user}`, `user` being `{id, user, email, method, uid, role}` (`id` the name records show, `uid` the user id) or null (in a hub, at `<url>/api/me`) |
+| `GET /api/me` | who the request is from: `{auth, user, tokens, host}`, `user` being `{id, user, email, method, uid, role}` (`id` the name records show, `uid` the user id) or null (in a hub, at `<url>/api/me`); `tokens`, whether people can make agent tokens and data keys here; `host`, what an app hosting the server adds (`home`, `actions`, `project_ids`: see "Hosting exuvia in another app") |
 | `GET /api/users`, `PATCH /api/users/{id}` | the server's user list, for admins (`{role}` `admin`/`member`, `{disabled}`); in a hub, at `<url>/api/users` (see "Users and admins") |
 | `POST /api/agent` | SSE: agent turn |
 | `GET /api/agent` | saved conversations, latest first (`?limit=`): id, title, when, who started it, whether a turn is running |

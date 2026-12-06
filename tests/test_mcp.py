@@ -275,6 +275,7 @@ def test_a_hub_url_relays_to_every_project(hub_served):
                 book_guide = await client.call_tool("guide", {"project": "books"})
                 listing = json.loads(text(await client.call_tool("list_projects", {})))
                 docs = await client.call_tool("docs", {"topic": "Kerberos"})
+                no_id = json.loads(text(await client.call_tool("create_project", {"name": "Named only"})))
             return locals() | {"instructions": server.instructions}
         finally:
             await backend.stop()
@@ -296,6 +297,7 @@ def test_a_hub_url_relays_to_every_project(hub_served):
     forked = json.loads(text(seen["forked"]))
     assert forked["name"] == "Copy of Books" and forked["forked_from"]["project"] == "books"
     assert forked["workbench"] == f"{hub_served}/p/books2/"
+    assert seen["no_id"]["id"].startswith("named-only-")  # no id: the hub makes one from the name
     assert not seen["wrote"].is_error
     assert not seen["ran"].is_error and json.loads(text(seen["ran"]))["rows"] == 3
     assert json.loads(text(seen["other"])) == []  # each project is its own

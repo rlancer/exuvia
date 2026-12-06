@@ -60,7 +60,8 @@ def test_a_hosted_hub(tmp_path, monkeypatch):
         assert made.status_code == 200, made.text
         pid = made.json()["id"]
         assert re.fullmatch(r"market-research-[0-9a-f]{6}", pid)
-        assert hub.get(f"/api/projects/{pid}/sharing", headers=ALICE).status_code == 404
+        off = hub.get(f"/api/projects/{pid}/sharing", headers=ALICE)
+        assert off.status_code == 404 and "EXUVIA_SHARING=off" in off.json()["detail"]
         assert hub.get(f"/p/{pid}/api/access", headers=ALICE).json()["sharing"] is False
         bob = {"X-Forwarded-User": "bob"}
         assert hub.get(f"/p/{pid}/api/project", headers=bob).status_code == 200
