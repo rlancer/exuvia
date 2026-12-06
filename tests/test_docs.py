@@ -48,6 +48,13 @@ def test_a_long_section_lists_its_subsections():
     assert "### " not in text and "- Kerberos (" in text and "- Schedules, auth and settings (" in text
 
 
+def test_every_section_is_sent_whole():
+    # A `###` section longer than MAX_SECTION reaches the agent cut short, and
+    # so does a `##` section's own text: split it at a `####` instead.
+    long = [f"{s.path}: {len(s.text):,}" for s in docs.sections() if len(s.text) > docs.MAX_SECTION]
+    assert not long, f"sections longer than {docs.MAX_SECTION:,} characters: {long}"
+
+
 def test_unknown_and_ambiguous_topics_say_what_to_do():
     ok, text = docs.tool({"topic": "nope"})
     assert not ok and "table of contents" in text

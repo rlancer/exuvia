@@ -2608,7 +2608,7 @@ cache that a fresh container fills as it reads (`EXUVIA_ARTIFACT_CACHE_MB`
 caps it, the least recently read going first). The bucket can be one you
 already use: [Outputs in an existing bucket](#outputs-in-an-existing-bucket)
 says what exuvia touches in it and how to limit its credentials to its
-prefix, and [Schedules, auth and settings](#schedules-auth-and-settings)
+prefix, and the [Settings](#settings) table under Deploying
 lists the `EXUVIA_S3_*` settings. Downloads are checked: an output is read
 in ranged GETs of at most 8 MiB, four at a time, each answer must be
 exactly the range asked for, and the file must hash to the digest in its
@@ -3713,7 +3713,7 @@ dropped. This works for `EXUVIA_API_TOKEN`, `EXUVIA_EXECUTOR_TOKEN`,
 and `UV_INDEX_<NAME>_PASSWORD` (see "Packages"). Setting both forms to different values, or naming a missing or
 empty file, stops exuvia with an error.
 
-#### Settings
+### Settings
 
 | Env | Default | |
 |---|---|---|
