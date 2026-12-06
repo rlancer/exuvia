@@ -154,7 +154,7 @@ def test_a_project_name_is_one_trimmed_line(backend, tmp_path):
     ws = Workspace(tmp_path / "p")
     ws.set_settings(name="  Spaced out  ")
     assert ws.project.name == "Spaced out"
-    for bad in ("a\nb", "tab\there", "x" * 101):
+    for bad in ("a\nb", "tab\there", "x" * 101, "a\x85b", "\u202eevil"):  # C1 controls and bidi overrides too
         with pytest.raises(ValueError):
             ws.set_settings(name=bad)
     assert ws.project.name == "Spaced out"

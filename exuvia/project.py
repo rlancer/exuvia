@@ -31,7 +31,7 @@ PARAM_TYPES = ("date", "string", "number", "boolean")
 # A project's display name (exuvia.json `name`): what lists and the app bar
 # show. Its id (the folder, the URL) never changes; the name can.
 NAME_MAX = 100
-_NAME_BAD = re.compile(r"[\x00-\x1f\x7f\u2028\u2029]")
+_NAME_BAD = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]")  # controls, line breaks, bidi overrides
 HELPER_DIR = "lib"
 HELPER_MAX_BYTES = 512 * 1024
 _MODULE_PART = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
