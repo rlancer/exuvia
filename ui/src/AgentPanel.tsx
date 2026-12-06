@@ -14,7 +14,8 @@ import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { Text } from "@astryxdesign/core/Text";
 import { Token } from "@astryxdesign/core/Token";
 import { VStack } from "@astryxdesign/core/VStack";
-import { about, API_BASE, api, apiUrl, HUB_PROJECT, streamAgent, type AgentChat, type AgentEvent, type GraphNode } from "./api";
+import { about, API_BASE, api, HUB_PROJECT, streamAgent, type AgentChat, type AgentEvent, type GraphNode } from "./api";
+import { onPageEvent } from "./pageEvents";
 import { chatKey, itemsOf, type Item } from "./chat";
 import { AgentMcpDialog } from "./AgentMcp";
 import { IconChevronRight, IconClock, IconFolder, IconPlug, IconPlus, IconSliders, IconSpark } from "./icons";
@@ -284,33 +285,48 @@ export const SidePanel = forwardRef<
 
   /**
    * Follow a turn that is already running in conversation `id` (started
-   * before a reload, or in another tab) through the project's event stream,
-   * then redraw the conversation from what was saved once it ends.
+   * before a reload, or in another tab) through the page's event stream
+   * (pageEvents.ts: the one App.tsx holds, not one of its own), then redraw
+   * the conversation from what was saved once it ends.
    */
   const follow = (id: string) => {
     const ctrl = new AbortController();
     abort.current = ctrl;
     setBusy(true);
     setThinking(true);
-    const es = new EventSource(apiUrl("/api/events"));
+    const redraw = () =>
+      api
+        .agentChat(id)
+        .then((t) => session.current === id && setItems(itemsOf(t.events)))
+        .catch(() => {});
     const end = () => {
-      es.close();
+      off();
       if (abort.current === ctrl) abort.current = null;
       setBusy(false);
       setThinking(false);
     };
-    ctrl.signal.addEventListener("abort", end);
-    es.onmessage = (m) => {
-      const e = JSON.parse(m.data);
-      if (e.type !== "agent_event" || e.session_id !== id || ctrl.signal.aborted) return;
-      if (e.event.type === "done") {
-        end();
+    const off = onPageEvent((e) => {
+      if (ctrl.signal.aborted) return;
+      // The stream (re)opened: the turn may have ended while it was closed (an idle tab lets it go).
+      if (e.type === "hello") {
         api
           .agentChat(id)
-          .then((t) => session.current === id && setItems(itemsOf(t.events)))
+          .then((t) => {
+            if (t.running || ctrl.signal.aborted) return;
+            end();
+            if (session.current === id) setItems(itemsOf(t.events));
+          })
           .catch(() => {});
-      } else onEvent(e.event as AgentEvent);
-    };
+        return;
+      }
+      if (e.type !== "agent_event" || e.session_id !== id) return;
+      const ev = e.event as AgentEvent;
+      if (ev.type === "done") {
+        end();
+        redraw();
+      } else onEvent(ev);
+    });
+    ctrl.signal.addEventListener("abort", end);
   };
 
   /** Open a saved conversation: its transcript, and its turn if one is running. */

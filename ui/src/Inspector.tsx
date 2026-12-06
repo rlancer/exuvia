@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { unifiedMergeView } from "@codemirror/merge";
-import { colorVars, radiusVars, spacingVars, textSizeVars, typographyVars } from "@astryxdesign/core/theme/tokens.stylex";
+import { colorVars, spacingVars, textSizeVars, typographyVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
@@ -17,25 +17,28 @@ import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { Text } from "@astryxdesign/core/Text";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
-import { api, ApiError, type Column, type GraphNode, type Post, type RunRow } from "./api";
+import { api, ApiError, type GraphNode, type Post, type RunRow } from "./api";
 import { isSaveConflict, names, savedBy, type PresenceSession, type SaveConflict } from "./presence";
 import { useMe } from "./useMe";
 import { ago, dur, fmtNum, until } from "./util";
-import { IconChevronRight, IconClock, IconPlay, IconRerun, IconSpark, IconTrash, MOD } from "./icons";
+import { IconClock, IconPlay, IconRerun, IconSpark, IconTrash, MOD } from "./icons";
 import { failed } from "./toast";
 import { HistoryBrowser } from "./History";
 import { useAccess } from "./Access";
-import { codeGroup, DownloadMenu, outputGroups, tableItems } from "./Export";
-import { nodeExportUrl, saveQuery, saveUrl } from "./download";
+import { codeGroup, DownloadMenu, outputGroups } from "./Export";
+import { nodeExportUrl, saveUrl } from "./download";
 import { CodeEditor } from "./ui/CodeEditor";
 import { language } from "./lang";
-import { chartedPart, DatasetSummary, DataTable, NodeChart, OutputPicker, useNodePreview, useOutputPart, useTableStats } from "./NodeOutput";
-import { OutputChartPick, OutputRows, QUERY, useOutputTable } from "./OutputTable";
+import { chartedPart, DatasetSummary, NodeChart, OutputPicker, useNodePreview, useOutputPart, useTableStats } from "./NodeOutput";
+import { OutputChartPick, OutputRows, useOutputTable } from "./OutputTable";
 import { PAGE_ROWS } from "./rowWindow";
 import { StateDot, statusOf, statusText } from "./ui/state";
-import { useColorMode } from "./theme/colorMode";
+import { CollapseInspector } from "./Overview";
 
 type Tab = "code" | "data" | "runs" | "history";
+
+/** A node's "timeline" events: how many there have been, and the run the last one was for. */
+export type Posted = { n: number; run: string | null };
 
 /**
  * The pane of the selected node. From the top: what it is (its name and
@@ -47,8 +50,8 @@ export function Inspector(props: {
   node: GraphNode;
   nodes: GraphNode[];
   logs: Record<string, string>;
-  /** Goes up each time a run's posts are kept, which is after the run has finished. */
-  postTick: number;
+  /** This node's posts kept: each time a run of it posts, which is after the run has finished. */
+  posted?: Posted;
   dark: boolean;
   onDeleted: () => void;
   onAskAI: (prompt: string) => void;
@@ -67,7 +70,7 @@ export function Inspector(props: {
   /** Whether the Code tab has unsaved edits, for the others to see. */
   onEditing?: (editing: boolean) => void;
 }) {
-  const { node, logs, postTick, dark, onDeleted, onAskAI, onInstall, installing } = props;
+  const { node, logs, posted, dark, onDeleted, onAskAI, onInstall, installing } = props;
   // A viewer of a shared project reads the node but changes nothing (sharing.py).
   const { canEdit } = useAccess();
   const aiEnabled = props.aiEnabled && canEdit;
@@ -470,7 +473,7 @@ export function Inspector(props: {
           </div>
         )}
         {tab === "data" && <DataTab node={node} dark={dark} canPrompt={aiEnabled} />}
-        {tab === "runs" && <RunsTab node={node} logs={logs} postTick={postTick} />}
+        {tab === "runs" && <RunsTab node={node} logs={logs} posted={posted} />}
         {tab === "history" && (
           <HistoryBrowser
             filter={{ node: node.name }}
@@ -620,7 +623,7 @@ function postedText(posts: Post[]): string {
   return `Posted “${first.trim().slice(0, 80)}”${more}${view}${hidden}`;
 }
 
-function RunsTab({ node, logs, postTick }: { node: GraphNode; logs: Record<string, string>; postTick: number }) {
+function RunsTab({ node, logs, posted }: { node: GraphNode; logs: Record<string, string>; posted?: Posted }) {
   const [runs, setRuns] = useState<RunRow[]>([]);
   const [sel, setSel] = useState<string | null>(null);
   const [detail, setDetail] = useState<RunRow | null>(null);
@@ -632,8 +635,9 @@ function RunsTab({ node, logs, postTick }: { node: GraphNode; logs: Record<strin
     });
   }, [node.name, tick]);
   // What each run posted to the timeline (exuvia.post), by hand or not. A run's posts are kept after it
-  // has finished, with a line in its log, so they are read again when that happens (postTick), not only
-  // when the run ends: the node's own "posted" doesn't move for a post of a run by hand.
+  // has finished, with a line in its log, so they are read again when that happens (`posted`: a post of
+  // this node, not of another), not only when the run ends: the node's own "posted" doesn't move for a
+  // post of a run by hand.
   const [posts, setPosts] = useState<Map<string, Post[]>>(new Map());
   useEffect(() => {
     let live = true;
@@ -649,11 +653,14 @@ function RunsTab({ node, logs, postTick }: { node: GraphNode; logs: Record<strin
     return () => {
       live = false;
     };
-  }, [node.name, tick, postTick]);
+  }, [node.name, tick, posted?.n]);
+  // The picked run's detail, read again only when that run changed: its status, or a post of its own kept.
+  const selStatus = runs.find((r) => r.id === sel)?.status;
+  const selPosted = posted && posted.run === sel ? posted.n : 0;
   useEffect(() => {
     if (sel) api.runDetail(sel).then(setDetail);
     else setDetail(null);
-  }, [sel, tick, postTick]);
+  }, [sel, selStatus, selPosted]);
   if (!runs.length)
     return (
       <div {...stylex.props(styles.center)}>
@@ -727,138 +734,6 @@ function RunsTab({ node, logs, postTick }: { node: GraphNode; logs: Record<strin
     </div>
   );
 }
-
-/**
- * The pane with no node selected: a query over the nodes' outputs, and the
- * runs of the whole graph, newest first.
- */
-/** The inspector's own control to fold it away: toward the edge it folds to. */
-function CollapseInspector({ onCollapse, down }: { onCollapse: () => void; down?: boolean }) {
-  return (
-    <IconButton
-      variant="ghost"
-      label="Collapse the inspector"
-      tooltip="Collapse the inspector"
-      icon={<span {...stylex.props(styles.chevron, down && styles.chevronDown)}><IconChevronRight /></span>}
-      onClick={onCollapse}
-    />
-  );
-}
-
-export function Overview(props: { nodes: GraphNode[]; onSelect: (n: string) => void; onCollapse?: () => void; down?: boolean }) {
-  const [dark] = useColorMode();
-  const [q, setQ] = useState("");
-  const firstTable = props.nodes.find((n) => n.output_kind === "table")?.name;
-  useEffect(() => {
-    if (!q && firstTable) setQ(`select * from ${firstTable} limit 100`);
-  }, [firstTable, q]);
-  const [res, setRes] = useState<{ columns: Column[]; rows: unknown[][] } | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const [runs, setRuns] = useState<RunRow[]>([]);
-  const tick = props.nodes.map((n) => n.last_run?.id + ":" + n.last_run?.status).join();
-  useEffect(() => {
-    api.recentRuns().then(setRuns);
-  }, [tick]);
-  const exec = async () => {
-    setErr(null);
-    try {
-      setRes(await api.query(q));
-    } catch (e) {
-      setErr((e as Error).message);
-      setRes(null);
-    }
-  };
-  return (
-    <div {...stylex.props(styles.overview)}>
-      <section {...stylex.props(styles.section)}>
-        <div {...stylex.props(styles.sectionHead)}>
-          <Heading level={4} accessibilityLevel={3}>
-            Query outputs
-          </Heading>
-          {props.onCollapse && <CollapseInspector onCollapse={props.onCollapse} down={props.down} />}
-        </div>
-        <div
-          {...stylex.props(styles.query)}
-          onKeyDownCapture={(e) => {
-            if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-              e.preventDefault();
-              e.stopPropagation();
-              exec();
-            }
-          }}
-        >
-          <CodeEditor value={q} onChange={setQ} dark={dark} activeLine={false} extensions={QUERY} />
-        </div>
-        <div {...stylex.props(styles.queryRow)}>
-          <Button size="sm" variant="primary" label="Run query" onClick={exec} />
-          <DownloadMenu
-            small
-            align="left"
-            label="Download"
-            title="Download the query's whole result"
-            disabled={!q.trim()}
-            groups={[{ title: "Whole result", items: tableItems((f) => saveQuery(q, f)) }]}
-          />
-          <Text type="supporting" color="secondary">
-            DuckDB · every table node is a view · {MOD}Enter
-          </Text>
-        </div>
-        {err && (
-          <Banner
-            status="error"
-            title={
-              <Text type="code" wordBreak="break-word" xstyle={styles.pre}>
-                {err}
-              </Text>
-            }
-          />
-        )}
-        {res && (
-          <div {...stylex.props(styles.result)}>
-            <DataTable columns={res.columns} rows={res.rows} />
-          </div>
-        )}
-      </section>
-      <section {...stylex.props(styles.section)}>
-        <Heading level={4} accessibilityLevel={3}>
-          Recent runs
-        </Heading>
-        {runs.length ? (
-          <div {...stylex.props(styles.recent)}>
-            <List density="compact" hasDividers>
-              {runs.slice(0, 25).map((r) => (
-                <ListItem
-                  key={r.id}
-                  onClick={() => props.onSelect(r.node)}
-                  startContent={<StateDot state={r.status} />}
-                  label={
-                    <Text maxLines={1}>
-                      <Text type="code" weight="medium">
-                        {r.node}
-                      </Text>{" "}
-                      <Text color="secondary">
-                        · {r.status} · {r.trigger}
-                        {r.started_by ? ` · ${r.started_by}` : ""}
-                      </Text>
-                    </Text>
-                  }
-                  endContent={
-                    <Text type="supporting" color="secondary" hasTabularNumbers textWrap="nowrap">
-                      {ago(r.queued_at)}
-                    </Text>
-                  }
-                />
-              ))}
-            </List>
-          </div>
-        ) : (
-          <EmptyState isCompact title="No runs yet" description="Run a node and it shows here." />
-        )}
-      </section>
-    </div>
-  );
-}
-
 
 const rule = {
   borderBottomWidth: "1px",
@@ -969,44 +844,5 @@ const styles = stylex.create({
   },
   // A row's own padding and this one put its dot on the title's line.
   runs: { flexShrink: 0, maxHeight: "45%", overflow: "auto", paddingInline: spacingVars["--spacing-2"], ...rule },
-  // In the overview the rows reach into the pane's padding, so their dots are on the headings' line.
-  recent: { marginInline: `calc(${spacingVars["--spacing-2"]} * -1)` },
   logHead: { minHeight: "36px", paddingBlock: spacingVars["--spacing-1"] },
-  overview: {
-    display: "flex",
-    flexDirection: "column",
-    gap: spacingVars["--spacing-6"],
-    flexGrow: 1,
-    minWidth: 0,
-    minHeight: 0,
-    overflow: "auto",
-    padding: spacingVars["--spacing-4"],
-  },
-  section: { display: "flex", flexDirection: "column", gap: spacingVars["--spacing-2"], minWidth: 0 },
-  sectionHead: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: spacingVars["--spacing-2"] },
-  chevron: { display: "block" },
-  chevronDown: { transform: "rotate(90deg)" },
-  // The query box: an editor a few lines tall, which its corner drags taller.
-  query: {
-    display: "flex",
-    flexDirection: "column",
-    height: "96px",
-    minHeight: "64px",
-    maxHeight: "50vh",
-    overflow: "hidden",
-    resize: "vertical",
-    borderWidth: "1px",
-    borderStyle: "solid",
-    borderColor: { default: colorVars["--color-border-emphasized"], ":focus-within": colorVars["--color-accent"] },
-    borderRadius: radiusVars["--radius-element"],
-  },
-  queryRow: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: spacingVars["--spacing-2"] },
-  result: {
-    maxHeight: "340px",
-    overflow: "auto",
-    borderWidth: "1px",
-    borderStyle: "solid",
-    borderColor: colorVars["--color-border"],
-    borderRadius: radiusVars["--radius-element"],
-  },
 });
