@@ -6,6 +6,7 @@
  */
 import { createElement, useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { DataType, tableFromIPC, type Table } from "apache-arrow";
+import { decimal, integer } from "../numbers";
 import {
   NO_ACTIONS,
   openTarget,
@@ -238,34 +239,6 @@ function when(ms: unknown, kind: "date" | "naive" | "utc"): unknown {
   const iso = new Date(ms).toISOString(); // 2024-09-25T13:05:07.123Z
   // A date is its day; a timestamp without a time zone is a wall-clock time, so no "Z".
   return kind === "date" ? iso.slice(0, 10) : kind === "naive" ? iso.slice(0, -1) : iso;
-}
-
-const SAFE_MAX = BigInt(Number.MAX_SAFE_INTEGER);
-const SAFE_MIN = BigInt(Number.MIN_SAFE_INTEGER);
-
-/** An integer as a number when it is one exactly (within the safe range), else its digits. */
-function integer(v: bigint): number | string {
-  return v <= SAFE_MAX && v >= SAFE_MIN ? Number(v) : `${v}`;
-}
-
-/**
- * A decimal from Arrow (its words, least significant first, two's
- * complement unless `unsigned`) as a number when it is one exactly, else
- * its digits. Not Arrow's own `toString`/`toJSON`, which leave out the
- * scale (`"150"` for 1.50) and put quotes inside the string (`"\"3\""`).
- */
-function decimal(words: unknown, scale: number, unsigned: boolean): unknown {
-  if (!(words instanceof Uint32Array)) return words;
-  let v = 0n;
-  for (let i = words.length - 1; i >= 0; i--) v = (v << 32n) | BigInt(words[i]);
-  const bits = BigInt(32 * words.length);
-  if (!unsigned && v >> (bits - 1n)) v -= 1n << bits;
-  if (scale <= 0) return integer(scale < 0 ? v * 10n ** BigInt(-scale) : v);
-  const digits = `${v < 0n ? -v : v}`.padStart(scale + 1, "0");
-  const text = `${v < 0n ? "-" : ""}${digits.slice(0, -scale)}.${digits.slice(-scale)}`;
-  const n = Number(text);
-  // A double that gives the same decimal back at its scale is that decimal.
-  return n.toFixed(scale) === text ? n : text;
 }
 
 /** The DuckDB type of each column, from the `exuvia` metadata the server's Arrow stream carries. */
