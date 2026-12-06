@@ -1252,20 +1252,24 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
     async def cascade_from(body: CascadeReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         """Run what is downstream of all of ``nodes`` at once, as their own
         new outputs would have: one cascade after several related pushes
-        made with ``cascade=false``. Fresh nodes are served from cache.
+        made with ``cascade=false``. ``cascade`` lists the nodes it started,
+        ``up_to_date`` those downstream that were fresh and are left alone.
         ``wait`` (seconds) waits for it and reports as ``POST /api/run``
         does."""
         ws = ctx.ws
-        if not body.nodes:
+        nodes = list(dict.fromkeys(body.nodes))
+        if not nodes:
             raise HTTPException(400, "name the nodes to cascade from")
-        for n in body.nodes:
+        for n in nodes:
             _need(ws, n)
         params = resolve_params(ws, body.params)
         try:
-            targets, task = ws.cascade_from(body.nodes, params)
+            targets, task, up_to_date = ws.cascade_from(nodes, params)
         except KeyError as e:
             raise HTTPException(404, str(e.args[0])) from e
-        out: dict[str, Any] = {"ok": True, "nodes": body.nodes, "cascade": targets, "params": params}
+        out: dict[str, Any] = {
+            "ok": True, "nodes": nodes, "cascade": targets, "up_to_date": up_to_date, "params": params,
+        }
         if body.wait is None or task is None:
             return out
         finals = await _await_run(task, body.wait)

@@ -215,7 +215,8 @@ def cascade_from(
     """Run what is downstream of all of ``nodes`` on the exuvia at ``url``,
     in one cascade (``POST /api/cascade``): after pushing them with
     ``cascade=False``. ``wait``: seconds to wait for it, to have its report.
-    Returns the server's answer (``cascade``: the nodes it runs)."""
+    Returns the server's answer (``cascade``: the nodes it runs;
+    ``up_to_date``: those downstream already fresh, left alone)."""
     from .remote import Unreachable
 
     body: dict[str, Any] = {"nodes": list(nodes)}
@@ -255,7 +256,8 @@ def push_many(
     """Push several related push nodes' outputs (``{node: value}``, each
     value as for ``push``), then cascade once from all of them, so nothing
     downstream runs on half-updated inputs. Returns ``{"runs": {node: run},
-    "cascade": [the nodes downstream it started]}``. A push that fails
+    "cascade": [the nodes downstream it started], "up_to_date": [those
+    downstream that were already fresh]}``. A push that fails
     raises PushError before the cascade, naming the ones already recorded:
     push again (unchanged data makes the same output and costs nothing)."""
     if not values:
@@ -269,7 +271,7 @@ def push_many(
             done = f" ({', '.join(runs)} already pushed, nothing cascaded)" if runs else ""
             raise PushError(f"{node}: {e}{done}") from None
     answer = cascade_from(url, list(runs), params=params, token=token, allow_http=allow_http)
-    return {"runs": runs, "cascade": answer.get("cascade", [])}
+    return {"runs": runs, "cascade": answer.get("cascade", []), "up_to_date": answer.get("up_to_date", [])}
 
 
 def cancel_run(url: str, run_id: str, *, token: str | None = None, allow_http: bool = False) -> None:

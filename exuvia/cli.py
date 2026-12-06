@@ -328,6 +328,7 @@ def cmd_push(args: argparse.Namespace) -> None:
         return f"{run['rows']} rows" if run.get("rows") is not None else run.get("kind") or "output"
 
     kw = {"params": _cli_params(args.param) or None, "note": args.note, "allow_http": args.allow_http}
+    fresh: list[str] = []
     try:
         if len(files) == 1:
             run = push(args.url, args.node, args.file, cascade=not args.no_cascade, **kw)
@@ -339,6 +340,7 @@ def cmd_push(args: argparse.Namespace) -> None:
             else:
                 done = push_many(args.url, files, **kw)
                 runs, started = done["runs"], done["cascade"]
+                fresh = done.get("up_to_date") or []
     except PushError as e:
         raise SystemExit(str(e)) from None
     for node, run in runs.items():
@@ -347,6 +349,8 @@ def cmd_push(args: argparse.Namespace) -> None:
         print("nothing downstream was started (--no-cascade)")
     elif started:
         print(f"cascading to {', '.join(started)}")
+    elif fresh:
+        print(f"nothing downstream to run: {', '.join(fresh)} already up to date")
 
 
 def cmd_cancel(args: argparse.Namespace) -> None:

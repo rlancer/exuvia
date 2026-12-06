@@ -285,7 +285,7 @@ def test_pushes_held_from_the_cascade_then_cascaded_once(tmp_path):
 
     async def cascade():
         ws.bus.bind(asyncio.get_running_loop())
-        targets, task = ws.cascade_from(["lookup_a", "lookup_b", "facts"])
+        targets, task, _ = ws.cascade_from(["lookup_a", "lookup_b", "facts"])
         return targets, await task
 
     targets, finals = asyncio.run(cascade())
@@ -311,7 +311,16 @@ def test_the_api_holds_a_push_and_cascades_from_several(tmp_path):
         assert r.status_code == 200, r.text
         body = r.json()
         assert body["ok"] and body["cascade"] == ["joined", "summary"] and body["running"] is False
-        assert body["runs"] == {"joined": "success", "summary": "success"}
+        assert body["runs"] == {"joined": "success", "summary": "success"} and body["up_to_date"] == []
+        # Again, with nothing new: the answer says nothing started and why (#383).
+        r = client.post("/api/cascade", json={"nodes": ["lookup_a", "lookup_a"], "wait": 10}).json()
+        assert r["ok"] and r["nodes"] == ["lookup_a"] and r["cascade"] == []
+        assert r["up_to_date"] == ["joined", "summary"]
+        # Only what is stale runs: summary is taken in because joined is.
+        client.post("/api/nodes/facts/push", content=parquet(frame(3)), headers=PARQUET, params={"cascade": "false"})
+        r = client.post("/api/cascade", json={"nodes": ["lookup_a", "facts"], "wait": 60}).json()
+        assert r["cascade"] == ["joined", "summary"] and r["up_to_date"] == []
+        assert r["runs"] == {"joined": "success", "summary": "success"}
 
         assert client.post("/api/cascade", json={"nodes": []}).status_code == 400
         assert client.post("/api/cascade", json={"nodes": ["nope"]}).status_code == 404
@@ -357,6 +366,17 @@ def test_push_many_from_python_and_the_command_line(served, tmp_path):
     assert out.returncode == 0, out.stderr
     assert out.stdout.splitlines()[-1] == "cascading to joined, summary"
     assert out.stdout.startswith("pushed lookup_a: 5 rows") and "pushed facts: 7 rows" in out.stdout
+    # The same data again changes nothing, and says so (#383), once the
+    # cascade above is over (a node still running is not up to date yet).
+    from exuvia.pushing import cascade_from
+
+    assert cascade_from(url, ["lookup_a", "facts"], token=TOKEN, wait=60)["running"] is False
+    out = subprocess.run([sys.executable, "-m", "exuvia.cli", "push", *files, "--url", url],
+                         capture_output=True, text=True, env=env)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.splitlines()[-1] == "nothing downstream to run: joined, summary already up to date"
+    again = exuvia.push_many(url, {"lookup_a": files[1], "facts": files[3]}, token=TOKEN)
+    assert again["cascade"] == [] and again["up_to_date"] == ["joined", "summary"]
     out = subprocess.run([sys.executable, "-m", "exuvia.cli", "push", *files[:2], "--url", url, "--no-cascade"],
                          capture_output=True, text=True, env=env)
     assert out.returncode == 0 and "nothing downstream was started" in out.stdout

@@ -832,7 +832,10 @@ exuvia push model_scores scores.csv --url https://exuvia.example.com/p/research 
   data makes the same output and costs nothing. Until the cascade, the
   nodes downstream show `stale` and keep their last output, all built from
   the earlier inputs. A push's answer lists the nodes downstream it started
-  (`cascade`), and `POST /api/run` names, for each node it found `cached`,
+  (`cascade`); `POST /api/cascade` and `push_many` list those too, and
+  those downstream that were already up to date and left alone
+  (`up_to_date`), so pushing unchanged data starts nothing and says so.
+  `POST /api/run` names, for each node it found `cached`,
   the run that made its output (`cached: {node: {output_from, trigger,
   finished}}`): a cascade that has just rebuilt it, say.
 - **Licences.** Licensed data usually comes with limits on who else may see
@@ -4769,7 +4772,7 @@ headlessly or iframe the UI:
 | `POST /api/nodes` | create from a template |
 | `POST /api/nodes/{name}/run` | run a node; `{"wait": seconds}` waits and returns the same report the agent's `run_node` gets (status, error + log tail, or schema, rows and first rows; `running: true` if still going) |
 | `POST /api/nodes/{name}/push` | upload a push node's output: Parquet or JSON as the body, `?params=` a JSON object, `?note=` a line for the log, `?cascade=false` to start nothing downstream (see [Push nodes](#push-nodes-data-from-someones-desktop)); `cascade` in the answer lists what it started; 422 when the data can't be read |
-| `POST /api/cascade` | `{"nodes": [...], "params": {...}, "wait": seconds}`: run what is downstream of all the named nodes in one cascade, after pushing them with `?cascade=false`; with `wait`, reports as `POST /api/run` does |
+| `POST /api/cascade` | `{"nodes": [...], "params": {...}, "wait": seconds}`: run what is downstream of all the named nodes in one cascade, after pushing them with `?cascade=false`: `cascade` lists what it started, `up_to_date` what was already fresh; with `wait`, reports as `POST /api/run` does |
 | `POST /api/run` | bring the graph (or named nodes) up to date for a parameter set (`wait` as above: per-node status and each failure's error + log tail; `cached` names the run that made each output found current); `force: true` re-runs them even when fresh |
 | `GET /api/guide` | the agent's instructions for this project (conventions, parameters, project notes) and its tools with their input schemas, for an outside agent writing nodes over HTTP |
 | `POST /api/tools/{name}` | run one of those tools with the body as its input, as the agent would: `{"ok", "text", ...}`. A failed tool or a rejected input is still a 200 with `ok: false` and `text` saying why; an unknown tool is a 404. `exuvia mcp --url` relays MCP tool calls here (see "MCP") |

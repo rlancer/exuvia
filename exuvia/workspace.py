@@ -1789,27 +1789,33 @@ class Workspace:
             self._finish(run_id, name, key, status="success", **fields)
         started: list[str] = []
         if cascade and (prev is None or prev["artifact_id"] != fields["artifact_id"]):
-            started, _ = self.cascade_from([name], params)
+            started, _, _ = self.cascade_from([name], params)
         return {**(self.store.run(run_id) or {}), "cascade": started}
 
     def cascade_from(
         self, names: list[str], params: dict[str, Any] | None = None
-    ) -> tuple[list[str], asyncio.Task[Any] | None]:
+    ) -> tuple[list[str], asyncio.Task[Any] | None, list[str]]:
         """Start one cascade from all of ``names`` together: every node
         downstream of any of them that cascades, in one run, as a push or a
-        run does from one node. What is already fresh is served from cache,
-        so naming a node whose output did not change costs nothing. Returns
-        the nodes the run takes in, and its task (None when there are none).
+        run does from one node. Only what is not fresh runs, so naming a
+        node whose output did not change costs nothing. Returns the nodes the
+        run takes in, its task (None when there are none), and the nodes
+        downstream that were already up to date and are left as they are.
         KeyError: no such node."""
         self.graph = self.project.load()
         for name in names:
             if name not in self.graph.nodes:
                 raise KeyError(f"no node named {name}")
         downstream = sorted(self._cascade_set(list(names)) - set(names))
-        if not downstream:
-            return [], None
-        task = self.spawn(self.run(downstream, params=params, trigger="cascade", pull_upstream=False, cascade=False))
-        return downstream, task
+        status = self.status(params) if downstream else {}
+        # As run() plans: a fresh node is left alone (one below a stale node
+        # is stale too, so it is taken in).
+        targets = [n for n in downstream if status[n]["state"] != "fresh"]
+        up_to_date = [n for n in downstream if n not in targets]
+        if not targets:
+            return [], None, up_to_date
+        task = self.spawn(self.run(targets, params=params, trigger="cascade", pull_upstream=False, cascade=False))
+        return targets, task, up_to_date
 
     async def _wait_to_retry(self, run_id: str, delay: float) -> bool:
         """Sleep before a retry. False when the run was cancelled meanwhile."""
