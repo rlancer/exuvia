@@ -22,7 +22,6 @@ import re
 import tempfile
 import time as _time
 from contextlib import asynccontextmanager, suppress
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 from urllib.parse import urlsplit
@@ -47,6 +46,7 @@ from .project import NODE_NAME, PARAM_TYPES, _hash as project_hash, coerce_param
 from .pushing import format_of, max_bytes
 from .report import graph_report, node_report
 from .runners import Broker, RunnerError
+from .routes_base import Ctx, EnvVarReq, FileWrite, _need, _origin
 from .groups import open_groups
 from .http_util import (
     ARTIFACT_KINDS, ARTIFACT_MEDIA_TYPES, FastJSON, arrow_response, need_partitioned, partition_range, query_params,
@@ -57,7 +57,7 @@ from .store import clean_origin
 from .agent_mcp import CALLBACK_PATH, McpServers, finish_sign_in, open_mcp_servers, private_allowed, probe, sign_in
 from .agent_mcp import enabled as agent_mcp_enabled
 from .users import UserStore, looks_like_token, open_users
-from .workspace import SCHEDULER, Workspace, acting_as
+from .workspace import SCHEDULER, Workspace
 
 STATIC = Path(__file__).parent / "static"
 RUN_WAIT_MAX = 300.0
@@ -133,17 +133,6 @@ class TagCreate(BaseModel):
     name: str
     message: str | None = None
     revision: str | None = None  # a revision id; the code now when left out
-
-
-async def _origin(request: Request) -> Any:
-    """Code changed by this request is recorded as ``X-Exuvia-Origin``'s
-    (a host can say ``ui`` or ``mcp``), or as ``api``."""
-    with acting_as(request.headers.get("x-exuvia-origin") or "api"):
-        yield
-
-
-class FileWrite(BaseModel):
-    source: str
 
 
 class FileSave(FileWrite):
@@ -257,12 +246,6 @@ class ParamReq(BaseModel):
     description: str = ""
 
 
-class EnvVarReq(BaseModel):
-    # None keeps the saved value (making a plain variable secret).
-    value: str | None = None
-    secret: bool = True
-
-
 class SettingsReq(BaseModel):
     name: str | None = None
     timezone: str | None = None
@@ -372,14 +355,6 @@ class TemplateApply(BaseModel):
 
 class ProjectRename(BaseModel):
     name: str  # the display name; empty: back to the id
-
-
-@dataclass
-class Ctx:
-    """One loaded project: its workspace and its agent."""
-
-    ws: Workspace
-    agent: Agent
 
 
 def _sse(event: dict[str, Any]) -> str:
@@ -532,10 +507,6 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
     """Every route that acts on one project. Mounted at ``/api`` for a single
     project and at ``/p/{project}/api`` in a hub."""
     r = APIRouter(dependencies=[Depends(_origin)])
-
-    def _need(ws: Workspace, name: str) -> None:
-        if name not in ws.graph.nodes and ws.project.path_for(name) is None:
-            raise HTTPException(404, f"no node named {name}")
 
     @r.get("/config")
     def config(ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
