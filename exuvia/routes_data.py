@@ -234,7 +234,10 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
             partition_range(partitions),
         )
 
-    @r.api_route("/artifacts/{node}/{filename}", methods=["GET", "HEAD"], response_model=None)
+    # HEAD as a route of its own: FastAPI names a route of two methods after
+    # one picked from a set, so its operation id changed from start to start.
+    @r.head("/artifacts/{node}/{filename}", response_model=None)
+    @r.get("/artifacts/{node}/{filename}", response_model=None)
     def artifact(node: str, filename: str, ctx: Ctx = Depends(get_ctx)) -> FileResponse:
         """The stored file of one output, ``<artifact_id>.parquet``,
         ``<artifact_id>.json`` or ``<artifact_id>.zip`` (several outputs),
@@ -254,7 +257,8 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
             headers={"Cache-Control": "private, max-age=31536000, immutable", "ETag": f'"{artifact_id}"'},
         )
 
-    @r.api_route("/artifacts/{node}/{artifact_id}/{filename}", methods=["GET", "HEAD"], response_model=None)
+    @r.head("/artifacts/{node}/{artifact_id}/{filename}", response_model=None)
+    @r.get("/artifacts/{node}/{artifact_id}/{filename}", response_model=None)
     def artifact_part(node: str, artifact_id: str, filename: str, ctx: Ctx = Depends(get_ctx)) -> FileResponse:
         """One part of an output with several (``<artifact_id>.zip``), as a
         file of its own: ``<part>.parquet`` or ``<part>.json``. Cached like

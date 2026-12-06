@@ -59,7 +59,6 @@ from .users import open_users
 from .workspace import SCHEDULER, Workspace
 
 STATIC = Path(__file__).parent / "static"
-# Stored output files by extension (see runner.save_artifact), and how each is served.
 
 
 class PresenceReq(BaseModel):

@@ -99,6 +99,20 @@ def test_questions_about_recent_features_find_their_section():
         assert ok and best in first, (query, first)
 
 
+def test_a_plural_in_ies_finds_its_word_in_y():
+    # site/src/lib/search.ts stems and matches the same way, to rank the same.
+    stems = {w: docs._stem(w) for w in ("copies", "copied", "copying", "copy", "entries", "series", "dies", "ties")}
+    assert stems == {
+        "copies": "copy", "copied": "copy", "copying": "copy", "copy": "copy", "entries": "entry",
+        "series": "sery", "dies": "dies", "ties": "ties",  # too short to stem: a 4-letter word is kept as typed
+    }
+    copy = docs._pattern("copy")
+    assert all(copy.search(w) for w in ("copy", "copies", "copied")) and not copy.search("scope")
+    assert docs._pattern("sery").search("a time series") and docs._pattern("dies").search("it dies")
+    ok, text = docs.tool({"query": "copies of a project"})
+    assert ok and re.findall(r"^## (.+)$", text, flags=re.MULTILINE)[0].endswith("> Copying a project")
+
+
 def test_bad_input_comes_back_to_the_model():
     assert docs.tool({"query": "the of"}) == (False, "INVALID_INPUT: `query` needs words to search for")
     ok, text = docs.tool({"topic": "Views", "query": "react"})
