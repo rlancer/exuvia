@@ -69,6 +69,71 @@ def test_wide_rows_are_cut_to_whole_rows_and_say_so(tmp_path):
     assert ok and len(text) <= 12000 and note.startswith(f"(the first {len(json.loads(rows))} of 50+ rows: they are wide")
 
 
+def _cut(text: str) -> tuple[object, str]:
+    """A cut answer's JSON, which must parse, and the note after it."""
+    body, note = text.rsplit("\n", 1)
+    return json.loads(body), note
+
+
+def test_fit_cuts_any_answer_to_whole_json_and_says_what_it_left_out():
+    from exuvia.agent import _fit
+
+    rows = [{"i": i, "text": "x" * 90} for i in range(500)]
+    got, note = _cut(_fit(rows, 5000, "ask for less"))
+    assert 0 < len(got) < 500 and got == rows[: len(got)]
+    assert note == f"(cut to fit 5000 characters: `the answer` to its first {len(got)} of 500 items. For the rest, ask for less)"
+
+    run = {"status": "running", "log_tail": "".join(f"line {i}\n" for i in range(5000)), "runs": {"a": "queued"}}
+    text = _fit(run, 3000)
+    got, note = _cut(text)
+    assert len(text) <= 3000 and got["runs"] == {"a": "queued"} and got["log_tail"].endswith("line 4999\n")
+    assert got["log_tail"].startswith("…") and "`log_tail` to its last" in note
+
+    # One item too large itself: cut inside it, not to nothing.
+    one = [{"name": "a", "description": "y" * 20000}]
+    text = _fit(one, 2000)
+    got, note = _cut(text)
+    assert len(text) <= 2000 and got[0]["name"] == "a" and got[0]["description"].startswith("yyy")
+    assert "`[0].description` to its first" in note
+    assert _fit({"a": 1}, 10) == '{"a": 1}'
+
+
+def test_every_tool_answer_is_whole_json_or_says_where_it_was_cut(tmp_path, monkeypatch):
+    """A long JSON answer of any tool is cut to whole items within
+    TOOL_ANSWER_MAX, with a word on how to read the rest; read_timeline
+    shows the posts that fit and pages on from them."""
+    from exuvia import agent as agent_mod
+
+    agent = Agent(Workspace(tmp_path))
+    agent.ws.store.add_posts([
+        {"id": f"p{i}", "run_id": f"r{i}", "node": "n", "seq": 0, "trigger": "schedule", "created_at": 1000.0 - i,
+         "body": "z" * 2000}
+        for i in range(60)
+    ])
+
+    async def go(name, args):
+        return await agent.call_tool(name, args)
+
+    seen, args = [], {"limit": 60}
+    while True:
+        ok, text, _ = asyncio.run(go("read_timeline", args))
+        got = json.loads(text)
+        assert ok and len(text) <= agent_mod.TOOL_ANSWER_MAX and len(got["posts"]) < 60
+        seen += [p["id"] for p in got["posts"]]
+        if not got["more"]:
+            break
+        args = {"limit": 60, "before": got["next_before"]}
+    assert seen == [f"p{i}" for i in range(60)]
+
+    for i in range(20):
+        call(agent, "write_node", {"name": f"n{i}", "kind": "python", "source": SRC.replace("def nums", f"def n{i}")})
+    monkeypatch.setattr(agent_mod, "TOOL_ANSWER_MAX", 700)
+    ok, text, _ = asyncio.run(go("list_nodes", {}))
+    got, note = _cut(text)
+    assert ok and len(text) <= 700 and [n["name"] for n in got] == [f"n{i}" for i in range(len(got))]
+    assert note.startswith("(cut to fit 700 characters: `the answer` to its first") and "read_node" in note
+
+
 def test_failures_come_back_to_the_model(tmp_path):
     agent = Agent(Workspace(tmp_path))
     bad = SRC.replace('return pd.DataFrame({"n": [1, 2, 3]})', "return undefined_name")

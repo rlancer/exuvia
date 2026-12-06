@@ -1116,13 +1116,96 @@ def _leading_rows(rows: list[dict[str, Any]], budget: int) -> list[dict[str, Any
     return kept
 
 
-def _clipped(text: str) -> str:
-    """``text`` within ANSWER_MAX characters, saying where it was cut, so a
-    model never reads JSON that stops mid-value without a word."""
-    if len(text) <= ANSWER_MAX:
+# Longest JSON answer of any tool, in characters (run_node and query_data
+# keep to ANSWER_MAX); a longer one is cut by _fit to whole items.
+TOOL_ANSWER_MAX = 40000
+# How to get what a cut answer left out, by tool.
+CUT_HINTS = {
+    "run_node": "query_data reads the output, read_run the whole log",
+    "list_runs": "ask for a smaller `limit`, or one node's runs with `name`",
+    "read_run": "a smaller `log_lines` shows less of the log",
+    "read_timeline": "ask for a smaller `limit`, or one node or stage, and page back with `before`",
+    "list_nodes": "read_node and query_data show one node at a time",
+    "list_revisions": "read_revision shows one version",
+    "list_packages": "leave out `environment`",
+    "read_tag": "read_tag with `path` shows one file",
+}
+LOG_KEYS = ("log_tail", "log", "printed")  # strings whose end matters more than their start
+
+
+def _largest(holder: dict[str, Any], whole: dict[int, Any]) -> list[Any]:
+    """[size, parent, key, path] of the largest list (not in ``whole``) or
+    long string in ``holder["answer"]``, by its length as JSON; [] if none."""
+    best: list[Any] = []
+
+    def walk(parent: Any, key: Any, path: str) -> None:
+        v = parent[key]
+        if isinstance(v, dict):
+            for k in v:
+                walk(v, k, f"{path}.{k}" if path else str(k))
+            return
+        if isinstance(v, list):
+            for i in range(len(v)):
+                walk(v, i, f"{path}[{i}]")
+            if not v or id(v) in whole:
+                return
+        elif not isinstance(v, str) or len(v) <= 100:
+            return
+        size = len(json.dumps(v))
+        if not best or size > best[0]:
+            best[:] = [size, parent, key, path]
+
+    walk(holder, "answer", "")
+    return best
+
+
+def _fit(value: Any, limit: int, more: str = "") -> str:
+    """``value`` as JSON within ``limit`` characters. One that is longer is cut
+    where it is largest, a list to its first items and a string to its start
+    (a log to its end), until it fits; the JSON stays whole, and a line after
+    it says what was cut and ``more``: how to get the rest. A model never reads
+    JSON that stops mid-value."""
+    text = json.dumps(value, default=str)
+    if len(text) <= limit:
         return text
-    keep = ANSWER_MAX - 80
-    return text[:keep] + f"\n(cut at {keep} of {len(text)} characters)"
+    holder = {"answer": json.loads(text)}  # a copy to cut, of plain values
+    room = limit - 400  # for the note
+    cut: dict[str, list[Any]] = {}  # path -> [kept, of] or [kept, of, "first" | "last"] for a string
+    whole: dict[int, Any] = {}  # lists down to one item too large itself (kept, so ids stay theirs): cut inside it
+    for _ in range(200):
+        excess = len(json.dumps(holder["answer"])) - room
+        best = _largest(holder, whole) if excess > 0 else []
+        if not best:
+            break
+        _, parent, key, path = best
+        path = path or "the answer"
+        v = parent[key]
+        if isinstance(v, list):
+            keep, dropped = len(v), 0
+            while keep > 1 and dropped < excess:
+                keep -= 1
+                dropped += len(json.dumps(v[keep])) + 2
+            if keep == len(v):  # one item, too large itself: cut inside it
+                whole[id(v)] = v
+                continue
+            parent[key] = v[:keep]
+            if keep == 1:
+                whole[id(parent[key])] = parent[key]
+            cut.setdefault(path, [0, len(v)])[0] = keep
+        else:
+            tail = key in LOG_KEYS
+            if path in cut:  # cut before: without its mark
+                v = v[1:] if tail else v[:-1]
+            encoded = len(json.dumps(v))  # escapes make it longer than the string
+            keep = max(int((encoded - excess - 20) * len(v) / encoded), 0)
+            parent[key] = ("…" + v[len(v) - keep:]) if tail else (v[:keep] + "…")
+            cut.setdefault(path, [0, len(v), "last" if tail else "first"])[0] = keep
+    said = [
+        f"`{path}` to its {how[0]} {kept} of {of} characters" if how else f"`{path}` to its first {kept} of {of} items"
+        for path, (kept, of, *how) in cut.items()
+    ]
+    more = f". For the rest, {more}" if more else ""
+    return json.dumps(holder["answer"]) + f"\n(cut to fit {limit} characters: {'; '.join(said)}{more})"
 
 
 def _report_text(report: dict[str, Any]) -> str:
@@ -1143,8 +1226,7 @@ def _report_text(report: dict[str, Any]) -> str:
             if len(shown) < len(h["head"]):
                 h["head_note"] = f"the first {len(shown)} of {len(h['head'])} rows: they are wide; query_data reads more"
                 h["head"] = shown
-        text = json.dumps(report, default=str)
-    return _clipped(text)
+    return _fit(report, ANSWER_MAX, CUT_HINTS["run_node"])
 
 
 def _utc(ts: Any) -> str | None:
@@ -1422,12 +1504,19 @@ class Agent:
         if problem:
             return False, f"INVALID_INPUT: {problem}", {}
         try:
-            return await self._call(name, args, origin)
+            ok, text, extra = await self._call(name, args, origin)
         except Exception as e:  # noqa: BLE001 - surface tool crashes to the model, not the user
             return False, (
                 f"{type(e).__name__}: {e}\n\n(An unexpected error inside exuvia. If your input was valid, "
                 "this is a bug: tell the user and offer to report it with `report_issue`.)"
             ), {}
+        if len(text) > TOOL_ANSWER_MAX and text[:1] in "[{":
+            # A long JSON answer is cut to whole items, saying so, never mid-value.
+            try:
+                text = _fit(json.loads(text), TOOL_ANSWER_MAX, CUT_HINTS.get(name, "ask for less"))
+            except ValueError:
+                pass
+        return ok, text, extra
 
     async def _call(self, name: str, args: dict[str, Any], origin: str = "agent") -> tuple[bool, str, dict[str, Any]]:
         """Returns (ok, text-for-model, ui-extra). Code the tool changes is
@@ -1674,7 +1763,7 @@ class Agent:
             queuing.cancel()
         done, _ = await asyncio.wait({task}, timeout=wait)
         if not done:
-            return True, _clipped(json.dumps(_running_report(ws, target, queued), default=str)), {"node": target}
+            return True, _fit(_running_report(ws, target, queued), ANSWER_MAX, CUT_HINTS["read_run"]), {"node": target}
         ok, report = await node_report(ws, target, params, task.result())
         return ok, _report_text(report), {"node": target}
 
@@ -1764,9 +1853,12 @@ class Agent:
         except KeyError:
             return False, f"no stage named {args.get('stage')}", {}
         posts = [{**p, "created_at": _utc(p["created_at"])} for p in got["posts"]]
-        out = {"posts": posts, "more": got["more"], "hidden_by_hand": 0 if args.get("by_hand") else got["counts"]["by_hand"]}
-        if got["more"] and got["posts"]:
-            out["next_before"] = _cursor(got["posts"][-1]["created_at"])
+        # Long posts: as many whole ones as fit, and the next page starts after them.
+        shown = _leading_rows(posts, TOOL_ANSWER_MAX - 1000) or posts[:1]
+        more = got["more"] or len(shown) < len(posts)
+        out = {"posts": shown, "more": more, "hidden_by_hand": 0 if args.get("by_hand") else got["counts"]["by_hand"]}
+        if more and shown:
+            out["next_before"] = _cursor(got["posts"][len(shown) - 1]["created_at"])
         if not posts:
             out["note"] = "nothing posted yet: a node posts with exuvia.post(markdown, view=...) while it runs"
         return True, json.dumps(out, default=str), {"node": node} if node else {}
