@@ -1,6 +1,6 @@
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import type { Post } from "./api";
-import { byDay, hiddenText, paramsText, triggerText } from "./timelinePosts";
+import { byDay, hiddenText, paramsText, readSeen, seenKey, triggerText, writeSeen } from "./timelinePosts";
 
 const post = (id: string, at: Date): Post => ({
   id, run_id: "r", node: "n", seq: 0, trigger: "schedule", params: {}, started_by: null,
@@ -48,4 +48,31 @@ test("a run's parameters in a line", () => {
   expect(paramsText(null)).toBeNull();
   expect(paramsText({ as_of: "2026-11-25" })).toBe("as_of=2026-11-25");
   expect(paramsText({ as_of: "2026-11-25", top: 5, live: true })).toBe("as_of=2026-11-25, top=5, live=true");
+});
+
+describe("what this browser has seen of a timeline (#413)", () => {
+  const store = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, v),
+    removeItem: (k: string) => void store.delete(k),
+  });
+  afterEach(() => store.clear());
+
+  test("is kept by the project's id, so a rename keeps it", () => {
+    writeSeen(seenKey("wf", "Put selling"), 1700);
+    expect(readSeen(seenKey("wf", "Put spreads"))).toBe(1700);
+  });
+
+  test("takes over once what was kept by the project's name, and leaves it there", () => {
+    store.set("exuvia-timeline-seen:Old name", "1600");
+    expect(readSeen(seenKey("wf2", "Old name"))).toBe(1600);
+    expect(store.get("exuvia-timeline-seen:Old name")).toBe("1600");
+  });
+
+  test("reads nothing it did not write", () => {
+    expect(readSeen(seenKey("fresh", "fresh"))).toBeNull();
+    store.set("exuvia-timeline-seen:junk", "x");
+    expect(readSeen("exuvia-timeline-seen:junk")).toBeNull();
+  });
 });

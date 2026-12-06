@@ -4,6 +4,34 @@
  * timelinePosts.test.ts.
  */
 import type { Post } from "./api";
+import { movedFrom } from "./ui/usePersisted";
+
+/**
+ * Where this browser keeps when a project's timeline was last looked at, for
+ * the Timeline tab's count of new posts: by the project's id, which a rename
+ * leaves alone, after taking over what an earlier version kept under `was`
+ * (its name; on a hub, its id already).
+ */
+export function seenKey(id: string, was: string): string {
+  return movedFrom(`exuvia-timeline-seen:${id}`, `exuvia-timeline-seen:${was}`) ?? `exuvia-timeline-seen:${id}`;
+}
+
+export function readSeen(key: string): number | null {
+  try {
+    const v = Number(localStorage.getItem(key));
+    return Number.isFinite(v) && v > 0 ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeSeen(key: string, at: number): void {
+  try {
+    localStorage.setItem(key, String(at));
+  } catch {
+    /* private mode: the count starts over */
+  }
+}
 
 /** A day of posts: its heading and its posts, newest first as they came. */
 export interface PostDay {
