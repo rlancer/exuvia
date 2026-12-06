@@ -43,18 +43,25 @@ export function writeStored(key: string | null, value: unknown) {
   }
 }
 
+/** The (key, from) pairs this page has already looked at: once is enough. */
+const moved = new Set<string>();
+
 /**
- * `key`, after moving to it what an earlier version kept under `from`, when
+ * `key`, after copying to it what an earlier version kept under `from`, when
  * nothing is kept under `key` yet. A project's settings here went by its
- * name, which can change; they go by its id now.
+ * name, which can change; they go by its id now. `from` is left in place: a
+ * name can be another project's id (a project renamed after another), and
+ * what that project keeps under it is its own.
  */
 export function movedFrom(key: string | null, from: string | null): string | null {
   if (!key || !from || key === from) return key;
+  const pair = `${key}\n${from}`;
+  if (moved.has(pair)) return key;
+  moved.add(pair);
   try {
-    const old = localStorage.getItem(from);
-    if (old !== null) {
-      if (localStorage.getItem(key) === null) localStorage.setItem(key, old);
-      localStorage.removeItem(from);
+    if (localStorage.getItem(key) === null) {
+      const old = localStorage.getItem(from);
+      if (old !== null) localStorage.setItem(key, old);
     }
   } catch {
     /* private mode */

@@ -6,6 +6,10 @@
     <!-- The exuvia mark, written in from src/mark.ts by vite.config.ts. -->
     <link rel="icon" type="image/svg+xml" href="data:,exuvia-icon" />
     <meta name="color-scheme" content="light dark" />
+    <!-- A view's frame is a srcdoc (views/host.ts), which this allows; its code
+         must not send the frame anywhere else (location.href = "https://…"
+         would carry the view's data out in the address). -->
+    <meta http-equiv="Content-Security-Policy" content="frame-src 'none'" />
     <!-- The order of the cascade layers, before any stylesheet names one:
          Astryx's reset, its components, its theme, and then (declared later,
          so over them) the layers of the app's own StyleX styles. Without it

@@ -201,3 +201,25 @@ def test_a_polars_lazy_frame_is_collected(tmp_path):
     assert out["kind"] == "table" and out["rows"] == 2
     assert out["schema"] == [{"name": "small", "type": "int16"}, {"name": "double", "type": "int16"}]
     assert runner.save_artifact({"t": lazy}, tmp_path / "multi")["kind"] == "multi"
+
+
+def test_a_pyarrow_record_batch_reader_is_a_table(tmp_path):
+    """What ``duckdb.sql(...).fetch_record_batch()`` (and other streaming
+    readers) hand back: read once, stored with its types."""
+    table = pa.table({"small": pa.array([1, None], pa.int16()), "amount": pa.array([Decimal("1.50"), None], pa.decimal128(10, 2))})
+    direct = runner.save_artifact(table, tmp_path / "direct")
+    reader = pa.RecordBatchReader.from_batches(table.schema, table.to_batches())
+    out = runner.save_artifact(reader, tmp_path / "reader")
+    assert out["kind"] == "table" and out["artifact_id"] == direct["artifact_id"]
+    parts = runner.save_artifact({"t": pa.RecordBatchReader.from_batches(table.schema, table.to_batches())}, tmp_path / "multi")
+    assert parts["kind"] == "multi" and parts["schema"][0]["rows"] == 2
+
+
+def test_a_partitioned_node_reads_its_table_once(tmp_path):
+    """The partition check does not read the returned value: a stream that
+    can be read once (or a query that runs each time) is read only to store it."""
+    stream = ArrowStream(pa.table({"p": ["a", "b", "a"], "x": [1, 2, 3]}))
+    runner._check_partitioned(stream, "p")
+    assert stream.reads == 0
+    with pytest.raises(TypeError, match="returns one table"):
+        runner._check_partitioned({"n": 1}, "p")

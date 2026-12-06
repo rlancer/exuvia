@@ -2,6 +2,7 @@
 them (exuvia/datakeys.py, exuvia/dataapi.py)."""
 
 import io
+import shutil
 
 import pyarrow as pa
 import pytest
@@ -46,13 +47,17 @@ def who(user):
 ALICE, BOB, ROOT = who("alice"), who("bob"), who("root")
 
 
-@pytest.fixture(autouse=True)
-def headers_mode(monkeypatch):
+def signed_in_by_headers(mp: pytest.MonkeyPatch) -> None:
     for name in ("EXUVIA_API_TOKEN", "EXUVIA_BROWSER_AUTH", "EXUVIA_AUTH_TRUSTED_PROXIES", "EXUVIA_DB",
                  "EXUVIA_DB_SCOPE", "EXUVIA_DEFAULT_ACCESS"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("EXUVIA_AUTH", "headers")
-    monkeypatch.setenv("EXUVIA_ADMINS", "root")
+        mp.delenv(name, raising=False)
+    mp.setenv("EXUVIA_AUTH", "headers")
+    mp.setenv("EXUVIA_ADMINS", "root")
+
+
+@pytest.fixture(autouse=True)
+def headers_mode(monkeypatch):
+    signed_in_by_headers(monkeypatch)
     monkeypatch.setattr(dataapi, "ACCESS_TTL", 0.0)  # see sharing changes at once
     close_shared()
     yield
@@ -67,14 +72,29 @@ def project(client, pid, node, source, as_=ALICE, access="view"):
     assert run["ok"], run
 
 
+@pytest.fixture(scope="module")
+def seeded_hub(tmp_path_factory):
+    """The hub every test starts from: three people, three projects, each
+    node run once. Built once (the runs were most of each test's time) and
+    copied for each test, so every test still gets a hub of its own."""
+    root = tmp_path_factory.mktemp("seed") / "hub"
+    with pytest.MonkeyPatch.context() as mp:
+        signed_in_by_headers(mp)
+        close_shared()
+        with TestClient(create_hub_app(root)) as client:
+            for person in (ALICE, BOB, ROOT):
+                client.get("/api/me", headers=person)
+            project(client, "sales", "orders", ORDERS)
+            project(client, "crm", "accounts", ACCOUNTS)
+            project(client, "secret", "accounts", ACCOUNTS, as_=BOB, access="private")
+        close_shared()
+    return root
+
+
 @pytest.fixture
-def hub(tmp_path):
+def hub(tmp_path, seeded_hub):
+    shutil.copytree(seeded_hub, tmp_path / "hub")
     with TestClient(create_hub_app(tmp_path / "hub")) as client:
-        for person in (ALICE, BOB, ROOT):
-            client.get("/api/me", headers=person)
-        project(client, "sales", "orders", ORDERS)
-        project(client, "crm", "accounts", ACCOUNTS)
-        project(client, "secret", "accounts", ACCOUNTS, as_=BOB, access="private")
         yield client
 
 

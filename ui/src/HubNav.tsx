@@ -114,9 +114,9 @@ function useClosedGroups(): [Set<string>, (gid: string, closed: boolean) => void
  * moves there, where the projects page's Group dialog would allow it.
  *
  * `listing` is the page's own when it has loaded one (the home and admin
- * pages); left out, the nav asks for it (the workbench), and shows nothing to
- * someone who may not list the hub's projects (a share link, a token not yet
- * entered).
+ * pages, and the workbench's, which its command menu lists too); left out,
+ * the nav asks for it. It shows nothing to someone who may not list the
+ * hub's projects (a share link, a token not yet entered).
  *
  * On the home page `onNewProject` and `onNewGroup` open the page's own
  * dialogs; elsewhere the same items are links to the home page that open

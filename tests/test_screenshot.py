@@ -145,3 +145,16 @@ def test_exuvia_tool_saves_the_picture(tmp_path, monkeypatch, shots, capsys):
     [path] = out["pictures"]
     assert os.path.dirname(path) == str(tmp_path) and path.endswith(".png")
     assert open(path, "rb").read()[:4] == b"\x89PNG"
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_the_renderer_s_access_ends_with_the_picture(tmp_path, monkeypatch, fail):
+    """What let the browser in (a hub's short share link) is revoked once the
+    picture is taken, and also when it could not be."""
+    shots = Shots(monkeypatch, fail=fail)
+    ws = Workspace(project(tmp_path))
+    revoked: list[bool] = []
+    ws.render_access = lambda: ({"X-Exuvia-Link": "exs_t"}, lambda: revoked.append(True))
+    ok, _, _ = call(ws, "screenshot_view", {"name": "board"})
+    assert ok is not fail
+    assert shots.asked[-1]["headers"] == {"X-Exuvia-Link": "exs_t"} and revoked == [True]

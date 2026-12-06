@@ -11,6 +11,7 @@
  * then does it in its own UI, for someone allowed to (frame.tsx).
  */
 import { api, apiUrl, type ProjectView, type ViewData } from "../api";
+import { noteInput } from "../awake";
 import { docNameOf, docPathOf } from "../docLinks";
 import { saveQuery, saveUrl, viewExportUrl } from "../download";
 import {
@@ -348,6 +349,10 @@ export class ViewBridge {
     }
     if (msg.type === "console") {
       this.opts.onConsole?.({ level: msg.level, text: msg.text, file: msg.file, line: msg.line, ms: msg.ms });
+      return;
+    }
+    if (msg.type === "input") {
+      noteInput();
       return;
     }
     if (msg.type === "scripted") {

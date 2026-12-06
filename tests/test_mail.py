@@ -209,6 +209,31 @@ def test_errors_never_quote_the_password(monkeypatch, capsys):
     assert "hunter" not in shown_url("smtp://bot:hunter/2@relay.internal")
 
 
+@pytest.mark.parametrize("url", [
+    "smtp://bot:p@zz/zq9x@relay.internal:25",  # host "zz", path "/zq9x@relay.internal:25"
+    "smtp://bot:12#zq9x@relay.internal",  # host "bot", port 12, fragment "zq9x@relay.internal"
+    "smtp://bot:12?zq9x@relay.internal",
+])
+def test_the_rest_of_an_unencoded_password_is_never_shown(url, monkeypatch, capsys):
+    """What urllib reads as a path, query or fragment after the host is the
+    rest of the password: the URL is turned away, and neither the error nor
+    the admin page shows any of it."""
+    monkeypatch.setenv("EXUVIA_SMTP_URL", url)
+    monkeypatch.setenv("EXUVIA_MAIL_FROM", "exuvia@example.com")
+    for name in ("EXUVIA_SMTP_USERNAME", "EXUVIA_SMTP_PASSWORD"):
+        monkeypatch.delenv(name, raising=False)
+    mail._warned.clear()
+    assert not mail.enabled()
+    err = capsys.readouterr().err
+    assert "after its host" in err and "zq9x" not in err
+
+    from exuvia.admin import _smtp_relay
+
+    shown = _smtp_relay()["value"]
+    assert shown.startswith("off: EXUVIA_SMTP_URL") and "zq9x" not in shown and "zz" not in shown
+    assert mail.parse_relay("smtp://relay.internal:25/", "x@example.com").port == 25  # a bare "/" is fine
+
+
 # -- the hub's notices ----------------------------------------------------------------------
 
 

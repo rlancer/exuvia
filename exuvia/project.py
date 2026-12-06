@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import unicodedata
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, tzinfo
 from pathlib import Path
@@ -31,7 +32,7 @@ PARAM_TYPES = ("date", "string", "number", "boolean")
 # A project's display name (exuvia.json `name`): what lists and the app bar
 # show. Its id (the folder, the URL) never changes; the name can.
 NAME_MAX = 100
-_NAME_BAD = re.compile(r"[\x00-\x1f\x7f\u2028\u2029]")
+_NAME_BAD = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]")  # controls, line breaks, bidi overrides
 HELPER_DIR = "lib"
 HELPER_MAX_BYTES = 512 * 1024
 _MODULE_PART = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -196,6 +197,12 @@ class Graph:
     nodes: dict[str, Node]
     views: dict[str, View] = field(default_factory=dict)
     stages: dict[str, Stage] = field(default_factory=dict)
+    # Built on first use: a graph's nodes and their deps do not change once
+    # Project.load returns it (a change loads a new Graph). Without them,
+    # downstream() scanned every node and effective_params() walked every
+    # ancestor, so status() and topo_order() were quadratic in the nodes.
+    _children: dict[str, list[str]] | None = field(default=None, init=False, repr=False, compare=False)
+    _params: dict[str, frozenset[str]] = field(default_factory=dict, init=False, repr=False, compare=False)
 
     def readers(self, name: str) -> list[str]:
         """Views that read node ``name``'s output."""
@@ -205,7 +212,13 @@ class Graph:
         return [d for d in self.nodes[name].deps if d in self.nodes]
 
     def downstream(self, name: str) -> list[str]:
-        return [n.name for n in self.nodes.values() if name in n.deps]
+        if self._children is None:
+            children: dict[str, list[str]] = {}
+            for n in self.nodes.values():
+                for d in dict.fromkeys(n.deps):
+                    children.setdefault(d, []).append(n.name)
+            self._children = children
+        return list(self._children.get(name, ()))
 
     def ancestors(self, name: str) -> set[str]:
         out: set[str] = set()
@@ -234,6 +247,21 @@ class Graph:
         A partitioned node's own parameters don't count: each run (one per
         ``as_of``, say) adds its partitions to one output, which downstream
         nodes read whole."""
+        if not self._params:
+            # Every node's at once, upstream first: a node's are its own and
+            # its upstream nodes' (which already hold their ancestors').
+            try:
+                order = self.topo_order()
+            except ValueError:  # a cycle: walk the ancestors each time
+                order = []
+            for n in order:
+                node = self.nodes[n]
+                names = set() if node.partition_by else set(node.params)
+                for d in self.upstream(n):
+                    names |= self._params[d]
+                self._params[n] = frozenset(names)
+        if name in self._params:
+            return sorted(self._params[name])
         names: set[str] = set()
         for n in {name} | self.ancestors(name):
             if not self.nodes[n].partition_by:
@@ -273,6 +301,8 @@ def clean_name(name: str) -> str:
     means none (the project shows its id). ValueError for one longer than
     NAME_MAX or with a line break or other control character in it."""
     name = name.strip()
+    if all(unicodedata.category(c) in ("Cf", "Zs") for c in name):  # nothing visible (U+200B, U+FEFF): none
+        return ""
     if _NAME_BAD.search(name):
         raise ValueError("a project name is one line, without tabs or control characters")
     if len(name) > NAME_MAX:

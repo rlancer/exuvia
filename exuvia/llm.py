@@ -110,6 +110,10 @@ class AnthropicProvider:
                 model=self.model,
                 max_tokens=64000,
                 system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
+                # And the conversation so far: each turn of the tool loop
+                # resends every earlier tool result, read from the cache
+                # rather than paid in full again.
+                cache_control={"type": "ephemeral"},
                 thinking={"type": "adaptive", "display": "summarized"},
                 output_config={"effort": self.effort},
                 tools=[{**t, "eager_input_streaming": True} for t in tools],

@@ -256,7 +256,8 @@ def email(
     nothing new. Runs exuvia starts on its own (a schedule, a cascade) and
     ``exuvia run`` send to ``to``; a run someone starts in the workbench,
     through the agent or the API sends a ``[test]`` copy to that person
-    alone; a live refresh or a backfill sends nothing. The run's log says
+    alone (a node downstream that it sets off runs as a cascade, and sends
+    to ``to``); a live refresh or a backfill sends nothing. The run's log says
     what went where. Needs email on the server (``EXUVIA_SMTP_URL``). At
     most ``mail.MAX_EMAILS`` emails per run. Outside a node run (a REPL, a
     unit test) the email is checked and printed and nothing is sent."""

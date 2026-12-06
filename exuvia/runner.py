@@ -162,9 +162,12 @@ def _is_lazy_polars(value: Any) -> bool:
 
 def _exports_arrow(value: Any) -> bool:
     """Whether ``value`` hands out its data through the Arrow PyCapsule
-    interface (a DuckDB relation, a nanoarrow or arro3 table, ...), and is
-    not one of the libraries ``_as_frame`` reads directly."""
-    if type(value).__module__.partition(".")[0] in ("pandas", "pyarrow", "polars"):
+    interface (a DuckDB relation, a nanoarrow or arro3 table, a pyarrow
+    RecordBatchReader, ...), and is not one of the values ``_as_frame``
+    reads directly (pandas, polars, and pyarrow's in-memory tables and arrays,
+    which all have ``to_pandas``)."""
+    package = type(value).__module__.partition(".")[0]
+    if package in ("pandas", "polars") or (package == "pyarrow" and hasattr(value, "to_pandas")):
         return False
     return hasattr(type(value), "__arrow_c_stream__") or hasattr(type(value), "__arrow_c_array__")
 
@@ -685,7 +688,7 @@ def _check_partitioned(value: Any, column: str) -> None:
     """A partitioned node returns one table holding its partition column, or None."""
     if value is None:
         return
-    if _parts_of(value) is not None or _as_frame(value) is None:
+    if _parts_of(value) is not None or not _is_table(value):  # not _as_frame: a stream reads once, a query runs each time
         raise TypeError(
             f"A node partitioned by `{column}` returns one table (a DataFrame) whose `{column}` column says "
             f"which partition each row belongs to, or None for no new rows. This one returned {type(value).__name__}."

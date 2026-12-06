@@ -9,6 +9,7 @@
     exuvia mcp [dir | --url URL] the agent's tools for MCP clients (Claude Code, Cursor, ...)
     exuvia tool [name] [--url URL] the same tools from a terminal, one call per command (no MCP needed)
     exuvia mirror <dest>         the project's code history as git commits; --remote / --github push them
+    exuvia push NODE FILE [NODE FILE ...] --url URL  upload push nodes' outputs, then cascade once
     exuvia executor              run nodes for a remote control plane (HTTP service)
     exuvia runner --url URL --label L  run a hub's runs_on nodes on this machine (approve code with `runner approve`)
     exuvia env list|set|rm       a project's environment variables (a secret is asked for, never an argument)
@@ -200,7 +201,9 @@ def cmd_run(args: argparse.Namespace) -> None:
             ws.executor.close()
         from . import mail
 
-        await asyncio.to_thread(mail.wait)  # what the relay said about each email
+        # What the relay said about each email; pictures can take the browser
+        # longer than the relay's own timeout, so no limit of our own.
+        await asyncio.to_thread(mail.wait, None)
         failed = 0
         for name, run in finals.items():
             status = (run or {}).get("status")
@@ -227,6 +230,8 @@ def email_line(e: dict) -> str:
     line = f"   email  {e.get('status', '?').replace('_', ' ')}  \"{e.get('subject', '')}\" to {to}"
     if e.get("refused"):
         line += f" (refused: {', '.join(e['refused'])})"
+    if e.get("left_out"):
+        line += f" (EXUVIA_MAIL_DOMAINS left out: {', '.join(e['left_out'])})"
     if e.get("error"):
         line += f"  — {e['error']}"
     return line
@@ -443,31 +448,31 @@ def main() -> None:
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("init", help="scaffold a project")
-    p.add_argument("dir")
+    p.add_argument("dir", help="the folder to make the project in (made when missing)")
     p.set_defaults(fn=cmd_init)
 
     p = sub.add_parser("serve", help="run UI + API + scheduler")
-    p.add_argument("dir", nargs="?", default=".")
-    p.add_argument("--host", default="127.0.0.1")
-    p.add_argument("--port", type=int, default=7420)
+    p.add_argument("dir", nargs="?", default=".", help="the project folder (default: .)")
+    p.add_argument("--host", default="127.0.0.1", help="the address to listen on (default: 127.0.0.1, this machine only)")
+    p.add_argument("--port", type=int, default=7420, help="the port to listen on (default: 7420)")
     p.add_argument("--executor", metavar="URL", help="run nodes on a remote `exuvia executor` (env EXUVIA_EXECUTOR_URL)")
     p.add_argument("--scheduler", choices=["internal", "external"],
                    help="external: schedules only advance via POST /api/schedule/tick (env EXUVIA_SCHEDULER)")
     p.set_defaults(fn=cmd_serve)
 
     p = sub.add_parser("hub", help="serve many projects from one directory")
-    p.add_argument("dir")
-    p.add_argument("--host", default="127.0.0.1")
-    p.add_argument("--port", type=int, default=7420)
+    p.add_argument("dir", help="the folder whose subfolders are the projects")
+    p.add_argument("--host", default="127.0.0.1", help="the address to listen on (default: 127.0.0.1, this machine only)")
+    p.add_argument("--port", type=int, default=7420, help="the port to listen on (default: 7420)")
     p.add_argument("--templates", metavar="DIR", help="project templates (env EXUVIA_TEMPLATES_DIR)")
-    p.add_argument("--executor", metavar="URL", help="run nodes on a remote `exuvia executor`")
+    p.add_argument("--executor", metavar="URL", help="run nodes on a remote `exuvia executor` (env EXUVIA_EXECUTOR_URL)")
     p.add_argument("--scheduler", choices=["internal", "external"],
-                   help="external: schedules only advance via POST /api/schedule/tick")
+                   help="external: schedules only advance via POST /api/schedule/tick (env EXUVIA_SCHEDULER)")
     p.set_defaults(fn=cmd_hub)
 
     p = sub.add_parser("run", help="run nodes headlessly")
-    p.add_argument("dir", nargs="?", default=".")
-    p.add_argument("nodes", nargs="*")
+    p.add_argument("dir", nargs="?", default=".", help="the project folder (default: .)")
+    p.add_argument("nodes", nargs="*", help="these nodes and their stale upstream; default every stale node")
     p.add_argument("--force", action="store_true", help="re-run named nodes even if fresh")
     p.add_argument(
         "--full-refresh", action="store_true",
@@ -480,7 +485,7 @@ def main() -> None:
     p = sub.add_parser(
         "backfill", help="replay the graph once per value of a parameter (a date range of as_of, say), headlessly"
     )
-    p.add_argument("dir", nargs="?", default=".")
+    p.add_argument("dir", nargs="?", default=".", help="the project folder (default: .)")
     p.add_argument("nodes", nargs="*", help="only these nodes (and what they need); default every node")
     p.add_argument("--param", required=True, metavar="NAME", help="the parameter to replay, e.g. as_of")
     p.add_argument("--from", dest="start", metavar="YYYY-MM-DD", help="the first date (a date parameter)")
@@ -493,8 +498,8 @@ def main() -> None:
     p.set_defaults(fn=cmd_backfill)
 
     p = sub.add_parser("status", help="print node freshness")
-    p.add_argument("dir", nargs="?", default=".")
-    p.add_argument("--json", action="store_true")
+    p.add_argument("dir", nargs="?", default=".", help="the project folder (default: .)")
+    p.add_argument("--json", action="store_true", help="print it as JSON")
     p.add_argument("--param", action="append", metavar="NAME=VALUE", help="status for this parameter set")
     p.set_defaults(fn=cmd_status)
 
@@ -555,8 +560,8 @@ def main() -> None:
     p.set_defaults(fn=cmd_mirror)
 
     p = sub.add_parser("executor", help="serve node execution over HTTP")
-    p.add_argument("--host", default="127.0.0.1")
-    p.add_argument("--port", type=int, default=8080)
+    p.add_argument("--host", default="127.0.0.1", help="the address to listen on (default: 127.0.0.1, this machine only)")
+    p.add_argument("--port", type=int, default=8080, help="the port to listen on (default: 8080)")
     p.set_defaults(fn=cmd_executor)
 
     from .toolcli import add_parser as add_tool_parser

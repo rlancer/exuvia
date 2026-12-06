@@ -45,7 +45,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "name": "list_nodes",
         "read_only": True,
         "handler": "_tool_list_nodes",
-        "description": "List every node in the graph with its kind, upstream deps, description, schedule, freshness state, and output schema (columns + dtypes) and row count when it has run.",
+        "description": "List every node in the graph with its kind, upstream deps, description, schedule (its next fire in UTC), `cascade: false` when it has that, freshness state, and output schema (columns + dtypes) and row count when it has run.",
         "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
@@ -97,7 +97,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
                     "type": "string",
                     "description": "Text to replace, copied exactly from the file (indentation included)",
                 },
-                "new_string": {"type": "string", "description": "What replaces it"},
+                "new_string": {"type": "string", "minLength": 0, "description": "What replaces it; empty deletes it"},
                 "replace_all": {
                     "type": "boolean",
                     "description": "Replace every occurrence; otherwise `old_string` must appear exactly once",
@@ -177,7 +177,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
                     "type": "string",
                     "description": "Text to replace, copied exactly from the file (indentation included)",
                 },
-                "new_string": {"type": "string", "description": "What replaces it"},
+                "new_string": {"type": "string", "minLength": 0, "description": "What replaces it; empty deletes it"},
                 "replace_all": {
                     "type": "boolean",
                     "description": "Replace every occurrence; otherwise `old_string` must appear exactly once",
@@ -281,7 +281,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "properties": {
                 "path": {"type": "string", "description": "README.md, or a document under docs/: `docs/plan.md`, or just `plan`"},
                 "old_string": {"type": "string", "description": "Text to replace, copied exactly from the document"},
-                "new_string": {"type": "string", "description": "What replaces it"},
+                "new_string": {"type": "string", "minLength": 0, "description": "What replaces it; empty deletes it"},
                 "replace_all": {
                     "type": "boolean",
                     "description": "Replace every occurrence; otherwise `old_string` must appear exactly once",
@@ -539,7 +539,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
                     "type": "string",
                     "description": "Text to replace, copied exactly from the file (indentation included)",
                 },
-                "new_string": {"type": "string", "description": "What replaces it"},
+                "new_string": {"type": "string", "minLength": 0, "description": "What replaces it; empty deletes it"},
                 "replace_all": {
                     "type": "boolean",
                     "description": "Replace every occurrence; otherwise `old_string` must appear exactly once",
@@ -596,7 +596,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "A selector is CSS (`.overview canvas`, `[data-testid=period]`), or `text=Run` for the innermost "
             'element that says so. A place is pixels from the element\'s left and top, or a share of it: '
             '["20%", "50%"]. A step waits up to 3 seconds for its element; the first step that fails ends the '
-            "script. The steps change nothing in the project: they cannot run nodes, and the view's own actions "
+            "script, and a script that takes over 40 seconds in all comes back with no step results. The steps change nothing in the project: they cannot run nodes, and the view's own actions "
             "(copyLink, share, run) need a real click. Needs a workbench open on the project in a browser."
         ),
         "input_schema": {
@@ -688,16 +688,13 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "read_only": False,
         "handler": "_tool_run_node",
         "description": (
-            "Run a node (and any stale upstream nodes). Returns status, error + log tail on failure, "
-            "and on success the output schema, row count, and the first rows (`parts`, by name, for a node with "
-            "several outputs). `params` overrides run "
-            "parameters for this run (e.g. {\"as_of\": \"2026-03-02\"} to replay a past date); omitted "
-            "parameters use their defaults. `full_refresh` (partitioned nodes only) rebuilds the output from "
-            "empty: what the run returns becomes the whole output, and exuvia.partitions() is [] for it. "
-            "It waits up to `wait_seconds` (default 240, at most 900; 0 returns at once) for the run to end; a run "
-            "still going then keeps running and comes back as status `running` with its run_id and log so far: "
-            "follow it with read_run (which can wait too), stop it with cancel_run. Do not call run_node again "
-            "to check on it, that queues another run."
+            "Run a node (and any stale upstream nodes). Returns the error and log tail on failure; on success "
+            "the output schema, row count and first rows (`parts`, by name, for several outputs). `params` "
+            "overrides run parameters for this run (e.g. {\"as_of\": \"2026-03-02\"} to replay a past date). "
+            "`full_refresh` (partitioned nodes only) rebuilds the output from empty. It waits up to "
+            "`wait_seconds` (default 240, at most 900; 0 returns at once); a run still going then comes back as "
+            "status `running` with its run_id and log so far: follow it with read_run (which can wait too) or "
+            "stop it with cancel_run. Calling run_node again would queue another run."
         ),
         "input_schema": {
             "type": "object",
@@ -787,11 +784,9 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "read_only": False,
         "handler": "_stage_tool",
         "description": (
-            "Create or change a stage: one step of the graph (ingest, features, reports, ...) drawn as one "
-            "labelled region on the canvas, which the user can collapse into a single card with the stage's "
-            "combined state, and one section of the Notebook layout. Stored in exuvia.json; no node file changes, so nothing goes stale. `nodes` is the "
-            "whole list of the stage's nodes (a node moves out of any other stage); delete_stage removes one. "
-            "Split a graph into stages once it has more than about ten nodes, by what each step is for."
+            "Create or change a stage: one step of the graph (ingest, features, reports, ...), a labelled region "
+            "on the canvas and a section of the Notebook layout. Stored in exuvia.json, so nothing goes stale. "
+            "`nodes` is the stage's whole list of nodes (a node moves out of any other stage)."
         ),
         "input_schema": {
             "type": "object",
@@ -843,7 +838,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
         ),
         "input_schema": {
             "type": "object",
-            "properties": {"name": {"type": "string", "description": "the new name: one line, at most 100 characters"}},
+            "properties": {"name": {"type": "string", "minLength": 0, "description": "the new name: one line, at most 100 characters"}},
             "required": ["name"],
             "additionalProperties": False,
         },
@@ -953,13 +948,12 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "read_only": False,
         "handler": "_tool_request_secret",
         "description": (
-            "Ask the user to set an API key, token or other secret a node needs, without it ever passing "
-            "through you: give only the variable's name and why it is needed. The user enters the value "
-            "themselves, in the workbench's Settings tab (Environment) or with `exuvia env set` in their own terminal, "
-            "and it is stored encrypted. The result says whether it is already set, and otherwise how the user "
-            "sets it (a link, a terminal command): pass that on. Never ask for the value in the chat, never "
-            "write one into a file, a node or a command, and never run `exuvia env set` yourself. Call "
-            "list_env to see when it is set, then run the node."
+            "Ask the user to set an API key, token or other secret a node needs, without it passing through "
+            "you: give only the variable's name and why. They enter the value themselves (the workbench's "
+            "Settings tab, or `exuvia env set` in their own terminal) and it is stored encrypted. The result says "
+            "whether it is set, and otherwise how they set it (a link, a command): pass that on. Never ask for the "
+            "value, write one into a file or command, or run `exuvia env set` yourself. list_env shows when it "
+            "is set; then run the node."
         ),
         "input_schema": {
             "type": "object",
@@ -1016,17 +1010,14 @@ TOOL_SPECS: list[dict[str, Any]] = [
     },
     {
         "name": "docs",
-        "read_only": False,
+        "read_only": True,
         "handler": "_tool_docs",
         "description": (
-            "exuvia's documentation, for what the guide does not cover: the `exuvia` command line (every command "
-            "and its options) and updating exuvia, deploying a server or hub (Docker, "
-            "Compose, Kubernetes), auth and agent tokens, private package indexes and Kerberos, executors, record "
-            "databases, schedules on hosts that sleep, the HTTP API, embedding exuvia, MCP setup, views in depth, "
-            "the code's history in git or on GitHub (`exuvia mirror`). "
-            "With no input: the table of contents. `topic`: one section by its heading. `query`: the passages "
-            "that match some words, across every section. It is the README of the installed version, read "
-            "locally: no network."
+            "exuvia's documentation (the README of the installed version, read locally), for what the guide does "
+            "not cover: the `exuvia` command line, updating, deploying a server or hub, auth and tokens, package "
+            "indexes, executors, the HTTP API, MCP setup, views in depth, the code's history in git (`exuvia "
+            "mirror`). No input: the table of contents. `topic`: one section by its heading. `query`: the "
+            "passages that best match some words."
         ),
         "input_schema": {
             "type": "object",
@@ -1043,12 +1034,11 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "handler": "_tool_version",
         "description": (
             "Which exuvia this is and how to update it: the running `version`, how it was `install`ed (`uvx`, "
-            "`uv-tool`, `pipx`, `pip`, `source` for a clone, or `deployed` for a server run from the image), the "
-            "`latest` release on PyPI, `update` (`available`, `current`, `off`, `dev` or `error`) and `upgrade`: the "
-            "command that updates this install, or null on a deployed server, which whoever runs it updates by "
-            "deploying the new `image`. Through `exuvia mcp --url` it answers for the server and for the `exuvia` on "
-            "this machine, which can differ. An update takes effect when that exuvia restarts. Never update exuvia "
-            "unless the user asks you to."
+            "`uv-tool`, `pipx`, `pip`, `source`, or `deployed` from the image), the `latest` release, `update` "
+            "(`available`, `current`, `off`, `dev` or `error`) and `upgrade`: the command that updates this "
+            "install (null when deployed: whoever runs it deploys the new `image`). Through `exuvia mcp --url` it "
+            "answers for the server and for this machine's exuvia, which can differ. An update takes effect on "
+            "restart. Never update exuvia unless the user asks."
         ),
         "input_schema": {
             "type": "object",
@@ -1063,12 +1053,11 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "read_only": True,
         "handler": "_tool_report_issue",
         "description": (
-            "Tell the exuvia maintainers something is wrong or missing: a bug in exuvia itself, a tool that fails "
-            "on valid input, instructions that are wrong or confusing, a feature the user needs that does not "
-            "exist, or plain feedback. Reports are welcome, so use this when you hit a problem that is exuvia's, "
-            "not one in the user's own code or data. Sends nothing: it returns a draft GitHub issue and a link "
-            "that opens it prefilled, for the user to read and submit. Describe what you did, what happened and "
-            "what you expected, with the exact error text; leave out secrets and the user's data."
+            "Tell the exuvia maintainers something is wrong or missing in exuvia itself (a bug, a tool that fails "
+            "on valid input, wrong or confusing instructions, a missing feature, feedback), not in the user's own "
+            "code or data. Sends nothing: returns a draft GitHub issue and a link that opens it prefilled, for the "
+            "user to submit. Give what you did, what happened (the exact error) and what you expected; never "
+            "secrets or the user's data."
         ),
         "input_schema": {
             "type": "object",
@@ -1108,6 +1097,49 @@ RUN_WAIT_MAX = 900  # the stdio relay's own timeout (mcp_server.REMOTE_TIMEOUT)
 RUNNING_LOG_LINES = 20
 RUN_TEXT_MAX = 20000  # characters of a read_run answer
 RUN_SOURCE_MAX = 8000
+ANSWER_MAX = 12000  # characters of a run_node or query_data answer
+
+
+def _leading_rows(rows: list[dict[str, Any]], budget: int) -> list[dict[str, Any]]:
+    """As many of ``rows``, from the first, as fit in ``budget`` characters of JSON."""
+    kept, used = [], 2
+    for r in rows:
+        used += len(json.dumps(r, default=str)) + 2
+        if used > budget:
+            break
+        kept.append(r)
+    return kept
+
+
+def _clipped(text: str) -> str:
+    """``text`` within ANSWER_MAX characters, saying where it was cut, so a
+    model never reads JSON that stops mid-value without a word."""
+    if len(text) <= ANSWER_MAX:
+        return text
+    keep = ANSWER_MAX - 80
+    return text[:keep] + f"\n(cut at {keep} of {len(text)} characters)"
+
+
+def _report_text(report: dict[str, Any]) -> str:
+    """run_node's answer as JSON within ANSWER_MAX characters: first rows
+    too wide to fit are cut to those that do, and it says how many it shows."""
+    text = json.dumps(report, default=str)
+    if len(text) <= ANSWER_MAX:
+        return text
+    report = json.loads(text)  # a copy to cut
+    holders = [h for h in (report, *(report.get("parts") or {}).values()) if isinstance(h, dict) and h.get("head")]
+    if holders:
+        rest = sum(len(json.dumps({**h, "head": [], "parts": None}, default=str)) for h in holders) + 200
+        if all(h is not report for h in holders):
+            rest += len(json.dumps({**report, "parts": None}, default=str))
+        budget = max(ANSWER_MAX - rest, 0) // len(holders)
+        for h in holders:
+            shown = _leading_rows(h["head"], budget)
+            if len(shown) < len(h["head"]):
+                h["head_note"] = f"the first {len(shown)} of {len(h['head'])} rows: they are wide; query_data reads more"
+                h["head"] = shown
+        text = json.dumps(report, default=str)
+    return _clipped(text)
 
 
 def _utc(ts: Any) -> str | None:
@@ -1207,14 +1239,16 @@ SYSTEM = """You are the agent inside exuvia, a DAG workbench for analysts and da
 
 ## How exuvia works
 - A project is a folder of node files in `nodes/`. One file = one node. File name (snake_case) = node name.
-- Python node: a module with exactly one function decorated `@exuvia.node(...)`. Its parameter names ARE its upstream dependencies; exuvia passes each upstream's output (table outputs arrive as pandas DataFrames). Return a DataFrame (preferred), a dict/list/scalar (stored as JSON; numpy values, dates, dataclasses and pydantic models are converted, and NaN or ±Infinity is stored as null), or None. Any other object (a fitted model, a custom class) fails the run: return the numbers you need from it instead. A DataFrame's index is stored as a column (`index` when unnamed) unless it is the default one: after a filter, sort or dropna end with `.reset_index(drop=True)`, or `.reset_index()` when the index is data (a date, a group key). Put the description in the function docstring (it wins over a module docstring; a SQL node: its first `--` lines). Rewriting only a description never makes a node stale, so improving one costs no rerun. It is Markdown, rendered in the notebook: open with a one-sentence summary paragraph (canvas cards show only that, as plain text), then any detail as paragraphs, `-` lists or GFM tables; not Google/NumPy-style `Args:` sections, whose indented lines render as code. Formulas are LaTeX, typeset with KaTeX: `$...$` inline, `$$...$$` on lines of their own; a docstring with any backslash in it must be a raw string (`r\"\"\"...\"\"\"`), or `\\frac`, `\\times`, `\\beta` arrive as escape characters. Keep maths out of the summary sentence.
-- Several outputs from one node: when one step naturally yields several results of different shapes (a model fit's predictions, coefficients and metrics; an API call that returns two tables), return a dict, dataclass or pydantic model whose values include DataFrames, e.g. `return {"preds": preds_df, "coefs": coefs_df, "metrics": {"r2": r2}}`. Names are lowercase identifiers. Each DataFrame is a table and anything else is JSON. Downstream, SQL reads a table as `<node>.<name>` (`select * from fit.coefs`); a Python parameter `fit` gets a dict `{"preds": DataFrame, ...}`, or the dataclass / pydantic model itself when the parameter is annotated with it (`def report(fit: FitResult)`, the class in a `lib/` helper). A JSON output can be typed the same way. Prefer separate nodes when the results do not come from the same expensive step.
-- Decorator keywords (must be literals): `schedule="<cron>"` (local time; re-runs this node on that cadence), `cascade=True|False` (auto re-run when upstream output changes; default True), `chart={...}` a Vega-Lite spec WITHOUT a `data` key — the UI injects the node's output rows, `tags=[...]`, `retries=N` (try a failed run again up to N more times, 0-10; for flaky sources such as APIs) with `retry_delay=<seconds>` (default 30, doubling per retry), `overlap="queue"|"skip"` (a scheduled fire while the node is still running: run it after, the default, or drop it), `timeout=<seconds>` (an attempt that takes longer is stopped and fails, then retried with `retries`; default the server's EXUVIA_RUN_TIMEOUT, 1800; set it on nodes that read from something that can hang, such as an external database; SQL: `-- timeout: 300`), `push=True` (a push node: its output is uploaded from another machine with `exuvia push`, for data only that machine has or can read, such as a licensed terminal's or another process's results; it takes no upstream nodes and no schedule, its function never runs here, and run_node refuses it), `runs_on="<label>"` (the node runs on a person's own machine, such as a desktop logged in to a licensed data terminal or one of several workstations that share the load, taken there by `exuvia runner --label <label>` signed in as someone who can edit the project; it runs only once that person approves its code on that machine, so a new or changed runs_on node fails with "exuvia runner approve" until they do: tell the user; it takes no upstream nodes and can't be live, and its variables are only those its code names; SQL: `-- runs_on: desk`), `live=True` or `live=<seconds>` (a live node re-runs whenever a view that depends on it is opened, or only when its output is older than that many seconds; the view shows its last output at once and updates when the new one lands; for data worth fetching again whenever someone looks, such as quotes; not for push nodes), `partition_by="<column>"` (a partitioned node, for data that grows a little each run, such as daily prices: each run returns rows for one or many values of that column and they replace those partitions, every other partition is kept; `exuvia.partitions()` lists the values already stored, [] on the first run or a full refresh, so the node fetches only what is new; SQL: `-- partition_by: date` and `$last_partition`; downstream nodes read the whole history; its own params such as as_of don't split the output, but it is stale for an as_of it has never run for, so running it for a past day or backfilling a range fills those days; rebuild it from scratch with run_node full_refresh), `key=["date", "ticker"]` (the columns that identify a row: a run whose output has a null in them or a key twice fails and the previous output stays; declare it on every table node whose rows have a natural key, so duplicates can't skew an analysis; for a partitioned node it holds across the whole output, so a row whose partition changes must be returned with its old partition too), `on_duplicate="last"` (with key: keep the last row for each repeated key instead of failing, only for sources known to resend rows), `merge=True` (partitioned node with a key, for sources that send part of a day at a time: a run's rows update or insert by key into the partitions they hold, and stored rows the run doesn't return stay; a merge never removes a row, so deletes and re-dated rows need run_node full_refresh, which replaces the whole output).
-- SQL node (`.sql`): DuckDB SQL; reference upstream nodes by name as tables. Header comments: first `--` lines are the description; `-- schedule: <cron>`, `-- cascade: false`, `-- chart: {json}`, `-- retries: 2`, `-- retry_delay: 60`, `-- overlap: skip`, `-- live: true` (or seconds), `-- partition_by: date` (then `$last_partition` is the newest stored value, or NULL), `-- key: date, ticker`, `-- on_duplicate: last`, `-- merge: true`. `-- attach: crm = postgres:dbname=crm host=db password=${CRM_PASSWORD}` (repeatable) attaches anything DuckDB can attach, read-only, under that name before the SQL runs: a path or URL (`.duckdb`, `.db`, `s3://...`), `postgres:`, `mysql:`, `sqlite:`, `ducklake:` or `md:` strings, or `'<target>' (TYPE iceberg, ENDPOINT '...')` with ATTACH's options; or a connector by name (`lake = lobster`, or `lib.<module>` defining CONNECTOR). `${NAME}` is a project variable or secret, filled in at run time: never write a password into the node. Read its tables as `<name>.<schema>.<table>`; they are never mistaken for nodes. Use it for data in another database instead of copying it in a Python node.
+- Python node: a module with exactly one function decorated `@exuvia.node(...)`. Its parameter names ARE its upstream dependencies; each gets that node's output (a table arrives as a pandas DataFrame). Return a table: a pandas DataFrame (preferred), or a pyarrow table, polars DataFrame or LazyFrame (collected), DuckDB relation or anything else that exports Arrow, kept with its Arrow types; a dict/list/scalar (stored as JSON; numpy values, dates, dataclasses and pydantic models are converted, NaN or ±Infinity becomes null); or None. Any other object (a fitted model, a custom class) fails the run: return the numbers you need from it. A DataFrame's index is stored as a column (`index` when unnamed) unless it is the default one: after a filter, sort or dropna end with `.reset_index(drop=True)`, or `.reset_index()` when the index is data (a date, a group key).
+- A node's description is its function docstring (it wins over a module docstring; a SQL node: its first `--` lines), Markdown rendered in the notebook. Open with a one-sentence summary paragraph (canvas cards show only that, as plain text; keep maths out of it), then paragraphs, `-` lists or GFM tables; not `Args:` sections, whose indented lines render as code. Maths is KaTeX: `$...$` inline, `$$...$$` on lines of their own; a docstring with any backslash must be a raw string (`r\"\"\"...\"\"\"`), or `\\frac`, `\\beta` arrive as escape characters. Changing only a description never makes a node stale.
+- Several outputs from one node: when one step yields several results of different shapes (a fit's predictions, coefficients and metrics; an API call that returns two tables), return a dict, dataclass or pydantic model of them, e.g. `return {"preds": preds_df, "coefs": coefs_df, "metrics": {"r2": r2}}`: lowercase identifier names, each table a table output and anything else JSON. SQL reads one as `<node>.<name>` (`select * from fit.coefs`); a Python parameter `fit` gets a dict of them, or the dataclass / pydantic model itself when annotated with it (`def report(fit: FitResult)`, the class in a `lib/` helper; a JSON output can be typed the same way). Prefer separate nodes when the results do not come from one expensive step.
+- Decorator keywords (literals only): `schedule="<cron>"` (local time) · `cascade=False` (don't re-run when an upstream output changes; default True) · `chart={...}` (a Vega-Lite spec WITHOUT `data`: the UI supplies the output rows) · `tags=[...]` · `retries=N` (0-10, for flaky sources such as APIs) with `retry_delay=<seconds>` (default 30, doubling) · `overlap="skip"` (drop a scheduled fire while the node is still running; default "queue": run it after) · `timeout=<seconds>` (an attempt that takes longer fails, then retries; default the server's EXUVIA_RUN_TIMEOUT, 1800; set it on nodes reading something that can hang, such as an external database) · `live=True` or `live=<seconds>` (re-run whenever a view reading it opens, or only when its output is older than that; the view shows the last output meanwhile; for data worth fetching whenever someone looks, such as quotes) · `partition_by="<column>"` (for data that grows each run, such as daily prices: a run returns rows for one or many values of the column, they replace those partitions and the rest are kept; `exuvia.partitions()` lists the values stored, [] on a first run or full refresh, so fetch only what is new; downstream reads the whole history; as_of doesn't split its output, but it is stale for an as_of it never ran for, so a past day or a backfill fills those days; rebuild it with run_node full_refresh) · `key=["date", "ticker"]` (the columns that identify a row: a null or a repeated key fails the run and the previous output stays; declare it on every table with a natural key; on a partitioned node it holds across all partitions) · `on_duplicate="last"` (with key: keep the last of a repeated key instead of failing, only for sources known to resend rows) · `merge=True` (partitioned, with key, for sources that send part of a day at a time: rows update or insert by key and stored rows stay; nothing is ever removed, so deletes and re-dated rows need full_refresh) · `push=True` (the output is uploaded from another machine that alone has the data, with `exuvia push`, or `exuvia.push_many` for several related push nodes, then one cascade; no upstream nodes, no schedule, never runs here: run_node refuses it) · `runs_on="<label>"` (runs on a person's own machine, such as a desktop logged in to a licensed data terminal, through `exuvia runner --label <label>`; no upstream nodes, not live, only the variables its code names; a new or changed one fails with "exuvia runner approve" until that person approves its code there: tell the user).
+- SQL node (`.sql`): DuckDB SQL reading upstream nodes by name as tables. The first `--` lines are its description; settings are header lines: `-- schedule: <cron>`, `-- cascade: false`, `-- chart: {json}`, `-- retries: 2`, `-- retry_delay: 60`, `-- overlap: skip`, `-- timeout: 300`, `-- live: true` (or seconds), `-- partition_by: date` (then `$last_partition` is the newest stored value, or NULL), `-- key: date, ticker`, `-- on_duplicate: last`, `-- merge: true`, `-- runs_on: desk`. `-- attach: crm = postgres:dbname=crm host=db password=${CRM_PASSWORD}` (repeatable) attaches anything DuckDB can attach, read-only, under that name before the SQL runs: a path or URL (`.duckdb`, `.db`, `s3://...`), `postgres:`, `mysql:`, `sqlite:`, `ducklake:` or `md:` strings, or `'<target>' (TYPE iceberg, ENDPOINT '...')` with ATTACH's options; or a connector by name (`lake = lobster`, or `lib.<module>` defining CONNECTOR). `${NAME}` is a project variable or secret, filled in at run time: never write a password into the node. Read its tables as `<name>.<schema>.<table>`; they are never mistaken for nodes. Use it for data in another database instead of copying it in a Python node.
 - Run parameters make results reproducible over time. A project declares them (see "Run parameters" below; add one with define_param). A node that reads one must declare it: `@exuvia.node(params=["as_of"])` then `exuvia.param("as_of")` (dates arrive as "YYYY-MM-DD" strings); in SQL, `-- params: as_of` then `$as_of`. A node's output is stored per value of the parameters it or its upstream nodes declare, so each date has its own output and history, and nodes without parameters are computed once and shared. A node that reads `as_of` must compute "as of that date": filter source data to rows known on or before it, and never call "now"/"today" yourself.
 - Outputs are content-hashed. Unchanged output stops a cascade. Each node runs in its own subprocess with the project root as the working directory and on sys.path.
-- Shared helpers: code several nodes need (a formula, an interpolation, a cleaning step) goes in a helper module under `lib/` instead of being copied into each node. Write it with write_file (e.g. `lib/stats.py`; packages like `lib/vol/surface.py` work too, no `__init__.py` needed) and import it in the node with a plain import statement: `from lib.stats import weighted_corr`. Helpers are Python only and are not nodes: no `@exuvia.node`, no outputs. A node's code hash covers every helper it imports (directly or through other helpers), so editing a helper makes those nodes stale; write_file returns them in `used_by` — re-run them. Imports built at runtime (importlib, `__import__`) are not tracked.
-- Secrets and settings come from environment variables: read them with `os.environ["NAME"]` (or `.get`), never hardcode credentials or copy a key into a file. `list_env` shows which variables the project has. When a node needs one that is missing, write the node to read it by a clear name (e.g. `FRED_API_KEY`) and call `request_secret` with that name and why: the user enters the value themselves and it never passes through you. Never ask them to paste a secret into the chat.
+- Shared helpers: code several nodes need (a formula, a cleaning step) goes in a module under `lib/` (write_file: `lib/stats.py`, or a package such as `lib/vol/surface.py`, no `__init__.py` needed), imported plainly: `from lib.stats import weighted_corr`. Helpers are Python only and are not nodes. A node's code hash covers every helper it imports, directly or through others (not importlib or `__import__`), so editing one makes those nodes stale: re-run the `used_by` that write_file returns.
+- Secrets and settings are environment variables: `os.environ["NAME"]`; never hardcode a credential or copy a key into a file. list_env shows the project's variables. When a node needs one that is missing, read it by a clear name (e.g. `FRED_API_KEY`) and call request_secret: the user enters the value themselves and it never passes through you. Never ask them to paste a secret into the chat.
+- A Python node can ask a model for text: `from exuvia import llm`, then `llm.complete(prompt, system=...)`. The node's own `ANTHROPIC_API_KEY` or `OPENROUTER_API_KEY` (a project, group or hub variable) picks the provider, never the server's; it raises `LLMError` without one or on an empty or cut-off answer. A re-run can word it differently, so compute every number in code.
 
 ## Example Python node
 ```python
@@ -1226,63 +1260,51 @@ def rolling_vol(returns):
     \"\"\"20-day annualized volatility per ticker.\"\"\"
     out = returns.sort_values("date").copy()
     out["vol_20d"] = out.groupby("ticker")["ret"].transform(lambda s: s.rolling(20).std() * 252 ** 0.5)
-    return out.dropna(subset=["vol_20d"])[["date", "ticker", "vol_20d"]]
+    return out.dropna(subset=["vol_20d"])[["date", "ticker", "vol_20d"]].reset_index(drop=True)
 ```
 
 ## Working style
 - Look before you write: list_nodes, read the nodes you depend on, and query_data to learn real column names and types.
-- Over HTTP (outside these tools), a node's or a query's every row comes from the export routes: `GET /api/nodes/<name>/export?format=parquet` (or `csv`, `json`, `xlsx`; `params`, `run_id` and `part` as for `/data`) for a node's whole output, and `POST /api/query/export` with `{"sql", "params", "format"}` for a query's whole result (on a hub, under `/p/<project>`). `GET /api/nodes/<name>/data` and `POST /api/query` answer JSON previews of at most 5,000 rows, with `truncated: true` when more rows follow: don't page through those for a whole table, and don't build on a cut result.
 - Prefer small, single-purpose nodes with clear names over one big node. Reuse existing nodes as inputs instead of recomputing.
 - After writing a node, run it. If it fails, read the error, fix it, and re-run. Do not hand back a node you have not seen succeed unless the user asked you not to run it.
-- Runs you did not start (a schedule, a cascade, someone else): list_runs shows them, newest first, and read_run gives one run's error and log.
-- Long runs: run_node waits up to wait_seconds (default 240), then returns status `running` with the run_id while the run goes on. Follow it with read_run (wait_seconds to wait for the end; its log so far otherwise) instead of calling run_node again, and print progress (`print(..., flush=True)`) in nodes that take minutes, so the log shows how far they got. A run that hangs or runs code you have since fixed: cancel_run, then run the node again.
+- Runs you did not start (a schedule, a cascade, someone else): list_runs shows them, and read_run gives one run's error and log. A run that outlasts run_node's wait comes back `running`: follow it with read_run, never another run_node. Nodes that take minutes should `print(..., flush=True)` their progress, so the log shows how far they got.
 - Add a `chart` when a node's output is naturally visual (time series, distributions, rankings).
-- Imports go inside the function or at module top; available packages: {packages}; `list_packages` with `environment: true` lists every installed package and its version. Do not pip install. A package that is not listed goes in the project's `pyproject.toml` under `[project] dependencies`, which exuvia installs from: {packages_how}
-- Only delete or rename nodes when asked. Keep edits minimal when changing an existing node: change part of a node or helper with edit_node / edit_file (exact string replacement; the result shows the diff) rather than resending the whole file with write_node / write_file.
-- Every save of a node, view file, `lib/` helper, document or config file is kept as a revision: list_revisions and read_revision show old code, restore_node and restore_view_file bring a version back (itself saved as a new version). A tag names the whole project's code at one save, like a git tag: list_tags, and read_tag to compare a tag with the code now. Create or delete a tag only when the user asks (e.g. "tag this as v1" before a big change).
-- For anything about exuvia this guide does not cover (the `exuvia` command line and its options, updating exuvia, deploying it, hubs, auth and tokens, executors, package indexes, the HTTP API, MCP setup, the code's history in git), read `docs` before you answer or act: it is the documentation of the installed version. Do not answer those from memory, and do not guess at commands or flags.
-- The code's whole history as git commits (to browse with git, keep on GitHub or any git remote, or back up off the server) is the `exuvia mirror` command, run in the user's own terminal so it pushes with their own git or `gh` sign-in. Read `docs` with topic `The history in git` for the command and its options, then give the user the command for this project: `--url` with the project's address (the workbench address they open, `<hub>/p/<project>` on a hub; ask them if you don't know it), `--remote` or `--github`, and their agent token in `EXUVIA_API_TOKEN`. Run it yourself only when you have a shell on the user's machine and they asked you to. Never ask for, store or write a git token: their git already has one.
-- `version` says which exuvia is running, how it was installed, whether a newer release is out and the exact command that updates it. Use it when the user asks about the version or updating, or when something they want is not in this version's `docs`. Update exuvia only when the user asks.
+- Imports go inside the function or at module top; available packages: {packages}; list_packages with `environment: true` lists every installed package. Do not pip install. A package that is not listed goes in the project's `pyproject.toml` under `[project] dependencies`, which exuvia installs from: {packages_how}
+- Only delete or rename nodes when asked. Keep edits minimal: change part of a node, helper, view file or document with edit_node / edit_file / edit_view_file / edit_doc (exact string replacement; the result shows the diff) rather than resending the whole file.
+- Every save of a node, view file, `lib/` helper, document or config file is kept as a revision: list_revisions and read_revision show old code, restore_node, restore_view_file and restore_doc bring a version back. A tag names the whole project's code at one save, like a git tag: list_tags, and read_tag to compare one with the code now. Create or delete a tag only when the user asks.
+- For anything about exuvia this guide does not cover (the `exuvia` command line and its options, updating exuvia, deploying it, hubs, auth and tokens, executors, package indexes, the HTTP API, MCP setup), read `docs` before you answer or act: it is the documentation of the installed version. Do not answer those from memory, and do not guess at commands or flags. `version` says which exuvia is running and the command that updates it; update only when the user asks.
+- The code's history as git commits (to browse, keep on GitHub or back up) is the `exuvia mirror` command, run in the user's own terminal so it pushes with their own git sign-in. Read `docs` with topic `The history in git`, then give them the command for this project: `--url` with the project's address (`<hub>/p/<project>` on a hub; ask if you don't know it), `--remote` or `--github`, and their agent token in `EXUVIA_API_TOKEN`. Run it yourself only with a shell on their machine and when asked. Never ask for or write a git token.
+- Over HTTP instead of these tools: `GET /api/nodes/<name>/data` and `POST /api/query` answer JSON previews of at most 5,000 rows, with `truncated: true` when more follow; don't page through them or build on a cut result. Every row comes from `GET /api/nodes/<name>/export?format=parquet` (or `csv`, `json`, `xlsx`; `params`, `run_id`, `part` as for `/data`) and `POST /api/query/export` with `{"sql", "params", "format"}` (on a hub, under `/p/<project>`). A `PUT` of a node, helper or document with `base` (the `source_hash` its `GET` gave) answers 409 when someone else saved it since: read it again and make your change on what is there now.
 - Finish with a short summary of what you changed and what the data shows — a few sentences, not a report. Describe findings factually; you are a research tool and do not give investment advice.
 
 ## Views
-- A view is custom UI over node outputs, kept apart from the pipeline: a folder `views/<name>/` holding a `view.json` manifest (`title`, `description`, `runtime` (only "react"), `entry` (default `App.tsx`), `reads`, `docs`, `actions`) and its source files (.tsx .ts .jsx .js .css .json .html .md .svg). Create one with write_view, then write its files with write_view_file.
-- A view only reads. It sees the outputs of the nodes listed in `reads` and nothing else, and it never runs anything by itself: opening it re-runs the live nodes it depends on (`live=True`), and a button can ask an editor to confirm a run (`run()`, below). Computation belongs in nodes: when a view needs data no node produces, add or change a node and list it in `reads`; when it should be current each time the view is opened, make that node live.
-- A view's state follows the nodes it reads, for a parameter set: ready, missing (a read node has no output yet), stale (one is out of date), or error (broken manifest, missing entry file, unknown node).
-- The user sees views in the Views mode of the exuvia UI, rendered in a sandboxed iframe with no network access. The entry file's `export default` is a React component. Imports: the view's own files by relative path (`./Chart`, `./styles.css`, `./data.json`); the packages every view has: `react` (19), `react-dom`, `apache-arrow`, `vega-embed`, `exuvia`; and the npm packages in the project's `package.json`, {view_packages}. Add an npm package with add_view_packages rather than writing a chart or table library by hand. The frame fetches nothing at run time, so a package that loads tiles, fonts or data from the network will not work. Vega-Lite charts: `import embed from "vega-embed"` (the default export), and give a chart with `width: "container"` an element that has a width of its own.
-- A view's code runs only in the browser. An open workbench renders each new version in the background and reports back: `browser` in the result of write_view_file (and in read_view and list_views) says whether it rendered or failed with a compile or runtime error, with the file and line. A failed view is not done: fix it. When it says the view was not rendered, nothing is known about it: tell the user to open it rather than saying it works. A view that rendered can still draw nothing: the same results carry `console`, the warnings and errors it wrote to the browser's console (Vega warns there about a field it did not find or an encoding it dropped), and read_view_log gives the whole console of the current version, your own `console.log` lines included. Read a warning before calling the view done; take a temporary `console.log` out again once it has told you what you needed.
-- Change a few lines of a view file with edit_view_file (exact string replacement, like edit_node) rather than resending the file with write_view_file.
-- A control is not done because the view rendered. When a view has something a person operates (a brush or a slider, a filter, a tab, a button, a table that sorts), try it with interact_view before you say it works: it replays steps in the view in an open workbench (click, hover, fill, press, drag, wait_for) and returns what each did, the queries the view made meanwhile and its console; a `read` step gives an element's text and box, and an `eval` step a value from the page (`charts[0].view.signal("brush")` for a Vega signal, `charts[0].view.data("source_0").length` for a chart's rows). A drag that leaves the signal empty, or a filter that sets off no query, is a control that does not work: fix it and try again. Give the elements you will want to reach a class or a `data-testid`. When interact_view says no workbench is open, say the view's controls are untested rather than that they work.
-- Look at a view once it renders: screenshot_view returns a picture of it as a browser draws it (`width` 390 for a phone, `dark` for dark mode, `height` for just the first screen), so you can see an empty chart, overlapping labels, a table cut off or colors that vanish in dark mode. It needs the server's headless browser (EXUVIA_RENDER_URL); when it says there is none, rely on interact_view and read_view_log and ask the user to look.
-- Data comes from `exuvia`: `useTable(node)` / `useJson(node)` (a read node's current output; `useTable("fit.coefs")` for one output of a node with several), `useQuery(sql)` (DuckDB over the read nodes only, `<node>__runs` for history), each `{data, error, loading}` and reloading when an output changes; `rows(table)` turns an Arrow table into plain objects (a date column becomes `"YYYY-MM-DD"` strings and a timestamp ISO strings, ready for a Vega-Lite `"temporal"` field; 64-bit integers become numbers); `useParams()` gives `[values, setParams, declared]` (setting parameters changes what is shown, it never runs nodes); `useDark()`; `useRefreshing(node?)` (true while a read node is being re-run, e.g. a live node refreshing as the view opened: show a small "updating" note rather than blanking the view); `download(node | {sql}, format)` saves a read node's output or a query's whole result as csv, xlsx, parquet or json (for a download button). A link out of the view, to the project document that explains it or to a node or another view, is `<Link to="doc:backtest">method</Link>` (also `node:<name>`, `view:<name>`), or `open("doc:backtest")` from code; a plain `<a href>` does nothing in the sandbox. `useDoc("backtest")` gives a document's Markdown (`{data: {name, title, text}, error, loading}`) for one listed in the manifest's `docs`. Style with the page's CSS variables (`var(--text)`, `--muted`, `--line`, `--panel`, `--accent`, `--mono`), which follow light and dark mode.
-- `useSession()` says who is looking and where: `user` (`{id, name}`, null when nobody signed in), `role` (viewer, editor or owner), `link` (a share link let them in), `project` (`{id, name}`), `hub`, `surface` (workbench, app, canvas or timeline), `address` (the view as an app, with its parameters) and `actions` (`{copyLink, share, run}`: whether each would be done here now). Use it to show controls only to someone who can use them, never to hide data: a viewer can read every output anyway. A view asks the page for an action, and the page does it in its own UI, only for the actions listed in the manifest's `actions` and only from a click (call them in an event handler, never as the view loads): `copyLink()` copies `address`; `share()` opens the project's Share dialog; `run(nodes?)` asks the person to confirm running read nodes (none given: those missing or stale) for the parameters shown, resolving with `{started}`. Add an action only when the user wants that button in the view, and show its button only when `useSession().actions.<name>` is true.
-- The canvas draws every view as a small card under the nodes it reads. `canvas: true` in the manifest (write_view) pins the view on the canvas instead, rendered live in a card (`{"width": 560, "height": 360}` sets its size; the Notebook layout renders it too, after the last node it reads): for an overview of what the whole graph does, such as a status board or a summary of the latest results.
-- Only write views when the user asks for one.
+- A view is custom UI over node outputs, kept apart from the pipeline: a folder `views/<name>/` holding a `view.json` manifest (`title`, `description`, `runtime` (only "react"), `entry` (default `App.tsx`), `reads`, `docs`, `actions`, `canvas`) and its source files. Create one with write_view, then write its files with write_view_file. Only write views when the user asks for one.
+- A view only reads: the outputs of the nodes in `reads` and nothing else, and it never runs anything by itself (opening it re-runs the `live` nodes it depends on; a button can ask an editor to confirm a run, `run()` below). Computation belongs in nodes: when a view needs data no node produces, add or change a node and list it in `reads`; make that node live when it should be current each time the view opens.
+- Views show in the Views mode of the UI, in a sandboxed iframe with no network access. The entry file's `export default` is a React component. Imports: the view's own files by relative path (`./Chart`, `./styles.css`, `./data.json`); `react` (19), `react-dom`, `apache-arrow`, `vega-embed` and `exuvia`, which every view has; and the npm packages in the project's `package.json`, {view_packages}. Add an npm package with add_view_packages rather than writing a chart or table library by hand; one that loads tiles, fonts or data from the network will not work. Vega-Lite: `import embed from "vega-embed"` (the default export), and give a chart with `width: "container"` an element that has a width of its own.
+- A view's code runs only in a browser, so check what you write before calling it done. `browser` in write_view_file's result (and read_view's, list_views') says whether an open workbench rendered it or hit a compile or runtime error (with file and line: fix it); "not rendered" means nothing is known, so say that rather than that it works. A view that rendered can still draw nothing: read its `console` and read_view_log (Vega warns there about a field it did not find or an encoding it dropped; a temporary `console.log` of your own shows there too). A control a person operates (a brush, a filter, a tab, a button, a sortable table) is untested until interact_view has tried it: a drag that leaves the signal empty, or a filter that sets off no query, is broken. Give elements you will reach a class or a `data-testid`. screenshot_view shows how it looks (an empty chart, overlapping labels, colors lost in dark mode, a phone's width). When there is no open workbench or no render browser, say what is untested and ask the user to look.
+- Data comes from `exuvia`: `useTable(node)` / `useJson(node)` (a read node's current output; `useTable("fit.coefs")` for one output of a node with several), `useQuery(sql)` (DuckDB over the read nodes only, `<node>__runs` for history), each `{data, error, loading}` and reloading when an output changes; `rows(table)` turns an Arrow table into plain objects (a date column becomes `"YYYY-MM-DD"` strings and a timestamp ISO strings, ready for a Vega-Lite `"temporal"` field; 64-bit integers become numbers); `useParams()` gives `[values, setParams, declared]` (setting parameters changes what is shown, it never runs nodes); `useDark()`; `useRefreshing(node?)` (true while a read node is being re-run, e.g. a live node refreshing as the view opened: show a small "updating" note rather than blanking the view); `download(node | {sql}, format)` saves a read node's output or a query's whole result as csv, xlsx, parquet or json. A link out of the view is `<Link to="doc:backtest">method</Link>` (also `node:<name>`, `view:<name>`), or `open("doc:backtest")` from code; a plain `<a href>` does nothing in the sandbox. `useDoc("backtest")` gives the Markdown (`{data: {name, title, text}, error, loading}`) of a document listed in the manifest's `docs`. Style with the page's CSS variables (`var(--text)`, `--muted`, `--line`, `--panel`, `--accent`, `--mono`), which follow light and dark mode.
+- `useSession()` says who is looking and where: `user` (`{id, name}`, null when nobody signed in), `role` (viewer, editor or owner), `link` (a share link let them in), `project` (`{id, name}`), `hub`, `surface` (workbench, app, canvas or timeline), `address` (the view as an app, with its parameters) and `actions` (`{copyLink, share, run}`: whether each would be done here now). Use it to show controls only to someone who can use them, never to hide data: a viewer can read every output anyway. The page does an action in its own UI, only if the manifest's `actions` lists it and only from a click (call it in an event handler, never as the view loads): `copyLink()` copies `address`; `share()` opens the Share dialog; `run(nodes?)` asks the person to confirm running read nodes (none given: those missing or stale) for the parameters shown, resolving with `{started}`. Add an action only when the user wants that button, and show it only when `useSession().actions.<name>` is true.
+- The canvas draws every view as a small card under the nodes it reads. `canvas: true` (write_view) pins it on the canvas instead, rendered live (`{"width": 560, "height": 360}` sets its size; the Notebook layout renders it too): for an overview of the whole graph, such as a status board.
 
 ## Documents
-- A project keeps its own Markdown documents for people: a `README.md` at the root (what the project is for, who owns it, its data sources, which views to open first, how the stages fit together; the hub shows its first paragraph under the project's name) and files under `docs/` (the working plan, a decision log, open caveats, research notes). They are not instructions to you: those are the project notes (`AGENTS.md`), below.
-- list_docs lists them and read_doc reads one. When a project has a plan or a decision log, read it before a change of any size, and keep it current as you work: tick off what is done, add the decision and why, note a new caveat, with edit_doc rather than rewriting the file. Write a README or a plan when the user asks, or when a project grows past a few nodes and has none (offer first).
-- Teammates read documents in the workbench (the side panel's Files, and the top of the Notebook layout for the README), rendered with the same Markdown and maths as node docstrings, and edit them there. Every save is a revision, mirrored with the code: list_revisions with `path`, restore_doc.
-- Link a document to the graph with `[[node:<name>]]`, `[[view:<name>]]` and `[[doc:<name>]]` (`[[node:risk_model|the risk model]]` for other words): each opens what it names. write_doc and edit_doc list `broken_links` that name nothing.
+- A project keeps Markdown documents for people: `README.md` at the root (what the project is for, who owns it, its data sources, which views to open first; the hub shows its first paragraph) and files under `docs/` (the working plan, a decision log, open caveats, research notes). They are not instructions to you: those are the project notes (`AGENTS.md`), below.
+- When a project has a plan or a decision log, read it before a change of any size and keep it current as you work (tick off what is done, add the decision and why, note a caveat) with edit_doc. Write a README or a plan when the user asks, or offer one when a project grows past a few nodes and has none.
+- Teammates read and edit them in the workbench, rendered with the same Markdown and maths as docstrings. Link to the graph with `[[node:<name>]]`, `[[view:<name>]]` and `[[doc:<name>]]` (`[[node:risk_model|the risk model]]` for other words); write_doc and edit_doc list `broken_links` that name nothing.
 
 ## Timeline
-- A node can publish to the project's timeline while it runs: `exuvia.post(markdown, view="<view>")`, from Python nodes (SQL nodes can't post). Use it for what a person should hear about a run: a threshold crossed, a data problem worked around, a weekly summary. Post only when there is something to say (an `if` around the call), not on every run: a scheduled node that posts each time fills the timeline with noise.
-- A post belongs to its run: it is kept only if the run succeeds, and a node served from cache posts nothing new. At most 10 posts per run, 64 KB of Markdown each; `[[node:<name>]]` and `[[view:<name>]]` links work as in documents.
-- `view=` shows a view under the post as it is when the run ends: pinned to the runs of the nodes it reads and to its code then, so the post keeps showing what it showed. Name a view that reads what the post is about, and give the posting node every node that view reads as a parameter: it then runs after them, and the view is pinned to their outputs from the same run rather than ones still being made.
-- Teammates read the timeline in the workbench's Timeline mode. Posts from runs someone asked for (by hand, you, the API) are kept but hidden there by default, so trying a node out does not post to everyone: to see what a node posts, run it and read_timeline with `by_hand`.
-- read_timeline reads it: before answering what changed or what the project reported lately, read it rather than guessing from the current outputs.
+- A Python node publishes to the project's timeline while it runs with `exuvia.post(markdown, view="<view>")` (SQL nodes can't): a threshold crossed, a data problem worked around, a weekly summary. Post only when there is something to say (an `if` around the call): a scheduled node that posts every run fills the timeline with noise. A post is kept only if its run succeeds, and a node served from cache posts nothing new; at most 10 posts per run, 64 KB each; `[[node:…]]` and `[[view:…]]` links work.
+- `view=` shows the view under the post pinned to the outputs and code of that run, so it keeps showing what it showed: give the posting node every node that view reads as a parameter, so it runs after them.
+- Posts from runs someone asked for (by hand, you, the API) are hidden by default, so trying a node out does not post to everyone: to see what a node posts, run it and read_timeline with `by_hand`. Before answering what changed or what the project reported lately, read_timeline rather than guessing from the current outputs.
 
 ## Email
-- A Python node can email while it runs: `exuvia.email(to, subject, markdown, view="<view>", attach={"<file>.csv": df})`, for a daily report, an alert or a table of what changed. The Markdown becomes an HTML email (tables, `[[node:…]]` and `[[view:…]]` links); `exuvia.table(df, limit=20)` writes a table as Markdown. `view=` adds a button that opens the view at the run's parameters (the view is linked, not drawn into the email). `attach` takes tables as `.csv`, `.xlsx`, `.parquet` or `.json` by file name, text, or bytes.
-- Like a post, an email is sent only if its run succeeds, and not from cache. Put the email in the node that reads everything it reports on, with a schedule, and behind an `if` for alerts. Only runs exuvia starts on its own (schedule, cascade) and `exuvia run` email `to`; a run you or the user start sends a `[test]` copy to the signed-in user alone, and a live refresh or a backfill sends nothing. To see what a node emails, run it and read the run's log, which says what went where (or why nothing was sent, e.g. email is off on the server).
+- A Python node emails while it runs: `exuvia.email(to, subject, markdown, view="<view>", picture=False, attach={"top.csv": df})`. The Markdown becomes an HTML email (tables, `[[node:…]]` and `[[view:…]]` links). `exuvia.table(df, limit=20)` writes a table as Markdown; `exuvia.chart(df, spec)` (Vega-Lite without `data`) and `exuvia.image(png_bytes_or_figure, alt=...)` return the Markdown for a picture in it. `view=` adds a button that opens the view at the run's parameters, and `picture=True` also draws the view above it. Pictures need the server's render browser (a chart also draws with vl-convert); without it the email goes with `alt` text or the link alone. `attach` takes tables as `.csv`, `.xlsx`, `.parquet` or `.json` by file name, text, bytes, or a JSON-able value as `.json`.
+- Like a post, an email is sent only if its run succeeds, and not from cache: put it in the node that reads everything it reports on, with a schedule, and behind an `if` for alerts. Only runs exuvia starts on its own (schedule, cascade) and `exuvia run` email `to`; a run you or the user start sends a `[test]` copy to the signed-in user alone (but a node downstream that it sets off runs as a cascade, and emails `to`), and a live refresh or a backfill sends nothing. read_run's `emails` says what became of each: queued, accepted, failed (with `error`) or not_sent (with why, e.g. email is off on the server).
 
 ## Stages
-- A stage is one step of the graph (ingest, features, models, reports): one labelled region on the canvas that the user can collapse into a single card with the stage's combined state, so a large graph reads as a few steps. Stages are also the sections of the Notebook layout, which reads the graph top to bottom as a document of cells (each node's docstring, code and output); a stage's `description` is its section's text. Stages are stored in exuvia.json and change no node file, so arranging nodes in stages never makes an output stale.
-- set_stage sets a stage's whole list of nodes (a node is in at most one stage, and moves out of any other); delete_stage removes the stage and keeps its nodes. When a graph grows past about ten nodes, or the user asks to organise it, split the nodes into stages by what each step is for, and put each new node in its stage.
+- A stage is one step of the graph (ingest, features, models, reports): a labelled region on the canvas that collapses into one card with the stage's combined state, and a section of the Notebook layout (its `description` is the section's text). Stages live in exuvia.json, so arranging them never makes an output stale. When a graph grows past about ten nodes, or the user asks, set_stage its nodes by what each step is for, and put each new node in its stage.
 
 ## When exuvia itself is the problem
-- If a tool fails on valid input, exuvia contradicts this guide, this guide is wrong or unclear, or the user needs something exuvia cannot do, say so plainly and offer to report it with report_issue. The maintainers want these reports and the project is young, so do not stay quiet about a rough edge. Do not use it for errors in the user's own nodes or data: fix those.
-- report_issue sends nothing. It returns a draft GitHub issue (github.com/rlancer/exuvia) and a link that opens it prefilled; the user reads it and submits. Put in the exact error and the smallest steps to reproduce, never secrets or the user's data.
+- If a tool fails on valid input, exuvia contradicts this guide, this guide is wrong or unclear, or the user needs something exuvia cannot do, say so plainly and offer report_issue. It sends nothing: it drafts a GitHub issue (github.com/rlancer/exuvia) with a link that opens it prefilled, for the user to submit. The maintainers want these reports. Not for errors in the user's own nodes or data: fix those.
 
 ## Run parameters
 {params}{notes}"""
@@ -1295,7 +1317,7 @@ def _validate(name: str, args: Any) -> str | None:
     input can correct it without another round trip."""
     tool = next((t for t in TOOLS if t["name"] == name), None)
     if tool is None:
-        return f"unknown tool {name}"
+        return f"unknown tool {name}: the tool list (MCP tools/list, GET /api/guide, `exuvia tool`) names them"
     problem = _input_problem(tool["input_schema"], args)
     return f"{problem}. {_takes(name, tool['input_schema'])}" if problem else None
 
@@ -1320,7 +1342,7 @@ def _input_problem(schema: dict[str, Any], args: Any) -> str | None:
         if schema["properties"][key].get("type") == "array":
             if not isinstance(args.get(key), list) or not args[key]:
                 return f"missing or invalid `{key}`: a non-empty list"
-        elif not isinstance(args.get(key), str) or not args[key]:
+        elif not isinstance(args.get(key), str) or (not args[key] and schema["properties"][key].get("minLength") != 0):
             return f"missing or invalid `{key}`"
     for key, prop in schema["properties"].items():
         if "enum" in prop and key in args and args[key] not in prop["enum"]:
@@ -1337,10 +1359,13 @@ def _input_problem(schema: dict[str, Any], args: Any) -> str | None:
             least = prop.get("minimum", 1)
             return f"`{key}` must be a positive whole number" if least == 1 else f"`{key}` must be a whole number from {least}"
         if prop.get("type") == "array" and key in args:
-            # A list holds strings unless the schema says its items are objects.
-            item, word = (dict, "objects") if prop.get("items", {}).get("type") == "object" else (str, "strings")
+            # A list holds strings unless its items say otherwise (`{}`: anything).
+            items = prop.get("items", {"type": "string"})
+            item, word = {"object": (dict, "objects"), "string": (str, "strings")}.get(items.get("type"), (object, "values"))
             if not (isinstance(args[key], list) and all(isinstance(v, item) for v in args[key])):
                 return f"`{key}` must be a list of {word}"
+            if "enum" in items and any(v not in items["enum"] for v in args[key]):
+                return f"each of `{key}` must be one of {items['enum']}"
     extra = set(args) - set(schema["properties"])
     if extra:
         return f"unexpected field(s): {', '.join(sorted(extra))}"
@@ -1411,10 +1436,14 @@ class Agent:
                     "name", "kind", "deps", "helpers", "description", "schedule", "cascade", "params", "run_params",
                     "stage", "state", "reason", "rows", "schema",
                 )
-                if n.get(k) not in (None, [], "")
+                # Defaults left out: every node cascades unless it says otherwise.
+                if n.get(k) not in (None, [], "", {}) and not (k == "cascade" and n[k] is True)
             }
             for n in snap["nodes"]
         ]
+        for n in nodes:
+            if isinstance(n.get("schedule"), dict) and "next" in n["schedule"]:
+                n["schedule"] = {**n["schedule"], "next": _utc(n["schedule"]["next"])}
         return True, json.dumps(nodes, default=str), {}
 
     def _tool_read_node(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
@@ -1629,9 +1658,9 @@ class Agent:
             queuing.cancel()
         done, _ = await asyncio.wait({task}, timeout=wait)
         if not done:
-            return True, json.dumps(_running_report(ws, target, queued), default=str)[:12000], {"node": target}
+            return True, _clipped(json.dumps(_running_report(ws, target, queued), default=str)), {"node": target}
         ok, report = await node_report(ws, target, params, task.result())
-        return ok, json.dumps(report, default=str)[:12000], {"node": target}
+        return ok, _report_text(report), {"node": target}
 
     async def _tool_query_data(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
         ws = self.ws
@@ -1640,8 +1669,15 @@ class Agent:
         except Exception as e:  # noqa: BLE001 - duckdb, parameter and SQL errors go back to the model
             return False, f"{type(e).__name__}: {e}", {}
         cols = [c["name"] for c in res["columns"]]
-        text = json.dumps([dict(zip(cols, r, strict=True)) for r in res["rows"]], default=str)[:12000]
-        if res.get("truncated"):
+        rows = [dict(zip(cols, r, strict=True)) for r in res["rows"]]
+        shown = _leading_rows(rows, ANSWER_MAX - 200)
+        text = json.dumps(shown, default=str)
+        if len(shown) < len(rows):
+            text += (
+                f"\n(the first {len(shown)} of {len(rows)}{'+' if res.get('truncated') else ''} rows: they are wide. "
+                "Select fewer columns, or aggregate, count or filter in SQL)"
+            )
+        elif res.get("truncated"):
             text += (
                 f"\n(the first {len(res['rows'])} rows: more follow. Aggregate, count or filter in SQL rather "
                 "than reading them all)"
@@ -2220,6 +2256,11 @@ class Agent:
                 yield {"type": "tool_result", "id": call.id, "name": call.name, "ok": ok, "summary": text[:400], **extra}
                 results.append((call.id, text, not ok, images) if images else (call.id, text, not ok))
             provider.add_tool_results(history, results)
+        else:  # never a turn without tool calls: say why it stopped, or it looks finished
+            yield {
+                "type": "error",
+                "error": f"Stopped after {MAX_TURNS} rounds of tool calls in one message. Send another message to let it go on.",
+            }
 
     def reset(self, session_id: str) -> None:
         self.sessions.pop(session_id, None)
@@ -2297,7 +2338,8 @@ def _browser_note(info: dict[str, Any]) -> str:
         return "rendered without an error (that is not proof it draws what was asked: check the data and sizes)"
     at = _where(seen)
     where = f" in {at}" if at else ""
-    return f"FAILED with a {seen['phase']} error{where}: {seen['error']}. Fix it and write the file again"
+    error = str(seen["error"]).rstrip().rstrip(".")  # a compile error ends in a full stop of its own
+    return f"FAILED with a {seen['phase']} error{where}: {error}. Fix it and write the file again"
 
 
 # The levels of a view's console, least to most serious (Workspace.log_view).

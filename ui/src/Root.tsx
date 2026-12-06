@@ -1,7 +1,10 @@
-import type { ReactNode } from "react";
+import { Component, Suspense, type ReactNode } from "react";
 import * as stylex from "@stylexjs/stylex";
-import { colorVars, typeScaleVars, typographyVars } from "@astryxdesign/core/theme/tokens.stylex";
+import { colorVars, spacingVars, typeScaleVars, typographyVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { Theme } from "@astryxdesign/core/theme";
+import { Button } from "@astryxdesign/core/Button";
+import { EmptyState } from "@astryxdesign/core/EmptyState";
+import { isReloading } from "./chunks";
 // The theme as `bun run theme` built it from theme/exuviaTheme.ts; its CSS is imported in main.tsx.
 import { exuviaTheme } from "./theme/exuvia";
 import { ColorModeProvider, useThemeMode } from "./theme/colorMode";
@@ -17,7 +20,32 @@ const styles = stylex.create({
     lineHeight: typeScaleVars["--text-body-leading"],
     WebkitFontSmoothing: "antialiased",
   },
+  failed: { paddingBlock: spacingVars["--spacing-12"] },
 });
+
+/**
+ * What the page shows when it could not be drawn: a piece of the app that
+ * did not load (chunks.ts), or an error while drawing. Without it the page
+ * goes blank.
+ */
+class Failed extends Component<{ children: ReactNode }, { error: unknown }> {
+  state = { error: null as unknown };
+  static getDerivedStateFromError(error: unknown) {
+    return { error };
+  }
+  render() {
+    if (this.state.error === null) return this.props.children;
+    if (isReloading()) return null;
+    return (
+      <EmptyState
+        xstyle={styles.failed}
+        title="This page could not be shown"
+        description={this.state.error instanceof Error ? this.state.error.message : String(this.state.error)}
+        actions={<Button variant="primary" label="Reload" onClick={() => location.reload()} />}
+      />
+    );
+  }
+}
 
 /** What every page of the app stands in: the colour mode, the exuvia theme and the page's ground,
  * and the notice that the page has been signed out. */
@@ -33,7 +61,9 @@ function Themed({ children }: { children: ReactNode }) {
   return (
     <Theme theme={exuviaTheme} mode={useThemeMode()}>
       <div {...stylex.props(styles.page)}>
-        {children}
+        <Failed>
+          <Suspense fallback={null}>{children}</Suspense>
+        </Failed>
         <SignedOut />
       </div>
     </Theme>

@@ -12,8 +12,9 @@ export const NAME_MAX = 100;
 export function nameProblem(name: string): string | null {
   const n = name.trim();
   // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u001f\u007f\u2028\u2029]/.test(n)) return "A name is one line, without tabs.";
-  if (n.length > NAME_MAX) return `At most ${NAME_MAX} characters (this is ${n.length}).`;
+  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(n)) return "A name is one line, without tabs.";
+  const length = [...n].length; // characters, as the server counts them (an emoji is one)
+  if (length > NAME_MAX) return `At most ${NAME_MAX} characters (this is ${length}).`;
   return null;
 }
 

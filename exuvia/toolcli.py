@@ -29,6 +29,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -196,8 +197,8 @@ async def _run(url: str | None, project: str | None, name: str | None, tool_inpu
 
 def _first_sentence(text: str) -> str:
     line = " ".join(text.split())
-    end = line.find(". ")
-    line = line[: end + 1] if end != -1 else line
+    end = re.search(r"(?<!\be\.g)(?<!\bi\.e)\. ", line)  # "e.g. " does not end a sentence
+    line = line[: end.start() + 1] if end else line
     return line if len(line) <= 160 else line[:157] + "..."
 
 

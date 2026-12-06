@@ -29,8 +29,7 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import _STARTED, __version__, about as about_mod, auth, dataapi, hosting, llm, mail, mcp_http, presence, rowfilter, serving, sqlcatalog, timeline
@@ -51,7 +50,7 @@ from .runners import Broker, RunnerError
 from .groups import open_groups
 from .http_util import (
     ARTIFACT_KINDS, ARTIFACT_MEDIA_TYPES, FastJSON, arrow_response, need_partitioned, partition_range, query_params,
-    resolve_params, static_file,
+    resolve_params, static_file, NO_CACHE, UIAssets, gzip_file,
 )
 from .sharing import GRANT_ROLES, LINK_COOKIE, MAX_LINK_DAYS, at_least, looks_like_link, open_sharing
 from .store import clean_origin
@@ -387,6 +386,20 @@ def _sse(event: dict[str, Any]) -> str:
     return f"data: {json.dumps(event, default=str)}\n\n"
 
 
+class _ClosingStream(StreamingResponse):
+    """A StreamingResponse that closes its generator when the response ends.
+    Starlette cancels the sending task when the client goes; if that lands
+    while a chunk is being sent rather than inside the generator, the
+    generator is left suspended at its ``yield`` and its ``finally`` (leaving
+    presence, unsubscribing from the bus) waits for the garbage collector."""
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await self.body_iterator.aclose()  # type: ignore[attr-defined]
+
+
 def _export_format(fmt: str, allow_zip: bool = False) -> str:
     if allow_zip and (fmt or "").lower() == "zip":
         return "zip"
@@ -555,7 +568,7 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
 
     @r.get("/project")
     def project(params: str | None = None, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        return ctx.ws.snapshot(resolve_params(ctx.ws, query_params(params)))
+        return ctx.ws.shared_snapshot(resolve_params(ctx.ws, query_params(params)))
 
     @r.patch("/project")
     def settings(body: SettingsReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
@@ -746,8 +759,10 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
             except ValueError as e:
                 raise HTTPException(400, str(e)) from e
             ctx.ws.reload()
+            # As it reads back (a \r\n reads as \n): the hash a GET gives.
+            saved = source_hash(ctx.ws.project.source(name))
         # The project, and the file's hash as saved: the base of the next save from the same editor.
-        return {**ctx.ws.snapshot(), "source_hash": source_hash(body.source)}
+        return {**ctx.ws.snapshot(), "source_hash": saved}
 
     @r.post("/nodes")
     def create_node(body: NodeCreate, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
@@ -956,15 +971,15 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
             raise HTTPException(400, str(e)) from e
 
     @r.get("/view-runtime/runtime.js", response_model=None)
-    def view_runtime(ctx: Ctx = Depends(get_ctx)) -> FileResponse:
+    async def view_runtime(request: Request, ctx: Ctx = Depends(get_ctx)) -> Response:
         """The views runtime: the script a host page posts into a view's
         sandboxed frame (``ui/vite.runtime.config.ts``). Served under the API
         so a page that embeds a headless exuvia (a hub behind a proxy) gets
-        the runtime that matches the server it talks to."""
+        the runtime that matches the server it talks to. Gzipped: 1.5 MB."""
         f = STATIC / "view-runtime" / "runtime.js"
         if not f.is_file():
             raise HTTPException(404, "the views runtime is not built: run `bun run build` in exuvia/ui")
-        return FileResponse(f, media_type="text/javascript", headers={"Cache-Control": "no-cache"})
+        return await gzip_file(FileResponse(f, media_type="text/javascript", headers=NO_CACHE), request.headers)
 
     # What a view's iframe may read: only the nodes in its manifest's `reads`.
     @r.get("/views/{name}/data/{node}", response_model=None)
@@ -1710,8 +1725,8 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
 
         async def gen():
             stop = asyncio.ensure_future(closing.wait())
-            if here:
-                ws.presence.join(here)
+            get: asyncio.Future[dict[str, Any]] | None = None
+            joined = bool(here) and ws.presence.join(here)
             try:
                 yield _sse({"type": "hello", "presence": ws.presence.sessions()})
                 while not closing.is_set() and not await request.is_disconnected():
@@ -1725,11 +1740,13 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
                             yield ": ping\n\n"
             finally:
                 stop.cancel()
+                if get is not None:  # the tab went away while waiting: else "Task was destroyed but it is pending!"
+                    get.cancel()
                 ws.bus.unsubscribe(q)
-                if here:
+                if here and joined:
                     ws.presence.leave(here)
 
-        return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+        return _ClosingStream(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
     @r.get("/presence")
     def presence_list(ctx: Ctx = Depends(get_ctx)) -> list[dict[str, Any]]:
@@ -1742,6 +1759,9 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
         has unsaved edits to it. Open for viewers: looking is not changing."""
         if not presence.valid_session(body.session):
             raise HTTPException(400, "session: the tab's own id, as it opened /events with")
+        if body.node and not NODE_NAME.match(body.node):
+            # Everyone here is shown it: a node's name, not text of a viewer's choosing.
+            raise HTTPException(400, "node: a node's name")
         if not ctx.ws.presence.update(body.session, body.node, body.editing):
             raise HTTPException(409, "no event stream is open with that session: open /events?session=<id> first")
         return {"ok": True}
@@ -1778,7 +1798,7 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
             finally:
                 stop.cancel()
 
-        return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+        return _ClosingStream(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
     @r.get("/agent")
     def agent_sessions(limit: int = 50, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
@@ -2435,12 +2455,13 @@ def create_app(root: str | Path) -> FastAPI:
 
     # A headless install may ship only the views runtime (static/view-runtime/).
     if (STATIC / "index.html").is_file():
-        app.mount("/assets", StaticFiles(directory=STATIC / "assets"), name="assets")
+        app.mount("/assets", UIAssets(directory=STATIC / "assets"), name="assets")
 
 
         @app.get("/{path:path}")
         def spa(path: str) -> FileResponse:
-            return FileResponse(static_file(STATIC, path) or STATIC / "index.html")
+            # Asked for again every time: the page names the build's hashed assets.
+            return FileResponse(static_file(STATIC, path) or STATIC / "index.html", headers=NO_CACHE)
 
     return app
 
@@ -2926,6 +2947,8 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
 
     def sharing_store() -> Any:
         if hub.sharing is None:
+            if hub.users is not None or os.environ.get("EXUVIA_API_TOKEN"):  # EXUVIA_SHARING=off (hosting.py)
+                raise HTTPException(404, "no sharing on this hub (EXUVIA_SHARING=off): every project is everyone's who gets in")
             raise HTTPException(404, "no sharing on this hub: nobody has to sign in or send a token to get in")
         return hub.sharing
 
@@ -3273,7 +3296,7 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
     # serves; a meta tag tells it it is the hub's home. Registered last, so
     # the API routes win.
     if (STATIC / "index.html").is_file():
-        app.mount("/assets", StaticFiles(directory=STATIC / "assets"), name="assets")
+        app.mount("/assets", UIAssets(directory=STATIC / "assets"), name="assets")
 
         def authorized(request: Request) -> bool:
             if auth.current() is not None:  # signed in through the proxy
@@ -3290,7 +3313,7 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
             out, n = re.subn(r"<head\b[^>]*>", lambda m: m.group(0) + meta, page, count=1, flags=re.I)
             if not n:
                 out = re.sub(r"^(\s*<!doctype[^>]*>)?", lambda m: (m.group(0) or "") + meta, page, count=1, flags=re.I)
-            return HTMLResponse(out)
+            return HTMLResponse(out, headers=NO_CACHE)
 
         @app.get("/", response_class=HTMLResponse)
         def hub_home() -> HTMLResponse:
@@ -3316,7 +3339,7 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
             host_app = request.scope.get(APP_SCOPE)
             if host_app is not None and apps_cfg is not None:  # an app's own host: its page at /
                 return marked(_app_meta(host_app, apps_cfg))
-            return FileResponse(STATIC / "index.html")
+            return FileResponse(STATIC / "index.html", headers=NO_CACHE)
 
     if apps_cfg is not None:
         # Outermost, so every other middleware (sign-in included) sees the

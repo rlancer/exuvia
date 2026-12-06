@@ -13,7 +13,7 @@ sender::
 ``smtp+starttls://`` (port 587) and ``smtps://`` (port 465) insist on TLS and
 check the relay's certificate against the system's CAs (``SSL_CERT_FILE``
 adds your own). A user name and password in the URL log in; percent-encode
-any ``@``, ``:`` or ``/`` in them. Or leave them out of the URL and set
+any ``@``, ``:``, ``/``, ``?`` or ``#`` in them. Or leave them out of the URL and set
 ``EXUVIA_SMTP_USERNAME`` and ``EXUVIA_SMTP_PASSWORD``, taken as they are.
 Each of the three can come from a file, ``<NAME>_FILE`` (a mounted secret):
 the CLI reads those at start, and ``relay()`` reads them too when exuvia was
@@ -103,26 +103,44 @@ def _warn_once(key: str, text: str) -> None:
     print(f"exuvia: {text}", file=sys.stderr)
 
 
+_ENCODE = (
+    "percent-encode any @, :, /, ? or # in its user name and password, "
+    "or set EXUVIA_SMTP_USERNAME and EXUVIA_SMTP_PASSWORD"
+)
+
+
+def check_url(url: str) -> Any:
+    """``EXUVIA_SMTP_URL`` split (urlsplit), or ValueError when it can't name
+    a relay. The message never quotes the URL, which may hold a password.
+
+    A relay URL is ``scheme://[user:password@]host[:port]`` and nothing
+    more: anything after the host is turned away, since it is most often
+    the rest of a password with an unencoded ``/``, ``?`` or ``#`` in it
+    (``smtp://me:p@ss/word@host`` reads as the host ``ss``, the path
+    ``/word@host``)."""
+    parts = urlsplit(url.strip())
+    if parts.scheme.lower() not in SCHEMES:
+        raise ValueError(f"EXUVIA_SMTP_URL must start with {', '.join(s + '://' for s in SCHEMES)}")
+    if not parts.hostname:
+        raise ValueError("EXUVIA_SMTP_URL names no host")
+    try:
+        parts.port  # noqa: B018 - raises for a port that is not a number
+    except ValueError:
+        # urllib's own message would quote what came after the ":".
+        raise ValueError(f"EXUVIA_SMTP_URL has a port that is not a number ({_ENCODE})") from None
+    if parts.path not in ("", "/") or parts.query or parts.fragment or "?" in url or "#" in url:
+        raise ValueError(f"EXUVIA_SMTP_URL has something after its host and port ({_ENCODE})")
+    return parts
+
+
 def parse_relay(url: str, sender: str, user: str | None = None, password: str | None = None) -> Relay:
     """The relay a ``EXUVIA_SMTP_URL`` names, logging in as ``user`` with
     ``password`` (``EXUVIA_SMTP_USERNAME`` / ``_PASSWORD``) when the URL
     carries no credentials of its own. ValueError when it can't be used; the
     message never quotes the URL, which may hold a password."""
-    parts = urlsplit(url.strip())
+    parts = check_url(url)
     scheme = parts.scheme.lower()
-    if scheme not in SCHEMES:
-        raise ValueError(f"EXUVIA_SMTP_URL must start with {', '.join(s + '://' for s in SCHEMES)}")
-    if not parts.hostname:
-        raise ValueError("EXUVIA_SMTP_URL names no host")
-    try:
-        port = parts.port or SCHEMES[scheme]
-    except ValueError:
-        # Often a password with an unencoded "/" or "@" in it: urllib's own
-        # message would quote that part of it.
-        raise ValueError(
-            "EXUVIA_SMTP_URL has a port that is not a number (percent-encode any @, : or / "
-            "in its user name and password, or set EXUVIA_SMTP_USERNAME and EXUVIA_SMTP_PASSWORD)"
-        ) from None
+    port = parts.port or SCHEMES[scheme]
     name, addr = parseaddr(sender)
     if "@" not in addr:
         raise ValueError(f"EXUVIA_MAIL_FROM {sender!r} is not an email address")
@@ -237,9 +255,6 @@ def _send(
                 on_sent(sorted(str(a) for a in refused))
             except Exception:  # noqa: BLE001 - nor may saying it went
                 pass
-    finally:
-        with _lock:
-            _threads.discard(threading.current_thread())
 
 
 def message(
@@ -281,21 +296,31 @@ def send(to: list[str] | str, subject: str, body: str, what: str = "a notificati
     addrs = [a for a in (to if isinstance(to, list) else [to]) if a and "@" in a]
     if r is None or not addrs:
         return False
-    return dispatch(r, message(r, list(dict.fromkeys(addrs)), subject, body), what)
-
-
-def dispatch(r: Relay, msg: EmailMessage, what: str, on_error: Callable[[str], None] | None = None) -> bool:
-    """Hand ``msg`` to the relay on a thread of its own (see ``send``).
-    ``on_error`` hears why, if it could not be handed over."""
-    t = threading.Thread(target=_send, args=(r, msg, what, on_error), name="exuvia-mail")
-    with _lock:
-        _threads.add(t)
-    t.start()
+    _start(_send, r, message(r, list(dict.fromkeys(addrs)), subject, body), what)
     return True
 
 
-def wait(timeout: float = TIMEOUT + 1) -> None:
-    """Block until messages in flight are handed over (tests, shutdown)."""
+def _start(target: Callable[..., None], *args: Any) -> None:
+    """Run ``target`` on a mail thread of its own, which ``wait`` joins."""
+
+    def go() -> None:
+        try:
+            target(*args)
+        finally:
+            with _lock:
+                _threads.discard(threading.current_thread())
+
+    t = threading.Thread(target=go, name="exuvia-mail")
+    with _lock:
+        _threads.add(t)
+    t.start()
+
+
+def wait(timeout: float | None = TIMEOUT + 1) -> None:
+    """Block until messages in flight are handed over (tests, shutdown),
+    waiting at most ``timeout`` seconds for each; None waits for them all
+    to end, which every step's own timeout bounds (the relay's, and the
+    browser's for a picture)."""
     with _lock:
         threads = list(_threads)
     for t in threads:
@@ -1372,8 +1397,6 @@ class _Job:
             reason = f"{type(ex).__name__}: {ex}"
             self.log(f"{what} was not sent: {reason}")
             self.outcome(status="failed", error=f"not written: {reason}")
-            with _lock:
-                _threads.discard(threading.current_thread())
             return
         to = ", ".join(self.to)
 
@@ -1389,12 +1412,13 @@ class _Job:
                 self.log(f"the relay accepted {what} for {to}")
                 self.outcome(status="accepted")
 
-        _send(self.relay, msg, what, failed, sent)  # forgets this thread when done
+        _send(self.relay, msg, what, failed, sent)
 
 
 class Outcomes:
     """What became of each email a run sent, kept on the run (``runs.emails``)
-    as a list of ``{subject, to, status, error?, refused?}``: ``queued`` when
+    as a list of ``{subject, to, status, error?, refused?, left_out?}``
+    (``left_out``: the addresses EXUVIA_MAIL_DOMAINS kept it from): ``queued`` when
     it is handed to its thread, then ``accepted`` (the relay took it; any
     addresses it refused are in ``refused``) or ``failed`` (``error`` says
     why). An email not sent at all is there too, as ``not_sent`` with the
@@ -1508,10 +1532,7 @@ def send_run(ws: "Workspace", run_id: str, raw: Any, params: dict[str, Any]) -> 
                 ws=ws, relay=r, e=e, to=to, subject_prefix=subject_prefix, note=note, node=node, trigger=trigger,
                 params=params, ui=ui, views=views, log=log, outcome=outcome,
             )
-            t = threading.Thread(target=job.run, name="exuvia-mail")
-            with _lock:
-                _threads.add(t)
-            t.start()
+            _start(job.run)
             sent += 1
         return sent
     except Exception as e:  # noqa: BLE001 - the run succeeded; its emails are not the run

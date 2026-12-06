@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { ViewError, compile, createLoader, packageOf, resolveImport, resolvePackageImport } from "./loader";
 import { CHANNEL, NO_ACTIONS, NO_PACKAGES, isToFrame, isToHost, openTarget, type ViewSession } from "./protocol";
@@ -206,6 +207,12 @@ describe("host", () => {
     expect(doc.match(/<script/g)).toHaveLength(1);
     expect(doc).toContain('<script nonce="abc123">');
     expect(doc).toContain(`"${CHANNEL}"`);
+  });
+
+  it("keeps the frame on its srcdoc: the page lets no frame go to an address", () => {
+    // A view's code could otherwise set location.href to carry its data out in the URL.
+    const page = readFileSync(new URL("../../index.html", import.meta.url), "utf8");
+    expect(page).toMatch(/<meta http-equiv="Content-Security-Policy" content="frame-src 'none'"/);
   });
 
   it("a new nonce for every frame", () => {

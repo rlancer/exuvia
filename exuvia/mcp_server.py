@@ -95,7 +95,13 @@ HUB_TOOLS: list[dict[str, Any]] = [
         "input_schema": {
             "type": "object",
             "properties": {
-                "id": {"type": "string", "description": "1-64 letters, digits, `-` or `_`, starting with a letter or digit; it is in the project's URL."},
+                "id": {
+                    "type": "string",
+                    "description": (
+                        "1-64 letters, digits, `-` or `_`, starting with a letter or digit; it is in the project's URL. "
+                        "Leave it out for one made from the name (a hub that picks ids itself takes none)."
+                    ),
+                },
                 "name": {"type": "string", "description": "A display name (defaults to the id)."},
                 "template": {"type": "string", "description": "A template from list_projects to start from."},
                 "group": {"type": "string", "description": "A group id (list_groups) to start it in; needs editor on the group."},
@@ -104,7 +110,6 @@ HUB_TOOLS: list[dict[str, Any]] = [
                     "description": "On a hub with sharing: what everyone else signed in gets (default: the hub's).",
                 },
             },
-            "required": ["id"],
             "additionalProperties": False,
         },
     },
@@ -120,7 +125,7 @@ HUB_TOOLS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "project": {"type": "string", "description": "The project to copy, as list_projects shows it."},
-                "id": {"type": "string", "description": "The copy's id: 1-64 letters, digits, `-` or `_`."},
+                "id": {"type": "string", "description": "The copy's id: 1-64 letters, digits, `-` or `_` (default: one made from its name)."},
                 "name": {"type": "string", "description": "The copy's display name (default: \"Copy of <name>\")."},
                 "group": {"type": "string", "description": "A group id (list_groups) to start it in; needs editor on the group."},
                 "access": {
@@ -128,7 +133,7 @@ HUB_TOOLS: list[dict[str, Any]] = [
                     "description": "On a hub with sharing: what everyone else signed in gets (default: the hub's).",
                 },
             },
-            "required": ["project", "id"],
+            "required": ["project"],
             "additionalProperties": False,
         },
     },
@@ -405,10 +410,10 @@ async def hub_api_call(name: str, args: dict[str, Any], request: HubRequest, bas
         body: Any = None
         if name == "create_project":
             method, path = "POST", "/api/projects"
-            body = {k: arg(k, k == "id") for k in ("id", "name", "template", "group", "access") if args.get(k) is not None or k == "id"}
+            body = {k: arg(k) for k in ("id", "name", "template", "group", "access") if args.get(k) is not None}
         elif name == "fork_project":
             method, path = "POST", f"/api/projects/{project()}/fork"
-            body = {k: arg(k, k == "id") for k in ("id", "name", "group", "access") if args.get(k) is not None or k == "id"}
+            body = {k: arg(k) for k in ("id", "name", "group", "access") if args.get(k) is not None}
         elif name == "list_people":
             limit = args.get("limit", 20)
             if isinstance(limit, bool) or not isinstance(limit, int):
@@ -503,6 +508,7 @@ def hub_instructions(url: str, projects: list[dict[str, Any]] | str) -> str:
         "works in. When neither says which project and the hub has more than one, ask the user which one "
         "(list its projects for them) before you call any project tool: never pick one yourself, and "
         "never the first one listed just because it is first. With exactly one project, use it. "
+        "When the user asks, create_project makes a project and fork_project copies one's code into a new one. "
         "You can also organize the hub as the person you sign in as, when they ask: groups (list_groups, "
         "create_group, set_group_member, ...), which group a project is in (set_project_group) and who a project "
         "is shared with (get_project_sharing, set_project_member, set_project_access; list_people finds someone). "

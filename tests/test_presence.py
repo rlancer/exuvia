@@ -67,7 +67,7 @@ def test_only_whoever_opened_a_session_says_what_it_is_on(heard):
         p.join("tab-a")
     with auth.signed_in(BOB):
         assert not p.update("tab-a", "nums", True)
-        p.join("tab-a")  # someone else's id adds nobody
+        assert not p.join("tab-a")  # someone else's id adds nobody
     [s] = p.sessions()
     assert (s["name"], s["node"]) == ("alice", None)
     assert not p.update("nobody-here", "nums", False)
@@ -169,6 +169,8 @@ def test_presence_needs_an_open_stream(client):
     r = client.post("/api/presence", json={"session": "tab-a", "node": "nums"})
     assert r.status_code == 409
     assert client.post("/api/presence", json={"session": "../x"}).status_code == 400
+    # What a tab is on is shown to everyone here: a node's name, never free text.
+    assert client.post("/api/presence", json={"session": "tab-a", "node": "Visit evil.example now"}).status_code == 400
     assert client.get("/api/presence").json() == []
 
 
@@ -191,3 +193,62 @@ def test_a_viewer_says_where_they_are_but_cannot_save(hub):
     # Not a 403: looking is not changing (a 409 only because no stream is open in this test).
     assert hub.post("/p/a/api/presence", json={"session": "tab-b", "node": "nums"}, headers=bob).status_code == 409
     assert hub.put("/p/a/api/nodes/nums", json={"source": NODE, "base": ""}, headers=bob).status_code == 403
+
+
+def test_a_stream_opened_with_someone_elses_session_does_not_take_them_away(heard):
+    """Session ids are in every presence list. A stream that borrows one is
+    not counted (join answers False), so the /events route does not call
+    leave when it closes, which would take its owner away."""
+    _, p = heard
+    with auth.signed_in(ALICE):
+        assert p.join("tab-a")
+    with auth.signed_in(BOB):
+        assert not p.join("tab-a")
+    assert [s["name"] for s in p.sessions()] == ["alice"]
+    p.leave("tab-a")  # alice's own stream closing: hers was the only one counted
+    assert p.sessions() == []
+
+
+@pytest.mark.parametrize("url", ["/api/nodes/nums", "/api/docs/docs/plan.md", "/api/files/lib/util.py"])
+def test_a_save_with_crlf_answers_the_hash_a_get_gives(client, url):
+    """A file reads back with \\n for \\r\\n: the hash a save answers (the base
+    of the next save) must be that one, or the next save is a false 409."""
+    saved = client.put(url, json={"source": NODE.replace("\n", "\r\n")})
+    assert saved.status_code == 200
+    assert saved.json()["source_hash"] == client.get(url).json()["source_hash"]
+    assert client.put(url, json={"source": MINE, "base": saved.json()["source_hash"]}).status_code == 200
+
+
+def test_an_event_stream_cleans_up_when_the_client_goes_mid_send():
+    """A client gone while a chunk is being sent leaves the generator at its
+    yield: the response still closes it, so the tab leaves presence then,
+    not whenever the garbage collector gets to it."""
+    import asyncio
+
+    from starlette.requests import ClientDisconnect
+
+    from exuvia.server import _ClosingStream
+
+    done: list[str] = []
+
+    async def gen():
+        try:
+            yield "data: 1\n\n"
+            yield "data: 2\n\n"
+        finally:
+            done.append("left")
+
+    async def send(message):
+        if message["type"] == "http.response.body":
+            raise OSError("the client went away")
+
+    async def receive():
+        await asyncio.sleep(3600)
+
+    async def respond() -> list[str]:
+        stream = gen()  # held, as a traceback's frames hold it in a server
+        with pytest.raises(ClientDisconnect):
+            await _ClosingStream(stream)({"type": "http", "asgi": {"spec_version": "2.4"}}, receive, send)
+        return list(done)  # before the loop's shutdown closes what is left
+
+    assert asyncio.run(respond()) == ["left"]

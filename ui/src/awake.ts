@@ -8,7 +8,9 @@ import { useEffect, useRef, useState } from "react";
  * when idle (exuvia hosted per person, say) never would.
  *
  * Asleep: hidden for a minute, or ten minutes without input. Any input, or
- * the tab coming back into view, wakes it at once.
+ * the tab coming back into view, wakes it at once. Input inside a view's
+ * frame never reaches this page, so the frame says when it has some
+ * (views/runtime.tsx) and its host passes that on with `noteInput`.
  */
 export const HIDDEN_MS = 60_000;
 export const IDLE_MS = 10 * 60_000;
@@ -18,7 +20,15 @@ export function isAwake(s: { hiddenSince: number | null; lastInput: number; now:
   return s.now - s.lastInput < IDLE_MS;
 }
 
-const INPUT = ["pointerdown", "pointermove", "keydown", "wheel", "touchstart", "focus"] as const;
+/** What `noteInput` dispatches on the window: input the page did not see itself. */
+const NOTED = "exuvia:input";
+
+/** Count as input something the page can't see: someone clicking, typing or scrolling in a view's frame (views/host.ts). */
+export function noteInput(): void {
+  window.dispatchEvent(new Event(NOTED));
+}
+
+const INPUT = ["pointerdown", "pointermove", "keydown", "wheel", "touchstart", "focus", NOTED] as const;
 
 export function useAwake(): boolean {
   const [awake, setAwake] = useState(true);
@@ -26,8 +36,9 @@ export function useAwake(): boolean {
   const hiddenSince = useRef<number | null>(document.visibilityState === "hidden" ? Date.now() : null);
 
   useEffect(() => {
-    const check = () =>
+    const check = () => {
       setAwake(isAwake({ hiddenSince: hiddenSince.current, lastInput: lastInput.current, now: Date.now() }));
+    };
     const onInput = () => {
       lastInput.current = Date.now();
       setAwake(true);

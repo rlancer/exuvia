@@ -76,12 +76,14 @@ class Presence:
         name, user, link = self._who()
         return (s.name, s.user, s.link) == (name, user, link)
 
-    def join(self, session: str) -> None:
-        """An event stream with ``session`` opened (as the request's identity)."""
+    def join(self, session: str) -> bool:
+        """An event stream with ``session`` opened (as the request's identity).
+        False when the id is someone else's: that stream adds nobody, and must
+        not ``leave`` when it closes (it would take them away)."""
         with self._lock:
             s = self._sessions.get(session)
             if s is not None and not self._owns(s):
-                return  # someone else's id: they are here already, this stream adds nobody
+                return False
             if s is None:
                 name, user, link = self._who()
                 s = self._sessions[session] = _Session(name, user, link, since=time.time())
@@ -89,9 +91,10 @@ class Presence:
             fresh = s.streams == 1
         if fresh:
             self._announce()
+        return True
 
     def leave(self, session: str) -> None:
-        """An event stream with ``session`` closed."""
+        """An event stream that ``join`` counted for ``session`` closed."""
         with self._lock:
             s = self._sessions.get(session)
             if s is None:

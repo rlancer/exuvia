@@ -97,6 +97,12 @@ const comparison = [
     "None: you build a separate app",
     "Views: TypeScript, React and CSS in files of their own",
   ],
+  [
+    "Telling people",
+    "Export it and send it yourself",
+    "An email when a task fails",
+    "Nodes email reports with charts and pictures of views, and post what each run found to a timeline",
+  ],
   ["On disk", "Notebook JSON", "A Python package", "One plain file per node"],
 ];
 
@@ -122,6 +128,21 @@ const more = [
     body: "A licensed terminal, or results another process writes on someone's machine, can only be read there. A push node uploads them, or a runner on that desktop runs the node and sends its output to the hub; several runners spread the load.",
   },
   {
+    title: "Other databases in SQL",
+    href: "/docs/attach/",
+    body: "A SQL node attaches Postgres, MySQL, SQLite, a DuckDB file or an Iceberg catalog by name in its header, read-only, with the password kept out of the file.",
+  },
+  {
+    title: "Reports by email",
+    href: "/docs/node-email/",
+    body: "A node emails its results with <code>exuvia.email</code>: tables, charts drawn as pictures, and a picture of a view, laid out for any mail app. Failed runs and sharing are emailed too.",
+  },
+  {
+    title: "A timeline of findings",
+    href: "/docs/timeline/",
+    body: "Nodes post what a run found, as Markdown and pinned views, with <code>exuvia.post</code>. The timeline keeps every post, run by run, so last week's commentary sits beside last week's numbers.",
+  },
+  {
     title: "Live nodes",
     href: "/docs/live-nodes/",
     body: "Mark a node live and opening a view that reads it runs it again, so quotes and queues are current without a schedule running all day.",
@@ -140,6 +161,21 @@ const more = [
     title: "Share a project",
     href: "/docs/hub/#sharing-projects",
     body: "Share each project on a hub the way you share a document: viewers, editors, read-only links and access requests.",
+  },
+  {
+    title: "Views as apps",
+    href: "/docs/hub/#apps-at-addresses-of-their-own",
+    body: "Open a view as an app of its own, without the workbench around it, and on a hub give it a hostname such as <code>board.apps.example.com</code>.",
+  },
+  {
+    title: "Make a copy",
+    href: "/docs/hub/#copying-a-project",
+    body: "On a hub, copy any project you can open into one of your own, with its code as it is now, to try a change without asking for edit access.",
+  },
+  {
+    title: "Working on it together",
+    href: "/docs/hub/#who-else-is-here-and-two-people-saving-one-node",
+    body: "See who else has the project open and which node they are on. Two people saving one node never overwrite each other: the later save is stopped, with their version to compare, load or save over.",
   },
   {
     title: "Sign-in you already have",
@@ -268,6 +304,7 @@ const steps = [
         <ul class="habits">
           <li>It looks at the real column names before it writes a line.</li>
           <li>It runs what it writes, reads the traceback when a run fails, and looks at the output it made.</li>
+          <li>It checks the views it builds: it reads their console, can take a picture of them, and clicks and types in them to try their controls.</li>
           <li>Every tool call shows in the conversation, and the nodes it touches flash on the canvas.</li>
           <li>What it leaves behind are ordinary files, with every earlier version kept and restorable.</li>
         </ul>
@@ -350,7 +387,7 @@ const steps = [
       </header>
       <Compare label="exuvia beside notebooks and orchestrators" columns={["Notebooks", "Orchestrators", "exuvia"]} rows={comparison} />
 
-      <h3 class="more-title">When the project outgrows your laptop</h3>
+      <h3 class="more-title">What else it does</h3>
       <dl class="more">
         {
           more.map((item) => (
