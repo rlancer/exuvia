@@ -142,6 +142,17 @@ def test_the_api_token_still_lets_agents_in(headers_mode, tmp_path, monkeypatch)
         assert client.get("/api/project").status_code == 200
 
 
+def test_the_token_sign_in_redirects_to_a_path_on_this_host(tmp_path, monkeypatch):
+    fake_ui(tmp_path, monkeypatch)
+    monkeypatch.setenv("EXUVIA_API_TOKEN", "s3cret")
+    with TestClient(create_app(tmp_path / "p")) as client:
+        # ``//host/`` in a Location is another site: the redirect keeps one slash.
+        for path, to in (("//evil.example/", "/evil.example/"), ("///evil.example", "/evil.example"),
+                         ("/%5C%5Cevil.example/", "/%5C%5Cevil.example/"), ("/", "/")):
+            r = client.get(f"http://testserver{path}?token=s3cret", follow_redirects=False)
+            assert r.status_code in (302, 307) and r.headers["location"] == to, (path, r.headers.get("location"))
+
+
 def test_custom_header_names(headers_mode, tmp_path, monkeypatch):
     monkeypatch.setenv("EXUVIA_AUTH_USER_HEADER", "Remote-User")
     monkeypatch.setenv("EXUVIA_AUTH_EMAIL_HEADER", "Remote-Email")

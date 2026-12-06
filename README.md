@@ -267,7 +267,10 @@ y, for points) or click a category, and the rows under it show only what was
 picked, out of the whole output, not only the rows drawn: the count is every
 row in the selection, read with SQL once the selection stops moving. Clear
 shows them all again. A chart that sets its own `params`, or layers, facets
-or concatenates views, is drawn as written, without the link. A node
+or concatenates views, is drawn as written, without the link. A chart
+draws the output's rows and loads nothing else: a `url` in its spec (a
+layer's `data`, a lookup, an image) is not fetched, here or in an email,
+as a view fetches nothing. A node
 with several outputs opens on the one its chart draws (its first table).
 A filter on the rows (below) narrows the chart too: it draws the rows that
 pass it, and says how many. Pointed at, the chart shows its tools in its top
@@ -1706,7 +1709,9 @@ def morning_report(rolling_vol, sector_summary):
 - **`EXUVIA_MAIL_DOMAINS`** (`example.com,partner.org`) limits the
   addresses nodes may email to those domains, on a hub where many people
   write nodes. Addresses outside them are left out, and the run's log
-  names them.
+  names them. It holds a project's `failure_email` to the same domains
+  (the server's log names what it leaves out); `EXUVIA_FAILURE_EMAIL` is
+  the admin's and is not limited.
 ### Pictures of views: a headless browser
 
 A view runs in a browser, so a picture of one (`picture=True`) takes a
@@ -3441,7 +3446,8 @@ the same `triggers`:
 `EXUVIA_FAILURE_EMAIL` (comma-separated addresses) does it for every project
 on a host or hub, reporting the runs `EXUVIA_FAILURE_TRIGGERS` names; a
 project's own `failure_email` wins, and `false` turns it off for that
-project. The subject names the project, the node and the exception; the body
+project. A project's own addresses are held to `EXUVIA_MAIL_DOMAINS`, as a
+node's are. The subject names the project, the node and the exception; the body
 has the params, the error (trimmed to 2000 characters), and with
 `EXUVIA_PUBLIC_URL` links to the project and to the run's record. A project
 can have a webhook and an email both.
@@ -3705,7 +3711,7 @@ empty file, stops exuvia with an error.
 | `EXUVIA_SMTP_URL` | off | the SMTP relay exuvia sends email through: `smtp://host[:port]`, `smtp+starttls://…` or `smtps://…`, with `user:password@` to log in (see "Email" above) |
 | `EXUVIA_SMTP_USERNAME`, `EXUVIA_SMTP_PASSWORD` | — | the relay's login, as an alternative to putting it in `EXUVIA_SMTP_URL`; used as they are (no percent-encoding), each also as `_FILE` |
 | `EXUVIA_MAIL_FROM` | — | the sender of exuvia's email (e.g. `exuvia <exuvia@example.com>`); needed with `EXUVIA_SMTP_URL` |
-| `EXUVIA_MAIL_DOMAINS` | any | the domains (comma-separated) that nodes may email with `exuvia.email`; other addresses are left out |
+| `EXUVIA_MAIL_DOMAINS` | any | the domains (comma-separated) that nodes may email with `exuvia.email`, and a project's `failure_email` may name; other addresses are left out |
 | `EXUVIA_RENDER_URL` | off | the headless Chrome that draws email pictures of views and charts and the agent's `screenshot_view`: `http://` for its DevTools port, `ws://` or `wss://` for a CDP endpoint (see "Pictures of views: a headless browser" under [Email](#email-reports-and-alerts-from-a-node)) |
 | `EXUVIA_RENDER_SOURCE_URL` | `EXUVIA_PUBLIC_URL` | where that browser finds this server, e.g. `http://hub:7420` beside it in compose |
 | `EXUVIA_PUBLIC_URL` | — | where this server is reachable (e.g. `https://exuvia.example.com`), for links in failure webhooks and emails; on a hub with `EXUVIA_APPS_DOMAIN`, where its apps link back to the workbench |
@@ -4431,7 +4437,9 @@ in the app bar beside Share, whose tooltip says which node they are on and
 whether they are editing it. A node's inspector says who else is on it, and
 while someone else has unsaved edits to it, a note above its code says so.
 Where nobody signs in (`exuvia serve`), another tab counts too, as "Another
-tab or person".
+tab or person". Someone who opened the project with a share link and is not
+signed in shows to others as "Someone with the share link", and sees that
+others are here and on which node, but not their names or user ids.
 
 Two people can still edit one node at once, and neither save is lost. Each
 save says which version of the file it started from, and one that started

@@ -1718,6 +1718,7 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
         ws = ctx.ws
         q = ws.bus.subscribe()
         here = session if presence.valid_session(session) else None
+        by_link = ws.presence.by_link()  # what this tab may see of the others (presence.py)
 
         # Ends when the server shuts down: uvicorn waits for every open
         # response, and this one is open for as long as a tab is (serving.py).
@@ -1727,13 +1728,17 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
             stop = asyncio.ensure_future(closing.wait())
             get: asyncio.Future[dict[str, Any]] | None = None
             joined = bool(here) and ws.presence.join(here)
+            own = here if joined else None
             try:
-                yield _sse({"type": "hello", "presence": ws.presence.sessions()})
+                yield _sse({"type": "hello", "presence": ws.presence.shown(ws.presence.sessions(), by_link=by_link, own=own)})
                 while not closing.is_set() and not await request.is_disconnected():
                     get = asyncio.ensure_future(q.get())
                     await asyncio.wait({get, stop}, timeout=15, return_when=asyncio.FIRST_COMPLETED)
                     if get.done():
-                        yield _sse(get.result())
+                        event = get.result()
+                        if by_link and event.get("type") == "presence":
+                            event = {**event, "sessions": ws.presence.shown(event["sessions"], by_link=True, own=own)}
+                        yield _sse(event)
                     else:
                         get.cancel()
                         if not closing.is_set():
@@ -1751,7 +1756,7 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
     @r.get("/presence")
     def presence_list(ctx: Ctx = Depends(get_ctx)) -> list[dict[str, Any]]:
         """Who has the workbench open, on which node (presence.py)."""
-        return ctx.ws.presence.sessions()
+        return ctx.ws.presence.shown(ctx.ws.presence.sessions(), by_link=ctx.ws.presence.by_link())
 
     @r.post("/presence")
     def presence_update(body: PresenceReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
@@ -1860,9 +1865,10 @@ APP_SCOPE = "exuvia.app"
 
 def _shown_path(request: Request) -> str:
     """The path in the browser's address bar: on an app's host the hub
-    routes ``/`` as ``/p/<project>/``, and a redirect has to go back to ``/``."""
+    routes ``/`` as ``/p/<project>/``, and a redirect has to go back to ``/``.
+    Always one leading slash: ``//host/`` in a Location is another site."""
     app = request.scope.get(APP_SCOPE)
-    return (app["path"] if app else request.url.path) or "/"
+    return "/" + (app["path"] if app else request.url.path).lstrip("/\\")
 
 
 def _token_ok(request: Request, api_token: str) -> bool:

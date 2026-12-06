@@ -117,6 +117,20 @@ def test_a_chart_is_drawn_by_vega(browser):
     assert w == 2 * mail.CONTENT_WIDTH and 380 <= h <= 520  # twice over, the plot and its axes
 
 
+@pytest.mark.skipif(not CHART_JS.exists(), reason="the chart script is not built (cd ui && bun run build)")
+def test_a_chart_loads_nothing_its_spec_names(browser, site):
+    # The renderer runs beside the server: a spec's data.url is not fetched from there.
+    base, asked = site
+    desks = pd.DataFrame({"desk": ["Rates", "FX"], "pnl": [12.5, -3.0]})
+    spec = mail.chart_spec(desks, {"layer": [
+        {"mark": "bar", "encoding": {"x": {"field": "desk", "type": "nominal"}, "y": {"field": "pnl", "type": "quantitative"}}},
+        {"data": {"url": f"{base}/rows.json"}, "mark": "point", "encoding": {"x": {"field": "desk", "type": "nominal"}}},
+    ]}, height=200)
+    w, _ = size(render.render_chart(spec))
+    assert w == 2 * mail.CONTENT_WIDTH
+    assert not [a for a in asked if a["path"] == "/rows.json"]
+
+
 def test_a_view_is_drawn_whole_once_it_rendered(browser, site):
     base, asked = site
     png = render.render_view(f"{base}/fine", {"X-Exuvia-Link": "exs_x"}, 592)
