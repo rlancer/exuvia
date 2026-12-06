@@ -182,5 +182,83 @@ def test_a_view_that_failed_or_was_turned_away_is_not_drawn(browser, site):
 
 def test_the_browser_address_forms():
     assert render._endpoint("ws://browserless:3000?token=t") == ("ws://browserless:3000?token=t", None)
-    with pytest.raises(ValueError, match="ws://, wss:// or http://"):
+    with pytest.raises(ValueError, match="ws://, wss://, http:// or https://"):
         render._endpoint("chrome:9222")
+
+
+@pytest.fixture
+def tls_proxy(chrome, tmp_path, monkeypatch):
+    """A TLS proxy in front of Chrome's DevTools port, with a certificate
+    this process trusts for its address only (not for localhost, as a
+    remote one's is for its own name): ``https://127.0.0.1:<port>``."""
+    import datetime
+    import ipaddress
+    import socket
+    import ssl
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (
+        x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+        .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(hours=1))
+        .not_valid_after(now + datetime.timedelta(hours=1))
+        .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]), False)
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), True)
+        .sign(key, hashes.SHA256())
+    )
+    pem = tmp_path / "cert.pem"
+    pem.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    key_pem = tmp_path / "key.pem"
+    key_pem.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                          serialization.NoEncryption()))
+    monkeypatch.setenv("SSL_CERT_FILE", str(pem))  # httpx and the WebSocket's TLS trust it
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(pem, key_pem)
+    upstream = int(chrome.rsplit(":", 1)[1])
+    listener = socket.create_server(("127.0.0.1", 0))
+    stop = threading.Event()
+
+    def pipe(a, b):
+        try:
+            while data := a.recv(65536):
+                b.sendall(data)
+        except OSError:
+            pass
+        finally:
+            for s in (a, b):
+                try:
+                    s.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+    def serve():
+        while not stop.is_set():
+            try:
+                raw, _ = listener.accept()
+                client = tls.wrap_socket(raw, server_side=True)
+            except OSError:
+                continue
+            back = socket.create_connection(("127.0.0.1", upstream))
+            threading.Thread(target=pipe, args=(client, back), daemon=True).start()
+            threading.Thread(target=pipe, args=(back, client), daemon=True).start()
+
+    threading.Thread(target=serve, daemon=True).start()
+    yield f"https://127.0.0.1:{listener.getsockname()[1]}"
+    stop.set()
+    listener.close()
+
+
+def test_a_browser_behind_a_tls_proxy(tls_proxy, site, monkeypatch):
+    """An https:// address: the proxy is asked by its own name, the one its
+    certificate is for, and the WebSocket goes to it over TLS."""
+    endpoint, addr = render._endpoint(tls_proxy)
+    assert endpoint.startswith(f"wss://{tls_proxy.removeprefix('https://')}/devtools/browser/") and addr is None
+    monkeypatch.setenv("EXUVIA_RENDER_URL", tls_proxy)
+    base, _ = site
+    assert size(render.render_view(f"{base}/scheme", {}, 390, height=300, scale=1)) == (390, 300)

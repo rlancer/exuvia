@@ -10,8 +10,8 @@ headless Chrome beside them:
   endpoint (a ``browserless/chromium`` container:
   ``ws://browserless:3000?token=...``), or an ``http://`` address of a
   Chrome started with ``--remote-debugging-port`` (its ``/json/version``
-  names the endpoint). deploy/compose.yaml runs browserless as an opt-in
-  profile.
+  names the endpoint), or an ``https://`` one of a TLS proxy in front of
+  that port. deploy/compose.yaml runs browserless as an opt-in profile.
 * ``EXUVIA_RENDER_SOURCE_URL`` is where that browser finds this server (by
   default ``EXUVIA_PUBLIC_URL``; beside it in compose, ``http://hub:7420``).
 
@@ -80,21 +80,29 @@ def _endpoint(url: str) -> tuple[str, tuple[str, int] | None]:
     ``/json/version`` names the endpoint; Chrome answers that only to a Host
     of ``localhost`` (or an IP), and names itself 127.0.0.1, so both the
     question and the WebSocket say ``localhost`` while the connection goes to
-    the address given (``http://chrome:9222`` beside the server)."""
+    the address given (``http://chrome:9222`` beside the server). An
+    ``https://`` address is a proxy in front of a DevTools port (Chrome
+    serves no TLS itself): both go to it by its own name, which its
+    certificate is for, and the WebSocket is its ``wss://`` at the path
+    Chrome named. Chrome still checks the Host header, so that proxy must
+    pass on ``localhost`` (or an IP) as the Host."""
     parts = urlsplit(url)
     scheme = parts.scheme.lower()
     if scheme in ("ws", "wss"):
         return url, None
     if scheme not in ("http", "https") or not parts.hostname:
-        raise ValueError(f"EXUVIA_RENDER_URL must be a ws://, wss:// or http:// address, not {url!r}")
+        raise ValueError(f"EXUVIA_RENDER_URL must be a ws://, wss://, http:// or https:// address, not {url!r}")
     import httpx
 
     port = parts.port or (443 if scheme == "https" else 80)
-    r = httpx.get(url.rstrip("/") + "/json/version", headers={"Host": f"localhost:{port}"}, timeout=CONNECT_TIMEOUT)
+    own_name = {"Host": f"localhost:{port}"} if scheme == "http" else {}
+    r = httpx.get(url.rstrip("/") + "/json/version", headers=own_name, timeout=CONNECT_TIMEOUT)
     r.raise_for_status()
     ws = urlsplit(r.json()["webSocketDebuggerUrl"])
     path = ws.path + (f"?{ws.query}" if ws.query else "")
-    return f"{'wss' if scheme == 'https' else 'ws'}://localhost:{port}{path}", (parts.hostname, port)
+    if scheme == "https":
+        return f"wss://{parts.netloc.rpartition('@')[2]}{path}", None
+    return f"ws://localhost:{port}{path}", (parts.hostname, port)
 
 
 def _origin(url: str) -> str:

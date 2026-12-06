@@ -1731,7 +1731,7 @@ Grafana with its image renderer. Any of these will do:
 
 | Variable | |
 |---|---|
-| `EXUVIA_RENDER_URL` | the browser: `http://` for a Chrome's DevTools port, `ws://` or `wss://` for a CDP endpoint |
+| `EXUVIA_RENDER_URL` | the browser: `http://` for a Chrome's DevTools port (`https://` for a TLS proxy in front of one, which passes on `localhost` as the Host), `ws://` or `wss://` for a CDP endpoint |
 | `EXUVIA_RENDER_SOURCE_URL` | where that browser finds the server (default `EXUVIA_PUBLIC_URL`): `http://hub:7420` beside it in compose |
 
 For each picture the server opens a fresh browser context, loads the view
@@ -3688,7 +3688,7 @@ empty file, stops exuvia with an error.
 | `EXUVIA_SMTP_USERNAME`, `EXUVIA_SMTP_PASSWORD` | — | the relay's login, as an alternative to putting it in `EXUVIA_SMTP_URL`; used as they are (no percent-encoding), each also as `_FILE` |
 | `EXUVIA_MAIL_FROM` | — | the sender of exuvia's email (e.g. `exuvia <exuvia@example.com>`); needed with `EXUVIA_SMTP_URL` |
 | `EXUVIA_MAIL_DOMAINS` | any | the domains (comma-separated) that nodes may email with `exuvia.email`; other addresses are left out |
-| `EXUVIA_RENDER_URL` | off | the headless Chrome that draws email pictures of views and charts and the agent's `screenshot_view`: `http://` for its DevTools port, `ws://` or `wss://` for a CDP endpoint (see "Pictures of views: a headless browser" under [Email](#email-reports-and-alerts-from-a-node)) |
+| `EXUVIA_RENDER_URL` | off | the headless Chrome that draws email pictures of views and charts and the agent's `screenshot_view`: `http://` for its DevTools port (`https://` through a TLS proxy), `ws://` or `wss://` for a CDP endpoint (see "Pictures of views: a headless browser" under [Email](#email-reports-and-alerts-from-a-node)) |
 | `EXUVIA_RENDER_SOURCE_URL` | `EXUVIA_PUBLIC_URL` | where that browser finds this server, e.g. `http://hub:7420` beside it in compose |
 | `EXUVIA_PUBLIC_URL` | — | where this server is reachable (e.g. `https://exuvia.example.com`), for links in failure webhooks and emails; on a hub with `EXUVIA_APPS_DOMAIN`, where its apps link back to the workbench |
 | `EXUVIA_APPS_DOMAIN` | off | on a hub: the domain whose subdomains open views as apps (`apps.example.com` gives `https://<name>.apps.example.com/`); needs `EXUVIA_PUBLIC_URL` (see "Apps at addresses of their own" under [Hub](#hub-many-projects-from-one-process)) |
