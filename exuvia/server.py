@@ -8,6 +8,15 @@ Two shapes, one set of project routes:
   plus hub routes to create/delete projects, tick every schedule at once, and
   export/import all state (``exuvia hub``). This is what a host app runs when
   each of its documents is a exuvia project.
+
+The routes live by area in the ``routes_*`` modules: a project's settings
+and code (routes_project.py), runs and their history (routes_runs.py),
+outputs and SQL (routes_data.py), views and the timeline (routes_views.py),
+sign-in (routes_auth.py), the agent's MCP servers (routes_agent_mcp.py),
+runners (routes_runners.py), and a hub's own routes (routes_hub.py),
+sharing and groups (routes_sharing.py) and app hosts (routes_apps.py).
+This module puts them together, with the live updates (``/events``),
+presence, the agent's chat and the UI.
 """
 
 from __future__ import annotations
@@ -35,18 +44,16 @@ from .runners import Broker
 from .routes_agent_mcp import _agent_mcp_routes, _open_agent_mcp
 from .routes_apps import APP_SCOPE, _AppHosts, _app_meta, _app_routes
 from .routes_auth import _browser_open, _install_common, _operator_or_admin, _token_ok
-from .routes_runners import _runner_routes
-from .routes_sharing import _group_routes, _sharing_routes
-from .routes_hub import _hub_routes
 from .routes_base import Ctx, _origin
 from .routes_data import data_routes, query_routes
+from .routes_hub import _hub_routes
 from .routes_project import project_routes
+from .routes_runners import _runner_routes
 from .routes_runs import history_routes, run_routes
+from .routes_sharing import _group_routes, _sharing_routes
 from .routes_views import timeline_routes, view_routes
 from .groups import open_groups
-from .http_util import (
-    static_file, NO_CACHE, UIAssets, gzip_file,
-)
+from .http_util import static_file, NO_CACHE, UIAssets, gzip_file
 from .sharing import at_least, open_sharing
 from .users import open_users
 from .workspace import SCHEDULER, Workspace

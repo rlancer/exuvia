@@ -88,7 +88,7 @@ export function AgentMcpDialog(props: { onClose: () => void }) {
     }
   };
 
-  // The OAuth callback page tells this window how the sign-in went (exuvia/server.py).
+  // The OAuth callback page tells this window how the sign-in went (exuvia/routes_agent_mcp.py).
   useEffect(() => {
     const onMessage = (ev: MessageEvent) => {
       const m = ev.data as AgentMcpSignedIn | undefined;
