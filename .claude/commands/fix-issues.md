@@ -20,6 +20,9 @@ A round that closes ten and files ten has not done its job.
 
 ## 1. Read, then ask once
 
+- Start from current `main`: `git fetch origin main` and branch the round
+  from `origin/main`. Workers' worktrees branch from your HEAD, so do this
+  before you spawn any.
 - List the issues afresh and read each with its comments:
   `gh api "repos/rlancer/exuvia/issues?state=open&per_page=100"`. Leave
   `parked` ones alone. The owner's comments are decisions: don't reopen
@@ -29,10 +32,11 @@ A round that closes ten and files ten has not done its job.
   touches sign-in or security, changes what a person sees by default, or
   needs a key or access you don't have), **feature** (build only with a
   clear design), **leave** (the owner's comment parks it).
-- **Ask the owner about every "decide" issue at the start**, in one go,
-  with the question dialog: one question an issue, the options with what
-  each means, your recommendation first. Start the workers on the "fix"
-  issues meanwhile. Don't guess a product decision, and don't save the
+- **Spawn the workers for the "fix" issues first (section 2), then ask the
+  owner about every "decide" issue in one go**, with the question dialog:
+  one question an issue, the options with what each means, your
+  recommendation first. The dialog blocks you until it is answered, so
+  workers spawned before it run while it is open. Don't guess a product decision, and don't save the
   questions for the final report: a round that ends with "needs your
   decision" on five issues leaves five issues open.
 - If a fix can only be checked against a real service (a model API, a
@@ -40,18 +44,26 @@ A round that closes ten and files ten has not done its job.
   for the Claude API goes in an environment variable the owner adds
   themselves under a name that is not `ANTHROPIC_API_KEY` (the session
   runtime withholds that one), and only a new session sees it: plan a
-  worker session for that part. Set a spend cap in the brief and have the
+  worker session for that part: a new cloud session, not a subagent, since
+  a subagent shares this session's environment. Set a spend cap in the brief and have the
   worker report its spend.
 
 ## 2. Workers
 
 - Group the issues by the files they touch, one worker a group, so no two
-  workers edit the same file. Spawn them at once (Opus, each in its own
-  worktree).
-- One self-contained brief a worker: its issues, the files it owns, the
-  files it must not touch, the commands below,
+  workers edit the same file. Three workers at most at once: the session
+  has four cores and a fixed disk allowance, and each worktree sets up its
+  own environment.
+- **Spawn them in one message**, one `Agent` call each, with
+  `subagent_type: "general-purpose"`, `model: "opus"`,
+  `isolation: "worktree"` and `run_in_background: true`. Then wait for
+  their notifications; don't poll them, and don't do a worker's issues
+  yourself while it runs.
+- A worker sees only its brief. Write one self-contained brief a worker:
+  its issues pasted in full with the comments that matter, the files it
+  owns, the files it must not touch, the commands below,
   "commit on your worktree branch; no push, no PR, no issue comments", and
-  the hand-back: per issue fixed / partly (what remains) / not fixed
+  the hand-back (with its branch name and last commit): per issue fixed / partly (what remains) / not fixed
   (why), the commands run with their counts, what was not tested, and
   what it noticed and did not fix.
 - Every fix has a test that fails without it. Never skip, disable or
@@ -67,6 +79,11 @@ A round that closes ten and files ten has not done its job.
   Unit tests against an SDK's types do not show what the service accepts.
 
 ### Commands
+
+Workers run the tests for what they changed (`pytest -q tests/<file>`,
+the UI checks for `ui/`), not the full suite: several full suites at
+`-n 4` at once overload the session. You run the full suite on the merged
+tree (section 4).
 
 - Set up: `python scripts/dev.py sync`, `python scripts/dev.py ui-build`
 - Python: `EXUVIA_TEST_CHROME=/usr/bin/google-chrome uv run --with pytest-xdist==3.8.0 pytest -n 4 -q -p no:cacheprovider`
@@ -87,7 +104,8 @@ ways, and you choose:
    docstring, a wording, a swapped argument in a test, a stale link, a
    missing word in the README, a one-line guard, an untested corner that
    one request or one test would settle. Do it yourself or send it back
-   to the worker that owns the file. It ships in the round's PR and needs
+   to the worker that owns the file (`SendMessage` to that worker keeps
+   its context; a new `Agent` call starts from nothing). It ships in the round's PR and needs
    no issue.
 2. **File it** only when it is real and not small: it has a repro or
    output you saw (not "may", "not tried", "worth checking"), a person
