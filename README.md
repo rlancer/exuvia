@@ -3366,7 +3366,9 @@ that machine.
 
 ### Schedules, auth and settings
 
-**Hosts that sleep or scale to zero.** An in-process scheduler can't fire while
+#### Hosts that sleep or scale to zero
+
+An in-process scheduler can't fire while
 its process is asleep. Run the control plane with `--scheduler external` and
 have something call `POST /api/schedule/tick` every minute or so: a Cloudflare
 Durable Object alarm or Cron Trigger, a Kubernetes CronJob, or system cron.
@@ -3375,7 +3377,9 @@ catch-up run, for the latest missed slot (and its date), and paused schedules
 skip their backlog. Replay any other missed dates with `POST /api/backfill`
 (or `exuvia backfill`).
 
-**Failure notifications.** Give a project a webhook and exuvia POSTs JSON to
+#### Failure notifications
+
+Give a project a webhook and exuvia POSTs JSON to
 it when a scheduled or cascade run fails (manual runs have someone watching
 them; skipped downstream nodes are not reported, only the node that broke):
 
@@ -3442,7 +3446,9 @@ has the params, the error (trimmed to 2000 characters), and with
 `EXUVIA_PUBLIC_URL` links to the project and to the run's record. A project
 can have a webhook and an email both.
 
-**Email.** exuvia sends email through an SMTP relay you name, and sends none
+#### Email
+
+exuvia sends email through an SMTP relay you name, and sends none
 until you do:
 
 ```bash
@@ -3491,7 +3497,9 @@ Nobody gets email about a change they made themselves, and a disabled user
 gets none. Each message is one try off the request or run that caused it,
 with a 10 s timeout; a failed delivery is printed to stderr and not retried.
 
-**Version and updates.** The **?** button in the workbench's top bar shows
+#### Version and updates
+
+The **?** button in the workbench's top bar shows
 the running version and whether a newer release is out (`GET /api/about`).
 A new release is never a toast or a banner: the button gets a small dot until
 someone opens the menu, and the menu says how to update. On someone's own
@@ -3504,7 +3512,9 @@ installed another way. The server asks PyPI at most every 6 hours, and only
 while someone has the workbench open; `EXUVIA_UPDATE_CHECK=off` turns the
 check off, for a server that should not reach the internet.
 
-**Auth.** Set `EXUVIA_API_TOKEN` on a hosted control plane: API clients send
+#### Auth
+
+Set `EXUVIA_API_TOKEN` on a hosted control plane: API clients send
 `Authorization: Bearer <token>`; browsers open `/?token=<token>` once and get
 an HttpOnly cookie. On a hub that only a private network can reach, set
 `EXUVIA_BROWSER_AUTH=open` so people never handle the token: every page load
@@ -3514,7 +3524,9 @@ a 401, so agents and MCP clients keep using the token. It lets in anyone who
 can load the page, so use it only behind a VPN or an internal-only address. Always set `EXUVIA_EXECUTOR_TOKEN` on a networked executor
 — it runs arbitrary code by design.
 
-**Signed-in users from a proxy.** When something in front of exuvia
+#### Signed-in users from a proxy
+
+When something in front of exuvia
 already signs people in (a company SSO gateway, oauth2-proxy, an ingress
 with an auth step) and passes who they are in request headers, set
 `EXUVIA_AUTH=headers`. exuvia reads the user name from
@@ -3537,7 +3549,9 @@ else. The proxy must also drop any of these headers a client sends itself.
 cannot pass through the proxy send the token instead, and are recorded as
 nobody. `EXUVIA_BROWSER_AUTH` has no effect in this mode.
 
-**Agent tokens.** Signed-in people connect their own agents with a token of
+#### Agent tokens
+
+Signed-in people connect their own agents with a token of
 their own, so nobody has to handle the shared `EXUVIA_API_TOKEN`. In the
 account menu (the profile icon in the top bar) on a hub, **Connect an
 agent** makes one (name it for where it goes, such as "Claude Code on my laptop") and shows the commands for Claude Code,
@@ -3566,7 +3580,9 @@ own 401), not exuvia's. A hub that nobody signs in to keeps the
 **Connect agent** button in its top bar, for the shared token. Hub exports carry the tokens' hashes with the user
 list, so tokens keep working after an import.
 
-**Users and admins.** Everyone who signs in is recorded in a user list on
+#### Users and admins
+
+Everyone who signs in is recorded in a user list on
 their first request, with no approval step: the sign-in proxy already
 decides who gets in. Each user has a stable id, the name and email their
 latest sign-in gave, a role (`admin` or `member`), whether they are
@@ -3599,7 +3615,9 @@ for a minute, so with several replicas on one database a disabled user can
 take up to a minute to be turned away by the others. Without `EXUVIA_AUTH`,
 there is no user list.
 
-**Hosting exuvia in another app.** An app can give its own users exuvia:
+#### Hosting exuvia in another app
+
+An app can give its own users exuvia:
 one hub per person (or per team) behind the app's sign-in, on an address of
 the app's, with the app's proxy setting `X-Forwarded-User` /
 `X-Forwarded-Email` (`EXUVIA_AUTH=headers`). The hub's own UI is then the
@@ -3644,7 +3662,9 @@ stop refreshing (`ui/src/awake.ts`). Clicking, typing or scrolling in a
 view counts as input. Any input, or the tab coming back into view,
 reconnects and catches up. This is on for every hub.
 
-**Secrets from files.** Each setting that holds a secret can come from a file
+#### Secrets from files
+
+Each setting that holds a secret can come from a file
 instead: set `<NAME>_FILE` to its path, such as
 `EXUVIA_API_TOKEN_FILE=/run/secrets/exuvia_api_token` for a Docker or Swarm
 secret, or a file in a Kubernetes secret volume. Surrounding whitespace is
@@ -3654,6 +3674,8 @@ dropped. This works for `EXUVIA_API_TOKEN`, `EXUVIA_EXECUTOR_TOKEN`,
 `AWS_*` keys, and the package index credentials `UV_INDEX_<NAME>_USERNAME`
 and `UV_INDEX_<NAME>_PASSWORD` (see "Packages"). Setting both forms to different values, or naming a missing or
 empty file, stops exuvia with an error.
+
+#### Settings
 
 | Env | Default | |
 |---|---|---|

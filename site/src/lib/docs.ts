@@ -822,9 +822,9 @@ async function build(): Promise<DocPage[]> {
         heading(token) {
           const text = inlineText(token.tokens as Tokens.Generic[]);
           const id = slugify(text);
-          // README sections start at h3 (their h2 is the page title); the
-          // tutorial is its own file and starts at h2.
-          if (token.depth <= 3) toc.push({ id, text, depth: token.depth });
+          // README sections start at h3 (their h2 is the page title), with
+          // h4 under them; the tutorial is its own file and starts at h2.
+          if (token.depth <= 4) toc.push({ id, text, depth: token.depth });
           const inner = this.parser.parseInline(token.tokens);
           return `<h${token.depth} id="${id}"><a class="anchor" href="#${id}">${inner}</a></h${token.depth}>\n`;
         },
