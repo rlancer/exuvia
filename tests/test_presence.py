@@ -67,7 +67,7 @@ def test_only_whoever_opened_a_session_says_what_it_is_on(heard):
         p.join("tab-a")
     with auth.signed_in(BOB):
         assert not p.update("tab-a", "nums", True)
-        p.join("tab-a")  # someone else's id adds nobody
+        assert not p.join("tab-a")  # someone else's id adds nobody
     [s] = p.sessions()
     assert (s["name"], s["node"]) == ("alice", None)
     assert not p.update("nobody-here", "nums", False)
@@ -191,3 +191,17 @@ def test_a_viewer_says_where_they_are_but_cannot_save(hub):
     # Not a 403: looking is not changing (a 409 only because no stream is open in this test).
     assert hub.post("/p/a/api/presence", json={"session": "tab-b", "node": "nums"}, headers=bob).status_code == 409
     assert hub.put("/p/a/api/nodes/nums", json={"source": NODE, "base": ""}, headers=bob).status_code == 403
+
+
+def test_a_stream_opened_with_someone_elses_session_does_not_take_them_away(heard):
+    """Session ids are in every presence list. A stream that borrows one is
+    not counted (join answers False), so the /events route does not call
+    leave when it closes, which would take its owner away."""
+    _, p = heard
+    with auth.signed_in(ALICE):
+        assert p.join("tab-a")
+    with auth.signed_in(BOB):
+        assert not p.join("tab-a")
+    assert [s["name"] for s in p.sessions()] == ["alice"]
+    p.leave("tab-a")  # alice's own stream closing: hers was the only one counted
+    assert p.sessions() == []

@@ -1710,8 +1710,7 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
 
         async def gen():
             stop = asyncio.ensure_future(closing.wait())
-            if here:
-                ws.presence.join(here)
+            joined = bool(here) and ws.presence.join(here)
             try:
                 yield _sse({"type": "hello", "presence": ws.presence.sessions()})
                 while not closing.is_set() and not await request.is_disconnected():
@@ -1726,7 +1725,7 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
             finally:
                 stop.cancel()
                 ws.bus.unsubscribe(q)
-                if here:
+                if here and joined:
                     ws.presence.leave(here)
 
         return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
