@@ -21,6 +21,7 @@ words. Sections that are only about working on exuvia itself are left out.
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from functools import lru_cache
@@ -242,35 +243,82 @@ def _truncated(text: str) -> str:
     return text[: cut if cut > 0 else MAX_SECTION] + "\n\n(Cut short here: search with `query` for the rest.)"
 
 
+def _stem(word: str) -> str:
+    """A word without a plural or verb ending, so `renaming` finds `rename`
+    and `emails` finds `email` (it is matched at the start of a word)."""
+    for end in ("ing", "ed", "es", "s", "e"):
+        if len(word) - len(end) >= 4 and word.endswith(end):
+            return word[: -len(end)]
+    return word
+
+
 def _terms(query: str) -> list[str]:
     words = re.findall(r"[a-z0-9_]+", query.lower())
-    return list(dict.fromkeys(w for w in words if w not in STOPWORDS and len(w) > 1))
+    return list(dict.fromkeys(_stem(w) for w in words if w not in STOPWORDS and len(w) > 1))
+
+
+@dataclass(frozen=True)
+class _Indexed:
+    section: Section
+    low: str  # the whole section, lower case
+    paras: tuple[str, ...]  # its paragraphs after the heading
+    low_paras: tuple[str, ...]  # each paragraph, lower case
+    leads: tuple[str, ...]  # each paragraph's bold title, lower case ("" if none)
+
+
+def _index() -> tuple[_Indexed, ...]:
+    return _indexed(sections())
+
+
+@lru_cache(maxsize=1)
+def _indexed(secs: tuple[Section, ...]) -> tuple[_Indexed, ...]:
+    """Every section cut into paragraphs once, not on every query. A table
+    is one passage per row (under its header): a whole API table would match
+    almost any query."""
+    out = []
+    for s in secs:
+        shown, scored = [], []
+        for p in _paragraphs(s.text)[1:]:
+            rows = p.splitlines()
+            if len(rows) > 3 and all(r.lstrip().startswith("|") for r in rows):
+                shown += ["\n".join([*rows[:2], r]) for r in rows[2:]]
+                scored += [r.lower() for r in rows[2:]]
+            else:
+                shown.append(p)
+                scored.append(p.lower())
+        out.append(_Indexed(s, s.text.lower(), tuple(shown), tuple(scored), tuple(_lead(p).lower() for p in shown)))
+    return tuple(out)
 
 
 def search(query: str) -> str | None:
     """Passages that match ``query``'s words, from the best few sections
-    (None: no words to search for)."""
+    (None: no words to search for). A word few sections use weighs more
+    than one most of them do: in "fork a project", `fork` decides."""
     terms = _terms(query)
     if not terms:
         return None
     patterns = [re.compile(r"\b" + re.escape(t)) for t in terms]
+    index = _index()
+    weights = []
+    for p in patterns:
+        df = sum(1 for x in index if p.search(x.low))
+        weights.append(0.1 + math.log((len(index) + 1) / (df + 1)))
 
-    def hits(text: str) -> int:
-        low = text.lower()
-        return sum(1 for p in patterns if p.search(low))
+    def score(low: str) -> float:
+        return sum(w for p, w in zip(patterns, weights, strict=True) if p.search(low))
 
     ranked = []
-    for i, s in enumerate(sections()):
+    for i, x in enumerate(index):
         # A paragraph's bold title counts again, as a small heading; the
         # section's heading counts once for all of it.
-        paras = _paragraphs(s.text)[1:]
-        scored = [(hits(p) + hits(_lead(p)), j, p) for j, p in enumerate(paras)]
+        scored = [(score(low) + score(lead), j, p) for j, (low, lead, p) in enumerate(zip(x.low_paras, x.leads, x.paras, strict=True))]
         best = max((h for h, _, _ in scored), default=0)
-        title = hits(s.path)
+        title = score(x.section.path.lower())
         if not best and not title:
             continue
-        count = sum(len(p.findall(s.text.lower())) for p in patterns)
-        ranked.append(((best + title, count), i, s, scored))
+        # Ties go to the section the words are densest in: the one about them, not a long one naming them.
+        count = sum(w * len(p.findall(x.low)) for p, w in zip(patterns, weights, strict=True)) / (len(x.low) + 1)
+        ranked.append(((best + title, count), i, x.section, scored))
     if not ranked:
         return f"Nothing in the documentation matches {query!r}. Call `docs` with no input for the table of contents."
     ranked.sort(key=lambda r: (r[0], -r[1]), reverse=True)
