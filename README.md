@@ -3952,6 +3952,11 @@ tags, parameters, packages, secrets, `docs`, `version` and `report_issue`)
 and a `guide` tool. The agent's instructions (how exuvia
 works, this project's parameters and `AGENTS.md`) are the server's
 instructions, and `guide` returns them for clients that don't pass those on.
+Each tool carries MCP's `readOnlyHint`: true for those that only read (`guide`,
+`list_*`, `read_*`, `query_data`, `screenshot_view`, `docs`, `version`,
+`report_issue`, and the hub's `list_projects`, `list_people`, `list_groups`,
+`get_group` and `get_project_sharing`), false for the rest, so a client can
+let the reads through without asking you.
 
 ```bash
 exuvia mcp my-project                                # open the project in this process
