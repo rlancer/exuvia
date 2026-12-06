@@ -158,6 +158,7 @@ def view_project(root):
     (root / "views" / "board" / "view.json").write_text('{"title": "Board", "reads": ["nums"]}', encoding="utf-8")
     (root / "views" / "board" / "App.tsx").write_text("export default function App() { return <p>hi</p>; }\n",
                                                        encoding="utf-8")
+    (root / "README.md").write_text("# Board\n", encoding="utf-8")
     return root
 
 
@@ -188,6 +189,11 @@ def test_a_render_pass_lets_the_browser_read_a_view_and_nothing_else(headers_mod
         r = client.post("/api/views/board/query", json={"sql": "select n from nums"}, headers=given)
         assert r.status_code == 200 and r.json()["rows"] == [[1]]
         assert client.post("/api/views/board/refresh", json={}, headers=given).status_code == 200
+        # A document, for a view's useDoc: read, never written or listed.
+        assert client.get("/api/docs/README", headers=given).status_code == 200
+        assert client.put("/api/docs/README", json={"source": "x"}, headers=given).status_code == 403
+        assert client.get("/api/docs", headers=given).status_code == 403
+        assert client.get("/api/docs/../env", headers=given).status_code in (403, 404)
         # As nobody in particular: never the operator, whom nobody signed in would be.
         assert client.get("/api/views/board/data/nums", headers=given).status_code == 200
 

@@ -45,7 +45,8 @@ _HUB_PROJECT_PATH = re.compile(r"^/p/([^/]+)(/|$)")
 # single project: what the page of a view as an app (``/?app=<view>``) loads
 # to draw it, and no more. GETs: the page and the UI's files, the project
 # (the graph the page draws the view from), the live updates, the views
-# runtime, and a view with its npm modules and the outputs it reads
+# runtime, a document (``useDoc``: the README and Markdown under ``docs/``,
+# all ``/docs/{path}`` reads), and a view with its npm modules and the outputs it reads
 # (``/views/{name}/data`` answers only for the nodes in its ``reads``).
 # POSTs: a view's SQL (read-only, over its ``reads``) and its refresh (its
 # live nodes re-run, as anyone's opening it does): what a hub's share link
@@ -53,7 +54,7 @@ _HUB_PROJECT_PATH = re.compile(r"^/p/([^/]+)(/|$)")
 # project, reports for a view, the agent, settings or another view's files.
 _RENDER_GETS = re.compile(
     r"^/(assets/[^/].*)?$"
-    r"|^/api/(project|events|view-runtime/runtime\.js|views/[^/]+(/packages|/data/[^/]+)?)$"
+    r"|^/api/(project|events|view-runtime/runtime\.js|views/[^/]+(/packages|/data/[^/]+)?|docs/.+)$"
 )
 _RENDER_POSTS = re.compile(r"^/api/views/[^/]+/(query|refresh)$")
 

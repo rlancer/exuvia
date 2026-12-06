@@ -1766,8 +1766,8 @@ kept in its memory only, revoked once the picture is taken and good for
 five minutes at most (`exuvia run`, which is not the server and holds no
 pass it knows, lets the browser in with its `EXUVIA_API_TOKEN`). It lets
 the browser read the view's page and what the view reads, as a share link lets a viewer (the page, the project, the
-live updates, the view, its npm modules, its outputs and SQL, and the
-re-run of its live nodes), and nothing else. A view that draws nothing
+live updates, the view, its npm modules, its outputs and SQL, the
+project's documents, and the re-run of its live nodes), and nothing else. A view that draws nothing
 has no picture: the email goes with its link, and the run's log says the
 view drew nothing. What a view places with `position: absolute` or
 `fixed` is in the picture too. A DevTools port has no
