@@ -1567,13 +1567,15 @@ def vol_alerts(rolling_vol, sector_summary):  # every node vol_board reads: it r
   not guessed from today's outputs. Its guide tells it how to post and
   to post only when there is something to say.
 - **Over HTTP:** `GET /api/timeline` (`node`, repeatable, or `stage`;
-  `by_hand=true`; `before` and `limit` to page; `run` for one run's posts)
+  `by_hand=true`; `before` and `limit` to page; `since`, in Unix seconds,
+  for posts from then on; `run` for one run's posts)
   answers `posts`, `more` and `counts`. `GET /api/timeline/{id}` is one
   post; `GET /api/timeline/{id}/view` its view's pinned files and runs;
   `GET /api/timeline/{id}/data/{node}` and `POST /api/timeline/{id}/query`
   read that view's data as it was, only for the nodes it reads, like a
   view's own routes. `GET /api/project` gives each node's `posted` (the
-  time of its newest post and how many it has). Posts live in the
+  time of its newest post from a run exuvia started, and how many such
+  posts it has). Posts live in the
   project's records database, in a `posts` table beside `runs`.
 
 
@@ -4387,7 +4389,9 @@ version someone has saved over since is refused, and the editor offers
 
 A tab is "here" for as long as its event stream is open
 (`GET /api/events?session=<id>`), so a closed tab leaves at once, and it
-says what it is on with `POST /api/presence`. Presence lives in the
+says what it is on with `POST /api/presence`. A tab hidden for a minute,
+or left ten minutes without input, closes its stream and leaves too; it
+comes back as soon as it is used again. Presence lives in the
 process: on a hub run as several replicas, each knows the tabs it serves.
 
 ### Renaming a project
