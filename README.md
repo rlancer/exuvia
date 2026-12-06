@@ -3773,7 +3773,9 @@ The agent runs a tool loop over the live workspace: `list_nodes`, `read_node`,
 `write_node`, `edit_node`, `delete_node`, `list_files` / `read_file` /
 `write_file` / `edit_file` / `delete_file` (shared helpers under `lib/`;
 the `edit_` tools change part of a file by exact string replacement and
-return the diff, so a one-line fix doesn't resend the whole file), `list_docs` /
+return the diff, so a one-line fix doesn't resend the whole file; a
+`write_` tool is refused, as a save with a stale `base` is, when someone
+saved the file since that conversation or caller last read it), `list_docs` /
 `read_doc` / `write_doc` / `edit_doc` / `delete_doc` / `restore_doc` (the
 project's README and `docs/`, see "Documents"), `list_views` / `read_view` /
 `read_view_log` (what the view wrote to the browser's console) /
