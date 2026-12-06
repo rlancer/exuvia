@@ -331,48 +331,6 @@ def test_the_latest_compaction_is_the_one_kept_and_an_empty_summary_says_so():
 
 
 # -- a model without adaptive thinking (claude-haiku-4-5) ------------------------------------------
-NO_THINKING = "adaptive thinking is not supported on this model"
-
-
-def test_a_model_without_adaptive_thinking_goes_on_without_it_then_without_context_management(capsys):
-    """claude-haiku-4-5 refuses the adaptive thinking first (tried), and the
-    compaction once thinking is off: the turn goes on through both."""
-    p = provider([bad_request(NO_THINKING), bad_request(REFUSED), ([text("ok")], "end_turn"), ([text("again")], "end_turn")])
-    history = [{"role": "user", "content": "hello"}]
-
-    async def go():
-        return [ev async for ev in p.turn("system", TOOLS, history)]
-
-    events = asyncio.run(go())
-    assert [e["type"] for e in events] == ["text", "turn_end"] and events[-1]["turn"].status == "end"
-    first, second, third = p.client.sent
-    assert first["thinking"] == {"type": "adaptive", "display": "summarized"} and first["output_config"] == {"effort": "medium"}
-    assert "context_management" in first
-    assert "thinking" not in second and "output_config" not in second and "context_management" in second
-    assert "thinking" not in third and "output_config" not in third and "context_management" not in third
-    assert p.thinking_off and p.context_off
-    err = capsys.readouterr().err
-    assert f"exuvia: claude-opus-5-5 refused adaptive thinking, so conversations go on without thinking or an effort setting: {NO_THINKING}" in err
-    assert "refused server-side context management" in err
-
-    # The next turn asks for neither, in one request.
-    history.append({"role": "user", "content": "more"})
-    asyncio.run(go())
-    assert len(p.client.sent) == 4
-    assert {k: v for k, v in p.client.sent[3].items() if k != "messages"} == {k: v for k, v in third.items() if k != "messages"}
-
-
-def test_a_thinking_refusal_is_retried_once_only():
-    p = provider([bad_request(NO_THINKING), bad_request(NO_THINKING)])
-
-    async def go():
-        return [ev async for ev in p.turn("system", TOOLS, [{"role": "user", "content": "hello"}])]
-
-    events = asyncio.run(go())
-    assert len(p.client.sent) == 2 and events[-1]["turn"].status == "fatal"
-    assert events[0]["error"] == f"Anthropic API error 400: {NO_THINKING}"
-
-
 def test_an_api_error_in_the_chat_is_the_api_message_not_the_sdk_repr():
     response = httpx2.Response(404, request=httpx2.Request("POST", "https://api.anthropic.com/v1/messages"))
     body = {"type": "error", "error": {"type": "not_found_error", "message": "model: claude-no-such-model"},
@@ -385,3 +343,50 @@ def test_an_api_error_in_the_chat_is_the_api_message_not_the_sdk_repr():
     events = asyncio.run(go())
     assert events[0] == {"type": "error",
                          "error": "Anthropic API error 404: model: claude-no-such-model (not found: check the model id)"}
+
+
+NO_ADAPTIVE = "adaptive thinking is not supported on this model"
+
+
+def test_a_model_without_adaptive_thinking_goes_on_without_it(capsys):
+    """claude-haiku-4-5 refuses adaptive thinking and effort on the first request
+    of a conversation: drop both, keep everything else, and remember it."""
+    p = provider([bad_request(NO_ADAPTIVE), ([text("ok")], "end_turn"), ([text("again")], "end_turn")])
+    p.model = "claude-haiku-4-5"
+    history = [{"role": "user", "content": "hello"}]
+    events = run_turn(p, history)
+    assert [e["type"] for e in events] == ["text", "turn_end"] and events[-1]["turn"].status == "end"
+    refused, retried = p.client.sent
+    assert refused["thinking"] == {"type": "adaptive", "display": "summarized"}
+    assert refused["output_config"] == {"effort": "medium"}
+    assert {k: v for k, v in refused.items() if k not in ("thinking", "output_config")} == retried
+    assert p.thinking_off and not p.context_off and "context_management" in retried
+    err = capsys.readouterr().err
+    assert err.startswith("exuvia: claude-haiku-4-5 refused adaptive thinking") and NO_ADAPTIVE in err
+
+    history.append({"role": "user", "content": "more"})
+    run_turn(p, history)
+    assert len(p.client.sent) == 3 and "thinking" not in p.client.sent[2] and "output_config" not in p.client.sent[2]
+    assert capsys.readouterr().err == ""
+
+
+def test_a_model_that_refuses_thinking_then_context_management_goes_on_without_both():
+    # As claude-haiku-4-5 answers the request today (tried, 2026-12-06).
+    p = provider([bad_request(NO_ADAPTIVE), bad_request(REFUSED), ([text("ok")], "end_turn")])
+    events = run_turn(p, [{"role": "user", "content": "hello"}])
+    assert events[-1]["turn"].status == "end" and p.thinking_off and p.context_off
+    last = p.client.sent[-1]
+    assert not {"thinking", "output_config", "context_management"} & set(last)
+
+
+def test_a_second_thinking_refusal_is_not_retried_again():
+    p = provider([bad_request(NO_ADAPTIVE), bad_request(NO_ADAPTIVE)])
+    events = run_turn(p, [{"role": "user", "content": "hello"}])
+    assert events[-1]["turn"].status == "fatal" and len(p.client.sent) == 2
+
+
+def test_current_models_still_get_adaptive_thinking_and_effort():
+    p = provider([([text("ok")], "end_turn")])
+    run_turn(p, [{"role": "user", "content": "hello"}])
+    sent = p.client.sent[0]
+    assert sent["thinking"] == {"type": "adaptive", "display": "summarized"} and sent["output_config"] == {"effort": "medium"}

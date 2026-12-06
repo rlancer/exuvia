@@ -904,7 +904,8 @@ EXUVIA_API_TOKEN=... exuvia runner --url https://exuvia.example.com --label desk
 - **Only what it needs.** The runner gets that node's code, not the whole
   project, and only the project variables its files name (`FEED_KEY` in
   `os.environ["FEED_KEY"]`), not every secret. The hub's and the runner's
-  own settings (`EXUVIA_*`) never reach the node. Packages in the
+  own settings (`EXUVIA_*`) never reach the node, save the runner's own
+  `EXUVIA_NODE_LLM_*` model endpoint (the hub's is not sent). Packages in the
   project's `pyproject.toml` are installed on the desktop with `uv`, as the
   hub's installer does.
 - **Offline desktops.** A run waits ("waiting for a runner labelled
@@ -2312,7 +2313,10 @@ it at start.
   [Environment variables and secrets](#environment-variables-and-secrets)):
   a node that calls a model or the bucket itself gets its key there, as a
   secret of the project, its group or the hub. The installer keeps the
-  index credentials, because uv needs them.
+  index credentials, because uv needs them. The one exception is the model
+  endpoint a host gives every node, `EXUVIA_NODE_LLM_BASE_URL` and
+  `EXUVIA_NODE_LLM_MODEL`, which hold no key and reach nodes as they are
+  (see "A model from a node" under [The agent](#the-agent)).
 - **That guards against accidents; it is not a sandbox.** With the local
   executor a node runs as the same operating-system user as the server, so
   code that goes looking can read what that user can: the server's own
@@ -3803,6 +3807,8 @@ empty file, stops exuvia with an error.
 | `EXUVIA_MODEL` | per provider | agent model (see below) |
 | `EXUVIA_EFFORT` | `medium` | Claude effort level |
 | `EXUVIA_BASE_URL` | OpenRouter | base URL for the `openai` provider (Ollama, vLLM, LiteLLM, …) |
+| `EXUVIA_NODE_LLM_BASE_URL` | off | an OpenAI-compatible base URL that nodes' `llm.complete` and `llm.run_tools` call without a key, when a node has no key of its own: a gateway that adds the key itself. Passed to node processes as it is (see "A model from a node") |
+| `EXUVIA_NODE_LLM_MODEL` | — | the model a node's call gets on `EXUVIA_NODE_LLM_BASE_URL` when it names none with `model=` |
 | `PORTKEY_BASE_URL` | `https://api.portkey.ai/v1` | a self-hosted Portkey gateway, for the `portkey` provider |
 | `PORTKEY_CONFIG` / `PORTKEY_PROVIDER` / `PORTKEY_VIRTUAL_KEY` | — | sent as `x-portkey-config`, `x-portkey-provider` and `x-portkey-virtual-key` (see "The agent") |
 | `EXUVIA_AGENT_MCP` | `on` | `off`: the agent uses no outside MCP servers, and `/api/me/mcp` answers 404 (see "The agent") |
@@ -3945,14 +3951,11 @@ model is active.
 with `exuvia.llm.complete`. A node never gets the server's model settings or
 keys (see "Execution model"), so the node's own key picks the provider: set
 `ANTHROPIC_API_KEY` or `OPENROUTER_API_KEY` as a project, group or hub
-variable, and it calls that provider's default model, or the one `model=`
-names on that provider: `model="claude-haiku-5-5"` with an Anthropic key, an
-OpenRouter id such as `model="deepseek/deepseek-v4-flash"` with an
-OpenRouter key (a cheaper model for a node that asks about thousands of
-rows). It raises `LLMError` when no key is set, when the provider refuses
-the model, or when the reply is empty or cut off, so a node never stores
-half an answer; a `model=` that is not a model id at all raises
-`ValueError` before any call. `timeout=` (seconds) bounds the call.
+variable, and it calls that provider's default model. `model=` names
+another model on the same provider for one call. It raises `LLMError`
+when no key is set, or when the reply is empty or cut off, so a node never
+stores half an answer; a `model=` that is not a model id at all (empty, with
+spaces) raises `ValueError` before any call. `timeout=` (seconds) bounds the call.
 
 ```python
 from exuvia import llm
@@ -3960,6 +3963,30 @@ from exuvia import llm
 @exuvia.node
 def note(figures):
     return {"summary": llm.complete(figures.to_csv(index=False), system="Summarise these figures in two sentences.")}
+
+@exuvia.node
+def short_note(figures):
+    return {"summary": llm.complete(figures.to_csv(index=False), model="anthropic/claude-sonnet-5.5")}
+```
+
+**A model endpoint for every node.** A host whose nodes cannot hold a key
+(a container with no secrets, whose outbound traffic goes through a gateway
+that adds the key and decides which models may be used) gives them an
+endpoint instead: set `EXUVIA_NODE_LLM_BASE_URL` to an OpenAI-compatible
+base URL in the server's environment, and optionally `EXUVIA_NODE_LLM_MODEL`
+to the model a call gets when it names none. These are the only `EXUVIA_*`
+settings a node's process receives, unchanged; a project cannot set them.
+A node with no model key of its own then calls that URL with the OpenAI
+client and a placeholder key (`no-key`), so it needs no secret; a node
+that has its own `ANTHROPIC_API_KEY` or `OPENROUTER_API_KEY` keeps using
+that. Without `EXUVIA_NODE_LLM_MODEL`, every call has to name its model
+(`model=`), or it raises `LLMError`. Nothing is retried on another model: a
+model the endpoint refuses fails the call. On a remote executor or a
+runner the setting is that machine's own environment, since it is where the
+node's process starts.
+
+```sh
+EXUVIA_NODE_LLM_BASE_URL=http://model-gateway:8080/v1 EXUVIA_NODE_LLM_MODEL=vendor/small-model exuvia hub ...
 ```
 
 **A model that calls functions.** `llm.run_tools` lets the same model call
@@ -3974,8 +4001,8 @@ called. `finish` names the tool whose arguments are the answer; the model
 is made to call it on the last of `max_turns` turns (10), or asked to
 in words on a model that takes no forced tool call (Claude Opus 5.5 is one). It works on
 Claude (a plain call, without the agent's thinking or effort) and on
-OpenAI-compatible endpoints, on the provider's default model or the one
-`model=` names, as for `complete`.
+OpenAI-compatible endpoints, the host's included, and takes `model=` as
+`complete()` does.
 
 ```python
 import json

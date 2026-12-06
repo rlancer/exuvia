@@ -19,6 +19,16 @@ Selection (``resolve_provider``):
     portkey extras   PORTKEY_BASE_URL (a self-hosted gateway) · PORTKEY_CONFIG ·
                      PORTKEY_PROVIDER · PORTKEY_VIRTUAL_KEY, sent as x-portkey-* headers
 
+Node code calls a model with ``complete()`` and ``run_tools()``; ``model=``
+picks the model for one call, on whichever endpoint the node has. A node does
+not get the settings above (pool.py): its endpoint is its own key, set as a
+project, group or hub variable (``ANTHROPIC_API_KEY``, ``OPENROUTER_API_KEY``),
+or else the one the host gives every node:
+    EXUVIA_NODE_LLM_BASE_URL   an OpenAI-compatible base URL that needs no key
+                               (a gateway that adds its own); the server passes
+                               it to node processes as it is
+    EXUVIA_NODE_LLM_MODEL      the model a call without ``model=`` gets there
+
 Every provider's ``turn`` yields UI events (``thinking`` / ``text`` /
 ``tool_start`` / ``error``) and ends with exactly one
 ``{"type": "turn_end", "status": ..., "calls": [...]}`` where status is
@@ -31,7 +41,7 @@ from __future__ import annotations
 import json
 import os
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, AsyncIterator, Protocol
 
 ANTHROPIC_DEFAULT = "claude-opus-5-5"
@@ -114,7 +124,7 @@ class AnthropicProvider:
     PICTURES_TOKENS = 50_000
     PICTURES_CLEAR_AT_LEAST = 10_000
     context_off = False  # set once a 400 refused the context management (turn)
-    thinking_off = False  # set once a 400 refused adaptive thinking (turn), e.g. claude-haiku-4-5
+    thinking_off = False  # set once a 400 refused adaptive thinking or effort (turn)
     # What a ``compaction`` block becomes once context management is off (#453).
     SUMMARY_TEXT = "(Earlier messages of this conversation were replaced by this summary of them.)\n\n{summary}"
     NO_SUMMARY = "(Earlier messages of this conversation were replaced by a summary, which came back empty.)"
@@ -151,12 +161,6 @@ class AnthropicProvider:
         if not self.context_off:
             context = {"context_management": self.context_management(tools),
                        "betas": [self.FALLBACK_BETA, self.COMPACT_BETA, self.CONTEXT_BETA]}
-        # A model without adaptive thinking (claude-haiku-4-5, tried) refuses
-        # the effort setting with it: both go.
-        thinking: dict[str, Any] = {} if self.thinking_off else {
-            "thinking": {"type": "adaptive", "display": "summarized"},
-            "output_config": {"effort": self.effort},
-        }
         return {
             "model": self.model,
             "max_tokens": 64000,
@@ -165,7 +169,10 @@ class AnthropicProvider:
             # every earlier tool result, read from the cache rather than paid
             # in full again.
             "cache_control": {"type": "ephemeral"},
-            **thinking,
+            **({} if self.thinking_off else {
+                "thinking": {"type": "adaptive", "display": "summarized"},
+                "output_config": {"effort": self.effort},
+            }),
             "tools": [{**t, "eager_input_streaming": True} for t in tools],
             "messages": history,
             "betas": [self.FALLBACK_BETA],
@@ -173,23 +180,25 @@ class AnthropicProvider:
             **context,
         }
 
-    @staticmethod
-    def refuses_thinking(e: Any) -> bool:
-        """A 400 about the adaptive thinking this provider asks for:
-        claude-haiku-4-5 answers "adaptive thinking is not supported on this
-        model" (tried), before it says anything about context management."""
-        text = _err_text(e).lower()
-        return "adaptive thinking" in text or "thinking.type" in text
-
     @classmethod
     def refuses_context(cls, e: Any) -> bool:
-        """A 400 about the context management this provider sends, e.g.
-        claude-haiku-4-5's "does not support the 'compact_20260112' context
-        management strategy" (tried, once thinking is off: with it on, the
-        model refuses the thinking first), or a gateway refusing the betas."""
+        """A 400 about the context management this provider sends: a model
+        without compaction ("does not support the 'compact_20260112' context
+        management strategy"), or a gateway refusing the betas. claude-haiku-4-5
+        says that only once adaptive thinking and effort are dropped: it
+        refuses those first (refuses_thinking; tried, 2026-12-06)."""
         text = str(getattr(e, "message", e)).lower()
         return any(k in text for k in ("context_management", "context management", "compact", "clear_tool_uses",
                                         cls.CONTEXT_BETA))
+
+    @staticmethod
+    def refuses_thinking(e: Any) -> bool:
+        """A 400 about the adaptive thinking or the effort this provider sends,
+        from a model without them. claude-haiku-4-5 says "adaptive thinking is
+        not supported on this model", or for effort alone "This model does not
+        support the effort parameter." (tried, 2026-12-06)."""
+        text = str(getattr(e, "message", e)).lower()
+        return any(k in text for k in ("adaptive thinking", "thinking.type", "effort", "output_config"))
 
     def context_management(self, tools: list[dict[str, Any]]) -> dict[str, Any]:
         """The ``context_management`` of every request: clear old pictures,
@@ -273,19 +282,22 @@ class AnthropicProvider:
                         response = await stream.get_final_message()
                     break
                 except anthropic.BadRequestError as e:
-                    if not started and not self.thinking_off and self.refuses_thinking(e):
-                        # A model without adaptive thinking: go on without it, and without effort.
-                        self.thinking_off = True
-                        print(f"exuvia: {self.model} refused adaptive thinking, so conversations go on without "
-                              f"thinking or an effort setting: {_err_text(e)}", file=sys.stderr)
-                        continue
-                    if started or self.context_off or not self.refuses_context(e):
+                    if started:
                         raise
-                    # A model or gateway that refuses context management
-                    # (an older model, a proxy that drops betas): go on without it.
-                    self.context_off = True
-                    print(f"exuvia: {self.model} refused server-side context management, so conversations go on "
-                          f"without compaction or clearing old pictures: {_err_text(e)}", file=sys.stderr)
+                    if not self.thinking_off and self.refuses_thinking(e):
+                        # An older model (claude-haiku-4-5): go on without
+                        # adaptive thinking and effort, as it was asked before.
+                        self.thinking_off = True
+                        print(f"exuvia: {self.model} refused adaptive thinking or effort, so conversations go on "
+                              f"without them: {_err_text(e)}", file=sys.stderr)
+                    elif not self.context_off and self.refuses_context(e):
+                        # A model or gateway that refuses context management
+                        # (an older model, a proxy that drops betas): go on without it.
+                        self.context_off = True
+                        print(f"exuvia: {self.model} refused server-side context management, so conversations go on "
+                              f"without compaction or clearing old pictures: {_err_text(e)}", file=sys.stderr)
+                    else:
+                        raise
         except ValueError as e:  # tool-input JSON the SDK could not parse at all
             history.append({"role": "user", "content": f"(Your last tool call had malformed JSON input: {e}. Please retry.)"})
             yield {"type": "turn_end", "turn": Turn("retry")}
@@ -537,12 +549,10 @@ def portkey_endpoint(model: str | None) -> Endpoint | None:
     return Endpoint("portkey", model, url, key, headers)
 
 
-def resolve_endpoint(model: str | None = None) -> Endpoint | None:
-    """The configured model endpoint; None when no provider is set up.
-    ``model`` is the model to call in place of ``EXUVIA_MODEL`` (or the
-    provider's default)."""
+def resolve_endpoint() -> Endpoint | None:
+    """The configured model endpoint; None when no provider is set up."""
     choice = (os.environ.get("EXUVIA_PROVIDER") or "").lower()
-    model = model or os.environ.get("EXUVIA_MODEL")
+    model = os.environ.get("EXUVIA_MODEL")
     anthropic_key = os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")
     if not choice:
         if anthropic_key:
@@ -608,25 +618,53 @@ def _check_model(model: Any) -> str | None:
     return model
 
 
-def _node_endpoint(model: str | None = None) -> Endpoint:
-    """The endpoint ``complete()`` and ``run_tools()`` call, on ``model`` when
-    given; LLMError when none is set up."""
-    endpoint = resolve_endpoint(_check_model(model))
-    if endpoint is None:
-        import exuvia
+# A model endpoint the host gives every node: an OpenAI-compatible base URL
+# that takes no key, such as a gateway in front of the model that adds the
+# key itself (and may decide which models a node can use). The server's own
+# environment sets them and node processes get them unchanged (pool.py), the
+# only EXUVIA_* settings they do; a project cannot set them (envvars.py).
+NODE_LLM_BASE_URL = "EXUVIA_NODE_LLM_BASE_URL"
+NODE_LLM_MODEL = "EXUVIA_NODE_LLM_MODEL"  # the model a call without model= gets
+# The OpenAI SDK will not start without a key; the endpoint ignores this one.
+NODE_LLM_PLACEHOLDER_KEY = "no-key"
 
-        if exuvia._runtime is not None:
-            raise LLMError(
-                "no model is configured for this node: a node does not get the server's model settings or keys; "
-                "set ANTHROPIC_API_KEY or OPENROUTER_API_KEY as a project variable"
-            )
-        raise LLMError("no model is configured (set EXUVIA_PROVIDER and its key)")
-    return endpoint
+
+def host_endpoint(model: str | None = None) -> Endpoint | None:
+    """The keyless endpoint the host gives nodes (``EXUVIA_NODE_LLM_BASE_URL``);
+    None when the host gives none."""
+    url = (os.environ.get(NODE_LLM_BASE_URL) or "").strip()
+    if not url:
+        return None
+    model = model or (os.environ.get(NODE_LLM_MODEL) or "").strip()
+    if not model:
+        raise LLMError(f"no model is named for the host's model endpoint: pass model=, or set {NODE_LLM_MODEL} on the server")
+    return Endpoint("host", model, url, NODE_LLM_PLACEHOLDER_KEY)
+
+
+def _node_endpoint(model: str | None = None) -> Endpoint:
+    """The endpoint ``complete()`` and ``run_tools()`` call, with ``model`` in
+    place of its own when given: the configured one (in a node, the node's
+    own key), else the host's (``host_endpoint``). LLMError when there is
+    neither; ``model`` that is not a model id raises before any call (_check_model)."""
+    model = _check_model(model)
+    endpoint = resolve_endpoint()
+    if endpoint is not None:
+        return replace(endpoint, model=model) if model else endpoint
+    endpoint = host_endpoint(model)
+    if endpoint is not None:
+        return endpoint
+    import exuvia
+
+    if exuvia._runtime is not None:
+        raise LLMError(
+            "no model is configured for this node: a node does not get the server's model settings or keys; "
+            f"set ANTHROPIC_API_KEY or OPENROUTER_API_KEY as a project variable (or the server's {NODE_LLM_BASE_URL})"
+        )
+    raise LLMError("no model is configured (set EXUVIA_PROVIDER and its key)")
 
 
 def complete(
-    prompt: str, *, system: str | None = None, max_tokens: int = 4000, timeout: float | None = None,
-    model: str | None = None,
+    prompt: str, *, system: str | None = None, max_tokens: int = 4000, timeout: float | None = None, model: str | None = None
 ) -> str:
     """Ask the configured model one question from inside a node and return its text.
 
@@ -639,17 +677,23 @@ def complete(
     In a node the model comes from the node's own key, set as a project,
     group or hub variable (``ANTHROPIC_API_KEY`` or ``OPENROUTER_API_KEY``):
     a node never gets the server's model settings or keys (pool.py), so this
-    is not the agent's model. Elsewhere it is the configured one
-    (``EXUVIA_PROVIDER`` / ``EXUVIA_MODEL``, see the module docstring). The call is blocking, has no tools and keeps no
+    is not the agent's model. Without a key of its own a node calls the
+    endpoint the host gives nodes, if it gives one (``EXUVIA_NODE_LLM_BASE_URL``,
+    OpenAI-compatible and keyless). Elsewhere it is the configured one
+    (``EXUVIA_PROVIDER`` / ``EXUVIA_MODEL``, see the module docstring).
+
+    ``model`` names the model for this call (``"claude-sonnet-5-5"`` on
+    Anthropic, ``"anthropic/claude-sonnet-5.5"`` on OpenRouter or a gateway),
+    in place of the endpoint's default: the provider's own default, or on
+    the host's endpoint ``EXUVIA_NODE_LLM_MODEL``. It does not change the
+    endpoint, and a model the endpoint does not serve fails the call (no
+    other model is tried). The call is blocking, has no tools and keeps no
     history (``run_tools`` is the call with tools). A node that calls it is not reproducible: a re-run can word the
     answer differently, so compute every number in code and pass it in.
     ``max_tokens`` covers the model's reasoning as well as its answer.
     ``timeout`` is how many seconds the call may take (the SDK's own limit,
-    ten minutes, when not given). ``model`` is the model id to call on the
-    same provider, in place of its default (``EXUVIA_MODEL`` outside a
-    node): ``model="claude-haiku-5-5"`` with an Anthropic key, an OpenRouter
-    id such as ``"deepseek/deepseek-v4-flash"`` with an OpenRouter key. A
-    value that is not a model id raises ``ValueError`` before any call. Raises
+    ten minutes, when not given). A ``model`` that is not a model id (not
+    a string, empty, spaces in it) raises before any call. Raises
     ``LLMError`` when no provider is configured, the call fails (an id the
     provider does not know among the reasons) or runs out of time, or the
     answer is empty or cut off.
@@ -1035,10 +1079,11 @@ def run_tools(
                             finish="submit")
         run.answer   # {"decision": "drop", "reason": "..."}, or None with run.stopped saying why
 
-    The model is the one ``complete()`` calls (the node's own key), on
-    Anthropic or an OpenAI-compatible endpoint, called plainly (no thinking,
-    whatever the agent's settings), or the one ``model`` names on the same
-    provider, as for ``complete()``. The call is blocking.
+    The model is the one ``complete()`` calls (the node's own key, or the
+    host's endpoint), on Anthropic or an OpenAI-compatible endpoint, called
+    plainly (no thinking, whatever the agent's settings); ``model`` picks
+    another one on the same endpoint, as in ``complete()``. The call is
+    blocking.
 
     ``tools`` maps a name to a function, or to ``{"function": fn,
     "description": ..., "input_schema": {...}}``. Without a schema one is

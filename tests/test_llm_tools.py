@@ -19,7 +19,7 @@ from exuvia import llm
 def clean_env(monkeypatch):
     for k in ("EXUVIA_PROVIDER", "EXUVIA_MODEL", "EXUVIA_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
               "OPENROUTER_API_KEY", "OPEN_ROUTER_KEY", "OPENAI_API_KEY", "PORTKEY_API_KEY", "PORTKEY_BASE_URL",
-              *llm.PORTKEY_HEADERS):
+              llm.NODE_LLM_BASE_URL, llm.NODE_LLM_MODEL, *llm.PORTKEY_HEADERS):
         monkeypatch.delenv(k, raising=False)
     return monkeypatch
 
@@ -486,3 +486,15 @@ def test_errors_complete_raises_for_still_raise_with_the_run_so_far(openai_fake,
     clean_env.delenv("OPENAI_API_KEY")
     with pytest.raises(llm.LLMError, match="no model is configured"):
         llm.run_tools("q", tools=TOOLS)
+
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic"])
+def test_run_tools_takes_a_model(request, provider):
+    fake = request.getfixturevalue(f"{provider}_fake")
+    reply = oa_reply("done", finish="stop") if provider == "openai" else an_reply("done", stop="end_turn")
+    fake.replies = [reply, reply]
+    assert llm.run_tools("Go.", tools=TOOLS).answer == "done"
+    assert llm.run_tools("Go.", tools=TOOLS, model="vendor/other-model").answer == "done"
+    default = "some/model" if provider == "openai" else llm.ANTHROPIC_DEFAULT
+    assert [r["model"] for r in fake.requests] == [default, "vendor/other-model"]
