@@ -194,6 +194,7 @@ INDEXES = (
     "create index if not exists output_files_file on output_files(project, file)",
     "create index if not exists posts_time on posts(project, created_at)",
     "create index if not exists posts_node on posts(project, node, created_at)",
+    "create index if not exists posts_trigger on posts(project, node, trigger, created_at)",
 )
 
 # Columns each table had before scopes existed, in order (for the rebuild).
@@ -377,16 +378,17 @@ def _runs_add_emails(db: Database) -> None:
         db.query("alter table runs add column emails text")
 
 
-def _runs_add_indexes(db: Database) -> None:
-    """Step 4: the project's latest runs (recent_runs, /api/runs) and each
-    node's last good one (last_success, which status() asks for every node)
-    without sorting all of them."""
+def _add_indexes(db: Database) -> None:
+    """Step 4: the project's latest runs (recent_runs, /api/runs), each
+    node's last good run (last_success, which status() asks for every node)
+    and each node's posts by trigger (latest_posts, post_counts: the
+    snapshot and the timeline count them) without reading every row."""
     for ddl in INDEXES:
-        if " runs_recent " in ddl or " runs_success " in ddl:
+        if any(f" {name} " in ddl for name in ("runs_recent", "runs_success", "posts_trigger")):
             db.query(ddl)
 
 
-STEPS: tuple[Migration, ...] = (_baseline, _add_posts, _runs_add_emails, _runs_add_indexes)
+STEPS: tuple[Migration, ...] = (_baseline, _add_posts, _runs_add_emails, _add_indexes)
 
 
 def open_store(project: "Project") -> "Store":
