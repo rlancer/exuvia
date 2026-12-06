@@ -49,9 +49,12 @@ STAGING_REL = ".exuvia/staging/"
 # The hub's user list (users.py), under the hub's directory beside the
 # projects, unless EXUVIA_DB holds it. Exports carry it at the same path.
 HUB_USERS_DB = ".exuvia/hub.db"
-# How long the share link the email browser (render.py) opens a project with lasts, at
-# most (Hub.render_access): it is revoked as soon as the picture is taken.
+# How long the share link the headless browser (render.py) opens a project with, for an
+# email's picture or the agent's screenshot_view, lasts at most (Hub.render_access): it
+# is revoked as soon as the picture is taken.
 RENDER_LINK_SECONDS = 300
+# Its name in the project's Share dialog, which lists it while it lasts.
+RENDER_LINK_LABEL = "picture (headless browser)"
 # The hub's own secrets key (envvars.Keyring), for its groups' secrets
 # (groups.py) when the server has no EXUVIA_SECRETS_KEY. Exports carry it then.
 HUB_SECRETS_KEY = f".exuvia/{envvars.KEY_FILE}"
@@ -421,7 +424,8 @@ class Hub:
         return envvars.Env(self.groups.hub_vars(), self.keyring)
 
     def render_access(self, project_id: str) -> tuple[dict[str, str], Any]:
-        """Headers that let the headless browser drawing emails (render.py) open one project,
+        """Headers that let the headless browser (render.py), drawing an email's picture or
+        the agent's screenshot_view, open one project,
         read-only, and what revokes them: a share link (sharing.py) that
         expires in RENDER_LINK_SECONDS, revoked once the picture is taken.
         Without sharing (a hub with no auth), no headers are needed."""
@@ -429,7 +433,7 @@ class Hub:
 
         if self.sharing is None:
             return {}, (lambda: None)
-        row, token = self.sharing.create_link(project_id, "email picture", time.time() + RENDER_LINK_SECONDS, by=None)
+        row, token = self.sharing.create_link(project_id, RENDER_LINK_LABEL, time.time() + RENDER_LINK_SECONDS, by=None)
         return {"X-Exuvia-Link": token}, (lambda: self.sharing.revoke_link(project_id, row["id"]))
 
     def inherited_env(self, project_id: str) -> dict[str, Any] | None:

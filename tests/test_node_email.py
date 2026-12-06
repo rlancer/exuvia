@@ -646,7 +646,7 @@ def test_a_hub_lets_the_renderer_in_with_a_short_link(tmp_path):
     import time
     from types import SimpleNamespace
 
-    from exuvia.hub import RENDER_LINK_SECONDS, Hub
+    from exuvia.hub import RENDER_LINK_LABEL, RENDER_LINK_SECONDS, Hub
     from exuvia.sharing import open_sharing
 
     sharing = open_sharing(tmp_path / "hub.db", None)
@@ -656,6 +656,8 @@ def test_a_hub_lets_the_renderer_in_with_a_short_link(tmp_path):
     assert sharing.link_project(token) == "desk"
     [row] = sharing.links("desk")
     assert row["expires_at"] <= time.time() + RENDER_LINK_SECONDS
+    # Named for what it is, also when the agent's screenshot_view asked for it (#387).
+    assert row["name"] == RENDER_LINK_LABEL and "email" not in row["name"]
     done()
     assert sharing.links("desk") == [] and sharing.link_project(token) is None
     assert Hub.render_access(SimpleNamespace(sharing=None), "desk")[0] == {}

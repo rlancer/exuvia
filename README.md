@@ -1756,7 +1756,8 @@ Tools button: about 2 to 3 seconds a view, after the run, on the thread that
 sends the email, so the run never waits. A chart takes a fraction of a
 second. On a hub the browser gets in with a share link to that one project,
 read-only, that lasts five minutes and is revoked once the picture is taken
-(it shows among the project's links meanwhile); a single project with
+(it shows among the project's links meanwhile, as "picture (headless
+browser)", for an email's picture and the agent's `screenshot_view` alike); a single project with
 `EXUVIA_API_TOKEN` lets it in with the token. A single project served
 with `EXUVIA_AUTH=headers` has no way to let the browser in unless
 `EXUVIA_API_TOKEN` is set too: without it the email goes with its link and

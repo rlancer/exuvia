@@ -15,7 +15,7 @@ import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { api, HUB_PROJECT, type Post, type PostView, type Project, type ProjectView, type TimelinePage as Page } from "./api";
 import { DocMarkdown, useDocs, type DocLinkHandlers } from "./Doc";
 import { IconExpand, IconPost, IconWindow } from "./icons";
-import { byDay, hiddenText, paramsText, timeOf, triggerText } from "./timelinePosts";
+import { byDay, hiddenText, paramsText, readSeen, seenKey, timeOf, triggerText, writeSeen } from "./timelinePosts";
 import { notifyError } from "./toast";
 import { StateDot } from "./ui/state";
 import { ViewFrame } from "./views/frame";
@@ -26,24 +26,6 @@ export type TimelineFilter = { node: string | null; stage: string | null };
 
 const PAGE = 50;
 
-/** The browser's note of when this project's timeline was last looked at, for the tab's count of new posts. */
-const seenKey = (project: string) => `exuvia-timeline-seen:${HUB_PROJECT ?? project}`;
-function readSeen(project: string): number | null {
-  try {
-    const v = Number(localStorage.getItem(seenKey(project)));
-    return Number.isFinite(v) && v > 0 ? v : null;
-  } catch {
-    return null;
-  }
-}
-function writeSeen(project: string, at: number): void {
-  try {
-    localStorage.setItem(seenKey(project), String(at));
-  } catch {
-    /* private mode: the count starts over */
-  }
-}
-
 /**
  * How many posts the timeline has that this browser has not seen, for the
  * Timeline tab. Read again when a node's newest post changes (the project's
@@ -52,19 +34,20 @@ function writeSeen(project: string, at: number): void {
  */
 export function useNewPosts(project: Project | null, open: boolean): number {
   const latest = useMemo(() => Math.max(0, ...(project?.nodes ?? []).map((n) => n.posted?.at ?? 0)), [project]);
-  const name = project?.name ?? null;
+  // Kept by the project's id, which a rename leaves alone; what was kept by its name is taken over once.
+  const key = project ? seenKey(project.id, HUB_PROJECT ?? project.name) : null;
   const [count, setCount] = useState(0);
   useEffect(() => {
-    if (!name) return;
+    if (!key) return;
     if (open) {
-      if (latest) writeSeen(name, latest);
+      if (latest) writeSeen(key, latest);
       setCount(0);
       return;
     }
-    const seen = readSeen(name);
+    const seen = readSeen(key);
     if (seen === null) {
       // The first look: what is there is not news, and with nothing there yet the first post will be.
-      writeSeen(name, latest || 1);
+      writeSeen(key, latest || 1);
       return setCount(0);
     }
     if (latest <= seen) return setCount(0);
@@ -76,7 +59,7 @@ export function useNewPosts(project: Project | null, open: boolean): number {
     return () => {
       live = false;
     };
-  }, [name, latest, open]);
+  }, [key, latest, open]);
   return count;
 }
 

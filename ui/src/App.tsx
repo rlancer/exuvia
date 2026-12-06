@@ -415,12 +415,14 @@ export function Workbench() {
   const phone = useMediaQuery("(max-width: 560px)");
   // The project's bar shows the richest layout that fits its width (barLayout.ts).
   const [barRef, barPx] = useWidth<HTMLDivElement>();
+  const [tabsRef, tabsPx] = useWidth<HTMLElement>();
   const countedStates = COUNTED.filter((s) => counts[s]).length;
   const fit = barLayout(barPx, {
     states: mode === "graph" ? countedStates : 0,
     buttons: canEdit && mode === "graph",
     toggle: mode === "graph" && nodes.length > 0 && !phone,
     params: mode === "graph" && !!project?.params.length,
+    tabs: tabsPx,
   });
   const sheet = useMediaQuery("(max-width: 1100px)");
   const openNode = (name: string) => {
@@ -649,7 +651,7 @@ export function Workbench() {
             <div {...stylex.props(styles.main)}>
               {/* The project's bar: its two faces, and what the graph is doing and can be told to do. */}
               <div ref={barRef} {...stylex.props(styles.bar, styles.workBar)}>
-                <TabList role="tablist" value={mode === "views" || mode === "graph" || mode === "doc" || mode === "timeline" ? mode : ""} onChange={(v) => (v === "timeline" ? openTimeline(timelineFilter) : setMode(v as Mode))} xstyle={[styles.modes, phone && styles.modesScroll]}>
+                <TabList ref={tabsRef} role="tablist" value={mode === "views" || mode === "graph" || mode === "doc" || mode === "timeline" ? mode : ""} onChange={(v) => (v === "timeline" ? openTimeline(timelineFilter) : setMode(v as Mode))} xstyle={[styles.modes, phone && styles.modesScroll]}>
                   <Tab value="graph" label="Graph" />
                   <Tab value="views" label="Views" endContent={project?.views.length && !phone ? <Badge label={project.views.length} /> : undefined} />
                   <Tab value="doc" label="Docs" endContent={docs?.length && !phone ? <Badge label={docs.length} /> : undefined} />
@@ -839,7 +841,8 @@ export function Workbench() {
                         {project && <Canvas project={project} selected={selected} flash={flash} dark={dark} onSelect={setSelected} onOpenView={openView} onOpenPosts={(node) => openTimeline({ node, stage: null })} />}
                       </ReactFlowProvider>
                     )}
-                    {project && nodes.length === 0 && (
+                    {/* Only over a canvas with nothing on it: a view's card would sit under the text. */}
+                    {project && nodes.length === 0 && project.views.length === 0 && (
                       <div {...stylex.props(styles.emptyCanvas)}>
                         <EmptyState
                           xstyle={styles.emptyCard}

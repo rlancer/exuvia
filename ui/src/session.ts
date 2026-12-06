@@ -44,7 +44,7 @@ export function useSignedOut(): boolean {
   );
 }
 
-/** Whether the page is signed out, outside React. */
+/** For tests: whether the page is signed out, outside React. */
 export const signedOutNow = () => signedOut;
 
 /** For tests: back to a page that has not been answered yet. */
