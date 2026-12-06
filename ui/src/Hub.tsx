@@ -44,7 +44,7 @@ import { Toasts } from "./toast";
 import { isProjectSort, recentWork, SORT_LABEL, sortProjects, type ProjectSort } from "./projectOrder";
 import { RenameDialog } from "./RenameDialog";
 import { ago } from "./util";
-import { WindowedRows } from "./ui/WindowedRows";
+import { WindowedRows, type RowPlace } from "./ui/WindowedRows";
 
 /** A project id from what is typed in the id field: spaces and other characters become `-`. */
 export const toProjectId = (s: string) =>
@@ -246,9 +246,10 @@ export default function Hub() {
   const listWhen = (p: HubProject) =>
     sort === "used" ? (p.opened_at ? `you opened it ${ago(p.opened_at)}` : "") : p.changed_at ? `changed ${ago(p.changed_at)}` : "";
 
-  const row = (p: HubProject, when: string) => (
+  const row = (p: HubProject, when: string, place?: RowPlace) => (
     <ListItem
       key={p.id}
+      {...place}
       href={workbench(p.id)}
       label={
         <HStack gap={2} vAlign="center">
@@ -474,7 +475,7 @@ export default function Hub() {
                 {projects.length === 0 ? (
                   <Text color="secondary">No projects here.</Text>
                 ) : (
-                  <ProjectRows projects={projects} row={(p) => row(p, listWhen(p))} scroller={scroller} />
+                  <ProjectRows projects={projects} row={(p, place) => row(p, listWhen(p), place)} scroller={scroller} />
                 )}
                 <Groups groups={groups} onOpen={showGroup} people={people} />
               </VStack>
@@ -581,7 +582,8 @@ const ROW_GUESS: Record<RowKind, number> = { plain: 65, described: 85 };
 const kindOf = (p: HubProject): RowKind => (p.description ? "described" : "plain");
 
 /** The projects as rows, a long list drawn a window at a time in the page's scroller (WindowedRows). */
-function ProjectRows({ projects, row, scroller }: { projects: HubProject[]; row: (p: HubProject) => ReactNode; scroller: HTMLElement | null }) {
+function ProjectRows(props: { projects: HubProject[]; row: (p: HubProject, place: RowPlace) => ReactNode; scroller: HTMLElement | null }) {
+  const { projects, row, scroller } = props;
   return (
     <WindowedRows
       items={projects}

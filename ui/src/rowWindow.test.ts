@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { columnChars, pagesFor, pagesToDrop, rowWindow, sizedWindow } from "./rowWindow";
+import { columnChars, pagesFor, pagesToDrop, rowWindow, sizedWindow, windowWith } from "./rowWindow";
 
 describe("sizedWindow", () => {
   // 100 rows, every third one a line taller (a description).
@@ -36,6 +36,28 @@ describe("sizedWindow", () => {
 
   it("draws every row of a list shorter than the view", () => {
     expect(sizedWindow({ heights: [65, 85, 65], scrollTop: 0, viewport: 900 })).toEqual({ start: 0, end: 3, padTop: 0, padBottom: 0 });
+  });
+});
+
+describe("windowWith", () => {
+  const heights = Array.from({ length: 100 }, (_, i) => (i % 3 === 0 ? 85 : 65));
+  const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
+  const w = sizedWindow({ heights, scrollTop: sum(heights.slice(0, 40)), viewport: 400, overscan: 2 });
+
+  it("grows the window by the row past its end or before its start, keeping the list's full height", () => {
+    const after = windowWith(w, w.end, heights);
+    expect(after).toMatchObject({ start: w.start, end: w.end + 1, padTop: w.padTop });
+    expect(after.padTop + sum(heights.slice(after.start, after.end)) + after.padBottom).toBe(sum(heights));
+    const before = windowWith(w, w.start - 1, heights);
+    expect(before).toMatchObject({ start: w.start - 1, end: w.end, padBottom: w.padBottom });
+    expect(before.padTop + sum(heights.slice(before.start, before.end)) + before.padBottom).toBe(sum(heights));
+  });
+
+  it("leaves a window that has the row already as it is, and stays inside the list", () => {
+    expect(windowWith(w, w.start, heights)).toBe(w);
+    expect(windowWith(w, w.end - 1, heights)).toBe(w);
+    expect(windowWith(w, 1000, heights)).toMatchObject({ end: 100, padBottom: 0 });
+    expect(windowWith(w, -5, heights)).toMatchObject({ start: 0, padTop: 0 });
   });
 });
 

@@ -11,7 +11,7 @@ import { notifyError } from "./toast";
 import { IconFolder, IconGraph, IconHome, IconPlus, IconSliders } from "./icons";
 import { sortProjects } from "./projectOrder";
 import { useMe } from "./useMe";
-import { WindowedRows } from "./ui/WindowedRows";
+import { WindowedRows, type RowPlace } from "./ui/WindowedRows";
 
 /** Where on the hub the page is: its home, its admin page (whose sections are the admin panel's own links, AdminPage.tsx), or a project's workbench. */
 export type HubPlace = { page: "home" } | { page: "admin" } | { page: "project"; id: string };
@@ -75,7 +75,8 @@ function useListing(given: HubListing | null | undefined, onChanged?: () => void
 
 /** A project's row in the nav until one is drawn and measured (WindowedRows: a hub of hundreds draws the rows in view). */
 const NAV_ROW = { row: 28 };
-const rowsHolder = (rows: ReactNode[]) => <div>{rows}</div>;
+/** The rows, a list for assistive technology: each says where it is in the whole of it (RowPlace), though only some are drawn. */
+const rowsHolder = (rows: ReactNode[]) => <div role="list">{rows}</div>;
 
 /** The drag's type: a project's id, dragged in the nav to another group. */
 const PROJECT_DRAG = "application/x-exuvia-project";
@@ -217,10 +218,12 @@ export function HubNav(props: {
     );
   };
 
-  const item = (p: HubProject, nested: boolean) => (
+  const item = (p: HubProject, nested: boolean, place: RowPlace) => (
     // The link drags as a project; dropped anywhere else it is still its URL.
     <div
       key={p.id}
+      role="listitem"
+      {...place}
       onDragStart={(e) => {
         e.dataTransfer.setData(PROJECT_DRAG, p.id);
         e.dataTransfer.effectAllowed = "copyMove";
@@ -298,7 +301,7 @@ export function HubNav(props: {
                 }
               >
                 {inside.length ? (
-                  <WindowedRows items={inside} row={(p) => item(p, true)} guess={NAV_ROW} wrap={rowsHolder} />
+                  <WindowedRows items={inside} row={(p, place) => item(p, true, place)} guess={NAV_ROW} wrap={rowsHolder} />
                 ) : (
                   <SideNavItem label="No projects" isDisabled xstyle={styles.nested} />
                 )}
@@ -308,7 +311,9 @@ export function HubNav(props: {
           {dropZone(
             "",
             <>
-              <WindowedRows items={ungrouped} row={(p) => item(p, false)} guess={NAV_ROW} wrap={rowsHolder} />
+              {ungrouped.length > 0 && (
+                <WindowedRows items={ungrouped} row={(p, place) => item(p, false, place)} guess={NAV_ROW} wrap={rowsHolder} />
+              )}
               {outOpen && <SideNavItem label="Drop here for no group" isDisabled />}
             </>,
             outOpen && styles.out,

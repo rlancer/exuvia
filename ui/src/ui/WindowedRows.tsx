@@ -1,11 +1,19 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import * as stylex from "@stylexjs/stylex";
-import { sizedWindow, type RowWindow } from "../rowWindow";
+import { sizedWindow, windowWith, type RowWindow } from "../rowWindow";
 
 /** From this many rows on, a list draws only the rows in view: a hub of hundreds of projects is not hundreds of rows drawn at once. */
 const WINDOW_FROM = 60;
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])';
 const ALL_ROWS: RowWindow = { start: 0, end: Number.MAX_SAFE_INTEGER, padTop: 0, padBottom: 0 };
+
+/** The places Tab stops in `el`, in order: what can take focus and is shown. */
+const tabStops = (el: Element) =>
+  [...el.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((f) => f.tabIndex >= 0 && f.getClientRects().length > 0);
+
+/** Where a row is in its list, for assistive technology, which is told of the rows drawn only: spread on the row's `listitem`. */
+export type RowPlace = { "aria-posinset": number; "aria-setsize": number };
 
 /** The nearest element over `el` that scrolls its content up and down: the page's own scroller when nothing nearer does. */
 function scrollerOf(el: HTMLElement): HTMLElement {
@@ -29,12 +37,14 @@ function scrollerOf(el: HTMLElement): HTMLElement {
  * Several windowed lists can share a scroller (the nav's folders): each works
  * out where it is in it.
  *
- * Tab and Shift+Tab still go row by row: the browser scrolls the row focused
- * into view, which draws the ones past it.
+ * `row` is given where its row is in the whole list (`RowPlace`), for the
+ * row's `listitem`: a screen reader hears "12 of 300" though only some dozens
+ * of rows are drawn. Tab and Shift+Tab go row by row through all of them,
+ * however fast: past the rows drawn, the next one is drawn and focused at once.
  */
 export function WindowedRows<T>(props: {
   items: T[];
-  row: (item: T) => ReactNode;
+  row: (item: T, place: RowPlace) => ReactNode;
   wrap: (rows: ReactNode[]) => ReactNode;
   guess: Record<string, number>;
   kindOf?: (item: T) => string;
@@ -83,15 +93,53 @@ export function WindowedRows<T>(props: {
     };
   }, [windowed, scroller, read]);
   const shown = windowed ? items.slice(win.start, win.end) : items;
+  // The window as last drawn, read right after a draw forced from a key or a focus (flushSync), before this render's closure knows it.
+  const drawnWin = useRef(win);
+  drawnWin.current = win;
+  const heightsNow = useRef(heights);
+  heightsNow.current = heights;
   /** The rows drawn, as elements: the `<li>`s of a list in what `wrap` made, or else its children. */
   const drawn = () => {
     const holder = [...(box.current?.children ?? [])].find((c) => c !== top.current && c !== bottom.current);
     return holder?.querySelector("ul")?.children ?? holder?.children;
   };
+  /**
+   * Draws row `i` now, unless it is drawn already, and focuses the first place Tab stops in it (or, `last`,
+   * the last): false when it has none. The scroll the focus makes then draws the rows around it.
+   */
+  const focusRow = (i: number, last: boolean, from: (w: RowWindow) => RowWindow) => {
+    flushSync(() => setWin(from));
+    // That draw can measure rows anew and so read the scroll again, which the browser's scroll anchoring may
+    // have moved as the space over the rows changed: grow the window to the row until it is drawn.
+    const has = () => drawnWin.current.start <= i && i < drawnWin.current.end;
+    for (let tries = 0; tries < 3 && !has(); tries++) flushSync(() => setWin((w) => windowWith(w, i, heightsNow.current)));
+    const row = drawn()?.[i - drawnWin.current.start];
+    const stops = row ? tabStops(row) : [];
+    const to = stops[last ? stops.length - 1 : 0];
+    to?.focus();
+    return !!to;
+  };
+  // Tab on the last place it stops in the rows drawn, while rows are left out after them, goes on to the next
+  // row, drawn here at once (and Shift+Tab on the first, to the row before): left to the browser, a press
+  // quicker than the scroll that draws the next rows would leave the list, past rows never drawn.
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const rows = drawn();
+    if (!windowed || e.key !== "Tab" || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || !rows?.length) return;
+    const back = e.shiftKey;
+    const step = back ? -1 : 1;
+    // Only from the last place Tab stops in its row (the first, going back), with no row past it that has one.
+    const at = [...rows].findIndex((r) => r.contains(e.target as Node));
+    const stops = at < 0 ? [] : tabStops(rows[at]);
+    if (e.target !== stops[back ? 0 : stops.length - 1]) return;
+    for (let k = at + step; k >= 0 && k < rows.length; k += step) if (tabStops(rows[k]).length) return;
+    for (let i = back ? win.start - 1 : win.end; i >= 0 && i < items.length; i += back ? -1 : 1) {
+      e.preventDefault();
+      if (focusRow(i, back, (w) => windowWith(w, i, heightsNow.current))) return;
+    }
+  };
   // Focus coming in from outside onto the first or last row drawn, while rows are left out before or after
   // it, came by Tab from above the list or by Shift+Tab from below it (a dialog's focus going round): it
-  // belongs on the list's own first or last row, which is drawn and focused here.
-  const jump = useRef<"first" | "last" | null>(null);
+  // belongs on the list's own first or last row, which is drawn and focused here at once.
   const onFocus = (e: FocusEvent<HTMLDivElement>) => {
     const el = box.current;
     const rows = drawn();
@@ -99,21 +147,10 @@ export function WindowedRows<T>(props: {
     const at = [...rows].findIndex((r) => r.contains(e.target));
     const edge = at === 0 && win.start > 0 ? "first" : at === rows.length - 1 && win.end < items.length ? "last" : null;
     if (!edge) return;
-    jump.current = edge;
-    const list = el.getBoundingClientRect();
-    const view = scroller === document.scrollingElement ? { top: 0, bottom: window.innerHeight } : scroller.getBoundingClientRect();
-    scroller.scrollTop += edge === "first" ? list.top - view.top : list.bottom - view.bottom;
-    read();
+    const viewport = scroller === document.scrollingElement ? window.innerHeight : scroller.clientHeight;
+    const scrollTop = edge === "first" ? 0 : heights.reduce((a, b) => a + b, 0) - viewport;
+    focusRow(edge === "first" ? 0 : items.length - 1, edge === "last", () => sizedWindow({ heights, scrollTop, viewport }));
   };
-  useLayoutEffect(() => {
-    const edge = jump.current;
-    const rows = drawn();
-    if (!edge || !rows?.length) return;
-    if ((edge === "first" && win.start > 0) || (edge === "last" && win.end < items.length)) return;
-    jump.current = null;
-    const focusable = rows[edge === "first" ? 0 : rows.length - 1].querySelectorAll<HTMLElement>(FOCUSABLE);
-    focusable[edge === "first" ? 0 : focusable.length - 1]?.focus();
-  });
   // Each kind of row's real height, from the rows drawn (the last one drawn may have no divider under it).
   useLayoutEffect(() => {
     if (!windowed) return;
@@ -124,9 +161,9 @@ export function WindowedRows<T>(props: {
     if (Object.keys(measured).some((k) => Math.abs(measured[k] - (sizes[k] ?? 0)) > 0.5)) setSizes((s) => ({ ...s, ...measured }));
   });
   return (
-    <div ref={box} onFocus={onFocus} {...stylex.props(props.xstyle)}>
+    <div ref={box} onFocus={onFocus} onKeyDown={onKeyDown} {...stylex.props(props.xstyle)}>
       {windowed && win.padTop > 0 && <div ref={top} {...stylex.props(spacer.height(win.padTop))} />}
-      {props.wrap(shown.map(props.row))}
+      {props.wrap(shown.map((it, k) => props.row(it, { "aria-posinset": (windowed ? win.start : 0) + k + 1, "aria-setsize": items.length })))}
       {windowed && win.padBottom > 0 && <div ref={bottom} {...stylex.props(spacer.height(win.padBottom))} />}
     </div>
   );
