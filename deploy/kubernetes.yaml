@@ -117,6 +117,47 @@ spec:
             # edit for one made with the API token, which nobody owns):
             # - name: EXUVIA_DEFAULT_ACCESS
             #   value: private
+            # Where the hub is reachable, for the links in emails and failure
+            # webhooks; with EXUVIA_APPS_DOMAIN, where apps link back to it:
+            # - name: EXUVIA_PUBLIC_URL
+            #   value: https://exuvia.example.com
+            # Views as apps at hostnames of their own, <name>.apps.example.com
+            # (named in the Share dialog); the Ingress at the bottom needs the
+            # *.apps.example.com rule too. README "Apps at addresses of their own".
+            # - name: EXUVIA_APPS_DOMAIN
+            #   value: apps.example.com
+            # Email (failed runs, what nodes send, sharing notices) through an
+            # SMTP relay. The URL can hold a login, so it comes from the
+            # secret: kubectl -n exuvia create secret generic exuvia
+            # --from-literal=smtp-url=smtp+starttls://user:pw@smtp.example.com:587
+            # (with the api-token). README "Email", under "Schedules, auth and settings".
+            # - name: EXUVIA_SMTP_URL
+            #   valueFrom:
+            #     secretKeyRef: {name: exuvia, key: smtp-url}
+            # - name: EXUVIA_MAIL_FROM
+            #   value: exuvia <exuvia@example.com>
+            # Pictures of views and charts in emails, and the agent's
+            # screenshot_view: the headless Chrome at the bottom of this file.
+            # - name: EXUVIA_RENDER_URL
+            #   value: http://exuvia-browser:9222
+            # - name: EXUVIA_RENDER_SOURCE_URL
+            #   value: http://exuvia-hub:7420
+            # Hosting exuvia in another app: one hub per person or team behind
+            # the app's sign-in proxy (EXUVIA_AUTH=headers above), where the app
+            # decides these. A value exuvia can't use stops it at start.
+            # README "Hosting exuvia in another app".
+            # - name: EXUVIA_SHARING  # off: no sharing; every project is everyone's who gets in
+            #   value: "off"
+            # - name: EXUVIA_TOKENS  # off: no agent tokens or data API keys
+            #   value: "off"
+            # - name: EXUVIA_HOME_URL  # a link back to the app in the top bar
+            #   value: https://app.example.com/
+            # - name: EXUVIA_HOME_LABEL  # default: the URL's host name
+            #   value: Back to the app
+            # - name: EXUVIA_ACTIONS  # the app's links on each project's top bar (JSON, at most 4)
+            #   value: '[{"label": "Post", "url": "https://app.example.com/w/{project}?params={params}"}]'
+            # - name: EXUVIA_PROJECT_IDS  # generated: the server picks new projects' ids
+            #   value: generated
             # - name: ANTHROPIC_API_KEY
             #   valueFrom:
             #     secretKeyRef: {name: exuvia, key: anthropic-api-key}
@@ -160,6 +201,9 @@ spec:
 #   # ingressClassName: traefik  # leave out to use the cluster's default class (k3s: traefik)
 #   tls:
 #     - {hosts: [exuvia.example.com], secretName: exuvia-tls}
+#     # With EXUVIA_APPS_DOMAIN: a wildcard certificate (cert-manager issues
+#     # one only by a DNS-01 solver) and a *.apps.example.com DNS record.
+#     # - {hosts: ["*.apps.example.com"], secretName: exuvia-apps-tls}
 #   rules:
 #     - host: exuvia.example.com
 #       http:
@@ -167,3 +211,46 @@ spec:
 #           - path: /
 #             pathType: Prefix
 #             backend: {service: {name: exuvia-hub, port: {name: http}}}
+#     # - host: "*.apps.example.com"
+#     #   http:
+#     #     paths:
+#     #       - path: /
+#     #         pathType: Prefix
+#     #         backend: {service: {name: exuvia-hub, port: {name: http}}}
+# A headless Chrome that draws views and charts for emails (exuvia/render.py)
+# over its DevTools port, apart from the hub so the hub carries no browser:
+# uncomment it and EXUVIA_RENDER_URL above. Whoever reaches its port controls
+# the browser, so the Service is internal to the cluster (ClusterIP); a
+# NetworkPolicy that lets in only the hub's pods keeps it that way.
+# ---
+# apiVersion: apps/v1
+# kind: Deployment
+# metadata:
+#   name: exuvia-browser
+#   labels: {app.kubernetes.io/name: exuvia, app.kubernetes.io/component: browser}
+# spec:
+#   replicas: 1
+#   selector:
+#     matchLabels: {app.kubernetes.io/name: exuvia, app.kubernetes.io/component: browser}
+#   template:
+#     metadata:
+#       labels: {app.kubernetes.io/name: exuvia, app.kubernetes.io/component: browser}
+#     spec:
+#       containers:
+#         - name: browser
+#           image: chromedp/headless-shell:159.0.8154.59
+#           ports:
+#             - {name: devtools, containerPort: 9222}
+#           resources:
+#             requests: {cpu: 250m, memory: 512Mi}
+#             limits: {memory: 1Gi}
+# ---
+# apiVersion: v1
+# kind: Service
+# metadata:
+#   name: exuvia-browser
+#   labels: {app.kubernetes.io/name: exuvia, app.kubernetes.io/component: browser}
+# spec:
+#   selector: {app.kubernetes.io/name: exuvia, app.kubernetes.io/component: browser}
+#   ports:
+#     - {name: devtools, port: 9222, targetPort: devtools}

@@ -53,6 +53,27 @@
 #                      router below (README "Apps at addresses of their own")
 #   EXUVIA_DEFAULT_ACCESS  who else can open a new project: private, view
 #                      (default) or edit; its creator can pick (README "Sharing projects")
+#   EXUVIA_MAIL_FROM   the sender of exuvia's email, e.g. exuvia <exuvia@example.com>.
+#                      The relay's URL can hold a password, so it comes from a
+#                      secret: uncomment EXUVIA_SMTP_URL_FILE and the
+#                      `exuvia_smtp_url` secret below, and create it with
+#                      printf 'smtp+starttls://user:pw@smtp.example.com:587' |
+#                        docker secret create exuvia_smtp_url -
+#                      EXUVIA_PUBLIC_URL gives the links in each message
+#                      (README "Email", under "Schedules, auth and settings")
+#
+# Hosting exuvia in another app: one hub per person or team behind the app's
+# sign-in proxy (EXUVIA_AUTH=headers), where the app decides these (README
+# "Hosting exuvia in another app"; a value exuvia can't use stops it at start):
+#   EXUVIA_SHARING     `off`: no sharing; every project is everyone's who gets in
+#   EXUVIA_TOKENS      `off`: no agent tokens or data API keys
+#   EXUVIA_HOME_URL / EXUVIA_HOME_LABEL  a link back to the app in the top bar
+#                      (the label defaults to the URL's host name)
+#   EXUVIA_ACTIONS     the app's links on each project's top bar, as JSON:
+#                      export EXUVIA_ACTIONS='[{"label": "Post",
+#                      "url": "https://app.example.com/w/{project}?params={params}"}]'
+#   EXUVIA_PROJECT_IDS `generated`: the server picks new projects' ids, and
+#                      the dialogs ask for a name only
 #
 # One task, one node: a hub owns its directory, and the `exuvia-data` volume
 # is local to the node it was created on. The placement constraint keeps the
@@ -90,6 +111,14 @@ services:
       EXUVIA_DEFAULT_ACCESS: ${EXUVIA_DEFAULT_ACCESS:-}
       EXUVIA_APPS_DOMAIN: ${EXUVIA_APPS_DOMAIN:-}
       EXUVIA_PUBLIC_URL: ${EXUVIA_PUBLIC_URL:-}
+      EXUVIA_MAIL_FROM: ${EXUVIA_MAIL_FROM:-}
+      EXUVIA_SHARING: ${EXUVIA_SHARING:-}
+      EXUVIA_TOKENS: ${EXUVIA_TOKENS:-}
+      EXUVIA_HOME_URL: ${EXUVIA_HOME_URL:-}
+      EXUVIA_HOME_LABEL: ${EXUVIA_HOME_LABEL:-}
+      EXUVIA_ACTIONS: ${EXUVIA_ACTIONS:-}
+      EXUVIA_PROJECT_IDS: ${EXUVIA_PROJECT_IDS:-}
+      # EXUVIA_SMTP_URL_FILE: /run/secrets/exuvia_smtp_url
       # ANTHROPIC_API_KEY_FILE: /run/secrets/anthropic_api_key
     secrets:
       - source: exuvia_api_token
@@ -97,6 +126,11 @@ services:
         uid: "10001"  # the image's `exuvia` user
         gid: "10001"
         mode: 0400
+      # - source: exuvia_smtp_url
+      #   target: exuvia_smtp_url
+      #   uid: "10001"
+      #   gid: "10001"
+      #   mode: 0400
       # - source: anthropic_api_key
       #   target: anthropic_api_key
       #   uid: "10001"
@@ -155,6 +189,8 @@ secrets:
   exuvia_api_token:
     external: true
     name: ${EXUVIA_SECRET:-exuvia_api_token}
+  # exuvia_smtp_url:
+  #   external: true
   # anthropic_api_key:
   #   external: true
 
