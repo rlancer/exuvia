@@ -169,6 +169,14 @@ def test_the_api_takes_pushes_and_refuses_to_run_or_schedule_a_push_node(tmp_pat
         octet = {"Content-Type": "application/octet-stream"}
         r = client.post("/api/nodes/prices/push", content=b"junk", headers=octet, params={"format": "parquet"})
         assert r.status_code == 422 and "could not be read" in r.json()["detail"]
+        # The error names the pushed file, not where the server keeps it (#382).
+        detail = r.json()["detail"]
+        assert "ArrowInvalid: " in detail and "the pushed file" in detail, detail
+        assert str(tmp_path) not in detail and "push-" not in detail, detail
+        r = client.post("/api/nodes/prices/push", content=b"{oops", headers={"Content-Type": "application/json"})
+        assert r.status_code == 422 and "JSONDecodeError: " in r.json()["detail"]
+        r = client.post("/api/nodes/prices/push", content=b"null", headers={"Content-Type": "application/json"})
+        assert r.status_code == 422 and "ValueError: the JSON is null" in r.json()["detail"]
         r = client.post("/api/nodes/doubled/push", content=body, headers=PARQUET)
         assert r.status_code == 400 and "not a push node" in r.json()["detail"]
         r = client.post("/api/nodes/prices/push", content=body, headers=PARQUET, params={"params": "[1]"})

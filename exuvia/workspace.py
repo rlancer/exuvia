@@ -73,7 +73,7 @@ from . import sqlcatalog
 from .packages import Packages, missing_package
 from .keys import KeyViolation, enforce_file
 from .partitioned import Manifest, PartitionError, Writer, commit, in_range, prune, sort_values
-from .pushing import save_pushed
+from .pushing import UnreadablePush, save_pushed
 from .project import (
     NODE_SUFFIXES, VIEW_DIR, VIEW_MANIFEST, Graph, Node, Project, View, _hash, _validate_cron, check_stage, clean_name,
     doc_links, doc_name, doc_path, doc_title, same_code,
@@ -1747,7 +1747,7 @@ class Workspace:
                 if node.partition_by and res["kind"] not in ("table", "none"):
                     raise PartitionError(f"{name} is partitioned by `{node.partition_by}`: push a table")
             except Exception as e:  # noqa: BLE001 - unreadable data fails the run, as a node that raises does
-                error = f"{type(e).__name__}: {e}"
+                error = str(e) if isinstance(e, UnreadablePush) else f"{type(e).__name__}: {e}"
                 self.store.append_log(run_id, f"exuvia: could not read the pushed {fmt}: {error}\n")
                 self._finish(run_id, name, key, status="failed", error=error)
                 return self.store.run(run_id) or {}
