@@ -541,7 +541,25 @@ export type DocPage = {
 
 const SITE_ROOT = process.cwd();
 
+/**
+ * A heading's anchor, by GitHub's rule (which PyPI follows too), so a README
+ * link works in all three places: lower case, punctuation dropped (letters,
+ * digits, `_` and `-` stay), and each space a hyphen. "Embedding / using it"
+ * is `embedding--using-it`.
+ */
 function slugify(text: string): string {
+  return text
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, "")
+    .replace(/ /g, "-");
+}
+
+/**
+ * The site's earlier rule, which collapsed runs of spaces and dropped `_`
+ * ("embedding-using-it"). Links written that way still resolve.
+ */
+function legacySlug(text: string): string {
   return text
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s-]/gu, "")
@@ -719,7 +737,7 @@ function agentMarkdown(spec: PageSpec, title: string, markdown: string, anchors:
       line = line.replace(/\]\(\/docs\/([\w-]+)\/(#[^)\s]+)?\)/g, (_, slug: string, hash = "") => `](${absolute(markdownPath(slug))}${hash})`);
       return line.replace(/\]\(#([^)\s]+)\)/g, (_, id: string) => {
         const [page, hash] = anchors.get(id)!.split("#");
-        if (page === `/docs/${spec.slug}/`) return `](#${id})`;
+        if (page === `/docs/${spec.slug}/`) return `](#${hash ?? id})`;
         const slug = page.replace(/^\/docs\/|\/$/g, "");
         return `](${absolute(markdownPath(slug))}${hash ? `#${hash}` : ""})`;
       });
@@ -779,10 +797,17 @@ async function build(): Promise<DocPage[]> {
         : "file" in spec.source
           ? readFileSync(path.join(SITE_ROOT, "src", "docs", spec.source.file), "utf8")
           : videosMarkdown();
-    if ("heading" in spec.source) anchors.set(slugify(spec.source.heading), `/docs/${spec.slug}/`);
+    if ("heading" in spec.source) {
+      anchors.set(slugify(spec.source.heading), `/docs/${spec.slug}/`);
+      const legacy = legacySlug(spec.source.heading);
+      if (!anchors.has(legacy)) anchors.set(legacy, `/docs/${spec.slug}/`);
+    }
     for (const m of markdown.matchAll(/^#{2,4} (.+?)\s*$/gm)) {
-      const id = slugify(m[1].replace(/`/g, ""));
-      if (!anchors.has(id)) anchors.set(id, `/docs/${spec.slug}/#${id}`);
+      const text = m[1].replace(/`/g, "");
+      const id = slugify(text);
+      for (const alias of [id, legacySlug(text)]) {
+        if (!anchors.has(alias)) anchors.set(alias, `/docs/${spec.slug}/#${id}`);
+      }
     }
     return { spec, markdown };
   });
