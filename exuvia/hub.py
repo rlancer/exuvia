@@ -18,6 +18,7 @@ A host application (one that treats each of its documents as a project) gets:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import os
 import re
@@ -72,6 +73,9 @@ NPM_REL = ".exuvia/npm/"
 HUB_RUNNERS = ".exuvia/runners"
 # Pauses between attempts to remove a folder (see _remove_tree).
 REMOVE_RETRY_DELAYS = (0.05, 0.1, 0.2, 0.4, 0.8)
+# How often a hub with the internal scheduler looks for projects not loaded
+# whose files now hold a schedule (Hub.load_scheduled).
+SCHEDULE_SCAN_S = 60
 
 
 class StillInUse(OSError):
@@ -134,6 +138,10 @@ class Hub:
             None if os.environ.get("EXUVIA_EXECUTOR_URL") else WarmPool(self.root / HUB_RUNNERS, warm_runners())
         )
         self._pool_started = False
+        # Whether each project not loaded has a schedule, by the stamp of the
+        # files that say (_has_schedule): loaded only when it does.
+        self._schedules: dict[str, tuple[tuple[Any, ...], bool]] = {}
+        self._scanning: asyncio.Task[None] | None = None
 
     def start(self) -> None:
         """Warm the shared runners (once; get() does it too)."""
@@ -526,6 +534,10 @@ class Hub:
                 print(f"exuvia: could not delete {project_id}'s outputs from {store.describe()}: {e}", file=sys.stderr)
 
     async def close(self) -> None:
+        if self._scanning is not None:
+            self._scanning.cancel()
+            await asyncio.gather(self._scanning, return_exceptions=True)
+            self._scanning = None
         async with self._lock:
             for pid in list(self._project_locks):
                 async with self._project_lock(pid):  # a load in progress finishes first
@@ -544,14 +556,65 @@ class Hub:
             self.mcp.close()
 
     # -- scheduling ------------------------------------------------------------
+    def _with_schedules(self, project_ids: list[str]) -> set[str]:
+        """Those of ``project_ids`` whose nodes have a schedule, from their
+        files: each parsed again only when its node files or exuvia.json
+        changed since. A project that cannot be read counts: loading it
+        says what is wrong. Blocking: run it on a thread."""
+        out = set()
+        for pid in project_ids:
+            root = self.root / pid
+            try:
+                stamp = _schedule_stamp(root)
+                kept = self._schedules.get(pid)
+                if kept is None or kept[0] != stamp:
+                    kept = (stamp, any(n.schedule for n in Project(root).load().nodes.values()))
+                    self._schedules[pid] = kept
+                if kept[1]:
+                    out.add(pid)
+            except Exception:  # noqa: BLE001 - see above
+                out.add(pid)
+        return out
+
+    async def _scheduled_ids(self) -> list[str]:
+        """The projects a tick has to look at: those loaded (a schedule set
+        since is in their graph), and those not loaded that have a schedule.
+        Loading the others would start their file watchers for nothing (two
+        inotify instances each, and Linux allows 128 by default)."""
+        ids = self.ids()
+        found = await asyncio.to_thread(self._with_schedules, [p for p in ids if p not in self._ctxs])
+        return [p for p in ids if p in self._ctxs or p in found]
+
+    async def load_scheduled(self) -> None:
+        """For the internal scheduler, where each project's workspace runs its
+        own schedule: load every project with a schedule, now and then every
+        SCHEDULE_SCAN_S for one whose files gained a schedule on disk. The
+        others load on first use. Runs until cancelled (close)."""
+        while True:
+            for pid in await self._scheduled_ids():
+                if pid in self._ctxs:
+                    continue
+                try:
+                    await self.get(pid)
+                except Exception as e:  # noqa: BLE001 - one broken project must not keep the others' schedules from loading
+                    print(f"exuvia: could not load {pid} to run its schedule: {type(e).__name__}: {e}", file=sys.stderr)
+            await asyncio.sleep(SCHEDULE_SCAN_S)
+
+    def start_loading_scheduled(self) -> None:
+        """Start load_scheduled in the background: the server answers while
+        the projects load. close() stops it."""
+        if self._scanning is None:
+            self._scanning = asyncio.create_task(self.load_scheduled())
+
     async def tick(self) -> dict[str, Any]:
         """Advance every project's schedules. A project that fails to load or
         tick is reported under ``errors`` (project id → reason) and skipped;
-        it never stops the other projects' schedules."""
+        it never stops the other projects' schedules. A project not loaded
+        with no schedule has nothing to advance, and is left unloaded."""
         started: dict[str, list[str]] = {}
         upcoming: list[float] = []
         errors: dict[str, str] = {}
-        for pid in self.ids():
+        for pid in await self._scheduled_ids():
             try:
                 ctx = await self.get(pid)
                 due = await ctx.ws.tick()
@@ -704,6 +767,21 @@ class Hub:
                 finally:
                     self._structural += 1
         return found
+
+
+def _schedule_stamp(root: Path) -> tuple[Any, ...]:
+    """(name, mtime, size, inode) of a project's node files and exuvia.json:
+    what says whether it has a schedule (Hub._with_schedules)."""
+    out = []
+    for p in (root / "exuvia.json", root / "nodes"):
+        with contextlib.suppress(OSError):
+            st = p.stat()
+            out.append((p.name, st.st_mtime_ns, st.st_size, st.st_ino))
+    with contextlib.suppress(OSError), os.scandir(root / "nodes") as it:
+        for e in it:
+            st = e.stat()
+            out.append((e.name, st.st_mtime_ns, st.st_size, st.st_ino))
+    return tuple(sorted(out))
 
 
 def warm_runners() -> int:
