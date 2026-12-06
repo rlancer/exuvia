@@ -682,17 +682,35 @@ def _anthropic_chat(endpoint: Endpoint, system: str | None, max_tokens: int, tim
             messages.append({"role": "user", "content": [
                 {"type": "tool_result", "tool_use_id": i, "content": t, "is_error": e} for i, t, e in results
             ]})
-        try:
-            # A plain call, as complete() makes: no thinking, so a tool can be forced.
-            message = client.messages.create(
+
+        def create(choice: Any) -> Any:
+            # A plain call, as complete() makes: no thinking, whatever the agent's settings.
+            return client.messages.create(
                 model=endpoint.model,
                 max_tokens=max_tokens,
                 system=system or anthropic.NOT_GIVEN,
                 messages=messages,
                 tools=[t.wire() for t in tools],
-                tool_choice={"type": "tool", "name": force} if force else anthropic.NOT_GIVEN,
+                tool_choice=choice,
                 timeout=anthropic.NOT_GIVEN if timeout is None else timeout,
             )
+
+        try:
+            try:
+                message = create({"type": "tool", "name": force} if force else anthropic.NOT_GIVEN)
+            except anthropic.BadRequestError as e:
+                # Some models take no forced tool_choice (Opus 5.5 and others answer 400: "tool_choice: type
+                # "tool" and "any" are not supported for this model"): ask in words instead. A model that
+                # answers in text all the same ends the run as "answered in text" (run_tools).
+                if not force or "tool_choice" not in _err_text(e):
+                    raise
+                last = messages[-1]
+                said = last["content"]
+                last["content"] = [
+                    *([{"type": "text", "text": said}] if isinstance(said, str) else said),
+                    {"type": "text", "text": f"This is the last turn. Call the {force} tool now with your answer."},
+                ]
+                message = create(anthropic.NOT_GIVEN)
         except anthropic.APITimeoutError as e:
             raise LLMError(f"the model did not answer within {timeout:g}s") from e
         except anthropic.APIError as e:
@@ -829,7 +847,8 @@ def run_tools(
 
     ``finish`` names one of ``tools`` whose arguments are the answer: when
     the model calls it (and it does not raise) the run ends, and on the last
-    of ``max_turns`` turns the model is made to call it. Without ``finish``
+    of ``max_turns`` turns the model is made to call it (asked to in words,
+    where a model takes no forced tool call). Without ``finish``
     the answer is the model's final text.
 
     Returns a ``ToolRun``: ``answer`` (the finish tool's arguments, or the

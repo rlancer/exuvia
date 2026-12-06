@@ -178,6 +178,43 @@ def test_without_finish_the_answer_is_the_final_text(openai_fake):
     assert all("tool_choice" not in r for r in openai_fake.requests)
 
 
+def _bad_request(text):
+    import httpx
+
+    response = httpx.Response(400, request=httpx.Request("POST", "https://api.anthropic.com/v1/messages"))
+    return anthropic.BadRequestError(text, response=response, body={"error": {"type": "invalid_request_error", "message": text}})
+
+
+def test_anthropic_asks_in_words_where_a_model_takes_no_forced_tool(anthropic_fake):
+    """Opus 5.5 and others refuse a forced tool_choice with a 400: the last turn asks for the finish tool in words."""
+    refused = 'tool_choice: type "tool" and "any" are not supported for this model.'
+    anthropic_fake.replies = [
+        an_reply(calls=[("t1", "price_history", {"ticker": "ACME"})]),
+        _bad_request(refused),
+        an_reply(calls=[("t2", "submit", {"decision": "keep", "reason": "ok"})]),
+    ]
+    run = llm.run_tools("Vet ACME.", tools=TOOLS, finish="submit", max_turns=2)
+    assert run.answer == {"decision": "keep", "reason": "ok"} and run.stopped is None and run.turns == 2
+    _, forced, asked = anthropic_fake.requests
+    assert forced["tool_choice"] == {"type": "tool", "name": "submit"}
+    assert isinstance(asked["tool_choice"], anthropic.NotGiven)
+    last = asked["messages"][-1]["content"]
+    assert last[0]["type"] == "tool_result" and last[-1] == {
+        "type": "text", "text": "This is the last turn. Call the submit tool now with your answer."}
+
+    # On the first turn the prompt is a string: it is kept, with the request after it.
+    anthropic_fake.requests.clear()
+    anthropic_fake.replies = [_bad_request(refused), an_reply(text="It is fine.", stop="end_turn")]
+    run = llm.run_tools("Vet ACME.", tools=TOOLS, finish="submit", max_turns=1)
+    assert run.answer is None and run.stopped.startswith("the model answered in text instead of calling submit")
+    assert anthropic_fake.requests[1]["messages"][-1]["content"][0] == {"type": "text", "text": "Vet ACME."}
+
+    # Any other 400, or one on a turn that forced nothing, is an error as before.
+    anthropic_fake.replies = [_bad_request("messages: too long")]
+    with pytest.raises(llm.LLMError, match="too long"):
+        llm.run_tools("Vet ACME.", tools=TOOLS, finish="submit", max_turns=1)
+
+
 def test_anthropic_loop_is_a_plain_call_and_forces_finish_last(anthropic_fake):
     anthropic_fake.replies = [
         an_reply(text="Looking.", calls=[("t1", "price_history", {"ticker": "ACME"})], usage=(100, 20), cache=(5, 7)),

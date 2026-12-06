@@ -3945,7 +3945,8 @@ a default is required) and its description is the docstring's first
 paragraph, or give `{"function": fn, "description": ..., "input_schema":
 {...}}`. An annotation it can't map raises `TypeError` before the model is
 called. `finish` names the tool whose arguments are the answer; the model
-is made to call it on the last of `max_turns` turns (10). It works on
+is made to call it on the last of `max_turns` turns (10), or asked to
+in words on a model that takes no forced tool call (Claude Opus 5.5 is one). It works on
 Claude (a plain call, without the agent's thinking or effort) and on
 OpenAI-compatible endpoints.
 
