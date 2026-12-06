@@ -1860,9 +1860,10 @@ APP_SCOPE = "exuvia.app"
 
 def _shown_path(request: Request) -> str:
     """The path in the browser's address bar: on an app's host the hub
-    routes ``/`` as ``/p/<project>/``, and a redirect has to go back to ``/``."""
+    routes ``/`` as ``/p/<project>/``, and a redirect has to go back to ``/``.
+    Always one leading slash: ``//host/`` in a Location is another site."""
     app = request.scope.get(APP_SCOPE)
-    return (app["path"] if app else request.url.path) or "/"
+    return "/" + (app["path"] if app else request.url.path).lstrip("/\\")
 
 
 def _token_ok(request: Request, api_token: str) -> bool:
