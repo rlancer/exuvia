@@ -241,7 +241,8 @@ jobs:
 
       # The layer cache lives in the Actions cache (scope `ci`, apart from
       # image.yml's pull request one). Pushes to main write it; pull requests
-      # and image.yml's release build read main's, so a change that leaves
+      # (here and in image.yml's `check`) and image.yml's release build read
+      # main's, so a change that leaves
       # ui/ and uv.lock alone skips the UI build and the dependency install.
       # Pull requests don't write it:
       # uploading the layers took about 80 s on a cold cache, more than a

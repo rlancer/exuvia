@@ -51,13 +51,19 @@ jobs:
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
+      # A pull request's own cache entries (the default scope) are readable
+      # only by later runs of the same pull request, so its first build would
+      # always start cold. It also reads main's: ci.yml's `ci` scope, the
+      # linux/amd64 layers of the same Dockerfile (#444). One source a line.
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64
           push: false
           build-args: EXUVIA_VERSION=0.0.0
-          cache-from: type=gha
+          cache-from: |
+            type=gha
+            type=gha,scope=ci
           cache-to: type=gha,mode=max
 
   # A run on a tag: the release, both platforms, pushed to GHCR.
