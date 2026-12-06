@@ -1424,13 +1424,14 @@ class Workspace:
         with self.editing():
             self.project.write_helper(rel, source)
             self.reload()
+            saved = self.project.read_helper(rel)  # as a GET reads it (a \r\n reads as \n)
         try:
             ast.parse(source)
             error = None
         except SyntaxError as e:
             error = f"SyntaxError line {e.lineno}: {e.msg}"
         return {
-            "path": rel, "bytes": len(source.encode("utf-8")), "source_hash": _hash(source),
+            "path": rel, "bytes": len(source.encode("utf-8")), "source_hash": _hash(saved),
             "used_by": self.helper_users(rel), "parse_error": error,
         }
 
@@ -1489,11 +1490,12 @@ class Workspace:
         with self.editing():
             rel = self.project.write_doc(ref, text)
             self.reload()
+            saved = self.project.read_doc(rel)[1]  # as a GET reads it (a \r\n reads as \n)
         return {
             "path": rel,
             "name": doc_name(rel),
             "bytes": len(text.encode("utf-8")),
-            "source_hash": _hash(text),
+            "source_hash": _hash(saved),
             "broken_links": self.doc_link_problems(text),
         }
 

@@ -205,3 +205,13 @@ def test_a_stream_opened_with_someone_elses_session_does_not_take_them_away(hear
     assert [s["name"] for s in p.sessions()] == ["alice"]
     p.leave("tab-a")  # alice's own stream closing: hers was the only one counted
     assert p.sessions() == []
+
+
+@pytest.mark.parametrize("url", ["/api/nodes/nums", "/api/docs/docs/plan.md", "/api/files/lib/util.py"])
+def test_a_save_with_crlf_answers_the_hash_a_get_gives(client, url):
+    """A file reads back with \\n for \\r\\n: the hash a save answers (the base
+    of the next save) must be that one, or the next save is a false 409."""
+    saved = client.put(url, json={"source": NODE.replace("\n", "\r\n")})
+    assert saved.status_code == 200
+    assert saved.json()["source_hash"] == client.get(url).json()["source_hash"]
+    assert client.put(url, json={"source": MINE, "base": saved.json()["source_hash"]}).status_code == 200

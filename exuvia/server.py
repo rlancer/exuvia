@@ -746,8 +746,10 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
             except ValueError as e:
                 raise HTTPException(400, str(e)) from e
             ctx.ws.reload()
+            # As it reads back (a \r\n reads as \n): the hash a GET gives.
+            saved = source_hash(ctx.ws.project.source(name))
         # The project, and the file's hash as saved: the base of the next save from the same editor.
-        return {**ctx.ws.snapshot(), "source_hash": source_hash(body.source)}
+        return {**ctx.ws.snapshot(), "source_hash": saved}
 
     @r.post("/nodes")
     def create_node(body: NodeCreate, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
