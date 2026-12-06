@@ -1,5 +1,6 @@
 """What a finished run looks like to an agent: status, the error and log tail on
-failure, and the output's schema and first rows on success.
+failure, and the output's schema and first rows (and what became of its
+emails) on success.
 
 Shared by the built-in agent's ``run_node`` tool and the REST run routes
 (``wait``), so an outside agent driving exuvia over HTTP sees exactly what the
@@ -81,6 +82,10 @@ async def node_report(
     out: dict[str, Any] = {"runs": summary, "run_id": run.get("id"), "rows": made.get("rows"), "schema": made.get("schema")}
     if run.get("params"):
         out["run_params"] = run["params"]
+    # What became of each exuvia.email, as read_run says (a cached run sent none).
+    emails = (ws.store.run(run["id"]) or {}).get("emails") if run.get("id") else None
+    if emails:
+        out["emails"] = emails
     if preview.get("kind") == "multi":
         # Several outputs: each one's first rows (or value), by name.
         out["parts"] = {}

@@ -219,6 +219,70 @@ def test_a_save_with_crlf_answers_the_hash_a_get_gives(client, url):
     assert client.put(url, json={"source": MINE, "base": saved.json()["source_hash"]}).status_code == 200
 
 
+@pytest.mark.parametrize("read, write, edit, args, url", [
+    ("read_node", "write_node", "edit_node", {"name": "nums"}, "/api/nodes/nums"),
+    ("read_doc", "write_doc", "edit_doc", {"path": "docs/plan.md"}, "/api/docs/docs/plan.md"),
+    ("read_file", "write_file", "edit_file", {"path": "lib/util.py"}, "/api/files/lib/util.py"),
+])
+def test_the_agent_does_not_write_over_a_save_made_since_it_read(client, read, write, edit, args, url):
+    """A whole-file write by the agent is refused, as a PUT with a stale base
+    is, when the file was saved since the agent last read it; an edit (a
+    replacement) goes into that save and says so."""
+    def tool(name, headers=None, **more):
+        body = {**args, **more}
+        if name == "write_node":
+            body["kind"] = "python"
+        return client.post(f"/api/tools/{name}", json=body, headers=headers).json()
+
+    client.put(url, json={"source": NODE})
+    assert tool(read)["ok"]
+    assert client.put(url, json={"source": THEIRS}).status_code == 200  # a person saves meanwhile
+
+    r = tool(write, source=MINE)
+    assert not r["ok"] and "since you last read it" in r["text"] and "Read it again" in r["text"]
+    assert client.get(url).json()["source"] == THEIRS
+
+    # An edit is a replacement: it goes into their save, and the agent hears of it.
+    r = tool(edit, old_string='"n": 2', new_string='"n": 4')
+    assert r["ok"] and "since you last read it" in r["text"]
+    assert not tool(write, source=MINE)["ok"]  # it still has not read their save whole
+
+    assert tool(read)["ok"]
+    assert tool(write, source=MINE)["ok"] and tool(write, source=NODE)["ok"]  # what it wrote, it has seen
+    assert client.get(url).json()["source"] == NODE
+    # An edit of the version it read leaves it up to date.
+    assert tool(edit, old_string='"n": 1', new_string='"n": 5')["ok"]
+    assert tool(write, source=MINE)["ok"]
+
+    # A caller that never read the file replaces it, as before.
+    client.put(url, json={"source": THEIRS})
+    assert tool(write, headers={"X-Exuvia-Origin": "mcp"}, source=NODE)["ok"]
+    assert client.get(url).json()["source"] == NODE
+
+
+def test_the_agent_does_not_write_over_a_view_file_saved_since_it_read(tmp_path):
+    import asyncio
+
+    from exuvia.agent import Agent
+    from exuvia.workspace import Workspace
+
+    agent = Agent(Workspace(tmp_path))
+
+    def tool(name, args, reader="chat:a"):
+        return asyncio.run(agent.call_tool(name, args, reader=reader))
+
+    app = "export default function App() { return <div>one</div>; }\n"
+    assert tool("write_view", {"name": "board", "title": "Board"})[0]
+    assert tool("write_view_file", {"name": "board", "path": "App.tsx", "source": app})[0]
+    agent.ws.write_view_file("board", "App.tsx", app.replace("one", "theirs"))  # someone else saves
+    ok, text, _ = tool("write_view_file", {"name": "board", "path": "App.tsx", "source": app.replace("one", "mine")})
+    assert not ok and "views/board/App.tsx not written" in text
+    # Another conversation that never read it replaces it; this one reads first.
+    assert tool("write_view_file", {"name": "board", "path": "App.tsx", "source": app}, reader="chat:b")[0]
+    assert tool("read_view", {"name": "board"})[0]
+    assert tool("write_view_file", {"name": "board", "path": "App.tsx", "source": app.replace("one", "mine")})[0]
+
+
 def test_an_event_stream_cleans_up_when_the_client_goes_mid_send():
     """A client gone while a chunk is being sent leaves the generator at its
     yield: the response still closes it, so the tab leaves presence then,

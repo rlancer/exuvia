@@ -24,13 +24,15 @@ class Shots:
 
     def __init__(self, monkeypatch, fail: bool = False):
         self.asked: list[dict] = []
+        self.padding = b""
 
         def view(url, headers, width, max_height=render.MAX_HEIGHT, *, height=None, dark=False, scale=2):
             self.asked.append({"url": url, "headers": headers, "width": width, "height": height,
                                "dark": dark, "scale": scale})
+            self.max_height = max_height
             if fail:
                 raise RuntimeError("the view did not render (runtime error)")
-            return _png(width * scale, height or 900)
+            return _png(width * scale, height or 900) + self.padding
 
         monkeypatch.setattr(render, "render_view", view)
         monkeypatch.setenv("EXUVIA_RENDER_URL", "ws://browser.internal:3000")
@@ -63,9 +65,17 @@ def test_a_picture_of_a_view(tmp_path, shots):
     assert shots.asked[-1] == {"url": "http://hub.internal:7420/?app=board&p.as_of=2026-03-04", "headers": {},
                                "width": 390, "height": 700, "dark": True, "scale": 1}
 
-    # Sizes are kept to what a browser window can be.
+    # Sizes are kept to what a browser window can be, and a model takes: at most
+    # 2000 px a side (the API's limit once a request has more than 20 pictures,
+    # and they stay in the conversation), the whole view included.
     call(ws, "screenshot_view", {"name": "board", "width": 10, "height": 99999})
-    assert (shots.asked[-1]["width"], shots.asked[-1]["height"]) == (320, 4000)
+    assert (shots.asked[-1]["width"], shots.asked[-1]["height"]) == (320, 2000)
+    call(ws, "screenshot_view", {"name": "board", "width": 9000})
+    assert (shots.asked[-1]["width"], shots.max_height) == (2000, 2000)
+    # A picture too large for the API (5 MB as base64) is not handed on.
+    shots.padding = b"\0" * 3_800_000
+    ok, text, extra = call(ws, "screenshot_view", {"name": "board"})
+    assert not ok and "more than a model takes" in text and "narrower `width`" in text and "images" not in extra
 
 
 def test_what_cannot_be_pictured(tmp_path, monkeypatch):

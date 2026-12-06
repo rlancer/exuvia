@@ -1598,8 +1598,8 @@ def vol_alerts(rolling_vol, sector_summary):  # every node vol_board reads: it r
   counts the posts this browser hasn't seen, and on the canvas a node that
   has posted says when on its card, a link to its posts. A viewer of a
   shared project reads the timeline too.
-- **The agent** reads it with `read_timeline` (by node, stage or time),
-  so "what changed this week?" is answered from what the project said,
+- **The agent** reads it with `read_timeline` (by node, stage or time,
+  and back a page at a time with `before`), so "what changed this week?" is answered from what the project said,
   not guessed from today's outputs. Its guide tells it how to post and
   to post only when there is something to say.
 - **Over HTTP:** `GET /api/timeline` (`node`, repeatable, or `stage`;
@@ -1701,7 +1701,8 @@ def morning_report(rolling_vol, sector_summary):
   news. The run's log says what went where, and why anything didn't.
 - **What became of each email is kept on its run**, apart from the run's
   own result: an email that fails never fails the run. `emails` on the run
-  (`GET /api/runs/{id}`, the agent's `read_run` and `list_runs`) lists
+  (`GET /api/runs/{id}`, the agent's `read_run`, `list_runs` and
+  `run_node`) lists
   each one's `subject`, `to` and `status`: `queued` once it is handed off,
   then `accepted` when the relay has taken it (any addresses it refused
   are in `refused`) or `failed` with the `error`; `not_sent`, with the
@@ -1762,9 +1763,11 @@ the browser has (the headless shell has DejaVu), so it can differ a little
 from the workbench.
 
 The same browser takes the agent's pictures of views (`screenshot_view`):
-the view's current version, the whole of it up to 4000 pixels tall or one
+the view's current version, the whole of it up to 2000 pixels tall or one
 screen of `height`, `width` pixels wide (1024; 390 for a phone), in light or
-`dark` mode, at the run parameters in `params`. Claude in the built-in agent
+`dark` mode, at the run parameters in `params`; at most 2000 pixels a side
+and 3.75 MB, what the model API takes for each of many pictures in one
+conversation. Claude in the built-in agent
 and MCP clients get it as an image; `POST /api/tools/screenshot_view`
 answers with `images: [{type, data}]`, the PNG in base64, and `exuvia tool
 screenshot_view` saves it to a file and prints the path. A model behind an
@@ -3810,7 +3813,9 @@ The agent runs a tool loop over the live workspace: `list_nodes`, `read_node`,
 `write_node`, `edit_node`, `delete_node`, `list_files` / `read_file` /
 `write_file` / `edit_file` / `delete_file` (shared helpers under `lib/`;
 the `edit_` tools change part of a file by exact string replacement and
-return the diff, so a one-line fix doesn't resend the whole file), `list_docs` /
+return the diff, so a one-line fix doesn't resend the whole file; a
+`write_` tool is refused, as a save with a stale `base` is, when someone
+saved the file since that conversation or caller last read it), `list_docs` /
 `read_doc` / `write_doc` / `edit_doc` / `delete_doc` / `restore_doc` (the
 project's README and `docs/`, see "Documents"), `list_views` / `read_view` /
 `read_view_log` (what the view wrote to the browser's console) /
@@ -3990,6 +3995,11 @@ tags, parameters, packages, secrets, `docs`, `version` and `report_issue`)
 and a `guide` tool. The agent's instructions (how exuvia
 works, this project's parameters and `AGENTS.md`) are the server's
 instructions, and `guide` returns them for clients that don't pass those on.
+Each tool carries MCP's `readOnlyHint`: true for those that only read (`guide`,
+`list_*`, `read_*`, `query_data`, `screenshot_view`, `docs`, `version`,
+`report_issue`, and the hub's `list_projects`, `list_people`, `list_groups`,
+`get_group` and `get_project_sharing`), false for the rest, so a client can
+let the reads through without asking you.
 
 ```bash
 exuvia mcp my-project                                # open the project in this process

@@ -277,6 +277,18 @@ ORGANIZE_TOOLS: list[dict[str, Any]] = [
 HUB_TOOLS += ORGANIZE_TOOLS
 # The hub tools answered through the hub's HTTP API (hub_api_call).
 HUB_API_TOOLS = {"create_project", "fork_project", *(t["name"] for t in ORGANIZE_TOOLS)}
+# The hub's own tools that change nothing (the project tools': agent.READ_TOOLS).
+HUB_READ_TOOLS = {"list_projects", "list_people", "list_groups", "get_group", "get_project_sharing"}
+
+
+def read_only(name: str) -> bool:
+    """Whether tool ``name`` only reads, for MCP's ``readOnlyHint``: clients
+    use it to call a tool without asking the person first. A name this
+    install does not know (a relayed server's newer tool) counts as one that
+    changes something."""
+    from .agent import READ_TOOLS
+
+    return name == "guide" or name in READ_TOOLS or name in HUB_READ_TOOLS
 HUB_GUIDE_TOOL = {
     "name": "guide",
     "description": (
@@ -1060,7 +1072,13 @@ def build_server(backend: Backend, instructions: str | Callable[[], str], *, eli
     async def list_tools(_ctx: Any, _params: Any) -> types.ListToolsResult:
         defs = await backend.list_tools()
         return types.ListToolsResult(
-            tools=[types.Tool(name=t["name"], description=t["description"], input_schema=t["input_schema"]) for t in defs]
+            tools=[
+                types.Tool(
+                    name=t["name"], description=t["description"], input_schema=t["input_schema"],
+                    annotations=types.ToolAnnotations(read_only_hint=read_only(t["name"])),
+                )
+                for t in defs
+            ]
         )
 
     async def call_tool(ctx: Any, params: types.CallToolRequestParams) -> Any:

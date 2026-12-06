@@ -281,6 +281,34 @@ def test_the_agent_reads_the_timeline(tmp_path):
     assert "## Timeline" in agent.instructions() and "exuvia.post" in agent.instructions()
 
 
+def test_the_agent_pages_back_through_the_timeline(tmp_path):
+    """read_timeline's ``next_before`` reads every post once, a page at a
+    time, though a run's posts are a microsecond apart."""
+    import time
+
+    agent = Agent(Workspace(project(tmp_path)))
+    now = time.time()
+    rows = [
+        {"id": f"{run}{seq}", "run_id": run, "node": "alerts", "seq": seq, "trigger": "schedule",
+         "created_at": now - hours * 3600 - seq * 1e-6, "body": f"{run} {seq}"}
+        for run, hours, n in (("a", 0, 3), ("b", 1, 4), ("c", 2, 1)) for seq in range(n)
+    ]
+    agent.ws.store.add_posts(rows)
+    seen, args = [], {"limit": 2}
+    for _ in range(10):
+        ok, text, _ = asyncio.run(agent._call("read_timeline", args))
+        got = json.loads(text)
+        assert ok, text
+        seen += [p["id"] for p in got["posts"]]
+        if not got["more"]:
+            assert "next_before" not in got
+            break
+        args = {"limit": 2, "before": got["next_before"]}
+    assert seen == [r["id"] for r in rows]
+    ok, text, _ = asyncio.run(agent._call("read_timeline", {"before": "last week"}))
+    assert not ok and "before" in text
+
+
 def test_a_database_from_before_the_timeline_gets_its_table(tmp_path):
     from exuvia.db import SQLiteDatabase, migrate, schema_version
     from exuvia.store import STEPS, TABLES
