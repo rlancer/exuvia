@@ -35,25 +35,24 @@ from . import _STARTED, __version__, about as about_mod, auth, dataapi, hosting,
 from .activity import ActivityStore
 from .apphosts import AppsConfig, AppStore, NameTaken, apps_config
 from .datakeys import DataKeyStore
-from .agent import READ_TOOLS, TOOLS, Agent
+from .agent import READ_TOOLS, Agent
 from .arrowstream import ArrowStream, wants_arrow
 from .envvars import EnvError, public as envvars_public
 from .exports import ExportError, check_format, code_archive, file_response, file_stem, json_response, slug, table_response, zip_response
 from .npm import NpmError
 from .outputs import json_limit, say_truncated
-from .packages import PackagesError
-from .project import NODE_NAME, PARAM_TYPES, _hash as project_hash, coerce_param
+from .project import NODE_NAME
 from .pushing import format_of, max_bytes
 from .report import graph_report, node_report
 from .runners import Broker, RunnerError
 from .routes_base import Ctx, EnvVarReq, FileWrite, _need, _origin
+from .routes_project import project_routes
 from .groups import open_groups
 from .http_util import (
     ARTIFACT_KINDS, ARTIFACT_MEDIA_TYPES, FastJSON, arrow_response, need_partitioned, partition_range, query_params,
     resolve_params, static_file, NO_CACHE, UIAssets, gzip_file,
 )
 from .sharing import GRANT_ROLES, LINK_COOKIE, MAX_LINK_DAYS, at_least, looks_like_link, open_sharing
-from .store import clean_origin
 from .agent_mcp import CALLBACK_PATH, McpServers, finish_sign_in, open_mcp_servers, private_allowed, probe, sign_in
 from .agent_mcp import enabled as agent_mcp_enabled
 from .users import UserStore, looks_like_token, open_users
@@ -71,16 +70,6 @@ async def _await_run(task: "asyncio.Task[dict[str, Any]]", wait: float) -> dict[
         return await asyncio.wait_for(asyncio.shield(task), timeout=min(max(wait, 0.0), RUN_WAIT_MAX))
     except asyncio.TimeoutError:
         return None
-
-
-class NodeWrite(BaseModel):
-    source: str
-    kind: str | None = None
-    # The file's hash (``source_hash`` of GET /nodes/{name}) the edit started
-    # from: when the file has changed since, the save is refused with a 409
-    # instead of putting this over someone else's change. Leave it out to
-    # write whatever is there (the agent, the API, "Keep mine").
-    base: str | None = Field(None, max_length=64)
 
 
 class PresenceReq(BaseModel):
@@ -133,26 +122,6 @@ class TagCreate(BaseModel):
     name: str
     message: str | None = None
     revision: str | None = None  # a revision id; the code now when left out
-
-
-class FileSave(FileWrite):
-    # A document's or helper's hash (``source_hash`` of its GET) the edit
-    # started from, as for NodeWrite: a file changed since is a 409, and an
-    # empty ``base`` (an edit of a file that was not there) conflicts with one
-    # that is there now. Leave it out to write whatever is there.
-    base: str | None = Field(None, max_length=64)
-
-
-class DocRestore(BaseModel):
-    hash: str
-
-
-class NodeCreate(BaseModel):
-    name: str
-    kind: str = "python"
-    deps: list[str] = []
-    description: str = ""
-    source: str | None = None
 
 
 class RunReq(BaseModel):
@@ -234,23 +203,6 @@ class ScheduleReq(BaseModel):
     cron: str | None = None  # "" turns the schedule off; null drops the override
 
 
-class StageReq(BaseModel):
-    nodes: list[str] = []
-    title: str | None = None
-    description: str | None = None
-
-
-class ParamReq(BaseModel):
-    type: str = "string"
-    default: Any = None
-    description: str = ""
-
-
-class SettingsReq(BaseModel):
-    name: str | None = None
-    timezone: str | None = None
-
-
 class QueryReq(BaseModel):
     sql: str
     limit: int | None = Field(None, ge=0)
@@ -279,15 +231,6 @@ class AgentReq(BaseModel):
     message: str
     session_id: str | None = None
     selected: str | None = None
-
-
-class PackagesEdit(BaseModel):
-    add: list[str] = []
-    remove: list[str] = []
-
-
-class ManifestWrite(BaseModel):
-    text: str
 
 
 class ProjectCreate(BaseModel):
@@ -462,401 +405,12 @@ def _export_output(
     raise HTTPException(404, f"{name} has no output yet for these parameters")
 
 
-def source_hash(source: str | None) -> str | None:
-    """A node file's content hash (the code revisions' ``hash``), for a save to
-    say what it started from; None for a file that is not there."""
-    return None if source is None else project_hash(source)
-
-
-def _check_base(ws: Workspace, name: str, base: str) -> None:
-    """Refuse a save that started from ``base`` when the node's file is no
-    longer that (someone else saved, the agent wrote it, it was edited on
-    disk): a 409 with what it is now and who saved it, so the page can show
-    both and let the person pick. An empty ``base`` is an edit that started
-    from no file: it conflicts with one that is there now."""
-    try:
-        now = ws.project.source(name)
-    except KeyError:
-        now = None
-    _refuse_stale(ws, name, now, base, node=name)
-
-
-def _check_file_base(ws: Workspace, rel: str, now: str | None, base: str) -> None:
-    """``_check_base`` for a document or a helper file: ``rel`` its
-    project-relative path, ``now`` its text (None when it is not there)."""
-    _refuse_stale(ws, rel, now, base, path=rel)
-
-
-def _refuse_stale(ws: Workspace, label: str, now: str | None, base: str, **which: str) -> None:
-    """The 409 both checks give: ``which`` is ``node=`` or ``path=``, where
-    to look up the revision that saved what is there now."""
-    current = source_hash(now)
-    if (current or "") == base:
-        return
-    rev = ws.store.code_revision_of(current, **which) if current else None
-    raise HTTPException(409, {
-        "message": f"{label} was changed since you opened it" + (f" (by {rev['author']})" if rev and rev.get("author") else ""),
-        "conflict": True,
-        "source": now,
-        "source_hash": current,
-        "revision": rev,
-    })
-
-
 def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
     """Every route that acts on one project. Mounted at ``/api`` for a single
     project and at ``/p/{project}/api`` in a hub."""
     r = APIRouter(dependencies=[Depends(_origin)])
 
-    @r.get("/config")
-    def config(ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        return {
-            "ai_enabled": ctx.agent.enabled,
-            "model": ctx.agent.label,
-            "project": ctx.ws.project.name,
-            "executor": type(ctx.ws.executor).__name__,
-            "scheduler": SCHEDULER,
-            "version": __version__,
-        }
-
-    @r.get("/access")
-    def access(ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        """What this request may do here. A single project (``exuvia serve``)
-        has no sharing: everyone who gets in can do everything. A hub answers
-        this route itself, with the project's sharing (sharing.py)."""
-        ident = auth.current()
-        return {"role": "owner", "sharing": False, "people": False, "user": ident.as_dict() if ident else None}
-
-    @r.post("/schedule/tick")
-    async def schedule_tick(ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        """Evaluate schedules now. Safe to call at any cadence; see Workspace.tick.
-        ``next`` is when the following tick has work (null: nothing scheduled)."""
-        started = await ctx.ws.tick()
-        return {"started": started, "next": ctx.ws.next_fire_at()}
-
-    @r.get("/guide")
-    def guide(ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        """How to write this project's nodes: the built-in agent's own
-        instructions (exuvia conventions, parameters, project notes) and its
-        tool list, for an outside agent that edits the project over HTTP
-        (each tool runs at ``POST /tools/{name}``)."""
-        tools = [{"name": t["name"], "description": t["description"], "input_schema": t["input_schema"]} for t in TOOLS]
-        return {"instructions": ctx.agent.instructions(), "tools": tools}
-
-    @r.post("/tools/{name}")
-    async def tool_call(name: str, request: Request, args: Any = Body(default=None), ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        """Run one of the agent's tools (``/guide`` lists them) with ``args``
-        as its input; ``exuvia mcp --url`` relays MCP tool calls here. A tool
-        that fails, or an input it rejects, is still a 200 with ``ok: false``
-        and ``text`` saying why, for the calling model to read. Changes and
-        runs are recorded as ``X-Exuvia-Origin``'s (default ``api``)."""
-        if not any(t["name"] == name for t in TOOLS):
-            raise HTTPException(404, f"no tool {name}")
-        origin = clean_origin(request.headers.get("x-exuvia-origin"), "api")
-        ok, text, extra = await ctx.agent.call_tool(name, {} if args is None else args, origin)
-        return {"ok": ok, "text": text, **extra}
-
-    @r.get("/project")
-    def project(params: str | None = None, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        return ctx.ws.shared_snapshot(resolve_params(ctx.ws, query_params(params)))
-
-    @r.patch("/project")
-    def settings(body: SettingsReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        try:
-            ctx.ws.set_settings(name=body.name, timezone=body.timezone)
-        except ValueError as e:
-            raise HTTPException(400, str(e)) from e
-        return ctx.ws.snapshot()
-
-    # -- parameters ----------------------------------------------------------
-    @r.get("/params")
-    def params_list(ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        """Declared parameters, their current values, and every value run so far."""
-        ws = ctx.ws
-        now, seen = resolve_params(ws, None), ws.param_values()
-        return {
-            "params": [
-                {"name": n, **spec, "value": now.get(n), "values": seen.get(n, [])}
-                for n, spec in ws.project.params.items()
-            ]
-        }
-
-    @r.put("/params/{name}")
-    def param_put(name: str, body: ParamReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        if not NODE_NAME.match(name):
-            raise HTTPException(400, "Parameter names must be snake_case identifiers.")
-        if body.type not in PARAM_TYPES:
-            raise HTTPException(400, f"type must be one of {', '.join(PARAM_TYPES)}")
-        try:
-            coerce_param(name, body.type, body.default, ctx.ws.project.today)
-        except ValueError as e:
-            raise HTTPException(400, str(e)) from e
-        ctx.ws.set_param(name, body.model_dump())
-        return params_list(ctx)
-
-    @r.delete("/params/{name}")
-    def param_delete(name: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        ctx.ws.set_param(name, None)
-        return params_list(ctx)
-
-    # -- stages: steps of the graph on the canvas (exuvia.json `stages`) -------
-    @r.get("/stages")
-    def stages_list(ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        return {"stages": [g.to_dict() for g in ctx.ws.graph.stages.values()]}
-
-    @r.put("/stages/{name}")
-    def stage_put(name: str, body: StageReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        """Create or change a stage; its nodes move out of any other stage."""
-        try:
-            return ctx.ws.set_stage(name, body.nodes, body.title, body.description)
-        except ValueError as e:
-            raise HTTPException(400, str(e)) from e
-
-    @r.delete("/stages/{name}")
-    def stage_delete(name: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        if name not in ctx.ws.graph.stages:
-            raise HTTPException(404, f"no stage named {name}")
-        return ctx.ws.set_stage(name, None)
-
-    # -- environment variables (envvars.py) -------------------------------------
-    @r.get("/env")
-    def env_list(ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        """The project's variables (names, and plain values: a secret's value
-        is never sent back), and the requests to set one that wait."""
-        return ctx.ws.env_state()
-
-    @r.put("/env/{name}")
-    def env_put(name: str, body: EnvVarReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        try:
-            ctx.ws.set_env_var(name, body.value, body.secret)
-        except EnvError as e:
-            raise HTTPException(400, str(e)) from e
-        return ctx.ws.env_state()
-
-    @r.delete("/env/{name}")
-    def env_delete(name: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        ctx.ws.delete_env_var(name)
-        return ctx.ws.env_state()
-
-    @r.delete("/env/requests/{name}")
-    def env_dismiss(name: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        """Turn down a request to set ``name`` (request_secret)."""
-        ctx.ws.dismiss_env_request(name)
-        return ctx.ws.env_state()
-
-    # -- packages (the project's pyproject.toml; see packages.py) -------------------
-    def _packages_error(e: Exception) -> HTTPException:
-        return HTTPException(400, str(e).strip()[-4000:])
-
-    @r.get("/packages")
-    def packages_state(ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        """The project's packages, their install status and log, and the
-        agent's requests waiting for approval. Starts an install when the
-        list changed on disk since the last one (an edit outside exuvia)."""
-        ctx.ws.packages.prebuild()
-        return ctx.ws.packages.state()
-
-    @r.post("/packages")
-    async def packages_edit(body: PackagesEdit, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        """Add requirements (``scipy``, ``acme-models>=2``; one without a
-        version is pinned to the version it resolves to) and/or remove
-        packages by name. The edit is checked against exuvia's own versions
-        first: one that does not resolve is a 400 with uv's explanation and
-        leaves pyproject.toml as it was. The install then runs in the
-        background (``packages`` events)."""
-        pk = ctx.ws.packages
-        try:
-            if body.remove:
-                await asyncio.to_thread(pk.remove, body.remove)
-            if body.add:
-                await asyncio.to_thread(pk.add, body.add)
-        except PackagesError as e:
-            raise _packages_error(e) from e
-        return pk.state()
-
-    @r.put("/packages/manifest")
-    async def packages_manifest(body: ManifestWrite, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        """Replace pyproject.toml as a whole, then install from it."""
-        try:
-            return await asyncio.to_thread(ctx.ws.packages.write_manifest, body.text)
-        except PackagesError as e:
-            raise _packages_error(e) from e
-
-    @r.post("/packages/retry")
-    def packages_retry(ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        """Install the current list again after a failure (a registry that
-        was down, credentials that were fixed)."""
-        return ctx.ws.packages.retry()
-
-    @r.post("/packages/requests/{request_id}/approve")
-    async def packages_approve(request_id: int, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        """Add the packages an agent asked for."""
-        try:
-            return await asyncio.to_thread(ctx.ws.packages.approve, request_id)
-        except KeyError:
-            raise HTTPException(404, f"no package request {request_id}") from None
-        except PackagesError as e:
-            raise _packages_error(e) from e
-
-    @r.delete("/packages/requests/{request_id}")
-    def packages_dismiss(request_id: int, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        try:
-            return ctx.ws.packages.dismiss(request_id)
-        except KeyError:
-            raise HTTPException(404, f"no package request {request_id}") from None
-
-    # -- npm packages for views (the project's package.json; see npm.py) -------------
-    @r.get("/npm")
-    def npm_state(ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        """The npm packages the project's views may import, from its package.json."""
-        return ctx.ws.npm.state()
-
-    @r.post("/npm")
-    async def npm_edit(body: PackagesEdit, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        """Add packages (``recharts``, ``recharts@^2``; one without a version
-        is pinned to the exact version the CDN resolves it to) and/or remove
-        packages by name. Each one added is checked on the CDN first: a
-        package it cannot serve is a 400 and leaves package.json as it was."""
-        npm = ctx.ws.npm
-        try:
-            if body.remove:
-                await asyncio.to_thread(npm.remove, body.remove)
-            if body.add:
-                await asyncio.to_thread(npm.add, body.add)
-        except NpmError as e:
-            raise HTTPException(400, str(e)) from e
-        return npm.state()
-
-    # -- nodes -----------------------------------------------------------------
-    @r.get("/nodes/{name}")
-    def get_node(name: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        ws = ctx.ws
-        _need(ws, name)
-        node = ws.graph.nodes.get(name)
-        source = ws.project.source(name)
-        return {
-            "name": name, "source": source, "source_hash": source_hash(source),
-            "node": node.to_dict() if node else None,
-        }
-
-    @r.put("/nodes/{name}")
-    def put_node(name: str, body: NodeWrite, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        with ctx.ws.editing():
-            if body.base is not None:
-                _check_base(ctx.ws, name, body.base)
-            try:
-                ctx.ws.project.write_node(name, body.source, body.kind)
-            except ValueError as e:
-                raise HTTPException(400, str(e)) from e
-            ctx.ws.reload()
-            # As it reads back (a \r\n reads as \n): the hash a GET gives.
-            saved = source_hash(ctx.ws.project.source(name))
-        # The project, and the file's hash as saved: the base of the next save from the same editor.
-        return {**ctx.ws.snapshot(), "source_hash": saved}
-
-    @r.post("/nodes")
-    def create_node(body: NodeCreate, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        ws = ctx.ws
-        if not NODE_NAME.match(body.name):
-            raise HTTPException(400, "Node names must be snake_case identifiers.")
-        if ws.project.path_for(body.name):
-            raise HTTPException(409, f"{body.name} already exists")
-        src = body.source or ws.project.template(body.name, body.kind, body.deps, body.description)
-        with ws.editing():
-            ws.project.write_node(body.name, src, body.kind)
-            ws.reload()
-        return ws.snapshot()
-
-    @r.delete("/nodes/{name}")
-    def delete_node(name: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        _need(ctx.ws, name)
-        with ctx.ws.editing():
-            ctx.ws.project.delete_node(name)
-            ctx.ws.reload()
-        return ctx.ws.snapshot()
-
-    # -- helper files (lib/**/*.py) ---------------------------------------------
-    @r.get("/files")
-    def files_list(ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        """Shared helper modules under ``lib/`` and the nodes that import each."""
-        return {"files": ctx.ws.helpers()}
-
-    @r.get("/files/{path:path}")
-    def file_get(path: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        try:
-            return ctx.ws.read_helper(path)
-        except ValueError as e:
-            raise HTTPException(400, str(e)) from e
-        except KeyError as e:
-            raise HTTPException(404, f"no file {path}") from e
-
-    @r.put("/files/{path:path}")
-    def file_put(path: str, body: FileSave, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        """Write a helper. With ``base`` (the ``source_hash`` its GET gave),
-        a file changed since is a 409 conflict, as for a node."""
-        ws = ctx.ws
-        try:
-            with ws.editing():  # check and write under one hold
-                if body.base is not None:
-                    try:
-                        now: str | None = ws.project.read_helper(path)
-                    except KeyError:
-                        now = None
-                    _check_file_base(ws, path, now, body.base)
-                return ws.write_helper(path, body.source)
-        except ValueError as e:
-            raise HTTPException(400, str(e)) from e
-
-    @r.delete("/files/{path:path}")
-    def file_delete(path: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        try:
-            return ctx.ws.delete_helper(path)
-        except ValueError as e:
-            raise HTTPException(400, str(e)) from e
-        except KeyError as e:
-            raise HTTPException(404, f"no file {path}") from e
-
-    # -- documents (README.md, docs/**/*.md) --------------------------------------
-    def _doc_call(fn: Callable[..., Any], *args: Any) -> Any:
-        """A bad path is 400, a document that is not there 404."""
-        try:
-            return fn(*args)
-        except ValueError as e:
-            raise HTTPException(400, str(e)) from e
-        except KeyError as e:
-            raise HTTPException(404, f"no document {e.args[0]}") from e
-
-    @r.get("/docs")
-    def docs_list(ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        """The project's README.md and its documents under ``docs/``."""
-        return {"docs": ctx.ws.docs()}
-
-    @r.get("/docs/{path:path}")
-    def doc_get(path: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        return _doc_call(ctx.ws.read_doc, path)
-
-    @r.put("/docs/{path:path}")
-    def doc_put(path: str, body: FileSave, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        """Write a document. With ``base`` (the ``source_hash`` its GET gave),
-        a document changed since is a 409 conflict, as for a node."""
-        ws = ctx.ws
-        with ws.editing():  # check and write under one hold
-            if body.base is not None:
-                rel, _ = _doc_call(ws.project.doc_file, path)
-                try:
-                    now: str | None = ws.project.read_doc(rel)[1]
-                except KeyError:
-                    now = None
-                _check_file_base(ws, rel, now, body.base)
-            return _doc_call(ws.write_doc, path, body.source)
-
-    @r.delete("/docs/{path:path}")
-    def doc_delete(path: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        return _doc_call(ctx.ws.delete_doc, path)
-
-    @r.post("/docs-restore/{path:path}")
-    def doc_restore(path: str, body: DocRestore, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        return _doc_call(ctx.ws.restore_doc, path, body.hash)
+    project_routes(r, get_ctx)
 
     # -- views (views/<name>/: a manifest + UI source files) -----------------------
     def _view_call(fn: Callable[..., Any], *args: Any) -> Any:
