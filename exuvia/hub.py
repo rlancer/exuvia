@@ -43,9 +43,9 @@ DB_REL = ".exuvia/exuvia.db"
 PACKAGES_REL = ".exuvia/packages/"
 # A project's own secrets key (envvars.Keyring), when the server has none.
 SECRETS_KEY_REL = f".exuvia/{envvars.KEY_FILE}"
-# Parts extracted from multi-output artifacts (workspace.part_file): a cache.
+# Parts extracted from multi-output artifacts (node_outputs.part_file): a cache.
 PARTS_REL = ".exuvia/parts/"
-# Rows a partitioned node's run returned, until they are committed (workspace._staging).
+# Rows a partitioned node's run returned, until they are committed (node_outputs._staging).
 STAGING_REL = ".exuvia/staging/"
 # The hub's user list (users.py), under the hub's directory beside the
 # projects, unless EXUVIA_DB holds it. Exports carry it at the same path.
