@@ -894,7 +894,8 @@ const COMPACT = "@media (max-width: 900px)";
 
 const styles = stylex.create({
   // The bar on top, then the left nav beside the page, which scrolls on its own.
-  page: { display: "grid", gridTemplateRows: "auto minmax(0, 1fr)", height: "100dvh" },
+  // One column no wider than the screen: a long row (its id, owner and access on one line) truncates instead of widening the page.
+  page: { display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gridTemplateRows: "auto minmax(0, 1fr)", height: "100dvh" },
   body: { display: "flex", minHeight: 0 },
   scroll: { flexGrow: 1, minWidth: 0, overflowY: "auto" },
   bar: {
