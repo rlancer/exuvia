@@ -84,7 +84,7 @@ from .http_util import (
 from .datakeys import MAX_PROJECTS, TURNED_AWAY, DataKey, DataKeyStore, clean_projects, looks_like_key
 from .sharing import at_least
 from .outputs import (
-    JSON_MAX, NoOutput, lock_outputs, no_table, output_parts, outputs_connection, query_arrow, query_json, say_truncated,
+    NoOutput, json_limit, lock_outputs, no_table, output_parts, outputs_connection, query_arrow, query_json, say_truncated,
 )
 from .workspace import Workspace
 
@@ -984,7 +984,7 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
                         answer = arrow_response(Finally(stream, give), caching(tag))  # gives the slot back once read
                         give = None
                         return answer
-                rows = 200 if limit is None else min(limit, JSON_MAX)
+                rows = json_limit(limit, 200)
                 try:
                     out = ws.preview(node, limit=rows, offset=offset, params=resolved, part=part, partitions=rng, raw=True)
                 except KeyError as e:
@@ -1071,7 +1071,7 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
             chosen = named_in(sql, projects)
         workspaces = {pid: (await hub.get(pid)).ws for pid in chosen}
         arrow = wants_arrow(request.headers.get("accept"))
-        rows = limit if arrow else JSON_ROWS if limit is None else min(limit, JSON_MAX)
+        rows = limit if arrow else json_limit(limit, JSON_ROWS)
         cacheable = not volatile(sql)
 
         def explain(name: str) -> str | None:

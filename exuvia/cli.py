@@ -9,6 +9,7 @@
     exuvia mcp [dir | --url URL] the agent's tools for MCP clients (Claude Code, Cursor, ...)
     exuvia tool [name] [--url URL] the same tools from a terminal, one call per command (no MCP needed)
     exuvia mirror <dest>         the project's code history as git commits; --remote / --github push them
+    exuvia push NODE FILE [NODE FILE ...] --url URL  upload push nodes' outputs, then cascade once
     exuvia executor              run nodes for a remote control plane (HTTP service)
     exuvia runner --url URL --label L  run a hub's runs_on nodes on this machine (approve code with `runner approve`)
     exuvia env list|set|rm       a project's environment variables (a secret is asked for, never an argument)

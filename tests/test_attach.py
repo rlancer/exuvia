@@ -81,6 +81,24 @@ def test_an_unset_variable_fails_the_run_by_name(tmp_path):
     assert "${SHOP_DB} is not set" in finals["revenue"]["error"]
 
 
+def test_a_failed_attach_does_not_show_the_secret(tmp_path):
+    """DuckDB's own errors quote the target (a file path, a Postgres
+    connection string): the secret filled into it is masked in the run's
+    error and its log, as any secret's value is."""
+    secret = "hunter2-not-for-logs"
+    write(tmp_path, "nodes/missing.sql", "-- attach: shop = data/${SHOP_PW}.duckdb\nselect 1 as x\n")
+    write(tmp_path, "nodes/opts.sql", "-- attach: shop = 'data/none.duckdb' (TYPE duckdb, PASSWORD '${SHOP_PW}x')\nselect 1 as x\n")
+    ws = Workspace(tmp_path)
+    ws.set_env_var("SHOP_PW", secret, secret=True)
+    finals = run(ws, ["missing", "opts"])
+    for name in ("missing", "opts"):
+        r = finals[name]
+        assert r["status"] == "failed", name
+        log = ws.store.run(r["id"])["log"]
+        assert secret not in r["error"] and secret not in log, (r["error"], log)
+    assert "could not attach shop" in finals["missing"]["error"]
+
+
 def test_an_attached_database_is_read_only_unless_asked(tmp_path):
     db = shop(tmp_path)
     write(

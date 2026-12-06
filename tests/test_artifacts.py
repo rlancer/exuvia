@@ -223,6 +223,72 @@ def test_a_whole_object_answer_is_only_right_for_the_whole_object(tmp_path):
         small.fetch("wf/n/y.bin", tmp_path / "y.bin")
 
 
+def test_a_download_holds_one_chunk_not_the_object(tmp_path):
+    """Parts are streamed to the file: a 4 MB download in 64 KB parts never
+    holds much more than a part, even with the garbage collector off (each
+    httpx response sits in a reference cycle until it runs)."""
+    import gc
+    import tracemalloc
+
+    fake = FakeS3()
+
+    def streamed(request: httpx.Request) -> httpx.Response:
+        """The fake's answer as a socket gives it: read as it arrives, not held."""
+        res = fake.handle(request)
+        data = res.content
+
+        def chunks():
+            for i in range(0, len(data), 16 * 1024):
+                yield data[i:i + 16 * 1024]
+        return httpx.Response(res.status_code, headers=res.headers, content=chunks())
+
+    store = S3Store("outputs", "", endpoint="http://s3.test", access_key="key", secret_key="s",
+                    transport=httpx.MockTransport(streamed), part_bytes=64 * 1024)
+    name, src = content_named(tmp_path, os.urandom(4 * 1024 * 1024))
+    store.put(f"wf/n/{name}", src)
+    gc.collect()
+    gc.disable()
+    tracemalloc.start()
+    try:
+        assert store.fetch(f"wf/n/{name}", tmp_path / "out" / name)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+        gc.enable()
+    assert peak < 1024 * 1024, peak
+
+
+def test_an_answer_that_is_not_the_range_is_not_read(tmp_path):
+    """A store that ignores Range (a 200 with the whole object), or sends a
+    part that runs long, is refused without reading the rest of its body."""
+    read = []
+
+    def body():
+        for i in range(1000):
+            read.append(i)
+            yield b"x" * 1000
+
+    def handler(status: int, headers: dict[str, str]):
+        def handle(request: httpx.Request) -> httpx.Response:
+            if request.method == "HEAD":
+                return httpx.Response(200, headers={"Content-Length": "1000000"})
+            return httpx.Response(status, content=body(), headers=headers)
+        return httpx.MockTransport(handle)
+
+    ignores = S3Store("outputs", "", endpoint="http://s3.test", access_key="key", secret_key="s",
+                      transport=handler(200, {}), part_bytes=10_000)
+    with pytest.raises(artifacts.ArtifactStoreError, match="got the whole object"):
+        ignores.fetch("wf/n/x.bin", tmp_path / "x.bin")
+    assert len(read) <= 1
+    read.clear()
+    long = S3Store("outputs", "", endpoint="http://s3.test", access_key="key", secret_key="s",
+                   transport=handler(206, {"Content-Range": "bytes 0-9999/1000000"}), part_bytes=10_000)
+    with pytest.raises(artifacts.ArtifactStoreError, match="came back as more than 10000 bytes"):
+        long.fetch("wf/n/x.bin", tmp_path / "x.bin")
+    assert len(read) <= 12
+    assert list(tmp_path.iterdir()) == []
+
+
 def exported_names(blob: bytes) -> list[str]:
     with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as tar:
         return tar.getnames()

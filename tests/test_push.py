@@ -312,6 +312,18 @@ def test_the_api_holds_a_push_and_cascades_from_several(tmp_path):
         assert r["ok"] and r["cascade"] == []
 
 
+def test_pushing_and_cascading_need_edit_access():
+    from exuvia.server import _needed_role
+
+    class Req:
+        def __init__(self, method, path):
+            self.method = method
+            self.url = type("U", (), {"path": path})()
+
+    assert _needed_role(Req("POST", "/p/x/api/nodes/prices/push")) == "editor"
+    assert _needed_role(Req("POST", "/p/x/api/cascade")) == "editor"
+
+
 def test_push_many_from_python_and_the_command_line(served, tmp_path):
     url, root = served
     star(root)
