@@ -327,9 +327,12 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
         # the view's page and what it reads, as nobody in particular, like a
         # share link alone. Anything else it asks for is refused, as a hub
         # refuses a viewer (403: the page carries on without it, where a 401
-        # would have it ask the person to sign in again).
+        # would have it ask the person to sign in again). With an API token
+        # the browser gets a pass, not the token; a request that has the
+        # token too is the token's, as with a share link.
         given = request.headers.get(auth.RENDER_PASS_HEADER)
-        if render_passes is not None and given and render_passes.admits(given):
+        if render_passes is not None and given and render_passes.admits(given) and \
+                not (api_token and _token_ok(request, api_token)):
             if not _render_scope(request):
                 return JSONResponse({"detail": "a render pass only reads a view's page"}, status_code=403)
             with auth.signed_in(auth.Identity(user=None, email=None, method="link")):

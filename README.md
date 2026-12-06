@@ -1758,13 +1758,14 @@ sends the email, so the run never waits. A chart takes a fraction of a
 second. On a hub the browser gets in with a share link to that one project,
 read-only, that lasts five minutes and is revoked once the picture is taken
 (it shows among the project's links meanwhile, as "picture (headless
-browser)", for an email's picture and the agent's `screenshot_view` alike); a single project with
-`EXUVIA_API_TOKEN` lets it in with the token. A single project served
-with `EXUVIA_AUTH=headers` and no `EXUVIA_API_TOKEN` gives the browser a
-pass of its own instead: random, made by the server for one picture and
+browser)", for an email's picture and the agent's `screenshot_view` alike). A single project
+with any auth (`EXUVIA_AUTH=headers`, `EXUVIA_API_TOKEN` or both) gives
+the browser a pass of its own, never the API token, since the view's own
+code runs in that browser: random, made by the server for one picture and
 kept in its memory only, revoked once the picture is taken and good for
-five minutes at most. It lets the browser read the view's page and what
-the view reads, as a share link lets a viewer (the page, the project, the
+five minutes at most (`exuvia run`, which is not the server and holds no
+pass it knows, lets the browser in with its `EXUVIA_API_TOKEN`). It lets
+the browser read the view's page and what the view reads, as a share link lets a viewer (the page, the project, the
 live updates, the view, its npm modules, its outputs and SQL, and the
 re-run of its live nodes), and nothing else. A view that draws nothing
 has no picture: the email goes with its link, and the run's log says the

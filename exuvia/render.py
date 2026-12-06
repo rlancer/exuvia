@@ -58,8 +58,8 @@ PHASE = (
 # What lets the browser into a page (mail.render_access), for an error that
 # says it was not.
 LET_IN = (
-    "a hub lets it in with a short-lived share link, a single project with its EXUVIA_API_TOKEN, "
-    "or a short-lived pass with EXUVIA_AUTH=headers and no token"
+    "a hub lets it in with a short-lived share link, the server of a single project with auth "
+    "(EXUVIA_AUTH=headers or EXUVIA_API_TOKEN) with a short-lived pass, `exuvia run` with its EXUVIA_API_TOKEN"
 )
 # How tall a frame's content is. The root's box, not its scrollHeight, which
 # is never less than the window: the root holds its children's margins. With

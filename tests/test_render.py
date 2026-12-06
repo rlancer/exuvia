@@ -324,6 +324,84 @@ def test_a_picture_behind_a_sign_in_proxy_without_a_token(browser, tmp_path, mon
         thread.join(10)
 
 
+@pytest.mark.skipif(not UI.exists(), reason="the UI is not built (python scripts/dev.py ui-build)")
+def test_a_picture_with_an_api_token_takes_a_pass_not_the_token(browser, tmp_path, monkeypatch, relay):  # noqa: F811
+    """A single project with EXUVIA_API_TOKEN lets the browser in with a
+    pass of its own, not the token (the view's code runs in that browser):
+    a view that reads its data with useTable and useQuery is drawn, and
+    neither the token nor the pass is in the run's log or the email."""
+    import asyncio
+    import socket
+    import time
+
+    import httpx
+    import uvicorn
+
+    from exuvia.server import create_app
+    from tests.test_node_email import parts, project
+
+    for name in ("EXUVIA_AUTH", "EXUVIA_BROWSER_AUTH", "EXUVIA_DB", "EXUVIA_MAIL_DOMAINS"):
+        monkeypatch.delenv(name, raising=False)
+    secret = "s3cret-operator-token"
+    monkeypatch.setenv("EXUVIA_API_TOKEN", secret)
+    root = project(tmp_path / "p")
+    (root / "nodes" / "report.py").write_text(SIGNED_IN.lstrip(), encoding="utf-8")
+    # Drawn only once both reads answered: 7 * 20 pixels tall (level.txt says 7).
+    (root / "views" / "board" / "App.tsx").write_text(
+        'import { useTable, useQuery, rows } from "exuvia";\n'
+        "export default function App() {\n"
+        '  const t = useTable("level"); const q = useQuery("select v from level");\n'
+        "  if (t.error || q.error) return <p>failed</p>;\n"
+        "  if (!t.data || !q.data) return null;\n"
+        "  const v = Number(rows(t.data)[0].v) + Number(rows(q.data)[0].v);\n"
+        "  return <div style={{height: v * 10, background: 'black'}} />;\n"
+        "}\n", encoding="utf-8")
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    base = f"http://127.0.0.1:{port}"
+    monkeypatch.setenv("EXUVIA_RENDER_SOURCE_URL", base)
+    app = create_app(root)
+    passes: list[tuple] = []
+    access = mail.render_access
+    monkeypatch.setattr(mail, "render_access", lambda ws: passes.append(made := access(ws)) or made)
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 30
+        while not server.started and time.monotonic() < deadline:
+            time.sleep(0.05)
+        operator = {"Authorization": f"Bearer {secret}"}
+        # A scheduled run (the operator has no address for a manual run's test email), on the server's loop.
+        ws = app.state.ws
+        done_run = asyncio.run_coroutine_threadsafe(
+            ws.run(["level", "report"], force={"level", "report"}, trigger="schedule"), ws.bus._loop).result(150)
+        assert done_run["report"]["status"] == "success", done_run
+        run = httpx.get(f"{base}/api/runs", headers=operator).json()[0]
+        log = httpx.get(f"{base}/api/runs/{run['id']}", headers=operator).json().get("log") or ""
+        sent = relay.take()
+        assert len(sent) == 1, log
+        [m] = sent
+        _, html, _ = parts(m["msg"])
+        [png] = [p.get_content() for p in m["msg"].walk() if p.get_content_type() == "image/png"]
+        w, h = size(png)
+        assert w == 2 * mail.CONTENT_WIDTH and h >= 2 * 140  # both reads answered
+        assert 'alt="Desk board"' in html
+        [(made, done)] = passes
+        assert list(made) == ["X-Exuvia-Render"]
+        token = made["X-Exuvia-Render"]
+        email = m["msg"].as_string()
+        assert "no picture" not in log
+        for secret_text in (secret, token):
+            assert secret_text not in log and secret_text not in email
+        # Revoked once the picture was taken.
+        assert httpx.get(f"{base}/api/project", headers=made).status_code == 401
+    finally:
+        server.should_exit = True
+        thread.join(10)
+
+
 def test_the_browser_address_forms():
     assert render._endpoint("ws://browserless:3000?token=t") == ("ws://browserless:3000?token=t", None)
     with pytest.raises(ValueError, match="ws://, wss://, http:// or https://"):
