@@ -169,6 +169,8 @@ def test_presence_needs_an_open_stream(client):
     r = client.post("/api/presence", json={"session": "tab-a", "node": "nums"})
     assert r.status_code == 409
     assert client.post("/api/presence", json={"session": "../x"}).status_code == 400
+    # What a tab is on is shown to everyone here: a node's name, never free text.
+    assert client.post("/api/presence", json={"session": "tab-a", "node": "Visit evil.example now"}).status_code == 400
     assert client.get("/api/presence").json() == []
 
 

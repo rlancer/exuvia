@@ -1743,6 +1743,9 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
         has unsaved edits to it. Open for viewers: looking is not changing."""
         if not presence.valid_session(body.session):
             raise HTTPException(400, "session: the tab's own id, as it opened /events with")
+        if body.node and not NODE_NAME.match(body.node):
+            # Everyone here is shown it: a node's name, not text of a viewer's choosing.
+            raise HTTPException(400, "node: a node's name")
         if not ctx.ws.presence.update(body.session, body.node, body.editing):
             raise HTTPException(409, "no event stream is open with that session: open /events?session=<id> first")
         return {"ok": True}
