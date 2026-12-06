@@ -5198,15 +5198,21 @@ deploy/         Compose, Swarm and Kubernetes recipes
 Nobody bumps a version. The package's version is its latest `v*` git tag
 (hatch-vcs), and every push to `main` that changes the package (`exuvia/`,
 `ui/`, `pyproject.toml`, `uv.lock`, the Dockerfile) is released as the next
-patch version by `.github/workflows/release.yml`. It tags the merged commit
-and starts two workflows on that tag:
+patch version by `.github/workflows/release.yml`. It waits for CI
+(`ci.yml`) to pass on the merged commit, tags it and starts two workflows on
+that tag:
 
-- `publish.yml` builds exactly the tag's version, runs the tests, bundles the
-  UI into the wheel and publishes to PyPI. It uses trusted publishing, so no
+- `publish.yml` builds exactly the tag's version, bundles the UI into the
+  wheel and publishes to PyPI. It uses trusted publishing, so no
   token is stored anywhere.
 - `image.yml` builds the container image for linux/amd64 and linux/arm64,
   with the tag's version passed in as `EXUVIA_VERSION`, and pushes it to
   `ghcr.io/rlancer/exuvia` as `<version>`, `<major>.<minor>` and `latest`.
+
+Neither runs the tests again: the tag lands only on a commit whose full CI
+run passed on `main`. A commit whose CI fails (or is cancelled by a newer
+push) is not released; its changes go out with the next commit that passes,
+or with this one once its failed CI run is re-run and passes.
 
 A push that changes only docs, tests, the site or CI releases nothing. A
 label on the pull request changes the bump: `release:minor` (0.3.1 → 0.4.0),
@@ -5218,9 +5224,17 @@ Between releases, a checkout reports a development version such as
 `0.3.2.dev4+g1a2b3c4`, and a build without git history (a plain
 `docker build`) reports `0.0.0`. Pushing a `vX.Y.Z` tag by hand still
 starts both workflows, and each can be started on an existing tag from the
-Actions tab, which is how to retry one that failed. A version cannot be
-released twice: `v*` tags cannot be moved or deleted, and PyPI refuses a
-version it already has, so a bad release is fixed by the next version.
+Actions tab. A version cannot be released twice: `v*` tags cannot be moved
+or deleted, and PyPI refuses a version it already has, so a bad release is
+fixed by the next version.
+
+Publish and Image run side by side, so one can fail after the other has
+published: the version is then on GHCR and not on PyPI, or the other way
+round. Finish it on the same tag rather than waiting for the next version:
+open the failed run (Actions → Publish or Image, the run for that tag) and
+press Re-run failed jobs, or `gh run rerun <run id> --failed`. If the
+workflow never started on the tag, start it there:
+`gh workflow run publish.yml --ref v<version>` (or `image.yml`).
 
 GHCR creates a new package as private. After the first image is pushed, set
 the package to public once (package settings → Change visibility).

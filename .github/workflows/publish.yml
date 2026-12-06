@@ -7,6 +7,11 @@ name: Publish
 # this workflow on the tag (workflow_dispatch); a tag pushed by hand starts it
 # too (push). The tag is the version: the package is built as exactly that
 # version. Started on a branch, the first step fails.
+#
+# No tests here: release.yml tags only a commit whose CI passed on main, and
+# image.yml runs none either, so a test failing by chance cannot publish the
+# image without the package. If this run fails anyway, the image may already
+# be on GHCR: re-run its failed job (gh run rerun <run id> --failed).
 
 on:
   push:
@@ -28,7 +33,7 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
 
@@ -41,18 +46,13 @@ jobs:
           fi
           echo "SETUPTOOLS_SCM_PRETEND_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
 
-      # On one pytest worker per core, as ci.yml runs them: one worker took
-      # about 10 of this job's 11 minutes, against its 20-minute timeout.
-      - name: Tests
-        run: uv sync --extra dev --python 3.12 && uv run --with pytest-xdist==3.8.0 pytest -q -n auto
-
       # The bun version matches mise.toml; the cache is bun's package cache,
       # keyed on the lockfile.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.4.5"
 
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
           key: bun-ui-${{ runner.os }}-${{ hashFiles('ui/bun.lock') }}
