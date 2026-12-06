@@ -337,6 +337,14 @@ def test_a_scheduled_failure_is_emailed(tmp_path, relay, monkeypatch):
     assert f"https://exuvia.example.com/api/runs/{finals['boom']['id']}" in body
 
 
+def test_a_failure_is_named_by_its_exception_whatever_its_message(relay):
+    run_ = {"node": "boom", "id": "r", "trigger": "schedule", "error": "RuntimeError: boom\nsecond line"}
+    mail.run_failed(["ops@example.com"], "desk", run_, ui=None, api=None)
+    [m] = relay.take()
+    assert m["msg"]["Subject"] == "[exuvia] desk / boom failed: RuntimeError: boom"
+    assert "Error:\nRuntimeError: boom\nsecond line" in m["msg"].get_content().replace("\r\n", "\n")
+
+
 def test_failure_email_from_the_environment_and_opting_out(tmp_path, relay, monkeypatch):
     monkeypatch.setenv("EXUVIA_FAILURE_EMAIL", "ops@example.com, oncall@example.com")
     project(tmp_path)

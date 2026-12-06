@@ -31,6 +31,13 @@ PAGE = """<!doctype html><meta charset="utf-8">
 </div>
 <script>setTimeout(() => document.querySelector('[data-view-phase]').setAttribute('data-view-phase', PHASE), 300)</script>
 """
+# A view of one line of text, in a frame as tall as the window.
+SHORT = """<!doctype html><meta charset="utf-8">
+<style>body{margin:0} iframe{border:0;width:100%;height:100vh;display:block}</style>
+<div data-view-phase="rendered">
+  <iframe sandbox="allow-scripts" srcdoc="<!doctype html><body style='margin:0'><p style='margin:16px'>hi</p></body>"></iframe>
+</div>
+"""
 # A view whose colors follow the color mode, as the workbench's theme does.
 SCHEME = """<!doctype html><meta charset="utf-8">
 <style>body{margin:0;background:#ffffff} @media (prefers-color-scheme: dark){body{background:#000000}}</style>
@@ -82,7 +89,8 @@ def site():
         def do_GET(self):
             asked.append({**self.headers, "path": self.path})
             phase = "'rendered'" if self.path.startswith("/fine") else "'runtime'"
-            out = (SCHEME if self.path.startswith("/scheme") else PAGE.replace("PHASE", phase)).encode()
+            out = (SCHEME if self.path.startswith("/scheme") else SHORT if self.path.startswith("/short")
+                   else PAGE.replace("PHASE", phase)).encode()
             if self.path.endswith("/chatty"):  # a page that never stops logging
                 out += b"<script>setInterval(() => console.log('tick'), 100)</script>"
             if self.path.endswith("/elsewhere"):  # the same page, with a picture from another origin
@@ -139,6 +147,14 @@ def test_a_view_is_drawn_whole_once_it_rendered(browser, site):
     assert size(render.render_view(f"{base}/fine", {}, 400, max_height=600)) == (800, 1200)
 
 
+def test_a_short_view_is_drawn_as_tall_as_it_is(browser, site):
+    """Not the window's height: one line of text is a picture of one line
+    (its margins included)."""
+    base, _ = site
+    w, h = size(render.render_view(f"{base}/short", {}, 400, scale=1))
+    assert w == 400 and 40 <= h <= 60
+
+
 def test_the_headers_go_to_this_server_only(browser, site):
     """What lets the browser in (an API token, a share link) is sent with
     requests to the page's own origin, not to anywhere its code points the
@@ -190,11 +206,89 @@ def test_a_view_that_failed_or_was_turned_away_is_not_drawn(browser, site):
     base, _ = site
     with pytest.raises(RuntimeError, match=r"did not render \(runtime error\)"):
         render.render_view(f"{base}/fail", {}, 592)
-    with pytest.raises(RuntimeError, match="the page answered 401"):
+    with pytest.raises(RuntimeError, match="the page answered 401: the browser was not let in .*EXUVIA_API_TOKEN"):
         render.render_view(f"{base}/locked", {}, 592)
 
 
 def test_the_browser_address_forms():
     assert render._endpoint("ws://browserless:3000?token=t") == ("ws://browserless:3000?token=t", None)
-    with pytest.raises(ValueError, match="ws://, wss:// or http://"):
+    with pytest.raises(ValueError, match="ws://, wss://, http:// or https://"):
         render._endpoint("chrome:9222")
+
+
+@pytest.fixture
+def tls_proxy(chrome, tmp_path, monkeypatch):
+    """A TLS proxy in front of Chrome's DevTools port, with a certificate
+    this process trusts for its address only (not for localhost, as a
+    remote one's is for its own name): ``https://127.0.0.1:<port>``."""
+    import datetime
+    import ipaddress
+    import socket
+    import ssl
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (
+        x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+        .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(hours=1))
+        .not_valid_after(now + datetime.timedelta(hours=1))
+        .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]), False)
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), True)
+        .sign(key, hashes.SHA256())
+    )
+    pem = tmp_path / "cert.pem"
+    pem.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    key_pem = tmp_path / "key.pem"
+    key_pem.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                          serialization.NoEncryption()))
+    monkeypatch.setenv("SSL_CERT_FILE", str(pem))  # httpx and the WebSocket's TLS trust it
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(pem, key_pem)
+    upstream = int(chrome.rsplit(":", 1)[1])
+    listener = socket.create_server(("127.0.0.1", 0))
+    stop = threading.Event()
+
+    def pipe(a, b):
+        try:
+            while data := a.recv(65536):
+                b.sendall(data)
+        except OSError:
+            pass
+        finally:
+            for s in (a, b):
+                try:
+                    s.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+    def serve():
+        while not stop.is_set():
+            try:
+                raw, _ = listener.accept()
+                client = tls.wrap_socket(raw, server_side=True)
+            except OSError:
+                continue
+            back = socket.create_connection(("127.0.0.1", upstream))
+            threading.Thread(target=pipe, args=(client, back), daemon=True).start()
+            threading.Thread(target=pipe, args=(back, client), daemon=True).start()
+
+    threading.Thread(target=serve, daemon=True).start()
+    yield f"https://127.0.0.1:{listener.getsockname()[1]}"
+    stop.set()
+    listener.close()
+
+
+def test_a_browser_behind_a_tls_proxy(tls_proxy, site, monkeypatch):
+    """An https:// address: the proxy is asked by its own name, the one its
+    certificate is for, and the WebSocket goes to it over TLS."""
+    endpoint, addr = render._endpoint(tls_proxy)
+    assert endpoint.startswith(f"wss://{tls_proxy.removeprefix('https://')}/devtools/browser/") and addr is None
+    monkeypatch.setenv("EXUVIA_RENDER_URL", tls_proxy)
+    base, _ = site
+    assert size(render.render_view(f"{base}/scheme", {}, 390, height=300, scale=1)) == (390, 300)

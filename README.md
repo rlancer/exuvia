@@ -1594,7 +1594,9 @@ def vol_alerts(rolling_vol, sector_summary):  # every node vol_board reads: it r
   from runs someone asked for (by hand, the agent, `exuvia run`, the API)
   are kept but hidden unless **Runs started by someone too** is ticked, so
   trying a node out doesn't post to everyone; those from a schedule, a
-  cascade, a live refresh or a replay (a backfill) always show. The tab
+  cascade, a live refresh or a replay (a backfill) always show. A cascade
+  set off by someone's run posts as that run does: hidden, under its
+  trigger. The tab
   counts the posts this browser hasn't seen, and on the canvas a node that
   has posted says when on its card, a link to its posts. A viewer of a
   shared project reads the timeline too.
@@ -1694,9 +1696,11 @@ def morning_report(rolling_vol, sector_summary):
   run someone started in the workbench, through the agent or the API sends
   a `[test]` copy to that person alone, saying who a scheduled run would
   send it to, so trying a node out shows what the email looks like without
-  mailing the team; nobody signed in, nothing sent. A node that reruns
-  downstream of a run started by hand is a cascade, though, and sends to
-  `to`: running an upstream node by hand can email the team. A live refresh and a
+  mailing the team; nobody signed in, nothing sent. A cascade sends as
+  the run that set it off: the nodes downstream of a run started by hand
+  rerun as a cascade (with that person's name on their runs) and send
+  them `[test]` copies too, while a cascade after a schedule, a push or
+  `exuvia run` sends to `to`. A live refresh and a
   backfill send nothing: a view being opened, or a year replayed, is not
   news. The run's log says what went where, and why anything didn't.
 - **What became of each email is kept on its run**, apart from the run's
@@ -1741,7 +1745,7 @@ Grafana with its image renderer. Any of these will do:
 
 | Variable | |
 |---|---|
-| `EXUVIA_RENDER_URL` | the browser: `http://` for a Chrome's DevTools port, `ws://` or `wss://` for a CDP endpoint |
+| `EXUVIA_RENDER_URL` | the browser: `http://` for a Chrome's DevTools port (`https://` for a TLS proxy in front of one, which passes on `localhost` as the Host), `ws://` or `wss://` for a CDP endpoint |
 | `EXUVIA_RENDER_SOURCE_URL` | where that browser finds the server (default `EXUVIA_PUBLIC_URL`): `http://hub:7420` beside it in compose |
 
 For each picture the server opens a fresh browser context, loads the view
@@ -1753,7 +1757,10 @@ sends the email, so the run never waits. A chart takes a fraction of a
 second. On a hub the browser gets in with a share link to that one project,
 read-only, that lasts five minutes and is revoked once the picture is taken
 (it shows among the project's links meanwhile); a single project with
-`EXUVIA_API_TOKEN` lets it in with the token. A DevTools port has no
+`EXUVIA_API_TOKEN` lets it in with the token. A single project served
+with `EXUVIA_AUTH=headers` has no way to let the browser in unless
+`EXUVIA_API_TOKEN` is set too: without it the email goes with its link and
+no picture, and the run's log says the page answered 401. A DevTools port has no
 password of its own: keep it on a private network, reachable from the
 server only. A view's npm packages come from the server too (see
 [npm packages for views](#npm-packages-for-views)), so the browser needs to
@@ -3725,7 +3732,7 @@ empty file, stops exuvia with an error.
 | `EXUVIA_SMTP_USERNAME`, `EXUVIA_SMTP_PASSWORD` | — | the relay's login, as an alternative to putting it in `EXUVIA_SMTP_URL`; used as they are (no percent-encoding), each also as `_FILE` |
 | `EXUVIA_MAIL_FROM` | — | the sender of exuvia's email (e.g. `exuvia <exuvia@example.com>`); needed with `EXUVIA_SMTP_URL` |
 | `EXUVIA_MAIL_DOMAINS` | any | the domains (comma-separated) that nodes may email with `exuvia.email`, and a project's `failure_email` may name; other addresses are left out |
-| `EXUVIA_RENDER_URL` | off | the headless Chrome that draws email pictures of views and charts and the agent's `screenshot_view`: `http://` for its DevTools port, `ws://` or `wss://` for a CDP endpoint (see "Pictures of views: a headless browser" under [Email](#email-reports-and-alerts-from-a-node)) |
+| `EXUVIA_RENDER_URL` | off | the headless Chrome that draws email pictures of views and charts and the agent's `screenshot_view`: `http://` for its DevTools port (`https://` through a TLS proxy), `ws://` or `wss://` for a CDP endpoint (see "Pictures of views: a headless browser" under [Email](#email-reports-and-alerts-from-a-node)) |
 | `EXUVIA_RENDER_SOURCE_URL` | `EXUVIA_PUBLIC_URL` | where that browser finds this server, e.g. `http://hub:7420` beside it in compose |
 | `EXUVIA_PUBLIC_URL` | — | where this server is reachable (e.g. `https://exuvia.example.com`), for links in failure webhooks and emails; on a hub with `EXUVIA_APPS_DOMAIN`, where its apps link back to the workbench |
 | `EXUVIA_APPS_DOMAIN` | off | on a hub: the domain whose subdomains open views as apps (`apps.example.com` gives `https://<name>.apps.example.com/`); needs `EXUVIA_PUBLIC_URL` (see "Apps at addresses of their own" under [Hub](#hub-many-projects-from-one-process)) |

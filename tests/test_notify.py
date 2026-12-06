@@ -214,6 +214,13 @@ def test_long_errors_are_trimmed():
     assert len(body["text"]) < 400
 
 
+def test_a_message_of_several_lines_is_named_by_its_first():
+    """A run's error is the exception and its message: its first line names
+    the exception, however many lines the message has."""
+    run = {"node": "n", "id": "r", "trigger": "schedule", "error": "RuntimeError: boom\nsecond line"}
+    assert notify.payload("p", run)["text"] == "exuvia: p / n failed (schedule): RuntimeError: boom"
+
+
 def test_hub_projects_link_to_their_own_api(tmp_path, receiver, monkeypatch):
     from exuvia.hub import Hub
 

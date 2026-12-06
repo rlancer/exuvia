@@ -4,6 +4,7 @@ parameters and its attachments; to the addresses it names from a scheduled
 run, as a test to whoever started a run by hand, and not at all from a live
 refresh or a backfill."""
 
+import asyncio
 import base64
 import io
 import json
@@ -176,6 +177,51 @@ def test_run_node_says_what_became_of_the_emails(tmp_path, relay, env):  # noqa:
     assert ok and got["emails"] == agent.ws.store.run(got["run_id"])["emails"]
     assert [(e["subject"], e["to"]) for e in got["emails"]] == [("[test] Daily report 2026-03-02", ["ann@example.com"])]
     assert [m["rcpt"] for m in relay.take()] == [["ann@example.com"]]
+
+
+def test_a_cascade_emails_as_the_run_that_set_it_off(tmp_path, relay, env):  # noqa: F811
+    ws = Workspace(project(tmp_path))
+    me = Identity(user="ann", email="ann@example.com", method="headers")
+    report(ws)
+    relay.take()
+
+    # Someone runs level by hand: report reruns as a cascade, and sends ann a
+    # test, not the desk the real thing.
+    (tmp_path / "level.txt").write_text("8", encoding="utf-8")
+    with auth.signed_in(me):
+        run(ws, ["level"], force={"level"})
+    done = ws.store.runs_for("report")[0]
+    assert (done["trigger"], done["started_by"], done["status"]) == ("cascade", "ann", "success")
+    [m] = relay.take()
+    assert m["rcpt"] == ["ann@example.com"]
+    assert m["msg"]["Subject"] == "[test] Daily report 2026-03-02"
+    assert parts(m["msg"])[0].startswith(
+        "A test: you started the manual run this cascade follows, so it emails only you."
+    )
+    # Nobody known: nothing is sent.
+    (tmp_path / "level.txt").write_text("9", encoding="utf-8")
+    run(ws, ["level"], force={"level"}, trigger="agent")
+    assert relay.take() == []
+    assert "a cascade after the agent run emails only whoever started it" in ws.store.run(ws.store.runs_for("report")[0]["id"])["log"]
+
+    # A schedule's cascade, and a push's (cascade_from), send to the addresses
+    # given, whoever is signed in.
+    (tmp_path / "level.txt").write_text("10", encoding="utf-8")
+    run(ws, ["level"], force={"level"}, trigger="schedule")
+    assert [m["rcpt"] for m in relay.take()] == [["desk@example.com", "ops@other.org"]]
+    (tmp_path / "level.txt").write_text("11", encoding="utf-8")
+
+    async def pushed():
+        ws.bus.bind(asyncio.get_running_loop())
+        with auth.signed_in(me):
+            await ws.run(["level"], force={"level"}, cascade=False)
+            started, task, _ = ws.cascade_from(["level"])
+        assert started == ["report"]
+        await task
+
+    asyncio.run(pushed())
+    assert [m["rcpt"] for m in relay.take()] == [["desk@example.com", "ops@other.org"]]
+    assert ws.store.runs_for("report")[0]["started_by"] == "ann"
 
 
 @pytest.mark.parametrize("trigger", ["live", "backfill"])

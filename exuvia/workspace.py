@@ -52,7 +52,7 @@ import time
 import uuid
 import zipfile
 from contextlib import contextmanager, suppress
-from contextvars import Context, ContextVar
+from contextvars import Context, ContextVar, copy_context
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Coroutine, Iterator
@@ -1688,10 +1688,14 @@ class Workspace:
             ]
             downstream = self._cascade_set(changed) - set(plan)
             if downstream:
+                # The cascade emails and posts as this run does (timeline.as_trigger).
+                context = copy_context()
+                context.run(timeline.CASCADE_OF.set, trigger)
                 self.spawn(
                     self.run(
                         sorted(downstream), params=params, trigger="cascade", pull_upstream=False, cascade=False
-                    )
+                    ),
+                    context=context,
                 )
         return finals
 
@@ -1814,7 +1818,13 @@ class Workspace:
         up_to_date = [n for n in downstream if n not in targets]
         if not targets:
             return [], None, up_to_date
-        task = self.spawn(self.run(targets, params=params, trigger="cascade", pull_upstream=False, cascade=False))
+        # A push's cascade (and this one, after several pushes) is news, as a
+        # schedule's is: it emails and posts to everyone (timeline.as_trigger).
+        context = copy_context()
+        context.run(timeline.CASCADE_OF.set, "push")
+        task = self.spawn(
+            self.run(targets, params=params, trigger="cascade", pull_upstream=False, cascade=False), context=context
+        )
         return targets, task, up_to_date
 
     async def _wait_to_retry(self, run_id: str, delay: float) -> bool:

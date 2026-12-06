@@ -39,7 +39,10 @@ workspace.py):
   at the run's parameters. Runs exuvia starts on its own (a schedule, a
   cascade) and ``exuvia run`` send to the addresses given; a run someone
   started in the workbench, the agent or the API sends a test to that
-  person alone; a live refresh or a backfill sends nothing.
+  person alone; a live refresh or a backfill sends nothing. A cascade sends
+  as the run that set it off (``timeline.as_trigger``): after a schedule, a
+  push or ``exuvia run`` to the addresses given, after someone's run a test
+  to that person.
   ``EXUVIA_MAIL_DOMAINS`` limits where nodes (and a project's
   ``failure_email``) may send. Pictures in a node's message
   (``exuvia.chart``, ``exuvia.image``, the view with ``picture=True``) are
@@ -544,11 +547,11 @@ def run_failed(to: list[str], project: str, run: dict[str, Any], *, ui: str | No
     error = (run.get("error") or "").strip() or "no error message"
     if len(error) > MAX_ERROR:
         error = error[: MAX_ERROR - 1] + "…"
-    last = error.splitlines()[-1]  # tracebacks end with the exception
+    first = error.splitlines()[0]  # a run's error is "Type: message": this names the exception
     lines = [
         f"{run['node']} failed in {project} ({run.get('trigger')} run, finished {_when(run.get('finished_at'))}).",
         "",
-        last,
+        first,
     ]
     params = run.get("params") or {}
     if params:
@@ -558,7 +561,7 @@ def run_failed(to: list[str], project: str, run: dict[str, Any], *, ui: str | No
         lines += ["", f"Open the project: {ui}"]
     if api:
         lines += [f"The run: {api}"]
-    subject = f"[exuvia] {project} / {run['node']} failed: {last[:120]}"
+    subject = f"[exuvia] {project} / {run['node']} failed: {first[:120]}"
     return send(to, subject, "\n".join(lines) + _footer(), f"the failure of {run['node']}")
 
 
@@ -585,7 +588,8 @@ IMAGE_TYPES = {"image/png", "image/jpeg", "image/gif"}
 # own, and `exuvia run` (the way to run a project from cron). A run someone
 # asked for any other way (the workbench, the agent, the API) sends a test to
 # that person alone. A live refresh or a backfill sends nothing: a view
-# being opened, or a year replayed, is not news.
+# being opened, or a year replayed, is not news. A cascade goes by the run that
+# set it off (timeline.as_trigger).
 SEND_TRIGGERS = ("schedule", "cascade", "cli")
 SILENT_TRIGGERS = ("live", "backfill")
 TABLE_FORMATS = (".csv", ".xlsx", ".parquet", ".json")
@@ -1303,7 +1307,9 @@ def render_access(ws: "Workspace") -> tuple[dict[str, str], Callable[[], None]]:
     """The headers that let the browser (render.py) open this project's pages, and what
     to do once it has. A hub gives a short-lived share link to the one
     project (Workspace.render_access, hub.py); a single project with an API
-    token gives that token; one without auth needs nothing."""
+    token gives that token; one without auth needs nothing. One with
+    ``EXUVIA_AUTH=headers`` and no token has nothing to give: the page
+    answers 401 and render.py says why."""
     access = getattr(ws, "render_access", None)
     if access is not None:
         return access()
@@ -1485,11 +1491,16 @@ def send_run(ws: "Workspace", run_id: str, raw: Any, params: dict[str, Any]) -> 
                 log(f"email is off on this server (EXUVIA_SMTP_URL, EXUVIA_MAIL_FROM): \"{e['subject']}\" was not sent")
                 outcomes.add(e["subject"], e["to"], "not_sent", error="email is off on this server")
             return 0
-        trigger = run.get("trigger") or "manual"
+        from .timeline import as_trigger
+
+        # A cascade set off by someone's run sends as that run does.
+        own = run.get("trigger") or "manual"
+        trigger = as_trigger(own)
+        what = f"a {trigger} run" if own == trigger else f"a {own} after the {trigger} run"
         if trigger in SILENT_TRIGGERS:
             for e in emails:
-                log(f"a {trigger} run sends no email: \"{e['subject']}\" to {', '.join(e['to'])} was not sent")
-                outcomes.add(e["subject"], e["to"], "not_sent", error=f"a {trigger} run sends no email")
+                log(f"{what} sends no email: \"{e['subject']}\" to {', '.join(e['to'])} was not sent")
+                outcomes.add(e["subject"], e["to"], "not_sent", error=f"{what} sends no email")
             return 0
         me: str | None = None
         if trigger not in SEND_TRIGGERS:
@@ -1498,12 +1509,12 @@ def send_run(ws: "Workspace", run_id: str, raw: Any, params: dict[str, Any]) -> 
             if me is None:
                 for e in emails:
                     log(
-                        f"a {trigger} run emails only whoever started it, as a test, and no address is known for "
+                        f"{what} emails only whoever started it, as a test, and no address is known for "
                         f"them: \"{e['subject']}\" was not sent (a scheduled run, or `exuvia run`, sends it to "
                         f"{', '.join(e['to'])})"
                     )
                     outcomes.add(e["subject"], e["to"], "not_sent",
-                                 error=f"a {trigger} run emails whoever started it, and no address is known for them")
+                                 error=f"{what} emails whoever started it, and no address is known for them")
                 return 0
         base = public_url()
         ui = f"{base}{ws.api_prefix.removesuffix('api')}" if base else None
@@ -1516,8 +1527,9 @@ def send_run(ws: "Workspace", run_id: str, raw: Any, params: dict[str, Any]) -> 
             note = None
             if me is not None:
                 to, subject_prefix = [me], "[test] "
+                started = f"this {trigger} run" if own == trigger else f"the {trigger} run this {own} follows"
                 note = (
-                    f"A test: you started this {trigger} run, so it emails only you. "
+                    f"A test: you started {started}, so it emails only you. "
                     f"A scheduled run sends it to {', '.join(e['to'])}."
                 )
             else:

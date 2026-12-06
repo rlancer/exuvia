@@ -156,6 +156,24 @@ def test_posts_from_runs_someone_asked_for_are_hidden_unless_asked_for(tmp_path)
         assert nodes["alerts"]["posted"]["count"] == 1
 
 
+def test_a_cascade_posts_as_the_run_that_set_it_off(tmp_path):
+    ws = Workspace(project(tmp_path))
+    scheduled(ws)
+    # level run by hand: alerts reruns as a cascade, and its post is hidden
+    # like the manual run's own would be, under that run's trigger.
+    (tmp_path / "level.txt").write_text("8", encoding="utf-8")
+    run(ws, ["level"], force={"level"})
+    assert ws.store.runs_for("alerts")[0]["trigger"] == "cascade"
+    shown = timeline.listing(ws)["posts"]
+    assert [p["markdown"] for p in shown] == ["**level** is 7"]
+    mine = timeline.listing(ws, by_hand=True)["posts"]
+    assert [(p["markdown"], p["trigger"], p["by_hand"]) for p in mine][0] == ("**level** is 8", "manual", True)
+    # A schedule's cascade posts to everyone.
+    (tmp_path / "level.txt").write_text("9", encoding="utf-8")
+    run(ws, ["level"], force={"level"}, trigger="schedule")
+    assert [(p["markdown"], p["trigger"]) for p in timeline.listing(ws)["posts"]][0] == ("**level** is 9", "cascade")
+
+
 def test_filters_and_pages(tmp_path):
     root = project(tmp_path)
     with TestClient(create_app(root)) as client:

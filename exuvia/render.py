@@ -10,8 +10,8 @@ headless Chrome beside them:
   endpoint (a ``browserless/chromium`` container:
   ``ws://browserless:3000?token=...``), or an ``http://`` address of a
   Chrome started with ``--remote-debugging-port`` (its ``/json/version``
-  names the endpoint). deploy/compose.yaml runs browserless as an opt-in
-  profile.
+  names the endpoint), or an ``https://`` one of a TLS proxy in front of
+  that port. deploy/compose.yaml runs browserless as an opt-in profile.
 * ``EXUVIA_RENDER_SOURCE_URL`` is where that browser finds this server (by
   default ``EXUVIA_PUBLIC_URL``; beside it in compose, ``http://hub:7420``).
 
@@ -55,6 +55,18 @@ PHASE = (
     "(() => { const el = document.querySelector('[data-view-phase]');"
     " return el ? el.getAttribute('data-view-phase') : null; })()"
 )
+# What lets the browser into a page (mail.render_access), for an error that
+# says it was not.
+LET_IN = (
+    "a hub lets it in with a short-lived share link, a single project with its EXUVIA_API_TOKEN; "
+    "with EXUVIA_AUTH=headers and no EXUVIA_API_TOKEN it has no way in"
+)
+# How tall a frame's content is. The root's box, not its scrollHeight, which
+# is never less than the window: the root holds its children's margins.
+CONTENT_HEIGHT = (
+    "Math.max(Math.ceil(document.documentElement.getBoundingClientRect().height),"
+    " document.body ? document.body.scrollHeight : 0)"
+)
 SETTLED = (
     "document.fonts.ready.then(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))))"
 )
@@ -80,21 +92,29 @@ def _endpoint(url: str) -> tuple[str, tuple[str, int] | None]:
     ``/json/version`` names the endpoint; Chrome answers that only to a Host
     of ``localhost`` (or an IP), and names itself 127.0.0.1, so both the
     question and the WebSocket say ``localhost`` while the connection goes to
-    the address given (``http://chrome:9222`` beside the server)."""
+    the address given (``http://chrome:9222`` beside the server). An
+    ``https://`` address is a proxy in front of a DevTools port (Chrome
+    serves no TLS itself): both go to it by its own name, which its
+    certificate is for, and the WebSocket is its ``wss://`` at the path
+    Chrome named. Chrome still checks the Host header, so that proxy must
+    pass on ``localhost`` (or an IP) as the Host."""
     parts = urlsplit(url)
     scheme = parts.scheme.lower()
     if scheme in ("ws", "wss"):
         return url, None
     if scheme not in ("http", "https") or not parts.hostname:
-        raise ValueError(f"EXUVIA_RENDER_URL must be a ws://, wss:// or http:// address, not {url!r}")
+        raise ValueError(f"EXUVIA_RENDER_URL must be a ws://, wss://, http:// or https:// address, not {url!r}")
     import httpx
 
     port = parts.port or (443 if scheme == "https" else 80)
-    r = httpx.get(url.rstrip("/") + "/json/version", headers={"Host": f"localhost:{port}"}, timeout=CONNECT_TIMEOUT)
+    own_name = {"Host": f"localhost:{port}"} if scheme == "http" else {}
+    r = httpx.get(url.rstrip("/") + "/json/version", headers=own_name, timeout=CONNECT_TIMEOUT)
     r.raise_for_status()
     ws = urlsplit(r.json()["webSocketDebuggerUrl"])
     path = ws.path + (f"?{ws.query}" if ws.query else "")
-    return f"{'wss' if scheme == 'https' else 'ws'}://localhost:{port}{path}", (parts.hostname, port)
+    if scheme == "https":
+        return f"wss://{parts.netloc.rpartition('@')[2]}{path}", None
+    return f"ws://localhost:{port}{path}", (parts.hostname, port)
 
 
 def _origin(url: str) -> str:
@@ -335,8 +355,10 @@ def render_view(
                 p = e["params"]
                 if e["method"] == "Network.responseReceived" and p.get("type") == "Document" and p.get("frameId") == main:
                     status = p["response"]["status"]
+                    if status in (401, 403):
+                        raise RuntimeError(f"the page answered {status}: the browser was not let in ({LET_IN})")
                     if status >= 400:
-                        raise RuntimeError(f"the page answered {status} (is the browser let in? see render.py)")
+                        raise RuntimeError(f"the page answered {status}")
                     break
             deadline = time.monotonic() + PAGE_TIMEOUT
             phase = None
@@ -352,9 +374,11 @@ def render_view(
             page.eval(HIDE_TOOLS)
             page.settle()
             if height is None:
-                # As tall as the view is (it scrolls inside its frame), within max_height.
-                heights = [h for h in page.frame_eval("document.documentElement.scrollHeight") if isinstance(h, int)]
-                page.size(width, min(max([800, *heights]), max_height), scale)
+                # As tall as the view is (it scrolls inside its frame), within
+                # max_height: its content's height, not the frame's, which is
+                # the window's however short the view.
+                heights = [h for h in page.frame_eval(CONTENT_HEIGHT) if isinstance(h, int) and h > 0]
+                page.size(width, min(max(heights, default=800), max_height), scale)
                 page.settle()
             try:
                 page.eval(SETTLED, timeout=5)
