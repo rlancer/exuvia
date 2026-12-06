@@ -15,6 +15,7 @@ import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { VStack } from "@astryxdesign/core/VStack";
 import { api, type Column, type ColumnStats, type GraphNode, type Preview, type TableStats } from "./api";
 import { columnChars, MAX_ROWS_HEIGHT, PAGE_ROWS, pagesFor, pagesToDrop, rowWindow } from "./rowWindow";
+import { inlineOnly } from "./chart/inlineOnly";
 import { IconExpand, IconFilter, IconFilterOn, IconSort, IconSortDown, IconSortUp } from "./icons";
 import { DownloadMenu } from "./Export";
 import { saveAs } from "./download";
@@ -1128,11 +1129,12 @@ export function NodeChart({
       try {
         setError(null);
         // Vega is as large as the rest of the app: it is fetched when a chart is first drawn.
-        const { default: embed } = await import("vega-embed");
+        const { default: embed, vega } = await import("vega-embed");
         if (cancelled || !ref.current) return;
         // vega-embed's own menu keeps a column beside the chart for its button: the chart's tools are ours.
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const res = await embed(ref.current, spec as any, { actions: false });
+        // It loads nothing a spec names (chart/inlineOnly.ts): its data is the rows above.
+        const res = await embed(ref.current, spec as any, { actions: false, loader: inlineOnly(vega.loader()) });
         if (cancelled) {
           res.finalize();
           return;

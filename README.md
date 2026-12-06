@@ -267,7 +267,10 @@ y, for points) or click a category, and the rows under it show only what was
 picked, out of the whole output, not only the rows drawn: the count is every
 row in the selection, read with SQL once the selection stops moving. Clear
 shows them all again. A chart that sets its own `params`, or layers, facets
-or concatenates views, is drawn as written, without the link. A node
+or concatenates views, is drawn as written, without the link. A chart
+draws the output's rows and loads nothing else: a `url` in its spec (a
+layer's `data`, a lookup, an image) is not fetched, here or in an email,
+as a view fetches nothing. A node
 with several outputs opens on the one its chart draws (its first table).
 A filter on the rows (below) narrows the chart too: it draws the rows that
 pass it, and says how many. Pointed at, the chart shows its tools in its top
