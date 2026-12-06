@@ -61,6 +61,27 @@ def test_sql_description_keeps_its_markdown(tmp_path):
     assert node.description == "Latest vol by **sector**.\n\n- one\n  - nested"
 
 
+def test_shared_snapshot_is_computed_once_per_change(tmp_path, monkeypatch):
+    """GET /project's snapshot serves every tab from one computation until
+    an event says something changed, a view's browser report counts as a
+    change, and an answer is never kept past SNAPSHOT_SECONDS."""
+    import exuvia.workspace as workspace_mod
+
+    py(tmp_path, "a")
+    ws = Workspace(tmp_path)
+    first = ws.shared_snapshot()
+    assert ws.shared_snapshot() is first
+    assert first["nodes"][0]["state"] == "new"
+    run(ws, ["a"])
+    after = ws.shared_snapshot()
+    assert after is not first and after["nodes"][0]["state"] == "fresh"
+    ws.bus.touch()
+    assert ws.shared_snapshot() is not after
+    kept = ws.shared_snapshot()
+    monkeypatch.setattr(workspace_mod, "SNAPSHOT_SECONDS", 0.0)
+    assert ws.shared_snapshot() is not kept
+
+
 def test_static_parse_and_deps(tmp_path):
     py(tmp_path, "a")
     py(tmp_path, "b", params="a", kw='schedule="*/5 * * * *", cascade=False')

@@ -555,7 +555,7 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
 
     @r.get("/project")
     def project(params: str | None = None, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        return ctx.ws.snapshot(resolve_params(ctx.ws, query_params(params)))
+        return ctx.ws.shared_snapshot(resolve_params(ctx.ws, query_params(params)))
 
     @r.patch("/project")
     def settings(body: SettingsReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
