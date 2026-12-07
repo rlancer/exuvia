@@ -81,7 +81,7 @@ class Relay:
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def take(self) -> list[dict]:
-        mail.wait()
+        mail.wait(None)  # until each in flight ends: a picture takes the browser's time, past TIMEOUT
         out, self.messages = self.messages, []
         return out
 
@@ -145,7 +145,7 @@ def test_a_relay_that_is_down_is_reported_and_dropped(monkeypatch, capsys):
     monkeypatch.setenv("EXUVIA_SMTP_URL", "smtp://127.0.0.1:1")
     monkeypatch.setenv("EXUVIA_MAIL_FROM", "exuvia@example.com")
     assert mail.send("a@example.com", "Hello", "Body")
-    mail.wait()
+    mail.wait(None)
     assert "could not email a notification to a@example.com" in capsys.readouterr().err
 
 

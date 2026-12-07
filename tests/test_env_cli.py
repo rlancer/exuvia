@@ -162,6 +162,9 @@ def test_a_running_server_with_its_token(served):
     assert "FRED_API_KEY  secret (hidden)" in listing and "waiting" not in listing and "fred-secret" not in listing
     state = httpx.get(f"{url}/api/env", headers={"Authorization": f"Bearer {TOKEN}"}).json()
     assert state["requests"] == [] and state["variables"][0]["value"] is None
+    # A --url that already ends in /api: the error names the address asked.
+    r = cli("list", "--url", url + "/api", env=auth, check=False)
+    assert r.returncode and f"GET {url}/api/api/env answered 404" in r.stderr, r.stderr
 
 
 def test_setting_from_the_folder_while_a_server_runs_it(served):
