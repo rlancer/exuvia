@@ -2641,58 +2641,7 @@ jobs:
           EXUVIA_API_TOKEN: ${{ secrets.EXUVIA_API_TOKEN }}
 ```
 
-### Several projects in one git repository: `exuvia mirror --prefix`
-
-`--prefix DIR` puts a project's files under `DIR/` and leaves the rest of
-the branch alone, so one branch can hold several projects side by side
-(`sales/nodes/...`, `marketing/nodes/...`), next to files of your own such
-as a README or the workflow:
-
-```bash
-exuvia mirror ./code --url https://exuvia.example.com/p/sales --prefix sales --branch main --remote origin
-exuvia mirror ./code --url https://exuvia.example.com/p/marketing --prefix marketing --branch main --remote origin
-```
-
-- Each commit also carries an `Exuvia-Prefix: DIR` trailer. A project
-  carries on from the last commit with its own prefix, whatever was
-  committed to the branch since (another project's saves, a README).
-- Only a commit that changed `DIR/` and wasn't the mirror's stops it, and
-  only for that project. Another project's folder, or a `DIR/` already
-  holding another project, is refused as without a prefix.
-- Its tags are named `DIR/<tag>` (`sales/v1`, `marketing/v1`), so the same
-  tag name in two projects doesn't clash.
-- A branch holding prefixed projects is refused without `--prefix`, rather
-  than read as one project's mirror.
-
-The scheduled workflow for several projects loops over them, on the branch
-it lives on:
-
-```yaml
-# .github/workflows/mirror.yml on the main branch of me/exuvia-code
-on:
-  schedule: [{cron: "17 * * * *"}]
-  workflow_dispatch:
-permissions:
-  contents: write
-concurrency: mirror
-jobs:
-  mirror:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-      - run: |
-          for p in sales marketing; do
-            uvx exuvia mirror . --url "https://exuvia.example.com/p/$p" --prefix "$p" --branch main --remote origin
-          done
-        env:
-          EXUVIA_API_TOKEN: ${{ secrets.EXUVIA_API_TOKEN }}
-```
-
-With `main` checked out, its files move along with each project's commits.
-One branch per project (`--branch sales`) still works too, without a prefix.
-
-### The hub backs itself up: Admin → Backup to git
+#### Or the hub backs itself up: Admin → Backup to git
 
 A hub can run that mirror itself, for every project, with no machine or
 workflow of your own. A hub admin gives it a repository and a branch on
@@ -2745,6 +2694,57 @@ repository set up.
 
 Admins only; changing the settings also needs a signed-in admin, not an
 agent's token.
+
+### Several projects in one git repository: `exuvia mirror --prefix`
+
+`--prefix DIR` puts a project's files under `DIR/` and leaves the rest of
+the branch alone, so one branch can hold several projects side by side
+(`sales/nodes/...`, `marketing/nodes/...`), next to files of your own such
+as a README or the workflow:
+
+```bash
+exuvia mirror ./code --url https://exuvia.example.com/p/sales --prefix sales --branch main --remote origin
+exuvia mirror ./code --url https://exuvia.example.com/p/marketing --prefix marketing --branch main --remote origin
+```
+
+- Each commit also carries an `Exuvia-Prefix: DIR` trailer. A project
+  carries on from the last commit with its own prefix, whatever was
+  committed to the branch since (another project's saves, a README).
+- Only a commit that changed `DIR/` and wasn't the mirror's stops it, and
+  only for that project. Another project's folder, or a `DIR/` already
+  holding another project, is refused as without a prefix.
+- Its tags are named `DIR/<tag>` (`sales/v1`, `marketing/v1`), so the same
+  tag name in two projects doesn't clash.
+- A branch holding prefixed projects is refused without `--prefix`, rather
+  than read as one project's mirror.
+
+The scheduled workflow for several projects loops over them, on the branch
+it lives on:
+
+```yaml
+# .github/workflows/mirror.yml on the main branch of me/exuvia-code
+on:
+  schedule: [{cron: "17 * * * *"}]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: mirror
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: |
+          for p in sales marketing; do
+            uvx exuvia mirror . --url "https://exuvia.example.com/p/$p" --prefix "$p" --branch main --remote origin
+          done
+        env:
+          EXUVIA_API_TOKEN: ${{ secrets.EXUVIA_API_TOKEN }}
+```
+
+With `main` checked out, its files move along with each project's commits.
+One branch per project (`--branch sales`) still works too, without a prefix.
 
 ## Storage: every output kept, as Parquet
 
