@@ -25,6 +25,7 @@ import { IconClock, IconPlay, IconRerun, IconSpark, IconTrash, MOD } from "./ico
 import { failed } from "./toast";
 import { HistoryBrowser } from "./History";
 import { useAccess } from "./Access";
+import { declined } from "./runGate";
 import { codeGroup, DownloadMenu, outputGroups } from "./Export";
 import { nodeExportUrl, saveUrl } from "./download";
 import { CodeEditor } from "./ui/CodeEditor";
@@ -72,7 +73,7 @@ export function Inspector(props: {
 }) {
   const { node, logs, posted, dark, onDeleted, onAskAI, onInstall, installing } = props;
   // A viewer of a shared project reads the node but changes nothing (sharing.py).
-  const { canEdit } = useAccess();
+  const { canEdit, canRun } = useAccess();
   const aiEnabled = props.aiEnabled && canEdit;
   const [tab, setTab] = useState<Tab>("code");
   const [source, setSource] = useState("");
@@ -211,14 +212,14 @@ export function Inspector(props: {
   }, [node.name, node.state]);
 
   const run = async (fullRefresh = false) => {
-    if (!canEdit) return;
+    if (!canRun) return;
     if (!node.last_run) firstRun.current = node.name;
     setBusy(true);
     try {
       if (!(await save())) return;
       await api.run(node.name, true, fullRefresh);
     } catch (e) {
-      setErr((e as Error).message);
+      if (!declined(e)) setErr((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -264,10 +265,10 @@ export function Inspector(props: {
           </span>
           <span {...stylex.props(styles.grow)} />
           <div {...stylex.props(styles.actions)}>
-            {canEdit && running && node.last_run && (
+            {canRun && running && node.last_run && (
               <Button label="Stop" onClick={() => api.cancel(node.last_run!.id).catch(failed("Couldn't stop the run"))} />
             )}
-            {canEdit && (
+            {canRun && (
               <Button
                 variant="primary"
                 label={running ? "Running…" : dirty ? "Save & run" : "Run"}
@@ -276,7 +277,7 @@ export function Inspector(props: {
                 onClick={() => run()}
               />
             )}
-            {canEdit && node.partition_by && (
+            {canRun && node.partition_by && (
               // An icon, so a short name isn't cut to a letter or two beside it in a narrow inspector.
               <IconButton
                 variant="ghost"

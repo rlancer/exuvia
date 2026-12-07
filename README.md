@@ -3957,6 +3957,22 @@ otherwise decides itself (`exuvia/hosting.py`):
   is the project's id and `{params}` the run parameters in view that differ
   from their defaults, as a JSON object, each URL-encoded. The link opens the
   app's page in place of the workbench; exuvia sends the app nothing itself.
+- `EXUVIA_LOCKED_PROJECTS`: projects whose code is managed outside the hub,
+  as JSON from project id to where the code comes from: `{"etl": "git:
+  acme/pipelines, folder etl"}`, or `{"etl": {"source": "...", "run_confirm":
+  "Runs here write the production warehouse."}}` (`exuvia/locks.py`). For a
+  project a deploy keeps in line with a repository by applying it as a
+  template (`PUT /api/projects/{id}/template`), where an edit on the hub would
+  be overwritten. The hub then refuses every change to its code and settings
+  (nodes, helpers, documents, views, parameters, stages, schedules, packages,
+  variables, node state, tags, restores, rename, delete, its group), for
+  everyone, owners, admins and the operator's token included, over HTTP, the
+  agent's tools and MCP, with a 403 that says where the code comes from. Its
+  workbench says the same in place of the editing controls, and its agent is
+  offered only the tools that read and run. Reading, runs, backfills,
+  publishing, queries and views work as before; with `run_confirm` the
+  workbench asks, with that text, before every run it starts. Only the
+  template route changes the code.
 - `EXUVIA_PROJECT_IDS=generated`: the server picks each new project's id
   (its name in lower case with dashes, then a random part), so New project
   and Make a copy ask for a name only. `POST /api/projects` and `POST
@@ -4005,6 +4021,7 @@ empty file, stops exuvia with an error.
 | `EXUVIA_TOKENS` | `on` | `off` = nobody makes agent tokens or data API keys, and those made before stop working |
 | `EXUVIA_HOME_URL` / `EXUVIA_HOME_LABEL` | — | a link back to the app hosting exuvia, in every page's top bar |
 | `EXUVIA_ACTIONS` | — | JSON list of the hosting app's links on each project (`label`, `url` with `{project}` and `{params}`, `description`) |
+| `EXUVIA_LOCKED_PROJECTS` | — | JSON of project id to where its code comes from (or `{source, run_confirm}`): those projects' code and settings can't be changed on the hub, only run (see "Hosting exuvia in another app" above) |
 | `EXUVIA_PROJECT_IDS` | `chosen` | `generated` = the server picks new projects' ids; the dialogs ask for a name only |
 | `EXUVIA_BROWSER_AUTH` | `token` | `open` = every page load gives the browser the auth cookie, so people never enter the token (private networks only; see "Auth" above) |
 | `EXUVIA_CORS_ORIGINS` | — | origins (comma-separated, e.g. `https://app.example.com`) whose browser pages may call the API, for an app on another origin (see "Embedding / using it inside another app") |

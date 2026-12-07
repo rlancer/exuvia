@@ -13,6 +13,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { api, type Backfill, type GraphNode, type ProjectParam } from "./api";
+import { declined } from "./runGate";
 import { ParamBar } from "./views/params";
 import type { Params, ParamsState } from "./views/protocol";
 import { IconSliders } from "./icons";
@@ -165,7 +166,7 @@ function ReplayDialog(props: { specs: ProjectParam[]; nodes: GraphNode[]; onClos
       });
       props.onClose();
     } catch (e) {
-      setErr((e as Error).message);
+      if (!declined(e)) setErr((e as Error).message);
     } finally {
       setBusy(false);
     }

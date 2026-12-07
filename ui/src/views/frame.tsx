@@ -154,7 +154,7 @@ export function actionUnavailable(kind: ActionKind, a: { access: AccessState; pa
   }
   if (kind === "run") {
     if (a.pinned) return "This view shows one moment, as it was posted: run its nodes from the view's current version.";
-    if (!a.access.canEdit) return "Only an editor of the project can run its nodes: ask its owner for edit access.";
+    if (!a.access.canRun) return "Only an editor of the project can run its nodes: ask its owner for edit access.";
   }
   return null;
 }

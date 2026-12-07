@@ -30,7 +30,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from . import envvars
+from . import envvars, locks
 from .artifacts import artifact_store
 from .db import HUB_STORES, database_url, shared_database
 from .pool import WarmPool
@@ -127,6 +127,8 @@ class Hub:
         # by create_hub_app unless EXUVIA_MIRRORS=off).
         self.mirrors: Any = None
         self.keyring = envvars.Keyring(self.root / ".exuvia")
+        # Projects whose code is managed outside the hub (locks.py).
+        self.locks = locks.from_env()
         # The runs of runs_on nodes, waiting for or held by runners on
         # people's machines, for every project (runners.py).
         from .runners import Broker
@@ -240,6 +242,7 @@ class Hub:
                 )
                 ws.api_prefix = f"/p/{project_id}/api"
                 ws.runners, ws.project_id = self.runners, project_id
+                ws.lock = self.locks.get(project_id)
                 ws.render_access = lambda pid=project_id: self.render_access(pid)
                 if self.groups is not None:
                     ws.inherited_env = lambda pid=project_id: self.inherited_env(pid)

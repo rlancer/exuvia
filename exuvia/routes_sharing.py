@@ -14,7 +14,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel
 
-from . import auth, mail
+from . import auth, locks, mail
 from .envvars import EnvError, public as envvars_public
 from .project import NODE_NAME
 from .routes_apps import APP_SCOPE
@@ -422,6 +422,7 @@ def _group_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], ro
         everyone who can edit the project can read the group's secrets.
         Taking it out needs either."""
         require(project, "viewer")
+        locks.refuse(hub.locks, project)
         ident = auth.current()
         mine = role_on(project) == "owner"
         current = gs.group_of(project, fresh=True)

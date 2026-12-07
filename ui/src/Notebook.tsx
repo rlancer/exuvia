@@ -554,7 +554,7 @@ const NodeCell = memo(function NodeCell(props: {
   onFold: (name: string, open: boolean) => void;
 }) {
   const { node, open, selected, onSelect, onEdit } = props;
-  const { canEdit } = useAccess();
+  const { canEdit, canRun } = useAccess();
   const [el, setEl] = useState<HTMLElement | null>(null);
   const seen = useSeen(el);
   const [code, setCode] = useState(false);
@@ -593,9 +593,9 @@ const NodeCell = memo(function NodeCell(props: {
           {finished ? <>{meta.length ? " · " : ""}<Ago ts={node.finished_at} /></> : null}
         </Text>
         <span {...stylex.props(styles.grow)} />
-        {canEdit && (
+        {canRun && (
           <HStack gap={1} vAlign="center">
-            <Button size="sm" variant="ghost" label="Edit" icon={<IconCode />} tooltip="Change its code in the inspector" onClick={() => onEdit(node.name)} />
+            {canEdit && <Button size="sm" variant="ghost" label="Edit" icon={<IconCode />} tooltip="Change its code in the inspector" onClick={() => onEdit(node.name)} />}
             <Button
               size="sm"
               label={busy ? "Running…" : "Run"}

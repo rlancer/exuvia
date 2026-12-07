@@ -1,6 +1,7 @@
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { colorVars, sizeVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
+import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
@@ -10,9 +11,10 @@ import { Selector } from "@astryxdesign/core/Selector";
 import { Text } from "@astryxdesign/core/Text";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { VStack } from "@astryxdesign/core/VStack";
-import { HUB_PROJECT, sharingApi, type Access, type Role } from "./api";
+import { HUB_PROJECT, sharingApi, type Access, type ProjectLock, type Role } from "./api";
 import { HUB_HOME } from "./appHost";
 import { Mark } from "./Brand";
+import { setRunGate } from "./runGate";
 import { notifyError } from "./toast";
 
 /**
@@ -22,12 +24,17 @@ import { notifyError } from "./toast";
  */
 export interface AccessState {
   role: Role;
+  /** Change the project's code and settings: an editor, unless its code is managed elsewhere (`locked`). */
   canEdit: boolean;
+  /** Run its nodes (and stop and backfill them): an editor, locked project or not. */
+  canRun: boolean;
   canManage: boolean;
+  /** Its code is managed outside the hub (exuvia/locks.py), or null. */
+  locked: ProjectLock | null;
   access: Access | null;
 }
 
-export const FULL_ACCESS: AccessState = { role: "owner", canEdit: true, canManage: true, access: null };
+export const FULL_ACCESS: AccessState = { role: "owner", canEdit: true, canRun: true, canManage: true, locked: null, access: null };
 
 export const AccessContext = createContext<AccessState>(FULL_ACCESS);
 
@@ -35,7 +42,44 @@ export const useAccess = () => useContext(AccessContext);
 
 export function accessState(a: Access | null): AccessState {
   const role = a?.role ?? "owner";
-  return { role, canEdit: role !== "viewer", canManage: role === "owner", access: a };
+  const locked = a?.locked ?? null;
+  const canRun = role !== "viewer";
+  return { role, canEdit: canRun && !locked, canRun, canManage: role === "owner", locked, access: a };
+}
+
+/**
+ * Around a project's page: when the project asks to confirm each run (its
+ * lock's `run_confirm`), every run started from the page waits for a yes in
+ * this dialog (runGate.ts).
+ */
+export function RunConfirm(props: { children: ReactNode }) {
+  const { locked } = useAccess();
+  const text = locked?.run_confirm ?? null;
+  const [answer, setAnswer] = useState<((ok: boolean) => void) | null>(null);
+  useEffect(() => {
+    if (!text) return;
+    setRunGate(() => new Promise<boolean>((resolve) => setAnswer(() => resolve)));
+    return () => setRunGate(null);
+  }, [text]);
+  const done = (ok: boolean) => {
+    answer?.(ok);
+    setAnswer(null);
+  };
+  return (
+    <>
+      {props.children}
+      {text && (
+        <AlertDialog
+          isOpen={answer !== null}
+          onOpenChange={(open) => !open && done(false)}
+          title="Start this run?"
+          description={text}
+          actionLabel="Start run"
+          onAction={() => done(true)}
+        />
+      )}
+    </>
+  );
 }
 
 const ownerName = (a: Access | null) => a?.owner?.name ?? "its owner";
@@ -45,9 +89,20 @@ const ownerName = (a: Access | null) => a?.owner?.name ?? "its owner";
  * It is a row of the workbench's grid, between the app bar and the workspace.
  */
 export function ViewOnlyBanner() {
-  const { access } = useAccess();
+  const { access, locked, canRun } = useAccess();
   const [sent, setSent] = useState(!!access?.requested);
   if (!access) return null;
+  if (locked) {
+    return (
+      <div {...stylex.props(styles.strip)} role="status">
+        <Text xstyle={styles.words}>
+          <Text weight="semibold">Code managed elsewhere.</Text>{" "}
+          {`This project's code comes from ${locked.source}, so it can't be edited here: change it at its source. `}
+          {canRun ? "You can read everything and run its nodes." : "You can read everything."}
+        </Text>
+      </div>
+    );
+  }
   const ask = async () => {
     try {
       await sharingApi.request(HUB_PROJECT!, { role: "editor" });

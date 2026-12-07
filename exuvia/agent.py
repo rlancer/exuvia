@@ -34,6 +34,7 @@ from .npm import declared as npm_declared
 from .packages import PackagesError, agent_mode, missing_package
 from .project import NODE_NAME, NODE_SUFFIXES, README, VIEW_DIR, _hash, coerce_param, doc_path, doc_summary
 from .report import log_tail, node_report
+from .locks import LOCKED_TOOLS
 from .workspace import VIEW_STEP_ACTIONS, Workspace, acting_as, check_view_steps
 
 MAX_TURNS = 30
@@ -1592,10 +1593,22 @@ class Agent:
         with acting_as(origin):
             return await self._dispatch(name, args, origin)
 
+    def may_call(self, name: str) -> bool:
+        """Whether tool ``name`` may run here: all of them, except on a project
+        whose code is managed elsewhere (locks.py), where only the ones that
+        read and the ones that run."""
+        return self.ws.lock is None or name in READ_TOOLS or name in LOCKED_TOOLS
+
+    def tools(self) -> list[dict[str, Any]]:
+        """The tools a model and an MCP client are offered here (may_call)."""
+        return TOOLS if self.ws.lock is None else [t for t in TOOLS if self.may_call(t["name"])]
+
     async def _dispatch(self, name: str, args: dict[str, Any], origin: str = "agent") -> tuple[bool, str, dict[str, Any]]:
         spec = _SPECS.get(name)
         if spec is None:
             return False, f"unknown tool {name}", {}
+        if not self.may_call(name):
+            return False, f"LOCKED: {self.ws.lock.refusal()}", {}  # type: ignore[union-attr]
         out = getattr(self, spec["handler"])(name, args, origin)
         return await out if inspect.isawaitable(out) else out
 
@@ -2474,6 +2487,21 @@ class Agent:
             .replace("{params}", params)
             .replace("{notes}", f"\n\n## Project notes\n{notes}" if notes else "")
             + self._docs_note()
+            + self._lock_note()
+        )
+
+    def _lock_note(self) -> str:
+        """On a project whose code is managed elsewhere (locks.py): say so,
+        so the agent reads, runs and explains instead of trying to edit."""
+        lock = self.ws.lock
+        if lock is None:
+            return ""
+        return (
+            "\n\n## This project's code is locked\n"
+            f"Its code is managed outside this hub ({lock.source}), so nothing here can change it: no tool "
+            "that writes code, views, documents, parameters, packages or settings is available. You can read "
+            "everything, run nodes, cancel runs and query outputs. When a change is asked for, say where the "
+            "code comes from and describe the change to make there."
         )
 
     def _docs_note(self) -> str:
@@ -2516,10 +2544,10 @@ class Agent:
         before = list(history)
         provider.add_user(history, message + context)
         system = self.instructions()
-        tools = TOOLS
+        tools = self.tools()
         if toolbox is not None:
             system += toolbox.instructions()
-            tools = [*TOOLS, *toolbox.tools]
+            tools = [*tools, *toolbox.tools]
 
         summarize = isinstance(provider, OpenAICompatProvider)
         calls: list[Any] = []  # the calls of the round being run, until their results are in the history

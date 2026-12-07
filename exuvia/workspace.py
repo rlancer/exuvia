@@ -73,6 +73,7 @@ from .publishing import PublishMixin
 from .npm import Npm
 from .packages import Packages, missing_package
 from .keys import KeyViolation
+from .locks import Lock
 from .partitioned import PartitionError, sort_values
 from .pushing import UnreadablePush, save_pushed
 from .project import (
@@ -199,6 +200,9 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         # then nothing can hand them to a runner.
         self.runners: Broker | None = None
         self.project_id = ""  # its id on a hub (Hub.get)
+        # Set when the project's code is managed outside the hub (locks.py,
+        # Hub.get): its code and settings can't be changed, its runs can.
+        self.lock: Lock | None = None
         # The packages the project lists in its pyproject.toml (packages.py).
         local = isinstance(self.executor, LocalExecutor)
         self.packages = Packages(self.project.root, publish=self.bus.publish, local=local, store=packages_store)

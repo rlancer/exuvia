@@ -29,6 +29,7 @@ import { IconChevronRight, IconExpand, IconPlay, MOD } from "./icons";
 import { language } from "./lang";
 import { HistoryBrowser } from "./History";
 import { useAccess } from "./Access";
+import { declined } from "./runGate";
 import { codeGroup, DownloadMenu, viewOutputGroups } from "./Export";
 import { CodeEditor } from "./ui/CodeEditor";
 import { StateDot, statusOf, statusText } from "./ui/state";
@@ -300,7 +301,7 @@ function ViewPane(props: {
     try {
       await api.runWith(toRun, props.overrides);
     } catch (e) {
-      setRunErr((e as Error).message);
+      if (!declined(e)) setRunErr((e as Error).message);
     }
   };
 
