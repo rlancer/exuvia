@@ -288,6 +288,7 @@ class IcebergDestination:
         self, table: str, schema: "pa.Schema", column: str | None, values: list[str] | None,
         batches: Iterable["pa.Table"],
     ) -> str | None:
+        import pyarrow as pa
         from pyiceberg.exceptions import NoSuchTableError, TableAlreadyExistsError
         from pyiceberg.expressions import AlwaysTrue, In
 
@@ -317,6 +318,11 @@ class IcebergDestination:
             tbl = cat.load_table(ident)
         if column and column not in {f.name for f in tbl.schema().fields}:
             raise DestinationError(f"{table} has no column {column}, so its partitions can't be replaced")
+        # A column the table requires (as tables other engines made often
+        # do) is sent as required, so pyiceberg accepts it, once every row
+        # has a value in it.
+        required = {f.name for f in tbl.schema().fields if f.required}
+        write_schema = pa.schema([f.with_nullable(False) if f.name in required else f for f in schema])
         # pyiceberg writes a batch into the table's own types (a number into a
         # wider column) and leaves the columns a batch lacks null.
         with warnings.catch_warnings(), tbl.transaction() as tx:
@@ -328,7 +334,11 @@ class IcebergDestination:
                 tx.delete(In(column, [_iceberg_literal(v, field.field_type) for v in values]))
             for batch in batches:
                 if batch.num_rows:
-                    tx.append(conform(batch, schema))
+                    rows = conform(batch, schema)
+                    for name in required:
+                        if name in rows.column_names and rows.column(name).null_count:
+                            raise DestinationError(f"{table} requires a value in {name}, and some rows have none")
+                    tx.append(rows.cast(write_schema) if required else rows)
         tbl = cat.load_table(ident)
         snap = tbl.current_snapshot()
         return str(snap.snapshot_id) if snap is not None else None
