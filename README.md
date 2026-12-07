@@ -2695,6 +2695,52 @@ repository set up.
 Admins only; changing the settings also needs a signed-in admin, not an
 agent's token.
 
+#### Or each person mirrors their own: Mirror my code
+
+The backup above is the admin's, of the whole hub. Each person on a hub can
+also pick where *their* projects' code goes: account menu → Mirror my code.
+A mirror is one repository, one branch and the person's own token, and it
+runs the same way as the backup (each project in a folder of its own, a
+while after a save, the same retries, one last push before a project is
+deleted).
+
+- **Which projects**: any the person can edit (owner or editor; an admin
+  can edit every project). The ones they own are in it from the start (on
+  a hub without sharing, all of them); one they can only edit is theirs to
+  add. Edit access is checked at every run: a project they can no longer
+  edit is skipped, and its folder stays.
+- **The credential is theirs**: an `https://` repository and a token that
+  can push to it, sealed with the hub's secrets key. Never the hub
+  machine's own: SSH URLs are refused, and git runs with no system or
+  global configuration and no credential helper, so one person's mirror
+  can't push with the operator's keys. (On the local executor a node runs
+  as the hub's OS user, so treat the hub as holding these tokens.)
+- **Deleting a project** pushes it to every mirror that has it first. When
+  the deleting person's own mirror fails, the project is kept; someone
+  else's failure shows only on their mirror.
+- **A host that keeps credentials out of the hub** sets
+  `EXUVIA_MIRROR_REMOTE` to a proxy of its own
+  (`http://git.internal/repo.git`) on a hub of one person's projects: every
+  mirror goes there, on the branch `exuvia`, and the person chooses the
+  repository on the host's page (`EXUVIA_MIRROR_MANAGE_URL`, shown as a
+  link; the host's page can link back to the hub with `/#mirror`, which
+  opens Mirror my code). `GET /api/hub/state` gives `mirror_due_at` and
+  `mirroring`, as for the backup.
+- `EXUVIA_MIRRORS=off` turns people's mirrors off. On a hub nobody signs in
+  to there is one mirror, the operator's (the API has it; the page is the
+  admin's backup). Admin → Backup to git lists everyone's mirror.
+
+| Route | What |
+| --- | --- |
+| `GET /api/mirror` | Your mirror: settings (never the token), run state, each project you can edit |
+| `PUT /api/mirror` | `{remote, branch, username, token, enabled}`, each optional |
+| `DELETE /api/mirror` | Forget the repository and the token |
+| `POST /api/mirror/run` | Push now (`{"wait": true}` answers how it went) |
+| `PATCH /api/mirror/projects/<id>` | `{included, folder}`; only projects you can edit go in |
+| `GET /api/admin/mirrors` | Everyone's mirror, for an admin |
+
+An agent's token can read a mirror and push it now, but not change it.
+
 ### Several projects in one git repository: `exuvia mirror --prefix`
 
 `--prefix DIR` puts a project's files under `DIR/` and leaves the rest of

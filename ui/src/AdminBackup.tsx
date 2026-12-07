@@ -15,7 +15,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { VStack } from "@astryxdesign/core/VStack";
-import { adminApi, type BackupProject, type BackupStatus } from "./api";
+import { adminApi, type BackupProject, type BackupStatus, type MirrorOverview } from "./api";
 import { workbenchUrl } from "./HubNav";
 import { IconDownload } from "./icons";
 import { useNarrowSection } from "./narrowSection";
@@ -199,8 +199,8 @@ export function GitBackupPanel() {
       <VStack gap={3}>
         <Heading level={2}>Where</Heading>
         <Text color="secondary">
-          Every project's saved code, one commit per save, each project in a folder of its own on one branch. The hub backs up a while after
-          code changes, and backs a project up one last time before it is deleted.
+          The hub's own backup: every project's saved code, one commit per save, each project in a folder of its own on one branch. The hub
+          backs up a while after code changes, and backs a project up one last time before it is deleted.
         </Text>
         {st.managed ? (
           <VStack gap={2}>
@@ -285,6 +285,7 @@ export function GitBackupPanel() {
           <Button variant="secondary" label="Download the code history" icon={<IconDownload />} href={adminApi.backupBundleUrl} />
         </HStack>
       </VStack>
+      <PeopleMirrors />
       <AlertDialog
         isOpen={disconnecting}
         onOpenChange={(open) => {
@@ -299,6 +300,83 @@ export function GitBackupPanel() {
           adminApi.disconnectBackup().then(show, (e: Error) => notifyError("Couldn't disconnect", e));
         }}
       />
+    </VStack>
+  );
+}
+
+
+/** Every person's own mirror (exuvia/mirrors.py), for an admin: whose, where to, how many projects, how it goes. Read-only: each person sets theirs up. */
+function PeopleMirrors() {
+  const [rows, setRows] = useState<MirrorOverview[] | null>(null);
+  const [available, setAvailable] = useState(true);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    adminApi.mirrors().then(
+      (r) => {
+        setAvailable(r.available);
+        setRows(r.mirrors);
+      },
+      (e: Error) => setErr(e.message),
+    );
+  }, []);
+  const columns: TableColumn<MirrorOverview>[] = [
+    {
+      key: "name",
+      header: "Person",
+      width: proportional(1, { minWidth: 140 }),
+      renderCell: (m) => (
+        <VStack gap={0}>
+          <Text maxLines={1}>{m.name}</Text>
+          {m.email && (
+            <Text type="supporting" color="secondary" maxLines={1}>
+              {m.email}
+            </Text>
+          )}
+        </VStack>
+      ),
+    },
+    {
+      key: "remote",
+      header: "Where",
+      width: proportional(1.4, { minWidth: 180 }),
+      renderCell: (m) => (
+        <Text type="code" color="secondary" maxLines={1}>
+          {m.managed ? `the host's · ${m.branch}` : m.remote ? `${m.remote} · ${m.branch}` : "not set up"}
+        </Text>
+      ),
+    },
+    {
+      key: "last_ok_at",
+      header: "Last push",
+      width: proportional(1, { minWidth: 140 }),
+      renderCell: (m) =>
+        !m.enabled ? (
+          <Text type="supporting" color="secondary">
+            Off
+          </Text>
+        ) : (
+          <HStack gap={2} vAlign="center">
+            <StateDot state={m.attention ? "error" : m.last_ok_at ? "success" : null} label={m.attention ? "Failing" : "Pushing"} />
+            <Tooltip content={m.last_error ?? ""} isEnabled={!!m.last_error}>
+              <Text type="supporting" color="secondary" maxLines={1}>
+                {`${m.projects} project${m.projects === 1 ? "" : "s"}`}
+                {m.last_ok_at ? ` · ${ago(m.last_ok_at)}` : " · not yet"}
+              </Text>
+            </Tooltip>
+          </HStack>
+        ),
+    },
+  ];
+  return (
+    <VStack gap={3}>
+      <Heading level={2}>People's own mirrors</Heading>
+      <Text color="secondary">
+        {available
+          ? "Besides this backup, each person can push the projects they can edit to a repository of their own, from their account menu (Mirror my code)."
+          : "People's own mirrors are off on this hub (EXUVIA_MIRRORS=off)."}
+      </Text>
+      {err && <Banner role="alert" status="error" title="Couldn't load the mirrors" description={err} />}
+      {available && rows && (rows.length === 0 ? <Text color="secondary">Nobody mirrors their code yet.</Text> : <Table<MirrorOverview> data={rows} columns={columns} idKey="name" density="compact" textOverflow="truncate" xstyle={styles.table} />)}
     </VStack>
   );
 }
