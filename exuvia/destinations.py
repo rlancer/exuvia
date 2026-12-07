@@ -322,6 +322,9 @@ class IcebergDestination:
         # do) is sent as required, so pyiceberg accepts it, once every row
         # has a value in it.
         required = {f.name for f in tbl.schema().fields if f.required}
+        lacking = sorted(required - set(schema.names))
+        if lacking:
+            raise DestinationError(f"{table} requires {', '.join(lacking)}, which the output has no column for")
         write_schema = pa.schema([f.with_nullable(False) if f.name in required else f for f in schema])
         # pyiceberg writes a batch into the table's own types (a number into a
         # wider column) and leaves the columns a batch lacks null.
