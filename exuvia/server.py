@@ -34,7 +34,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import _STARTED, __version__, auth, dataapi, hosting, mcp_http, presence, serving
+from . import _STARTED, __version__, auth, dataapi, hosting, locks, mcp_http, presence, serving
 from .activity import ActivityStore
 from .apphosts import AppStore, apps_config
 from .backup import Backup, BackupStore
@@ -117,7 +117,18 @@ class _ClosingStream(StreamingResponse):
 def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
     """Every route that acts on one project. Mounted at ``/api`` for a single
     project and at ``/p/{project}/api`` in a hub."""
-    r = APIRouter(dependencies=[Depends(_origin)])
+    async def locked(request: Request, ctx: Ctx = Depends(get_ctx)) -> None:
+        """A project whose code is managed elsewhere (locks.py) takes reads,
+        runs and publishing, and nothing that changes its code or settings."""
+        lock = ctx.ws.lock
+        if lock is None:
+            return
+        m = _PROJECT_API.match(request.url.path)
+        rest = (m.group(1) or "/") if m else request.url.path
+        if not locks.allows(request.method, rest):
+            raise HTTPException(403, {"message": lock.refusal(), "locked": lock.as_dict()})
+
+    r = APIRouter(dependencies=[Depends(_origin), Depends(locked)])
     # Each area adds its routes (routes_*.py). Routes match in the order they
     # are added: no two areas' paths can match the same request (each starts
     # with its own words: /views, /timeline, /nodes/{name}/run, ...), and
@@ -342,6 +353,8 @@ def create_app(root: str | Path) -> FastAPI:
 
 # A hub project's API path, after /p/<id>/api.
 _PROJECT_API_REST = re.compile(r"^/p/[^/]+/api(/.*)?$")
+# The same for a hub's project or the one project of ``exuvia serve`` (/api/...).
+_PROJECT_API = re.compile(r"^(?:/p/[^/]+)?/api(/.*)?$")
 # POSTs that read and change nothing: SQL over outputs (DuckDB, read-only),
 # and the same result as a download.
 _READ_POSTS = re.compile(r"^/(query|views/[^/]+/query|timeline/[^/]+/query)(/export)?$|^/presence$")
@@ -520,6 +533,9 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
             out["requested"] = hub.sharing.request_of(project, ident.uid) if signed_in else None  # type: ignore[union-attr]
         group = hub.groups.group_of(project) if role else None
         out["group"] = {**group, "access": hub.groups.role(group["id"], ident)} if group else None
+        # Code managed elsewhere (locks.py): the page shows it and offers no edits.
+        lock = hub.locks.get(project) if role else None
+        out["locked"] = lock.as_dict() if lock else None
         return out
 
     app.include_router(project_router(get_ctx), prefix="/p/{project}/api")

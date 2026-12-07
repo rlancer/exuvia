@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { access, HUB_PROJECT, type Access } from "./api";
-import { AccessContext, accessState, NoAccess } from "./Access";
+import { AccessContext, accessState, NoAccess, RunConfirm } from "./Access";
 import { appViewOf } from "./appMode";
 
 // Each is its own download: a view as an app needs none of the workbench
@@ -31,7 +31,9 @@ export default function ProjectPage() {
   if (acc && acc.role === null) return <NoAccess access={acc} />;
   return (
     <AccessContext.Provider value={accessState(acc)}>
-      <Suspense fallback={null}>{appView ? <AppView view={appView} /> : <Workbench />}</Suspense>
+      <RunConfirm>
+        <Suspense fallback={null}>{appView ? <AppView view={appView} /> : <Workbench />}</Suspense>
+      </RunConfirm>
     </AccessContext.Provider>
   );
 }

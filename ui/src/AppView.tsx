@@ -42,7 +42,7 @@ const ShareDialog = lazy(() => import("./Share").then((m) => ({ default: m.Share
  * replaces an output the view reads reloads it, a saved file rebuilds it.
  */
 export default function AppView(props: { view: string }) {
-  const { canEdit, access: acc } = useAccess();
+  const { canRun, access: acc } = useAccess();
   const canShare = !!HUB_PROJECT && !!acc?.sharing && !(acc.link && !acc.user);
   const [dark, toggleTheme] = useColorMode();
   const [name, setName] = useState(props.view);
@@ -233,7 +233,7 @@ export default function AppView(props: { view: string }) {
         />
       )}
 
-      {canEdit && toRun.length > 0 && (
+      {canRun && toRun.length > 0 && (
         <Button
           variant="primary"
           icon={<IconPlay />}

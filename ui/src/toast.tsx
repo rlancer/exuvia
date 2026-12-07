@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { useToast } from "@astryxdesign/core/Toast";
+import { declined } from "./runGate";
 
 // Errors are raised from anywhere (a promise's catch, outside React); the
 // page's one <Toasts /> shows them with Astryx's toast.
@@ -8,6 +9,7 @@ const waiting: string[] = [];
 
 /** Say that something the user asked for did not happen. */
 export function notifyError(what: string, e?: unknown) {
+  if (declined(e)) return; // the person said no to a run: nothing went wrong
   const why = e instanceof Error ? e.message : e ? String(e) : "";
   const text = why ? `${what}: ${why}` : what;
   if (show) show(text);

@@ -130,7 +130,7 @@ const layouts = oneOf<Layout>("canvas", "notebook");
 
 /** A project's workbench, inside what this page may do there (ProjectPage.tsx). */
 export function Workbench() {
-  const { canEdit, access: acc } = useAccess();
+  const { canEdit, canRun, access: acc } = useAccess();
   const [sharing, setSharing] = useState(false);
   const [forking, setForking] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -460,7 +460,7 @@ export function Workbench() {
   const countedStates = COUNTED.filter((s) => counts[s]).length;
   const fit = barLayout(barPx, {
     states: mode === "graph" ? countedStates : 0,
-    buttons: canEdit && mode === "graph",
+    buttons: canRun && mode === "graph",
     toggle: mode === "graph" && nodes.length > 0 && !phone,
     params: mode === "graph" && !!project?.params.length,
     tabs: tabsPx,
@@ -543,6 +543,8 @@ export function Workbench() {
     const sideIs = (t: SideTab) => agentOpen && sideTab === t;
     if (canEdit) {
       add({ id: "new-node", label: "New node", group: "Actions", icon: <IconPlus />, keywords: ["add", "create"], run: () => setNewOpen(true) });
+    }
+    if (canRun) {
       add(
         staleCount > 0 && {
           id: "run-stale",
@@ -574,6 +576,8 @@ export function Workbench() {
           run: () => void api.run(sel.name).catch(failed(`Couldn't run ${sel.name}`)),
         },
       );
+    }
+    if (canEdit) {
       add({ id: "packages", label: "Packages", group: "Actions", icon: <IconPackage />, keywords: ["install", "pip", "dependencies"], run: () => setPkgOpen(true) });
       add(!!project && { id: "rename", label: "Rename project", group: "Actions", icon: <IconPencil />, keywords: ["name", "title"], run: () => setRenaming(true) });
       add({ id: "environment", label: "Environment variables", group: "Actions", icon: <IconKey />, keywords: ["env", "secrets", "keys"], run: () => setEnvOpen({}) });
@@ -739,15 +743,15 @@ export function Workbench() {
                     specs={project.params}
                     overrides={graphOverrides}
                     onChange={changeGraphParams}
-                    canEdit={canEdit}
+                    canEdit={canRun}
                     nodes={nodes}
                     backfill={backfill}
                     isIconOnly={!fit.buttonLabels}
                   />
                 )}
-                {canEdit && (
+                {canRun && (
                   <HStack gap={1} vAlign="center">
-                    <Button label="New node" icon={<IconPlus />} isIconOnly={!fit.buttonLabels} tooltip="Add a node to the graph" onClick={() => setNewOpen(true)} />
+                    {canEdit && <Button label="New node" icon={<IconPlus />} isIconOnly={!fit.buttonLabels} tooltip="Add a node to the graph" onClick={() => setNewOpen(true)} />}
                     <ButtonGroup label="Run">
                       <Button
                         label="Run stale"

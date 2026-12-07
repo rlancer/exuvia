@@ -3,6 +3,7 @@ import type { SavedEvent } from "./chat";
 import type { ActionKind, PackageModules, RequestSeen, StepResult, ViewStep } from "./views/protocol";
 import { noteAnswer } from "./session";
 import { APP_HOST } from "./appHost";
+import { runAllowed } from "./runGate";
 
 export type State = "fresh" | "stale" | "new" | "failed" | "error" | "queued" | "running";
 
@@ -663,6 +664,12 @@ async function sendTo(
   return res;
 }
 
+/** A request that starts a run: once the page's run confirmation (if any) says yes. */
+async function runReq<T>(method: string, url: string, body?: unknown): Promise<T> {
+  await runAllowed();
+  return req<T>(method, url, body);
+}
+
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   return (await send(method, url, body)).json() as Promise<T>;
 }
@@ -826,18 +833,19 @@ export const api = {
   create: (b: { name: string; kind: string; deps: string[]; description: string }) =>
     req<Project>("POST", "/api/nodes", b),
   remove: (name: string) => req<Project>("DELETE", `/api/nodes/${name}`),
+  // Runs wait for the page's confirmation when the project asks for one (runGate.ts).
   run: (name: string, force = true, fullRefresh = false) =>
-    req("POST", `/api/nodes/${name}/run`, { force, ...(fullRefresh && { full_refresh: true }), params: graphParamsBody() }),
+    runReq("POST", `/api/nodes/${name}/run`, { force, ...(fullRefresh && { full_refresh: true }), params: graphParamsBody() }),
   /** Bring `targets` up to date (stale ancestors included) for one parameter set. */
   runWith: (targets: string[], params: Record<string, unknown>) =>
-    req("POST", "/api/run", { targets, force: false, params: Object.keys(params).length ? params : null }),
+    runReq("POST", "/api/run", { targets, force: false, params: Object.keys(params).length ? params : null }),
   /** Run every stale, new or failed node, at the graph's parameters. */
-  runStale: () => req<{ targets: string[] }>("POST", "/api/run", { force: false, params: graphParamsBody() }),
+  runStale: () => runReq<{ targets: string[] }>("POST", "/api/run", { force: false, params: graphParamsBody() }),
   /** Run every node, fresh ones too, at the graph's parameters. */
-  runAll: () => req<{ targets: string[] }>("POST", "/api/run", { force: true, params: graphParamsBody() }),
+  runAll: () => runReq<{ targets: string[] }>("POST", "/api/run", { force: true, params: graphParamsBody() }),
   /** Replay the graph for a list (or date range) of one parameter's values (`POST /api/backfill`). */
   backfill: (b: { param: string; values?: unknown[]; start?: string; end?: string; weekdays?: boolean; targets?: string[] | null; force?: boolean }) =>
-    req<Backfill>("POST", "/api/backfill", { ...b, params: graphParamsBody() }),
+    runReq<Backfill>("POST", "/api/backfill", { ...b, params: graphParamsBody() }),
   backfillStatus: async () => (await req<{ backfill: Backfill | null }>("GET", "/api/backfill")).backfill,
   cancelBackfill: () => req<{ ok: boolean }>("DELETE", "/api/backfill"),
   schedule: () => req<ScheduleState>("GET", "/api/schedule"),
@@ -1257,6 +1265,14 @@ export interface Access {
   requested?: { role: Role; message: string; created_at: number } | null;
   /** The group the project is in, and the caller's role on it (null: none). */
   group?: (GroupRef & { access: Role | null }) | null;
+  /** Its code is managed outside the hub (exuvia/locks.py): it can be run here, not changed. */
+  locked?: ProjectLock | null;
+}
+
+/** Where a locked project's code comes from, and what to confirm before each run (null: nothing). */
+export interface ProjectLock {
+  source: string;
+  run_confirm: string | null;
 }
 
 /** One person a project is shared with by name. */
