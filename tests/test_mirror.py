@@ -357,3 +357,56 @@ def test_mirroring_a_served_project_from_the_command_line(served, tmp_path):
     assert out.returncode == 0 and "is up to date" in out.stdout
     out = subprocess.run(cmd + ["--github", "me/x"], capture_output=True, text=True, env=env)
     assert out.returncode == 1 and "not both" in out.stderr
+
+
+def test_a_fresh_repository_fetches_only_what_it_needs(tmp_path):
+    sales, marketing = project(tmp_path / "sales"), project(tmp_path / "marketing")
+    remote = tmp_path / "remote.git"
+    git(tmp_path, "init", "-q", "--bare", str(remote))
+    first_sales = LocalSource(tmp_path / "sales").revisions_after(None)[0]["id"]
+    m = tmp_path / "m"
+    mirror(LocalSource(tmp_path / "sales"), m, remote=str(remote), prefix="sales")
+    sales.create_tag("v1")
+    for i in range(30):
+        save(sales, "nums", V1.replace("[1, 2, 3]", f"[{i}]"))
+        mirror(LocalSource(tmp_path / "sales"), m, remote=str(remote), prefix="sales")
+    mirror(LocalSource(tmp_path / "marketing"), m, remote=str(remote), prefix="marketing")
+    total = int(git(remote, "rev-list", "--count", "exuvia"))
+    assert total == 32
+
+    # A new save, mirrored by a job with an empty repository (a CI job, a container):
+    # it fetches the branch's tip, then deeper only until it finds sales' last commit.
+    save(sales, "nums", V2)
+    before = git(remote, "rev-parse", "exuvia")
+    fresh = tmp_path / "fresh"
+    out = mirror(LocalSource(tmp_path / "sales"), fresh, remote=str(remote), prefix="sales")
+    assert out["commits"] == 1 and out["pushed"] and out["tags"] == 0
+    assert git(remote, "rev-parse", "exuvia~1") == before
+    assert git(remote, "show", "exuvia:sales/nodes/nums.py") + "\n" == V2
+    assert git(fresh, "rev-parse", "--is-shallow-repository") == "true"
+    assert int(git(fresh, "rev-list", "--count", "exuvia")) < total
+    # The commit is the very one a whole copy of the history would have made.
+    whole = tmp_path / "whole"
+    git(tmp_path, "clone", "-q", "--bare", "--branch", "exuvia", f"file://{remote}", str(whole))
+    git(whole, "update-ref", "refs/heads/exuvia", before)
+    assert mirror(LocalSource(tmp_path / "sales"), whole, prefix="sales")["tip"] == out["tip"]
+
+    # A project mirrored for the first time reads the whole history (it has no last commit to find).
+    save(marketing, "more", V1)
+    other = mirror(LocalSource(tmp_path / "marketing"), tmp_path / "fresh2", remote=str(remote), prefix="marketing")
+    assert other["commits"] == 1 and other["pushed"]
+    project(tmp_path / "newcomer")
+    new = mirror(LocalSource(tmp_path / "newcomer"), tmp_path / "fresh3", remote=str(remote), prefix="newcomer")
+    assert new["commits"] == 1 and git(tmp_path / "fresh3", "rev-parse", "--is-shallow-repository") == "false"
+
+    # A tag on an old save, made after it was mirrored: the rest of the history is fetched for it.
+    sales.create_tag("old", None, first_sales)
+    lines: list[str] = []
+    tagged = mirror(LocalSource(tmp_path / "sales"), tmp_path / "fresh4", remote=str(remote), prefix="sales", log=lines.append)
+    assert (tagged["commits"], tagged["tags"], tagged["tags_pushed"]) == (0, 2, 1)
+    assert git(remote, "rev-parse", "sales/old^{commit}") == git(remote, "rev-list", "--reverse", "exuvia").split()[0]
+    # Tags already on the remote need nothing more: the job stays shallow and says nothing about them.
+    lines.clear()
+    again = mirror(LocalSource(tmp_path / "sales"), tmp_path / "fresh5", remote=str(remote), prefix="sales", log=lines.append)
+    assert (again["commits"], again["tags"], again["tags_pushed"]) == (0, 0, 0) and not lines
+    assert git(tmp_path / "fresh5", "rev-parse", "--is-shallow-repository") == "true"
