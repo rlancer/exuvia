@@ -1452,6 +1452,52 @@ export interface HubStorage {
   artifact_store: { configured: boolean; where: string | null };
 }
 
+/** One project in the hub's backup to git (`GET /api/admin/backup`). */
+export type BackupProject = {
+  id: string;
+  name: string;
+  /** Its folder on the branch, given once. */
+  folder: string;
+  /** False: left out of the backup. */
+  included: boolean;
+  /** The last attempt: null when there was none. */
+  ok: boolean | null;
+  error: string | null;
+  revision: string | null;
+  commit: string | null;
+  attempted_at: number | null;
+  /** Backed up into its folder already: the folder can't change. */
+  folder_fixed: boolean;
+};
+
+/** The hub's backup to git (exuvia/backup.py): settings (never the token), run state, every project. */
+export interface BackupStatus {
+  enabled: boolean;
+  /** The repository; null with none, or when the host sets it (`managed`). */
+  remote: string | null;
+  managed: boolean;
+  /** The host's own page for it, when it sets the repository. */
+  manage_url: string | null;
+  branch: string;
+  username: string | null;
+  /** Where the token comes from: saved on this page, the environment, or none. */
+  token: "saved" | "environment" | null;
+  pending: boolean;
+  due_at: number | null;
+  running: boolean;
+  failures: number;
+  attention: boolean;
+  last_run_at: number | null;
+  last_ok_at: number | null;
+  last_error: string | null;
+  tip: string | null;
+  projects: BackupProject[];
+  /** git is installed on the hub's machine. */
+  git: boolean;
+  /** A signed-in admin: may change the settings. */
+  can_edit: boolean;
+}
+
 /** What the hub's admin page reads beyond the other APIs (`/api/admin/*`, admins only). */
 export const adminApi = {
   settings: () => json<{ groups: { title: string; items: AdminSetting[] }[] }>(sendTo("GET", "/api/admin/settings")),
@@ -1463,6 +1509,23 @@ export const adminApi = {
   state: () => json<{ version: number; busy: boolean }>(sendTo("GET", "/api/hub/state")),
   /** Where the browser downloads an export of every project (`GET`, admins only). */
   exportUrl: "/api/hub/export",
+  /** The backup to git: settings, state and every project. */
+  backup: () => json<BackupStatus>(sendTo("GET", "/api/admin/backup")),
+  /** Change the backup's settings; each left out stays (`token: ""` removes the saved one). */
+  configureBackup: (change: { remote?: string; branch?: string; username?: string; token?: string; enabled?: boolean }) =>
+    json<BackupStatus>(sendTo("PUT", "/api/admin/backup", change)),
+  /** Forget the repository and the token. */
+  disconnectBackup: () => json<BackupStatus>(sendTo("DELETE", "/api/admin/backup")),
+  /** Back up every project now, and say how it went. */
+  runBackup: () =>
+    json<{ ok: boolean; error: string | null; projects: { id: string; ok: boolean; error: string | null }[] }>(
+      sendTo("POST", "/api/admin/backup/run", { wait: true }),
+    ),
+  /** Leave a project out of the backup, or back it up again. */
+  backupProject: (id: string, change: { included?: boolean; folder?: string }) =>
+    json<BackupStatus>(sendTo("PATCH", `/api/admin/backup/projects/${encodeURIComponent(id)}`, change)),
+  /** Where the browser downloads every project's history as one git bundle. */
+  backupBundleUrl: "/api/admin/backup/bundle",
   /** Restore projects from an export: those in it replace same-named ones, the rest stay. */
   importHub: async (file: File) => {
     const res = await fetch("/api/hub/import", { method: "POST", headers: { "Content-Type": "application/gzip" }, body: file });
