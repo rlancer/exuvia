@@ -91,6 +91,70 @@ def test_the_store_records_its_version(tmp_path):
     assert schema_version(db, "store") == len(store.STEPS)
 
 
+def as_at_step_6(db, *, seen_column):
+    """A database as 0.4.65-0.4.72 left it: the store at step 6, with a
+    saved conversation, and agent_sessions without ``seen`` when it was made
+    before 0.4.59 (#476); ``seen_column``: put back by hand, as some did."""
+    s = Store(db, owns_db=False)
+    s.save_agent_session("old", [{"role": "user", "content": "hi"}], [{"type": "user", "text": "What is x?"}],
+                         started_by="ada", started_by_user="u-ada")
+    if not seen_column:
+        db.query("alter table agent_sessions drop column seen")
+    db.query("update exuvia_schema set version=6 where component='store'")
+    store._prepared.discard(db)
+    assert ("seen" in db.columns("agent_sessions")) == seen_column and schema_version(db, "store") == 6
+    return s
+
+
+def check_seen_after_upgrade(db):
+    s = Store(db, owns_db=False)  # how a project opens it (store.open_store)
+    assert "seen" in db.columns("agent_sessions")
+    assert schema_version(db, "store") == len(store.STEPS)
+    old = s.agent_session("old")
+    assert old["events"] == [{"type": "user", "text": "What is x?"}] and old["seen"] == []
+    assert [c["title"] for c in s.agent_sessions()] == ["What is x?"]
+    seen = [["nodes/x.py", "abc"], ["views/v/App.tsx", None]]
+    s.save_agent_session("old", old["history"], old["events"], seen=seen)
+    s.save_agent_session("new", [], [{"type": "user", "text": "And y?"}], seen=seen[:1])
+    assert s.agent_session("old")["seen"] == seen and s.agent_session("new")["seen"] == seen[:1]
+    # Opening it again changes nothing more.
+    store._prepared.discard(db)
+    Store(db, owns_db=False)
+    assert schema_version(db, "store") == len(store.STEPS) and s.agent_session("old")["seen"] == seen
+
+
+@pytest.mark.parametrize("seen_column", [False, True], ids=["missing", "added-by-hand"])
+def test_a_database_at_step_6_gets_agent_sessions_seen(tmp_path, seen_column):
+    db = SQLiteDatabase(tmp_path / "x.db")
+    as_at_step_6(db, seen_column=seen_column)
+    check_seen_after_upgrade(db)
+
+
+def test_the_seen_step_leaves_a_database_that_has_the_column_alone(tmp_path):
+    db = SQLiteDatabase(tmp_path / "x.db")
+    s = Store(db)  # a new database: step 1 made the column, and step 7 found it
+    s.save_agent_session("a", [], [], seen=[["nodes/x.py", "h"]])
+    store._agent_sessions_add_seen(db)
+    assert s.agent_session("a")["seen"] == [["nodes/x.py", "h"]]
+
+
+@pytest.mark.skipif(not PG_URL, reason="needs EXUVIA_TEST_POSTGRES_URL")
+@pytest.mark.parametrize("seen_column", [False, True], ids=["missing", "added-by-hand"])
+def test_a_postgres_database_at_step_6_gets_agent_sessions_seen(seen_column):
+    admin = PostgresDatabase(PG_URL)
+    schema = f"seen_{uuid.uuid4().hex[:12]}"
+    admin.query(f"create schema {schema}")
+    sep = "&" if "?" in PG_URL else "?"
+    db = PostgresDatabase(f"{PG_URL}{sep}options=-csearch_path%3D{schema}")
+    try:
+        as_at_step_6(db, seen_column=seen_column)
+        check_seen_after_upgrade(db)
+    finally:
+        db.close()
+        admin.query(f"drop schema {schema} cascade")
+        admin.close()
+
+
 def test_agent_mcp_tables_are_versioned_too(tmp_path):
     # A database from before OAuth sign-ins: the column is added once.
     db = SQLiteDatabase(tmp_path / "x.db")

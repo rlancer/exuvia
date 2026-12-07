@@ -412,6 +412,9 @@ def _upgrade_legacy(db: Database) -> None:
 # first (a new one already has it), e.g.
 #   def _runs_add_note(db): "note" in db.columns("runs") or db.query("alter table runs add column note text")
 # A new table or index is one ``create ... if not exists`` from TABLES/INDEXES.
+# Never only in TABLES or _upgrade_legacy: step 1 has already run on every
+# existing database (#476). tests/test_schema_upgrade.py upgrades databases
+# made by earlier releases and fails when one ends up unlike a new one.
 def _add_posts(db: Database) -> None:
     """Step 2: the timeline's posts (timeline.py)."""
     db.query(TABLES["posts"])
@@ -448,8 +451,18 @@ def _add_state_and_publishing(db: Database) -> None:
         db.query(TABLES[table])
 
 
+def _agent_sessions_add_seen(db: Database) -> None:
+    """Step 7: what a conversation's agent last read of each file (agent.py).
+    The column went into the new table and the legacy upgrade in step 1 only
+    (0.4.59), so a database that had run step 1 before then lacked it (#476).
+    tests/test_schema_upgrade.py compares upgraded databases with new ones."""
+    if "seen" not in db.columns("agent_sessions"):
+        db.query("alter table agent_sessions add column seen text")
+
+
 STEPS: tuple[Migration, ...] = (
     _baseline, _add_posts, _runs_add_emails, _add_indexes, _runs_add_cascade_from, _add_state_and_publishing,
+    _agent_sessions_add_seen,
 )
 
 
