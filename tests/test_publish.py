@@ -212,6 +212,32 @@ def test_iceberg_tables_are_made_without_a_staged_create(tmp_path, iceberg, monk
     assert len(rows) == 2 and [f.name for f in tbl.spec().fields] == ["date"]
 
 
+def test_iceberg_tables_with_required_columns(tmp_path, iceberg):
+    """A table another engine made, with required columns (Cloudflare
+    Pipelines makes them so): rows with a value in each are accepted; rows
+    without one fail the publish, naming the column, and change nothing."""
+    import pyarrow as pa
+    from pyiceberg.catalog import load_catalog
+    from pyiceberg.schema import Schema
+    from pyiceberg.types import DoubleType, NestedField, StringType
+
+    cat = load_catalog("lake", **{k: v for k, v in iceberg.items() if k != "kind"})
+    cat.create_namespace("options")
+    cat.create_table(("options", "q"), schema=Schema(
+        NestedField(1, "id", StringType(), required=True),
+        NestedField(2, "v", DoubleType(), required=True),
+        NestedField(3, "note", StringType(), required=False),
+    ))
+    dest = destinations.open_destination("lake", iceberg)
+    ok = pa.table({"id": ["a", "b"], "v": [1.0, 2.0], "note": [None, "x"]})
+    assert dest.publish("options.q", ok.schema, "id", ["a", "b"], iter([ok]))
+    assert cat.load_table(("options", "q")).scan().to_arrow().num_rows == 2
+    bad = pa.table({"id": ["c"], "v": pa.array([None], pa.float64()), "note": ["y"]})
+    with pytest.raises(destinations.DestinationError, match="requires a value in v"):
+        dest.publish("options.q", bad.schema, "id", ["c"], iter([bad]))
+    assert cat.load_table(("options", "q")).scan().to_arrow().num_rows == 2
+
+
 def test_iceberg_leaves_partitions_it_never_wrote(tmp_path, iceberg):
     import datetime as dt
 
