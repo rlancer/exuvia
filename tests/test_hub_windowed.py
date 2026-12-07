@@ -127,9 +127,15 @@ def press_tab(page, times: int, burst: int, back: bool = False) -> None:
                 sent.add(b.post("Input.dispatchKeyEvent", {
                     "type": kind, "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9, "modifiers": 8 if back else 0,
                 }, page.session))
-        deadline = time.monotonic() + 30
+        # Only a guard against a browser that stops answering: a burst is 2 x 4 x BURST_ROWS key
+        # events, each moving focus and a tooltip, and a loaded machine (two suites on 4 CPUs) took
+        # over 30 s for one.
+        deadline = time.monotonic() + 120
         while sent:
-            data = json.loads(b.ws.recv(timeout=max(0.1, deadline - time.monotonic())))
+            try:
+                data = json.loads(b.ws.recv(timeout=max(0.01, deadline - time.monotonic())))
+            except TimeoutError:
+                raise AssertionError(f"the browser left {len(sent)} of a burst's key events unanswered for 120 s") from None
             if "error" in data:
                 raise AssertionError(data["error"])
             sent.discard(data.get("id"))
