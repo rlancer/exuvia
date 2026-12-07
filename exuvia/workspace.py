@@ -144,6 +144,9 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         # as ``{"group": {id, name}, "rows": [decrypted rows]}``, or None
         # outside a group. Set by Hub.get; read for every run.
         self.inherited_env: Callable[[], dict[str, Any] | None] | None = None
+        # On a hub: told when the code or its tags change (backup.py's
+        # note_saved; Hub.get sets it). Called from any thread.
+        self.code_saved: Callable[[], None] | None = None
         self._seal_env_vars()
         self.bus = EventBus()
         # Who has the workbench open, on which node (presence.py).

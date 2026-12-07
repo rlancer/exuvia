@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 from . import auth, hosting
 from .agent_mcp import enabled as agent_mcp_enabled
+from .backup import BackupRefused
 from .envvars import EnvError, public as envvars_public
 from .routes_auth import _auth_method
 from .routes_base import EnvVarReq, _origin
@@ -233,7 +234,7 @@ def _hub_routes(
         require(project, "owner")
         try:
             await hub.delete(project)
-        except StillInUse as e:
+        except (StillInUse, BackupRefused) as e:
             raise HTTPException(409, str(e)) from e
         return {"ok": True}
 

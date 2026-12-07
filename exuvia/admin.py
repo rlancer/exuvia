@@ -220,6 +220,19 @@ def _hosting() -> list[dict[str, Any]]:
     ]
 
 
+def _backup() -> list[dict[str, Any]]:
+    from .backup import DEFAULT_DELAY_S, delay_s, managed_remote
+
+    remote = managed_remote()
+    return [
+        _item("Repository", "EXUVIA_BACKUP_REMOTE", shown_url(remote) if remote else "set on the Backup to git panel",
+              note="Set by the host: the panel cannot change it."),
+        _secret("Token", "EXUVIA_BACKUP_TOKEN", "Used when the panel has no token of its own."),
+        _item("Wait after a save", "EXUVIA_BACKUP_DELAY", f"{delay_s():g} s", is_set=delay_s() != DEFAULT_DELAY_S),
+        _item("Local copy", "EXUVIA_BACKUP_WORK", os.environ.get("EXUVIA_BACKUP_WORK", "").strip() or ".exuvia/backup"),
+    ]
+
+
 def settings(auth_method: str) -> list[dict[str, Any]]:
     """The server's setup, in groups of rows (see the module doc)."""
     return [
@@ -229,4 +242,5 @@ def settings(auth_method: str) -> list[dict[str, Any]]:
         {"title": "The agent", "items": _agent(auth_method)},
         {"title": "Packages and network", "items": _packages()},
         {"title": "Hosting app", "items": _hosting()},
+        {"title": "Backup to git", "items": _backup()},
     ]

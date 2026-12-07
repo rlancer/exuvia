@@ -1191,6 +1191,15 @@ class Store:
         )
         return [_revision(r) for r in rows]
 
+    def code_head(self) -> dict[str, Any]:
+        """The latest revision's id (None: no code saved yet) and every tag
+        with its revision: what changes when the code or its tags do."""
+        latest = self._q(
+            "select id from code_revisions where project=? order by saved_at desc, id desc limit 1", (self.scope,)
+        )
+        tags = self._q("select name, revision from code_tags where project=?", (self.scope,))
+        return {"revision": latest[0]["id"] if latest else None, "tags": tags}
+
     def code_source(self, digest: str) -> str | None:
         """The text with this content hash, if any revision recorded it."""
         rows = self._q("select source from code_blobs where project=? and hash=?", (self.scope, digest))
