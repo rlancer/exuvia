@@ -248,6 +248,10 @@ def test_pushing_from_python_and_from_the_command_line(served, tmp_path):
         exuvia.push(url, "missing", pd.DataFrame({"x": [1]}), token=TOKEN)
     with pytest.raises(PushError, match="plain http"):
         exuvia.push("http://203.0.113.9/p/x", "prices", pd.DataFrame({"x": [1]}), token=TOKEN)
+    # A --url that already ends in /api (a proxy's address for the project's API, say): the error
+    # names the address asked, which the 404 (no UI) or 405 (the workbench's pages) does not.
+    with pytest.raises(PushError, match=r"no exuvia project .*: POST http://127\.0\.0\.1:\d+/api/api/nodes/prices/push answered 40[45]"):
+        exuvia.push(url + "/api", "prices", pd.DataFrame({"x": [1]}), token=TOKEN)
 
 
 # -- several related pushes (#354) -------------------------------------------------------

@@ -345,6 +345,10 @@ def create_app(root: str | Path) -> FastAPI:
 
         @app.get("/{path:path}")
         def spa(path: str) -> FileResponse:
+            # Unknown API routes stay 404s, as on a hub: a client (exuvia mirror,
+            # a script) asking for one gets no page in place of JSON.
+            if path == "api" or path.startswith("api/"):
+                raise HTTPException(404, "not found")
             # Asked for again every time: the page names the build's hashed assets.
             return FileResponse(static_file(STATIC, path) or STATIC / "index.html", headers=NO_CACHE)
 
