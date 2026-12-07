@@ -18,6 +18,8 @@ Selection (``resolve_provider``):
                      PORTKEY_API_KEY · OPENAI_API_KEY
     portkey extras   PORTKEY_BASE_URL (a self-hosted gateway) · PORTKEY_CONFIG ·
                      PORTKEY_PROVIDER · PORTKEY_VIRTUAL_KEY, sent as x-portkey-* headers
+    portkey metadata who asked, per call (``portkey_metadata``): PORTKEY_USER_ID
+                     (uid | email | name) · PORTKEY_SERVICE_USER · PORTKEY_METADATA
 
 Node code calls a model with ``complete()`` and ``run_tools()``; ``model=``
 picks the model for one call, on whichever endpoint the node has. A node does
@@ -363,12 +365,22 @@ REASONING_KEYS = ("reasoning", "reasoning_content")
 
 
 class OpenAICompatProvider:
+    # The project the calls are for, a tag on Portkey (call_headers); the agent sets it.
+    project: str | None = None
+
     def __init__(self, name: str, model: str, base_url: str, api_key: str, headers: dict[str, str] | None = None):
         from openai import AsyncOpenAI
 
         self.name = name
         self.model = model
         self.client = AsyncOpenAI(api_key=api_key, base_url=base_url, default_headers=headers or None)
+
+    def call_options(self) -> dict[str, Any]:
+        """This call's own headers, as ``create()`` takes them: who asked, on
+        Portkey (#478). Read when each request is made, from the turn's
+        context, never kept on the client. Empty when there are none."""
+        headers = call_headers(self.name, self.project)
+        return {"extra_headers": headers} if headers else {}
 
     @property
     def label(self) -> str:
@@ -407,6 +419,7 @@ class OpenAICompatProvider:
                 messages=[{"role": "system", "content": system}, *history],
                 tools=self._tools(tools),
                 stream=True,
+                **self.call_options(),
             )
             async for chunk in stream:
                 if not chunk.choices:
@@ -546,7 +559,82 @@ def portkey_endpoint(model: str | None) -> Endpoint | None:
     # accepts; x-portkey-api-key is the header every gateway version reads.
     headers = {"x-portkey-api-key": key}
     headers.update({h: v for env, h in PORTKEY_HEADERS.items() if (v := os.environ.get(env))})
+    portkey_metadata()  # a mistake in the metadata settings shows when the server starts, not on a call
     return Endpoint("portkey", model, url, key, headers)
+
+
+# Who asked, on every call through Portkey (#478), so its analytics can group
+# requests, tokens and cost by person: the person signed in to the request
+# that started the call, which a background agent turn inherits with the rest
+# of its context (asyncio copies it into the task), so two people's turns at
+# once are never mixed. ``_user`` is the key Portkey's user analytics read.
+PORTKEY_METADATA_HEADER = "x-portkey-metadata"
+PORTKEY_USER_KINDS = ("uid", "email", "name")
+PORTKEY_VALUE_MAX = 128  # characters of a metadata value Portkey keeps
+PORTKEY_OWN_KEYS = ("_user", "user_id_type", "project")  # set by exuvia, not PORTKEY_METADATA
+
+
+def _portkey_tags() -> dict[str, str]:
+    """``PORTKEY_METADATA``: a JSON object of tags every call carries, such as
+    ``{"app": "exuvia", "environment": "prod"}``. Portkey takes strings of at
+    most 128 characters; anything else is a mistake in the setting."""
+    raw = (os.environ.get("PORTKEY_METADATA") or "").strip()
+    if not raw:
+        return {}
+    try:
+        tags = json.loads(raw)
+    except json.JSONDecodeError as e:
+        raise ValueError(f"PORTKEY_METADATA is not JSON: {e}") from None
+    if not isinstance(tags, dict):
+        raise ValueError('PORTKEY_METADATA must be a JSON object, e.g. {"app": "exuvia", "environment": "prod"}')
+    for k, v in tags.items():
+        if k in PORTKEY_OWN_KEYS:
+            raise ValueError(f"PORTKEY_METADATA: {k!r} is set by exuvia for each call"
+                             + (" (PORTKEY_SERVICE_USER names who calls when nobody is signed in)" if k == "_user" else ""))
+        if not isinstance(v, str) or len(v) > PORTKEY_VALUE_MAX:
+            raise ValueError(f"PORTKEY_METADATA: {k!r} must be a string of at most {PORTKEY_VALUE_MAX} characters")
+    return tags
+
+
+def _portkey_user() -> dict[str, str]:
+    """``_user`` and ``user_id_type`` for the call being made: the signed-in
+    person's id of the kind ``PORTKEY_USER_ID`` names (``uid``, the stable id
+    of the user list, by default; ``email``; ``name``, the name records show),
+    or their sign-in name when they have no id of that kind yet. With nobody
+    signed in (a local server, the API token, a share link alone) it is
+    ``PORTKEY_SERVICE_USER`` if set, else no user at all."""
+    kind = (os.environ.get("PORTKEY_USER_ID") or "uid").strip().lower()
+    if kind not in PORTKEY_USER_KINDS:
+        raise ValueError(f"PORTKEY_USER_ID must be one of {' | '.join(PORTKEY_USER_KINDS)}, not {kind!r}")
+    from . import auth
+
+    ident = auth.current()
+    if ident is not None and ident.id:
+        value = {"uid": ident.uid, "email": ident.email, "name": ident.id}[kind]
+        return {"_user": value, "user_id_type": kind} if value else {"_user": ident.id, "user_id_type": "name"}
+    service = (os.environ.get("PORTKEY_SERVICE_USER") or "").strip()
+    return {"_user": service, "user_id_type": "service"} if service else {}
+
+
+def portkey_metadata(project: str | None = None) -> dict[str, str]:
+    """The ``x-portkey-metadata`` of a call made now: ``PORTKEY_METADATA``'s
+    tags, ``project`` when given, and who asked (``_portkey_user``). Read on
+    each call, never kept on a client, so it is always this call's caller.
+    Values longer than Portkey keeps are cut to fit."""
+    meta = _portkey_tags()
+    if project:
+        meta["project"] = project
+    meta.update(_portkey_user())
+    return {k: v[:PORTKEY_VALUE_MAX] for k, v in meta.items()}
+
+
+def call_headers(provider: str, project: str | None = None) -> dict[str, str]:
+    """Headers for one call to ``provider`` beyond its endpoint's own: on
+    Portkey, the call's metadata (``portkey_metadata``); none elsewhere."""
+    if provider != "portkey":
+        return {}
+    meta = portkey_metadata(project)
+    return {PORTKEY_METADATA_HEADER: json.dumps(meta, separators=(",", ":"))} if meta else {}
 
 
 def resolve_endpoint() -> Endpoint | None:
@@ -719,7 +807,8 @@ def complete(
     else:
         import openai
 
-        client = openai.OpenAI(api_key=endpoint.api_key, base_url=endpoint.base_url, default_headers=endpoint.headers or None)
+        client = openai.OpenAI(api_key=endpoint.api_key, base_url=endpoint.base_url,
+                               default_headers={**endpoint.headers, **call_headers(endpoint.provider)} or None)
         messages = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
         limit = {} if timeout is None else {"timeout": timeout}
         try:
@@ -990,7 +1079,8 @@ def _openai_chat(endpoint: Endpoint, system: str | None, max_tokens: int, timeou
     """``_anthropic_chat`` for an OpenAI-compatible endpoint."""
     import openai
 
-    client = openai.OpenAI(api_key=endpoint.api_key, base_url=endpoint.base_url, default_headers=endpoint.headers or None)
+    client = openai.OpenAI(api_key=endpoint.api_key, base_url=endpoint.base_url,
+                           default_headers={**endpoint.headers, **call_headers(endpoint.provider)} or None)
     messages: list[Any] = [{"role": "system", "content": system}] if system else []
     limit = {} if timeout is None else {"timeout": timeout}
 

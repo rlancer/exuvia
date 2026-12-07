@@ -1536,6 +1536,9 @@ class Agent:
         self.active = 0  # chats in flight (a host must not stop the server mid-turn)
         self.running: dict[str, asyncio.Task[None]] = {}  # session -> background turn
         self.provider: Provider | None = resolve_provider()
+        if isinstance(self.provider, OpenAICompatProvider):
+            # Its calls are tagged with the project on Portkey (#478): the hub's id for it, or its folder.
+            self.provider.project = ws.project_id or ws.project.root.name
         # The people's outside MCP servers (agent_mcp.py), set by the server
         # that hosts this agent; None: the agent has exuvia's tools only.
         self.mcp: McpServers | None = None
@@ -2703,6 +2706,7 @@ async def _compact(provider: OpenAICompatProvider, history: list[Any], request: 
                                             "Write the summary of the conversation above."},
             ],
             max_tokens=4000,
+            **provider.call_options(),
         )
         choice = response.choices[0] if response.choices else None
         summary = (choice.message.content or "").strip() if choice else ""

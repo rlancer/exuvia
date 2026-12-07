@@ -4067,6 +4067,9 @@ empty file, stops exuvia with an error.
 | `EXUVIA_NODE_LLM_MODEL` | — | the model a node's call gets on `EXUVIA_NODE_LLM_BASE_URL` when it names none with `model=` |
 | `PORTKEY_BASE_URL` | `https://api.portkey.ai/v1` | a self-hosted Portkey gateway, for the `portkey` provider |
 | `PORTKEY_CONFIG` / `PORTKEY_PROVIDER` / `PORTKEY_VIRTUAL_KEY` | — | sent as `x-portkey-config`, `x-portkey-provider` and `x-portkey-virtual-key` (see "The agent") |
+| `PORTKEY_USER_ID` | `uid` | which id of the person signed in each Portkey call carries as `_user` in `x-portkey-metadata`: `uid` (their id in the user list), `email` or `name` (see "The agent") |
+| `PORTKEY_SERVICE_USER` | — | the `_user` of Portkey calls made with nobody signed in (a local server, the API token); unset, they carry no user |
+| `PORTKEY_METADATA` | — | JSON object of string tags every Portkey call carries, such as `{"app": "exuvia", "environment": "prod"}` |
 | `EXUVIA_AGENT_MCP` | `on` | `off`: the agent uses no outside MCP servers, and `/api/me/mcp` answers 404 (see "The agent") |
 | `EXUVIA_AGENT_MCP_PRIVATE` | off | `1`: the agent's MCP servers may be on private addresses on a server that needs a sign-in or a token |
 | `EXUVIA_DATA_KEY_CONCURRENCY` | 4 | data API queries and node reads one key may have running at once; more answer 429 (`0`: no limit) |
@@ -4196,6 +4199,29 @@ settings, each sent as a gateway header:
   (`x-portkey-virtual-key`).
 - `PORTKEY_BASE_URL`: a self-hosted gateway, such as
   `http://portkey-gateway:8787/v1`.
+
+Each call also says who asked, in `x-portkey-metadata`, so Portkey's
+analytics can group requests, tokens and cost by person and by project. The
+person is whoever signed in to the request that started the agent's turn
+(see "Signed-in users from a proxy"), on every call of that turn, the calls after a tool's
+result included, so two people's turns at once are never mixed; the agent's
+"Filter with a prompt" call carries them the same way.
+
+- `_user`: the person's id of the kind `PORTKEY_USER_ID` names: `uid`
+  (the default, their id in the hub's user list, which stays the same when
+  their name or email changes), `email`, or `name`. Someone without an id of
+  that kind yet is sent by their sign-in name. `user_id_type` says which kind
+  it is (`uid`, `email`, `name`, or `service`).
+- With nobody signed in (a local server, the API token, a share link alone)
+  `_user` is `PORTKEY_SERVICE_USER` if set, and otherwise left out.
+- `project`: the project's id on a hub, or its folder's name.
+- `PORTKEY_METADATA`: tags of your own on every call, as a JSON object of
+  strings, such as `{"app": "exuvia", "environment": "prod"}`. Portkey keeps
+  128 characters of a value; `_user`, `user_id_type` and `project` are
+  exuvia's to set. A mistake in it stops the server at start.
+
+Portkey Enterprise's API-key and workspace metadata win over a call's own
+when they name the same key.
 
 A `PORTKEY_API_KEY` on its own does not turn the agent on: auto-detection
 picks Portkey only once `EXUVIA_MODEL` is set as well.
