@@ -8,7 +8,7 @@
     exuvia status [dir]          print node freshness
     exuvia mcp [dir | --url URL] the agent's tools for MCP clients (Claude Code, Cursor, ...)
     exuvia tool [name] [--url URL] the same tools from a terminal, one call per command (no MCP needed)
-    exuvia mirror <dest>         the project's code history as git commits; --remote / --github push them
+    exuvia mirror <dest>         the project's code history as git commits; --remote / --github push them; --json
     exuvia push NODE FILE [NODE FILE ...] --url URL  upload push nodes' outputs, then cascade once
     exuvia executor              run nodes for a remote control plane (HTTP service)
     exuvia runner --url URL --label L  run a hub's runs_on nodes on this machine (approve code with `runner approve`)
@@ -380,6 +380,9 @@ def cmd_cancel(args: argparse.Namespace) -> None:
 def cmd_mirror(args: argparse.Namespace) -> None:
     from .mirror import LocalSource, MirrorError, RemoteSource, mirror
 
+    # --json: stdout is one JSON line, whatever happens; the lines a run
+    # says along the way (a tag left out, say) go to stderr.
+    say = (lambda line: print(line, file=sys.stderr)) if args.json else print
     dest = Path(args.dest).resolve()
     try:
         if args.url and args.project:
@@ -393,18 +396,29 @@ def cmd_mirror(args: argparse.Namespace) -> None:
             _load_dotenv(root)
             source = LocalSource(root)
         done = mirror(
-            source, dest, branch=args.branch, remote=args.remote, github=args.github, prefix=args.prefix, log=print
+            source, dest, branch=args.branch, remote=args.remote, github=args.github, prefix=args.prefix, log=say
         )
     except MirrorError as e:
+        if args.json:
+            _json_error(str(e))
         raise SystemExit(f"exuvia mirror: {e}") from None
+    except SystemExit as e:  # a .env that names an unreadable secret file, say
+        if args.json and isinstance(e.code, str):
+            _json_error(e.code)
+        raise
+    except Exception as e:
+        if args.json:  # still one line for the caller; the traceback goes to stderr
+            print(json.dumps({"error": f"{type(e).__name__}: {e}"}), flush=True)
+        raise
+    if args.json:
+        print(json.dumps(done), flush=True)
+        return
     if not done["tip"]:
         print(f"nothing to mirror: {source.where} has no code revisions yet")
         return
     # The tip goes with the branch it names, not at the end of the line, where
     # it would read as the commit of whatever came last (a new tag, say).
-    where = f"{args.branch} at {done['tip'][:12]} in {dest}" + (
-        f" under {args.prefix.strip().strip('/')}/" if args.prefix else ""
-    )
+    where = f"{args.branch} at {done['tip'][:12]} in {dest}" + (f" under {done['prefix']}/" if done["prefix"] else "")
     line = f"{done['commits']} new commit{'s' * (done['commits'] != 1)} on {where}" if done["commits"] else (
         f"{where} is up to date"
     )
@@ -415,6 +429,12 @@ def cmd_mirror(args: argparse.Namespace) -> None:
     if done.get("tags_pushed"):
         line += f" ({done['tags_pushed']} pushed)" if done.get("tags") else f"; {done['tags_pushed']} tag{'s' * (done['tags_pushed'] != 1)} pushed"
     print(line)
+
+
+def _json_error(message: str) -> None:
+    """``{"error": message}`` as the one line on stdout, then exit 1."""
+    print(json.dumps({"error": message}), flush=True)
+    raise SystemExit(1)
 
 
 def cmd_runner(args: argparse.Namespace) -> None:
@@ -575,6 +595,9 @@ def main() -> None:
     p.add_argument("--github", metavar="OWNER/NAME",
                    help="push to this GitHub repository through the gh CLI, creating it (private) when missing")
     p.add_argument("--allow-http", action="store_true", help="read from a plain-http address on another machine anyway")
+    p.add_argument("--json", action="store_true",
+                   help='print one JSON line: {"commits", "tip", "revision", "prefix", "pushed", "remote", "tags", '
+                        '"tags_pushed"}, or {"error"} and exit 1')
     p.set_defaults(fn=cmd_mirror)
 
     p = sub.add_parser("executor", help="serve node execution over HTTP")
@@ -594,9 +617,14 @@ def main() -> None:
     p.set_defaults(fn=cmd_secrets_key)
 
     args = ap.parse_args()
-    load_secret_files()
-    if args.cmd != "secrets-key":
-        check_secrets_key()
+    try:
+        load_secret_files()
+        if args.cmd != "secrets-key":
+            check_secrets_key()
+    except SystemExit as e:
+        if args.cmd == "mirror" and args.json and isinstance(e.code, str):
+            _json_error(e.code)  # `mirror --json` answers in JSON, a bad setting too
+        raise
     args.fn(args)
 
 

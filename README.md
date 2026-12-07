@@ -2591,6 +2591,30 @@ exuvia mirror ../sales-code --project .
   included) without starting a server. It mirrors what exuvia has recorded:
   a file edited while no server was running is recorded when one next opens
   the project.
+- `--url` is the project's address, and under it `exuvia mirror` only reads,
+  from three routes: `GET <url>/api/code/revisions?after=<id>&limit=1000`
+  (every revision, oldest first, a page at a time), `GET
+  <url>/api/code/blobs/<hash>` (a saved version's text) and `GET
+  <url>/api/code/tags`, with `Authorization: Bearer <token>` and
+  `X-Exuvia-Origin: mirror`. A proxy in front of a hub need pass on only
+  those. A 404 names the address asked (`GET
+  https://exuvia.example.com/sales/api/code/revisions answered 404`), so a
+  `--url` without its `/p/` or a path the proxy drops shows; without the
+  tags route, a run mirrors no tags and says so.
+- `--json` prints one line of JSON on stdout instead of the sentence, for a
+  script that mirrors many projects:
+  `{"commits": 2, "tip": "<commit>", "revision": "<revision id>", "prefix":
+  "sales", "pushed": true, "remote": "origin", "tags": 1, "tags_pushed": 1}`.
+  `commits` is how many it added, `tip` the branch's commit now (null when
+  it has none), `revision` the newest code revision the branch holds (under
+  `prefix`), added by this run or an earlier one: the project's last
+  `Exuvia-Revision:`. `prefix` is the `--prefix` folder (or null),
+  `pushed` whether it pushed the branch (false when the remote had it
+  already), `remote` where (the address `--github` found), and `tags` and
+  `tags_pushed` the git tags it made and pushed. A project with no code
+  revisions yet gives `commits` 0 and `revision` null. An error prints
+  `{"error": "<why>"}` and exits 1; what a run says on the way (a tag left
+  out) goes to stderr.
 - The destination is made (`git init`) when it is missing or an empty
   folder, with the branch checked out, so the files are there to read. In a
   repository that already exists, the branch's files are updated only if it
@@ -4596,6 +4620,11 @@ route the relay uses), so it works wherever `curl` does. `exuvia tool`,
   `SSL_CERT_FILE` to a PEM bundle to use that instead.
 - When a server cannot be reached, the error names the proxy in use (without
   its password), or says that the certificate was not trusted.
+- A reverse proxy in front of a hub that passes on only some paths: each
+  command's row in the [command line reference](#command-line) names the
+  routes it calls under `--url` (`mirror` only reads three). `exuvia tool`
+  and `exuvia mcp --url` reach every tool, so they need the whole of
+  `<url>/api/`, and on a hub's own address its `/healthz` too.
 
 To tell an agent about it, add a line like this to its instructions
 (`AGENTS.md`, `CLAUDE.md`): *"exuvia's tools: run `uvx exuvia@latest tool
@@ -4619,11 +4648,11 @@ section named after each one has the details.
 | `exuvia backfill [DIR] [NODE…] --param NAME` | replay the graph (or the named nodes) once per value: `--from` / `--to` for a date range (weekdays unless `--every-day`) or `--values A,B`; non-zero exit when a run fails. `--force`, `--with NAME=VALUE` | Run parameters and replays |
 | `exuvia mcp [DIR]` | the agent's tools over MCP on stdio: the project in `DIR`, or `--url URL` to relay to a running server or hub. `--executor URL` | MCP |
 | `exuvia tool [NAME] [INPUT]` | call one of the agent's tools and print its answer, for agents without a working MCP connection: `--url URL` (or `EXUVIA_URL`) or the project in `.`; no `NAME` lists them. `-a KEY=VALUE`, `--schema`, `--json` | When MCP doesn't connect |
-| `exuvia push NODE FILE [NODE FILE…] --url URL` | upload push nodes' outputs (`.parquet`, `.csv`, `.json`) from the machine that has the data; several are pushed, then cascaded once. `--param`, `--note`, `--no-cascade`, `--allow-http` | Push nodes |
+| `exuvia push NODE FILE [NODE FILE…] --url URL` | upload push nodes' outputs (`.parquet`, `.csv`, `.json`) from the machine that has the data; several are pushed, then cascaded once. Calls `POST <url>/api/nodes/<node>/push`, and `POST <url>/api/cascade` for several (or `--no-cascade`). `--param`, `--note`, `--no-cascade`, `--allow-http` | Push nodes |
 | `exuvia runner --url URL --label LABEL` | take the hub's runs of `runs_on` nodes with that label and run them on this machine, once you approve their code; `exuvia runner approve` approves code waiting for it. `--name`, `--once`, `--allow-http` | Runners |
-| `exuvia cancel RUN_ID --url URL` | stop a queued or running run of a running exuvia (a hub project or `exuvia serve`); sends `EXUVIA_API_TOKEN`. `--allow-http` | Stopping a run |
-| `exuvia mirror DEST` | the project's code history as git commits on branch `exuvia` in `DEST`, from `--url URL` or `--project DIR` (default `.`); `--remote REMOTE` or `--github OWNER/NAME` pushes it; `--prefix DIR` puts it under a folder, so one branch holds several projects. `--branch`, `--allow-http` | The history in git |
-| `exuvia env list`, `set`, `rm` | a project's (or, with `--group`, a hub group's; with `--hub`, the hub's) environment variables and secrets, in a folder or over `--url` | Environment variables and secrets |
+| `exuvia cancel RUN_ID --url URL` | stop a queued or running run of a running exuvia (a hub project or `exuvia serve`); sends `EXUVIA_API_TOKEN`. Calls `POST <url>/api/runs/<id>/cancel`. `--allow-http` | Stopping a run |
+| `exuvia mirror DEST` | the project's code history as git commits on branch `exuvia` in `DEST`, from `--url URL` or `--project DIR` (default `.`); `--remote REMOTE` or `--github OWNER/NAME` pushes it; `--prefix DIR` puts it under a folder, so one branch holds several projects; `--json` prints what it did as one line of JSON. Under `--url` it only reads `GET <url>/api/code/revisions`, `/api/code/blobs/<hash>` and `/api/code/tags`. `--branch`, `--allow-http` | The history in git |
+| `exuvia env list`, `set`, `rm` | a project's (or, with `--group`, a hub group's; with `--hub`, the hub's) environment variables and secrets, in a folder or over `--url` (`GET <url>/api/env`, `PUT` and `DELETE <url>/api/env/<name>`; `/api/groups/<id>/env…` with `--group`, `/api/hub/env…` with `--hub`) | Environment variables and secrets |
 | `exuvia executor` | serve node execution over HTTP for a control plane. `--host`, `--port` (8080) | Architecture |
 | `exuvia secrets-key` | print a new key for `EXUVIA_SECRETS_KEY` | Encryption |
 | `exuvia --version` | print the installed version (`exuvia <version>`) and exit 0, with no command or settings needed | Updating exuvia |
