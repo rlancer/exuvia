@@ -32,6 +32,7 @@ import {
   type HubProject,
 } from "./api";
 import { AppAddressesPanel } from "./AdminApps";
+import { GitBackupPanel } from "./AdminBackup";
 import { ApiKeysPanel } from "./AdminKeys";
 import { HubStoragePanel } from "./AdminStorage";
 import { McpPresetsPanel } from "./AgentMcp";
@@ -52,6 +53,7 @@ import { ago } from "./util";
 import {
   IconActivity,
   IconChevronRight,
+  IconCode,
   IconDisk,
   IconDownload,
   IconFolder,
@@ -69,7 +71,7 @@ import {
 import { NarrowSection, useNarrowSection, WIDE_SECTION } from "./narrowSection";
 
 /** The admin page's sections, in the order the admin panel's nav lists them. */
-export type AdminSection = "overview" | "users" | "projects" | "storage" | "keys" | "apps" | "variables" | "mcp" | "backup" | "server";
+export type AdminSection = "overview" | "users" | "projects" | "storage" | "keys" | "apps" | "variables" | "mcp" | "git" | "backup" | "server";
 
 const SECTIONS: Record<AdminSection, { title: string; about: string; icon: ReactNode }> = {
   overview: { title: "Overview", about: "This hub at a glance: its version, and what is on it.", icon: <IconSpark /> },
@@ -96,6 +98,11 @@ const SECTIONS: Record<AdminSection, { title: string; about: string; icon: React
     icon: <IconKey />,
   },
   mcp: { title: "MCP servers", about: "Servers anyone can connect to the built-in agent; nobody has one until they do.", icon: <IconPlug /> },
+  git: {
+    title: "Backup to git",
+    about: "Every project's code, backed up to a git repository a while after it changes.",
+    icon: <IconCode />,
+  },
   backup: { title: "Export and import", about: "Every project with its history and outputs, as one archive.", icon: <IconDownload /> },
   server: {
     title: "Server settings",
@@ -164,6 +171,7 @@ export default function AdminPage() {
     "apps",
     ...(listing?.hub_env ? (["variables"] as const) : []),
     ...(listing?.agent_mcp?.can_edit ? (["mcp"] as const) : []),
+    "git",
     "backup",
     "server",
   ];
@@ -240,6 +248,7 @@ export default function AdminPage() {
             {shown === "apps" && <AppAddressesPanel people={people} self={who?.user?.uid ?? null} />}
             {shown === "variables" && <HubVariablesPanel canEdit />}
             {shown === "mcp" && <McpPresetsPanel />}
+            {shown === "git" && <GitBackupPanel />}
             {shown === "backup" && <Backup onRestored={load} />}
             {shown === "server" && <ServerSettings />}
           </VStack>
