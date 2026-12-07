@@ -22,6 +22,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
 from . import about as about_mod, auth, dataapi, hosting
+from .mirrors import enabled as mirrors_enabled
 from .routes_apps import APP_SCOPE
 from .sharing import LINK_COOKIE, looks_like_link
 from .users import UserStore, looks_like_token
@@ -125,6 +126,8 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
     hosting.check()  # a malformed hosting setting stops the server here, not on a request
     # People's own credentials (agent tokens; data keys in dataapi.py), unless EXUVIA_TOKENS=off.
     tokens = users is not None and hosting.tokens_enabled()
+    # Each person's own code mirror (mirrors.py), on a hub where people sign in.
+    mirrors = command == "hub" and users is not None and mirrors_enabled()
 
     @app.get("/api/me")
     def me() -> dict[str, Any]:
@@ -132,11 +135,12 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
         the API token (or on a server with no auth). ``auth`` is how this
         server identifies people: ``headers``, ``token`` or ``none``.
         ``tokens``: whether people can make agent tokens and data keys here
-        (/api/me/tokens, /api/data-keys). ``host``: what an app hosting
+        (/api/me/tokens, /api/data-keys); ``mirrors``: whether each person
+        can mirror their code (/api/mirror). ``host``: what an app hosting
         this server adds (hosting.py): a ``home`` link, project ``actions``
         and whether ``project_ids`` are ``chosen`` or ``generated``."""
         ident = auth.current()
-        return {"auth": method, "user": ident.as_dict() if ident else None, "tokens": tokens,
+        return {"auth": method, "user": ident.as_dict() if ident else None, "tokens": tokens, "mirrors": mirrors,
                 "host": hosting.described()}
 
     def token_owner() -> tuple[UserStore, str]:

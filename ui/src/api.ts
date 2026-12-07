@@ -936,6 +936,8 @@ export interface Me {
   } | null;
   /** Whether people can make agent tokens and data keys here (a user list, and EXUVIA_TOKENS not off). */
   tokens?: boolean;
+  /** Whether each person can mirror their own code here (`/api/mirror`: a hub with a user list, EXUVIA_MIRRORS not off). */
+  mirrors?: boolean;
   /** What an app hosting this server adds (exuvia/hosting.py); absent on an older server. */
   host?: HostInfo;
 }
@@ -1498,6 +1500,61 @@ export interface BackupStatus {
   can_edit: boolean;
 }
 
+
+/** One project in a person's own code mirror (`GET /api/mirror`). */
+export type MirrorProject = BackupProject & {
+  /** Their role on it: `owner` or `editor`; null when they can no longer edit it. */
+  role: "owner" | "editor" | null;
+  /** They own it: in the mirror from the start. */
+  owned: boolean;
+  /** They can still edit it: false means it is skipped, its folder kept. */
+  allowed: boolean;
+};
+
+/** The signed-in person's own code mirror (exuvia/mirrors.py): settings (never the token), run state, the projects they can edit. */
+export interface MirrorStatus extends Omit<BackupStatus, "projects" | "token"> {
+  token: "saved" | null;
+  projects: MirrorProject[];
+  /** Whose mirror it is: their user id, null for the operator's. */
+  user: string | null;
+}
+
+/** One person's mirror, as an admin sees every one (`GET /api/admin/mirrors`). */
+export type MirrorOverview = {
+  user: string | null;
+  name: string;
+  email: string | null;
+  remote: string | null;
+  managed: boolean;
+  branch: string;
+  enabled: boolean;
+  projects: number;
+  last_ok_at: number | null;
+  last_run_at: number | null;
+  attention: boolean;
+  last_error: string | null;
+};
+
+/** The signed-in person's own code mirror (`/api/mirror`, not under a project). */
+export const mirrorApi = {
+  status: () => json<MirrorStatus>(sendTo("GET", "/api/mirror")),
+  /** Change the settings; each left out stays (`token: ""` removes the saved one). */
+  configure: (change: { remote?: string; branch?: string; username?: string; token?: string; enabled?: boolean }) =>
+    json<MirrorStatus>(sendTo("PUT", "/api/mirror", change)),
+  /** Forget the repository and the token. */
+  disconnect: () => json<MirrorStatus>(sendTo("DELETE", "/api/mirror")),
+  /** Push every project in the mirror now, and say how it went. */
+  run: () =>
+    json<{ ok: boolean; error: string | null; projects: { id: string; ok: boolean; error: string | null }[] }>(
+      sendTo("POST", "/api/mirror/run", { wait: true }),
+    ),
+  /** Put a project in the mirror, or leave it out. */
+  project: (id: string, change: { included?: boolean; folder?: string }) =>
+    json<MirrorStatus>(sendTo("PATCH", `/api/mirror/projects/${encodeURIComponent(id)}`, change)),
+  /** Where the browser downloads the history of every project you can edit, as one git bundle. */
+  bundleUrl: "/api/mirror/bundle",
+};
+
 /** What the hub's admin page reads beyond the other APIs (`/api/admin/*`, admins only). */
 export const adminApi = {
   settings: () => json<{ groups: { title: string; items: AdminSetting[] }[] }>(sendTo("GET", "/api/admin/settings")),
@@ -1526,6 +1583,8 @@ export const adminApi = {
     json<BackupStatus>(sendTo("PATCH", `/api/admin/backup/projects/${encodeURIComponent(id)}`, change)),
   /** Where the browser downloads every project's history as one git bundle. */
   backupBundleUrl: "/api/admin/backup/bundle",
+  /** Every person's own code mirror: where it goes, how many projects, how it goes. */
+  mirrors: () => json<{ available: boolean; mirrors: MirrorOverview[] }>(sendTo("GET", "/api/admin/mirrors")),
   /** Restore projects from an export: those in it replace same-named ones, the rest stay. */
   importHub: async (file: File) => {
     const res = await fetch("/api/hub/import", { method: "POST", headers: { "Content-Type": "application/gzip" }, body: file });

@@ -38,6 +38,7 @@ from . import _STARTED, __version__, auth, dataapi, hosting, mcp_http, presence,
 from .activity import ActivityStore
 from .apphosts import AppStore, apps_config
 from .backup import Backup, BackupStore
+from .mirrors import Mirrors, enabled as mirrors_enabled
 from .datakeys import DataKeyStore
 from .agent import READ_TOOLS, Agent
 from .project import NODE_NAME
@@ -45,6 +46,7 @@ from .runners import Broker
 from .routes_agent_mcp import _agent_mcp_routes, _open_agent_mcp
 from .routes_apps import APP_SCOPE, _AppHosts, _app_meta, _app_routes
 from .routes_backup import _backup_routes
+from .routes_mirrors import _mirror_routes
 from .routes_auth import _browser_open, _install_common, _operator_or_admin, _token_ok
 from .routes_base import Ctx, _origin
 from .routes_data import data_routes, query_routes
@@ -393,6 +395,9 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
         hub.apps.reserved = apps_cfg.reserved  # the hub's own host's label too
     # Every project's code backed up to a git repository (backup.py).
     hub.backup = Backup(hub, BackupStore(hub.groups.db, scope=hub.groups.scope))
+    # Each person's own mirror of the projects they pick (mirrors.py).
+    if mirrors_enabled():
+        hub.mirrors = Mirrors(hub, hub.groups.db, scope=hub.groups.scope)
 
     def note_use(project: str, need: str) -> None:
         """Who opened (and, needing edit access, changed) the project: the
@@ -461,6 +466,8 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
     async def lifespan(_: FastAPI):
         hub.start()  # the runners every project shares warm now, not at the first run
         hub.backup.start()
+        if hub.mirrors is not None:
+            hub.mirrors.start()
         if SCHEDULER == "internal":
             # Each workspace runs its own schedule loop, so every project
             # with a schedule is loaded, in the background; the others, and
@@ -528,6 +535,7 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
     _group_routes(app, hub, require, role_on)
     _app_routes(app, hub, require, apps_cfg, require_admin)
     _backup_routes(app, hub, is_admin, require_admin)
+    _mirror_routes(app, hub, require_admin)
 
     # The UI: the hub's home page at / (list, create, delete and open
     # projects, through /api/projects) and the workbench, one per project, at

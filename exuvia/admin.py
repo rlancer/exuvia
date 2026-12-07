@@ -233,6 +233,20 @@ def _backup() -> list[dict[str, Any]]:
     ]
 
 
+def _mirrors() -> list[dict[str, Any]]:
+    from .mirrors import MANAGE_URL_ENV, enabled, managed_remote
+
+    remote = managed_remote()
+    manage = os.environ.get(MANAGE_URL_ENV, "").strip()
+    return [
+        _item("People's own mirrors", "EXUVIA_MIRRORS", "on" if enabled() else "off",
+              note="Each person mirrors the projects they can edit to a repository of their own."),
+        _item("Repository", "EXUVIA_MIRROR_REMOTE", shown_url(remote) if remote else "each person's own",
+              note="Set by the host: every mirror goes there, on the branch exuvia."),
+        _item("Where to choose it", "EXUVIA_MIRROR_MANAGE_URL", shown_url(manage) if manage else "none"),
+    ]
+
+
 def settings(auth_method: str) -> list[dict[str, Any]]:
     """The server's setup, in groups of rows (see the module doc)."""
     return [
@@ -243,4 +257,5 @@ def settings(auth_method: str) -> list[dict[str, Any]]:
         {"title": "Packages and network", "items": _packages()},
         {"title": "Hosting app", "items": _hosting()},
         {"title": "Backup to git", "items": _backup()},
+        {"title": "Code mirrors", "items": _mirrors()},
     ]

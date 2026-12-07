@@ -1,5 +1,10 @@
 """Back up every project's code to a git repository, from the hub itself.
 
+This is the hub backup: the admin's low-level backup of the whole hub. Each
+person can also mirror the projects they can edit to a repository of their
+own (mirrors.py); the two run the same way (``GitTarget`` below) and know
+nothing of each other.
+
 An admin gives the hub a repository (an ``https://`` URL, or an SSH one) and
 a branch, on the admin page. From then on the hub runs ``exuvia mirror``
 (mirror.py) for every project into that branch, each project in a folder of
@@ -87,24 +92,20 @@ ATTENTION_AFTER = 3
 IDLE_CHECK_S = 60.0
 ERROR_CHARS = 2000
 TOKEN_USER = "x-access-token"
+# What git runs with, always: never a prompt for a credential.
+NO_PROMPT = {"GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "", "SSH_ASKPASS": ""}
 
 FOLDER = re.compile(r"[^A-Za-z0-9_-]+")
 USERNAME = re.compile(r"^[A-Za-z0-9._@+-]{1,100}$")
 
-TABLES = {
-    "backup_settings": """create table if not exists backup_settings (
-    scope text not null default '' primary key,
-    remote text,                   -- null: none yet, or EXUVIA_BACKUP_REMOTE's
+_SETTINGS_COLS = """remote text,                   -- null: none yet, or the host's (EXUVIA_*_REMOTE)
     branch text not null,
     username text,                 -- for the token; default x-access-token
     token text,                    -- sealed with the hub's keyring
     enabled integer not null default 0,
     updated_at double precision not null,
-    updated_by text
-)""",
-    "backup_projects": """create table if not exists backup_projects (
-    scope text not null default '',
-    project text not null,
+    updated_by text"""
+_PROJECT_COLS = """project text not null,
     folder text not null,          -- given once, never changed after its first backup
     included integer not null default 1,
     head text,                     -- the code and tags last backed up (head_key)
@@ -113,18 +114,28 @@ TABLES = {
     ok integer,                    -- the last attempt's outcome (null: none yet)
     error text,
     attempted_at double precision,
-    deleted_at double precision,   -- the project is gone; its folder stays its own
-    primary key (scope, project)
-)""",
-    "backup_state": """create table if not exists backup_state (
-    scope text not null default '' primary key,
-    pending_since double precision,
+    deleted_at double precision"""   # the project is gone; its folder stays its own
+_STATE_COLS = """pending_since double precision,
     due_at double precision,
     failures integer not null default 0,
     last_run_at double precision,
     last_ok_at double precision,
     last_error text,
-    tip text
+    tip text"""
+
+TABLES = {
+    "backup_settings": f"""create table if not exists backup_settings (
+    scope text not null default '' primary key,
+    {_SETTINGS_COLS}
+)""",
+    "backup_projects": f"""create table if not exists backup_projects (
+    scope text not null default '',
+    {_PROJECT_COLS},
+    primary key (scope, project)
+)""",
+    "backup_state": f"""create table if not exists backup_state (
+    scope text not null default '' primary key,
+    {_STATE_COLS}
 )""",
 }
 INDEXES = ("create unique index if not exists backup_projects_folder on backup_projects(scope, folder)",)
@@ -155,21 +166,23 @@ def env_token() -> str | None:
     return os.environ.get(TOKEN_ENV, "").strip() or None
 
 
-def check_remote(remote: str) -> str:
-    """A repository URL the admin page may set: ``https://host/path`` with
-    no credential in it, or SSH (``ssh://`` or ``git@host:path``)."""
+def check_remote(remote: str, *, ssh: bool = True) -> str:
+    """A repository URL a page may set: ``https://host/path`` with no
+    credential in it, or (``ssh``) an SSH one (``ssh://`` or ``git@host:path``)."""
     r = remote.strip()
     if not r or len(r) > 500 or any(c.isspace() for c in r) or r.startswith("-"):
         raise BackupError("the repository is a URL like https://github.com/you/workflows-backup.git")
     if r.startswith("https://"):
         host = r[len("https://"):].split("/", 1)[0]
         if "@" in host:
-            raise BackupError("put the token in the token field, not in the URL: the URL is shown to every admin")
+            raise BackupError("put the token in the token field, not in the URL: the URL is shown on the page")
         if not host or "/" not in r[len("https://"):]:
             raise BackupError(f"not a repository URL: {r}")
         return r
-    if r.startswith("ssh://") or re.fullmatch(r"[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[^:].*", r):
+    if ssh and (r.startswith("ssh://") or re.fullmatch(r"[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[^:].*", r)):
         return r
+    if not ssh:
+        raise BackupError("the repository must be an https:// URL (your token goes in the token field)")
     raise BackupError("the repository must be an https:// or SSH URL (http:// would send the token in the clear)")
 
 
@@ -178,6 +191,20 @@ def check_branch(branch: str) -> str:
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}", b) or ".." in b or b.endswith((".", "/", ".lock")):
         raise BackupError(f"not a branch name: {branch!r}")
     return b
+
+
+def check_username(username: str) -> str | None:
+    u = username.strip()
+    if u and not USERNAME.fullmatch(u):
+        raise BackupError("the user name has letters, digits and . _ @ + - only")
+    return u or None
+
+
+def check_token(token: str) -> str:
+    t = token.strip()
+    if any(c.isspace() for c in t) or len(t) > 1000:
+        raise BackupError("that does not look like a token")
+    return t
 
 
 def folder_for(name: str, taken: set[str]) -> str:
@@ -198,6 +225,16 @@ def head_key(store: Any) -> str:
     head = store.code_head()
     tags = ",".join(f"{t['name']}={t['revision']}" for t in sorted(head["tags"], key=lambda t: t["name"]))
     return f"{head['revision'] or ''}|{tags}"
+
+
+def token_header(user: str | None, token: str) -> dict[str, str]:
+    """``token`` as an Authorization header for git's processes (environment only)."""
+    basic = base64.b64encode(f"{user or TOKEN_USER}:{token}".encode()).decode()
+    return {
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "http.extraHeader",
+        "GIT_CONFIG_VALUE_0": f"Authorization: Basic {basic}",
+    }
 
 
 class StoreSource:
@@ -223,72 +260,90 @@ class StoreSource:
         return self.store.code_tags()
 
 
-class BackupStore(HubRecordStore):
-    TABLES, INDEXES = TABLES, INDEXES
-    ARCHIVE_WHAT = "backup settings"
+class TargetStore(HubRecordStore):
+    """A git target's records: its settings, each project's folder and last
+    push, and the run state, in three tables named ``<PREFIX>_settings``,
+    ``_projects`` and ``_state``. ``KEY`` are the columns that pick this
+    target's rows (the hub's ``scope``, and a person's ``user_id`` for a
+    mirror); ``key`` their values."""
+
+    PREFIX = ""
+    KEY: tuple[str, ...] = ("scope",)
+
+    @property
+    def key(self) -> tuple[Any, ...]:
+        return (self.scope,)
+
+    def _where(self, extra: str = "") -> str:
+        return " and ".join([*(f"{c}=?" for c in self.KEY), *([extra] if extra else [])])
+
+    def _insert(self, table: str, cols: tuple[str, ...], values: tuple[Any, ...]) -> None:
+        names = (*self.KEY, *cols)
+        self._q(
+            f"insert into {self.PREFIX}_{table} ({', '.join(names)}) values ({', '.join('?' * len(names))})",
+            (*self.key, *values),
+        )
 
     # -- settings ------------------------------------------------------------------
     def settings(self) -> dict[str, Any] | None:
-        rows = self._q("select * from backup_settings where scope=?", (self.scope,))
+        rows = self._q(f"select * from {self.PREFIX}_settings where {self._where()}", self.key)
         return rows[0] if rows else None
 
     def put_settings(self, values: dict[str, Any], by: str | None, now: float) -> None:
         current = self.settings() or {"remote": None, "branch": BRANCH, "username": None, "token": None, "enabled": 0}
         row = {**{k: current[k] for k in ("remote", "branch", "username", "token", "enabled")}, **values}
         with self.db.transaction():
-            self._q("delete from backup_settings where scope=?", (self.scope,))
-            self._q(
-                "insert into backup_settings (scope, remote, branch, username, token, enabled, updated_at, updated_by) "
-                "values (?, ?, ?, ?, ?, ?, ?, ?)",
-                (self.scope, row["remote"], row["branch"], row["username"], row["token"], int(bool(row["enabled"])), now, by),
+            self._q(f"delete from {self.PREFIX}_settings where {self._where()}", self.key)
+            self._insert(
+                "settings", ("remote", "branch", "username", "token", "enabled", "updated_at", "updated_by"),
+                (row["remote"], row["branch"], row["username"], row["token"], int(bool(row["enabled"])), now, by),
             )
 
     def clear(self) -> None:
         """Forget the repository and the run state. The folders stay given,
-        but every project is backed up again next time."""
+        but every project is pushed again next time."""
         with self.db.transaction():
-            self._q("delete from backup_settings where scope=?", (self.scope,))
-            self._q("delete from backup_state where scope=?", (self.scope,))
+            self._q(f"delete from {self.PREFIX}_settings where {self._where()}", self.key)
+            self._q(f"delete from {self.PREFIX}_state where {self._where()}", self.key)
             self.clear_heads()
 
     def clear_heads(self) -> None:
-        """Every project is backed up again next time (another repository or branch)."""
+        """Every project is pushed again next time (another repository or branch)."""
         self._q(
-            "update backup_projects set head=null, revision=null, commit_sha=null, ok=null, error=null, "
-            "attempted_at=null where scope=?",
-            (self.scope,),
+            f"update {self.PREFIX}_projects set head=null, revision=null, commit_sha=null, ok=null, error=null, "
+            f"attempted_at=null where {self._where()}",
+            self.key,
         )
 
     # -- projects ------------------------------------------------------------------
     def projects(self) -> dict[str, dict[str, Any]]:
-        return {r["project"]: r for r in self._q("select * from backup_projects where scope=?", (self.scope,))}
+        return {r["project"]: r for r in self._q(f"select * from {self.PREFIX}_projects where {self._where()}", self.key)}
 
-    def ensure(self, projects: list[tuple[str, str]]) -> dict[str, dict[str, Any]]:
-        """Each of ``projects`` (id, name) with its row, a folder given to a new one."""
+    def ensure(self, projects: list[tuple[str, str, bool]]) -> dict[str, dict[str, Any]]:
+        """Each of ``projects`` (id, name, included at first) with its row, a
+        folder given to a new one."""
         rows = self.projects()
-        missing = [(pid, name) for pid, name in projects if pid not in rows or rows[pid]["deleted_at"] is not None]
+        missing = [p for p in projects if p[0] not in rows or rows[p[0]]["deleted_at"] is not None]
         if missing:
             with self.db.transaction():
                 taken = {r["folder"] for r in self.projects().values()}
-                for pid, name in missing:
+                for pid, name, included in missing:
                     if pid in rows:  # deleted, and a project of that id made again: a folder of its own
-                        self._q("delete from backup_projects where scope=? and project=?", (self.scope, pid))
+                        self._q(f"delete from {self.PREFIX}_projects where {self._where('project=?')}", (*self.key, pid))
                     folder = folder_for(name, taken)
                     taken.add(folder)
-                    self._q(
-                        "insert into backup_projects (scope, project, folder, included) values (?, ?, ?, 1)",
-                        (self.scope, pid, folder),
-                    )
+                    self._insert("projects", ("project", "folder", "included"), (pid, folder, int(included)))
             rows = self.projects()
-        return {pid: rows[pid] for pid, _ in projects}
+        return {p[0]: rows[p[0]] for p in projects}
 
     def set_project(self, project: str, *, included: bool | None = None, folder: str | None = None) -> None:
         row = self.projects().get(project)
         if row is None or row["deleted_at"] is not None:
             raise KeyError(project)
+        where = self._where("project=?")
         if folder is not None and folder != row["folder"]:
             if row["revision"] is not None:
-                raise BackupError("a folder stays as it is once the project is backed up into it")
+                raise BackupError("a folder stays as it is once the project is pushed into it")
             try:
                 checked = check_prefix(folder)
             except MirrorError as e:
@@ -297,31 +352,32 @@ class BackupStore(HubRecordStore):
                 raise BackupError("a folder is one folder name, like sales")
             if any(r["folder"] == checked for p, r in self.projects().items() if p != project):
                 raise BackupError(f"the folder {checked} is another project's")
-            self._q("update backup_projects set folder=? where scope=? and project=?", (checked, self.scope, project))
+            self._q(f"update {self.PREFIX}_projects set folder=? where {where}", (checked, *self.key, project))
         if included is not None:
-            self._q("update backup_projects set included=? where scope=? and project=?", (int(included), self.scope, project))
+            self._q(f"update {self.PREFIX}_projects set included=? where {where}", (int(included), *self.key, project))
 
     def record(self, project: str, *, ok: bool, head: str | None, revision: str | None, commit: str | None,
                error: str | None, now: float) -> None:
+        where = self._where("project=?")
         if ok:
             self._q(
-                "update backup_projects set ok=1, error=null, head=?, revision=coalesce(?, revision), "
-                "commit_sha=coalesce(?, commit_sha), attempted_at=? where scope=? and project=?",
-                (head, revision, commit, now, self.scope, project),
+                f"update {self.PREFIX}_projects set ok=1, error=null, head=?, revision=coalesce(?, revision), "
+                f"commit_sha=coalesce(?, commit_sha), attempted_at=? where {where}",
+                (head, revision, commit, now, *self.key, project),
             )
         else:
             self._q(
-                "update backup_projects set ok=0, error=?, attempted_at=? where scope=? and project=?",
-                ((error or "the backup failed")[-ERROR_CHARS:], now, self.scope, project),
+                f"update {self.PREFIX}_projects set ok=0, error=?, attempted_at=? where {where}",
+                ((error or "the push failed")[-ERROR_CHARS:], now, *self.key, project),
             )
 
     def forget_project(self, project: str, now: float) -> None:
         """The project is deleted: its folder stays taken."""
-        self._q("update backup_projects set deleted_at=? where scope=? and project=?", (now, self.scope, project))
+        self._q(f"update {self.PREFIX}_projects set deleted_at=? where {self._where('project=?')}", (now, *self.key, project))
 
     # -- run state -----------------------------------------------------------------
     def state(self) -> dict[str, Any]:
-        rows = self._q("select * from backup_state where scope=?", (self.scope,))
+        rows = self._q(f"select * from {self.PREFIX}_state where {self._where()}", self.key)
         return rows[0] if rows else {
             "pending_since": None, "due_at": None, "failures": 0, "last_run_at": None,
             "last_ok_at": None, "last_error": None, "tip": None,
@@ -331,11 +387,14 @@ class BackupStore(HubRecordStore):
         row = {**self.state(), **values}
         cols = ("pending_since", "due_at", "failures", "last_run_at", "last_ok_at", "last_error", "tip")
         with self.db.transaction():
-            self._q("delete from backup_state where scope=?", (self.scope,))
-            self._q(
-                f"insert into backup_state (scope, {', '.join(cols)}) values (?{', ?' * len(cols)})",
-                (self.scope, *(row[c] for c in cols)),
-            )
+            self._q(f"delete from {self.PREFIX}_state where {self._where()}", self.key)
+            self._insert("state", cols, tuple(row[c] for c in cols))
+
+
+class BackupStore(TargetStore):
+    TABLES, INDEXES = TABLES, INDEXES
+    ARCHIVE_WHAT = "backup settings"
+    PREFIX = "backup"
 
 
 @dataclass
@@ -345,68 +404,77 @@ class Outcome:
     projects: list[dict[str, Any]]
 
 
-class Backup:
-    """The hub's backup: settings, the run loop and its state. ``hub`` gives
-    the projects (``ids``, ``project_name``, ``_ctxs``) and the keyring."""
+class GitTarget:
+    """One repository and branch the hub pushes projects' code to, and the
+    run of it: the hub backup (``Backup``) or one person's mirror
+    (mirrors.Mirror). A subclass says where to, with what credential, and
+    which projects (``candidates``, ``allowed``); the rest is here."""
 
-    def __init__(self, hub: Any, store: BackupStore, work: Path | None = None):
+    WORK_PREFIX = ""
+
+    def __init__(self, hub: Any, store: TargetStore, work: Path):
         self.hub = hub
         self.store = store
-        configured = os.environ.get(WORK_ENV, "").strip()
-        self.work = Path(configured) if configured else (work or hub.root / WORK_REL)
-        self._task: asyncio.Task[None] | None = None
-        self._loop: asyncio.AbstractEventLoop | None = None
-        self._wake: asyncio.Event | None = None
+        self.work = work
         self._run_lock = asyncio.Lock()
         self._sync_lock = threading.Lock()
         self.running = False
+        # Wakes the loop that runs this target (Scheduler.poke), once it runs.
+        self.poke: Callable[[], None] = lambda: None
+
+    # -- what a subclass says ---------------------------------------------------------
+    def remote(self, settings: dict[str, Any] | None = None) -> str | None:
+        raise NotImplementedError
+
+    def branch(self, settings: dict[str, Any] | None) -> str:
+        return (settings or {}).get("branch") or BRANCH
+
+    def token(self, settings: dict[str, Any] | None) -> str | None:
+        raise NotImplementedError
+
+    def base_env(self) -> dict[str, str]:
+        """What every git process of a run gets, before the credential."""
+        return dict(NO_PROMPT)
+
+    def candidates(self) -> list[tuple[str, str, bool]]:
+        """The projects this target may push (id, name, included by default)."""
+        raise NotImplementedError
+
+    def allowed(self, project_id: str) -> bool:
+        """Whether a project may be pushed now (checked at every run)."""
+        return True
+
+    def label(self) -> str:
+        return "the backup"
 
     # -- settings ------------------------------------------------------------------
-    def remote(self, settings: dict[str, Any] | None = None) -> str | None:
-        managed = managed_remote()
-        if managed:
-            return managed
-        settings = self.store.settings() if settings is None else settings
-        return settings["remote"] if settings else None
-
     def enabled(self, settings: dict[str, Any] | None = None) -> bool:
         settings = self.store.settings() if settings is None else settings
         return bool(settings and settings["enabled"] and self.remote(settings))
 
-    def configure(self, *, remote: str | None = None, branch: str | None = None, username: str | None = None,
-                  token: str | None = None, enabled: bool | None = None, by: str | None = None) -> None:
-        """Change the settings; a value left None stays as it is. ``token``
-        "" removes the saved one, ``username`` "" goes back to the default."""
-        values: dict[str, Any] = {}
-        current = self.store.settings()
-        if remote is not None:
-            if managed_remote():
-                raise BackupError(f"this hub's host sets where backups go ({REMOTE_ENV})")
-            values["remote"] = check_remote(remote) if remote.strip() else None
-        if branch is not None:
-            values["branch"] = check_branch(branch)
-        if username is not None:
-            u = username.strip()
-            if u and not USERNAME.fullmatch(u):
-                raise BackupError("the user name has letters, digits and . _ @ + - only")
-            values["username"] = u or None
-        if token is not None:
-            t = token.strip()
-            if any(c.isspace() for c in t) or len(t) > 1000:
-                raise BackupError("that does not look like a token")
-            values["token"] = self.hub.keyring.seal(t) if t else None
-        if enabled is not None:
-            values["enabled"] = enabled
-        merged = {**(current or {"remote": None, "branch": BRANCH, "enabled": 0}), **values}
-        if merged.get("enabled") and not (managed_remote() or merged.get("remote")):
-            raise BackupError("give the repository to back up to first")
+    def git_env(self, settings: dict[str, Any] | None) -> dict[str, str]:
+        """The environment of the git processes of a run: no prompt, and the
+        token, if any, as an Authorization header for this run only."""
+        env = self.base_env()
+        token = self.token(settings)
+        if token:
+            extra = token_header((settings or {}).get("username"), token)
+            n = int(env.get("GIT_CONFIG_COUNT", "0"))
+            env["GIT_CONFIG_COUNT"] = str(n + 1)
+            env[f"GIT_CONFIG_KEY_{n}"] = extra["GIT_CONFIG_KEY_0"]
+            env[f"GIT_CONFIG_VALUE_{n}"] = extra["GIT_CONFIG_VALUE_0"]
+        return env
+
+    def _saved(self, values: dict[str, Any], current: dict[str, Any] | None, enabled: bool | None,
+               by: str | None) -> None:
+        """Store changed settings; a new repository or branch pushes everything again."""
         moved = current is not None and (
             ("remote" in values and values["remote"] != current["remote"])
             or ("branch" in values and values["branch"] != current["branch"])
         )
         self.store.put_settings(values, by, time.time())
         if moved:
-            # Another repository or branch has none of it: back up every project.
+            # Another repository or branch has none of it: push every project.
             self.store.clear_heads()
         if self.enabled():
             self.mark_pending(due_now=enabled is True or moved)
@@ -414,51 +482,12 @@ class Backup:
     def disconnect(self) -> None:
         self.store.clear()
 
-    def _token(self, settings: dict[str, Any] | None) -> str | None:
-        if managed_remote():
-            return None  # the host's proxy authorizes
-        if settings and settings["token"]:
-            return self.hub.keyring.open(settings["token"])
-        return env_token()
-
-    def git_env(self, settings: dict[str, Any] | None) -> dict[str, str]:
-        """The environment of the git processes of a run: no prompt, and the
-        token, if any, as an Authorization header for this run only."""
-        env = {"GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "", "SSH_ASKPASS": ""}
-        token = self._token(settings)
-        if token:
-            user = (settings or {}).get("username") or TOKEN_USER
-            basic = base64.b64encode(f"{user}:{token}".encode()).decode()
-            env |= {
-                "GIT_CONFIG_COUNT": "1",
-                "GIT_CONFIG_KEY_0": "http.extraHeader",
-                "GIT_CONFIG_VALUE_0": f"Authorization: Basic {basic}",
-            }
-        return env
-
-    # -- what the admin page shows -----------------------------------------------------
-    def status(self) -> dict[str, Any]:
-        settings = self.store.settings()
+    def _status(self, projects: list[dict[str, Any]], settings: dict[str, Any] | None) -> dict[str, Any]:
         state = self.store.state()
-        rows = self.store.ensure([(pid, self.hub.project_name(pid)) for pid in self.hub.ids()])
-        projects = [
-            {
-                "id": pid, "name": self.hub.project_name(pid), "folder": r["folder"], "included": bool(r["included"]),
-                "ok": None if r["ok"] is None else bool(r["ok"]), "error": r["error"], "revision": r["revision"],
-                "commit": r["commit_sha"], "attempted_at": r["attempted_at"],
-                "folder_fixed": r["revision"] is not None,
-            }
-            for pid, r in rows.items()
-        ]
-        managed = managed_remote()
         return {
             "enabled": self.enabled(settings),
-            "remote": None if managed else (settings or {}).get("remote"),
-            "managed": managed is not None,
-            "manage_url": os.environ.get(MANAGE_URL_ENV, "").strip() or None,
-            "branch": (settings or {}).get("branch") or BRANCH,
+            "branch": self.branch(settings),
             "username": (settings or {}).get("username"),
-            "token": "saved" if settings and settings["token"] else ("environment" if env_token() and not managed else None),
             "pending": state["due_at"] is not None,
             "due_at": state["due_at"],
             "running": self.running,
@@ -472,14 +501,22 @@ class Backup:
             "git": find("git") is not None,
         }
 
+    @staticmethod
+    def _project_row(pid: str, name: str, r: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "id": pid, "name": name, "folder": r["folder"], "included": bool(r["included"]),
+            "ok": None if r["ok"] is None else bool(r["ok"]), "error": r["error"], "revision": r["revision"],
+            "commit": r["commit_sha"], "attempted_at": r["attempted_at"], "folder_fixed": r["revision"] is not None,
+        }
+
     # -- when -----------------------------------------------------------------------------
     def note_saved(self, project_id: str) -> None:
-        """A project's code or tags changed (any thread): a backup is due in a while."""
+        """A project's code or tags changed (any thread): a push is due in a while."""
         try:
             if self.enabled():
                 self.mark_pending()
-        except Exception as e:  # noqa: BLE001 - a save never fails because of the backup
-            print(f"exuvia: backup: could not note a save of {project_id}: {e}", file=sys.stderr)
+        except Exception as e:  # noqa: BLE001 - a save never fails because of a push
+            print(f"exuvia: {self.label()}: could not note a save of {project_id}: {e}", file=sys.stderr)
 
     def mark_pending(self, due_now: bool = False) -> None:
         now = time.time()
@@ -490,59 +527,34 @@ class Backup:
             self.store.put_state(pending_since=now, due_at=now + delay_s())
         else:
             return
-        self._poke()
-
-    def _poke(self) -> None:
-        loop, wake = self._loop, self._wake
-        if loop is not None and wake is not None and not loop.is_closed():
-            loop.call_soon_threadsafe(wake.set)
+        self.poke()
 
     def due_at(self) -> float | None:
-        """When the pending backup runs (None: none pending), for a host that
+        """When the pending push runs (None: none pending), for a host that
         stops an idle hub and has to wake it for this."""
         return self.store.state()["due_at"] if self.enabled() else None
 
-    def start(self) -> None:
-        if self._task is None:
-            self._loop = asyncio.get_running_loop()
-            self._wake = asyncio.Event()
-            self._task = asyncio.create_task(self._run_forever())
-
-    async def close(self) -> None:
-        if self._task is not None:
-            self._task.cancel()
-            await asyncio.gather(self._task, return_exceptions=True)
-            self._task = None
-
-    async def _run_forever(self) -> None:
-        assert self._wake is not None
-        while True:
-            due = await asyncio.to_thread(self.due_at)
-            now = time.time()
-            if due is not None and due <= now:
-                try:
-                    await self.run()
-                except Exception as e:  # noqa: BLE001 - the loop goes on; run() records what it can
-                    print(f"exuvia: backup failed: {type(e).__name__}: {e}", file=sys.stderr)
-                continue
-            wait = IDLE_CHECK_S if due is None else min(IDLE_CHECK_S, max(0.0, due - now))
-            self._wake.clear()
-            try:
-                await asyncio.wait_for(self._wake.wait(), timeout=wait)
-            except asyncio.TimeoutError:
-                pass
-
     # -- a run ----------------------------------------------------------------------------
     async def run(self, only: list[str] | None = None, *, force: bool = False) -> Outcome:
-        """Back up the projects whose code changed since their last backup
+        """Push the projects whose code changed since their last push
         (``only``: those, ``force``: even unchanged). With ``only``, the
-        pending backup of the others stays pending."""
+        pending push of the others stays pending."""
         async with self._run_lock:
             self.running = True
             try:
                 return await asyncio.to_thread(self._run_sync, only, force)
             finally:
                 self.running = False
+
+    def failed(self, message: str) -> None:
+        """A run stopped by something it did not expect: tried again later, as a failure."""
+        now = time.time()
+        state = self.store.state()
+        failures = state["failures"] + 1
+        self.store.put_state(
+            pending_since=state["pending_since"] or now, due_at=now + BACKOFF_S[min(failures, len(BACKOFF_S)) - 1],
+            failures=failures, last_run_at=now, last_error=message[-ERROR_CHARS:],
+        )
 
     def _run_sync(self, only: list[str] | None, force: bool) -> Outcome:
         with self._sync_lock:
@@ -554,23 +566,27 @@ class Backup:
                 return Outcome(True, None, [])
             assert settings is not None
             remote = self.remote(settings)
+            branch = self.branch(settings)
             assert remote is not None
-            ids = [pid for pid in self.hub.ids() if only is None or pid in only]
-            rows = self.store.ensure([(pid, self.hub.project_name(pid)) for pid in ids])
+            listed = [c for c in self.candidates() if only is None or c[0] in only]
+            rows = self.store.ensure(listed)
+            todo = [(pid, row) for pid, row in rows.items() if row["included"]]
             results: list[dict[str, Any]] = []
             error: str | None = None
-            try:
-                repo = self._repo(remote, settings["branch"])
-            except (MirrorError, OSError) as e:
-                repo, error = None, str(e)
-            if repo is not None:
-                env = self.git_env(settings)
-                for pid, row in rows.items():
-                    if not row["included"]:
-                        continue
-                    result = self._one(pid, row, repo, remote, settings["branch"], env, force, now)
-                    if result is not None:
-                        results.append(result)
+            if todo:
+                try:
+                    repo = self._repo(remote, branch)
+                except (MirrorError, OSError) as e:
+                    repo, error = None, str(e)
+                if repo is not None:
+                    env = self.git_env(settings)
+                    for pid, row in todo:
+                        # Checked as each one is pushed: access can change while a run goes.
+                        if not self.allowed(pid):
+                            continue
+                        result = self._one(pid, row, repo, remote, branch, env, force, now)
+                        if result is not None:
+                            results.append(result)
             ok = error is None and all(r["ok"] for r in results)
             message = error or "; ".join(f"{r['folder']}: {r['error']}" for r in results if not r["ok"])
             if only is not None:
@@ -593,8 +609,8 @@ class Backup:
 
     def _one(self, pid: str, row: dict[str, Any], repo: Path, remote: str, branch: str, env: dict[str, str],
              force: bool, now: float) -> dict[str, Any] | None:
-        """Back up one project; None when it had nothing new."""
-        with self._project_store(pid) as store:
+        """Push one project; None when it had nothing new."""
+        with project_store(self.hub, pid) as store:
             try:
                 head = head_key(store)
             except Exception as e:  # noqa: BLE001 - an unreadable project is that project's failure
@@ -615,32 +631,189 @@ class Backup:
         self.store.record(pid, ok=ok, head=head, revision=revision, commit=commit, error=error, now=now)
         return {"id": pid, "folder": row["folder"], "ok": ok, "revision": revision, "commit": commit, "error": error}
 
-    @contextmanager
-    def _project_store(self, pid: str) -> Iterator[Any]:
-        ctx = self.hub._ctxs.get(pid)
-        if ctx is not None:
-            yield ctx.ws.store
-            return
-        from .project import Project
-        from .store import open_store
-
-        store = open_store(Project(self.hub.root / pid))
-        try:
-            yield store
-        finally:
-            store.close()
-
     def _repo(self, remote: str, branch: str) -> Path:
-        """The local bare repository for this remote and branch (a cache)."""
+        """The local bare repository for this target's remote and branch (a cache)."""
         if find("git") is None:
-            raise MirrorError("the hub's machine has no git: install it to back up")
-        key = hashlib.sha256(f"{remote}\n{branch}".encode()).hexdigest()[:16]
-        repo = self.work / f"{key}.git"
+            raise MirrorError("the hub's machine has no git: install it to push code")
+        key = hashlib.sha256("\n".join((*map(str, self.store.key[1:]), remote, branch)).encode()).hexdigest()[:16]
+        repo = self.work / f"{self.WORK_PREFIX}{key}.git"
         if not (repo / "HEAD").is_file():
             shutil.rmtree(repo, ignore_errors=True)
             repo.mkdir(parents=True)
-            _init_bare(repo, branch)
+            init_bare(repo, branch)
         return repo
+
+    # -- the download --------------------------------------------------------------------------
+    def bundle(self, log: Callable[[str], None] = lambda _: None) -> tuple[Path, list[str]]:
+        """Every project this target may push (``candidates``, whether in it
+        or left out), its history in its folder on one branch, as a ``git
+        bundle`` file (the caller deletes it), and the projects that could
+        not be added. MirrorError when there is nothing to bundle."""
+        if find("git") is None:
+            raise MirrorError("the hub's machine has no git")
+        settings = self.store.settings()
+        branch = self.branch(settings)
+        rows = self.store.ensure(self.candidates())
+        work = Path(tempfile.mkdtemp(prefix="exuvia-bundle-"))
+        try:
+            repo = work / "repo.git"
+            repo.mkdir()
+            init_bare(repo, branch)
+            failed = []
+            for pid, row in rows.items():
+                with project_store(self.hub, pid) as store:
+                    try:
+                        mirror(StoreSource(store, pid), repo, branch=branch, prefix=row["folder"], log=log)
+                    except MirrorError as e:
+                        log(f"{pid}: {e}")
+                        failed.append(pid)
+            fd, name = tempfile.mkstemp(prefix="exuvia-", suffix=".bundle")
+            os.close(fd)
+            out = Path(name)
+            git = Git(find("git") or "git", repo)
+            if git.sha(f"refs/heads/{branch}") is None:
+                out.unlink(missing_ok=True)
+                raise MirrorError("there is no saved code to put in a bundle yet")
+            git.run("bundle", "create", "-q", str(out), "--all")
+            return out, failed
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
+    def includes(self, project_id: str) -> bool:
+        """Whether a run would push this project now."""
+        row = self.store.projects().get(project_id)
+        return row is not None and row["deleted_at"] is None and bool(row["included"]) and self.allowed(project_id)
+
+    def deleted(self, project_id: str) -> None:
+        self.store.forget_project(project_id, time.time())
+
+
+class Scheduler:
+    """The loop that runs whichever of some targets are due. ``due`` lists
+    them with when each is due (from the database, in a thread); a save
+    wakes the loop at once (``poke``, from any thread)."""
+
+    def __init__(self, due: Callable[[], list[tuple[GitTarget, float]]]):
+        self.due = due
+        self._task: asyncio.Task[None] | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._wake: asyncio.Event | None = None
+
+    def poke(self) -> None:
+        loop, wake = self._loop, self._wake
+        if loop is not None and wake is not None and not loop.is_closed():
+            loop.call_soon_threadsafe(wake.set)
+
+    def start(self) -> None:
+        if self._task is None:
+            self._loop = asyncio.get_running_loop()
+            self._wake = asyncio.Event()
+            self._task = asyncio.create_task(self._run_forever())
+
+    async def close(self) -> None:
+        if self._task is not None:
+            self._task.cancel()
+            await asyncio.gather(self._task, return_exceptions=True)
+            self._task = None
+
+    async def _run_forever(self) -> None:
+        assert self._wake is not None
+        while True:
+            items = await asyncio.to_thread(self.due)
+            now = time.time()
+            ready = [t for t, at in items if at <= now]
+            for target in ready:
+                try:
+                    await target.run()
+                except Exception as e:  # noqa: BLE001 - the loop goes on; the target tries again later
+                    message = f"{type(e).__name__}: {e}"
+                    print(f"exuvia: {target.label()} failed: {message}", file=sys.stderr)
+                    await asyncio.to_thread(target.failed, message)
+            if ready:
+                continue
+            nxt = min((at for _, at in items), default=None)
+            wait = IDLE_CHECK_S if nxt is None else min(IDLE_CHECK_S, max(0.0, nxt - now))
+            self._wake.clear()
+            try:
+                await asyncio.wait_for(self._wake.wait(), timeout=wait)
+            except asyncio.TimeoutError:
+                pass
+
+
+class Backup(GitTarget):
+    """The hub backup: every project, the admin's settings. ``hub`` gives
+    the projects (``ids``, ``project_name``, ``_ctxs``) and the keyring."""
+
+    def __init__(self, hub: Any, store: BackupStore, work: Path | None = None):
+        configured = os.environ.get(WORK_ENV, "").strip()
+        super().__init__(hub, store, Path(configured) if configured else (work or hub.root / WORK_REL))
+        self.scheduler = Scheduler(self._due)
+        self.poke = self.scheduler.poke
+
+    def _due(self) -> list[tuple[GitTarget, float]]:
+        at = self.due_at()
+        return [] if at is None else [(self, at)]
+
+    def start(self) -> None:
+        self.scheduler.start()
+
+    async def close(self) -> None:
+        await self.scheduler.close()
+
+    def remote(self, settings: dict[str, Any] | None = None) -> str | None:
+        managed = managed_remote()
+        if managed:
+            return managed
+        settings = self.store.settings() if settings is None else settings
+        return settings["remote"] if settings else None
+
+    def token(self, settings: dict[str, Any] | None) -> str | None:
+        if managed_remote():
+            return None  # the host's proxy authorizes
+        if settings and settings["token"]:
+            return self.hub.keyring.open(settings["token"])
+        return env_token()
+
+    def candidates(self) -> list[tuple[str, str, bool]]:
+        return [(pid, self.hub.project_name(pid), True) for pid in self.hub.ids()]
+
+    def configure(self, *, remote: str | None = None, branch: str | None = None, username: str | None = None,
+                  token: str | None = None, enabled: bool | None = None, by: str | None = None) -> None:
+        """Change the settings; a value left None stays as it is. ``token``
+        "" removes the saved one, ``username`` "" goes back to the default."""
+        values: dict[str, Any] = {}
+        current = self.store.settings()
+        if remote is not None:
+            if managed_remote():
+                raise BackupError(f"this hub's host sets where backups go ({REMOTE_ENV})")
+            values["remote"] = check_remote(remote) if remote.strip() else None
+        if branch is not None:
+            values["branch"] = check_branch(branch)
+        if username is not None:
+            values["username"] = check_username(username)
+        if token is not None:
+            t = check_token(token)
+            values["token"] = self.hub.keyring.seal(t) if t else None
+        if enabled is not None:
+            values["enabled"] = enabled
+        merged = {**(current or {"remote": None, "branch": BRANCH, "enabled": 0}), **values}
+        if merged.get("enabled") and not (managed_remote() or merged.get("remote")):
+            raise BackupError("give the repository to back up to first")
+        self._saved(values, current, enabled, by)
+
+    # -- what the admin page shows -----------------------------------------------------
+    def status(self) -> dict[str, Any]:
+        settings = self.store.settings()
+        rows = self.store.ensure(self.candidates())
+        projects = [self._project_row(pid, self.hub.project_name(pid), r) for pid, r in rows.items()]
+        managed = managed_remote()
+        return {
+            **self._status(projects, settings),
+            "remote": None if managed else (settings or {}).get("remote"),
+            "managed": managed is not None,
+            "manage_url": os.environ.get(MANAGE_URL_ENV, "").strip() or None,
+            "token": "saved" if settings and settings["token"] else ("environment" if env_token() and not managed else None),
+        }
 
     # -- before a project is deleted ------------------------------------------------------------
     async def final(self, project_id: str) -> None:
@@ -659,46 +832,25 @@ class Backup:
                 "or leave the project out of it on the admin page, then delete it"
             )
 
-    def deleted(self, project_id: str) -> None:
-        self.store.forget_project(project_id, time.time())
 
-    # -- the download --------------------------------------------------------------------------
-    def bundle(self, log: Callable[[str], None] = lambda _: None) -> tuple[Path, list[str]]:
-        """Every project's history, each in its folder on one branch, as a
-        ``git bundle`` file (the caller deletes it), and the projects that
-        could not be added. MirrorError when there is nothing to bundle."""
-        if find("git") is None:
-            raise MirrorError("the hub's machine has no git")
-        settings = self.store.settings()
-        branch = (settings or {}).get("branch") or BRANCH
-        ids = self.hub.ids()
-        rows = self.store.ensure([(pid, self.hub.project_name(pid)) for pid in ids])
-        work = Path(tempfile.mkdtemp(prefix="exuvia-bundle-"))
-        try:
-            repo = work / "repo.git"
-            repo.mkdir()
-            _init_bare(repo, branch)
-            failed = []
-            for pid, row in rows.items():
-                with self._project_store(pid) as store:
-                    try:
-                        mirror(StoreSource(store, pid), repo, branch=branch, prefix=row["folder"], log=log)
-                    except MirrorError as e:
-                        log(f"{pid}: {e}")
-                        failed.append(pid)
-            fd, name = tempfile.mkstemp(prefix="exuvia-", suffix=".bundle")
-            os.close(fd)
-            out = Path(name)
-            git = Git(find("git") or "git", repo)
-            if git.sha(f"refs/heads/{branch}") is None:
-                out.unlink(missing_ok=True)
-                raise MirrorError("there is no saved code to put in a bundle yet")
-            git.run("bundle", "create", "-q", str(out), "--all")
-            return out, failed
-        finally:
-            shutil.rmtree(work, ignore_errors=True)
+@contextmanager
+def project_store(hub: Any, pid: str) -> Iterator[Any]:
+    """A project's store: the open one when the project is loaded, else one
+    opened for this and closed after."""
+    ctx = hub._ctxs.get(pid)
+    if ctx is not None:
+        yield ctx.ws.store
+        return
+    from .project import Project
+    from .store import open_store
+
+    store = open_store(Project(hub.root / pid))
+    try:
+        yield store
+    finally:
+        store.close()
 
 
-def _init_bare(repo: Path, branch: str) -> None:
+def init_bare(repo: Path, branch: str) -> None:
     subprocess.run([find("git") or "git", "init", "-q", "--bare", "-b", branch, str(repo)], check=True,
                    capture_output=True)

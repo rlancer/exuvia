@@ -123,6 +123,9 @@ class Hub:
         # Every project's code backed up to a git repository (backup.py; set
         # by create_hub_app).
         self.backup: Any = None
+        # Each person's own mirror of the projects they pick (mirrors.py; set
+        # by create_hub_app unless EXUVIA_MIRRORS=off).
+        self.mirrors: Any = None
         self.keyring = envvars.Keyring(self.root / ".exuvia")
         # The runs of runs_on nodes, waiting for or held by runners on
         # people's machines, for every project (runners.py).
@@ -203,6 +206,14 @@ class Hub:
     def _project_lock(self, project_id: str) -> asyncio.Lock:
         return self._project_locks.setdefault(project_id, asyncio.Lock())
 
+    def code_saved(self, project_id: str) -> None:
+        """A project's code or tags changed (revisions.py, any thread): the hub
+        backup and the mirrors that have it push in a while."""
+        if self.backup is not None:
+            self.backup.note_saved(project_id)
+        if self.mirrors is not None:
+            self.mirrors.note_saved(project_id)
+
     async def get(self, project_id: str) -> Any:
         """The loaded project (workspace + agent), starting it on first use.
         A loaded project is returned at once; loading one waits only for
@@ -232,8 +243,8 @@ class Hub:
                 ws.render_access = lambda pid=project_id: self.render_access(pid)
                 if self.groups is not None:
                     ws.inherited_env = lambda pid=project_id: self.inherited_env(pid)
-                if self.backup is not None:
-                    ws.code_saved = lambda pid=project_id: self.backup.note_saved(pid)
+                if self.backup is not None or self.mirrors is not None:
+                    ws.code_saved = lambda pid=project_id: self.code_saved(pid)
                 try:
                     await ws.start()
                 except BaseException:
@@ -510,10 +521,13 @@ class Hub:
         self._retired += ctx.ws.bus.version
 
     async def delete(self, project_id: str) -> None:
-        """Delete a project, after its last backup when the hub backs up
-        (backup.BackupRefused when that fails: the project is kept)."""
+        """Delete a project, after its last backup when the hub backs up and
+        its last push to every mirror that has it (backup.BackupRefused when
+        the backup or the deleting person's own mirror fails: the project is kept)."""
         if self.backup is not None:
             await self.backup.final(project_id)
+        if self.mirrors is not None:
+            await self.mirrors.final(project_id)
         async with self._lock, self._project_lock(project_id):
             await self._unload(project_id)
             try:
@@ -535,6 +549,8 @@ class Hub:
                 self.apps.forget_project(project_id)
             if self.backup is not None:
                 self.backup.deleted(project_id)
+            if self.mirrors is not None:
+                self.mirrors.deleted(project_id)
             self._load_origin.pop(project_id, None)
             self._load_author.pop(project_id, None)
         store = artifact_store()
@@ -547,6 +563,8 @@ class Hub:
     async def close(self) -> None:
         if self.backup is not None:
             await self.backup.close()
+        if self.mirrors is not None:
+            await self.mirrors.close()
         if self._scanning is not None:
             self._scanning.cancel()
             await asyncio.gather(self._scanning, return_exceptions=True)
@@ -657,6 +675,9 @@ class Hub:
             # (backup.py), and keeps it up while one runs.
             "backup_due_at": self.backup.due_at() if self.backup is not None else None,
             "backing_up": bool(self.backup is not None and self.backup.running),
+            # The same for people's own mirrors (mirrors.py).
+            "mirror_due_at": self.mirrors.due_at() if self.mirrors is not None else None,
+            "mirroring": bool(self.mirrors is not None and self.mirrors.running),
         }
 
     def export(self) -> Path:

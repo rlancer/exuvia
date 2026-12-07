@@ -21,7 +21,8 @@ import { ConnectDialog } from "./Connect";
 import { DataKeysDialog } from "./DataKeys";
 import { ago } from "./util";
 import { AppDialog } from "./ui/AppDialog";
-import { IconKey, IconSliders, IconSpark, IconUser } from "./icons";
+import { IconCode, IconKey, IconSliders, IconSpark, IconUser } from "./icons";
+import { MirrorDialog } from "./Mirror";
 import { useMe } from "./useMe";
 import { useNarrowSection } from "./narrowSection";
 
@@ -29,14 +30,22 @@ import { useNarrowSection } from "./narrowSection";
  * The signed-in person's account menu (EXUVIA_AUTH=headers), at the end of
  * the top bar: a profile icon that opens who they are and what they can do
  * from here. Connect an agent (on a hub: their own agent token, with the MCP
- * setup around it), Data API keys (on a hub: read-only keys for their apps) and, for an admin, the hub's admin page (`/admin`), or
+ * setup around it), Data API keys (on a hub: read-only keys for their apps), Mirror my code (on a hub: their projects pushed to a repository of theirs) and, for an admin, the hub's admin page (`/admin`), or
  * Users, which manages the user list, on a server with no hub.
  * `hub`: this page is one of the hub's own; a hub project's workbench is one too.
  */
 export function SignedInAs(props: { hub?: boolean }) {
   const me = useMe();
   const who = me?.user ?? null;
-  const [dialog, setDialog] = useState<"users" | "connect" | "data" | null>(null);
+  const [dialog, setDialog] = useState<"users" | "connect" | "data" | "mirror" | null>(null);
+  // Their own code mirror (mirrors.py): signed in, on a hub that has them.
+  const canMirror = !!who && (props.hub || !!HUB_PROJECT) && who.method !== "token" && !!me?.mirrors;
+  // The hub's page with #mirror (a host's own page links there) opens it.
+  useEffect(() => {
+    if (!canMirror || location.hash !== "#mirror") return;
+    setDialog("mirror");
+    history.replaceState(null, "", location.pathname + location.search);
+  }, [canMirror]);
 
   if (!who) return null;
   // The connect setup is for a whole hub; someone in by agent token is an agent.
@@ -49,6 +58,9 @@ export function SignedInAs(props: { hub?: boolean }) {
           { label: "Connect an agent…", description: "Your agent token and the MCP setup", icon: <IconSpark />, onClick: () => setDialog("connect") },
           { label: "Data API keys…", description: "Read-only access for apps of your own", icon: <IconKey />, onClick: () => setDialog("data") },
         ]
+      : []),
+    ...(canMirror
+      ? [{ label: "Mirror my code…", description: "Push your projects to a git repository of yours", icon: <IconCode />, onClick: () => setDialog("mirror") }]
       : []),
     ...(who.role === "admin"
       ? [
@@ -92,6 +104,7 @@ export function SignedInAs(props: { hub?: boolean }) {
       {dialog === "users" && <UsersDialog self={who.uid} onClose={() => setDialog(null)} />}
       {dialog === "connect" && <ConnectDialog onClose={() => setDialog(null)} />}
       {dialog === "data" && <DataKeysDialog onClose={() => setDialog(null)} />}
+      {dialog === "mirror" && <MirrorDialog onClose={() => setDialog(null)} />}
     </>
   );
 }

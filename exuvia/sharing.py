@@ -204,6 +204,9 @@ class SharingStore(HubRecordStore):
         self.groups: Any = None
         self._lock = threading.Lock()
         self._rules: dict[str, tuple[Rules, float]] = {}
+        # Bumped by every change: a read that began before one does not
+        # remember what it read (it may be the rules from before the change).
+        self._generation = 0
         # Link tokens answered from memory: hash -> (project or None, expires_at, when read).
         self._links: dict[str, tuple[str | None, float | None, float]] = {}
 
@@ -217,6 +220,7 @@ class SharingStore(HubRecordStore):
 
     def _changed(self, project: str | None = None) -> None:
         with self._lock:
+            self._generation += 1
             if project is None:
                 self._rules.clear()
                 self._links.clear()
@@ -230,6 +234,7 @@ class SharingStore(HubRecordStore):
         now = time.time() if now is None else now
         with self._lock:
             hit = None if fresh else self._rules.get(project)
+            generation = self._generation
         if hit and now - hit[1] < SEEN_EVERY:
             return hit[0]
         rows = self._q("select owner_id, general from project_access where scope=? and project=?", (self.scope, project))
@@ -242,7 +247,8 @@ class SharingStore(HubRecordStore):
         else:
             rules = Rules(None, default_general(), members, False)
         with self._lock:
-            self._rules[project] = (rules, now)
+            if self._generation == generation:
+                self._rules[project] = (rules, now)
         return rules
 
     def role(self, project: str, ident: Identity | None) -> str | None:
