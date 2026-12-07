@@ -36,6 +36,11 @@ The revisions stay the record; the repository is derived from them, one way:
   cursor is then the last commit carrying ``Exuvia-Prefix: DIR``, only a
   commit that changed ``DIR/`` without being one of those stops it, and
   tags are named ``DIR/<tag>``.
+- Into a new, empty repository (or a shallow clone) it fetches only as much
+  of the remote's branch as it needs: the tip, then deeper only until it
+  finds where the project left off. A run's download is its new saves, not
+  the whole history; a project mirrored for the first time, or a code tag
+  on a save older than what was fetched, still reads all of it.
 """
 
 from __future__ import annotations
@@ -450,6 +455,14 @@ def mirror_tags(
     if not tags:
         return 0, 0
     commits = commits_by_revision(git, tip, prefix)
+    theirs: dict[str, str] | None = None
+    if remote and is_shallow(git) and any(t["revision"] not in commits for t in tags):
+        # Only part of the branch is here: a tag whose save is older than it
+        # is found on the remote, or needs the rest of the history.
+        theirs = remote_tags(git, remote)
+        if any(_in(prefix, str(t["name"])) not in theirs for t in tags if t["revision"] not in commits):
+            unshallow(git, remote)
+            commits = commits_by_revision(git, tip, prefix)
     made, ready = 0, []
     for tag in sorted(tags, key=lambda t: (t["created_at"], t["name"])):
         name, commit = str(tag["name"]), commits.get(tag["revision"])
@@ -460,6 +473,8 @@ def mirror_tags(
             log(f"tag {name!r}: not a tag name exuvia makes; left out")
             continue
         name = _in(prefix, name)
+        if commit is None and theirs is not None and name in theirs:
+            continue  # pushed by an earlier run, on a save older than the history fetched here
         if commit is None or git.run("check-ref-format", f"refs/tags/{name}", check=False).returncode != 0:
             log(f"tag {name}: its revision {tag['revision']} is not on this branch; left out")
             continue
@@ -480,14 +495,8 @@ def mirror_tags(
         ready.append((name, commit))
     if not remote or not ready:
         return made, 0
-    theirs: dict[str, str] = {}
-    for line in git.out("ls-remote", "--tags", remote).splitlines():
-        sha, _, ref = line.partition("\t")
-        ref = ref.removeprefix("refs/tags/")
-        if ref.endswith("^{}"):
-            theirs[ref[:-3]] = sha  # an annotated tag, peeled to its commit
-        else:
-            theirs.setdefault(ref, sha)
+    if theirs is None:
+        theirs = remote_tags(git, remote)
     push = []
     for name, commit in ready:
         if name not in theirs:
@@ -499,14 +508,52 @@ def mirror_tags(
     return made, len(push)
 
 
-def remote_tip(git: Git, remote: str, branch: str) -> str | None:
-    """Fetch ``branch`` from ``remote``; its tip, or None when it has none yet."""
+def remote_tags(git: Git, remote: str) -> dict[str, str]:
+    """The remote's tags: name -> the commit it points at."""
+    theirs: dict[str, str] = {}
+    for line in git.out("ls-remote", "--tags", remote).splitlines():
+        sha, _, ref = line.partition("\t")
+        ref = ref.removeprefix("refs/tags/")
+        if ref.endswith("^{}"):
+            theirs[ref[:-3]] = sha  # an annotated tag, peeled to its commit
+        else:
+            theirs.setdefault(ref, sha)
+    return theirs
+
+
+def is_shallow(git: Git) -> bool:
+    return git.out("rev-parse", "--is-shallow-repository") == "true"
+
+
+def unshallow(git: Git, remote: str) -> None:
+    """Fetch the rest of the history of a shallow repository from remote
+    (its branches by name: a bare remote's HEAD may name none)."""
+    git.run("fetch", "-q", "--unshallow", "--no-tags", remote, "+refs/heads/*:refs/exuvia/remote/*")
+
+
+def remote_tip(git: Git, remote: str, branch: str, depth: int | None = None) -> str | None:
+    """Fetch ``branch`` from ``remote`` (only its last ``depth`` commits when
+    given); its tip, or None when it has none yet."""
     listed = git.run("ls-remote", "--heads", remote, f"refs/heads/{branch}")
     if not listed.stdout.strip():
         return None
     ref = f"refs/exuvia/remote/{branch}"
-    git.run("fetch", "-q", "--no-tags", remote, f"+refs/heads/{branch}:{ref}")
+    git.run("fetch", "-q", "--no-tags", *([f"--depth={depth}"] if depth else []), remote, f"+refs/heads/{branch}:{ref}")
     return git.sha(ref)
+
+
+# How many more commits each deepening fetches: 16, then 4 times more each time.
+DEEPEN_FIRST = 16
+
+
+def deepen_to_cursor(git: Git, remote: str, branch: str, tip: str, prefix: str) -> None:
+    """In a shallow repository, fetch more of ``branch`` until the last
+    commit that mirrored into ``prefix`` is here, or the whole history is
+    (a project not mirrored yet)."""
+    step = DEEPEN_FIRST
+    while is_shallow(git) and not _mine(git, tip, prefix):
+        git.run("fetch", "-q", "--no-tags", f"--deepen={step}", remote, f"+refs/heads/{branch}:refs/exuvia/remote/{branch}")
+        step *= 4
 
 
 def mirror(
@@ -535,14 +582,17 @@ def mirror(
         remote = github_remote(github)
         log(f"github: {github} -> {remote}")
 
-    if git.out("rev-parse", "--is-shallow-repository") == "true":
-        # A CI checkout (actions/checkout) holds one commit: the cursor and
-        # the tags are found in the branch's history, so fetch all of it.
-        if not remote:
-            raise MirrorError(f"{dest} is a shallow clone: fetch its whole history first (git fetch --unshallow)")
-        git.run("fetch", "-q", "--unshallow", "--no-tags", remote)
+    shallow = is_shallow(git)
+    if shallow and not remote:
+        raise MirrorError(f"{dest} is a shallow clone: fetch its whole history first (git fetch --unshallow)")
     local = git.sha(f"refs/heads/{branch}")
-    theirs = remote_tip(git, remote, branch) if remote else None
+    # A new, empty repository fetches only the remote branch's tip; it and a
+    # shallow clone (a CI checkout) then fetch deeper only as far as the
+    # cursor needs (below). A repository with history of its own is left whole.
+    empty = not git.out("for-each-ref", "--count=1", "--format=%(refname)")
+    theirs = remote_tip(git, remote, branch, depth=1 if empty else None) if remote else None
+    if remote and is_shallow(git) and not theirs:
+        unshallow(git, remote)
     if local and theirs and local != theirs:
         if git.is_ancestor(local, theirs):
             base = theirs
@@ -555,6 +605,8 @@ def mirror(
             )
     else:
         base = local or theirs
+    if base and prefix and remote and theirs and is_shallow(git):
+        deepen_to_cursor(git, remote, branch, base, prefix)
     after = cursor(git, base, prefix) if base else None
 
     try:
