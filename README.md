@@ -2641,6 +2641,60 @@ jobs:
           EXUVIA_API_TOKEN: ${{ secrets.EXUVIA_API_TOKEN }}
 ```
 
+#### Or the hub backs itself up: Admin → Backup to git
+
+A hub can run that mirror itself, for every project, with no machine or
+workflow of your own. A hub admin gives it a repository and a branch on
+the admin page, and from then on:
+
+- **A while after code changes** (a save, a code tag made or removed) the
+  hub backs it up: `EXUVIA_BACKUP_DELAY` seconds (default 300) after the
+  first save not backed up yet, so a burst of edits is one run. A failed
+  run is tried again after 5, 10, 20, 40, then every 60 minutes, and three
+  failures in a row show on the panel. "Back up now" runs it at once.
+- **Each project in a folder of its own** on the one branch (`--prefix`),
+  named from its name when it is first backed up (`-2` on a clash) and kept
+  after a rename. A deleted project's folder is never given to another.
+  A project can be left out.
+- **Deleting a project backs it up one last time first**; when that fails
+  the project is kept, and the error says why. Leave it out of the backup
+  to delete it anyway.
+- **The credential** is a token saved on the panel (a GitHub fine-grained
+  token with Contents: read and write on that one repository, a GitLab
+  project token, ...), sealed with the hub's secrets key; or
+  `EXUVIA_BACKUP_TOKEN` (`_FILE`); or none, for git's own (SSH keys, a
+  credential helper) on the hub's machine. It reaches git as a header in
+  the git process's environment, never on disk, and a node's run never
+  sees it.
+- **A host can decide where backups go**: `EXUVIA_BACKUP_REMOTE` fixes the
+  repository (the panel can't change it). A host that keeps credentials out
+  of the hub points it at a proxy of its own that adds them
+  (`http://git.internal/repo.git`), and `EXUVIA_BACKUP_MANAGE_URL` links
+  the panel to the host's own page for it. `GET /api/hub/state` gives
+  `backup_due_at` and `backing_up`, for a host that stops idle hubs to wake
+  this one for a backup and keep it up while one runs.
+
+What is backed up is the saved code: a file changed on disk while its
+project was closed is saved, and backed up, when the project next opens.
+The settings and each project's last backup live beside the hub's groups
+(`.exuvia/hub.db` or `EXUVIA_DB`) and don't travel in hub exports. The local
+repository is only a cache (`EXUVIA_BACKUP_WORK`, default `.exuvia/backup`):
+delete it any time. The same panel downloads every project's history as one
+`git bundle` (`git clone -b exuvia exuvia-code.bundle`), with or without a
+repository set up.
+
+| Route | What |
+| --- | --- |
+| `GET /api/admin/backup` | Settings (never the token), run state, each project's folder and last backup |
+| `PUT /api/admin/backup` | `{remote, branch, username, token, enabled}`, each optional |
+| `DELETE /api/admin/backup` | Forget the repository and the token |
+| `POST /api/admin/backup/run` | Back up now (`{"wait": true}` answers how it went) |
+| `PATCH /api/admin/backup/projects/<id>` | `{included, folder}`; the folder only before its first backup |
+| `GET /api/admin/backup/bundle` | Every project's history as a `git bundle` |
+
+Admins only; changing the settings also needs a signed-in admin, not an
+agent's token.
+
 ### Several projects in one git repository: `exuvia mirror --prefix`
 
 `--prefix DIR` puts a project's files under `DIR/` and leaves the rest of

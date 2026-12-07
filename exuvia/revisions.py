@@ -88,7 +88,14 @@ class RevisionsMixin:
         n = self.store.record_code(changes, origin, author=author, author_user=author_user)
         if n:
             self.bus.touch()
+            self._code_saved()
         return n
+
+    def _code_saved(self) -> None:
+        """Tell the hub (its backup) the code or its tags changed."""
+        hook = getattr(self, "code_saved", None)
+        if hook is not None:
+            hook()
 
     def code_revisions(
         self, node: str | None = None, limit: int = 200, *, view: str | None = None, path: str | None = None
@@ -152,6 +159,7 @@ class RevisionsMixin:
                 raise KeyError(f"no revision {revision}" if revision else "there is no saved code to tag yet")
             tag = self.store.create_tag(name, end, message, author=auth.current_id(), author_user=auth.current_uid())
         self.bus.publish({"type": "tags"})
+        self._code_saved()
         return tag
 
     def code_tags(self) -> list[dict[str, Any]]:
@@ -209,6 +217,7 @@ class RevisionsMixin:
         if not self.store.delete_tag(name):
             raise KeyError(f"no tag {name}")
         self.bus.publish({"type": "tags"})
+        self._code_saved()
 
     def restore_node(self, name: str, digest: str) -> None:
         """Write a recorded version of node ``name`` back as its current

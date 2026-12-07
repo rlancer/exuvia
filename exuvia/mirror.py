@@ -272,14 +272,17 @@ def fast_import_stream(
 class Git:
     exe: str
     cwd: Path
+    # Added to every git process's environment (a hub's backup: its credential).
+    env: dict[str, str] | None = None
 
     def run(
         self, *args: str, input: bytes | None = None, check: bool = True, env: dict[str, str] | None = None
     ) -> subprocess.CompletedProcess[bytes]:
         import os
 
+        extra = {**(self.env or {}), **(env or {})}
         p = subprocess.run(
-            [self.exe, *args], cwd=self.cwd, input=input, capture_output=True, env={**os.environ, **env} if env else None
+            [self.exe, *args], cwd=self.cwd, input=input, capture_output=True, env={**os.environ, **extra} if extra else None
         )
         if check and p.returncode != 0:
             err = (p.stderr or p.stdout).decode("utf-8", "replace").strip()
@@ -565,12 +568,14 @@ def mirror(
     github: str | None = None,
     prefix: str | None = None,
     log: Callable[[str], None] = lambda _: None,
+    env: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Add a commit to ``branch`` in the repository at ``dest`` for each
     save of ``source`` not mirrored yet (its files under the folder
     ``prefix`` when given), then push the branch to ``remote`` (a remote's
     name or URL) or ``github`` (``owner/name``, through ``gh``) when given,
-    with a git tag for each code tag. Returns ``{commits, tip, pushed, tags,
+    with a git tag for each code tag. ``env`` is added to every git
+    process's environment. Returns ``{commits, tip, pushed, tags,
     tags_pushed}``; raises MirrorError."""
     if remote and github:
         raise MirrorError("give --remote or --github, not both")
@@ -578,6 +583,7 @@ def mirror(
     if not re.fullmatch(r"[A-Za-z0-9._/-]+", branch) or branch.startswith(("-", "/")) or ".." in branch:
         raise MirrorError(f"not a branch name: {branch!r}")
     git = open_repo(dest, branch)
+    git.env = env
     if github:
         remote = github_remote(github)
         log(f"github: {github} -> {remote}")
