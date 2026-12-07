@@ -238,6 +238,47 @@ def test_iceberg_tables_with_required_columns(tmp_path, iceberg):
     assert cat.load_table(("options", "q")).scan().to_arrow().num_rows == 2
 
 
+def test_iceberg_tables_partitioned_by_a_transform(tmp_path, iceberg):
+    """A table partitioned by day of a required timestamp (as Cloudflare
+    Pipelines makes them): replacing an id rewrites the files that hold it, in
+    whatever day they are, and leaves the other ids. An output without a
+    column the table requires fails, naming it."""
+    import datetime as dt
+
+    import pyarrow as pa
+    from pyiceberg.catalog import load_catalog
+    from pyiceberg.partitioning import PartitionField, PartitionSpec
+    from pyiceberg.schema import Schema
+    from pyiceberg.transforms import DayTransform
+    from pyiceberg.types import DoubleType, NestedField, StringType, TimestampType
+
+    cat = load_catalog("lake", **{k: v for k, v in iceberg.items() if k != "kind"})
+    cat.create_namespace("options")
+    tbl = cat.create_table(
+        ("options", "t"),
+        schema=Schema(
+            NestedField(1, "__ingest_ts", TimestampType(), required=True),
+            NestedField(2, "id", StringType(), required=True),
+            NestedField(3, "v", DoubleType(), required=True),
+        ),
+        partition_spec=PartitionSpec(PartitionField(1, 1000, DayTransform(), "day")),
+    )
+    old = [(dt.datetime(2026, 1, d), i, float(d)) for d in (1, 2) for i in ("a", "b")]
+    tbl.append(pa.Table.from_pylist(
+        [{"__ingest_ts": t, "id": i, "v": v} for t, i, v in old], schema=tbl.schema().as_arrow(),
+    ))
+    dest = destinations.open_destination("lake", iceberg)
+    new = pa.table({"__ingest_ts": pa.array([dt.datetime(2026, 1, 3)], pa.timestamp("ns")), "id": ["a"], "v": [9.0]})
+    assert dest.publish("options.t", new.schema, "id", ["a"], iter([new]))
+    rows = sorted((r["id"], r["v"]) for r in cat.load_table(("options", "t")).scan().to_arrow().to_pylist())
+    assert rows == [("a", 9.0), ("b", 1.0), ("b", 2.0)]
+
+    lacking = pa.table({"id": ["b"], "v": [3.0]})
+    with pytest.raises(destinations.DestinationError, match="requires __ingest_ts, which the output has no column for"):
+        dest.publish("options.t", lacking.schema, "id", ["b"], iter([lacking]))
+    assert cat.load_table(("options", "t")).scan().to_arrow().num_rows == 3
+
+
 def test_iceberg_leaves_partitions_it_never_wrote(tmp_path, iceberg):
     import datetime as dt
 
