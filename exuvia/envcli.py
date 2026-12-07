@@ -138,11 +138,22 @@ class Remote:
             raise SystemExit(f"{self.url}: {_detail(r)} (is --url the hub's address, and the group's id right?)")
         if r.status_code == 404 and "/api/hub/" in str(r.request.url):
             raise SystemExit(f"{self.url}: no hub variables here (is --url a hub's address? An older hub has none: upgrade it)")
-        if r.status_code == 404:
-            raise SystemExit(f"no exuvia project at {self.url} (or an exuvia without environment variables: upgrade it)")
+        asked = f"{r.request.method} {str(r.request.url).split('?', 1)[0]}"
+        # 405: the address has a page there but not this route (a --url without its /p/<project>).
+        if r.status_code in (404, 405):
+            raise SystemExit(
+                f"no exuvia project at {self.url}: {asked} answered {r.status_code} "
+                "(or an exuvia without environment variables: upgrade it). --url is the project's address; "
+                "a proxy in front of it must pass on /api/env"
+            )
         if r.status_code >= 400:
             raise SystemExit(f"{self.url}: {_detail(r)}")
-        return r.json()
+        try:
+            return r.json()
+        except ValueError:  # a page, not the API: the workbench's, or a proxy's sign-in
+            kind = r.headers.get("content-type", "").split(";")[0] or "no content type"
+            raise SystemExit(f"{self.url}: {asked} answered {r.status_code} with {kind}, not exuvia's JSON: "
+                             "is --url the project's address?") from None
 
     def state(self) -> dict[str, Any]:
         return self._call("GET", "/env")

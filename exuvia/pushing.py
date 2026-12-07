@@ -199,10 +199,21 @@ def push(
             detail = str(r.json().get("detail", r.text))
         except ValueError:
             detail = r.text
-        if r.status_code == 404 and not detail.startswith("no node"):
-            detail = f"no exuvia project at {base}, or one too old to take pushes ({detail})"
+        # 405: the address has a page there but not the push route (a --url without its /p/<project>).
+        if r.status_code in (404, 405) and not detail.startswith("no node"):
+            asked = str(r.request.url).split("?", 1)[0]
+            detail = (
+                f"no exuvia project at {base}, or one too old to take pushes: POST {asked} answered {r.status_code} ({detail}). "
+                "--url is the project's address; a proxy in front of it must pass on "
+                "POST /api/nodes/<node>/push and /api/cascade"
+            )
         raise PushError(f"{base}: {detail}")
-    body = r.json()
+    try:
+        body = r.json()
+    except ValueError:  # a proxy's sign-in page, say
+        kind = r.headers.get("content-type", "").split(";")[0] or "no content type"
+        raise PushError(f"{base}: POST {str(r.request.url).split('?', 1)[0]} answered {r.status_code} with {kind}, "
+                        "not exuvia's JSON: is --url the project's address?") from None
     if not cascade and "cascade" not in body:
         raise PushError(
             f"{base} recorded the push of {node} but is too old to hold its cascade (exuvia before "

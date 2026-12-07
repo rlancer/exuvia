@@ -194,7 +194,9 @@ def test_sign_in_then_connections_use_and_refresh_the_tokens(tmp_path, oauth):
         assert not r["ok"] and r["signin"] and "sign in again" in r["error"]
 
         # An access token that has run out is refreshed, and the new one kept.
-        oauth.expires_in = 1  # kept as already run out (TOKEN_MARGIN)
+        # Kept as already run out (under TOKEN_MARGIN), yet good for the sign-in's own
+        # requests: at 1 s, a loaded machine had the SDK refresh it during the sign-in.
+        oauth.expires_in = 30
         client.get(authorize(start(client)))
         assert oauth.issued == 2
         assert client.post("/api/me/mcp/o/test").json()["ok"]
@@ -268,7 +270,9 @@ def test_a_refresh_goes_to_the_token_endpoint_the_server_named(tmp_path, oauth):
     Project(root)
     with TestClient(create_app(root)) as client:
         client.put("/api/me/mcp/o", json={"url": f"{oauth.base}/mcp"})
-        oauth.expires_in = 1  # kept as already run out (TOKEN_MARGIN)
+        # Kept as already run out (under TOKEN_MARGIN), yet good for the sign-in's own
+        # requests: at 1 s, a loaded machine had the SDK refresh it during the sign-in.
+        oauth.expires_in = 30
         client.get(authorize(start(client)))
         assert oauth.issued == 1 and oauth.token_hits == 1
         r = client.post("/api/me/mcp/o/test").json()

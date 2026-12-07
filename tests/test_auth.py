@@ -37,6 +37,21 @@ def fake_ui(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "STATIC", static)
 
 
+def test_an_unknown_api_route_is_a_404_not_the_workbench(tmp_path, monkeypatch):
+    """With the UI built, `exuvia serve` answers any other path with the
+    workbench's page; a path under /api/ stays a 404, as on a hub, so a
+    client given a wrong --url (exuvia mirror, env, a script) is told so."""
+    for name in ("EXUVIA_API_TOKEN", "EXUVIA_BROWSER_AUTH", "EXUVIA_AUTH", "EXUVIA_DB"):
+        monkeypatch.delenv(name, raising=False)
+    fake_ui(tmp_path, monkeypatch)
+    with TestClient(create_app(tmp_path / "p")) as client:
+        for path in ("/api", "/api/nope", "/api/api/code/revisions"):
+            r = client.get(path)
+            assert r.status_code == 404 and r.json() == {"detail": "not found"}, path
+        assert client.get("/nodes/report").text.endswith("<title>workbench</title>")
+        assert client.get("/apiary").text.endswith("<title>workbench</title>")
+
+
 def test_nobody_gets_in_without_the_headers(headers_mode, tmp_path, monkeypatch):
     fake_ui(tmp_path, monkeypatch)
     with TestClient(create_app(tmp_path / "p")) as client:

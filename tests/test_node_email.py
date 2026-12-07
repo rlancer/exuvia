@@ -189,7 +189,7 @@ def test_run_node_says_what_became_of_the_emails(tmp_path, relay, env):  # noqa:
     # (it is sent after the run, off its thread), `accepted` once it has.
     assert ok and [(e["subject"], e["to"]) for e in got["emails"]] == [("[test] Daily report 2026-03-02", ["ann@example.com"])]
     assert got["emails"][0]["status"] in ("queued", "accepted")
-    mail.wait()
+    mail.wait(None)
     stored = agent.ws.store.run(got["run_id"])["emails"]
     assert [(e["subject"], e["to"], e["status"]) for e in stored] == [("[test] Daily report 2026-03-02", ["ann@example.com"], "accepted")]
     assert [m["rcpt"] for m in relay.take()] == [["ann@example.com"]]
@@ -274,7 +274,7 @@ def test_a_relay_that_refuses_the_connection_fails_the_email_not_the_run(tmp_pat
     ws = Workspace(project(tmp_path))
     finals = report(ws)
     assert finals["report"]["status"] == "success"
-    mail.wait()
+    mail.wait(None)
     done = ws.store.run(finals["report"]["id"])
     [e] = done["emails"]
     assert e["status"] == "failed" and e["error"].startswith("ConnectionRefusedError")
