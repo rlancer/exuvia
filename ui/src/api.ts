@@ -1551,6 +1551,8 @@ export const mirrorApi = {
   /** Put a project in the mirror, or leave it out. */
   project: (id: string, change: { included?: boolean; folder?: string }) =>
     json<MirrorStatus>(sendTo("PATCH", `/api/mirror/projects/${encodeURIComponent(id)}`, change)),
+  /** Where the browser downloads the history of every project you can edit, as one git bundle. */
+  bundleUrl: "/api/mirror/bundle",
 };
 
 /** What the hub's admin page reads beyond the other APIs (`/api/admin/*`, admins only). */

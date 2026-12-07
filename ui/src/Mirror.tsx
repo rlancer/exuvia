@@ -4,6 +4,7 @@ import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Center } from "@astryxdesign/core/Center";
+import { Code } from "@astryxdesign/core/Code";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
 import { Link } from "@astryxdesign/core/Link";
@@ -17,6 +18,7 @@ import { VStack } from "@astryxdesign/core/VStack";
 import { dueIn, projectState } from "./AdminBackup";
 import { mirrorApi, type MirrorProject, type MirrorStatus } from "./api";
 import { workbenchUrl } from "./HubNav";
+import { IconDownload } from "./icons";
 import { useNarrowSection } from "./narrowSection";
 import { notifyError } from "./toast";
 import { AppDialog } from "./ui/AppDialog";
@@ -282,6 +284,16 @@ function MirrorPanel() {
         ) : (
           <Table<MirrorProject> data={mirrorOrder(st.projects)} columns={columns} idKey="id" density="compact" textOverflow="truncate" xstyle={styles.table} />
         )}
+      </VStack>
+      <VStack gap={3}>
+        <Heading level={2}>Download</Heading>
+        <Text color="secondary">
+          The history of every project you can edit as one file, in the same folders, whether or not a repository is set up. Open it with
+          git: <Code>git clone -b {st.branch} exuvia-code.bundle</Code>.
+        </Text>
+        <HStack>
+          <Button variant="secondary" label="Download the code history" icon={<IconDownload />} href={mirrorApi.bundleUrl} />
+        </HStack>
       </VStack>
       <AlertDialog
         isOpen={disconnecting}

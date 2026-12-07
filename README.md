@@ -2737,6 +2737,7 @@ deleted).
 | `DELETE /api/mirror` | Forget the repository and the token |
 | `POST /api/mirror/run` | Push now (`{"wait": true}` answers how it went) |
 | `PATCH /api/mirror/projects/<id>` | `{included, folder}`; only projects you can edit go in |
+| `GET /api/mirror/bundle` | The history of every project you can edit as one `git bundle`, set up or not |
 | `GET /api/admin/mirrors` | Everyone's mirror, for an admin |
 
 An agent's token can read a mirror and push it now, but not change it.

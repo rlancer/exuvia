@@ -570,7 +570,7 @@ class GitTarget:
             assert remote is not None
             listed = [c for c in self.candidates() if only is None or c[0] in only]
             rows = self.store.ensure(listed)
-            todo = [(pid, row) for pid, row in rows.items() if row["included"] and self.allowed(pid)]
+            todo = [(pid, row) for pid, row in rows.items() if row["included"]]
             results: list[dict[str, Any]] = []
             error: str | None = None
             if todo:
@@ -581,6 +581,9 @@ class GitTarget:
                 if repo is not None:
                     env = self.git_env(settings)
                     for pid, row in todo:
+                        # Checked as each one is pushed: access can change while a run goes.
+                        if not self.allowed(pid):
+                            continue
                         result = self._one(pid, row, repo, remote, branch, env, force, now)
                         if result is not None:
                             results.append(result)
@@ -639,6 +642,42 @@ class GitTarget:
             repo.mkdir(parents=True)
             init_bare(repo, branch)
         return repo
+
+    # -- the download --------------------------------------------------------------------------
+    def bundle(self, log: Callable[[str], None] = lambda _: None) -> tuple[Path, list[str]]:
+        """Every project this target may push (``candidates``, whether in it
+        or left out), its history in its folder on one branch, as a ``git
+        bundle`` file (the caller deletes it), and the projects that could
+        not be added. MirrorError when there is nothing to bundle."""
+        if find("git") is None:
+            raise MirrorError("the hub's machine has no git")
+        settings = self.store.settings()
+        branch = self.branch(settings)
+        rows = self.store.ensure(self.candidates())
+        work = Path(tempfile.mkdtemp(prefix="exuvia-bundle-"))
+        try:
+            repo = work / "repo.git"
+            repo.mkdir()
+            init_bare(repo, branch)
+            failed = []
+            for pid, row in rows.items():
+                with project_store(self.hub, pid) as store:
+                    try:
+                        mirror(StoreSource(store, pid), repo, branch=branch, prefix=row["folder"], log=log)
+                    except MirrorError as e:
+                        log(f"{pid}: {e}")
+                        failed.append(pid)
+            fd, name = tempfile.mkstemp(prefix="exuvia-", suffix=".bundle")
+            os.close(fd)
+            out = Path(name)
+            git = Git(find("git") or "git", repo)
+            if git.sha(f"refs/heads/{branch}") is None:
+                out.unlink(missing_ok=True)
+                raise MirrorError("there is no saved code to put in a bundle yet")
+            git.run("bundle", "create", "-q", str(out), "--all")
+            return out, failed
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
 
     def includes(self, project_id: str) -> bool:
         """Whether a run would push this project now."""
@@ -792,41 +831,6 @@ class Backup(GitTarget):
                 f"{project_id} was not deleted: its last backup failed ({outcome.error}). Fix the backup, "
                 "or leave the project out of it on the admin page, then delete it"
             )
-
-    # -- the download --------------------------------------------------------------------------
-    def bundle(self, log: Callable[[str], None] = lambda _: None) -> tuple[Path, list[str]]:
-        """Every project's history, each in its folder on one branch, as a
-        ``git bundle`` file (the caller deletes it), and the projects that
-        could not be added. MirrorError when there is nothing to bundle."""
-        if find("git") is None:
-            raise MirrorError("the hub's machine has no git")
-        settings = self.store.settings()
-        branch = (settings or {}).get("branch") or BRANCH
-        rows = self.store.ensure(self.candidates())
-        work = Path(tempfile.mkdtemp(prefix="exuvia-bundle-"))
-        try:
-            repo = work / "repo.git"
-            repo.mkdir()
-            init_bare(repo, branch)
-            failed = []
-            for pid, row in rows.items():
-                with project_store(self.hub, pid) as store:
-                    try:
-                        mirror(StoreSource(store, pid), repo, branch=branch, prefix=row["folder"], log=log)
-                    except MirrorError as e:
-                        log(f"{pid}: {e}")
-                        failed.append(pid)
-            fd, name = tempfile.mkstemp(prefix="exuvia-", suffix=".bundle")
-            os.close(fd)
-            out = Path(name)
-            git = Git(find("git") or "git", repo)
-            if git.sha(f"refs/heads/{branch}") is None:
-                out.unlink(missing_ok=True)
-                raise MirrorError("there is no saved code to put in a bundle yet")
-            git.run("bundle", "create", "-q", str(out), "--all")
-            return out, failed
-        finally:
-            shutil.rmtree(work, ignore_errors=True)
 
 
 @contextmanager

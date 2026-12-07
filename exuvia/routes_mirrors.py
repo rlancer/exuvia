@@ -7,13 +7,17 @@ change it (it holds the person's credential)."""
 from __future__ import annotations
 
 import asyncio
+import os
 from typing import Any, Callable
 
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
+from starlette.background import BackgroundTask
 
 from . import auth
 from .backup import BackupError
+from .mirror import MirrorError
 from .mirrors import OPERATOR, Mirror
 
 
@@ -112,6 +116,21 @@ def _mirror_routes(app: FastAPI, hub: Any, require_admin: Callable[[], None]) ->
         if body.included:
             await asyncio.to_thread(m.note_saved, project)
         return await asyncio.to_thread(status, m)
+
+    @app.get("/api/mirror/bundle")
+    async def mirror_bundle() -> FileResponse:
+        """The history of every project you can edit, each in its mirror folder,
+        as one ``git bundle`` (``git clone -b exuvia <file>``), set up or not."""
+        m = mine()
+        try:
+            path, failed = await asyncio.to_thread(m.bundle)
+        except MirrorError as e:
+            raise HTTPException(409, str(e)) from e
+        headers = {"X-Bundle-Failed": ",".join(failed)} if failed else None
+        return FileResponse(
+            path, media_type="application/x-git-bundle", filename="exuvia-code.bundle", headers=headers,
+            background=BackgroundTask(os.unlink, path),
+        )
 
     @app.get("/api/admin/mirrors")
     async def mirrors_overview() -> dict[str, Any]:

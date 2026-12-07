@@ -69,6 +69,12 @@ def make(c, who, pid, access=None):
     assert c.put(f"/p/{pid}/api/nodes/nums", json={"source": NODE}, headers=who).status_code == 200
 
 
+def settled(c, who):
+    """No push of their mirror running or waiting."""
+    st = c.get("/api/mirror", headers=who).json()
+    return not st["running"] and not st["pending"]
+
+
 def listed(status):
     return {p["id"]: (p["included"], p["owned"], p["allowed"]) for p in status["projects"]}
 
@@ -113,7 +119,7 @@ def test_each_person_mirrors_the_projects_they_can_edit(tmp_path, monkeypatch, p
         # A save is mirrored after the delay (0 here).
         tip = git(remote, "rev-parse", "exuvia")
         assert c.put("/p/a/api/nodes/nums", json={"source": NODE2}, headers=ALICE).status_code == 200
-        until(lambda: git(remote, "rev-parse", "exuvia") != tip)
+        until(lambda: git(remote, "rev-parse", "exuvia") != tip and settled(c, ALICE))
         assert "[4, 5]" in git(remote, "show", "exuvia:a/nodes/nums.py")
 
         # Bob takes edit access away: Alice's mirror skips b from then on.
@@ -212,3 +218,16 @@ def test_the_operator_mirrors_everything_and_a_hub_can_turn_mirrors_off(tmp_path
         assert c.get("/api/mirror").status_code == 404
         assert c.get("/api/admin/mirrors").json() == {"available": False, "mirrors": []}
         assert c.get("/api/hub/state").json()["mirror_due_at"] is None
+
+
+def test_a_person_downloads_the_history_of_what_they_can_edit(tmp_path, people):
+    with TestClient(create_hub_app(tmp_path / "hub")) as c:
+        make(c, ALICE, "a")
+        make(c, BOB, "b", access="edit")
+        r = c.get("/api/mirror/bundle", headers=BOB)
+        assert r.status_code == 200 and r.headers["content-type"] == "application/x-git-bundle"
+    bundle = tmp_path / "code.bundle"
+    bundle.write_bytes(r.content)
+    clone = tmp_path / "clone"
+    subprocess.run(["git", "clone", "-q", "-b", "exuvia", str(bundle), str(clone)], check=True)
+    assert sorted(p.name for p in clone.iterdir() if p.name != ".git") == ["b"], "only what Bob can edit"
