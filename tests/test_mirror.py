@@ -93,7 +93,10 @@ def test_each_save_is_a_commit_and_a_rerun_carries_on(tmp_path):
 
     tip = done["tip"]
     again = mirror(LocalSource(tmp_path / "p"), dest)
-    assert again == {"commits": 0, "tip": tip, "pushed": False, "remote": None, "tags": 0, "tags_pushed": 0}
+    assert again == {
+        "commits": 0, "tip": tip, "revision": revs[0]["id"], "prefix": None, "pushed": False, "remote": None,
+        "tags": 0, "tags_pushed": 0,
+    }
 
     save(ws, "nums", V1, origin="restore")
     more = mirror(LocalSource(tmp_path / "p"), dest)
@@ -133,7 +136,8 @@ def test_pushing_to_a_remote_and_picking_up_from_it(tmp_path):
     assert git(remote, "rev-parse", "exuvia~1") == first["tip"]
     # The first folder is behind the remote: it fast-forwards and sends nothing new.
     assert mirror(LocalSource(tmp_path / "p"), tmp_path / "a", remote=str(remote)) == {
-        "commits": 0, "tip": second["tip"], "pushed": False, "remote": str(remote), "tags": 0, "tags_pushed": 0,
+        "commits": 0, "tip": second["tip"], "revision": ws.code_revisions(limit=1)[0]["id"], "prefix": None,
+        "pushed": False, "remote": str(remote), "tags": 0, "tags_pushed": 0,
     }
 
     # Someone commits to the branch by hand: the mirror stops rather than overwrite it.
@@ -410,3 +414,210 @@ def test_a_fresh_repository_fetches_only_what_it_needs(tmp_path):
     again = mirror(LocalSource(tmp_path / "sales"), tmp_path / "fresh5", remote=str(remote), prefix="sales", log=lines.append)
     assert (again["commits"], again["tags"], again["tags_pushed"]) == (0, 0, 0) and not lines
     assert git(tmp_path / "fresh5", "rev-parse", "--is-shallow-repository") == "true"
+    # What it found there is sales' last revision, though the branch's tip is another project's.
+    assert again["revision"] == newest(sales) and again["prefix"] == "sales"
+
+
+# -- `exuvia mirror --json`, for scripts that run it ----------------------------------------
+EMPTY = {"commits": 0, "tip": None, "revision": None, "prefix": None, "pushed": False, "remote": None,
+         "tags": 0, "tags_pushed": 0}
+
+
+def mirror_json(*args, env=None):
+    """`exuvia mirror ARGS --json` as a script runs it: (exit code, the JSON
+    it printed, stderr). Its stdout is that one line and nothing else."""
+    cmd = [sys.executable, "-m", "exuvia.cli", "mirror", *map(str, args), "--json"]
+    out = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    assert out.stdout.count("\n") == 1 and out.stdout.endswith("\n"), (out.stdout, out.stderr)
+    return out.returncode, json.loads(out.stdout), out.stderr
+
+
+def newest(ws):
+    return ws.code_revisions(limit=1)[0]["id"]
+
+
+def trailer(dest, ref="exuvia"):
+    return git(dest, "log", "-1", "--format=%(trailers:key=Exuvia-Revision,valueonly)", ref).split()[-1]
+
+
+def test_json_says_what_a_run_did(tmp_path):
+    ws = project(tmp_path / "p")
+    save(ws, "nums", V2)
+    ws.create_tag("v1")
+    dest = tmp_path / "m"
+    code, done, _ = mirror_json(dest, "--project", tmp_path / "p")
+    assert code == 0 and done == {
+        **EMPTY, "commits": 2, "tip": git(dest, "rev-parse", "exuvia"), "revision": newest(ws), "tags": 1,
+    }
+    # The revision is the one the branch's last commit carries: no need to read it from git.
+    assert trailer(dest) == done["revision"]
+
+    # Nothing new: the same tip and revision, and no commits.
+    code, again, _ = mirror_json(dest, "--project", tmp_path / "p")
+    assert code == 0 and again == {**done, "commits": 0, "tags": 0}
+
+    save(ws, "nums", V1)
+    code, more, _ = mirror_json(dest, "--project", tmp_path / "p")
+    assert code == 0 and more["commits"] == 1 and more["revision"] == newest(ws) == trailer(dest)
+    assert more["revision"] != done["revision"]
+
+
+def test_json_with_a_prefix_is_that_projects_revision(tmp_path):
+    sales, marketing = project(tmp_path / "sales"), project(tmp_path / "marketing")
+    save(sales, "nums", V2)
+    m = tmp_path / "m"
+    code, first, _ = mirror_json(m, "--project", tmp_path / "sales", "--prefix", "sales/")
+    assert code == 0 and first["prefix"] == "sales" and first["commits"] == 2 and first["revision"] == newest(sales)
+    code, other, _ = mirror_json(m, "--project", tmp_path / "marketing", "--prefix", "marketing")
+    assert code == 0 and other["prefix"] == "marketing" and other["revision"] == newest(marketing)
+    # sales again: nothing new; the branch's tip is marketing's commit, but the revision is still sales' own.
+    code, again, _ = mirror_json(m, "--project", tmp_path / "sales", "--prefix", "sales")
+    assert code == 0 and again == {**first, "commits": 0, "tip": other["tip"]}
+    assert trailer(m) == other["revision"] != again["revision"]
+
+
+def test_json_when_there_is_nothing_to_mirror(tmp_path):
+    (tmp_path / "empty" / "nodes").mkdir(parents=True)  # never opened: no code revisions recorded
+    code, done, _ = mirror_json(tmp_path / "m", "--project", tmp_path / "empty")
+    assert code == 0 and done == EMPTY
+    out = subprocess.run([sys.executable, "-m", "exuvia.cli", "mirror", str(tmp_path / "m2"), "--project",
+                          str(tmp_path / "empty")], capture_output=True, text=True)
+    assert out.returncode == 0 and out.stdout.startswith("nothing to mirror: ")
+    # Under a folder of a branch that holds another project: the branch has a tip, the folder no revision.
+    project(tmp_path / "sales")
+    code, sales, _ = mirror_json(tmp_path / "m", "--project", tmp_path / "sales", "--prefix", "sales")
+    assert code == 0 and sales["commits"] == 1
+    code, done, _ = mirror_json(tmp_path / "m", "--project", tmp_path / "empty", "--prefix", "empty")
+    assert code == 0 and done == {**EMPTY, "tip": sales["tip"], "prefix": "empty"}
+
+
+def test_json_errors_are_one_line_too(tmp_path):
+    ws = project(tmp_path / "p")
+    code, err, stderr = mirror_json(tmp_path / "m", "--project", tmp_path / "p", "--url", "http://127.0.0.1:9")
+    assert code == 1 and err == {"error": "give --url or --project, not both"}
+    (tmp_path / "full").mkdir()
+    (tmp_path / "full" / "x").write_text("x", encoding="utf-8")
+    code, err, _ = mirror_json(tmp_path / "full", "--project", tmp_path / "p")
+    assert code == 1 and list(err) == ["error"] and "is not a git repository and not empty" in err["error"]
+    # A setting that stops the command before it starts.
+    env = {**os.environ, "EXUVIA_API_TOKEN_FILE": str(tmp_path / "missing")}
+    env.pop("EXUVIA_API_TOKEN", None)
+    code, err, _ = mirror_json(tmp_path / "m", "--project", tmp_path / "p", env=env)
+    assert code == 1 and err["error"].startswith("EXUVIA_API_TOKEN_FILE: cannot read ")
+    # A line a run says along the way (a tag left out) goes to stderr, not into the JSON.
+    save(ws, "nums", V2)
+    ws.create_tag("v1")
+    mirror(LocalSource(tmp_path / "p"), tmp_path / "t")
+    git(tmp_path / "t", "tag", "-d", "v1")
+    git(tmp_path / "t", "tag", "v1", "exuvia~1")
+    code, done, stderr = mirror_json(tmp_path / "t", "--project", tmp_path / "p")
+    assert code == 0 and done["tags"] == 0 and "tag v1: a git tag of that name is on another commit" in stderr
+
+
+def test_json_says_an_unexpected_error_and_still_raises(tmp_path, monkeypatch, capsys):
+    import exuvia.mirror
+    from exuvia import cli
+
+    project(tmp_path / "p")
+
+    def broken(*args, **kw):
+        raise RuntimeError("a bug")
+
+    monkeypatch.setattr(exuvia.mirror, "mirror", broken)
+    monkeypatch.setattr(sys, "argv", ["exuvia", "mirror", str(tmp_path / "m"), "--project", str(tmp_path / "p"), "--json"])
+    with pytest.raises(RuntimeError, match="a bug"):
+        cli.main()
+    assert capsys.readouterr().out == '{"error": "RuntimeError: a bug"}\n'
+
+
+def test_json_from_a_served_project_and_a_wrong_address(served, tmp_path):
+    remote = tmp_path / "remote.git"
+    git(tmp_path, "init", "-q", "--bare", str(remote))
+    env = {**os.environ, "EXUVIA_API_TOKEN": TOKEN}
+    code, done, _ = mirror_json(tmp_path / "m", "--url", served, "--remote", remote, env=env)
+    assert code == 0 and done == {
+        **EMPTY, "commits": 2, "tip": git(remote, "rev-parse", "exuvia"), "revision": trailer(remote),
+        "pushed": True, "remote": str(remote),
+    }
+    code, again, _ = mirror_json(tmp_path / "m", "--url", served, "--remote", remote, env=env)
+    assert code == 0 and again == {**done, "commits": 0, "pushed": False}
+
+    # --url that is not the project's address: the error names the address it asked. (`exuvia serve`
+    # answers it with a 404, or with its page when the UI is built: either way, not the project.)
+    code, err, _ = mirror_json(tmp_path / "x", "--url", f"{served}/p/sales", env=env)
+    assert code == 1 and f"{served}/p/sales: GET {served}/p/sales/api/code/revisions answered " in err["error"]
+    assert err["error"].endswith(
+        "--url is the project's address (<hub>/p/<project>, or an `exuvia serve` address), where exuvia mirror "
+        "reads GET /api/code/revisions, /api/code/blobs/<hash> and /api/code/tags: a proxy in front of it must "
+        "pass those on"
+    )
+
+
+class Proxy:
+    """A proxy in front of a project's exuvia at https://proxy.example/p/sales
+    that passes on only the paths given and answers the rest with its own
+    404 page (or, with ``login``, a 200 sign-in page)."""
+
+    URL = "https://proxy.example/p/sales"
+
+    def __init__(self, client, passes, login=False, not_found=None):
+        self.client, self.passes, self.login, self.not_found = client, passes, login, not_found
+
+    def __call__(self, request):
+        import httpx
+
+        path = request.url.path.removeprefix("/p/sales")
+        if not any(path.startswith(p) for p in self.passes):
+            if self.login:
+                return httpx.Response(200, text="<html>sign in</html>", headers={"content-type": "text/html; charset=utf-8"})
+            if self.not_found is not None:  # an exuvia hub's own 404
+                return httpx.Response(404, json=self.not_found)
+            return httpx.Response(404, text="<html>Not Found</html>", headers={"content-type": "text/html"})
+        r = self.client.get(path, params=dict(request.url.params))
+        return httpx.Response(r.status_code, content=r.content, headers={"content-type": r.headers["content-type"]})
+
+    def source(self):
+        import httpx
+
+        src = RemoteSource(self.URL, token="t")
+        src.http = httpx.Client(base_url=self.URL, transport=httpx.MockTransport(self))
+        return src
+
+
+def test_a_proxy_that_does_not_pass_a_route_on_is_named(tmp_path):
+    ws = project(tmp_path / "p")
+    ws.create_tag("v1")
+    with TestClient(create_app(tmp_path / "p")) as c:
+        # Nothing passed on: the error names the address it asked, not only --url.
+        with pytest.raises(MirrorError) as e:
+            mirror(Proxy(c, []).source(), tmp_path / "x")
+        assert str(e.value).startswith(
+            f"no exuvia project at {Proxy.URL}: GET {Proxy.URL}/api/code/revisions answered 404. "
+            "--url is the project's address"
+        )
+        with pytest.raises(MirrorError) as e:
+            mirror(Proxy(c, [], not_found={"detail": "no project sales"}).source(), tmp_path / "x")
+        assert str(e.value).startswith(
+            f"no exuvia project at {Proxy.URL}: GET {Proxy.URL}/api/code/revisions answered 404 (no project sales). "
+        )
+        # Only the revisions: the first text it needs names the path it asked.
+        with pytest.raises(MirrorError) as e:
+            mirror(Proxy(c, ["/api/code/revisions"]).source(), tmp_path / "a")
+        digests = {r["hash"] for r in ws.code_revisions()}
+        message = str(e.value)
+        assert message.startswith(f"{Proxy.URL} did not serve a saved version: GET {Proxy.URL}/api/code/blobs/")
+        assert message.split("/api/code/blobs/")[1].split(" ")[0] in digests
+        assert " answered 404. --url is the project's address" in message
+        # Everything but the tags: mirrored, with a line saying why there are none.
+        lines: list[str] = []
+        done = mirror(Proxy(c, ["/api/code/revisions", "/api/code/blobs/"]).source(), tmp_path / "b", log=lines.append)
+        assert done["commits"] == 1 and done["tags"] == 0
+        assert lines == [
+            f"tags: none mirrored: GET {Proxy.URL}/api/code/tags answered 404 "
+            "(an exuvia from before tags, or a proxy that does not pass it on)"
+        ]
+        # Every route: the tag too.
+        assert mirror(Proxy(c, ["/api/code/"]).source(), tmp_path / "c")["tags"] == 1
+        # A sign-in page instead of the API.
+        with pytest.raises(MirrorError, match=f"GET {Proxy.URL}/api/code/revisions answered 200 with text/html, not exuvia's JSON"):
+            mirror(Proxy(c, [], login=True).source(), tmp_path / "d")

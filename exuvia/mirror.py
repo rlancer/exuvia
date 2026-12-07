@@ -95,15 +95,24 @@ class RemoteSource:
                 f"{self.where} needs a token: set EXUVIA_API_TOKEN (or EXUVIA_API_TOKEN_FILE) to your own agent "
                 "token from the workbench's account menu, or to the server's token"
             )
+        # The address asked, without its query: a proxy in front of the
+        # server that does not pass this path on shows in it.
+        asked = str(r.request.url).split("?", 1)[0]
         if r.status_code == 404:
             try:
                 detail = str(r.json().get("detail", ""))
-            except ValueError:
+            except (ValueError, AttributeError):
                 detail = ""
-            raise _NotFound(detail)
+            raise _NotFound(detail, asked)
         if r.status_code >= 400:
-            raise MirrorError(f"{self.where}: {r.text[:500]}")
-        return r.json()
+            raise MirrorError(f"{self.where}: GET {asked} answered {r.status_code}: {r.text[:500]}")
+        try:
+            return r.json()
+        except ValueError:  # a proxy's sign-in page, say
+            kind = r.headers.get("content-type", "").split(";")[0] or "no content type"
+            raise MirrorError(
+                f"{self.where}: GET {asked} answered {r.status_code} with {kind}, not exuvia's JSON. {ROUTES_HINT}"
+            ) from None
 
     def revisions_after(self, after: str | None) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
@@ -113,7 +122,7 @@ class RemoteSource:
             except _NotFound as e:
                 if str(e).startswith("no revision"):
                     raise KeyError(after) from None
-                raise MirrorError(f"no exuvia project at {self.where}" + (f" ({e})" if str(e) else "")) from None
+                raise MirrorError(f"no exuvia project at {self.where}: {e.answer()}. {ROUTES_HINT}") from None
             # An exuvia from before ``after`` ignores it and answers newest first.
             if any(r["id"] == after for r in page) or page != sorted(page, key=lambda r: (r["saved_at"], r["id"])):
                 raise MirrorError(f"{self.where} is too old to mirror (it cannot page through revisions): upgrade it")
@@ -125,18 +134,34 @@ class RemoteSource:
     def source(self, digest: str) -> str | None:
         try:
             return self._get(f"/code/blobs/{quote(digest, safe='')}")["source"]
-        except _NotFound:
-            return None
+        except _NotFound as e:
+            if str(e).startswith("no saved version"):
+                return None  # the server has no text for it: fast_import_stream says so
+            raise MirrorError(f"{self.where} did not serve a saved version: {e.answer()}. {ROUTES_HINT}") from None
 
     def tags(self) -> list[dict[str, Any]]:
-        try:
-            return list(self._get("/code/tags"))
-        except _NotFound:
-            return []  # an exuvia from before tags
+        """The code tags; raises _NotFound when the server has no tags route
+        (an exuvia from before tags, or a proxy that does not pass it on)."""
+        return list(self._get("/code/tags"))
+
+
+# Every 404 from --url ends in this: what --url is, and what a proxy in front of it must pass on.
+ROUTES_HINT = (
+    "--url is the project's address (<hub>/p/<project>, or an `exuvia serve` address), "
+    "where exuvia mirror reads GET /api/code/revisions, /api/code/blobs/<hash> and /api/code/tags: "
+    "a proxy in front of it must pass those on"
+)
 
 
 class _NotFound(Exception):
-    """A 404 from the server, with its detail."""
+    """A 404 from the server, with its detail and the address asked."""
+
+    def __init__(self, detail: str, url: str):
+        super().__init__(detail)
+        self.url = url
+
+    def answer(self) -> str:
+        return f"GET {self.url} answered 404" + (f" ({self})" if str(self) else "")
 
 
 class LocalSource:
@@ -454,7 +479,11 @@ def mirror_tags(
     of its revision (named ``<prefix>/<tag>`` with ``prefix``), pushed to
     ``remote`` when given. Returns (made here, pushed); a git tag of the
     same name on another commit is left alone."""
-    tags = source.tags()
+    try:
+        tags = source.tags()
+    except _NotFound as e:
+        log(f"tags: none mirrored: {e.answer()} (an exuvia from before tags, or a proxy that does not pass it on)")
+        return 0, 0
     if not tags:
         return 0, 0
     commits = commits_by_revision(git, tip, prefix)
@@ -575,8 +604,11 @@ def mirror(
     ``prefix`` when given), then push the branch to ``remote`` (a remote's
     name or URL) or ``github`` (``owner/name``, through ``gh``) when given,
     with a git tag for each code tag. ``env`` is added to every git
-    process's environment. Returns ``{commits, tip, pushed, tags,
-    tags_pushed}``; raises MirrorError."""
+    process's environment. Returns ``{commits, tip, revision, prefix,
+    pushed, remote, tags, tags_pushed}`` (``revision``: the newest code
+    revision on the branch, in ``prefix`` when given, None when it holds
+    none; ``prefix``: the folder, as given but without its slashes);
+    raises MirrorError."""
     if remote and github:
         raise MirrorError("give --remote or --github, not both")
     prefix = check_prefix(prefix)
@@ -644,4 +676,15 @@ def mirror(
         git.run("push", "-q", remote, f"{tip}:refs/heads/{branch}")
         pushed = True
     tags, tags_pushed = mirror_tags(git, source, tip, remote, log, prefix) if tip else (0, 0)
-    return {"commits": len(groups), "tip": tip, "pushed": pushed, "remote": remote, "tags": tags, "tags_pushed": tags_pushed}
+    return {
+        "commits": len(groups),
+        "tip": tip,
+        # The newest revision the branch now holds (in ``prefix``): the last
+        # one committed, else where it already was; None when it holds none.
+        "revision": revisions[-1]["id"] if revisions else after,
+        "prefix": prefix,
+        "pushed": pushed,
+        "remote": remote,
+        "tags": tags,
+        "tags_pushed": tags_pushed,
+    }
