@@ -95,6 +95,11 @@ TOKEN_USER = "x-access-token"
 # What git runs with, always: never a prompt for a credential.
 NO_PROMPT = {"GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "", "SSH_ASKPASS": ""}
 
+# How many times ``ensure`` tries to give a project a folder that another
+# caller takes meanwhile (each try sees the folders taken before it).
+ENSURE_ATTEMPTS = 10
+PUSHED = "a folder stays as it is once the project is pushed into it"
+
 FOLDER = re.compile(r"[^A-Za-z0-9_-]+")
 USERNAME = re.compile(r"^[A-Za-z0-9._@+-]{1,100}$")
 
@@ -219,6 +224,11 @@ def folder_for(name: str, taken: set[str]) -> str:
     return folder
 
 
+def _unique_violation(e: BaseException) -> bool:
+    """A unique key or index refused a write (sqlite3's or psycopg's IntegrityError)."""
+    return any(c.__name__ == "IntegrityError" for c in type(e).__mro__)
+
+
 def head_key(store: Any) -> str:
     """What the code and tags of a project's store are now: a backup is due
     when this differs from the one last backed up."""
@@ -277,11 +287,26 @@ class TargetStore(HubRecordStore):
     def _where(self, extra: str = "") -> str:
         return " and ".join([*(f"{c}=?" for c in self.KEY), *([extra] if extra else [])])
 
-    def _insert(self, table: str, cols: tuple[str, ...], values: tuple[Any, ...]) -> None:
+    def _insert(self, table: str, cols: tuple[str, ...], values: tuple[Any, ...], *, unless_taken: bool = False) -> None:
+        """One row of this target's. ``unless_taken``: none when its key or
+        folder is already another row's (``on conflict do nothing``)."""
         names = (*self.KEY, *cols)
         self._q(
-            f"insert into {self.PREFIX}_{table} ({', '.join(names)}) values ({', '.join('?' * len(names))})",
+            f"insert into {self.PREFIX}_{table} ({', '.join(names)}) values ({', '.join('?' * len(names))})"
+            + (" on conflict do nothing" if unless_taken else ""),
             (*self.key, *values),
+        )
+
+    def _upsert(self, table: str, row: dict[str, Any], changed: tuple[str, ...]) -> None:
+        """This target's one row of ``table``: ``row`` when there is none yet,
+        else only its ``changed`` columns set, in one statement, so two
+        writers at once neither clash nor undo each other's other columns."""
+        names = (*self.KEY, *row)
+        sets = ", ".join(f"{c}=excluded.{c}" for c in changed)
+        self._q(
+            f"insert into {self.PREFIX}_{table} ({', '.join(names)}) values ({', '.join('?' * len(names))}) "
+            f"on conflict ({', '.join(self.KEY)}) do " + (f"update set {sets}" if sets else "nothing"),
+            (*self.key, *row.values()),
         )
 
     # -- settings ------------------------------------------------------------------
@@ -290,14 +315,11 @@ class TargetStore(HubRecordStore):
         return rows[0] if rows else None
 
     def put_settings(self, values: dict[str, Any], by: str | None, now: float) -> None:
-        current = self.settings() or {"remote": None, "branch": BRANCH, "username": None, "token": None, "enabled": 0}
-        row = {**{k: current[k] for k in ("remote", "branch", "username", "token", "enabled")}, **values}
-        with self.db.transaction():
-            self._q(f"delete from {self.PREFIX}_settings where {self._where()}", self.key)
-            self._insert(
-                "settings", ("remote", "branch", "username", "token", "enabled", "updated_at", "updated_by"),
-                (row["remote"], row["branch"], row["username"], row["token"], int(bool(row["enabled"])), now, by),
-            )
+        """Change the settings in ``values``; the others stay as they are."""
+        defaults = {"remote": None, "branch": BRANCH, "username": None, "token": None, "enabled": 0}
+        changed = {k: (int(bool(v)) if k == "enabled" else v) for k, v in values.items() if k in defaults}
+        row = {**defaults, **changed, "updated_at": now, "updated_by": by}
+        self._upsert("settings", row, (*changed, "updated_at", "updated_by"))
 
     def clear(self) -> None:
         """Forget the repository and the run state. The folders stay given,
@@ -321,40 +343,80 @@ class TargetStore(HubRecordStore):
 
     def ensure(self, projects: list[tuple[str, str, bool]]) -> dict[str, dict[str, Any]]:
         """Each of ``projects`` (id, name, included at first) with its row, a
-        folder given to a new one."""
+        folder given to a new one.
+
+        Two callers at once (a request's status and a run in the background,
+        two replicas of a hub) may both find a project missing: the rows are
+        read again inside the transaction, and an insert whose project or
+        folder another caller has taken meanwhile is skipped (a Postgres
+        transaction does not see another's rows until they commit), then
+        tried again with the folders as they are by then."""
         rows = self.projects()
-        missing = [p for p in projects if p[0] not in rows or rows[p[0]]["deleted_at"] is not None]
-        if missing:
+        for _ in range(ENSURE_ATTEMPTS):
+            if not any(p[0] not in rows or rows[p[0]]["deleted_at"] is not None for p in projects):
+                break
             with self.db.transaction():
-                taken = {r["folder"] for r in self.projects().values()}
-                for pid, name, included in missing:
-                    if pid in rows:  # deleted, and a project of that id made again: a folder of its own
-                        self._q(f"delete from {self.PREFIX}_projects where {self._where('project=?')}", (*self.key, pid))
+                rows = self.projects()
+                taken = {r["folder"] for r in rows.values()}
+                for pid, name, included in projects:
+                    row = rows.get(pid)
+                    if row is not None and row["deleted_at"] is None:
+                        continue
+                    if row is not None:
+                        # Deleted, and a project of that id made again: a folder of its own. Only
+                        # the deleted row goes, never one another caller has made again since.
+                        self._q(
+                            f"delete from {self.PREFIX}_projects where {self._where('project=? and deleted_at is not null')}",
+                            (*self.key, pid),
+                        )
                     folder = folder_for(name, taken)
                     taken.add(folder)
-                    self._insert("projects", ("project", "folder", "included"), (pid, folder, int(included)))
+                    self._insert("projects", ("project", "folder", "included"), (pid, folder, int(included)),
+                                 unless_taken=True)
             rows = self.projects()
+            # One with no row lost its folder to another caller's: given another.
+            if all(p[0] in rows for p in projects):
+                break
+        else:
+            missing = ", ".join(p[0] for p in projects if p[0] not in rows)
+            raise RuntimeError(f"{self.PREFIX}: no folder could be given to {missing}")
         return {p[0]: rows[p[0]] for p in projects}
 
     def set_project(self, project: str, *, included: bool | None = None, folder: str | None = None) -> None:
-        row = self.projects().get(project)
-        if row is None or row["deleted_at"] is not None:
-            raise KeyError(project)
         where = self._where("project=?")
-        if folder is not None and folder != row["folder"]:
-            if row["revision"] is not None:
-                raise BackupError("a folder stays as it is once the project is pushed into it")
-            try:
-                checked = check_prefix(folder)
-            except MirrorError as e:
-                raise BackupError(str(e).replace("--prefix takes", "a folder is")) from None
-            if checked is None or "/" in checked:
-                raise BackupError("a folder is one folder name, like sales")
-            if any(r["folder"] == checked for p, r in self.projects().items() if p != project):
-                raise BackupError(f"the folder {checked} is another project's")
-            self._q(f"update {self.PREFIX}_projects set folder=? where {where}", (checked, *self.key, project))
-        if included is not None:
-            self._q(f"update {self.PREFIX}_projects set included=? where {where}", (int(included), *self.key, project))
+        checked: str | None = None
+        try:
+            # Read inside the transaction: a run may push the project, or give
+            # its folder to a new one, at the same time.
+            with self.db.transaction():
+                rows = self.projects()
+                row = rows.get(project)
+                if row is None or row["deleted_at"] is not None:
+                    raise KeyError(project)
+                if folder is not None and folder != row["folder"]:
+                    if row["revision"] is not None:
+                        raise BackupError(PUSHED)
+                    try:
+                        checked = check_prefix(folder)
+                    except MirrorError as e:
+                        raise BackupError(str(e).replace("--prefix takes", "a folder is")) from None
+                    if checked is None or "/" in checked:
+                        raise BackupError("a folder is one folder name, like sales")
+                    if any(r["folder"] == checked for p, r in rows.items() if p != project):
+                        raise BackupError(f"the folder {checked} is another project's")
+                    # Pushed meanwhile by another replica, whose commit this did not see: it stays.
+                    if not self._q(
+                        f"update {self.PREFIX}_projects set folder=? where {where} and revision is null returning project",
+                        (checked, *self.key, project),
+                    ):
+                        raise BackupError(PUSHED)
+                if included is not None:
+                    self._q(f"update {self.PREFIX}_projects set included=? where {where}", (int(included), *self.key, project))
+        except Exception as e:
+            # Given meanwhile to a new project by another replica, whose commit this did not see.
+            if checked is not None and _unique_violation(e):
+                raise BackupError(f"the folder {checked} is another project's") from None
+            raise
 
     def record(self, project: str, *, ok: bool, head: str | None, revision: str | None, commit: str | None,
                error: str | None, now: float) -> None:
@@ -384,11 +446,12 @@ class TargetStore(HubRecordStore):
         }
 
     def put_state(self, **values: Any) -> None:
-        row = {**self.state(), **values}
+        """Change the run state's ``values``; the others stay as they are."""
         cols = ("pending_since", "due_at", "failures", "last_run_at", "last_ok_at", "last_error", "tip")
-        with self.db.transaction():
-            self._q(f"delete from {self.PREFIX}_state where {self._where()}", self.key)
-            self._insert("state", cols, tuple(row[c] for c in cols))
+        unknown = set(values) - set(cols)
+        if unknown:
+            raise TypeError(f"no run state {', '.join(sorted(unknown))}")
+        self._upsert("state", {"failures": 0, **values}, tuple(values))
 
 
 class BackupStore(TargetStore):
