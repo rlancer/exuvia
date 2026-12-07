@@ -405,10 +405,13 @@ class TargetStore(HubRecordStore):
                     if any(r["folder"] == checked for p, r in rows.items() if p != project):
                         raise BackupError(f"the folder {checked} is another project's")
                     # Pushed meanwhile by another replica, whose commit this did not see: it stays.
-                    if not self._q(
-                        f"update {self.PREFIX}_projects set folder=? where {where} and revision is null returning project",
+                    # (Read back rather than ``returning``, which needs SQLite 3.35.)
+                    self._q(
+                        f"update {self.PREFIX}_projects set folder=? where {where} and revision is null",
                         (checked, *self.key, project),
-                    ):
+                    )
+                    now = self._q(f"select folder from {self.PREFIX}_projects where {where}", (*self.key, project))
+                    if not now or now[0]["folder"] != checked:
                         raise BackupError(PUSHED)
                 if included is not None:
                     self._q(f"update {self.PREFIX}_projects set included=? where {where}", (int(included), *self.key, project))
