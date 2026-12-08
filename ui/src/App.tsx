@@ -460,7 +460,8 @@ export function Workbench() {
   const countedStates = COUNTED.filter((s) => counts[s]).length;
   const fit = barLayout(barPx, {
     states: mode === "graph" ? countedStates : 0,
-    buttons: canRun && mode === "graph",
+    buttons: canRun && canEdit && mode === "graph",
+    run: canRun && embed && mode === "graph",
     toggle: mode === "graph" && nodes.length > 0 && !phone,
     params: mode === "graph" && !!project?.params.length,
     tabs: tabsPx,
@@ -468,6 +469,52 @@ export function Workbench() {
     compact,
   });
   const sheet = useMediaQuery("(max-width: 1100px)");
+  /** Run stale, and Run all in its menu: in the app bar beside Download, or the project's bar when embedded. */
+  const runControls = (isIconOnly: boolean) => (
+    <ButtonGroup label="Run">
+      <Button
+        label="Run stale"
+        variant={staleCount ? "primary" : "secondary"}
+        icon={<IconPlay />}
+        isIconOnly={isIconOnly}
+        isDisabled={!staleCount}
+        tooltip={staleCount ? "Run every stale, new, or failed node" : "Every node is up to date"}
+        endContent={staleCount ? <Badge label={staleCount} /> : undefined}
+        onClick={() => api.runStale().catch(failed("Couldn't start the run"))}
+      />
+      <DropdownMenu
+        alignment="end"
+        menuWidth={260}
+        items={[
+          {
+            id: "run-stale",
+            label: "Run stale",
+            description: staleCount ? `${staleCount} stale, new or failed` : "Every node is up to date",
+            icon: <IconPlay />,
+            isDisabled: !staleCount,
+            onClick: () => void api.runStale().catch(failed("Couldn't start the run")),
+          },
+          {
+            id: "run-all",
+            label: "Run all",
+            description: `Re-run all ${nodes.length} nodes, fresh ones too`,
+            icon: <IconRerun />,
+            isDisabled: !nodes.length,
+            onClick: () => void api.runAll().catch(failed("Couldn't start the run")),
+          },
+        ]}
+        renderTrigger={(trigger) => (
+          <IconButton
+            {...trigger}
+            variant={staleCount ? "primary" : "secondary"}
+            label="More ways to run"
+            tooltip="Run stale or run all"
+            icon={<IconChevronDown />}
+          />
+        )}
+      />
+    </ButtonGroup>
+  );
   const openNode = (name: string) => {
     setMode("graph");
     setSelected(name);
@@ -636,7 +683,7 @@ export function Workbench() {
       {/* The app bar: where you are, what you do with the project as a whole, and the app's own menus. */}
       {!embed && (
         <header {...stylex.props(styles.bar, styles.appBar)}>
-          {/* The project: its name, then what is done with it as a whole. */}
+          {/* The project: its name, then what is done with it as a whole (Share, download, Run stale). */}
           <Brand home={HUB_PROJECT ? "/" : undefined}>{project?.name ?? "…"}</Brand>
           <HStack gap={1} vAlign="center">
             {canEdit && project && (
@@ -661,6 +708,7 @@ export function Workbench() {
             )}
             {project && <HostActions project={HUB_PROJECT ?? project.id} params={graphOverrides} isIconOnly={compact} />}
             <DownloadMenu title="Download the project's code" groups={[codeGroup({ title: "Project" })]} />
+            {canRun && project && runControls(compact)}
             {canFork && (
               <IconButton
                 variant="ghost"
@@ -696,7 +744,7 @@ export function Workbench() {
 
           <div ref={workspaceRef} {...stylex.props(styles.workspace, !agentOpen && styles.workspaceRail, agentOpen && !sheet && sized.side(side.size))}>
             <div {...stylex.props(styles.main)}>
-              {/* The project's bar: its two faces, and what the graph is doing and can be told to do. */}
+              {/* The project's bar: its two faces, what the graph is doing, and New node. */}
               <div ref={barRef} {...stylex.props(styles.bar, styles.workBar)}>
                 <TabList ref={tabsRef} role="tablist" value={mode === "views" || mode === "graph" || mode === "doc" || mode === "timeline" ? mode : ""} onChange={(v) => (v === "timeline" ? openTimeline(timelineFilter) : setMode(v as Mode))} xstyle={[styles.modes, (phone || fit.tabsScroll) && styles.modesScroll]}>
                   <Tab value="graph" label="Graph" />
@@ -749,52 +797,11 @@ export function Workbench() {
                     isIconOnly={!fit.buttonLabels}
                   />
                 )}
-                {canRun && (
+                {canRun && (canEdit || embed) && (
                   <HStack gap={1} vAlign="center">
                     {canEdit && <Button label="New node" icon={<IconPlus />} isIconOnly={!fit.buttonLabels} tooltip="Add a node to the graph" onClick={() => setNewOpen(true)} />}
-                    <ButtonGroup label="Run">
-                      <Button
-                        label="Run stale"
-                        variant={staleCount ? "primary" : "secondary"}
-                        icon={<IconPlay />}
-                        isIconOnly={!fit.buttonLabels}
-                        isDisabled={!staleCount}
-                        tooltip={staleCount ? "Run every stale, new, or failed node" : "Every node is up to date"}
-                        endContent={staleCount ? <Badge label={staleCount} /> : undefined}
-                        onClick={() => api.runStale().catch(failed("Couldn't start the run"))}
-                      />
-                      <DropdownMenu
-                        alignment="end"
-                        menuWidth={260}
-                        items={[
-                          {
-                            id: "run-stale",
-                            label: "Run stale",
-                            description: staleCount ? `${staleCount} stale, new or failed` : "Every node is up to date",
-                            icon: <IconPlay />,
-                            isDisabled: !staleCount,
-                            onClick: () => void api.runStale().catch(failed("Couldn't start the run")),
-                          },
-                          {
-                            id: "run-all",
-                            label: "Run all",
-                            description: `Re-run all ${nodes.length} nodes, fresh ones too`,
-                            icon: <IconRerun />,
-                            isDisabled: !nodes.length,
-                            onClick: () => void api.runAll().catch(failed("Couldn't start the run")),
-                          },
-                        ]}
-                        renderTrigger={(trigger) => (
-                          <IconButton
-                            {...trigger}
-                            variant={staleCount ? "primary" : "secondary"}
-                            label="More ways to run"
-                            tooltip="Run stale or run all"
-                            icon={<IconChevronDown />}
-                          />
-                        )}
-                      />
-                    </ButtonGroup>
+                    {/* Embedded there is no app bar, so Run stale stays with the graph. */}
+                    {embed && runControls(!fit.buttonLabels)}
                   </HStack>
                 )}
                 </>)}

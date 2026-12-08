@@ -191,7 +191,8 @@ async function app() {
   // History: the edit to rolling_vol, against the version before it.
   await page.goto(base);
   await node(page, "rolling_vol").click();
-  await tab(page, "History").first().click();
+  // The node's History tab, which shows its word; the side panel's History is an icon with the same name.
+  await tab(page, "History").filter({ hasText: "History" }).first().click();
   await page.getByText("vs previous").first().waitFor();
   await shot(page, "history");
 
