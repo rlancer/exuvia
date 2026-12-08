@@ -32,24 +32,28 @@ const ChartFullScreen = lazy(() => import("./ChartFullScreen"));
 
 /**
  * A node's output, or one of its outputs (`part`), its first `limit` rows:
- * read again when the node makes a new one. `preview` is null until it comes
- * (it keeps the last one while the next is on its way); `failed` says the
- * read failed. Nothing is read while `enabled` is false.
+ * read again when the node makes a new one. `preview` is null until it comes;
+ * while a new run's is on its way it keeps the last one of the same output,
+ * but never shows one output's as another's (a node with several, as the
+ * picker moves). `failed` says the read of this output failed. Nothing is
+ * read while `enabled` is false.
  */
 export function useNodePreview(node: GraphNode, limit: number, part: string | null | undefined, enabled = true): { preview: Preview | null; failed: boolean } {
-  const [state, setState] = useState<{ preview: Preview | null; failed: boolean }>({ preview: null, failed: false });
+  // Held with the output it is of, as useTableStats does.
+  const of = `${node.name}/${part ?? ""}/${limit}`;
+  const [got, setGot] = useState<{ of: string; preview: Preview | null; failed: boolean }>({ of, preview: null, failed: false });
   useEffect(() => {
     if (!enabled) return;
     let live = true;
     api.data(node.name, limit, part ?? undefined).then(
-      (preview) => live && setState({ preview, failed: false }),
-      () => live && setState((s) => ({ ...s, failed: true })),
+      (preview) => live && setGot({ of, preview, failed: false }),
+      () => live && setGot((g) => ({ of, preview: g.of === of ? g.preview : null, failed: true })),
     );
     return () => {
       live = false;
     };
-  }, [node.name, node.artifact_id, limit, part, enabled]);
-  return state;
+  }, [node.name, node.artifact_id, limit, part, enabled, of]);
+  return got.of === of ? { preview: got.preview, failed: got.failed } : { preview: null, failed: false };
 }
 
 /**
@@ -59,21 +63,26 @@ export function useNodePreview(node: GraphNode, limit: number, part: string | nu
  * Null until it comes, and when the output has none (it is not a table).
  */
 export function useTableStats(node: GraphNode, part: string | null | undefined, enabled = true): TableStats | null {
+  return useTableStatsRead(node, part, enabled).stats;
+}
+
+/** useTableStats, and whether the read failed (`failed`: there are none to wait for). */
+export function useTableStatsRead(node: GraphNode, part: string | null | undefined, enabled = true): { stats: TableStats | null; failed: boolean } {
   // Held with the output it is of: another output's (a node with several) never shows as this one's.
   const of = `${node.name}/${part ?? ""}`;
-  const [got, setGot] = useState<{ of: string; stats: TableStats | null }>({ of, stats: null });
+  const [got, setGot] = useState<{ of: string; stats: TableStats | null; failed: boolean }>({ of, stats: null, failed: false });
   useEffect(() => {
     if (!enabled) return;
     let live = true;
     api.stats(node.name, part ?? undefined).then(
-      (stats) => live && setGot({ of, stats }),
-      () => live && setGot({ of, stats: null }),
+      (stats) => live && setGot({ of, stats, failed: false }),
+      () => live && setGot({ of, stats: null, failed: true }),
     );
     return () => {
       live = false;
     };
   }, [node.name, node.artifact_id, part, enabled, of]);
-  return enabled && got.of === of ? got.stats : null;
+  return enabled && got.of === of ? { stats: got.stats, failed: got.failed } : { stats: null, failed: false };
 }
 
 /** A share as a percentage, never rounded to 0% or 100% when it is neither. */
@@ -131,23 +140,29 @@ export function chartedPart(node: GraphNode): string | null {
   return node.output_kind === "multi" ? ((node.schema ?? []).find((c) => c.type === "table")?.name ?? null) : null;
 }
 
+/** Whether a node's output `part` (of a node with several) is a table, and not JSON. */
+export const isTablePart = (node: GraphNode, part: string) => node.schema?.find((c) => c.name === part)?.type === "table";
+
 /**
  * Which output of a node is shown: none for a node with one output; for one
  * with several, the one picked while it still has it, else the one its
- * chart draws (so the chart shows without a pick), else its first.
+ * chart draws (so the chart shows without a pick), else its first, or with
+ * `tableFirst` its first table (where tables are what is looked at).
  */
-export function outputPart(node: GraphNode, picked: string | null): { parts: string[]; shown: string | null } {
+export function outputPart(node: GraphNode, picked: string | null, tableFirst = false): { parts: string[]; shown: string | null } {
   const parts = node.output_kind === "multi" ? (node.schema ?? []).map((c) => c.name) : [];
   if (!parts.length) return { parts, shown: null };
   if (picked !== null && parts.includes(picked)) return { parts, shown: picked };
-  return { parts, shown: (node.chart ? chartedPart(node) : null) ?? parts[0] };
+  return { parts, shown: (node.chart || tableFirst ? chartedPart(node) : null) ?? parts[0] };
 }
 
 /** A node with several outputs shows one at a time (outputPart), and `pick` changes which. */
-export function useOutputPart(node: GraphNode): { parts: string[]; shown: string | null; pick: (part: string) => void } {
+export function useOutputPart(node: GraphNode, tableFirst = false): OutputPart {
   const [picked, pick] = useState<string | null>(null);
-  return { ...outputPart(node, picked), pick };
+  return { ...outputPart(node, picked, tableFirst), pick };
 }
+
+export type OutputPart = { parts: string[]; shown: string | null; pick: (part: string) => void };
 
 /** Which of a node's outputs is shown: one segment each. */
 export function OutputPicker({ node, parts, shown, onPick }: { node: GraphNode; parts: string[]; shown: string; onPick: (part: string) => void }) {

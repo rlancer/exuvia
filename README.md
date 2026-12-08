@@ -355,8 +355,11 @@ row count, and under them your queries.
   has no table), and has two tabs. **Columns** gives each column's type,
   missing values, least and greatest value and size on disk, from the
   output's Parquet footers, so no row is read; **Rows** is the node's Data
-  tab, filter, chart and all. **Query this table** starts a query of its
-  first rows; **Show in graph** selects the node.
+  tab, filter, chart and all. A node with several outputs opens on its
+  first table, and the output picked is the same on both tabs; an output
+  that is JSON has no columns (Columns says so) and **Rows** shows its
+  value. **Query this table** starts a query of its first rows; **Show in
+  graph** selects the node.
 
 **The description** is the node function's docstring (the module
 docstring when the function has none), or a SQL node's first `--` lines
