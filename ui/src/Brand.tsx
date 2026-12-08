@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { durationVars, fontWeightVars, radiusVars, spacingVars, textSizeVars, typographyVars } from "@astryxdesign/core/theme/tokens.stylex";
+import { HStack } from "@astryxdesign/core/HStack";
 import { Text } from "@astryxdesign/core/Text";
 import { MARK } from "./mark";
 
@@ -31,6 +32,8 @@ const styles = stylex.create({
     letterSpacing: "-0.04em",
   },
   where: { display: "inline-flex", alignItems: "center", gap: spacingVars["--spacing-2"], minWidth: 0 },
+  // The name and its menu's chevron, close together, as one thing.
+  named: { minWidth: 0 },
   // The name is still in the tab's title where there is no room for it.
   wide: { display: { default: "inline-flex", "@media (max-width: 560px)": "none" } },
 });
@@ -54,9 +57,11 @@ export function Mark({ size = 20, flat = false, nips = false }: { size?: number;
 
 /**
  * The top bar's lockup: the mark, the name, and where you are. `home` makes
- * the name a link back to the hub's list of projects.
+ * the name a link back to the hub's list of projects; `menu` sits right after
+ * where you are (the project's menu, its chevron), and stays where there is no
+ * room for the name.
  */
-export function Brand({ home, children }: { home?: string; children?: ReactNode }) {
+export function Brand({ home, menu, children }: { home?: string; menu?: ReactNode; children?: ReactNode }) {
   const name = (
     <>
       <Mark nips={!!home} />
@@ -72,15 +77,20 @@ export function Brand({ home, children }: { home?: string; children?: ReactNode 
       ) : (
         <span {...stylex.props(styles.name)}>{name}</span>
       )}
-      {children != null && (
-        <span {...stylex.props(styles.where, styles.wide)}>
-          <Text color="disabled" aria-hidden>
-            /
-          </Text>
-          <Text weight="medium" maxLines={1}>
-            {children}
-          </Text>
-        </span>
+      {(children != null || menu != null) && (
+        <HStack gap={0.5} vAlign="center" xstyle={styles.named}>
+          {children != null && (
+            <span {...stylex.props(styles.where, styles.wide)}>
+              <Text color="disabled" aria-hidden>
+                /
+              </Text>
+              <Text weight="medium" maxLines={1}>
+                {children}
+              </Text>
+            </span>
+          )}
+          {menu}
+        </HStack>
       )}
     </div>
   );
