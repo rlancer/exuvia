@@ -709,21 +709,27 @@ export function Workbench() {
       {!embed && (
         <header {...stylex.props(styles.bar, styles.appBar)}>
           {/* The project: its name and its menu (ProjectMenu.tsx), then what is done with it as a whole (Share, download, Run stale). */}
-          <Brand home={HUB_PROJECT ? "/" : undefined}>{project?.name ?? "…"}</Brand>
+          <Brand
+            home={HUB_PROJECT ? "/" : undefined}
+            menu={
+              project && (
+                <ProjectMenu
+                  name={project.name}
+                  canEdit={canEdit}
+                  onHub={!!HUB_PROJECT}
+                  canShare={canShare}
+                  canFork={canFork}
+                  canGroup={canGroup}
+                  inGroup={!!hubProject?.group}
+                  canDelete={canDelete}
+                  onPick={pickProjectAction}
+                />
+              )
+            }
+          >
+            {project?.name ?? "…"}
+          </Brand>
           <HStack gap={1} vAlign="center">
-            {project && (
-              <ProjectMenu
-                name={project.name}
-                canEdit={canEdit}
-                onHub={!!HUB_PROJECT}
-                canShare={canShare}
-                canFork={canFork}
-                canGroup={canGroup}
-                inGroup={!!hubProject?.group}
-                canDelete={canDelete}
-                onPick={pickProjectAction}
-              />
-            )}
             <PresenceFaces others={present} />
             {canShare && (
               <Button
