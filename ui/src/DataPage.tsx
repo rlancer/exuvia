@@ -17,12 +17,12 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { api, type ColumnStats, type GraphNode, type Project } from "./api";
 import { DataTab } from "./Inspector";
-import { DatasetSummary, isTablePart, OutputPicker, RowsTable, useAskedRows, useOutputPart, useTableStatsRead, type OutputPart } from "./NodeOutput";
+import { DatasetSummary, RowsTable, useAskedRows, useTableStatsRead, type OutputPart } from "./NodeOutput";
 import { QUERY } from "./OutputTable";
 import { DownloadMenu, tableItems } from "./Export";
 import { saveQuery } from "./download";
 import { nextSort, type Sort } from "./tableQuery";
-import { acceptQueries, firstRows, isTableNode, newQuery, shownValue, withQuery, type SavedQuery } from "./dataQueries";
+import { acceptQueries, dataTables, findTable, firstRows, isTableNode, jsonParts, newQuery, shownValue, withQuery, type DataTable, type SavedQuery } from "./dataQueries";
 import { CodeEditor } from "./ui/CodeEditor";
 import { AppDialog } from "./ui/AppDialog";
 import { StateDot } from "./ui/state";
@@ -39,11 +39,12 @@ const acceptId = (v: unknown) => (typeof v === "string" ? v : undefined);
 
 /**
  * The Data tab: the tables the graph builds, and queries over them. On the
- * left every table (a node with a table output) and the person's own
+ * left every table, by its name in SQL (a node's table output, and each
+ * table output of a node with several: `fit.coefs`), and the person's own
  * queries; on the right the query open, or one table's page: its columns
  * with what its Parquet footers say of them, its rows, what it is built from
- * and what reads it. `table` is the table open (the address, #data/<node>);
- * null: a query.
+ * and what reads it. `table` is the table open (the address,
+ * #data/<node>[.<output>]); null: a query.
  */
 export default function DataPage(props: {
   project: Project;
@@ -57,17 +58,19 @@ export default function DataPage(props: {
   onNodeMade: (name: string) => void;
 }) {
   const { project, dark, table } = props;
-  const tables = useMemo(() => project.nodes.filter(isTableNode), [project.nodes]);
+  const tables = useMemo(() => dataTables(project.nodes), [project.nodes]);
   // The queries are this browser's, for this project: each person keeps their own.
   const [queries, setQueries] = usePersisted<SavedQuery[]>(`exuvia-data-queries:${project.id}`, [], acceptQueries);
   const [openId, setOpenId] = usePersisted<string | null>(`exuvia-data-open:${project.id}`, null, acceptId);
   const open = queries.find((q) => q.id === openId) ?? queries[0] ?? null;
   // There is always a query to write in: the first rows of the first table, to start from.
-  const first = tables[0]?.name;
+  const first = tables[0]?.key;
   useEffect(() => {
     if (!queries.length) setQueries([newQuery([], first ? firstRows(first) : "select 42 as answer")]);
   }, [queries.length, first, setQueries]);
-  const node = table ? (project.nodes.find((n) => n.name === table) ?? null) : null;
+  // A node's name opens its first table: a link to the node, or an address from before it had several outputs.
+  const shown = table ? findTable(tables, table) : null;
+  const node = table && !shown ? (project.nodes.find((n) => n.name === table) ?? null) : null;
 
   const openQuery = (id: string) => {
     setOpenId(id);
@@ -91,21 +94,21 @@ export default function DataPage(props: {
             </Heading>
           }
         >
-          {tables.map((n) => (
+          {tables.map((t) => (
             <ListItem
-              key={n.name}
-              isSelected={table === n.name}
-              onClick={() => props.onTable(n.name)}
-              startContent={<StateDot state={n.state} />}
+              key={t.key}
+              isSelected={shown?.key === t.key}
+              onClick={() => props.onTable(t.key)}
+              startContent={<StateDot state={t.node.state} />}
               label={
                 <Text type="code" maxLines={1}>
-                  {n.name}
+                  {t.key}
                 </Text>
               }
               endContent={
-                n.rows != null ? (
+                t.rows != null ? (
                   <Text type="supporting" color="secondary" hasTabularNumbers>
-                    {fmtNum(n.rows)}
+                    {fmtNum(t.rows)}
                   </Text>
                 ) : undefined
               }
@@ -136,16 +139,16 @@ export default function DataPage(props: {
       </aside>
       <section {...stylex.props(styles.main)}>
         {table ? (
-          node && isTableNode(node) ? (
+          shown ? (
             <TablePane
-              key={node.name}
-              node={node}
+              key={shown.key}
+              table={shown}
               nodes={project.nodes}
               dark={dark}
               canPrompt={props.canPrompt}
               onTable={props.onTable}
               onOpenNode={props.onOpenNode}
-              onQuery={() => addQuery(firstRows(node.name), node.name)}
+              onQuery={() => addQuery(firstRows(shown.key), shown.key)}
             />
           ) : (
             <div {...stylex.props(styles.center)}>
@@ -349,10 +352,11 @@ function SaveAsNode(props: { sql: string; suggested: string; onClose: () => void
 /**
  * One table: what it is, what it is built from and what reads it, and
  * either its columns (with what its Parquet footers say: no row is read) or
- * its rows, as the inspector's Data tab shows them.
+ * its rows, as the inspector's Data tab shows them. A table output of a node
+ * with several names the node's outputs that are JSON, each shown on asking.
  */
 function TablePane(props: {
-  node: GraphNode;
+  table: DataTable;
   nodes: GraphNode[];
   dark: boolean;
   canPrompt: boolean;
@@ -360,10 +364,11 @@ function TablePane(props: {
   onOpenNode: (name: string) => void;
   onQuery: () => void;
 }) {
-  const { node, nodes } = props;
+  const { table, nodes } = props;
+  const { node, part } = table;
   const [tab, setTab] = usePersisted<TableTab>("exuvia-data-table-tab", "columns", TABLE_TABS);
-  // A node with several outputs: the one shown is the same on both tabs, and is its first table until another is picked.
-  const output = useOutputPart(node, true);
+  // The node's JSON output open over the page, if one is.
+  const [json, setJson] = useState<string | null>(null);
   const from = node.deps;
   const into = nodes.filter((n) => n.deps.includes(node.name)).map((n) => n.name);
   const tables = new Set(nodes.filter(isTableNode).map((n) => n.name));
@@ -383,9 +388,12 @@ function TablePane(props: {
   );
   const facts = [
     node.kind === "sql" ? "SQL node" : "Python node",
-    node.rows != null ? `${fmtNum(node.rows)} rows` : null,
+    table.rows != null ? `${fmtNum(table.rows)} rows` : null,
     node.finished_at ? `ran ${ago(node.finished_at)}` : null,
   ].filter(Boolean);
+  const others = part !== null ? jsonParts(node) : [];
+  // This table alone: no picker between the node's outputs, each table being one of the list's.
+  const output: OutputPart = { parts: [], shown: part, pick: () => {} };
   return (
     <div {...stylex.props(styles.pane)}>
       <div {...stylex.props(styles.head, styles.tableHead)}>
@@ -393,7 +401,7 @@ function TablePane(props: {
           <StateDot state={node.state} />
           <Heading level={4} accessibilityLevel={2} xstyle={styles.title}>
             <Text type="code" color="inherit" maxLines={1}>
-              {node.name}
+              {table.key}
             </Text>
           </Heading>
           <span {...stylex.props(styles.grow)} />
@@ -423,29 +431,45 @@ function TablePane(props: {
             )}
           </HStack>
         )}
-        <TabList value={tab} onChange={(v) => setTab(v as TableTab)} role="tablist" aria-label={`${node.name}: columns and rows`} xstyle={styles.tabs}>
+        {others.length > 0 && (
+          <HStack gap={2} vAlign="center" wrap="wrap">
+            <Text type="supporting" color="secondary">
+              {`${node.name} also returns`}
+            </Text>
+            {others.map((p) => (
+              <Button key={p} size="sm" variant="ghost" label={`${p} (JSON)`} tooltip={`Show ${node.name}.${p}: JSON, not in SQL`} onClick={() => setJson(p)}>
+                <HStack gap={1} vAlign="center">
+                  <Text type="code" color="inherit">
+                    {p}
+                  </Text>
+                  <Text type="supporting" color="secondary">
+                    JSON
+                  </Text>
+                </HStack>
+              </Button>
+            ))}
+          </HStack>
+        )}
+        <TabList value={tab} onChange={(v) => setTab(v as TableTab)} role="tablist" aria-label={`${table.key}: columns and rows`} xstyle={styles.tabs}>
           <Tab value="columns" label="Columns" />
           <Tab value="rows" label="Rows" />
         </TabList>
       </div>
-      {tab === "columns" ? (
-        <ColumnsTab node={node} output={output} onRows={() => setTab("rows")} />
-      ) : (
-        <DataTab node={node} dark={props.dark} canPrompt={props.canPrompt} output={output} />
+      {tab === "columns" ? <ColumnsTab node={node} part={part} /> : <DataTab node={node} dark={props.dark} canPrompt={props.canPrompt} output={output} />}
+      {json !== null && (
+        <AppDialog title={`${node.name}.${json}`} subtitle={`One of ${node.name}'s outputs, beside its tables`} width={720} onClose={() => setJson(null)}>
+          <div {...stylex.props(styles.json)}>
+            <DataTab node={node} dark={props.dark} canPrompt={false} output={{ parts: [], shown: json, pick: () => {} }} />
+          </div>
+        </AppDialog>
       )}
     </div>
   );
 }
 
-/**
- * A table's columns: type, missing values, least and greatest, size on disk,
- * from its Parquet footers. An output that is JSON (of a node with several)
- * has none: it says so, and `onRows` shows its value.
- */
-function ColumnsTab({ node, output, onRows }: { node: GraphNode; output: OutputPart; onRows: () => void }) {
-  const { parts, shown, pick } = output;
-  const isJson = shown !== null && !isTablePart(node, shown);
-  const { stats, failed } = useTableStatsRead(node, shown, !isJson);
+/** A table's columns: type, missing values, least and greatest, size on disk, from its Parquet footers. */
+function ColumnsTab({ node, part }: { node: GraphNode; part: string | null }) {
+  const { stats, failed } = useTableStatsRead(node, part);
   const columns: TableColumn<ColumnStats>[] = [
     {
       key: "name",
@@ -465,20 +489,8 @@ function ColumnsTab({ node, output, onRows }: { node: GraphNode; output: OutputP
   return (
     <div {...stylex.props(styles.scroll)}>
       <VStack gap={3}>
-        {(shown !== null || stats) && (
-          <HStack gap={3} vAlign="center" wrap="wrap">
-            {shown !== null && <OutputPicker node={node} parts={parts} shown={shown} onPick={pick} />}
-            {stats && <DatasetSummary stats={stats} />}
-          </HStack>
-        )}
-        {isJson ? (
-          <EmptyState
-            isCompact
-            title={`${shown} is JSON, not a table`}
-            description="It has no columns, and SQL can't read it. Rows shows its value."
-            actions={<Button label="Show its value" onClick={onRows} />}
-          />
-        ) : stats ? (
+        {stats && <DatasetSummary stats={stats} />}
+        {stats ? (
           <Table data={stats.columns} columns={columns} idKey="name" density="compact" textOverflow="truncate" />
         ) : failed ? (
           <EmptyState isCompact title="Couldn't read the columns" description="Run the node again, or reload the page." />
@@ -581,6 +593,8 @@ const styles = stylex.create({
   },
   row: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: spacingVars["--spacing-2"] },
   pre: { whiteSpace: "pre-wrap" },
+  // A JSON output in its dialog: the Data tab's view of it, some lines tall.
+  json: { display: "flex", flexDirection: "column", height: "60vh" },
   center: { display: "grid", placeItems: "center", flexGrow: 1, padding: spacingVars["--spacing-6"] },
   scroll: { flexGrow: 1, minHeight: 0, overflow: "auto", padding: spacingVars["--spacing-4"] },
   // The bar under the rows: how many, and Download.

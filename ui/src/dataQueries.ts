@@ -12,6 +12,44 @@ import { fmtNum } from "./util";
 export const isTableNode = (n: Pick<GraphNode, "output_kind" | "schema">) =>
   n.output_kind === "table" || (n.output_kind === "multi" && !!n.schema?.some((c) => c.type === "table"));
 
+/**
+ * One table of the Data tab's list: a node's table output, or one table
+ * output of a node with several. `key` is its name in SQL, the node's
+ * (`returns`) or `<node>.<output>` (`fit.coefs`), and its address
+ * (#data/<key>); `part` is the output of a node with several, else null.
+ */
+export interface DataTable {
+  key: string;
+  node: GraphNode;
+  part: string | null;
+  rows: number | null;
+}
+
+/** A node's outputs of one kind, for a node with several: each entry of its schema is one, with the rows a table has. */
+const partsOf = (n: GraphNode, type: "table" | "json") =>
+  n.output_kind === "multi" ? (n.schema ?? []).filter((c) => c.type === type) : [];
+
+/** Every table the graph builds, in the nodes' order: a node with several outputs gives one for each table among them. */
+export function dataTables(nodes: GraphNode[]): DataTable[] {
+  return nodes.flatMap((n): DataTable[] =>
+    n.output_kind === "table"
+      ? [{ key: n.name, node: n, part: null, rows: n.rows }]
+      : partsOf(n, "table").map((c) => ({ key: `${n.name}.${c.name}`, node: n, part: c.name, rows: c.rows ?? null })),
+  );
+}
+
+/**
+ * The table an address names: by its key, or a node's first table by the
+ * node's name (an address from before a node had several outputs, or a
+ * link to the node). Null: none.
+ */
+export function findTable(tables: DataTable[], name: string): DataTable | null {
+  return tables.find((t) => t.key === name) ?? tables.find((t) => t.node.name === name) ?? null;
+}
+
+/** A node's outputs that are JSON, of a node with several: not tables, so not in the list, but named on its tables' pages. */
+export const jsonParts = (n: GraphNode) => partsOf(n, "json").map((c) => c.name);
+
 export interface SavedQuery {
   id: string;
   name: string;
