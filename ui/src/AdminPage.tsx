@@ -45,8 +45,8 @@ import { HUB_ORDER, HUB_PLACEHOLDER, hubCommands, LazyCommandMenu, useCommandMen
 import { HubNav } from "./HubNav";
 import { DeleteDialog } from "./Hub";
 import { SignedInAs, UsersPanel } from "./Me";
-import { HostHome } from "./Host";
-import { GENERAL_LABEL, ShareDialog } from "./Share";
+import { HostHome } from "./HostLinks";
+import { GENERAL_LABEL, ShareDialog } from "./ShareDialog";
 import { useColorMode } from "./theme/colorMode";
 import { useMe } from "./useMe";
 import { ago } from "./util";

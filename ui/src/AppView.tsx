@@ -31,7 +31,7 @@ import { busy, projectOpener, Refreshing, useLiveRefresh, ViewFrame, ViewOpenCon
 import { ParamBar, paramsState, useParamChange } from "./views/params";
 import { useAwake } from "./awake";
 
-const ShareDialog = lazy(() => import("./Share").then((m) => ({ default: m.ShareDialog })));
+const ShareDialog = lazy(() => import("./ShareDialog").then((m) => ({ default: m.ShareDialog })));
 
 /**
  * App mode (`?app=<view>`): one view, full bleed, with none of the

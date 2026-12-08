@@ -10,9 +10,9 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { hubApi, PROJECT_ID, type ForkResult, type GeneralAccess, type HubListing } from "./api";
 import { idFromName, toProjectId } from "./Hub";
-import { useGeneratedIds } from "./Host";
+import { useGeneratedIds } from "./HostLinks";
 import { workbenchUrl } from "./HubNav";
-import { GENERAL_LABEL } from "./Share";
+import { GENERAL_LABEL } from "./ShareDialog";
 import { AppDialog } from "./ui/AppDialog";
 
 /** The Group choice that is none. */

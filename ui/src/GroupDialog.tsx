@@ -17,7 +17,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { groupApi, type Group, type GroupRef, type HubGroup, type HubProject, type Member, type Role } from "./api";
 import { EnvEditor, type EnvClient } from "./EnvDialog";
-import { AddPeople, ROLE_LABEL } from "./Share";
+import { AddPeople, ROLE_LABEL } from "./ShareDialog";
 import { AppDialog } from "./ui/AppDialog";
 import { WindowedRows } from "./ui/WindowedRows";
 import { IconPlus } from "./icons";
