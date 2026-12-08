@@ -5,7 +5,8 @@
  * beside it takes 340px of a wide window.
  *
  *   1. everything: Canvas / Notebook with their words, the state counts,
- *      the graph's buttons with their words
+ *      the graph's buttons with their words (New node; Run stale too where
+ *      there is no app bar to hold it, as embedded)
  *   2. Canvas / Notebook as icons
  *   3. the buttons as icons too
  *   4. without the state counts (the canvas's nodes carry them too)
@@ -43,8 +44,14 @@ export const BAR = {
   reconnecting: 106,
   /** One state's dot, number and word ("9 fresh"). */
   perState: 62,
-  buttonsLabels: 252,
-  buttonsIcons: 88,
+  /** New node, with its word or as an icon. */
+  newNodeLabel: 112,
+  newNodeIcon: 28,
+  /** Run stale and its menu, with its word or as icons: in this bar only where the app bar is not shown (embedded). */
+  runLabels: 132,
+  runIcons: 52,
+  /** Between New node and Run stale when both are here. */
+  between: 8,
   /** Parameters (GraphParams.tsx), with its word or as an icon. */
   paramsLabel: 130,
   paramsIcon: 36,
@@ -59,10 +66,13 @@ const LAYOUTS: BarLayout[] = [
 ];
 const SMALLEST = LAYOUTS[LAYOUTS.length - 1];
 
-/** What the bar holds: the states to count, the graph's buttons (an editor's), the layout switch (a graph with nodes), Parameters (a project with parameters) and "Reconnecting…". */
+/** What the bar holds: the states to count, New node (an editor's), Run stale (embedded), the layout switch (a graph with nodes), Parameters (a project with parameters) and "Reconnecting…". */
 export interface BarHas {
   states: number;
+  /** New node. */
   buttons: boolean;
+  /** Run stale and its menu: here only when the app bar, which holds it otherwise, is not shown. */
+  run?: boolean;
   toggle: boolean;
   params?: boolean;
   /** The tabs' width as laid out, their counts and Timeline's "n new" included; BAR.tabs until measured. */
@@ -79,7 +89,11 @@ export function barWidth(l: BarLayout, has: BarHas): number {
   if (has.toggle) w += (l.toggleOne ? BAR.toggleOne : l.toggleLabels ? BAR.toggleLabels : BAR.toggleIcons) + gap;
   if (has.reconnecting) w += BAR.reconnecting + gap;
   if (l.counts && has.states) w += has.states * BAR.perState + gap;
-  if (has.buttons) w += (l.buttonLabels ? BAR.buttonsLabels : BAR.buttonsIcons) + gap;
+  if (has.buttons || has.run) {
+    const newNode = has.buttons ? (l.buttonLabels ? BAR.newNodeLabel : BAR.newNodeIcon) : 0;
+    const run = has.run ? (l.buttonLabels ? BAR.runLabels : BAR.runIcons) : 0;
+    w += newNode + run + (has.buttons && has.run ? BAR.between : 0) + gap;
+  }
   // Parameters gives up its word with the buttons.
   if (has.params) w += (l.buttonLabels ? BAR.paramsLabel : BAR.paramsIcon) + gap;
   return w;

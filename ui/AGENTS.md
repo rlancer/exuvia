@@ -81,18 +81,19 @@ const styles = stylex.create({
 ## Hierarchy
 
 - **Two bars, from the outside in.** The app bar is the project as a whole
-  on the left (its name, then Share and download beside it) and the app
+  on the left (its name, then Share, download and Run stale beside it) and the app
   itself on the right (help, theme, account). The project's bar under it is
-  Graph, Views, Docs and Timeline, and what the graph is doing and can be told to do (state
-  counts, New node, Run stale). A control goes in the bar of the thing it
-  acts on.
+  Graph, Views, Docs and Timeline, and what the graph is doing and what is added to
+  it (state counts, New node). A control goes in the bar of the thing it
+  acts on: Run stale runs the whole project, so it is in the app bar (in
+  the project's bar only when embedded, where there is no app bar).
 - **The side panel** is Agent, Files, History and Settings. Settings is how
   the project runs and what it keeps (packages, environment, schedule,
   storage): a section each, with what waits for a person (the agent's
   requests) answered there, and the whole of it in a dialog or a page in
   the main area.
 - **One primary action per region** (`variant="primary"`): Run stale in the
-  project's bar, Run in a node's inspector, the submit of a dialog. Everything
+  app bar, Run in a node's inspector, the submit of a dialog. Everything
   else is `secondary` or `ghost`; what destroys is `destructive` and asks
   first.
 - **Rank with weight and the secondary colour, not with size.** A title is a

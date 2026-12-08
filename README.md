@@ -2409,7 +2409,7 @@ it at start.
   its latest attempt (a run that succeeded or failed) failed; runs that were
   cached or skipped don't clear it. Refreshing everything stale
   (`POST /api/run-stale`, `exuvia run`) retries failed nodes.
-- **Run stale or Run all.** **Run stale** in the project's bar runs what is
+- **Run stale or Run all.** **Run stale** in the top bar, beside download, runs what is
   stale, new or failed. Its chevron opens a menu with **Run all**, which
   re-runs every node, fresh ones too (`POST /api/run` with
   `{"force": true}`, `exuvia run --force`). When every node is fresh, Run
