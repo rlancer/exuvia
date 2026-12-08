@@ -33,7 +33,7 @@ import { TimelinePage, useNewPosts, type TimelineFilter } from "./Timeline";
 import { codeGroup, DownloadMenu } from "./Export";
 import type { FileRef } from "./tree";
 import { SignedInAs } from "./Me";
-import { HostActions, HostHome } from "./Host";
+import { HostActions, HostHome } from "./HostLinks";
 import { HelpMenu } from "./Help";
 import { SearchField } from "./SearchField";
 import { HubNav } from "./HubNav";
@@ -48,7 +48,7 @@ import { failed, Toasts } from "./toast";
 import { barLayout } from "./barLayout";
 import { format, landing, parse, routeOf, type Layout, type Mode, type Route } from "./route";
 import { movedFrom, oneOf, usePersisted } from "./ui/usePersisted";
-import { PresenceFaces } from "./Presence";
+import { PresenceFaces } from "./PresenceFaces";
 import { onNode, others as othersOf, SESSION_ID, type PresenceSession } from "./presence";
 import { useAwake } from "./awake";
 import { shareProject } from "./share";
@@ -65,7 +65,7 @@ function envOf(hash: string): { name?: string } | null {
 // What is not on the first screen is fetched when it is opened: the Views
 // mode, the Settings tab and its pages, and the dialogs.
 const Views = lazy(() => import("./Views").then((m) => ({ default: m.Views })));
-const ShareDialog = lazy(() => import("./Share").then((m) => ({ default: m.ShareDialog })));
+const ShareDialog = lazy(() => import("./ShareDialog").then((m) => ({ default: m.ShareDialog })));
 const ForkDialog = lazy(() => import("./ForkDialog").then((m) => ({ default: m.ForkDialog })));
 const RenameDialog = lazy(() => import("./RenameDialog").then((m) => ({ default: m.RenameDialog })));
 const NewNodeDialog = lazy(() => import("./NewNodeDialog").then((m) => ({ default: m.NewNodeDialog })));
