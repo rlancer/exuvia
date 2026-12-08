@@ -221,7 +221,7 @@ async function app() {
   await page.getByRole("button", { name: "App.tsx" }).click();
   await shot(page, "view-code");
 
-  // Data: the tables the graph builds, with a query of one's own over them; then one table's columns.
+  // Data: the tables the graph builds, with a query of one's own over them; then one table's page.
   await page.goto(base);
   await page.getByRole("tab", { name: /^Data/ }).first().click();
   await page.getByRole("button", { name: "Run query" }).waitFor();
@@ -236,8 +236,10 @@ async function app() {
   await page.mouse.move(700, 880);
   await shot(page, "data-tab");
   await page.getByRole("button", { name: "rolling_vol" }).first().click();
-  await page.getByRole("tab", { name: "Columns", exact: true }).click();
-  await page.getByRole("columnheader", { name: "Greatest" }).waitFor();
+  const columns = page.getByRole("complementary", { name: "Columns" });
+  if (!(await columns.count())) await page.getByRole("button", { name: "Show the columns" }).click();
+  await columns.getByText("vol_20d", { exact: true }).waitFor();
+  await page.getByRole("columnheader", { name: /^vol_20d/ }).waitFor();
   await shot(page, "data-table");
 
   // Notebook: the same graph read top to bottom, on rolling_vol's cell, with

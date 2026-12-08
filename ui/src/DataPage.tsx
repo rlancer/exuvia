@@ -10,14 +10,12 @@ import { HStack } from "@astryxdesign/core/HStack";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { List, ListItem } from "@astryxdesign/core/List";
 import { Spinner } from "@astryxdesign/core/Spinner";
-import { Tab, TabList } from "@astryxdesign/core/TabList";
-import { Table, type TableColumn } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
-import { api, type ColumnStats, type GraphNode, type Project } from "./api";
+import { api, type GraphNode, type Project } from "./api";
 import { DataTab } from "./Inspector";
-import { DatasetSummary, RowsTable, useAskedRows, useTableStatsRead, type OutputPart } from "./NodeOutput";
+import { RowsTable, useAskedRows, useTableStatsRead, type OutputPart } from "./NodeOutput";
 import { QUERY } from "./OutputTable";
 import { DownloadMenu, tableItems } from "./Export";
 import { saveQuery } from "./download";
@@ -28,22 +26,22 @@ import { AppDialog } from "./ui/AppDialog";
 import { StateDot } from "./ui/state";
 import { oneOf, usePersisted } from "./ui/usePersisted";
 import { ago, fmtBytes, fmtNum } from "./util";
-import { IconPlus, MOD } from "./icons";
+import { IconChevronLeft, IconChevronRight, IconPlus, MOD } from "./icons";
 
 /** Under this width the lists go over the page rather than beside it. */
 const NARROW = "@media (max-width: 1100px)";
 
-type TableTab = "columns" | "rows";
-const TABLE_TABS = oneOf<TableTab>("columns", "rows");
+type Kept = "open" | "closed";
+const KEPT = oneOf<Kept>("open", "closed");
 const acceptId = (v: unknown) => (typeof v === "string" ? v : undefined);
 
 /**
  * The Data tab: the tables the graph builds, and queries over them. On the
  * left every table, by its name in SQL (a node's table output, and each
  * table output of a node with several: `fit.coefs`), and the person's own
- * queries; on the right the query open, or one table's page: its columns
- * with what its Parquet footers say of them, its rows, what it is built from
- * and what reads it. `table` is the table open (the address,
+ * queries; on the right the query open, or one table's page: its rows, what
+ * it is built from and what reads it, and down its right its columns with
+ * what its Parquet footers say of them. `table` is the table open (the address,
  * #data/<node>[.<output>]); null: a query.
  */
 export default function DataPage(props: {
@@ -350,9 +348,10 @@ function SaveAsNode(props: { sql: string; suggested: string; onClose: () => void
 }
 
 /**
- * One table: what it is, what it is built from and what reads it, and
- * either its columns (with what its Parquet footers say: no row is read) or
- * its rows, as the inspector's Data tab shows them. A table output of a node
+ * One table: what it is, what it is built from and what reads it, its rows
+ * as the inspector's Data tab shows them, and beside them a panel of its
+ * columns (with what its Parquet footers say: no row is read), which folds
+ * away to give the rows the width. A table output of a node
  * with several names the node's outputs that are JSON, each shown on asking.
  */
 function TablePane(props: {
@@ -366,7 +365,7 @@ function TablePane(props: {
 }) {
   const { table, nodes } = props;
   const { node, part } = table;
-  const [tab, setTab] = usePersisted<TableTab>("exuvia-data-table-tab", "columns", TABLE_TABS);
+  const [columns, setColumns] = usePersisted<Kept>("exuvia-data-columns", "open", KEPT);
   // The node's JSON output open over the page, if one is.
   const [json, setJson] = useState<string | null>(null);
   const from = node.deps;
@@ -450,12 +449,19 @@ function TablePane(props: {
             ))}
           </HStack>
         )}
-        <TabList value={tab} onChange={(v) => setTab(v as TableTab)} role="tablist" aria-label={`${table.key}: columns and rows`} xstyle={styles.tabs}>
-          <Tab value="columns" label="Columns" />
-          <Tab value="rows" label="Rows" />
-        </TabList>
       </div>
-      {tab === "columns" ? <ColumnsTab node={node} part={part} /> : <DataTab node={node} dark={props.dark} canPrompt={props.canPrompt} output={output} />}
+      <div {...stylex.props(styles.body)}>
+        <div {...stylex.props(styles.rows)}>
+          <DataTab node={node} dark={props.dark} canPrompt={props.canPrompt} output={output} />
+        </div>
+        {columns === "open" ? (
+          <ColumnsPanel node={node} part={part} onClose={() => setColumns("closed")} />
+        ) : (
+          <div {...stylex.props(styles.rail)}>
+            <IconButton size="sm" variant="ghost" label="Show the columns" tooltip="Show the columns" icon={<span {...stylex.props(styles.turn)}><IconChevronLeft /></span>} onClick={() => setColumns("open")} />
+          </div>
+        )}
+      </div>
       {json !== null && (
         <AppDialog title={`${node.name}.${json}`} subtitle={`One of ${node.name}'s outputs, beside its tables`} width={720} onClose={() => setJson(null)}>
           <div {...stylex.props(styles.json)}>
@@ -467,31 +473,62 @@ function TablePane(props: {
   );
 }
 
-/** A table's columns: type, missing values, least and greatest, size on disk, from its Parquet footers. */
-function ColumnsTab({ node, part }: { node: GraphNode; part: string | null }) {
+/**
+ * A table's columns, down the right of its rows: each one's type, missing
+ * values, least and greatest value and size on disk, from its Parquet footers.
+ */
+function ColumnsPanel({ node, part, onClose }: { node: GraphNode; part: string | null; onClose: () => void }) {
   const { stats, failed } = useTableStatsRead(node, part);
-  const columns: TableColumn<ColumnStats>[] = [
-    {
-      key: "name",
-      header: "Column",
-      renderCell: (c) => (
-        <Text type="code" maxLines={1}>
-          {c.name}
-        </Text>
-      ),
-    },
-    { key: "type", header: "Type", renderCell: (c) => <Text color="secondary">{c.type.toLowerCase()}</Text> },
-    { key: "nulls", header: "Missing", align: "end", renderCell: (c) => <Text hasTabularNumbers>{c.nulls == null ? "–" : fmtNum(c.nulls)}</Text> },
-    { key: "min", header: "Least", align: "end", renderCell: (c) => <Text hasTabularNumbers maxLines={1}>{shownValue(c.min)}</Text> },
-    { key: "max", header: "Greatest", align: "end", renderCell: (c) => <Text hasTabularNumbers maxLines={1}>{shownValue(c.max)}</Text> },
-    { key: "bytes", header: "On disk", align: "end", renderCell: (c) => <Text color="secondary" hasTabularNumbers>{fmtBytes(c.bytes)}</Text> },
-  ];
   return (
-    <div {...stylex.props(styles.scroll)}>
-      <VStack gap={3}>
-        {stats && <DatasetSummary stats={stats} />}
+    <aside {...stylex.props(styles.panel)} aria-label="Columns">
+      <div {...stylex.props(styles.panelHead)}>
+        <Heading level={5} accessibilityLevel={3}>
+          Columns
+        </Heading>
+        {stats && (
+          <Text type="supporting" color="secondary" hasTabularNumbers>
+            {fmtNum(stats.columns.length)}
+          </Text>
+        )}
+        <span {...stylex.props(styles.grow)} />
+        <IconButton size="sm" variant="ghost" label="Hide the columns" tooltip="Hide the columns" icon={<span {...stylex.props(styles.turn)}><IconChevronRight /></span>} onClick={onClose} />
+      </div>
+      <div {...stylex.props(styles.panelBody)}>
         {stats ? (
-          <Table data={stats.columns} columns={columns} idKey="name" density="compact" textOverflow="truncate" />
+          <List density="compact">
+            {stats.columns.map((c) => {
+              const range = c.min == null && c.max == null ? null : `${shownValue(c.min)} to ${shownValue(c.max)}`;
+              return (
+                <ListItem
+                  key={c.name}
+                  align="first-line"
+                  label={
+                    <Text type="code" maxLines={1}>
+                      {c.name}
+                    </Text>
+                  }
+                  description={
+                    <Text type="supporting" color="secondary" hasTabularNumbers maxLines={2}>
+                      {/* Each fact wraps whole: a date is not broken at its hyphens. */}
+                      {[c.type.toLowerCase(), c.nulls ? `${fmtNum(c.nulls)} missing` : null, range]
+                        .filter((f): f is string => !!f)
+                        .map((f, i) => (
+                          <span key={i}>
+                            {i > 0 && " · "}
+                            <span {...stylex.props(styles.whole)}>{f}</span>
+                          </span>
+                        ))}
+                    </Text>
+                  }
+                  endContent={
+                    <Text type="supporting" color="secondary" hasTabularNumbers>
+                      {fmtBytes(c.bytes)}
+                    </Text>
+                  }
+                />
+              );
+            })}
+          </List>
         ) : failed ? (
           <EmptyState isCompact title="Couldn't read the columns" description="Run the node again, or reload the page." />
         ) : (
@@ -499,8 +536,8 @@ function ColumnsTab({ node, part }: { node: GraphNode; part: string | null }) {
             <Spinner aria-label="Reading the columns" />
           </div>
         )}
-      </VStack>
-    </div>
+      </div>
+    </aside>
   );
 }
 
@@ -559,13 +596,64 @@ const styles = stylex.create({
     backgroundColor: colorVars["--color-background-surface"],
     ...rule,
   },
-  // A table's head: its name and actions, what it is, its lineage, then its tabs on the head's bottom edge.
-  tableHead: { flexDirection: "column", alignItems: "stretch", paddingTop: spacingVars["--spacing-3"], paddingBottom: 0 },
+  // A table's head: its name and actions, what it is, its lineage.
+  tableHead: { flexDirection: "column", alignItems: "stretch", paddingBlock: spacingVars["--spacing-3"] },
   titleRow: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: spacingVars["--spacing-2"], minWidth: 0 },
   title: { minWidth: 0 },
   gapBefore: { marginInlineStart: spacingVars["--spacing-2"] },
-  // A tab's label, not its box, is on the head's edge.
-  tabs: { minWidth: 0, marginInlineStart: `calc(${spacingVars["--spacing-3"]} * -1)` },
+  // A table's rows, and its columns beside them (under them on a narrow window).
+  body: {
+    display: "grid",
+    gridTemplateColumns: { default: "minmax(0, 1fr) auto", [NARROW]: "minmax(0, 1fr)" },
+    gridTemplateRows: { default: "minmax(0, 1fr)", [NARROW]: "minmax(0, 1fr) auto" },
+    flexGrow: 1,
+    minWidth: 0,
+    minHeight: 0,
+  },
+  rows: { display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0 },
+  panel: {
+    display: "flex",
+    flexDirection: "column",
+    width: { default: "320px", [NARROW]: "auto" },
+    minHeight: 0,
+    maxHeight: { default: "none", [NARROW]: "35vh" },
+    backgroundColor: colorVars["--color-background-surface"],
+    borderInlineStartWidth: { default: "1px", [NARROW]: 0 },
+    borderInlineStartStyle: "solid",
+    borderInlineStartColor: colorVars["--color-border"],
+    borderTopWidth: { default: 0, [NARROW]: "1px" },
+    borderTopStyle: "solid",
+    borderTopColor: colorVars["--color-border"],
+  },
+  panelHead: {
+    display: "flex",
+    alignItems: "center",
+    gap: spacingVars["--spacing-2"],
+    flexShrink: 0,
+    minHeight: "40px",
+    paddingInlineStart: spacingVars["--spacing-4"],
+    paddingInlineEnd: spacingVars["--spacing-2"],
+    ...rule,
+  },
+  panelBody: { flexGrow: 1, minHeight: 0, overflow: "auto", padding: spacingVars["--spacing-2"] },
+  whole: { whiteSpace: "nowrap" },
+  // Under the rows, the panel's chevrons point down to fold it and up to open it.
+  turn: { display: "block", transform: { default: "none", [NARROW]: "rotate(90deg)" } },
+  // The folded panel: its one button, down the rows' edge (under them on a narrow window).
+  rail: {
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "center",
+    paddingBlock: spacingVars["--spacing-2"],
+    paddingInline: spacingVars["--spacing-1"],
+    backgroundColor: colorVars["--color-background-surface"],
+    borderInlineStartWidth: { default: "1px", [NARROW]: 0 },
+    borderInlineStartStyle: "solid",
+    borderInlineStartColor: colorVars["--color-border"],
+    borderTopWidth: { default: 0, [NARROW]: "1px" },
+    borderTopStyle: "solid",
+    borderTopColor: colorVars["--color-border"],
+  },
   name: { flexGrow: 1, maxWidth: "360px" },
   grow: { flexGrow: 1, minWidth: 0 },
   ask: {
@@ -596,7 +684,6 @@ const styles = stylex.create({
   // A JSON output in its dialog: the Data tab's view of it, some lines tall.
   json: { display: "flex", flexDirection: "column", height: "60vh" },
   center: { display: "grid", placeItems: "center", flexGrow: 1, padding: spacingVars["--spacing-6"] },
-  scroll: { flexGrow: 1, minHeight: 0, overflow: "auto", padding: spacingVars["--spacing-4"] },
   // The bar under the rows: how many, and Download.
   foot: {
     display: "flex",

@@ -355,10 +355,11 @@ by its name in SQL: a node whose output is a table by the node's
   alone opens its first table) says what it is (its description, whether
   Python or SQL makes it, its rows, when it ran), the nodes it is built
   from and those that read it (each opens that table, or the node when it
-  has no table), and has two tabs. **Columns** gives each column's type,
+  has no table), and shows its rows as the node's Data tab does, filter,
+  chart and all. Down its right, **Columns** gives each column's type,
   missing values, least and greatest value and size on disk, from the
-  output's Parquet footers, so no row is read; **Rows** is the node's Data
-  tab, filter, chart and all. A table of a node with several outputs names
+  output's Parquet footers, so no row is read; its chevron folds it away to
+  give the rows the width, and the page remembers which. A table of a node with several outputs names
   the node's outputs that are JSON ("fit also returns metrics"), which are
   not tables and not in SQL: each opens its value. **Query this table**
   starts a query of its first rows; **Show in graph** selects the node.
