@@ -30,7 +30,7 @@ import { codeGroup, DownloadMenu, outputGroups } from "./Export";
 import { nodeExportUrl, saveUrl } from "./download";
 import { CodeEditor } from "./ui/CodeEditor";
 import { language } from "./lang";
-import { chartedPart, DatasetSummary, NodeChart, OutputPicker, useNodePreview, useOutputPart, useTableStats } from "./NodeOutput";
+import { chartedPart, DatasetSummary, isTablePart, NodeChart, OutputPicker, useNodePreview, useOutputPart, useTableStats, type OutputPart } from "./NodeOutput";
 import { OutputChartPick, OutputRows, useOutputTable } from "./OutputTable";
 import { PAGE_ROWS } from "./rowWindow";
 import { StateDot, statusOf, statusText } from "./ui/state";
@@ -531,14 +531,15 @@ export function Inspector(props: {
  * asked for as OutputTable.tsx lets them be (filtered, sorted, picked on the
  * chart, queried); or its JSON.
  */
-export function DataTab({ node, dark, canPrompt }: { node: GraphNode; dark: boolean; canPrompt: boolean }) {
-  // A node with several outputs shows one at a time.
-  const { parts, shown, pick } = useOutputPart(node);
+export function DataTab({ node, dark, canPrompt, output }: { node: GraphNode; dark: boolean; canPrompt: boolean; output?: OutputPart }) {
+  // A node with several outputs shows one at a time: the one picked here, or where `output` is picked.
+  const own = useOutputPart(node);
+  const { parts, shown, pick } = output ?? own;
   // The chart, over the rows, when the output shown is the one it charts;
   // what is selected on it is what the table shows.
   const hasChart = !!node.chart && !!node.artifact_id && shown === chartedPart(node);
   const multi = node.output_kind === "multi";
-  const { preview: p } = useNodePreview(node, PAGE_ROWS, shown);
+  const { preview: p, failed: readFailed } = useNodePreview(node, PAGE_ROWS, shown);
   const isTable = p?.kind === "table";
   // What the output's Parquet footers say: no row is read for it.
   const stats = useTableStats(node, shown, isTable);
@@ -547,7 +548,7 @@ export function DataTab({ node, dark, canPrompt }: { node: GraphNode; dark: bool
     <div {...stylex.props(styles.strip)}>
       {shown !== null && <OutputPicker node={node} parts={parts} shown={shown} onPick={pick} />}
       {shown !== null &&
-        (node.schema?.find((c) => c.name === shown)?.type === "table" ? (
+        (isTablePart(node, shown) ? (
           <Text type="supporting" color="secondary">
             SQL: <Code size="inherit">{`${node.name}.${shown}`}</Code>
           </Text>
@@ -563,10 +564,19 @@ export function DataTab({ node, dark, canPrompt }: { node: GraphNode; dark: bool
   const zipAll = multi
     ? [{ items: [{ key: "zip", label: "All outputs (.zip)", hint: "every output as it is stored", onPick: () => saveUrl(nodeExportUrl(node.name, "zip")) }] }]
     : [];
+  // Written out once per value, not on every render: a JSON output can be large.
+  const json = useMemo(() => (p && p.kind !== "table" && p.kind ? JSON.stringify(p.value, null, 2) : ""), [p]);
   if (!p)
     return (
-      <div {...stylex.props(styles.center)}>
-        <Spinner aria-label="Loading…" />
+      <div {...stylex.props(styles.fill)}>
+        {picker}
+        <div {...stylex.props(styles.center)}>
+          {readFailed ? (
+            <EmptyState isCompact title="Couldn't read the output" description="Run the node again, or reload the page." />
+          ) : (
+            <Spinner aria-label="Loading…" />
+          )}
+        </div>
       </div>
     );
   if (!p.kind)
@@ -591,7 +601,7 @@ export function DataTab({ node, dark, canPrompt }: { node: GraphNode; dark: bool
   return (
     <div {...stylex.props(styles.fill)}>
       {picker}
-      <pre {...stylex.props(styles.scroll, styles.mono, styles.json)}>{JSON.stringify(p.value, null, 2)}</pre>
+      <pre {...stylex.props(styles.scroll, styles.mono, styles.json)}>{json}</pre>
       <div {...stylex.props(styles.foot)}>
         <Text type="supporting" color="secondary" maxLines={1} xstyle={styles.footText}>
           JSON · {ago(node.finished_at)}

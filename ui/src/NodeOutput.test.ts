@@ -34,6 +34,19 @@ describe("outputPart", () => {
     expect(outputPart(fit, "metrics").shown).toBe("metrics");
     expect(outputPart({ ...fit, chart: null }, null).shown).toBe("metrics");
   });
+
+  it("opens on the first table where tables are what is looked at (the Data page), until another is picked", () => {
+    const fit = {
+      ...node("multi"),
+      schema: [
+        { name: "metrics", type: "json" },
+        { name: "coefs", type: "table" },
+      ],
+    } as GraphNode;
+    expect(outputPart(fit, null, true).shown).toBe("coefs");
+    expect(outputPart(fit, "metrics", true).shown).toBe("metrics");
+    expect(outputPart({ ...fit, schema: [{ name: "metrics", type: "json" }] } as GraphNode, null, true).shown).toBe("metrics");
+  });
 });
 
 describe("isNumeric", () => {

@@ -17,7 +17,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { api, type ColumnStats, type GraphNode, type Project } from "./api";
 import { DataTab } from "./Inspector";
-import { DatasetSummary, OutputPicker, RowsTable, useAskedRows, useOutputPart, useTableStats } from "./NodeOutput";
+import { DatasetSummary, isTablePart, OutputPicker, RowsTable, useAskedRows, useOutputPart, useTableStatsRead, type OutputPart } from "./NodeOutput";
 import { QUERY } from "./OutputTable";
 import { DownloadMenu, tableItems } from "./Export";
 import { saveQuery } from "./download";
@@ -362,6 +362,8 @@ function TablePane(props: {
 }) {
   const { node, nodes } = props;
   const [tab, setTab] = usePersisted<TableTab>("exuvia-data-table-tab", "columns", TABLE_TABS);
+  // A node with several outputs: the one shown is the same on both tabs, and is its first table until another is picked.
+  const output = useOutputPart(node, true);
   const from = node.deps;
   const into = nodes.filter((n) => n.deps.includes(node.name)).map((n) => n.name);
   const tables = new Set(nodes.filter(isTableNode).map((n) => n.name));
@@ -426,15 +428,24 @@ function TablePane(props: {
           <Tab value="rows" label="Rows" />
         </TabList>
       </div>
-      {tab === "columns" ? <ColumnsTab node={node} /> : <DataTab node={node} dark={props.dark} canPrompt={props.canPrompt} />}
+      {tab === "columns" ? (
+        <ColumnsTab node={node} output={output} onRows={() => setTab("rows")} />
+      ) : (
+        <DataTab node={node} dark={props.dark} canPrompt={props.canPrompt} output={output} />
+      )}
     </div>
   );
 }
 
-/** A table's columns: type, missing values, least and greatest, size on disk, from its Parquet footers. */
-function ColumnsTab({ node }: { node: GraphNode }) {
-  const { parts, shown, pick } = useOutputPart(node);
-  const stats = useTableStats(node, shown);
+/**
+ * A table's columns: type, missing values, least and greatest, size on disk,
+ * from its Parquet footers. An output that is JSON (of a node with several)
+ * has none: it says so, and `onRows` shows its value.
+ */
+function ColumnsTab({ node, output, onRows }: { node: GraphNode; output: OutputPart; onRows: () => void }) {
+  const { parts, shown, pick } = output;
+  const isJson = shown !== null && !isTablePart(node, shown);
+  const { stats, failed } = useTableStatsRead(node, shown, !isJson);
   const columns: TableColumn<ColumnStats>[] = [
     {
       key: "name",
@@ -460,8 +471,17 @@ function ColumnsTab({ node }: { node: GraphNode }) {
             {stats && <DatasetSummary stats={stats} />}
           </HStack>
         )}
-        {stats ? (
+        {isJson ? (
+          <EmptyState
+            isCompact
+            title={`${shown} is JSON, not a table`}
+            description="It has no columns, and SQL can't read it. Rows shows its value."
+            actions={<Button label="Show its value" onClick={onRows} />}
+          />
+        ) : stats ? (
           <Table data={stats.columns} columns={columns} idKey="name" density="compact" textOverflow="truncate" />
+        ) : failed ? (
+          <EmptyState isCompact title="Couldn't read the columns" description="Run the node again, or reload the page." />
         ) : (
           <div {...stylex.props(styles.center)}>
             <Spinner aria-label="Reading the columns" />
