@@ -6,17 +6,17 @@ const editor = { states: 3, buttons: true, run: true, toggle: true };
 
 describe("barLayout", () => {
   it("shows everything where there is room", () => {
-    expect(barLayout(1000, editor)).toMatchObject({ toggleLabels: true, buttonLabels: true, counts: true });
+    expect(barLayout(1070, editor)).toMatchObject({ toggleLabels: true, buttonLabels: true, counts: true });
   });
 
   it("gives up the switch's words first", () => {
-    expect(barLayout(900, editor)).toMatchObject({ toggleLabels: false, buttonLabels: true, counts: true });
+    expect(barLayout(970, editor)).toMatchObject({ toggleLabels: false, buttonLabels: true, counts: true });
   });
 
   it("then the buttons' words, then the counts", () => {
-    expect(barLayout(750, editor)).toMatchObject({ toggleLabels: false, buttonLabels: false, counts: true });
-    expect(barLayout(450, editor)).toMatchObject({ toggleLabels: false, buttonLabels: false, counts: false });
-    expect(barLayout(300, editor)).toMatchObject({ toggleLabels: false, buttonLabels: false, counts: false });
+    expect(barLayout(820, editor)).toMatchObject({ toggleLabels: false, buttonLabels: false, counts: true });
+    expect(barLayout(520, editor)).toMatchObject({ toggleLabels: false, buttonLabels: false, counts: false });
+    expect(barLayout(370, editor)).toMatchObject({ toggleLabels: false, buttonLabels: false, counts: false });
   });
 
   it("never picks a layout wider than the bar when one fits", () => {
@@ -30,14 +30,14 @@ describe("barLayout", () => {
   });
 
   it("keeps the buttons' words longer with Run stale in the app bar", () => {
-    // 750px: New node alone keeps its word, where New node and Run stale together lose theirs.
-    expect(barLayout(750, { states: 3, buttons: true, toggle: true })).toMatchObject({ buttonLabels: true, counts: true });
-    expect(barLayout(750, editor)).toMatchObject({ buttonLabels: false });
-    expect(barWidth(barLayout(750, editor), { ...editor, run: false })).toBeLessThan(barWidth(barLayout(750, editor), editor));
+    // 820px: New node alone keeps its word, where New node and Run stale together lose theirs.
+    expect(barLayout(820, { states: 3, buttons: true, toggle: true })).toMatchObject({ buttonLabels: true, counts: true });
+    expect(barLayout(820, editor)).toMatchObject({ buttonLabels: false });
+    expect(barWidth(barLayout(820, editor), { ...editor, run: false })).toBeLessThan(barWidth(barLayout(820, editor), editor));
   });
 
   it("keeps more words for a viewer, who has no buttons", () => {
-    expect(barLayout(750, { states: 3, buttons: false, toggle: true })).toMatchObject({ toggleLabels: true, buttonLabels: true, counts: true });
+    expect(barLayout(820, { states: 3, buttons: false, toggle: true })).toMatchObject({ toggleLabels: true, buttonLabels: true, counts: true });
   });
 
   it("counts the tabs as measured, Timeline's new posts included (#394)", () => {

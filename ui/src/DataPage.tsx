@@ -1,0 +1,579 @@
+import { useEffect, useMemo, useState } from "react";
+import * as stylex from "@stylexjs/stylex";
+import { colorVars, radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
+import { AlertDialog } from "@astryxdesign/core/AlertDialog";
+import { Banner } from "@astryxdesign/core/Banner";
+import { Button } from "@astryxdesign/core/Button";
+import { EmptyState } from "@astryxdesign/core/EmptyState";
+import { Heading } from "@astryxdesign/core/Heading";
+import { HStack } from "@astryxdesign/core/HStack";
+import { IconButton } from "@astryxdesign/core/IconButton";
+import { List, ListItem } from "@astryxdesign/core/List";
+import { Spinner } from "@astryxdesign/core/Spinner";
+import { Tab, TabList } from "@astryxdesign/core/TabList";
+import { Table, type TableColumn } from "@astryxdesign/core/Table";
+import { Text } from "@astryxdesign/core/Text";
+import { TextInput } from "@astryxdesign/core/TextInput";
+import { VStack } from "@astryxdesign/core/VStack";
+import { api, type ColumnStats, type GraphNode, type Project } from "./api";
+import { DataTab } from "./Inspector";
+import { DatasetSummary, OutputPicker, RowsTable, useAskedRows, useOutputPart, useTableStats } from "./NodeOutput";
+import { QUERY } from "./OutputTable";
+import { DownloadMenu, tableItems } from "./Export";
+import { saveQuery } from "./download";
+import { nextSort, type Sort } from "./tableQuery";
+import { acceptQueries, firstRows, isTableNode, newQuery, shownValue, withQuery, type SavedQuery } from "./dataQueries";
+import { CodeEditor } from "./ui/CodeEditor";
+import { AppDialog } from "./ui/AppDialog";
+import { StateDot } from "./ui/state";
+import { oneOf, usePersisted } from "./ui/usePersisted";
+import { ago, fmtBytes, fmtNum } from "./util";
+import { IconPlus, MOD } from "./icons";
+
+/** Under this width the lists go over the page rather than beside it. */
+const NARROW = "@media (max-width: 1100px)";
+
+type TableTab = "columns" | "rows";
+const TABLE_TABS = oneOf<TableTab>("columns", "rows");
+const acceptId = (v: unknown) => (typeof v === "string" ? v : undefined);
+
+/**
+ * The Data tab: the tables the graph builds, and queries over them. On the
+ * left every table (a node with a table output) and the person's own
+ * queries; on the right the query open, or one table's page: its columns
+ * with what its Parquet footers say of them, its rows, what it is built from
+ * and what reads it. `table` is the table open (the address, #data/<node>);
+ * null: a query.
+ */
+export default function DataPage(props: {
+  project: Project;
+  dark: boolean;
+  table: string | null;
+  canEdit: boolean;
+  canPrompt: boolean;
+  onTable: (table: string | null) => void;
+  onOpenNode: (name: string) => void;
+  /** A query saved as a node: it is shown on the graph once the project has it. */
+  onNodeMade: (name: string) => void;
+}) {
+  const { project, dark, table } = props;
+  const tables = useMemo(() => project.nodes.filter(isTableNode), [project.nodes]);
+  // The queries are this browser's, for this project: each person keeps their own.
+  const [queries, setQueries] = usePersisted<SavedQuery[]>(`exuvia-data-queries:${project.id}`, [], acceptQueries);
+  const [openId, setOpenId] = usePersisted<string | null>(`exuvia-data-open:${project.id}`, null, acceptId);
+  const open = queries.find((q) => q.id === openId) ?? queries[0] ?? null;
+  // There is always a query to write in: the first rows of the first table, to start from.
+  const first = tables[0]?.name;
+  useEffect(() => {
+    if (!queries.length) setQueries([newQuery([], first ? firstRows(first) : "select 42 as answer")]);
+  }, [queries.length, first, setQueries]);
+  const node = table ? (project.nodes.find((n) => n.name === table) ?? null) : null;
+
+  const openQuery = (id: string) => {
+    setOpenId(id);
+    props.onTable(null);
+  };
+  const addQuery = (sql: string, name?: string) => {
+    const q = newQuery(queries, sql, name);
+    setQueries((all) => [...all, q]);
+    openQuery(q.id);
+    return q;
+  };
+
+  return (
+    <div {...stylex.props(styles.page)}>
+      <aside {...stylex.props(styles.list)} aria-label="Tables and queries">
+        <List
+          density="compact"
+          header={
+            <Heading level={5} accessibilityLevel={2} color="secondary" xstyle={styles.listTitle}>
+              Tables
+            </Heading>
+          }
+        >
+          {tables.map((n) => (
+            <ListItem
+              key={n.name}
+              isSelected={table === n.name}
+              onClick={() => props.onTable(n.name)}
+              startContent={<StateDot state={n.state} />}
+              label={
+                <Text type="code" maxLines={1}>
+                  {n.name}
+                </Text>
+              }
+              endContent={
+                n.rows != null ? (
+                  <Text type="supporting" color="secondary" hasTabularNumbers>
+                    {fmtNum(n.rows)}
+                  </Text>
+                ) : undefined
+              }
+            />
+          ))}
+        </List>
+        {tables.length === 0 && (
+          <Text type="supporting" color="secondary" xstyle={styles.listNote}>
+            No table yet: run a node that returns one.
+          </Text>
+        )}
+        <div {...stylex.props(styles.listHead)}>
+          <Heading level={5} accessibilityLevel={2} color="secondary">
+            Your queries
+          </Heading>
+          <IconButton size="sm" variant="ghost" label="New query" tooltip="New query" icon={<IconPlus />} onClick={() => addQuery(first ? firstRows(first) : "")} />
+        </div>
+        <List density="compact">
+          {queries.map((q) => (
+            <ListItem
+              key={q.id}
+              isSelected={!table && open?.id === q.id}
+              onClick={() => openQuery(q.id)}
+              label={<Text maxLines={1}>{q.name || "Untitled"}</Text>}
+            />
+          ))}
+        </List>
+      </aside>
+      <section {...stylex.props(styles.main)}>
+        {table ? (
+          node && isTableNode(node) ? (
+            <TablePane
+              key={node.name}
+              node={node}
+              nodes={project.nodes}
+              dark={dark}
+              canPrompt={props.canPrompt}
+              onTable={props.onTable}
+              onOpenNode={props.onOpenNode}
+              onQuery={() => addQuery(firstRows(node.name), node.name)}
+            />
+          ) : (
+            <div {...stylex.props(styles.center)}>
+              <EmptyState
+                isCompact
+                title={node ? `${table} has no table yet` : `No table ${table}`}
+                description={node ? "Run the node: its rows show here once it returns a table." : "There is no node by that name."}
+                actions={node ? <Button label="Show in graph" onClick={() => props.onOpenNode(node.name)} /> : undefined}
+              />
+            </div>
+          )
+        ) : open ? (
+          <QueryPane
+            key={open.id}
+            query={open}
+            dark={dark}
+            canEdit={props.canEdit}
+            onChange={(change) => setQueries((all) => withQuery(all, open.id, change))}
+            onDelete={() => {
+              const rest = queries.filter((q) => q.id !== open.id);
+              setQueries(rest);
+              setOpenId(rest[0]?.id ?? null);
+            }}
+            onNodeMade={props.onNodeMade}
+          />
+        ) : null}
+      </section>
+    </div>
+  );
+}
+
+/** A query: its name, its text, and the rows it last ran to, every one of them as they scroll into view. */
+function QueryPane(props: {
+  query: SavedQuery;
+  dark: boolean;
+  canEdit: boolean;
+  onChange: (change: Partial<Omit<SavedQuery, "id">>) => void;
+  onDelete: () => void;
+  onNodeMade: (name: string) => void;
+}) {
+  const { query: q, dark } = props;
+  const [sort, setSort] = useState<Sort | null>(null);
+  // Each press of Run reads the rows again, the same text or not.
+  const [runs, setRuns] = useState(0);
+  const [deleting, setDeleting] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const asked = useAskedRows("", { sql: q.ran, where: [], sort }, runs, !!q.ran?.trim());
+  const run = () => {
+    setSort(null);
+    setRuns((n) => n + 1);
+    props.onChange({ ran: q.sql });
+  };
+  const answer = asked.table;
+  return (
+    <div {...stylex.props(styles.pane)}>
+      <div {...stylex.props(styles.head)}>
+        <TextInput
+          size="sm"
+          label="The query's name"
+          isLabelHidden
+          value={q.name}
+          placeholder="Untitled"
+          onChange={(name) => props.onChange({ name })}
+          containerXstyle={styles.name}
+        />
+        <span {...stylex.props(styles.grow)} />
+        <Button size="sm" variant="ghost" label="Delete" onClick={() => setDeleting(true)} />
+      </div>
+      <div {...stylex.props(styles.ask)}>
+        <div
+          {...stylex.props(styles.query)}
+          onKeyDownCapture={(e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+              e.preventDefault();
+              e.stopPropagation();
+              run();
+            }
+          }}
+        >
+          <CodeEditor value={q.sql} onChange={(sql) => props.onChange({ sql })} dark={dark} activeLine={false} extensions={QUERY} />
+        </div>
+        <div {...stylex.props(styles.row)}>
+          <Button size="sm" variant="primary" label="Run query" isDisabled={!q.sql.trim()} isLoading={asked.loading} onClick={run} />
+          {props.canEdit && <Button size="sm" label="Save as node" isDisabled={!q.sql.trim()} tooltip="Make the query a SQL node of the graph" onClick={() => setSaving(true)} />}
+          <Text type="supporting" color="secondary" maxLines={1}>
+            DuckDB · every table node is a view · {MOD}Enter
+          </Text>
+        </div>
+      </div>
+      {asked.error && (
+        <Banner
+          status="error"
+          title={
+            <Text type="code" wordBreak="break-word" xstyle={styles.pre}>
+              {asked.error}
+            </Text>
+          }
+        />
+      )}
+      {answer ? (
+        <>
+          <RowsTable columns={answer.columns} source={answer.source} resetKey={answer.sql} sort={sort} onSort={(column) => setSort(nextSort(sort, column))} />
+          <div {...stylex.props(styles.foot)}>
+            <Text type="supporting" color="secondary" maxLines={1} hasTabularNumbers xstyle={styles.grow}>
+              {`${fmtNum(answer.total)} row${answer.total === 1 ? "" : "s"} · ${answer.columns.length} columns`}
+              {sort ? ` · by ${sort.column}${sort.desc ? ", largest first" : ""}` : ""}
+              {q.ran !== q.sql ? " · the text has changed since it ran" : ""}
+            </Text>
+            <DownloadMenu
+              small
+              up
+              label="Download"
+              title="Download every row of the query's result"
+              groups={[{ title: "Every row", items: tableItems((f) => saveQuery(answer.sql, f), answer.total) }]}
+            />
+          </div>
+        </>
+      ) : asked.loading ? (
+        <div {...stylex.props(styles.center)}>
+          <Spinner aria-label="Running the query" />
+        </div>
+      ) : !asked.error ? (
+        <div {...stylex.props(styles.center)}>
+          <EmptyState isCompact title="Not run yet" description={`Run the query (${MOD}Enter) to see its rows.`} />
+        </div>
+      ) : null}
+      <AlertDialog
+        isOpen={deleting}
+        onOpenChange={setDeleting}
+        title={`Delete ${q.name || "this query"}?`}
+        description="The query is kept by this browser alone: once deleted it cannot be had back."
+        actionLabel="Delete"
+        onAction={() => {
+          setDeleting(false);
+          props.onDelete();
+        }}
+      />
+      {saving && <SaveAsNode sql={q.sql} suggested={q.name} onClose={() => setSaving(false)} onSaved={props.onNodeMade} />}
+    </div>
+  );
+}
+
+/** A node's name from a query's: lower case, words joined by `_`, starting with a letter. */
+const nodeName = (name: string) =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, "_")
+    .replace(/^[^a-z_]+|_+$/g, "");
+
+/** A query made a SQL node: its name and a line on what it makes; the graph shows it once it is made. */
+function SaveAsNode(props: { sql: string; suggested: string; onClose: () => void; onSaved: (name: string) => void }) {
+  const [name, setName] = useState(() => nodeName(props.suggested));
+  const [description, setDescription] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const submit = async () => {
+    if (!name || busy) return;
+    setErr(null);
+    setBusy(true);
+    try {
+      const head = description.trim() ? `-- ${description.trim().replace(/\s*\n\s*/g, " ")}\n` : "";
+      await api.create({ name, kind: "sql", deps: [], description, source: `${head}${props.sql.trim().replace(/;+\s*$/, "")}\n` });
+      props.onSaved(name);
+    } catch (e) {
+      setBusy(false);
+      setErr((e as Error).message);
+    }
+  };
+  return (
+    <AppDialog
+      title="Save as node"
+      subtitle="The query becomes a SQL node: its rows are kept, and other nodes and views can read them."
+      onClose={props.onClose}
+      onSubmit={submit}
+      footer={(formId) => (
+        <>
+          <Button variant="ghost" label="Cancel" onClick={props.onClose} />
+          <Button variant="primary" type="submit" form={formId} label="Save" isDisabled={!name} isLoading={busy} />
+        </>
+      )}
+    >
+      <VStack gap={4}>
+        {err && <Banner status="error" title="Couldn't make the node" description={err} />}
+        <TextInput
+          label="Name"
+          hasAutoFocus
+          hasSpellCheck={false}
+          autoCapitalize="none"
+          autoComplete="off"
+          value={name}
+          placeholder="sector_returns"
+          description={`The file is nodes/${name || "name"}.sql; other nodes read it by this name.`}
+          onChange={(v) => setName(v.toLowerCase().replace(/[^a-z0-9_]/g, "_"))}
+        />
+        <TextInput label="Description" value={description} placeholder="What this node produces" onChange={setDescription} />
+      </VStack>
+    </AppDialog>
+  );
+}
+
+/**
+ * One table: what it is, what it is built from and what reads it, and
+ * either its columns (with what its Parquet footers say: no row is read) or
+ * its rows, as the inspector's Data tab shows them.
+ */
+function TablePane(props: {
+  node: GraphNode;
+  nodes: GraphNode[];
+  dark: boolean;
+  canPrompt: boolean;
+  onTable: (table: string) => void;
+  onOpenNode: (name: string) => void;
+  onQuery: () => void;
+}) {
+  const { node, nodes } = props;
+  const [tab, setTab] = usePersisted<TableTab>("exuvia-data-table-tab", "columns", TABLE_TABS);
+  const from = node.deps;
+  const into = nodes.filter((n) => n.deps.includes(node.name)).map((n) => n.name);
+  const tables = new Set(nodes.filter(isTableNode).map((n) => n.name));
+  const chip = (name: string) => (
+    <Button
+      key={name}
+      size="sm"
+      variant="secondary"
+      label={name}
+      tooltip={tables.has(name) ? `Open ${name}` : `Show ${name} in the graph`}
+      onClick={() => (tables.has(name) ? props.onTable(name) : props.onOpenNode(name))}
+    >
+      <Text type="code" color="inherit">
+        {name}
+      </Text>
+    </Button>
+  );
+  const facts = [
+    node.kind === "sql" ? "SQL node" : "Python node",
+    node.rows != null ? `${fmtNum(node.rows)} rows` : null,
+    node.finished_at ? `ran ${ago(node.finished_at)}` : null,
+  ].filter(Boolean);
+  return (
+    <div {...stylex.props(styles.pane)}>
+      <div {...stylex.props(styles.head, styles.tableHead)}>
+        <div {...stylex.props(styles.titleRow)}>
+          <StateDot state={node.state} />
+          <Heading level={4} accessibilityLevel={2} xstyle={styles.title}>
+            <Text type="code" color="inherit" maxLines={1}>
+              {node.name}
+            </Text>
+          </Heading>
+          <span {...stylex.props(styles.grow)} />
+          <Button size="sm" variant="primary" label="Query this table" onClick={props.onQuery} />
+          <Button size="sm" label="Show in graph" onClick={() => props.onOpenNode(node.name)} />
+        </div>
+        <Text type="supporting" color="secondary" maxLines={2}>
+          {[node.description, facts.join(" · ")].filter(Boolean).join(" · ")}
+        </Text>
+        {(from.length > 0 || into.length > 0) && (
+          <HStack gap={2} vAlign="center" wrap="wrap">
+            {from.length > 0 && (
+              <>
+                <Text type="supporting" color="secondary">
+                  Built from
+                </Text>
+                {from.map(chip)}
+              </>
+            )}
+            {into.length > 0 && (
+              <>
+                <Text type="supporting" color="secondary" xstyle={from.length > 0 && styles.gapBefore}>
+                  Read by
+                </Text>
+                {into.map(chip)}
+              </>
+            )}
+          </HStack>
+        )}
+        <TabList value={tab} onChange={(v) => setTab(v as TableTab)} role="tablist" aria-label={`${node.name}: columns and rows`} xstyle={styles.tabs}>
+          <Tab value="columns" label="Columns" />
+          <Tab value="rows" label="Rows" />
+        </TabList>
+      </div>
+      {tab === "columns" ? <ColumnsTab node={node} /> : <DataTab node={node} dark={props.dark} canPrompt={props.canPrompt} />}
+    </div>
+  );
+}
+
+/** A table's columns: type, missing values, least and greatest, size on disk, from its Parquet footers. */
+function ColumnsTab({ node }: { node: GraphNode }) {
+  const { parts, shown, pick } = useOutputPart(node);
+  const stats = useTableStats(node, shown);
+  const columns: TableColumn<ColumnStats>[] = [
+    {
+      key: "name",
+      header: "Column",
+      renderCell: (c) => (
+        <Text type="code" maxLines={1}>
+          {c.name}
+        </Text>
+      ),
+    },
+    { key: "type", header: "Type", renderCell: (c) => <Text color="secondary">{c.type.toLowerCase()}</Text> },
+    { key: "nulls", header: "Missing", align: "end", renderCell: (c) => <Text hasTabularNumbers>{c.nulls == null ? "–" : fmtNum(c.nulls)}</Text> },
+    { key: "min", header: "Least", align: "end", renderCell: (c) => <Text hasTabularNumbers maxLines={1}>{shownValue(c.min)}</Text> },
+    { key: "max", header: "Greatest", align: "end", renderCell: (c) => <Text hasTabularNumbers maxLines={1}>{shownValue(c.max)}</Text> },
+    { key: "bytes", header: "On disk", align: "end", renderCell: (c) => <Text color="secondary" hasTabularNumbers>{fmtBytes(c.bytes)}</Text> },
+  ];
+  return (
+    <div {...stylex.props(styles.scroll)}>
+      <VStack gap={3}>
+        {(shown !== null || stats) && (
+          <HStack gap={3} vAlign="center" wrap="wrap">
+            {shown !== null && <OutputPicker node={node} parts={parts} shown={shown} onPick={pick} />}
+            {stats && <DatasetSummary stats={stats} />}
+          </HStack>
+        )}
+        {stats ? (
+          <Table data={stats.columns} columns={columns} idKey="name" density="compact" textOverflow="truncate" />
+        ) : (
+          <div {...stylex.props(styles.center)}>
+            <Spinner aria-label="Reading the columns" />
+          </div>
+        )}
+      </VStack>
+    </div>
+  );
+}
+
+const rule = {
+  borderBottomWidth: "1px",
+  borderBottomStyle: "solid",
+  borderBottomColor: colorVars["--color-border"],
+} as const;
+
+const styles = stylex.create({
+  page: {
+    display: "grid",
+    gridTemplateColumns: { default: "260px minmax(0, 1fr)", [NARROW]: "minmax(0, 1fr)" },
+    gridTemplateRows: { default: "minmax(0, 1fr)", [NARROW]: "auto minmax(0, 1fr)" },
+    flexGrow: 1,
+    minWidth: 0,
+    minHeight: 0,
+  },
+  list: {
+    display: "flex",
+    flexDirection: "column",
+    gap: spacingVars["--spacing-3"],
+    minHeight: 0,
+    maxHeight: { default: "none", [NARROW]: "220px" },
+    overflow: "auto",
+    padding: spacingVars["--spacing-2"],
+    backgroundColor: colorVars["--color-background-surface"],
+    borderInlineEndWidth: { default: "1px", [NARROW]: 0 },
+    borderInlineEndStyle: "solid",
+    borderInlineEndColor: colorVars["--color-border"],
+    borderBottomWidth: { default: 0, [NARROW]: "1px" },
+    borderBottomStyle: "solid",
+    borderBottomColor: colorVars["--color-border"],
+  },
+  listTitle: { paddingInline: spacingVars["--spacing-2"], paddingBlock: spacingVars["--spacing-1"] },
+  listHead: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingInlineStart: spacingVars["--spacing-2"],
+    paddingTop: spacingVars["--spacing-2"],
+    borderTopWidth: "1px",
+    borderTopStyle: "solid",
+    borderTopColor: colorVars["--color-border"],
+  },
+  listNote: { paddingInline: spacingVars["--spacing-2"] },
+  main: { display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0 },
+  pane: { display: "flex", flexDirection: "column", flexGrow: 1, minWidth: 0, minHeight: 0 },
+  head: {
+    display: "flex",
+    alignItems: "center",
+    gap: spacingVars["--spacing-2"],
+    flexShrink: 0,
+    paddingBlock: spacingVars["--spacing-2"],
+    paddingInline: spacingVars["--spacing-4"],
+    backgroundColor: colorVars["--color-background-surface"],
+    ...rule,
+  },
+  // A table's head: its name and actions, what it is, its lineage, then its tabs on the head's bottom edge.
+  tableHead: { flexDirection: "column", alignItems: "stretch", paddingTop: spacingVars["--spacing-3"], paddingBottom: 0 },
+  titleRow: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: spacingVars["--spacing-2"], minWidth: 0 },
+  title: { minWidth: 0 },
+  gapBefore: { marginInlineStart: spacingVars["--spacing-2"] },
+  // A tab's label, not its box, is on the head's edge.
+  tabs: { minWidth: 0, marginInlineStart: `calc(${spacingVars["--spacing-3"]} * -1)` },
+  name: { flexGrow: 1, maxWidth: "360px" },
+  grow: { flexGrow: 1, minWidth: 0 },
+  ask: {
+    display: "flex",
+    flexDirection: "column",
+    gap: spacingVars["--spacing-2"],
+    flexShrink: 0,
+    paddingBlock: spacingVars["--spacing-3"],
+    paddingInline: spacingVars["--spacing-4"],
+    ...rule,
+  },
+  // The query: an editor some lines tall, which its corner drags taller.
+  query: {
+    display: "flex",
+    flexDirection: "column",
+    height: "180px",
+    minHeight: "64px",
+    maxHeight: "60vh",
+    overflow: "hidden",
+    resize: "vertical",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: { default: colorVars["--color-border-emphasized"], ":focus-within": colorVars["--color-accent"] },
+    borderRadius: radiusVars["--radius-element"],
+  },
+  row: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: spacingVars["--spacing-2"] },
+  pre: { whiteSpace: "pre-wrap" },
+  center: { display: "grid", placeItems: "center", flexGrow: 1, padding: spacingVars["--spacing-6"] },
+  scroll: { flexGrow: 1, minHeight: 0, overflow: "auto", padding: spacingVars["--spacing-4"] },
+  // The bar under the rows: how many, and Download.
+  foot: {
+    display: "flex",
+    alignItems: "center",
+    gap: spacingVars["--spacing-2"],
+    flexShrink: 0,
+    minHeight: "36px",
+    paddingBlock: spacingVars["--spacing-1"],
+    paddingInline: spacingVars["--spacing-4"],
+    borderTopWidth: "1px",
+    borderTopStyle: "solid",
+    borderTopColor: colorVars["--color-border"],
+  },
+});

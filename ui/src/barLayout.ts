@@ -34,8 +34,8 @@ export const BAR = {
   /** Under 900px (App.tsx's COMPACT) the bar's padding and gaps are smaller. */
   paddingCompact: 16,
   gapCompact: 8,
-  /** Graph, Views, Docs and Timeline, with their counts: what is assumed until the tabs are measured (BarHas.tabs). */
-  tabs: 290,
+  /** Graph, Views, Data, Docs and Timeline, with their counts: what is assumed until the tabs are measured (BarHas.tabs). */
+  tabs: 360,
   toggleLabels: 173,
   toggleIcons: 66,
   /** Canvas / Notebook as one button. */

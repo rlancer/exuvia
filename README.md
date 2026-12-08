@@ -334,6 +334,30 @@ with SQL, a page at a time like the rest:
 
 Download then saves the rows shown, all of them, not the output.
 
+**Data**, in the project's bar between Views and Docs (`#data`), is the
+database the graph builds, in one place. Down its left are the tables, one
+for each node whose output is a table (or holds one), with its state and
+row count, and under them your queries.
+
+- **A query** is any DuckDB statement over the table nodes, each a view by
+  its name (`select ticker, avg(ret) from returns group by 1`), run with
+  **Run query** or Ctrl/⌘Enter. Its result is a table like a node's Data
+  tab: every row, read a page at a time, sorted by a column's header, with
+  **Download**. Queries are kept by your browser, for each project: their
+  names, their text and the text they last ran, so leaving the tab and
+  coming back shows the same rows. **+** starts another, **Delete** removes
+  one. **Save as node** makes the query a SQL node of the graph
+  (`nodes/<name>.sql`, its description as its first `--` line): it keeps
+  its rows from then on, and other nodes and views read it by its name.
+- **A table** (`#data/<node>`) says what it is (its description, whether
+  Python or SQL makes it, its rows, when it ran), the nodes it is built
+  from and those that read it (each opens that table, or the node when it
+  has no table), and has two tabs. **Columns** gives each column's type,
+  missing values, least and greatest value and size on disk, from the
+  output's Parquet footers, so no row is read; **Rows** is the node's Data
+  tab, filter, chart and all. **Query this table** starts a query of its
+  first rows; **Show in graph** selects the node.
+
 **The description** is the node function's docstring (the module
 docstring when the function has none), or a SQL node's first `--` lines
 other than settings such as `-- schedule:`. It is Markdown: the notebook
@@ -1624,7 +1648,7 @@ even while typing in an editor. Type part of a name and press Enter to go
 to a node, a view, a document or a shared helper, or to do what the bars
 and the side panel do: New node, Run stale, Run all, run the node picked,
 Packages, Environment variables, Share, the theme, the notebook or canvas,
-Views, Docs, Timeline, Code history, Schedule, Storage, and each tab of the
+Views, Data, Docs, Timeline, Code history, Schedule, Storage, and each tab of the
 side panel. Nodes are found by their description and tags as well, with
 their state's dot beside them. With the agent on, the last line sends what
 was typed to the agent as a message. **Search** in the app bar, beside
@@ -1648,7 +1672,7 @@ instead of a file on someone's laptop that drifts from the graph.
 | `AGENTS.md` | the agent: conventions and instructions, appended to its system prompt (see "The agent") | as needed |
 
 - **In the workbench** they have a mode of their own, **Docs**, beside
-  Graph and Views in the project's bar (`#docs`, `#docs/plan`): the list
+  Graph, Views and Data in the project's bar (`#docs`, `#docs/plan`): the list
   (the README first, then `docs/` by path) and the one picked beside it,
   the README until you pick another. **Read** renders it with the same
   Markdown and maths as node docstrings (tables, task lists, `$…$`),
