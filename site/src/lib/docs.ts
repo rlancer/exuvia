@@ -282,8 +282,8 @@ const FIGURES: Record<string, Figure[]> = {
     {
       shot: "data-table",
       after: "- **A query** is any DuckDB statement",
-      alt: "rolling_vol's page in the Data tab: built from returns and read by sector_summary and vol_alerts, and its Columns tab, with each column's type, missing values, least and greatest value and size on disk.",
-      caption: "A table's page: what it is built from and what reads it, and its columns as its Parquet footers describe them.",
+      alt: "rolling_vol's page in the Data tab: built from returns and read by sector_summary and vol_alerts, its chart and rows, and down the right its columns, with each column's type, least and greatest value and size on disk.",
+      caption: "A table's page: what it is built from and what reads it, its rows, and its columns as its Parquet footers describe them.",
     },
     {
       shot: "files",
