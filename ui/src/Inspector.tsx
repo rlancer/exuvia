@@ -531,7 +531,7 @@ export function Inspector(props: {
  * asked for as OutputTable.tsx lets them be (filtered, sorted, picked on the
  * chart, queried); or its JSON.
  */
-function DataTab({ node, dark, canPrompt }: { node: GraphNode; dark: boolean; canPrompt: boolean }) {
+export function DataTab({ node, dark, canPrompt }: { node: GraphNode; dark: boolean; canPrompt: boolean }) {
   // A node with several outputs shows one at a time.
   const { parts, shown, pick } = useOutputPart(node);
   // The chart, over the rows, when the output shown is the one it charts;

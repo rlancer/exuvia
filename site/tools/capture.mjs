@@ -9,8 +9,8 @@
  *   cp -r examples/markets /tmp/markets && uv run exuvia serve /tmp/markets --port 7431
  *   # in exuvia/site/
  *   node tools/capture.mjs app http://127.0.0.1:7431
- *       -> workbench, downloads, data, history, packages, files, views, view-code, notebook, storage,
- *          agent, agent-panel
+ *       -> workbench, downloads, data, history, packages, files, views, view-code, data-tab,
+ *          data-table, notebook, storage, agent, agent-panel
  *
  *   # a hub on an empty directory, with sign-in from headers, ada as admin, and an agent key set
  *   EXUVIA_AUTH=headers EXUVIA_ADMINS=ada uv run exuvia hub /tmp/hub --port 7432
@@ -163,7 +163,8 @@ async function app() {
   // The workbench: graph on the left, a node's Data tab, its chart over its rows.
   await page.goto(base);
   await node(page, "rolling_vol").click();
-  await page.getByRole("tab", { name: /^Data/ }).click();
+  // The inspector's Data tab: the project's bar has one too.
+  await page.getByRole("tablist", { name: /^rolling_vol:/ }).getByRole("tab", { name: /^Data/ }).click();
   await page.locator(".vega-embed canvas, .vega-embed svg").first().waitFor();
   await page.getByText("Data shape").first().waitFor();
   await shot(page, "workbench");
@@ -220,6 +221,25 @@ async function app() {
   await page.getByRole("button", { name: "App.tsx" }).click();
   await shot(page, "view-code");
 
+  // Data: the tables the graph builds, with a query of one's own over them; then one table's columns.
+  await page.goto(base);
+  await page.getByRole("tab", { name: /^Data/ }).first().click();
+  await page.getByRole("button", { name: "Run query" }).waitFor();
+  await page.getByRole("textbox", { name: "The query's name" }).fill("Volatility by sector");
+  await page.locator(".cm-content").first().click();
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.insertText(
+    "select u.sector, v.date,\n       avg(v.vol_20d) as avg_vol, count(*) as tickers\nfrom rolling_vol v\njoin universe u using (ticker)\ngroup by 1, 2\norder by 2 desc, 1",
+  );
+  await page.getByRole("button", { name: "Run query" }).click();
+  await page.getByText(/^[\d,]+ rows · 4 columns/).waitFor();
+  await page.mouse.move(700, 880);
+  await shot(page, "data-tab");
+  await page.getByRole("button", { name: "rolling_vol" }).first().click();
+  await page.getByRole("tab", { name: "Columns", exact: true }).click();
+  await page.getByRole("columnheader", { name: "Greatest" }).waitFor();
+  await shot(page, "data-table");
+
   // Notebook: the same graph read top to bottom, on rolling_vol's cell, with
   // the contents down the left and the side panel folded away.
   const nb = await workbench();
@@ -264,7 +284,7 @@ async function agentTurn(page) {
   await page.getByRole("button", { name: "Stop", exact: true }).waitFor({ state: "detached", timeout: 300_000 });
   if (await node(page, "drawdown").count()) {
     await node(page, "drawdown").click();
-    await page.getByRole("tab", { name: /^Data/ }).click();
+    await page.getByRole("tablist", { name: /^drawdown:/ }).getByRole("tab", { name: /^Data/ }).click();
   }
   await page.waitForTimeout(1200);
   await shot(page, "agent");
@@ -421,7 +441,7 @@ async function tutorial() {
   const page = await workbench();
   await page.goto(base);
   await node(page, "summary").click();
-  await page.getByRole("tab", { name: /^Data/ }).click();
+  await page.getByRole("tablist", { name: /^summary:/ }).getByRole("tab", { name: /^Data/ }).click();
   await page.locator("table").first().waitFor();
   await shot(page, "tutorial-graph");
 

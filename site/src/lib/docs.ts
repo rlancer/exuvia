@@ -274,6 +274,18 @@ const FIGURES: Record<string, Figure[]> = {
       caption: "A filter in words. The model writes the SQL condition, shown under the box, and the chart and the rows follow it.",
     },
     {
+      shot: "data-tab",
+      after: "**Data**, in the project's bar",
+      alt: "The project's Data tab: the example's six tables down the left with their row counts, a query named Volatility by sector under them, and on the right that query, averaging 20-day volatility by sector and date over rolling_vol and universe, with its rows under it.",
+      caption: "The Data tab. Every table the graph builds, and a query of your own over them.",
+    },
+    {
+      shot: "data-table",
+      after: "- **A query** is any DuckDB statement",
+      alt: "rolling_vol's page in the Data tab: built from returns and read by sector_summary and vol_alerts, and its Columns tab, with each column's type, missing values, least and greatest value and size on disk.",
+      caption: "A table's page: what it is built from and what reads it, and its columns as its Parquet footers describe them.",
+    },
+    {
       shot: "files",
       after: "The workbench's side panel has four tabs",
       alt: "The Files tab of the side panel: nodes/, lib/ and views/vol_board/ as one tree. lib/stats.py is open in place of the graph, used by rolling_vol.",

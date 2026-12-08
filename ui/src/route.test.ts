@@ -7,6 +7,8 @@ const ROUTES: Route[] = [
   { page: "notebook", node: "rolling_vol" },
   { page: "views", view: null },
   { page: "views", view: "vol_board" },
+  { page: "data", table: null },
+  { page: "data", table: "returns" },
   { page: "docs", doc: null },
   { page: "docs", doc: "plan" },
   { page: "docs", doc: "README" },
@@ -29,12 +31,12 @@ describe("route", () => {
   });
 
   it("writes back every address it reads, as written", () => {
-    for (const h of ["#notebook", "#notebook/prices", "#views", "#views/board", "#docs", "#docs/plan", "#docs/research/notes", "#timeline", "#timeline/vol_alerts", "#history", "#schedule", "#storage", "#files/nodes/a.sql", "#files/lib/x%20y.py", "#env", "#env=TOKEN"])
+    for (const h of ["#notebook", "#notebook/prices", "#views", "#views/board", "#data", "#data/returns", "#docs", "#docs/plan", "#docs/research/notes", "#timeline", "#timeline/vol_alerts", "#history", "#schedule", "#storage", "#files/nodes/a.sql", "#files/lib/x%20y.py", "#env", "#env=TOKEN"])
       expect(format(parse(h))).toBe(h);
   });
 
   it("takes anything else as the graph", () => {
-    for (const h of ["", "#", "#nope", "#notebook/Bad-Name", "#views/a/b", "#files/%E0%A4%A", "#env=1X", "#files/", "#docs/../x", "#docs/a b", "#timeline/Bad-Name"]) expect(parse(h)).toEqual({ page: "graph" });
+    for (const h of ["", "#", "#nope", "#notebook/Bad-Name", "#views/a/b", "#files/%E0%A4%A", "#env=1X", "#files/", "#docs/../x", "#docs/a b", "#timeline/Bad-Name", "#data/Bad-Name", "#data/a/b"]) expect(parse(h)).toEqual({ page: "graph" });
     expect(format({ page: "graph" })).toBe("");
   });
 
@@ -57,6 +59,10 @@ describe("landing", () => {
     expect(landing(parse("#timeline"))).toEqual({ mode: "timeline" });
     expect(landing(parse("#timeline/vol_alerts"))).toEqual({ mode: "timeline", timelineNode: "vol_alerts" });
     expect(routeOf("timeline", null, null, "vol_alerts")).toEqual({ page: "timeline", node: "vol_alerts" });
+    expect(landing(parse("#data"))).toEqual({ mode: "data" });
+    expect(landing(parse("#data/returns"))).toEqual({ mode: "data", table: "returns" });
+    expect(routeOf("data", null, null, null, "returns")).toEqual({ page: "data", table: "returns" });
+    expect(routeOf("data", null)).toEqual({ page: "data", table: null });
     expect(landing(parse("#files/AGENTS.md"))).toEqual({ mode: "graph" });
     expect(landing(parse("#files/docs/../x.md"))).toEqual({ mode: "graph" });
   });

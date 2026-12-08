@@ -830,7 +830,8 @@ export const api = {
   /** Say what this tab is on (presence.ts): the node it has selected, and whether it has unsaved edits to it. */
   presence: (session: string, node: string | null, editing: boolean) =>
     req<{ ok: boolean }>("POST", "/api/presence", { session, node, editing }),
-  create: (b: { name: string; kind: string; deps: string[]; description: string }) =>
+  /** A new node: its file from a template, or `source` as given. */
+  create: (b: { name: string; kind: string; deps: string[]; description: string; source?: string }) =>
     req<Project>("POST", "/api/nodes", b),
   remove: (name: string) => req<Project>("DELETE", `/api/nodes/${name}`),
   // Runs wait for the page's confirmation when the project asks for one (runGate.ts).

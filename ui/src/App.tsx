@@ -55,6 +55,7 @@ import { PresenceFaces } from "./PresenceFaces";
 import { onNode, others as othersOf, SESSION_ID, type PresenceSession } from "./presence";
 import { useAwake } from "./awake";
 import { shareProject } from "./share";
+import { isTableNode } from "./dataQueries";
 import type { Posted } from "./Inspector";
 import { publishPageEvent } from "./pageEvents";
 
@@ -68,6 +69,7 @@ function envOf(hash: string): { name?: string } | null {
 // What is not on the first screen is fetched when it is opened: the Views
 // mode, the Settings tab and its pages, and the dialogs.
 const Views = lazy(() => import("./Views").then((m) => ({ default: m.Views })));
+const DataPage = lazy(() => import("./DataPage"));
 const ShareDialog = lazy(() => import("./ShareDialog").then((m) => ({ default: m.ShareDialog })));
 const ForkDialog = lazy(() => import("./ForkDialog").then((m) => ({ default: m.ForkDialog })));
 const RenameDialog = lazy(() => import("./RenameDialog").then((m) => ({ default: m.RenameDialog })));
@@ -196,18 +198,23 @@ export function Workbench() {
   const [docPath, setDocPath] = useState<string | null>(start.doc ?? null);
   const docRef = useRef(docPath);
   docRef.current = docPath;
+  // The table the Data tab shows (its node); null: the queries.
+  const [dataTable, setDataTable] = useState<string | null>(start.table ?? null);
+  const dataRef = useRef(dataTable);
+  dataRef.current = dataTable;
   // What the timeline is filtered to: a node (in the address) or a stage.
   const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>({ node: start.timelineNode ?? null, stage: null });
   const timelineNodeRef = useRef(timelineFilter.node);
   timelineNodeRef.current = timelineFilter.node;
   const setMode = useCallback((m: Mode, path?: string | null) => {
     if (m === "doc" && path !== undefined) setDocPath((docRef.current = path));
-    else if (path && m !== "timeline") setHelper((helperRef.current = path));
+    else if (m === "data" && path !== undefined) setDataTable((dataRef.current = path));
+    else if (path && m !== "timeline" && m !== "data") setHelper((helperRef.current = path));
     setModeState(m);
     // The notebook's address (with the cell picked) is kept by the effect
     // below: going to the graph from the notebook itself leaves it as it is.
     if (m === "graph" && parse(location.hash).page === "notebook") return;
-    goTo(routeOf(m, helperRef.current, docRef.current, timelineNodeRef.current));
+    goTo(routeOf(m, helperRef.current, docRef.current, timelineNodeRef.current, dataRef.current));
   }, []);
   /** The timeline, filtered to what it is given (every node when nothing is). */
   const openTimeline = useCallback((f: TimelineFilter = { node: null, stage: null }) => {
@@ -393,6 +400,8 @@ export function Workbench() {
     if (selected && project && !nodes.some((n) => n.name === selected)) setSelected(null);
   }, [nodes, project, selected]);
 
+  // The tables the graph builds, for the Data tab's count.
+  const tableCount = useMemo(() => nodes.filter(isTableNode).length, [nodes]);
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
     nodes.forEach((n) => (c[n.state] = (c[n.state] ?? 0) + 1));
@@ -667,6 +676,7 @@ export function Workbench() {
       add(!(mode === "graph" && layout === "notebook") && { id: "go:notebook", label: "Graph as a notebook", group: "Go to", icon: <IconNotebook />, keywords: ["graph"], run: () => { setMode("graph"); setLayout("notebook"); } });
     } else add(mode !== "graph" && { id: "go:graph", label: "Graph", group: "Go to", icon: <IconGraph />, run: toGraph });
     add(mode !== "views" && { id: "go:views", label: "Views", group: "Go to", icon: <IconWindow />, run: () => setMode("views") });
+    add(mode !== "data" && { id: "go:data", label: "Data", group: "Go to", icon: <IconLayers />, keywords: ["tables", "query", "sql", "outputs"], run: () => setMode("data") });
     add(mode !== "doc" && { id: "go:docs", label: "Docs", group: "Go to", icon: <IconDoc />, keywords: ["documents", "readme"], run: () => setMode("doc") });
     add(mode !== "timeline" && { id: "go:timeline", label: "Timeline", group: "Go to", icon: <IconPost />, keywords: ["posts", "feed", "news", "exuvia.post"], run: () => openTimeline() });
     add(mode !== "history" && { id: "go:history", label: "Code history", group: "Go to", icon: <IconClock />, keywords: ["versions", "revisions", "restore"], run: () => { setTag(null); setRev(null); setMode("history"); } });
@@ -771,9 +781,10 @@ export function Workbench() {
             <div {...stylex.props(styles.main)}>
               {/* The project's bar: its two faces, what the graph is doing, and New node. */}
               <div ref={barRef} {...stylex.props(styles.bar, styles.workBar)}>
-                <TabList ref={tabsRef} role="tablist" value={mode === "views" || mode === "graph" || mode === "doc" || mode === "timeline" ? mode : ""} onChange={(v) => (v === "timeline" ? openTimeline(timelineFilter) : setMode(v as Mode))} xstyle={[styles.modes, (phone || fit.tabsScroll) && styles.modesScroll]}>
+                <TabList ref={tabsRef} role="tablist" value={mode === "views" || mode === "graph" || mode === "data" || mode === "doc" || mode === "timeline" ? mode : ""} onChange={(v) => (v === "timeline" ? openTimeline(timelineFilter) : setMode(v as Mode))} xstyle={[styles.modes, (phone || fit.tabsScroll) && styles.modesScroll]}>
                   <Tab value="graph" label="Graph" />
                   <Tab value="views" label="Views" endContent={project?.views.length && !phone ? <Badge label={project.views.length} /> : undefined} />
+                  <Tab value="data" label="Data" endContent={tableCount && !phone ? <Badge label={tableCount} /> : undefined} />
                   <Tab value="doc" label="Docs" endContent={docs?.length && !phone ? <Badge label={docs.length} /> : undefined} />
                   <Tab value="timeline" label="Timeline" endContent={newPosts && !phone ? <Badge variant="info" label={`${newPosts} new`} /> : undefined} />
                 </TabList>
@@ -842,6 +853,19 @@ export function Workbench() {
                   onOpenView={openView}
                   onOpenDoc={(path) => setMode("doc", path)}
                 />
+              ) : mode === "data" && project ? (
+                <Suspense fallback={<div {...stylex.props(styles.wide)} />}>
+                  <DataPage
+                    project={project}
+                    dark={dark}
+                    table={dataTable}
+                    canEdit={canEdit}
+                    canPrompt={aiOn}
+                    onTable={(t) => setMode("data", t)}
+                    onOpenNode={openNode}
+                    onNodeMade={(name) => void refresh().then(() => openNode(name))}
+                  />
+                </Suspense>
               ) : mode === "doc" && project ? (
                 <Suspense fallback={<div {...stylex.props(styles.wide)} />}>
                   <DocsPage

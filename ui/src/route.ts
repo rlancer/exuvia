@@ -5,6 +5,7 @@
  *   (none)               the graph
  *   #notebook            the graph read as a notebook; #notebook/<node> on that node's cell
  *   #views               the views; #views/<name> that view, rendered
+ *   #data                the tables the graph builds and queries over them; #data/<node> one table
  *   #docs                the documents; #docs/<name> one (README, plan, research/notes)
  *   #timeline            what the nodes posted; #timeline/<node> one node's posts
  *   #history             the code's history
@@ -19,6 +20,8 @@ export type Route =
   | { page: "graph" }
   | { page: "notebook"; node: string | null }
   | { page: "views"; view: string | null }
+  /** `table` is the node whose output the Data tab shows; null: the query workspace. */
+  | { page: "data"; table: string | null }
   /** `doc` is the document's short name: `README`, `plan`, `research/notes`. */
   | { page: "docs"; doc: string | null }
   | { page: "timeline"; node: string | null }
@@ -38,6 +41,7 @@ export function parse(hash: string): Route {
   let m: RegExpExecArray | null;
   if ((m = new RegExp(`^#notebook(?:/(${NAME}))?$`).exec(h))) return { page: "notebook", node: m[1] ?? null };
   if ((m = new RegExp(`^#views(?:/(${NAME}))?$`).exec(h))) return { page: "views", view: m[1] ?? null };
+  if ((m = new RegExp(`^#data(?:/(${NAME}))?$`).exec(h))) return { page: "data", table: m[1] ?? null };
   if (h === "#docs") return { page: "docs", doc: null };
   if ((m = /^#docs\/(.+)$/.exec(h))) {
     try {
@@ -71,6 +75,8 @@ export function format(r: Route): string {
       return r.node ? `#notebook/${r.node}` : "#notebook";
     case "views":
       return r.view ? `#views/${r.view}` : "#views";
+    case "data":
+      return r.table ? `#data/${r.table}` : "#data";
     case "docs":
       return r.doc ? `#docs/${encodeURI(r.doc)}` : "#docs";
     case "timeline":
@@ -86,8 +92,8 @@ export function format(r: Route): string {
   }
 }
 
-/** What the main area shows: the graph, the views, the documents, the timeline, the schedule, storage, a shared helper, or the code's history. */
-export type Mode = "graph" | "views" | "schedule" | "storage" | "helper" | "doc" | "timeline" | "history";
+/** What the main area shows: the graph, the views, the data, the documents, the timeline, the schedule, storage, a shared helper, or the code's history. */
+export type Mode = "graph" | "views" | "data" | "schedule" | "storage" | "helper" | "doc" | "timeline" | "history";
 
 /** A project document: README.md at the root, or Markdown under docs/ (exuvia/project.py `doc_path`). */
 export function isDocPath(path: string): boolean {
@@ -106,6 +112,8 @@ export interface Landing {
   doc?: string;
   /** The node the timeline is filtered to. */
   timelineNode?: string;
+  /** The table the Data tab opens on. */
+  table?: string;
 }
 
 export function landing(r: Route): Landing {
@@ -114,6 +122,8 @@ export function landing(r: Route): Landing {
       return { mode: "graph", layout: "notebook", ...(r.node ? { node: r.node } : {}) };
     case "views":
       return r.view ? { mode: "views", view: { view: r.view } } : { mode: "views" };
+    case "data":
+      return r.table ? { mode: "data", table: r.table } : { mode: "data" };
     case "docs": {
       const doc = r.doc ? docPathOf(r.doc) : null;
       return doc ? { mode: "doc", doc } : { mode: "doc" };
@@ -138,8 +148,8 @@ export function landing(r: Route): Landing {
   }
 }
 
-/** The address a mode is left at: the views and history lists, the schedule, the open helper or document, or the graph's. */
-export function routeOf(mode: Mode, helper: string | null, doc: string | null = null, timelineNode: string | null = null): Route {
+/** The address a mode is left at: the views and history lists, the schedule, the open helper, document or table, or the graph's. */
+export function routeOf(mode: Mode, helper: string | null, doc: string | null = null, timelineNode: string | null = null, table: string | null = null): Route {
   switch (mode) {
     case "views":
     case "history":
@@ -152,6 +162,8 @@ export function routeOf(mode: Mode, helper: string | null, doc: string | null = 
       return { page: "docs", doc: doc ? docNameOf(doc) : null };
     case "timeline":
       return { page: "timeline", node: timelineNode };
+    case "data":
+      return { page: "data", table };
     default:
       return { page: "graph" };
   }
