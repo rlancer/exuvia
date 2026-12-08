@@ -335,9 +335,11 @@ with SQL, a page at a time like the rest:
 Download then saves the rows shown, all of them, not the output.
 
 **Data**, in the project's bar between Views and Docs (`#data`), is the
-database the graph builds, in one place. Down its left are the tables, one
-for each node whose output is a table (or holds one), with its state and
-row count, and under them your queries.
+database the graph builds, in one place. Down its left are the tables, with
+their state and row count, and under them your queries. A table is listed
+by its name in SQL: a node whose output is a table by the node's
+(`returns`), and a node with several outputs once for each table among them
+(`fit.coefs`, `fit.preds`).
 
 - **A query** is any DuckDB statement over the table nodes, each a view by
   its name (`select ticker, avg(ret) from returns group by 1`), run with
@@ -349,17 +351,17 @@ row count, and under them your queries.
   one. **Save as node** makes the query a SQL node of the graph
   (`nodes/<name>.sql`, its description as its first `--` line): it keeps
   its rows from then on, and other nodes and views read it by its name.
-- **A table** (`#data/<node>`) says what it is (its description, whether
+- **A table** (`#data/<node>`, `#data/<node>.<output>`; a node's name
+  alone opens its first table) says what it is (its description, whether
   Python or SQL makes it, its rows, when it ran), the nodes it is built
   from and those that read it (each opens that table, or the node when it
   has no table), and has two tabs. **Columns** gives each column's type,
   missing values, least and greatest value and size on disk, from the
   output's Parquet footers, so no row is read; **Rows** is the node's Data
-  tab, filter, chart and all. A node with several outputs opens on its
-  first table, and the output picked is the same on both tabs; an output
-  that is JSON has no columns (Columns says so) and **Rows** shows its
-  value. **Query this table** starts a query of its first rows; **Show in
-  graph** selects the node.
+  tab, filter, chart and all. A table of a node with several outputs names
+  the node's outputs that are JSON ("fit also returns metrics"), which are
+  not tables and not in SQL: each opens its value. **Query this table**
+  starts a query of its first rows; **Show in graph** selects the node.
 
 **The description** is the node function's docstring (the module
 docstring when the function has none), or a SQL node's first `--` lines

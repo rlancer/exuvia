@@ -546,7 +546,7 @@ export function DataTab({ node, dark, canPrompt, output }: { node: GraphNode; da
   const t = useOutputTable(node, shown, p, { canPrompt, isTable });
   const picker = (shown !== null || (isTable && stats)) && (
     <div {...stylex.props(styles.strip)}>
-      {shown !== null && <OutputPicker node={node} parts={parts} shown={shown} onPick={pick} />}
+      {parts.length > 1 && shown !== null && <OutputPicker node={node} parts={parts} shown={shown} onPick={pick} />}
       {shown !== null &&
         (isTablePart(node, shown) ? (
           <Text type="supporting" color="secondary">

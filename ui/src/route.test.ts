@@ -31,12 +31,12 @@ describe("route", () => {
   });
 
   it("writes back every address it reads, as written", () => {
-    for (const h of ["#notebook", "#notebook/prices", "#views", "#views/board", "#data", "#data/returns", "#docs", "#docs/plan", "#docs/research/notes", "#timeline", "#timeline/vol_alerts", "#history", "#schedule", "#storage", "#files/nodes/a.sql", "#files/lib/x%20y.py", "#env", "#env=TOKEN"])
+    for (const h of ["#notebook", "#notebook/prices", "#views", "#views/board", "#data", "#data/returns", "#data/fit.coefs", "#docs", "#docs/plan", "#docs/research/notes", "#timeline", "#timeline/vol_alerts", "#history", "#schedule", "#storage", "#files/nodes/a.sql", "#files/lib/x%20y.py", "#env", "#env=TOKEN"])
       expect(format(parse(h))).toBe(h);
   });
 
   it("takes anything else as the graph", () => {
-    for (const h of ["", "#", "#nope", "#notebook/Bad-Name", "#views/a/b", "#files/%E0%A4%A", "#env=1X", "#files/", "#docs/../x", "#docs/a b", "#timeline/Bad-Name", "#data/Bad-Name", "#data/a/b"]) expect(parse(h)).toEqual({ page: "graph" });
+    for (const h of ["", "#", "#nope", "#notebook/Bad-Name", "#views/a/b", "#files/%E0%A4%A", "#env=1X", "#files/", "#docs/../x", "#docs/a b", "#timeline/Bad-Name", "#data/Bad-Name", "#data/a/b", "#data/a.b.c", "#data/a.", "#data/a.B"]) expect(parse(h)).toEqual({ page: "graph" });
     expect(format({ page: "graph" })).toBe("");
   });
 

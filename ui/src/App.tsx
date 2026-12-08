@@ -55,7 +55,7 @@ import { PresenceFaces } from "./PresenceFaces";
 import { onNode, others as othersOf, SESSION_ID, type PresenceSession } from "./presence";
 import { useAwake } from "./awake";
 import { shareProject } from "./share";
-import { isTableNode } from "./dataQueries";
+import { dataTables } from "./dataQueries";
 import type { Posted } from "./Inspector";
 import { publishPageEvent } from "./pageEvents";
 
@@ -401,7 +401,7 @@ export function Workbench() {
   }, [nodes, project, selected]);
 
   // The tables the graph builds, for the Data tab's count.
-  const tableCount = useMemo(() => nodes.filter(isTableNode).length, [nodes]);
+  const tableCount = useMemo(() => dataTables(nodes).length, [nodes]);
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
     nodes.forEach((n) => (c[n.state] = (c[n.state] ?? 0) + 1));

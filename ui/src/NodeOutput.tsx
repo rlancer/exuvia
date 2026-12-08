@@ -146,20 +146,19 @@ export const isTablePart = (node: GraphNode, part: string) => node.schema?.find(
 /**
  * Which output of a node is shown: none for a node with one output; for one
  * with several, the one picked while it still has it, else the one its
- * chart draws (so the chart shows without a pick), else its first, or with
- * `tableFirst` its first table (where tables are what is looked at).
+ * chart draws (so the chart shows without a pick), else its first.
  */
-export function outputPart(node: GraphNode, picked: string | null, tableFirst = false): { parts: string[]; shown: string | null } {
+export function outputPart(node: GraphNode, picked: string | null): { parts: string[]; shown: string | null } {
   const parts = node.output_kind === "multi" ? (node.schema ?? []).map((c) => c.name) : [];
   if (!parts.length) return { parts, shown: null };
   if (picked !== null && parts.includes(picked)) return { parts, shown: picked };
-  return { parts, shown: (node.chart || tableFirst ? chartedPart(node) : null) ?? parts[0] };
+  return { parts, shown: (node.chart ? chartedPart(node) : null) ?? parts[0] };
 }
 
 /** A node with several outputs shows one at a time (outputPart), and `pick` changes which. */
-export function useOutputPart(node: GraphNode, tableFirst = false): OutputPart {
+export function useOutputPart(node: GraphNode): OutputPart {
   const [picked, pick] = useState<string | null>(null);
-  return { ...outputPart(node, picked, tableFirst), pick };
+  return { ...outputPart(node, picked), pick };
 }
 
 export type OutputPart = { parts: string[]; shown: string | null; pick: (part: string) => void };

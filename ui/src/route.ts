@@ -5,7 +5,8 @@
  *   (none)               the graph
  *   #notebook            the graph read as a notebook; #notebook/<node> on that node's cell
  *   #views               the views; #views/<name> that view, rendered
- *   #data                the tables the graph builds and queries over them; #data/<node> one table
+ *   #data                the tables the graph builds and queries over them; #data/<node> one table,
+ *                        #data/<node>.<output> one table output of a node with several
  *   #docs                the documents; #docs/<name> one (README, plan, research/notes)
  *   #timeline            what the nodes posted; #timeline/<node> one node's posts
  *   #history             the code's history
@@ -20,7 +21,7 @@ export type Route =
   | { page: "graph" }
   | { page: "notebook"; node: string | null }
   | { page: "views"; view: string | null }
-  /** `table` is the node whose output the Data tab shows; null: the query workspace. */
+  /** `table` is the table the Data tab shows (a node, or `<node>.<output>`); null: the query workspace. */
   | { page: "data"; table: string | null }
   /** `doc` is the document's short name: `README`, `plan`, `research/notes`. */
   | { page: "docs"; doc: string | null }
@@ -41,7 +42,7 @@ export function parse(hash: string): Route {
   let m: RegExpExecArray | null;
   if ((m = new RegExp(`^#notebook(?:/(${NAME}))?$`).exec(h))) return { page: "notebook", node: m[1] ?? null };
   if ((m = new RegExp(`^#views(?:/(${NAME}))?$`).exec(h))) return { page: "views", view: m[1] ?? null };
-  if ((m = new RegExp(`^#data(?:/(${NAME}))?$`).exec(h))) return { page: "data", table: m[1] ?? null };
+  if ((m = new RegExp(`^#data(?:/(${NAME}(?:\\.${NAME})?))?$`).exec(h))) return { page: "data", table: m[1] ?? null };
   if (h === "#docs") return { page: "docs", doc: null };
   if ((m = /^#docs\/(.+)$/.exec(h))) {
     try {

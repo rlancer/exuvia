@@ -20,6 +20,8 @@ const arrow = () => import("./arrow");
 export interface Column {
   name: string;
   type: string;
+  /** In a node's schema, for an output of a node with several: the rows a table output has. */
+  rows?: number | null;
 }
 
 export interface RunRow {
