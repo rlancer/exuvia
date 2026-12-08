@@ -37,6 +37,9 @@ import { HostActions, HostHome } from "./HostLinks";
 import { HelpMenu } from "./Help";
 import { SearchField } from "./SearchField";
 import { HubNav } from "./HubNav";
+import { ProjectMenu } from "./ProjectMenu";
+import { codeArchiveUrl, saveUrl } from "./download";
+import type { ProjectAction } from "./projectMenuItems";
 import { useColorMode } from "./theme/colorMode";
 import { Brand, Mark } from "./Brand";
 import { IconChevronDown, IconChevronRight, IconRerun, IconClock, IconClose, IconCode, IconCopy, IconDisk, IconDoc, IconFolder, IconGraph, IconKey, IconLayers, IconNotebook, IconPackage, IconPencil, IconSliders, IconSpark, IconTag, IconMoon, IconPlay, IconPlus, IconPost, IconShare, IconSun, IconWindow } from "./icons";
@@ -68,6 +71,8 @@ const Views = lazy(() => import("./Views").then((m) => ({ default: m.Views })));
 const ShareDialog = lazy(() => import("./ShareDialog").then((m) => ({ default: m.ShareDialog })));
 const ForkDialog = lazy(() => import("./ForkDialog").then((m) => ({ default: m.ForkDialog })));
 const RenameDialog = lazy(() => import("./RenameDialog").then((m) => ({ default: m.RenameDialog })));
+const DeleteDialog = lazy(() => import("./Hub").then((m) => ({ default: m.DeleteDialog })));
+const ProjectGroupDialog = lazy(() => import("./GroupDialog").then((m) => ({ default: m.ProjectGroupDialog })));
 const NewNodeDialog = lazy(() => import("./NewNodeDialog").then((m) => ({ default: m.NewNodeDialog })));
 const PackagesDialog = lazy(() => import("./PackagesDialog").then((m) => ({ default: m.PackagesDialog })));
 const EnvDialog = lazy(() => import("./EnvDialog").then((m) => ({ default: m.EnvDialog })));
@@ -134,6 +139,8 @@ export function Workbench() {
   const [sharing, setSharing] = useState(false);
   const [forking, setForking] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  const [grouping, setGrouping] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   // The view whose Share dialog a view asked for (`share()` in its code), to offer its app address first.
   const [shareView, setShareView] = useState<string | null>(null);
   // Sharing is managed through the hub's API, which a share link alone doesn't open.
@@ -583,6 +590,24 @@ export function Workbench() {
     hubAsked.current = true;
     loadHubListing();
   }, [menuOpen, loadHubListing]);
+  // This project as the hub lists it: its group, and whether this person owns it.
+  const hubProject = (HUB_PROJECT && hubListing?.projects.find((p) => p.id === HUB_PROJECT)) || null;
+  const owner = !!hubProject && (!hubListing?.sharing || hubProject.access === "owner");
+  const editsGroup = (gid: string) => (hubListing?.groups ?? []).some((g) => g.id === gid && g.access !== "viewer");
+  // Its owner adds it to a group they edit; a group's editor takes it out (as on the hub's list, Hub.tsx).
+  const canGroup =
+    !!hubProject && (owner ? !!hubProject.group || (hubListing?.groups ?? []).some((g) => g.access !== "viewer") : !!hubProject.group && editsGroup(hubProject.group.id));
+  const canDelete = owner;
+  /** What the project's menu (ProjectMenu.tsx) does with an entry picked there. */
+  const pickProjectAction = (a: Exclude<ProjectAction, "link">) => {
+    if (a === "rename") setRenaming(true);
+    else if (a === "copy") setForking(true);
+    else if (a === "share") setSharing(true);
+    else if (a === "group") setGrouping(true);
+    else if (a === "download") saveUrl(codeArchiveUrl());
+    else if (a === "settings" || a === "history") openSide(a);
+    else if (a === "delete") setDeleting(true);
+  };
   /** What the command menu lists: what can be done here, then every node, view, document and helper, and on a hub its other projects. */
   const commands = (): Command[] => {
     const out: Command[] = [];
@@ -683,17 +708,20 @@ export function Workbench() {
       {/* The app bar: where you are, what you do with the project as a whole, and the app's own menus. */}
       {!embed && (
         <header {...stylex.props(styles.bar, styles.appBar)}>
-          {/* The project: its name, then what is done with it as a whole (Share, download, Run stale). */}
+          {/* The project: its name and its menu (ProjectMenu.tsx), then what is done with it as a whole (Share, download, Run stale). */}
           <Brand home={HUB_PROJECT ? "/" : undefined}>{project?.name ?? "…"}</Brand>
           <HStack gap={1} vAlign="center">
-            {canEdit && project && (
-              <IconButton
-                variant="ghost"
-                size="sm"
-                label="Rename project"
-                tooltip="Rename: the id and its links stay"
-                icon={<IconPencil />}
-                onClick={() => setRenaming(true)}
+            {project && (
+              <ProjectMenu
+                name={project.name}
+                canEdit={canEdit}
+                onHub={!!HUB_PROJECT}
+                canShare={canShare}
+                canFork={canFork}
+                canGroup={canGroup}
+                inGroup={!!hubProject?.group}
+                canDelete={canDelete}
+                onPick={pickProjectAction}
               />
             )}
             <PresenceFaces others={present} />
@@ -709,15 +737,6 @@ export function Workbench() {
             {project && <HostActions project={HUB_PROJECT ?? project.id} params={graphOverrides} isIconOnly={compact} />}
             <DownloadMenu title="Download the project's code" groups={[codeGroup({ title: "Project" })]} />
             {canRun && project && runControls(compact)}
-            {canFork && (
-              <IconButton
-                variant="ghost"
-                label="Make a copy"
-                tooltip="Make a copy: its code, as a project of your own"
-                icon={<IconCopy />}
-                onClick={() => setForking(true)}
-              />
-            )}
           </HStack>
           <span {...stylex.props(styles.grow)} />
           {/* The app: search and commands, help, the theme, and who is signed in. */}
@@ -1059,6 +1078,19 @@ export function Workbench() {
             onClose={() => setRenaming(false)}
           />
         )}
+        {grouping && hubProject && hubListing && (
+          <ProjectGroupDialog
+            project={hubProject}
+            groups={hubListing.groups ?? []}
+            people={!!hubListing.sharing?.people}
+            onClose={() => setGrouping(false)}
+            onDone={() => {
+              setGrouping(false);
+              loadHubListing();
+            }}
+          />
+        )}
+        {deleting && hubProject && <DeleteDialog project={hubProject} onClose={() => setDeleting(false)} onDeleted={() => location.assign("/")} />}
         {forking && HUB_PROJECT && <ForkDialog project={HUB_PROJECT} name={project?.name ?? HUB_PROJECT} onClose={() => setForking(false)} />}
         {pkgOpen && <PackagesDialog state={pkgs} onChange={setPkgs} onClose={() => setPkgOpen(false)} />}
         {envOpen && (
