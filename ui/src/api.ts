@@ -933,8 +933,8 @@ export const api = {
 
 /** Who this page is signed in as (`GET /api/me`, on the server itself, not under a project). */
 export interface Me {
-  /** How the server identifies people: a sign-in proxy's `headers`, a shared `token`, or `none`. */
-  auth: "headers" | "token" | "none";
+  /** How the server identifies people: a sign-in proxy's `headers`, its own OIDC sign-in (`oidc`), a shared `token`, or `none`. */
+  auth: "headers" | "oidc" | "token" | "none";
   user: {
     /** The name records show: the user name, else the email. */
     id: string;

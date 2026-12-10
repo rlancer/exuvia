@@ -98,10 +98,25 @@ def _sign_in(auth_method: str) -> list[dict[str, Any]]:
     from .sharing import new_project_general
     from .users import pinned_admins
 
-    how = {"headers": "a sign-in proxy names each person", "token": "the shared API token", "none": "nobody signs in"}
+    how = {"headers": "a sign-in proxy names each person", "oidc": "exuvia signs them in through an OIDC provider",
+           "token": "the shared API token", "none": "nobody signs in"}
     admins = sorted(pinned_admins())
+    oidc = [
+        _url("OIDC provider", "EXUVIA_OIDC_ISSUER", "not set", "The issuer exuvia signs people in through."),
+        _item("OIDC client", "EXUVIA_OIDC_CLIENT_ID", _env("EXUVIA_OIDC_CLIENT_ID") or "not set"),
+        _secret("OIDC client secret", "EXUVIA_OIDC_CLIENT_SECRET", "Without one, a public client with PKCE."),
+        _item("OIDC scopes", "EXUVIA_OIDC_SCOPES", " ".join(_env("EXUVIA_OIDC_SCOPES").replace(",", " ").split())
+              or "openid profile email"),
+        _item("User name from", "EXUVIA_OIDC_USERNAME_CLAIM", _env("EXUVIA_OIDC_USERNAME_CLAIM") or "preferred_username",
+              note="The claim records and the account menu show people by."),
+        _item("Verified email required", "EXUVIA_OIDC_REQUIRE_VERIFIED_EMAIL",
+              "yes" if _env("EXUVIA_OIDC_REQUIRE_VERIFIED_EMAIL").lower() in ("on", "true", "1", "yes") else "no",
+              note="An email the provider has not verified is never stored or mailed either way."),
+        _item("Sessions last", "EXUVIA_OIDC_SESSION_HOURS", f"{_env('EXUVIA_OIDC_SESSION_HOURS') or '12'} hours"),
+    ] if auth_method == "oidc" else []
     return [
         _item("How people get in", "EXUVIA_AUTH", how.get(auth_method, auth_method), is_set=bool(_env("EXUVIA_AUTH"))),
+        *oidc,
         _secret("API token", "EXUVIA_API_TOKEN", "Scripts and agents send it as a bearer token."),
         _item("Admins always", "EXUVIA_ADMINS", ", ".join(admins) if admins else "nobody named",
               note="Always admins, and nobody can demote or disable them here."),
