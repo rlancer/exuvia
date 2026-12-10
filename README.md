@@ -2470,9 +2470,11 @@ it at start.
   Nor do the keys exuvia spends itself: the agent's model keys
   (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENROUTER_API_KEY`,
   `OPEN_ROUTER_KEY`, `OPENAI_API_KEY`) and, when outputs go to a bucket
-  (`EXUVIA_ARTIFACT_STORE`), its `AWS_ACCESS_KEY_ID`,
-  `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`, each with its `_FILE`
-  form. Without a bucket the `AWS_*` keys are not exuvia's, and they stay.
+  (`EXUVIA_ARTIFACT_STORE`), every variable that leads to its credentials:
+  the `AWS_*` keys, the profile and its files, web identity and the
+  container endpoint, each with its `_FILE` form (the full list is in
+  [Storage](#storage-every-output-kept-as-parquet), "Kept from node code").
+  Without a bucket those `AWS_*` settings are not exuvia's, and they stay.
   Everything else still reaches every node (`PATH`, proxies, a project's
   `.env`), and the project's own variables are set on top (see
   [Environment variables and secrets](#environment-variables-and-secrets)):
@@ -4366,10 +4368,10 @@ empty file, stops exuvia with an error.
 | `EXUVIA_DB_SCOPE` | — | prefix for project scopes in a shared `EXUVIA_DB` (e.g. a user id) |
 | `EXUVIA_ARTIFACT_STORE` | local disk | `s3://bucket/prefix`: keep node outputs in an S3-compatible bucket, keyed `<prefix>/<project>/<node>/<sha>.<ext>` |
 | `EXUVIA_S3_ENDPOINT` | AWS | e.g. `https://<account>.r2.cloudflarestorage.com` or a MinIO URL |
-| `EXUVIA_S3_REGION` | `AWS_REGION`, then `us-east-1` | signing region (`auto` for R2) |
+| `EXUVIA_S3_REGION` | `AWS_REGION`, then botocore's region (`AWS_DEFAULT_REGION`, the profile's), then `us-east-1` | signing region (`auto` for R2) |
 | `EXUVIA_S3_ADDRESSING` | `path` | `virtual` puts the bucket in the host name |
 | `EXUVIA_ARTIFACT_CACHE_MB` | unset (keep all) | with a bucket, how many megabytes of each project's outputs the local cache keeps, the least recently read going first |
-| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_SESSION_TOKEN` | — | bucket credentials (requests are SigV4-signed) |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_SESSION_TOKEN`, `AWS_PROFILE`, web identity, the container endpoint, instance metadata | — | bucket credentials, found by botocore's standard chain and refreshed while the hub runs (see [Storage](#storage-every-output-kept-as-parquet)); requests are SigV4-signed |
 
 ### Outputs in an existing bucket
 
@@ -4389,26 +4391,8 @@ keep it away from everything else in the bucket:
   `demo` overwrite each other's outputs, and deleting `demo` on one deletes
   the other's outputs too.
 
-Credentials can then be limited to the prefix. On AWS:
-
-```json
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Effect": "Allow",
-      "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
-      "Resource": "arn:aws:s3:::shared-bucket/exuvia/*"
-    },
-    {
-      "Effect": "Allow",
-      "Action": "s3:ListBucket",
-      "Resource": "arn:aws:s3:::shared-bucket",
-      "Condition": {"StringLike": {"s3:prefix": "exuvia/*"}}
-    }
-  ]
-}
-```
+Credentials can then be limited to the prefix: [Storage](#storage-every-output-kept-as-parquet)
+has an IAM policy that allows exactly the calls exuvia makes there.
 
 ## The agent
 
