@@ -158,16 +158,51 @@ def _storage() -> list[dict[str, Any]]:
         parts = urlsplit(db)
         where = f"{parts.scheme.split('+')[0]} on {parts.hostname or '?'}{parts.path}"
     store = _env("EXUVIA_ARTIFACT_STORE")
+    bucket: list[dict[str, Any]] = [_url("Bucket endpoint", "EXUVIA_S3_ENDPOINT", "AWS")]
+    if store:
+        bucket.append(_bucket_credentials())
     return [
         _item("Run history, schedules and chats", "EXUVIA_DB", where),
         _item("Its scope prefix", "EXUVIA_DB_SCOPE", _env("EXUVIA_DB_SCOPE") or "none"),
         _item("Node outputs", "EXUVIA_ARTIFACT_STORE", shown_url(store) if store else "on this server's disk"),
-        _url("Bucket endpoint", "EXUVIA_S3_ENDPOINT", "AWS"),
+        *bucket,
         _item("Secrets key", "EXUVIA_SECRETS_KEY",
               "the server's key" if _env("EXUVIA_SECRETS_KEY") or _env("EXUVIA_SECRETS_KEY_FILE") else "a key per project",
               is_set=bool(_env("EXUVIA_SECRETS_KEY") or _env("EXUVIA_SECRETS_KEY_FILE")),
               note="What encrypts the projects', groups' and hub's secrets."),
     ]
+
+
+# botocore's names for where it found credentials (Credentials.method).
+_CREDENTIAL_SOURCES = {
+    "env": "environment variables (AWS_ACCESS_KEY_ID)",
+    "shared-credentials-file": "the shared credentials file",
+    "config-file": "the AWS config file",
+    "custom-process": "a profile's credential_process",
+    "sso": "AWS IAM Identity Center (SSO)",
+    "assume-role": "a profile's assumed role",
+    "assume-role-with-web-identity": "web identity (AWS_ROLE_ARN, AWS_WEB_IDENTITY_TOKEN_FILE)",
+    "container-role": "the ECS / EKS Pod Identity container endpoint",
+    "iam-role": "EC2 instance metadata (the instance profile)",
+    "static": "keys the host gave",
+}
+
+
+def _bucket_credentials() -> dict[str, Any]:
+    """Where the bucket's credentials come from, as botocore found them:
+    never the keys. Looks for them now if nothing has needed them yet."""
+    from .artifacts import ArtifactStoreError, artifact_store
+
+    try:
+        store = artifact_store()
+        method = store.credentials.method if store is not None else ""
+    except (ArtifactStoreError, ValueError) as e:
+        return _item("Bucket credentials", None, f"none: {e}", is_set=False)
+    return _item(
+        "Bucket credentials", None, _CREDENTIAL_SOURCES.get(method, method), is_set=True,
+        note="Found by botocore's standard chain; temporary ones are refreshed before they expire. "
+        "Node code never gets these variables (README, \"Storage\").",
+    )
 
 
 def _agent(auth_method: str) -> list[dict[str, Any]]:

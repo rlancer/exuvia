@@ -116,6 +116,30 @@ def test_nodes_do_not_get_the_servers_own_keys():
     assert node_environ({**aws, "EXUVIA_ARTIFACT_STORE": "s3://outputs/p"}) == {"AWS_REGION": "eu-west-1"}
 
 
+def test_with_a_bucket_nodes_lose_every_way_to_the_hubs_aws_credentials():
+    """botocore finds the bucket's credentials through more than the keys: a
+    profile and the files it is in, web identity (IRSA), the ECS / EKS Pod
+    Identity container endpoint. With a bucket all of those are the hub's,
+    and a node starts without them; without one they are the nodes' own."""
+    pointers = {
+        "AWS_ACCESS_KEY_ID": "id", "AWS_SECRET_ACCESS_KEY": "s", "AWS_SESSION_TOKEN": "t", "AWS_SECURITY_TOKEN": "t",
+        "AWS_CREDENTIAL_EXPIRATION": "2026-12-10T12:00:00Z",
+        "AWS_PROFILE": "hub", "AWS_DEFAULT_PROFILE": "hub",
+        "AWS_SHARED_CREDENTIALS_FILE": "/home/hub/.aws/credentials", "AWS_CONFIG_FILE": "/home/hub/.aws/config",
+        "AWS_CREDENTIAL_FILE": "/home/hub/.aws-ec2", "BOTO_CONFIG": "/home/hub/.boto",
+        "AWS_ROLE_ARN": "arn:aws:iam::123456789012:role/hub", "AWS_ROLE_SESSION_NAME": "hub",
+        "AWS_WEB_IDENTITY_TOKEN_FILE": "/var/run/secrets/eks.amazonaws.com/serviceaccount/token",
+        "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI": "/v2/credentials/abc",
+        "AWS_CONTAINER_CREDENTIALS_FULL_URI": "http://169.254.170.23/v1/credentials",
+        "AWS_CONTAINER_AUTHORIZATION_TOKEN": "tok",
+        "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE": "/var/run/secrets/pods.eks.amazonaws.com/serviceaccount/eks-pod-identity-token",
+        "AWS_ACCESS_KEY_ID_FILE": "/run/secrets/aws-id",
+    }
+    kept = {"PATH": "/bin", "AWS_REGION": "eu-west-1", "AWS_DEFAULT_REGION": "eu-west-1", "AWS_EC2_METADATA_DISABLED": "true"}
+    assert node_environ({**pointers, **kept}) == {**pointers, **kept}
+    assert node_environ({**pointers, **kept, "EXUVIA_ARTIFACT_STORE": "s3://outputs/p"}) == kept
+
+
 def test_ad_hoc_sql_reads_outputs_and_nothing_else(tmp_path):
     write(tmp_path, "nodes/nums.py", NUMS)
     ws = Workspace(tmp_path)

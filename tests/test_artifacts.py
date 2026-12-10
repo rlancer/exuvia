@@ -641,3 +641,361 @@ def test_a_trimmed_output_is_downloaded_again_when_read(tmp_path, s3, monkeypatc
         # The next read fetches it from the bucket, as a fresh container does.
         assert hub.get("/p/wf/api/nodes/prices/data", params=AS_OF).json()["rows"]
         assert all(f.exists() for f in files)
+
+
+# -- credentials: botocore's chain, refreshed while the hub runs (#491) -----------
+
+
+@pytest.fixture
+def no_aws(monkeypatch, tmp_path):
+    """An environment where botocore's chain finds nothing of this machine's:
+    no AWS variables, no ~/.aws, no instance metadata."""
+    for name in (*artifacts.CREDENTIAL_ENV, "AWS_REGION", "AWS_DEFAULT_REGION", "EXUVIA_S3_REGION", "EXUVIA_S3_ENDPOINT"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "home" / "config"))
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "home" / "credentials"))
+    monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+    yield
+    artifacts._configured = None
+
+
+class KeyedS3(FakeS3):
+    """A FakeS3 that notes which access key signed each request, and refuses
+    the keys in ``expired`` the way S3 refuses an expired session token."""
+
+    def __init__(self):
+        super().__init__()
+        self.signed_by: list[str] = []
+        self.expired: set[str] = set()
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        key_id = request.headers["authorization"].split("Credential=", 1)[1].split("/", 1)[0]
+        self.signed_by.append(key_id)
+        if key_id in self.expired:
+            body = b"<Error><Code>ExpiredToken</Code><Message>The provided token has expired.</Message></Error>"
+            return httpx.Response(400, content=b"" if request.method == "HEAD" else body)
+        # FakeS3 checks the signature names "key"; the rest of it is the same.
+        request.headers["authorization"] = request.headers["authorization"].replace(f"Credential={key_id}/", "Credential=key/")
+        return super().handle(request)
+
+
+def test_the_store_from_the_environment_finds_static_keys_through_botocore(no_aws, monkeypatch, tmp_path):
+    """AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_SESSION_TOKEN sign
+    every request, as before; botocore found them (its "env" source)."""
+    monkeypatch.setenv("EXUVIA_ARTIFACT_STORE", "s3://outputs/pre")
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAENVKEY")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "env-secret")
+    monkeypatch.setenv("AWS_SESSION_TOKEN", "env-token")
+    store = artifacts.artifact_store()
+    assert store is not None and store.region == "us-east-1" and store.endpoint == "https://s3.us-east-1.amazonaws.com"
+    assert store.credentials.keys() == ("AKIAENVKEY", "env-secret", "env-token")
+    assert store.credentials.method == "env"
+    seen = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(dict(request.headers))
+        return httpx.Response(200)
+
+    store.http = httpx.Client(transport=httpx.MockTransport(handle))
+    src = tmp_path / "a.json"
+    src.write_text("[1]", encoding="utf-8")
+    store.put("wf/n/a.json", src)
+    [headers] = seen
+    assert headers["authorization"].startswith("AWS4-HMAC-SHA256 Credential=AKIAENVKEY/")
+    assert headers["x-amz-security-token"] == "env-token"
+    # A changed key is a new store, which finds the new one.
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIANEWKEY")
+    assert artifacts.artifact_store().credentials.keys()[0] == "AKIANEWKEY"
+
+
+def test_a_profile_from_the_shared_files_gives_keys_and_region(no_aws, monkeypatch, tmp_path):
+    (tmp_path / "home").mkdir()
+    (tmp_path / "home" / "credentials").write_text(
+        "[outputs]\naws_access_key_id = AKIAPROFILE\naws_secret_access_key = profile-secret\n", encoding="utf-8"
+    )
+    (tmp_path / "home" / "config").write_text("[profile outputs]\nregion = eu-north-1\n", encoding="utf-8")
+    monkeypatch.setenv("EXUVIA_ARTIFACT_STORE", "s3://outputs/pre")
+    monkeypatch.setenv("AWS_PROFILE", "outputs")
+    store = artifacts.artifact_store()
+    assert store.region == "eu-north-1" and store.endpoint == "https://s3.eu-north-1.amazonaws.com"
+    assert store.credentials.keys() == ("AKIAPROFILE", "profile-secret", None)
+    assert store.credentials.method == "shared-credentials-file"
+    # The region: EXUVIA_S3_REGION, then AWS_REGION, then botocore's.
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-south-1")
+    assert artifacts.artifact_store().region == "ap-south-1"
+    monkeypatch.setenv("AWS_REGION", "eu-west-3")
+    assert artifacts.artifact_store().region == "eu-west-3"
+    monkeypatch.setenv("EXUVIA_S3_REGION", "auto")
+    assert artifacts.artifact_store().region == "auto"
+
+
+def test_credentials_are_looked_for_on_first_use_not_before(no_aws, monkeypatch):
+    """Configuring the store, or asking whether there is one, runs nothing of
+    the chain: only signing a request does."""
+    import botocore.session
+
+    searched = []
+    real = botocore.session.Session.get_credentials
+
+    def counted(self, *a, **kw):
+        searched.append(1)
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(botocore.session.Session, "get_credentials", counted)
+    monkeypatch.setenv("EXUVIA_ARTIFACT_STORE", "s3://outputs/pre")
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAENVKEY")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "env-secret")
+    store = artifacts.artifact_store()
+    assert store is not None and artifacts.artifact_store() is store
+    assert searched == []
+    store.credentials.keys()
+    store.credentials.keys()
+    assert searched == [1]
+
+
+def test_no_credentials_anywhere_fails_clearly_and_does_not_search_again_at_once(no_aws, monkeypatch, tmp_path):
+    monkeypatch.setenv("EXUVIA_ARTIFACT_STORE", "s3://outputs/pre")
+    store = artifacts.artifact_store()
+    calls = []
+    store.http = httpx.Client(transport=httpx.MockTransport(lambda r: calls.append(r) or httpx.Response(200)))
+    src = tmp_path / "a.json"
+    src.write_text("[1]", encoding="utf-8")
+    started = time.perf_counter()
+    with pytest.raises(artifacts.ArtifactStoreError, match="no AWS credentials found for the artifact store"):
+        store.put("wf/n/a.json", src)
+    assert time.perf_counter() - started < 5
+    assert calls == []  # nothing unsigned was sent
+    # The failure is remembered for a while: the next upload does not run the chain again.
+    import botocore.session
+
+    monkeypatch.setattr(botocore.session.Session, "get_credentials", lambda self: pytest.fail("searched again"))
+    with pytest.raises(artifacts.ArtifactStoreError, match="no AWS credentials found"):
+        store.exists("wf/n/a.json")
+    # After it, keys that have appeared since are found.
+    monkeypatch.undo()
+    creds = artifacts.AwsCredentials(session_factory=lambda: FakeSession(None))
+    with pytest.raises(artifacts.ArtifactStoreError):
+        creds.keys()
+    creds._failed = (time.monotonic() - creds.RETRY_AFTER_S - 1, creds._failed[1])
+    creds._session_factory = lambda: FakeSession(StaticBotoCredentials("AKIALATER", "s"))
+    assert creds.keys() == ("AKIALATER", "s", None)
+
+
+class FakeSession:
+    """A botocore session that hands out the credentials it is given."""
+
+    def __init__(self, creds):
+        self.creds = creds
+
+    def get_credentials(self):
+        return self.creds
+
+
+def StaticBotoCredentials(access_key: str, secret_key: str, token: str | None = None, method: str = "env"):
+    from botocore.credentials import Credentials
+
+    return Credentials(access_key, secret_key, token, method=method)
+
+
+def test_temporary_credentials_are_refreshed_while_the_store_is_used(tmp_path):
+    """Credentials with an expiry (a role, web identity, the container
+    endpoint, instance metadata) are botocore RefreshableCredentials: each
+    request is signed with the keys of that moment, and new ones are fetched
+    before the old expire, without a new store."""
+    from botocore.credentials import RefreshableCredentials
+    from dateutil.tz import tzutc
+
+    clock = {"now": dt.datetime(2026, 12, 10, 12, 0, tzinfo=tzutc())}
+    fetched: list[str] = []
+
+    def fetch():
+        n = len(fetched) + 1
+        fetched.append(f"ASIATEMP{n}")
+        return {
+            "access_key": f"ASIATEMP{n}", "secret_key": f"secret-{n}", "token": f"token-{n}",
+            "expiry_time": (clock["now"] + dt.timedelta(hours=1)).isoformat(),
+        }
+
+    first = fetch()
+    creds = RefreshableCredentials(
+        first["access_key"], first["secret_key"], first["token"], clock["now"] + dt.timedelta(hours=1),
+        fetch, "container-role", time_fetcher=lambda: clock["now"],
+    )
+    fake = KeyedS3()
+    store = S3Store("outputs", "pre", endpoint="http://s3.test", credentials=artifacts.AwsCredentials(lambda: FakeSession(creds)),
+                    transport=fake.transport())
+    src = tmp_path / "a.json"
+    src.write_text("[1]", encoding="utf-8")
+    store.put("wf/n/a.json", src)
+    assert store.exists("wf/n/a.json")
+    assert fake.signed_by == ["ASIATEMP1", "ASIATEMP1"] and fetched == ["ASIATEMP1"]
+    # 50 minutes on, the keys expire within botocore's refresh window: the
+    # next request is signed with new ones, fetched once.
+    clock["now"] += dt.timedelta(minutes=50)
+    store.put("wf/n/b.json", src)
+    assert store.fetch("wf/n/b.json", tmp_path / "out" / "b.json")
+    assert fake.signed_by[2:] == ["ASIATEMP2"] * 3 and fetched == ["ASIATEMP1", "ASIATEMP2"]
+    assert store.credentials.method == "container-role"
+
+
+def assert_(ok: bool) -> None:
+    assert ok
+
+
+def test_a_request_refused_for_its_credentials_is_signed_again_with_new_ones(tmp_path):
+    """S3 refuses the keys (an expired token, a key it no longer knows)
+    before botocore thought them stale: the chain runs again and the request
+    is sent once more, signed with what it finds. Every kind of request,
+    HEAD (whose answer has no body to say why) included."""
+    fake = KeyedS3()
+    found = iter(StaticBotoCredentials(f"ASIAROUND{n}", "s", "t") for n in range(1, 10))
+    creds = artifacts.AwsCredentials(lambda: FakeSession(next(found)))
+    creds.REFRESH_EVERY_S = 0
+    store = S3Store("outputs", "pre", endpoint="http://s3.test", credentials=creds, transport=fake.transport(), part_bytes=4)
+    data = os.urandom(10)
+    name, src = content_named(tmp_path, data)
+    steps = [
+        ("PUT", lambda: store.put(f"wf/n/{name}", src)),
+        ("HEAD", lambda: assert_(store.exists(f"wf/n/{name}"))),
+        ("GET", lambda: assert_(store.fetch(f"wf/n/{name}", tmp_path / "out" / name))),
+        ("LIST", lambda: assert_(list(store.keys("wf/")) == [f"wf/n/{name}"])),
+        ("DELETE", lambda: store.delete(f"wf/n/{name}")),
+    ]
+    for n, (what, step) in enumerate(steps, start=1):
+        assert creds.keys()[0] == f"ASIAROUND{n}"
+        fake.expired.add(f"ASIAROUND{n}")
+        fake.signed_by.clear()
+        step()
+        assert fake.signed_by[0] == f"ASIAROUND{n}" and fake.signed_by[1] == f"ASIAROUND{n + 1}", (what, fake.signed_by)
+        assert set(fake.signed_by[1:]) == {f"ASIAROUND{n + 1}"}, what
+    assert (tmp_path / "out" / name).read_bytes() == data and fake.objects == {}
+
+
+def test_a_refusal_is_retried_once_and_only_when_it_is_about_credentials(tmp_path):
+    fake = KeyedS3()
+    searches = []
+
+    def session():
+        searches.append(1)
+        return FakeSession(StaticBotoCredentials("ASIASAME", "s", "t"))
+
+    creds = artifacts.AwsCredentials(session)
+    creds.REFRESH_EVERY_S = 0
+    store = S3Store("outputs", "pre", endpoint="http://s3.test", credentials=creds, transport=fake.transport())
+    src = tmp_path / "a.json"
+    src.write_text("[1]", encoding="utf-8")
+    # The chain finds the same keys again: nothing new to sign with, so no retry.
+    fake.expired.add("ASIASAME")
+    with pytest.raises(artifacts.ArtifactStoreError, match="PUT wf/n/a.json -> 400 .*ExpiredToken"):
+        store.put("wf/n/a.json", src)
+    assert fake.signed_by == ["ASIASAME"] and len(searches) == 2
+
+    # A refusal for another reason is the answer: no search, no retry.
+    def denied(request: httpx.Request) -> httpx.Response:
+        denied.calls += 1
+        return httpx.Response(403, content=b"<Error><Code>AccessDenied</Code></Error>")
+
+    denied.calls = 0
+    searches.clear()
+    store.http = httpx.Client(transport=httpx.MockTransport(denied))
+    with pytest.raises(artifacts.ArtifactStoreError, match="PUT wf/n/a.json -> 403"):
+        store.put("wf/n/a.json", src)
+    with pytest.raises(artifacts.ArtifactStoreError, match="LIST wf/ -> 403"):
+        list(store.keys("wf/"))
+    # Nor a bare 403 to a HEAD: S3's answer for a missing object when the
+    # policy lists only under the prefix.
+    store.http = httpx.Client(transport=httpx.MockTransport(lambda r: denied(r) if r.method != "HEAD" else httpx.Response(403)))
+    with pytest.raises(artifacts.ArtifactStoreError, match="HEAD wf/n/a.json -> 403"):
+        store.fetch("wf/n/a.json", tmp_path / "a-copy.json")
+    assert denied.calls == 2 and searches == []
+
+    # Static keys a host gave have nowhere to come from again: one request.
+    static = S3Store("outputs", "pre", endpoint="http://s3.test", access_key="ASIASAME", secret_key="s",
+                     transport=fake.transport())
+    fake.signed_by.clear()
+    with pytest.raises(artifacts.ArtifactStoreError, match="HEAD wf/n/a.json -> 400"):
+        static.exists("wf/n/a.json")
+    assert fake.signed_by == ["ASIASAME"]
+
+
+def test_forced_searches_are_spaced_out():
+    """A run of refusals (a policy that denies HEAD with a 403, say) does
+    not run the chain, which may call STS or instance metadata, each time:
+    the first refusal searches at once, the next not for REFRESH_EVERY_S."""
+    searches = []
+
+    def session():
+        searches.append(1)
+        return FakeSession(StaticBotoCredentials(f"ASIA{len(searches)}", "s"))
+
+    creds = artifacts.AwsCredentials(session)
+    used = creds.keys()
+    assert creds.refresh(used) is True and creds.keys()[0] == "ASIA2"
+    # Another request signed with the old keys retries with the new, without a search.
+    assert creds.refresh(used) is True and len(searches) == 2
+    # New keys refused at once: not searched again yet.
+    assert creds.refresh(creds.keys()) is False and len(searches) == 2
+    creds._forced_at -= creds.REFRESH_EVERY_S
+    assert creds.refresh(creds.keys()) is True and creds.keys()[0] == "ASIA3"
+
+
+def test_a_node_does_not_see_what_leads_to_the_buckets_credentials(tmp_path, monkeypatch):
+    """With a bucket configured, a node's process starts without any
+    variable botocore would find the hub's credentials through."""
+    from exuvia.workspace import Workspace
+
+    pointers = {
+        "AWS_PROFILE": "hub", "AWS_ROLE_ARN": "arn:aws:iam::123456789012:role/hub",
+        "AWS_WEB_IDENTITY_TOKEN_FILE": "/var/run/secrets/eks.amazonaws.com/serviceaccount/token",
+        "AWS_CONTAINER_CREDENTIALS_FULL_URI": "http://169.254.170.23/v1/credentials",
+        "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE": "/var/run/secrets/pods.eks.amazonaws.com/serviceaccount/eks-pod-identity-token",
+        "AWS_SHARED_CREDENTIALS_FILE": "/home/hub/.aws/credentials", "AWS_ACCESS_KEY_ID": "AKIAHUB",
+    }
+    for k, v in pointers.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setenv("AWS_REGION", "eu-west-1")
+    monkeypatch.setenv("EXUVIA_ARTIFACT_STORE", "s3://outputs/wf-tests")
+    fake = FakeS3()
+    set_artifact_store(S3Store("outputs", "wf-tests", endpoint="http://s3.test", access_key="key", secret_key="secret",
+                               transport=fake.transport()))
+    try:
+        root = tmp_path / "proj"
+        (root / "nodes").mkdir(parents=True)
+        (root / "nodes" / "env.py").write_text(
+            "import os\n\nimport exuvia\n\n\n@exuvia.node()\ndef env():\n"
+            f"    return {{n: os.environ.get(n) for n in {sorted([*pointers, 'AWS_REGION'])!r}}}\n",
+            encoding="utf-8",
+        )
+        ws = Workspace(root)
+        import asyncio
+
+        async def go():
+            ws.bus.bind(asyncio.get_running_loop())
+            return await ws.run(["env"])
+
+        assert asyncio.run(go())["env"]["status"] == "success"
+        seen = json.loads((root / ws.store.last_success("env", "")["artifact_path"]).read_text(encoding="utf-8"))
+        assert seen == {**{k: None for k in pointers}, "AWS_REGION": "eu-west-1"}
+        assert len(fake.objects) == 1  # the hub itself still wrote to the bucket
+    finally:
+        set_artifact_store(None)
+        artifacts._configured = None
+
+
+def test_the_admin_page_says_where_the_bucket_credentials_come_from(no_aws, monkeypatch):
+    from exuvia import admin
+
+    def storage() -> dict[str, dict]:
+        group = next(g for g in admin.settings("headers") if g["title"] == "Storage")
+        return {i["label"]: i for i in group["items"]}
+
+    assert "Bucket credentials" not in storage()  # no bucket, nothing to say
+    monkeypatch.setenv("EXUVIA_ARTIFACT_STORE", "s3://outputs/pre")
+    row = storage()["Bucket credentials"]
+    assert row["value"].startswith("none: no AWS credentials found") and row["set"] is False
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIASECRETID")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "secret-value")
+    row = storage()["Bucket credentials"]
+    assert row["value"] == "environment variables (AWS_ACCESS_KEY_ID)" and row["set"] is True
+    assert "AKIASECRETID" not in json.dumps(admin.settings("headers")) and "secret-value" not in json.dumps(admin.settings("headers"))

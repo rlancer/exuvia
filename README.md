@@ -2927,6 +2927,110 @@ to twice more first. The small rows beside the files (runs,
 schedules, code versions, conversations) go to SQLite or Postgres: see
 "Records".
 
+**The bucket's credentials.** exuvia finds them the way the AWS CLI and
+boto3 do, with botocore's standard chain, in this order:
+`AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_SESSION_TOKEN`; the
+profile in `AWS_PROFILE` (or `default`) in the shared `~/.aws/credentials`
+and `~/.aws/config` files, including its `credential_process`, SSO
+(IAM Identity Center) or assume-role settings; web identity, `AWS_ROLE_ARN`
+with `AWS_WEB_IDENTITY_TOKEN_FILE`, which EKS sets for IRSA; the container
+endpoint, which ECS sets for a task role and EKS for Pod Identity; and EC2
+instance metadata (IMDSv2) for an instance profile.
+
+- **Refreshed while the hub runs.** The chain runs when the bucket is first
+  used, not at start. Temporary credentials (a role, web identity, the
+  container endpoint, instance metadata, SSO) are fetched again before they
+  expire, and every request is signed with the keys of that moment, so a
+  hub runs for weeks on credentials that last an hour. If S3 refuses a
+  request's keys anyway (`ExpiredToken`, `InvalidToken`,
+  `TokenRefreshRequired`, `InvalidAccessKeyId`), the chain runs again and
+  the request is sent once more with what it finds.
+- **None found.** A hub with a bucket and no credentials anywhere runs, but
+  each upload fails with `no AWS credentials found for the artifact store`,
+  naming where botocore looked; the outputs stay on local disk, a hub export
+  carries them, and the project uploads them when it next loads (after a
+  restart, say) with credentials in place. Off EC2, the
+  instance metadata step waits up to `AWS_METADATA_SERVICE_TIMEOUT`
+  (1 second) for an answer; `AWS_EC2_METADATA_DISABLED=true` skips it.
+- **Region.** `EXUVIA_S3_REGION`, then `AWS_REGION`, then botocore's
+  (`AWS_DEFAULT_REGION`, the profile's `region`), then `us-east-1`.
+- **Other S3-compatible stores** (R2, MinIO, ...) usually take an access
+  key and secret in `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, with
+  `EXUVIA_S3_ENDPOINT` set and, for R2, `EXUVIA_S3_REGION=auto`.
+
+The admin page's Storage section says which source the credentials came
+from (botocore's name for it, never a key).
+
+**Scope them to the prefix.** exuvia makes five calls, all on objects
+under its prefix: PutObject (one request per output, never multipart),
+HeadObject and ranged GetObject to download, DeleteObject, and
+ListObjectsV2 under `<prefix>/<project>/` when a project is deleted. It
+never reads or changes the bucket's settings. So this policy, for
+`EXUVIA_ARTIFACT_STORE=s3://shared-bucket/exuvia`, is all it needs
+(`s3:GetObject` covers HEAD as well as GET):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+      "Resource": "arn:aws:s3:::shared-bucket/exuvia/*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::shared-bucket",
+      "Condition": {"StringLike": {"s3:prefix": "exuvia/*"}}
+    }
+  ]
+}
+```
+
+Attach it to the role the hub runs as (the IRSA or Pod Identity role, the
+ECS task role, the instance profile) or to the IAM user whose keys it is
+given. A bucket encrypted with a KMS key of your own also needs
+`kms:GenerateDataKey` and `kms:Decrypt` on that key. With the list
+permission limited to the prefix, S3 answers a HEAD for an object that is
+not there with 403 rather than 404; exuvia reports either as an output it
+could not download. [Outputs in an existing bucket](#outputs-in-an-existing-bucket)
+says how to share a bucket safely.
+
+**Kept from node code.** With a bucket configured, a node's process starts
+without any variable that leads to the hub's credentials: the keys
+(`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`,
+`AWS_SECURITY_TOKEN`, `AWS_CREDENTIAL_EXPIRATION`), the profile and its
+files (`AWS_PROFILE`, `AWS_DEFAULT_PROFILE`, `AWS_SHARED_CREDENTIALS_FILE`,
+`AWS_CONFIG_FILE`, `AWS_CREDENTIAL_FILE`, `BOTO_CONFIG`), web identity
+(`AWS_ROLE_ARN`, `AWS_ROLE_SESSION_NAME`, `AWS_WEB_IDENTITY_TOKEN_FILE`) and
+the container endpoint (`AWS_CONTAINER_CREDENTIALS_RELATIVE_URI`,
+`AWS_CONTAINER_CREDENTIALS_FULL_URI`, `AWS_CONTAINER_AUTHORIZATION_TOKEN`,
+`AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE`), each with its `_FILE` form.
+Region settings stay. A node that needs AWS access of its own gets it as a
+project, group or hub variable, which a run sets on top. Without a bucket
+none of these are exuvia's, and nodes keep them.
+
+That hides the variables, not what they point at. With the local executor,
+node code runs as the hub's OS user (see "Execution model"), so it can read
+whatever that user can: `~/.aws`, the token file a variable named, and the
+instance metadata and container endpoints, which answer anything on the
+machine or in the pod that asks. What keeps a node from the bucket's
+credentials is a boundary they don't cross:
+
+- **Run nodes on a separate executor** (`EXUVIA_EXECUTOR_URL`, see
+  "Architecture"). The hub alone reads and writes the bucket; an executor
+  is sent its inputs and hands back its output over HTTP, so give its
+  machine, task or pod none of the hub's credentials.
+- **On EKS**, bind the IRSA or Pod Identity role to the hub's service
+  account only, and run executors under another. Keep the nodes' instance
+  role out of reach of pods: IMDSv2 with a hop limit of 1
+  (`HttpPutResponseHopLimit`) stops a container from fetching it.
+- **On ECS**, give the task role to the hub's task only.
+- **On EC2 with nodes in containers**, set the same hop limit of 1, so
+  only processes on the host itself, not in a container, reach the
+  instance profile.
+
 **Reading it**
 
 | From | How |
