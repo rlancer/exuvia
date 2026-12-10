@@ -32,10 +32,11 @@ def _app_meta(host_app: dict[str, Any], cfg: AppsConfig) -> str:
 
 
 # What an app's host serves besides its page at / (apphosts.py): the hub's
-# own API and static files, share links, and hub-wide MCP. The project's API
-# is matched per app in _AppHosts.
+# own API and static files, share links, hub-wide MCP and, with OIDC, the
+# page that signs the browser in there through the hub (oidc.py). The
+# project's API is matched per app in _AppHosts.
 _APP_HOST_PASS = ("/api/", "/assets/", "/s/")
-_APP_HOST_EXACT = ("/healthz", "/mcp", "/mcp/")
+_APP_HOST_EXACT = ("/healthz", "/mcp", "/mcp/", "/auth/accept")
 
 
 class _AppHosts:

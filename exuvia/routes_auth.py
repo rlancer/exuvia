@@ -1,10 +1,12 @@
 """Who gets in, for both app shapes (``exuvia serve`` and ``exuvia hub``):
 ``_install_common`` adds CORS, the routes about the signed-in person and the
 user list (``/api/me``, agent tokens, ``/api/people``, ``/api/about``,
-``/api/users``) and the middleware that signs each request in (EXUVIA_AUTH:
-a sign-in proxy's headers, an agent token, a hub's share link or the API
-token). With the helpers the hub's pages use too (``_token_ok``,
-``_browser_open``, ``_auth_method``, ``_operator_or_admin``)."""
+``/api/users`` and the OIDC links on it), the OIDC sign-in's own pages
+(``/auth/...``, oidc.py) and the middleware that signs each request in
+(EXUVIA_AUTH: a sign-in proxy's headers, an OIDC session, an agent token, a
+hub's share link or the API token). With the helpers the hub's pages use
+too (``_token_ok``, ``_browser_open``, ``_auth_method``,
+``_operator_or_admin``)."""
 
 from __future__ import annotations
 
@@ -14,18 +16,21 @@ import hmac
 import html
 import os
 import re
+import secrets
 from typing import Any, Awaitable, Callable
+from urllib.parse import urlencode, urlsplit
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
-from . import about as about_mod, auth, dataapi, hosting
+from . import about as about_mod, auth, dataapi, hosting, oidc
+from .apphosts import NAME as APP_NAME, apps_config
 from .mirrors import enabled as mirrors_enabled
 from .routes_apps import APP_SCOPE
 from .sharing import LINK_COOKIE, looks_like_link
-from .users import UserStore, looks_like_token
+from .users import LinkConflict, LinkTaken, UserStore, looks_like_token
 
 
 class UserPatch(BaseModel):
@@ -35,6 +40,11 @@ class UserPatch(BaseModel):
 
 class TokenReq(BaseModel):
     name: str = ""  # what the token is for: "laptop", "Claude Code", ...
+
+
+class LinkReq(BaseModel):
+    claim: str  # an OIDC claim: preferred_username, windows_username, ...
+    value: str  # the value it will have on the person's first OIDC sign-in
 
 
 # A hub project's API; its workbench page (/p/<id>/) is not API.
@@ -86,8 +96,34 @@ def _browser_open() -> bool:
 
 def _auth_method() -> str:
     """How this server lets people in: ``headers`` (a sign-in proxy),
-    ``token`` (the shared API token) or ``none``."""
+    ``oidc`` (its own sign-in through an OIDC provider), ``token`` (the
+    shared API token) or ``none``."""
+    if auth.mode() == "oidc":
+        return "oidc"
     return "headers" if auth.header_auth() else ("token" if os.environ.get("EXUVIA_API_TOKEN") else "none")
+
+
+def _wants_page(request: Request) -> bool:
+    """A browser opening a page (not a script, an asset or an API call)."""
+    if request.method not in ("GET", "HEAD"):
+        return False
+    return request.headers.get("sec-fetch-mode") == "navigate" or "text/html" in request.headers.get("accept", "")
+
+
+def _page(title: str, body: str, status: int = 200) -> HTMLResponse:
+    """A plain page of the sign-in's own (``body`` is HTML: escape what goes in it)."""
+    return HTMLResponse(
+        "<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+        f"<title>exuvia: {html.escape(title)}</title>"
+        "<body style='font-family:system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 1rem;line-height:1.5'>"
+        f"<h1 style='font-size:1.4rem'>{html.escape(title)}</h1>{body}</body></html>",
+        status_code=status, headers={"Cache-Control": "no-store"},
+    )
+
+
+def _sign_in_again(next_path: str = "/") -> str:
+    href = html.escape(oidc.LOGIN_PATH + "?" + urlencode({"next": oidc.safe_next(next_path)}), quote=True)
+    return f"<p><a href='{href}' style='font-weight:600'>Sign in again</a></p>"
 
 
 def _operator_or_admin() -> bool:
@@ -121,8 +157,14 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
         app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["*"], allow_headers=["*"])
 
     headers = auth.header_auth()
+    oidc_cfg = oidc.oidc_config()  # a bad OIDC setting stops the server here
     api_token = os.environ.get("EXUVIA_API_TOKEN")
     method = _auth_method()
+    # OIDC: browser sessions beside the user list, the provider, and (on a
+    # hub) the app hosts a browser is signed in on through the hub.
+    sessions = oidc.SessionStore(users) if oidc_cfg is not None and users is not None else None
+    provider = oidc.Provider(oidc_cfg) if oidc_cfg is not None else None
+    apps_cfg = apps_config() if oidc_cfg is not None and command == "hub" else None
     hosting.check()  # a malformed hosting setting stops the server here, not on a request
     # People's own credentials (agent tokens; data keys in dataapi.py), unless EXUVIA_TOKENS=off.
     tokens = users is not None and hosting.tokens_enabled()
@@ -133,7 +175,7 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
     def me() -> dict[str, Any]:
         """Who this request is from: ``user`` is null for a caller with only
         the API token (or on a server with no auth). ``auth`` is how this
-        server identifies people: ``headers``, ``token`` or ``none``.
+        server identifies people: ``headers``, ``oidc``, ``token`` or ``none``.
         ``tokens``: whether people can make agent tokens and data keys here
         (/api/me/tokens, /api/data-keys); ``mirrors``: whether each person
         can mirror their code (/api/mirror). ``host``: what an app hosting
@@ -153,9 +195,9 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
             raise HTTPException(404, "agent tokens are off on this server (EXUVIA_TOKENS=off)")
         ident = auth.current()
         if ident is None or not ident.uid:
-            raise HTTPException(403, "agent tokens belong to a signed-in person: sign in through the proxy")
+            raise HTTPException(403, "agent tokens belong to a signed-in person: sign in first")
         if ident.method == "token":
-            raise HTTPException(403, "an agent token can't manage tokens: sign in through the proxy")
+            raise HTTPException(403, "an agent token can't manage tokens: sign in in a browser")
         return users, ident.uid
 
     @app.get("/api/me/tokens")
@@ -223,15 +265,51 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
         if ident is not None and ident.uid == uid and (body.role == "member" or body.disabled):
             raise HTTPException(400, "you cannot demote or disable yourself; ask another admin")
         try:
-            return store.update(uid, role=body.role, disabled=body.disabled).as_dict()
+            user = store.update(uid, role=body.role, disabled=body.disabled)
         except KeyError:
             raise HTTPException(404, f"no user {uid}") from None
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
+        if body.disabled and sessions is not None:
+            sessions.end_user(uid)  # signed out everywhere, not only turned away
+        return user.as_dict()
 
-    if not headers and not api_token:
+    @app.get("/api/users/links")
+    def users_links() -> dict[str, Any]:
+        """The OIDC links waiting for a first sign-in (README "Sign-in with
+        OIDC"): each joins the user it names to the first OIDC sign-in whose
+        ``claim`` has ``value``."""
+        return {"links": admin_users().links()}
+
+    @app.post("/api/users/{uid}/links", status_code=201)
+    def users_link(uid: str, body: LinkReq) -> dict[str, Any]:
+        """Link a user (one who signed in through the proxy, say) to the
+        OIDC claim value their first OIDC sign-in will have, so that sign-in
+        is theirs: their projects, runs and tokens stay with them. 409: the
+        value is already another user's link."""
+        store = admin_users()
+        try:
+            return store.add_link(uid, body.claim, body.value, auth.current_uid())
+        except KeyError:
+            raise HTTPException(404, f"no user {uid}") from None
+        except LinkTaken as e:
+            raise HTTPException(409, str(e)) from e
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.delete("/api/users/{uid}/links")
+    def users_unlink(uid: str, claim: str, value: str) -> dict[str, Any]:
+        """Remove a link that no sign-in has used yet."""
+        if not admin_users().remove_link(uid, claim, value):
+            raise HTTPException(404, f"user {uid} has no link {claim}={value}")
+        return {"ok": True}
+
+    if oidc_cfg is not None and sessions is not None and provider is not None:
+        _oidc_routes(app, oidc_cfg, provider, sessions, users, apps_cfg)  # type: ignore[arg-type]
+
+    if not headers and not api_token and oidc_cfg is None:
         return
-    browser_open = _browser_open() if api_token and not headers else False
+    browser_open = _browser_open() if api_token and not headers and oidc_cfg is None else False
 
     # API clients send `Authorization: Bearer <token>`; browsers open
     # `/?token=<token>` once and get an HttpOnly cookie (EventSource can't
@@ -253,12 +331,15 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
         return path.startswith("/api/") or bool(_HUB_API.match(path)) or bool(_MCP_PATH.match(path))
 
     def unidentified(path: str) -> Any:
-        assert headers is not None
-        detail = (
-            f"not signed in: exuvia expects the {headers.user_header} or {headers.email_header} "
-            "header from the sign-in proxy in front of it"
-            + ("; agents and scripts send an agent token (Authorization: Bearer exv_...) from the hub's account menu (Connect an agent)"
-               if tokens and is_api(path) else "")
+        if headers is not None:
+            why = (f"not signed in: exuvia expects the {headers.user_header} or {headers.email_header} "
+                   "header from the sign-in proxy in front of it")
+        else:
+            assert oidc_cfg is not None
+            why = f"not signed in: open {oidc_cfg.public_url} in a browser to sign in"
+        detail = why + (
+            "; agents and scripts send an agent token (Authorization: Bearer exv_...) from the hub's account menu (Connect an agent)"
+            if tokens and is_api(path) else ""
         )
         if is_api(path):
             return JSONResponse({"detail": detail}, status_code=401)
@@ -286,10 +367,26 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
         pid = await asyncio.to_thread(sharing.link_project, token)
         return pid if pid == m.group(1) else None
 
+    def challenge(request: Request, path: str) -> Any:
+        """No credentials, with OIDC: a browser opening a page is sent to sign
+        in and back to it (on an app's host, through the hub); an API or MCP
+        call, or anything else, gets a 401, never a redirect."""
+        if is_api(path) or not _wants_page(request):
+            return unidentified(path)
+        shown = _shown_path(request) + (f"?{request.url.query}" if request.url.query else "")
+        host_app = request.scope.get(APP_SCOPE)
+        if host_app is not None and apps_cfg is not None:
+            return RedirectResponse(
+                apps_cfg.hub_url + oidc.APP_PATH + "?" + urlencode({"app": host_app["name"], "next": shown}), 302
+            )
+        return RedirectResponse(oidc.LOGIN_PATH + "?" + urlencode({"next": oidc.safe_next(shown)}), 302)
+
     @app.middleware("http")
     async def require_auth(request: Request, call_next: Callable[[Request], Awaitable[Any]]):
         path = request.url.path
         if path == "/healthz":  # liveness: no auth
+            return await call_next(request)
+        if oidc_cfg is not None and path in oidc.PATHS:  # the sign-in itself (_oidc_routes)
             return await call_next(request)
         if path.startswith(dataapi.PREFIX):  # a data key, which the data API checks itself (dataapi.py)
             return await call_next(request)
@@ -311,6 +408,17 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
                 ident = dataclasses.replace(ident, uid=user.id, role=user.role)
             with auth.signed_in(dataclasses.replace(ident, link=link)):
                 return await call_next(request)
+        # A browser signed in through the OIDC provider (oidc.py): its session cookie.
+        raw = request.cookies.get(oidc_cfg.session_cookie) if oidc_cfg is not None and sessions is not None else None
+        if raw and sessions is not None:
+            user = await asyncio.to_thread(sessions.lookup, raw)
+            if user is not None:
+                if user.disabled:
+                    return disabled(path)
+                ident = auth.Identity(user=user.name, email=user.email, method="oidc", uid=user.id, role=user.role,
+                                      link=link)
+                with auth.signed_in(ident):
+                    return await call_next(request)
         # An agent token (users.py): signed in as the person who made it,
         # from anywhere, since MCP clients and scripts can't pass the proxy.
         bearer = request.headers.get("authorization", "")
@@ -342,6 +450,9 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
                 return JSONResponse({"detail": "a render pass only reads a view's page"}, status_code=403)
             with auth.signed_in(auth.Identity(user=None, email=None, method="link")):
                 return await call_next(request)
+        if oidc_cfg is not None and not (api_token and (_token_ok(request, api_token) or (
+                "token" in request.query_params and not is_api(path)))):
+            return challenge(request, path)  # nor with the API token, which still lets scripts in
         if not api_token:  # header auth alone: nobody gets in without the headers
             return unidentified(path)
         qs_token = request.query_params.get("token")
@@ -351,11 +462,157 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
             return give_cookie(request, RedirectResponse(_shown_path(request)))
         if is_api(path):
             if not _token_ok(request, api_token):
-                if headers:
+                if headers or oidc_cfg is not None:
                     return unidentified(path)
                 return JSONResponse({"detail": "unauthorized"}, status_code=401)
             return await call_next(request)
         resp = await call_next(request)
         if browser_open and request.cookies.get("exuvia_token") != api_token:
             give_cookie(request, resp)
+        return resp
+
+
+def _oidc_routes(app: FastAPI, cfg: oidc.OidcConfig, provider: oidc.Provider, sessions: oidc.SessionStore,
+                 users: UserStore, apps_cfg: Any) -> None:
+    """The OIDC sign-in's own pages (oidc.py), which need no session:
+
+    * ``GET /auth/login?next=<path>``: off to the provider, and back to
+      ``next`` (a path on this host) once signed in.
+    * ``GET /auth/callback``: where the provider sends the browser back.
+    * ``POST /auth/logout``: ends the session, and the provider's (its
+      end_session_endpoint), then ``/auth/signed-out``. A GET asks first.
+    * ``GET /auth/signed-out``: says so, with a way to sign in again, and
+      does not sign in by itself.
+    * ``GET /auth/app?app=<name>&next=<path>`` (the hub's host) and
+      ``GET /auth/accept?code=`` (an app's host): a browser on an app's own
+      host signed in there through its session on the hub."""
+    kw: dict[str, Any] = {"httponly": True, "samesite": "lax", "secure": cfg.secure, "path": "/"}
+    origin = "{0.scheme}://{0.netloc}".format(urlsplit(cfg.public_url))
+
+    async def signed_in_user(request: Request) -> Any:
+        user = await asyncio.to_thread(sessions.lookup, request.cookies.get(cfg.session_cookie))
+        return user if user is not None and not user.disabled else None
+
+    def refused(title: str, why: str, status: int, next_path: str = "/") -> HTMLResponse:
+        return _page(title, f"<p>{html.escape(why)}</p>" + _sign_in_again(next_path), status)
+
+    @app.get(oidc.LOGIN_PATH, include_in_schema=False)
+    async def oidc_login(request: Request, next: str = "/") -> Any:
+        target = oidc.safe_next(next)
+        if await signed_in_user(request) is not None:
+            return RedirectResponse(target, 303)
+        # Ties the provider's answer to this browser: a sign-in started
+        # elsewhere (someone else's link to the callback) is not finished here.
+        browser = oidc.cookie_value(request.cookies.get(cfg.browser_cookie)) or secrets.token_urlsafe(32)
+        try:
+            state, login = await asyncio.to_thread(sessions.start_login, browser, target)
+        except RuntimeError as e:
+            return _page("Try again soon", f"<p>{html.escape(str(e))}</p>", 503)
+        try:
+            url = await provider.authorize_url(state, login.nonce, login.verifier)
+        except oidc.ProviderError as e:
+            return _page("Can't sign in right now", f"<p>{html.escape(str(e))}</p>" + _sign_in_again(target), 502)
+        resp = RedirectResponse(url, 302)
+        resp.set_cookie(cfg.browser_cookie, browser, max_age=oidc.LOGIN_SECONDS, **kw)
+        return resp
+
+    @app.get(oidc.CALLBACK_PATH, include_in_schema=False)
+    async def oidc_callback(request: Request) -> Any:
+        q = request.query_params
+        if q.get("error"):  # the provider's own: access_denied, login_required, ...
+            # Only the code, never error_description: anyone can make a link
+            # to this page, and it would show their words as exuvia's.
+            said = q["error"] if re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", q["error"]) else "an error"
+            return refused("Sign-in didn't finish", f"The sign-in provider answered {said}.", 401)
+        state, code = q.get("state"), q.get("code")
+        if not state or not code:
+            return refused("Sign-in didn't finish", "The sign-in provider sent no code back.", 400)
+        if q.get("iss") not in (None, cfg.issuer):  # RFC 9207: an answer from another provider
+            return refused("Sign-in refused", "The answer came from another sign-in provider.", 400)
+        login = await asyncio.to_thread(
+            sessions.finish_login, state, oidc.cookie_value(request.cookies.get(cfg.browser_cookie))
+        )
+        if login is None:
+            return refused("Sign-in expired", "This sign-in has expired, was already used, or was started in "
+                           "another browser.", 400)
+        try:
+            tokens = await provider.exchange(code, login.verifier)
+            claims = await provider.verify(tokens["id_token"], login.nonce)
+            if cfg.username_claim not in claims or "email" not in claims:  # a claim only userinfo has
+                info = await provider.userinfo(str(tokens.get("access_token") or ""), claims["sub"])
+                claims = {**info, **claims}
+        except oidc.ProviderError as e:
+            return refused("Can't sign in right now", str(e), 502, login.next)
+        except oidc.TokenError as e:
+            return refused("Sign-in refused", f"The sign-in provider's ID token did not check out: {e}.", 401, login.next)
+        email = oidc.verified_email(claims)
+        if cfg.require_verified_email and email is None:
+            return refused("Sign-in refused", "exuvia needs a verified email address for you "
+                           "(EXUVIA_OIDC_REQUIRE_VERIFIED_EMAIL), and the sign-in provider gave none.", 403, login.next)
+        name = oidc.username(claims, cfg.username_claim)
+        try:
+            user = await asyncio.to_thread(
+                users.oidc_sign_in, cfg.issuer, claims["sub"], name, email, oidc.link_claims(claims)
+            )
+        except LinkConflict as e:
+            return refused("Sign-in refused", str(e), 403, login.next)
+        if user.disabled:
+            return _page("Account disabled", "<p>Your exuvia account is disabled: ask an admin to enable it.</p>", 403)
+        old = request.cookies.get(cfg.session_cookie)
+        if old:
+            await asyncio.to_thread(sessions.end, old)
+        raw = await asyncio.to_thread(sessions.create, user.id, cfg.session_hours, tokens["id_token"])
+        resp = RedirectResponse(login.next, 303)
+        resp.set_cookie(cfg.session_cookie, raw, max_age=int(cfg.session_hours * 3600), **kw)
+        return resp
+
+    @app.get(oidc.LOGOUT_PATH, include_in_schema=False)
+    def oidc_logout_page() -> HTMLResponse:
+        return _page("Sign out", f"<form method=post action='{oidc.LOGOUT_PATH}'>"
+                     "<button type=submit style='font:inherit;padding:.4rem 1rem'>Sign out of exuvia</button></form>")
+
+    @app.post(oidc.LOGOUT_PATH, include_in_schema=False)
+    async def oidc_logout(request: Request) -> Any:
+        # Only from exuvia's own pages: another site (an app's host included)
+        # can't sign someone out.
+        sent_from = request.headers.get("origin")
+        if sent_from and sent_from != origin:
+            return _page("Not signed out", "<p>A sign-out has to come from exuvia's own page.</p>", 403)
+        raw = request.cookies.get(cfg.session_cookie)
+        id_token = await asyncio.to_thread(sessions.id_token, raw)
+        await asyncio.to_thread(sessions.end, raw)
+        where = await provider.end_session_url(id_token) if raw else None
+        resp = RedirectResponse(where or oidc.SIGNED_OUT_PATH, 303)
+        resp.delete_cookie(cfg.session_cookie, **kw)
+        return resp
+
+    @app.get(oidc.SIGNED_OUT_PATH, include_in_schema=False)
+    def oidc_signed_out() -> HTMLResponse:
+        return _page("Signed out", "<p>You have signed out of exuvia.</p>" + _sign_in_again("/"))
+
+    @app.get(oidc.APP_PATH, include_in_schema=False)
+    async def oidc_app(request: Request, app_name: str = Query("", alias="app"), next: str = "/") -> Any:
+        name = app_name.strip().lower()
+        if apps_cfg is None or not APP_NAME.match(name) or name == apps_cfg.hub_label:
+            raise HTTPException(404, "not found")
+        target = oidc.safe_next(next)
+        raw = request.cookies.get(cfg.session_cookie)
+        code = await asyncio.to_thread(sessions.issue_code, raw, name, target) if raw else None
+        if code is None:  # not signed in on the hub yet: that first, then back here
+            back = oidc.APP_PATH + "?" + urlencode({"app": name, "next": target})
+            return RedirectResponse(oidc.LOGIN_PATH + "?" + urlencode({"next": back}), 302)
+        return RedirectResponse(apps_cfg.url(name) + oidc.ACCEPT_PATH.lstrip("/") + "?" + urlencode({"code": code}), 302)
+
+    @app.get(oidc.ACCEPT_PATH, include_in_schema=False)
+    async def oidc_accept(request: Request, code: str = "") -> Any:
+        name = apps_cfg.name_of(request.headers.get("host")) if apps_cfg is not None else None
+        if name is None:
+            raise HTTPException(404, "not found")
+        got = await asyncio.to_thread(sessions.redeem_code, code, name)
+        if got is None:
+            return _page("Sign-in expired", "<p>This sign-in link has expired or was already used.</p>"
+                         "<p><a href='/' style='font-weight:600'>Open the app again</a></p>", 400)
+        raw, next_path = got
+        resp = RedirectResponse(oidc.safe_next(next_path), 303)
+        resp.set_cookie(cfg.session_cookie, raw, max_age=int(cfg.session_hours * 3600), **kw)
         return resp

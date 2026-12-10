@@ -314,12 +314,12 @@ def create_app(root: str | Path) -> FastAPI:
     app = FastAPI(title="exuvia", lifespan=lifespan)
     # One project: the user list lives in its database (or the shared one).
     users = open_users(ws.store.db) if auth.identifies_people() else None
-    # With any auth on (a sign-in proxy, an API token or both), the headless
+    # With any auth on (a sign-in proxy, OIDC, an API token), the headless
     # browser drawing a view (render.py) gets a pass of its own per picture
     # (auth.RenderPasses, mail.render_access): the view's page and its reads,
     # never the API token, which would give the view's own code, running in
     # that browser, the operator's rights. A server without auth needs none.
-    passes = auth.RenderPasses() if auth.header_auth() or os.environ.get("EXUVIA_API_TOKEN") else None
+    passes = auth.RenderPasses() if auth.identifies_people() or os.environ.get("EXUVIA_API_TOKEN") else None
     if passes is not None:
         ws.render_access = passes.issue
     _install_common(app, users, render_passes=passes)

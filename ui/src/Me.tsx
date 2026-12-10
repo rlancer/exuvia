@@ -21,17 +21,18 @@ import { ConnectDialog } from "./Connect";
 import { DataKeysDialog } from "./DataKeys";
 import { ago } from "./util";
 import { AppDialog } from "./ui/AppDialog";
-import { IconCode, IconKey, IconSliders, IconSpark, IconUser } from "./icons";
+import { IconCode, IconKey, IconSignOut, IconSliders, IconSpark, IconUser } from "./icons";
 import { MirrorDialog } from "./Mirror";
 import { useMe } from "./useMe";
 import { useNarrowSection } from "./narrowSection";
+import { canSignOut, signOut } from "./signOut";
 
 /**
- * The signed-in person's account menu (EXUVIA_AUTH=headers), at the end of
+ * The signed-in person's account menu (EXUVIA_AUTH=headers or oidc), at the end of
  * the top bar: a profile icon that opens who they are and what they can do
  * from here. Connect an agent (on a hub: their own agent token, with the MCP
  * setup around it), Data API keys (on a hub: read-only keys for their apps), Mirror my code (on a hub: their projects pushed to a repository of theirs) and, for an admin, the hub's admin page (`/admin`), or
- * Users, which manages the user list, on a server with no hub.
+ * Users, which manages the user list, on a server with no hub. Sign out, last, where exuvia signed them in itself (oidc).
  * `hub`: this page is one of the hub's own; a hub project's workbench is one too.
  */
 export function SignedInAs(props: { hub?: boolean }) {
@@ -69,6 +70,7 @@ export function SignedInAs(props: { hub?: boolean }) {
             : { label: "Users…", description: "Roles and disabled accounts", icon: <IconUser />, onClick: () => setDialog("users") },
         ]
       : []),
+    ...(canSignOut(me) ? [{ label: "Sign out", icon: <IconSignOut />, onClick: signOut }] : []),
   ];
   return (
     <>
@@ -238,7 +240,7 @@ export function UsersPanel(props: { self: string | null }) {
   return (
     <VStack gap={4}>
       <Text type="supporting" color="secondary">
-        A disabled user is turned away even when the sign-in proxy lets them in. People named in <Code>EXUVIA_ADMINS</Code> are always
+        A disabled user is turned away even when the sign-in provider lets them in. People named in <Code>EXUVIA_ADMINS</Code> are always
         admins.
       </Text>
       {err && <Banner role="alert" status="error" title={err} />}
