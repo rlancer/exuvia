@@ -8,7 +8,8 @@ proxy in front (README, "Sign-in with OIDC").
   ``EXUVIA_OIDC_SCOPES``, ``EXUVIA_OIDC_USERNAME_CLAIM``,
   ``EXUVIA_OIDC_REQUIRE_VERIFIED_EMAIL`` and ``EXUVIA_OIDC_SESSION_HOURS``,
   with ``EXUVIA_PUBLIC_URL``, which the redirect URI is built from. A bad
-  one stops the server when it starts.
+  one stops the server when it starts. The issuer is kept exactly as
+  given, a trailing slash included, since the provider's own must match it.
 * **The provider** (``Provider``): its discovery document and keys, fetched
   through ``nethttp`` (the system trust store, so a company CA works) and
   kept for an hour; the keys are fetched again when a token names a key
@@ -23,9 +24,10 @@ proxy in front (README, "Sign-in with OIDC").
   ``EXUVIA_OIDC_SESSION_HOURS`` from sign-in, whatever happens meanwhile,
   and ends at sign-out or when its user is disabled.
 * **App hosts** (apphosts.py) are other hosts, which the hub's cookie never
-  reaches: a browser there is sent to the hub, which gives it a one-time
-  code for that host (``SessionStore.issue_code``), and the app's host
-  turns the code into a session of its own, ended with the hub's.
+  reaches: a browser there gets a cookie of that host's and is sent to the
+  hub, which gives it a one-time code for that host and that browser
+  (``SessionStore.issue_code``, bound to the cookie's hash), and the app's
+  host turns the code into a session of its own, ended with the hub's.
 
 The routes and the middleware that use this are in routes_auth.py.
 """
@@ -76,6 +78,7 @@ PATHS = frozenset({LOGIN_PATH, CALLBACK_PATH, LOGOUT_PATH, SIGNED_OUT_PATH, APP_
 
 _CLAIM = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
 _COOKIE_VALUE = re.compile(r"^[A-Za-z0-9_-]{20,100}$")
+_BIND = re.compile(r"^[0-9a-f]{64}$")
 
 
 class ProviderError(Exception):
@@ -125,6 +128,16 @@ class OidcConfig:
     def browser_cookie(self) -> str:
         return "__Host-exuvia_signin" if self.secure else "exuvia_signin"
 
+    @property
+    def app_cookie(self) -> str:
+        """On an app's own host: ties the hub's one-time code to the browser that went for it."""
+        return "__Host-exuvia_app_signin" if self.secure else "exuvia_app_signin"
+
+    @property
+    def cookie_attrs(self) -> dict[str, Any]:
+        """What every cookie of the sign-in's is set (and deleted) with."""
+        return {"httponly": True, "samesite": "lax", "secure": self.secure, "path": "/"}
+
 
 def _env(name: str) -> str:
     return os.environ.get(name, "").strip()
@@ -144,7 +157,9 @@ def oidc_config() -> OidcConfig | None:
 
     if mode() != "oidc":
         return None
-    issuer = _env("EXUVIA_OIDC_ISSUER").rstrip("/")
+    # Exactly as given, a trailing slash included: discovery's issuer and the
+    # tokens' iss are compared with it as they are (Auth0's ends in /).
+    issuer = _env("EXUVIA_OIDC_ISSUER")
     if not issuer:
         raise SystemExit("EXUVIA_AUTH=oidc needs EXUVIA_OIDC_ISSUER, the provider's issuer URL "
                          "(Keycloak: https://sso.example.com/realms/<realm>)")
@@ -214,6 +229,17 @@ def safe_next(value: str | None) -> str:
 def cookie_value(value: str | None) -> str | None:
     """A cookie that can be one of ours (random, URL-safe), else None."""
     return value if value and _COOKIE_VALUE.match(value) else None
+
+
+def bind_of(browser: str) -> str:
+    """What an app's host sends the hub to tie a one-time code to its
+    browser: the hash of that browser's app cookie (the cookie stays put)."""
+    return _hash(browser)
+
+
+def bind_value(value: str | None) -> str | None:
+    """A ``bind`` as ``bind_of`` makes it, else None."""
+    return value if value and _BIND.match(value) else None
 
 
 # -- ID tokens ------------------------------------------------------------------
@@ -448,22 +474,25 @@ class Provider:
         return data
 
     async def discovery(self) -> dict[str, Any]:
-        """``<issuer>/.well-known/openid-configuration``, kept DISCOVERY_SECONDS
+        """``<issuer>/.well-known/openid-configuration`` (one slash between, whether
+        or not the issuer ends in one), kept DISCOVERY_SECONDS
         (and longer when the provider can't be reached meanwhile)."""
         now = time.monotonic()
         if self._discovery and now - self._discovery[1] < DISCOVERY_SECONDS:
             return self._discovery[0]
         try:
-            doc = await self._json("GET", self.cfg.issuer + "/.well-known/openid-configuration")
+            doc = await self._json("GET", self.cfg.issuer.rstrip("/") + "/.well-known/openid-configuration")
         except ProviderError:
             if self._discovery:
                 return self._discovery[0]
             raise
-        if doc.get("issuer") != self.cfg.issuer:
-            raise ProviderError(
-                f"the provider's discovery document names the issuer {doc.get('issuer')!r}, "
-                f"not EXUVIA_OIDC_ISSUER ({self.cfg.issuer!r})"
-            )
+        named = doc.get("issuer")
+        if named != self.cfg.issuer:
+            why = f"the provider's discovery document names the issuer {named!r}, not EXUVIA_OIDC_ISSUER ({self.cfg.issuer!r})"
+            if isinstance(named, str) and named.rstrip("/") == self.cfg.issuer.rstrip("/"):
+                which = "with" if named.endswith("/") else "without"
+                why += f": only the trailing slash differs, so set EXUVIA_OIDC_ISSUER to exactly {named!r}, {which} it"
+            raise ProviderError(why)
         for key in ("authorization_endpoint", "token_endpoint", "jwks_uri"):
             if not isinstance(doc.get(key), str) or urlsplit(doc[key]).scheme not in ("http", "https"):
                 raise ProviderError(f"the provider's discovery document has no {key}")
@@ -587,6 +616,7 @@ TABLES = {
     id text not null,            -- sha256 of the code
     session text not null,       -- the hub session it is for
     app text not null,           -- the app's name: the one host it works on
+    bind text not null,          -- sha256 of the app host's cookie in the browser that asked
     next text not null,
     created_at double precision not null,
     taken text,
@@ -733,33 +763,41 @@ class SessionStore(HubRecordStore):
         self.forget()
 
     # -- app hosts
-    def issue_code(self, raw: str, app: str, next_path: str, now: float | None = None) -> str | None:
+    def issue_code(self, raw: str, app: str, bind: str, next_path: str, now: float | None = None) -> str | None:
         """A one-time code that signs the browser in on an app's host, for
-        the hub session ``raw`` (None: no such session)."""
+        the hub session ``raw`` (None: no such session). ``bind`` (bind_of)
+        ties it to the browser that went for it: only that browser's app
+        cookie redeems it, so a code passed to someone else is no use."""
         now = time.time() if now is None else now
         raw_ok = cookie_value(raw)
-        if raw_ok is None or self.lookup(raw_ok, now) is None:
+        user = self.lookup(raw_ok, now) if raw_ok is not None else None
+        if raw_ok is None or user is None or user.disabled or bind_value(bind) is None:
             return None
         code = secrets.token_urlsafe(32)
         with self.db.transaction():
             self._q("delete from oidc_codes where scope=? and created_at<?", (self.scope, now - CODE_SECONDS))
             self._q(
-                "insert into oidc_codes (scope, id, session, app, next, created_at, taken) values (?,?,?,?,?,?,null)",
-                (self.scope, _hash(code), _hash(raw_ok), app, next_path, now),
+                "insert into oidc_codes (scope, id, session, app, bind, next, created_at, taken) "
+                "values (?,?,?,?,?,?,?,null)",
+                (self.scope, _hash(code), _hash(raw_ok), app, bind, next_path, now),
             )
         return code
 
-    def redeem_code(self, code: str | None, app: str, now: float | None = None) -> tuple[str, str] | None:
-        """A session on the app's host for a one-time code issued for it:
-        the cookie's value and the path to go on to. It ends when the hub
-        session it came from does. None: no such code (used, expired, or
-        another app's)."""
+    def redeem_code(self, code: str | None, app: str, browser: str | None,
+                    now: float | None = None) -> tuple[str, str] | None:
+        """A session on the app's host for a one-time code issued for it and
+        for this browser (``browser``: its app cookie): the session cookie's
+        value and the path to go on to. It ends when the hub session it came
+        from does. None: no such code (used, expired, another app's, or
+        another browser's)."""
         now = time.time() if now is None else now
-        code = cookie_value(code)
+        code, browser = cookie_value(code), cookie_value(browser)
         if code is None:
             return None
         row = self._take("oidc_codes", _hash(code))
         if row is None or row["app"] != app or now - row["created_at"] > CODE_SECONDS:
+            return None
+        if browser is None or not secrets.compare_digest(row["bind"], bind_of(browser)):
             return None
         parent = self._q(
             "select user_id, expires_at from user_sessions where scope=? and id=?", (self.scope, row["session"])

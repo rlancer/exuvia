@@ -3928,7 +3928,7 @@ headers. Set `EXUVIA_AUTH=oidc` and:
 
 | Env | Default | |
 |---|---|---|
-| `EXUVIA_OIDC_ISSUER` | — | the provider's issuer URL; exuvia reads `<issuer>/.well-known/openid-configuration` (Keycloak: `https://sso.example.com/realms/<realm>`) |
+| `EXUVIA_OIDC_ISSUER` | — | the provider's issuer URL, exactly as its discovery document gives it, a trailing slash included (Keycloak: `https://sso.example.com/realms/<realm>`; Auth0: `https://<tenant>.auth0.com/`); exuvia reads `<issuer>/.well-known/openid-configuration` |
 | `EXUVIA_OIDC_CLIENT_ID` | — | the client exuvia is registered as |
 | `EXUVIA_OIDC_CLIENT_SECRET` | — | a confidential client's secret (also `_FILE`); without it exuvia is a public client, which PKCE alone protects |
 | `EXUVIA_PUBLIC_URL` | — | required: the address browsers open exuvia at. The provider sends them back to `<it>/auth/callback` |
@@ -3977,9 +3977,10 @@ working beside it: agent tokens (`exv_...`, "Agent tokens" below; MCP at
 `<hub>/mcp`), `EXUVIA_API_TOKEN` (as a bearer token, or a browser's
 `/?token=`), data API keys, share links and render passes. On a hub with
 app addresses (`EXUVIA_APPS_DOMAIN`), an app's own host is signed in
-through the hub: a browser there without a session goes to the hub,
-which signs it in if need be and hands it a one-time code for that one
-host; signing out of the hub signs the app's host out too.
+through the hub: a browser there without a session gets a cookie of that
+host's and goes to the hub, which signs it in if need be and hands it a
+one-time code for that one host, which only the browser holding that
+cookie can use; signing out of the hub signs the app's host out too.
 
 **Keycloak.** In the realm, create a client:
 

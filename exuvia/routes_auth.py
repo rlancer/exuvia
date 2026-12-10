@@ -376,9 +376,15 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
         shown = _shown_path(request) + (f"?{request.url.query}" if request.url.query else "")
         host_app = request.scope.get(APP_SCOPE)
         if host_app is not None and apps_cfg is not None:
-            return RedirectResponse(
-                apps_cfg.hub_url + oidc.APP_PATH + "?" + urlencode({"app": host_app["name"], "next": shown}), 302
-            )
+            assert oidc_cfg is not None
+            # The code the hub sends back works only in the browser holding
+            # this cookie (set here, on the app's own host), so a code someone
+            # passes on can't sign another person in as them.
+            browser = oidc.cookie_value(request.cookies.get(oidc_cfg.app_cookie)) or secrets.token_urlsafe(32)
+            ask = {"app": host_app["name"], "next": shown, "bind": oidc.bind_of(browser)}
+            resp = RedirectResponse(apps_cfg.hub_url + oidc.APP_PATH + "?" + urlencode(ask), 302)
+            resp.set_cookie(oidc_cfg.app_cookie, browser, max_age=oidc.LOGIN_SECONDS, **oidc_cfg.cookie_attrs)
+            return resp
         return RedirectResponse(oidc.LOGIN_PATH + "?" + urlencode({"next": oidc.safe_next(shown)}), 302)
 
     @app.middleware("http")
@@ -483,10 +489,12 @@ def _oidc_routes(app: FastAPI, cfg: oidc.OidcConfig, provider: oidc.Provider, se
       end_session_endpoint), then ``/auth/signed-out``. A GET asks first.
     * ``GET /auth/signed-out``: says so, with a way to sign in again, and
       does not sign in by itself.
-    * ``GET /auth/app?app=<name>&next=<path>`` (the hub's host) and
-      ``GET /auth/accept?code=`` (an app's host): a browser on an app's own
-      host signed in there through its session on the hub."""
-    kw: dict[str, Any] = {"httponly": True, "samesite": "lax", "secure": cfg.secure, "path": "/"}
+    * ``GET /auth/app?app=<name>&next=<path>&bind=<hash>`` (the hub's host)
+      and ``GET /auth/accept?code=`` (an app's host): a browser on an app's
+      own host signed in there through its session on the hub. ``bind`` is
+      the hash of the app host's cookie in that browser (``challenge``), so
+      only that browser can use the code."""
+    kw = cfg.cookie_attrs
     origin = "{0.scheme}://{0.netloc}".format(urlsplit(cfg.public_url))
 
     async def signed_in_user(request: Request) -> Any:
@@ -591,15 +599,18 @@ def _oidc_routes(app: FastAPI, cfg: oidc.OidcConfig, provider: oidc.Provider, se
         return _page("Signed out", "<p>You have signed out of exuvia.</p>" + _sign_in_again("/"))
 
     @app.get(oidc.APP_PATH, include_in_schema=False)
-    async def oidc_app(request: Request, app_name: str = Query("", alias="app"), next: str = "/") -> Any:
+    async def oidc_app(request: Request, app_name: str = Query("", alias="app"), next: str = "/",
+                       bind: str = "") -> Any:
         name = app_name.strip().lower()
         if apps_cfg is None or not APP_NAME.match(name) or name == apps_cfg.hub_label:
             raise HTTPException(404, "not found")
         target = oidc.safe_next(next)
+        if oidc.bind_value(bind) is None:  # not sent by the app's host: start there, where its cookie is set
+            return RedirectResponse(apps_cfg.url(name) + target.lstrip("/"), 302)
         raw = request.cookies.get(cfg.session_cookie)
-        code = await asyncio.to_thread(sessions.issue_code, raw, name, target) if raw else None
+        code = await asyncio.to_thread(sessions.issue_code, raw, name, bind, target) if raw else None
         if code is None:  # not signed in on the hub yet: that first, then back here
-            back = oidc.APP_PATH + "?" + urlencode({"app": name, "next": target})
+            back = oidc.APP_PATH + "?" + urlencode({"app": name, "next": target, "bind": bind})
             return RedirectResponse(oidc.LOGIN_PATH + "?" + urlencode({"next": back}), 302)
         return RedirectResponse(apps_cfg.url(name) + oidc.ACCEPT_PATH.lstrip("/") + "?" + urlencode({"code": code}), 302)
 
@@ -608,11 +619,12 @@ def _oidc_routes(app: FastAPI, cfg: oidc.OidcConfig, provider: oidc.Provider, se
         name = apps_cfg.name_of(request.headers.get("host")) if apps_cfg is not None else None
         if name is None:
             raise HTTPException(404, "not found")
-        got = await asyncio.to_thread(sessions.redeem_code, code, name)
+        got = await asyncio.to_thread(sessions.redeem_code, code, name, request.cookies.get(cfg.app_cookie))
         if got is None:
             return _page("Sign-in expired", "<p>This sign-in link has expired or was already used.</p>"
                          "<p><a href='/' style='font-weight:600'>Open the app again</a></p>", 400)
         raw, next_path = got
         resp = RedirectResponse(oidc.safe_next(next_path), 303)
         resp.set_cookie(cfg.session_cookie, raw, max_age=int(cfg.session_hours * 3600), **kw)
+        resp.delete_cookie(cfg.app_cookie, **kw)
         return resp

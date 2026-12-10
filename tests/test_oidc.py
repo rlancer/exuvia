@@ -628,7 +628,8 @@ def test_the_cli_proposes_links_and_writes_them_only_when_asked(idp, tmp_path, m
 # -- app hosts ---------------------------------------------------------------------------------
 def test_an_app_host_signs_in_through_the_hub(idp, tmp_path, monkeypatch):
     """The hub's cookie never reaches an app's own host: a browser there is
-    sent to the hub, which hands it a one-time code for that host."""
+    sent to the hub, which hands it a one-time code for that host, which
+    only that browser can use."""
     from test_apphosts import add_view
 
     monkeypatch.setenv("EXUVIA_APPS_DOMAIN", "apps.example.com")
@@ -638,44 +639,86 @@ def test_an_app_host_signs_in_through_the_hub(idp, tmp_path, monkeypatch):
         add_view(tmp_path / "hub", "wf", "board")
         assert hub.put("/api/projects/wf/apps/board", json={"view": "board"}).status_code == 200
 
-        def on_app():
-            return nullcontext(TestClient(hub.app, base_url="http://board.apps.example.com"))
+        def on_app(host="board"):
+            return nullcontext(TestClient(hub.app, base_url=f"http://{host}.apps.example.com"))
 
-        def code_for(next_path="/"):
-            r = hub.get("/auth/app", params={"app": "board", "next": next_path}, follow_redirects=False)
+        def to_hub(app_browser, path="/?x=1"):
+            """What the app's host sends a browser without a session to: the hub's /auth/app."""
+            r = app_browser.get(path, headers=PAGE, follow_redirects=False)
+            assert r.status_code == 302, r.text
+            assert "HttpOnly" in r.headers["set-cookie"] and r.headers["set-cookie"].startswith("exuvia_app_signin=")
+            return r.headers["location"]
+
+        def code_for(ask):
+            """The hub's answer to /auth/app, for the browser signed in there: a code for the app's host."""
+            r = hub.get(ask.removeprefix("http://testserver"), follow_redirects=False)
             assert r.status_code == 302, r.text
             to = urlsplit(r.headers["location"])
             assert (to.scheme, to.netloc, to.path) == ("http", "board.apps.example.com", "/auth/accept")
             return parse_qs(to.query)["code"][0]
 
         with on_app() as app_browser:
-            r = app_browser.get("/?x=1", headers=PAGE, follow_redirects=False)
-            assert r.status_code == 302
-            assert r.headers["location"] == "http://testserver/auth/app?app=board&next=%2F%3Fx%3D1"
+            ask = to_hub(app_browser)
+            q = parse_qs(urlsplit(ask).query)
+            assert ask.startswith("http://testserver/auth/app?") and q["app"] == ["board"] and q["next"] == ["/?x=1"]
+            assert q["bind"] == [oidc.bind_of(app_browser.cookies["exuvia_app_signin"])]
+            assert to_hub(app_browser, "/") and app_browser.cookies["exuvia_app_signin"]  # kept for another tab
             assert app_browser.get("/api/me").status_code == 401
             assert app_browser.get("/p/wf/api/project").status_code == 401
-        # At the hub without a session: sign in first, then on to the app.
-        with nullcontext(TestClient(hub.app)) as fresh:
-            r = fresh.get("/auth/app", params={"app": "board", "next": "/"}, follow_redirects=False)
-            assert r.status_code == 302 and r.headers["location"].startswith("/auth/login?next=%2Fauth%2Fapp%3Fapp%3Dboard")
-        assert hub.get("/auth/app", params={"app": "evil.example.com/x"}, follow_redirects=False).status_code == 404
-        # A code works on its own app's host only ...
-        with nullcontext(TestClient(hub.app, base_url="http://other.apps.example.com")) as other:
-            assert other.get("/auth/accept", params={"code": code_for()}, follow_redirects=False).status_code in (400, 404)
-        with nullcontext(TestClient(hub.app)) as on_hub:
-            assert on_hub.get("/auth/accept", params={"code": code_for()}, follow_redirects=False).status_code == 404
-        # ... once.
-        code = code_for("/?x=1")
-        with on_app() as app_browser, on_app() as again:
+            # At the hub without a session: sign in first, then on to the app (the bind goes along).
+            with nullcontext(TestClient(hub.app)) as fresh:
+                r = fresh.get(ask.removeprefix("http://testserver"), follow_redirects=False)
+                assert r.status_code == 302 and r.headers["location"].startswith("/auth/login?next=%2Fauth%2Fapp%3Fapp%3Dboard")
+                assert "bind%3D" in r.headers["location"]
+            # Without a bind (not sent by the app's host): back to the app's host, which sets its cookie.
+            r = hub.get("/auth/app", params={"app": "board", "next": "/?x=1"}, follow_redirects=False)
+            assert r.status_code == 302 and r.headers["location"] == "http://board.apps.example.com/?x=1"
+            assert hub.get("/auth/app", params={"app": "evil.example.com/x", "bind": q["bind"][0]},
+                           follow_redirects=False).status_code == 404
+            # A code works on its own app's host only ...
+            with on_app("other") as other:
+                assert other.get("/auth/accept", params={"code": code_for(ask)},
+                                 follow_redirects=False).status_code in (400, 404)
+            with nullcontext(TestClient(hub.app)) as on_hub:
+                assert on_hub.get("/auth/accept", params={"code": code_for(ask)}, follow_redirects=False).status_code == 404
+            # ... in the browser that asked for it only ...
+            with on_app() as someone_else:
+                assert someone_else.get("/auth/accept", params={"code": code_for(ask)},
+                                        follow_redirects=False).status_code == 400  # no app cookie
+                to_hub(someone_else)  # an app cookie of their own
+                r = someone_else.get("/auth/accept", params={"code": code_for(ask)}, follow_redirects=False)
+                assert r.status_code == 400 and "expired" in r.text
+                assert someone_else.get("/api/me").status_code == 401
+            # ... once.
+            code = code_for(ask)
             r = app_browser.get("/auth/accept", params={"code": code}, follow_redirects=False)
             assert r.status_code == 303 and r.headers["location"] == "/?x=1"
-            assert again.get("/auth/accept", params={"code": code}, follow_redirects=False).status_code == 400
+            assert "exuvia_app_signin" not in app_browser.cookies  # used up
+            assert app_browser.get("/auth/accept", params={"code": code}, follow_redirects=False).status_code == 400
             assert app_browser.get("/api/me").json()["user"]["user"] == "jdoe"
             assert app_browser.get("/", headers=PAGE, follow_redirects=False).status_code == 200
             assert app_browser.get("/p/wf/api/project").status_code == 200
             # Signing out at the hub signs the app's host out too.
             assert hub.post("/auth/logout", follow_redirects=False).status_code == 303
             assert app_browser.get("/api/me").status_code == 401
+
+
+def test_an_app_cookie_is_secure_and_host_only_over_https(idp, tmp_path, monkeypatch):
+    from test_apphosts import add_view
+
+    monkeypatch.setenv("EXUVIA_APPS_DOMAIN", "apps.example.com")
+    monkeypatch.setenv("EXUVIA_PUBLIC_URL", "https://exuvia.example.com")
+    monkeypatch.setenv("EXUVIA_API_TOKEN", "op-token")
+    op = {"Authorization": "Bearer op-token"}
+    with TestClient(create_hub_app(tmp_path / "hub"), base_url="https://exuvia.example.com") as hub:
+        assert hub.post("/api/projects", json={"id": "wf"}, headers=op).status_code == 200
+        add_view(tmp_path / "hub", "wf", "board")
+        assert hub.put("/api/projects/wf/apps/board", json={"view": "board"}, headers=op).status_code == 200
+        r = hub.get("/", headers={**PAGE, "Host": "board.apps.example.com"}, follow_redirects=False)
+        assert r.status_code == 302 and r.headers["location"].startswith("https://exuvia.example.com/auth/app?")
+        cookie = r.headers["set-cookie"]
+        assert cookie.startswith("__Host-exuvia_app_signin=") and "Secure" in cookie and "HttpOnly" in cookie
+        assert "Path=/" in cookie and "Domain" not in cookie and "SameSite=lax" in cookie
 
 
 def test_a_render_pass_lets_the_headless_browser_draw_a_view_on_serve(idp, tmp_path):
@@ -769,3 +812,36 @@ def test_on_a_shared_database_two_replicas_share_sessions_and_links(idp, tmp_pat
             assert me(two).status_code == 401
     finally:
         close_shared()
+
+
+def test_an_issuer_that_ends_in_a_slash_is_kept_as_it_is(idp, tmp_path, monkeypatch):
+    """Auth0's issuer is https://tenant.auth0.com/: discovery's issuer and the
+    tokens' iss are that, slash and all, and so is the account's subject."""
+    idp.issuer_override = idp.issuer + "/"
+    monkeypatch.setenv("EXUVIA_OIDC_ISSUER", idp.issuer + "/")
+    assert oidc.oidc_config().issuer == idp.issuer + "/"
+    with TestClient(create_hub_app(tmp_path / "hub")) as hub:
+        r = sign_in(hub, idp)
+        assert r.status_code == 303, r.text
+        assert me(hub).json()["user"]["user"] == "jdoe"
+        [row] = hub.app.state.hub.users.list()
+        assert row["identities"][0]["subject"] == f"{idp.issuer}/ u-jdoe"
+        # RFC 9207's iss is compared as it is too.
+        hub.cookies.clear()
+        r = hub.get("/auth/login", follow_redirects=False)
+        back = idp.authorize(r.headers["location"], JDOE, code="c2")
+        assert hub.get("/auth/callback", params={**back, "iss": idp.issuer + "/"},
+                       follow_redirects=False).status_code == 303
+
+
+@pytest.mark.parametrize("configured_slash", [True, False])
+def test_a_trailing_slash_that_differs_is_named_as_the_problem(idp, tmp_path, monkeypatch, configured_slash):
+    if configured_slash:
+        monkeypatch.setenv("EXUVIA_OIDC_ISSUER", idp.issuer + "/")
+    else:
+        idp.issuer_override = idp.issuer + "/"
+    with TestClient(create_hub_app(tmp_path / "hub")) as hub:
+        r = hub.get("/auth/login", follow_redirects=False)
+        assert r.status_code == 502
+        assert "only the trailing slash differs" in r.text
+        assert ("without it" if configured_slash else "with it") in r.text

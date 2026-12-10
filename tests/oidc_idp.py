@@ -61,6 +61,9 @@ class Key:
         return f"{data.decode()}.{b64(sig)}"
 
 
+REALM = "/realms/test"
+
+
 class FakeIdP:
     """Serves at ``self.issuer``. ``authorize(url, claims)`` plays the
     browser at the provider's sign-in page: it records what the code will
@@ -91,7 +94,10 @@ class FakeIdP:
                 self.wfile.write(data)
 
             def do_GET(self) -> None:
-                path = urlsplit(self.path).path
+                path = self.path.split("?", 1)[0]  # as sent: a // in it is not folded into /
+                if not path.startswith(REALM):
+                    return self._json(404, {"error": "not_found"})
+                path = path[len(REALM):]
                 if path == "/.well-known/openid-configuration":
                     self._json(200, idp.discovery())
                 elif path == "/jwks":
@@ -105,7 +111,7 @@ class FakeIdP:
                     self._json(404, {"error": "not_found"})
 
             def do_POST(self) -> None:
-                if urlsplit(self.path).path != "/token":
+                if self.path.split("?", 1)[0] != REALM + "/token":
                     return self._json(404, {"error": "not_found"})
                 form = {k: v[0] for k, v in parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode()).items()}
                 idp.token_requests.append({"form": form, "authorization": self.headers.get("Authorization")})
@@ -122,7 +128,8 @@ class FakeIdP:
                 self._json(200, {"id_token": grant["id_token"], "access_token": "at-1", "token_type": "Bearer"})
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.issuer = f"http://127.0.0.1:{self.server.server_address[1]}"
+        # With a path, as Keycloak's (/realms/<realm>) and Okta's have.
+        self.issuer = f"http://127.0.0.1:{self.server.server_address[1]}{REALM}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def discovery(self) -> dict[str, Any]:
@@ -141,7 +148,7 @@ class FakeIdP:
     def id_token(self, claims: dict[str, Any], nonce: str, over: dict[str, Any] | None = None) -> str:
         """Signed with the current key; ``over`` replaces claims (None: drops one)."""
         now = int(time.time())
-        body = {"iss": self.issuer, "aud": self.client_id, "azp": self.client_id, "iat": now, "exp": now + 300,
+        body = {"iss": self.issuer_override or self.issuer, "aud": self.client_id, "azp": self.client_id, "iat": now, "exp": now + 300,
                 "nonce": nonce, **claims, **(over or {})}
         return self.key.sign({k: v for k, v in body.items() if v is not None})
 
