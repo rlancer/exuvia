@@ -27,6 +27,7 @@ import sqlite3
 import sys
 import tarfile
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -34,7 +35,7 @@ from . import envvars, locks
 from .artifacts import artifact_store
 from .db import HUB_STORES, database_url, shared_database
 from .pool import WarmPool
-from .project import VIEW_DIR, Project, clean_name
+from .project import VIEW_DIR, Project, clean_name, is_link
 from .store import Store, project_scope, stored_paths_at
 
 PROJECT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
@@ -730,7 +731,7 @@ class Hub:
                 # nodes/ marks a project folder for restore(); it is added on its
                 # own because a project with no nodes has no file inside it.
                 tar.add(base / "nodes", arcname=f"{pid}/nodes", recursive=False)
-                for path in sorted(base.rglob("*")):
+                for path in sorted(_files_in(base)):
                     rel = path.relative_to(base)
                     if not path.is_file() or SKIP_DIRS & set(rel.parts):
                         continue
@@ -844,6 +845,14 @@ def warm_runners() -> int:
         return max(0, int(raw))
     except ValueError:
         raise ValueError(f"EXUVIA_HUB_WARM_RUNNERS must be a whole number, not {raw!r}") from None
+
+
+def _files_in(folder: Path) -> Iterator[Path]:
+    """Every file under ``folder``, without going through links to other folders."""
+    for dirpath, dirnames, filenames in os.walk(folder):
+        dirnames[:] = [d for d in dirnames if not is_link(os.path.join(dirpath, d))]
+        for name in filenames:
+            yield Path(dirpath, name)
 
 
 async def _remove_tree(path: Path) -> None:

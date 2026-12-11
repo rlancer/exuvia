@@ -207,6 +207,7 @@ def test_projects_on_a_server_share_an_install_and_uvs_cache(tmp_path, monkeypat
         assert install in store.iterdir()
         # a is deleted: nothing uses its install any more.
         ws_a.executor.close()
+        ws_a.store.close()  # as Hub.delete does: Windows keeps an open database
         import shutil
 
         shutil.rmtree(a)

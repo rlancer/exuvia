@@ -1,12 +1,15 @@
 """`exuvia mcp`: the agent's tools for MCP clients, in process, relayed to a
 running server, and over a real stdio pipe. Also `POST /api/tools/{name}`."""
 
+import ast
 import asyncio
 import json
 import socket
+import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -19,7 +22,7 @@ mcp = pytest.importorskip("mcp")
 
 from mcp import Client, StdioServerParameters  # noqa: E402
 
-from exuvia.mcp_server import LocalBackend, RemoteBackend, build_server  # noqa: E402
+from exuvia.mcp_server import LocalBackend, RemoteBackend, build_server, shell_quote  # noqa: E402
 
 SRC = '''import exuvia
 
@@ -618,7 +621,25 @@ def test_request_secret_on_a_local_project_points_at_the_terminal(tmp_path):
 
     ok, out = asyncio.run(go())
     res = json.loads(out)
-    assert ok and "workbench" not in res and res["terminal"] == f"exuvia env set FRED_API_KEY {root}"
+    assert ok and "workbench" not in res and res["terminal"] == f"exuvia env set FRED_API_KEY {shell_quote(str(root))}"
+
+
+@pytest.mark.parametrize("name", ["plain", "two words", "it's", "a & b", "a;b", "100%", "a$HOME", "a`b", ""])
+def test_a_shell_takes_a_quoted_path_as_one_word(name, tmp_path):
+    """Pasted into sh, or on Windows into PowerShell or cmd. ``""`` is the
+    disk's root, which ends in a separator."""
+    path = str(tmp_path / name) if name else tmp_path.anchor
+    line = f'{shell_quote(sys.executable)} -c "import sys; print(sys.argv[1:])" {shell_quote(path)}'
+    shells: list = [line]
+    if sys.platform == "win32":
+        shells = [["powershell", "-NoProfile", "-Command", f"& {line}"]]
+        if "$" not in name and "`" not in name:  # no quoting of these suits both
+            shells.append(line)
+    for cmd in shells:
+        out = subprocess.run(cmd, shell=isinstance(cmd, str), capture_output=True, text=True, timeout=60)
+        assert out.returncode == 0, out.stderr
+        [word] = ast.literal_eval(out.stdout)
+        assert Path(word) == Path(path), cmd
 
 
 @pytest.fixture

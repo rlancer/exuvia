@@ -100,7 +100,11 @@ def save_pushed(path: Path, fmt: str, out_dir: Path) -> dict[str, Any]:
     except Exception as e:  # noqa: BLE001 - any reader's error, without the server's path
         # The upload sits in a temporary file on the server: its path means
         # nothing to whoever pushed, and says where the server keeps projects.
-        raise UnreadablePush(f"{type(e).__name__}: {str(e).replace(str(path), 'the pushed file')}") from None
+        # On Windows Arrow writes it with forward slashes and an OSError doubles the backslashes.
+        error = str(e)
+        for written in (str(path), path.as_posix(), str(path).replace("\\", "\\\\")):
+            error = error.replace(written, "the pushed file")
+        raise UnreadablePush(f"{type(e).__name__}: {error}") from None
     if value is None:
         raise ValueError("the JSON is null: nothing to store")
     return save_artifact(value, out_dir)

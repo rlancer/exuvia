@@ -7,7 +7,6 @@ hub templates and exports carry views."""
 import asyncio
 import io
 import json
-import os
 import sqlite3
 import tarfile
 import textwrap
@@ -23,6 +22,8 @@ from exuvia.executor import bundle_files
 from exuvia.project import Project
 from exuvia.server import create_app, create_hub_app
 from exuvia.workspace import Workspace, acting_as
+
+from links import link_folder
 
 PRICES = '''
 import exuvia
@@ -1030,17 +1031,33 @@ def test_hub_templates_and_exports_carry_views(tmp_path):
         assert sorted(views) == ["board", "second"] and views["board"]["files"] == ["App.tsx", "parts/New.tsx", "view.json"]
 
 
-@pytest.mark.skipif(os.name != "posix", reason="symlinks need privileges on Windows")
 def test_a_symlink_out_of_a_view_is_refused(tmp_path):
     outside = tmp_path / "outside"
     outside.mkdir()
     root = project(tmp_path / "p", {"board": {"view.json": manifest(), "App.tsx": APP}})
-    os.symlink(outside, root / "views" / "board" / "escape", target_is_directory=True)
+    link_folder(root / "views" / "board" / "escape", outside)
+    link_folder(root / "views" / "linked", outside)
     p = Project(root)
     with pytest.raises(ValueError, match="outside"):
         p.write_view_file("board", "escape/x.tsx", "x")
     assert not (outside / "x.tsx").exists()
     assert "escape" not in " ".join(p.view_files("board"))
+    # A view folder that is itself a link: nothing is written or deleted through it.
+    with pytest.raises(ValueError, match="outside"):
+        p.write_view_manifest("linked", {})
+    with pytest.raises(KeyError):
+        p.delete_view("linked")
+    assert list(outside.iterdir()) == []
+
+
+def test_a_folder_link_out_of_the_project_does_not_ship_to_executors(tmp_path):
+    (tmp_path / "outside").mkdir()
+    (tmp_path / "outside" / "secret.txt").write_text("s3cret")
+    root = project(tmp_path / "p")
+    (root / "lib").mkdir()
+    link_folder(root / "lib" / "leaks", tmp_path / "outside")
+    shipped = {p.relative_to(root).as_posix() for p in bundle_files(root)}
+    assert "nodes/prices.py" in shipped and not any("leaks" in p for p in shipped)
 
 
 def test_acting_as_labels_view_revisions(tmp_path):

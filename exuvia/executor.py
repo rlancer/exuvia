@@ -31,7 +31,7 @@ from typing import Any, Callable, Protocol
 
 from . import packages
 from .pool import WarmPool, kill
-from .project import VIEW_DIR
+from .project import VIEW_DIR, is_link
 from .runner import DUCKDB_PARQUET
 
 RUN_TIMEOUT_S = int(os.environ.get("EXUVIA_RUN_TIMEOUT", "1800"))
@@ -388,7 +388,9 @@ def bundle_files(root: Path) -> list[Path]:
     out: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(root):
         skip = SKIP_DIRS | {VIEW_DIR} if Path(dirpath) == root else SKIP_DIRS
-        dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d not in skip)
+        dirnames[:] = sorted(
+            d for d in dirnames if not d.startswith(".") and d not in skip and not is_link(os.path.join(dirpath, d))
+        )
         for f in sorted(filenames):
             if not f.startswith("."):
                 out.append(Path(dirpath) / f)
