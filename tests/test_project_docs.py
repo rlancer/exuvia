@@ -18,6 +18,8 @@ from exuvia.project import Project, doc_links, doc_path, doc_summary, doc_title
 from exuvia.server import create_app
 from exuvia.workspace import Workspace
 
+from links import link_file, link_folder
+
 PRICES = '''
 import exuvia
 
@@ -71,10 +73,15 @@ def test_a_symlink_out_of_docs_is_refused(tmp_path):
     p = Project(tmp_path)
     outside = tmp_path.parent / f"{tmp_path.name}-outside"
     outside.mkdir()
-    (p.docs_dir / "out").symlink_to(outside, target_is_directory=True)
-    with pytest.raises(ValueError):
+    (outside / "notes.md").write_text("# Not the project's\n", encoding="utf-8")
+    link_folder(p.docs_dir / "out", outside)
+    link_file(p.docs_dir / "notes.md", outside / "notes.md")
+    with pytest.raises(ValueError, match="outside"):
         p.write_doc("docs/out/x.md", "hi")
     assert not (outside / "x.md").exists()
+    with pytest.raises(ValueError, match="outside"):
+        p.read_doc("docs/out/notes.md")
+    assert p.doc_files() == []  # nor listed, and so not kept as a revision
 
 
 def test_a_document_has_a_size_limit(tmp_path):

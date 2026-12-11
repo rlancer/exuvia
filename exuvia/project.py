@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import time
 import unicodedata
 from contextlib import suppress
@@ -313,6 +314,20 @@ def clean_name(name: str) -> str:
     if len(name) > NAME_MAX:
         raise ValueError(f"a project name is at most {NAME_MAX} characters (this one is {len(name)})")
     return name
+
+
+def is_link(path: str | Path) -> bool:
+    """Whether ``path`` is a symlink or, on Windows, a junction: a link to a
+    folder that anyone may make, and that ``Path.is_symlink`` and the standard
+    library's walks take for a plain folder."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISLNK(st.st_mode) or (
+        os.name == "nt" and st.st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT
+    )
+
 
 class Project:
     """A exuvia project rooted at a directory containing ``nodes/``."""
@@ -682,7 +697,7 @@ class Project:
         for p in sorted(self.docs_dir.rglob("*.md")) if self.docs_dir.is_dir() else []:
             rel = p.relative_to(self.root).as_posix()
             try:
-                if doc_path(rel) == rel and p.is_file():
+                if self.doc_file(rel)[0] == rel and p.is_file():
                     out.append(rel)
             except ValueError:
                 continue
@@ -788,7 +803,7 @@ class Project:
             errors.append("Folder name must be a snake_case identifier.")
         manifest = base / VIEW_MANIFEST
         raw: Any = None
-        if not manifest.is_file():
+        if VIEW_MANIFEST not in view.files:
             errors.append(f"Missing {VIEW_MANIFEST}.")
         else:
             try:
@@ -855,14 +870,14 @@ class Project:
             del clean["canvas"]  # not pinned: leave the key out of the file
         elif clean["canvas"] == VIEW_CANVAS_DEFAULT:
             clean["canvas"] = True
+        p = self.view_file_path(name, VIEW_MANIFEST)
         base.mkdir(parents=True, exist_ok=True)
-        p = base / VIEW_MANIFEST
         p.write_text(json.dumps(clean, indent=2) + "\n", encoding="utf-8", newline="\n")
         return p
 
     def delete_view(self, name: str) -> None:
         base = self.view_dir(name)
-        if not base.is_dir() or base.is_symlink():
+        if not base.is_dir() or is_link(base):
             raise KeyError(name)
         shutil.rmtree(base)
 

@@ -15,6 +15,8 @@ from exuvia.project import Project, parse_node
 from exuvia.server import create_app
 from exuvia.workspace import Workspace
 
+from links import link_folder
+
 
 def node(root: Path, name: str, body: str) -> None:
     (root / "nodes").mkdir(parents=True, exist_ok=True)
@@ -101,10 +103,7 @@ def test_a_symlink_out_of_lib_is_refused(tmp_path):
     outside = tmp_path / "outside"
     outside.mkdir()
     project = Project(tmp_path / "proj")
-    try:
-        os.symlink(outside, project.lib_dir / "escape", target_is_directory=True)
-    except (OSError, NotImplementedError):
-        pytest.skip("cannot create symlinks here")
+    link_folder(project.lib_dir / "escape", outside)
     with pytest.raises(ValueError, match="outside"):
         project.write_helper("lib/escape/x.py", "x = 1\n")
     assert not (outside / "x.py").exists()

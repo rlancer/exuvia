@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import PureWindowsPath
 
 import pandas as pd
 import pytest
@@ -17,7 +18,7 @@ from fastapi.testclient import TestClient
 
 import exuvia
 from exuvia.project import Project
-from exuvia.pushing import PushError, encode
+from exuvia.pushing import PushError, UnreadablePush, encode, save_pushed
 from exuvia.server import create_app
 from exuvia.workspace import Workspace
 
@@ -185,6 +186,22 @@ def test_the_api_takes_pushes_and_refuses_to_run_or_schedule_a_push_node(tmp_pat
         assert r.status_code == 400 and "nothing was sent" in r.json()["detail"]
     leftovers = [p.name for p in (tmp_path / ".exuvia").iterdir() if p.name.startswith("push-")]
     assert leftovers == []
+
+
+@pytest.mark.parametrize("error", [
+    lambda path: OSError(13, "Permission denied", str(path)),  # backslashes doubled
+    lambda path: ValueError(f"could not open '{path.as_posix()}'"),  # as Arrow writes it
+])
+def test_an_unreadable_push_is_not_told_the_servers_path_on_windows(tmp_path, monkeypatch, error):
+    import pyarrow.parquet as pq
+
+    def refuse(path):
+        raise error(path)
+
+    monkeypatch.setattr(pq, "read_table", refuse)
+    with pytest.raises(UnreadablePush) as e:
+        save_pushed(PureWindowsPath(r"C:\srv\wf\.exuvia\push-1.parquet"), "parquet", tmp_path)
+    assert "'the pushed file'" in str(e.value) and "srv" not in str(e.value)
 
 
 def test_the_agent_is_told_a_push_node_is_pushed_not_run(tmp_path):
