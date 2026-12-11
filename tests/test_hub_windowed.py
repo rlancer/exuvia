@@ -8,6 +8,7 @@ it is in the whole list (aria-posinset of aria-setsize).
 Drives a real headless Chrome over CDP, named by EXUVIA_TEST_CHROME, against
 the built UI; skipped without them."""
 
+import itertools
 import json
 import socket
 import threading
@@ -27,15 +28,23 @@ IDS = [f"p{i:03}" for i in range(1, N + 1)]
 NAV = 'nav[aria-label="Side navigation"]'
 # Rows' worth of presses sent at a time: more than a window draws past the rows in view.
 BURST_ROWS = 30
+# Seconds to wait for the hub or the browser: only a guard against one that stopped answering. A loaded
+# machine (4 CPUs, 8 busy processes) took over 30 s to open the home page.
+PATIENCE = 120
 
 # Where focus rests after each focus event: the project of the row it is in,
 # or "out" with what it is. A focus moved on at once (the list's own, from a
-# row about to be dropped) is not where it rested, and is left out.
+# row about to be dropped) is not where it rested, and is left out. And for a
+# failure's message: the Tabs that came, and what took focus but is no link or button.
 WATCH = """
 window.__seen = [];
+window.__tabs = 0;
+window.__odd = [];
+document.addEventListener('keydown', () => { window.__tabs++; }, true);
 document.addEventListener('focusin', (e) => {
   const el = e.target;
   if (el !== document.activeElement) return;
+  if (!el.matches('a, button')) window.__odd.push(el.outerHTML.slice(0, 200));
   const row = el.closest('li, [role="listitem"]');
   const link = el.closest('a[href^="/p/"]') || row?.querySelector('a[href^="/p/"]');
   window.__seen.push(link ? decodeURIComponent(link.getAttribute('href').split('/')[2]) : 'out:' + (el.getAttribute('aria-label') || el.textContent || el.tagName).slice(0, 40));
@@ -52,6 +61,28 @@ ROWS = """
   return { rows, stops };
 })
 """
+
+# Once the fonts are in and the list in `scope` is drawn the same two frames apart: its rows measured, and the
+# window drawn again with their heights.
+SETTLED = """
+(async (scope) => {
+  await document.fonts.ready;
+  const frame = () => new Promise((then) => requestAnimationFrame(then));
+  const drawn = () => JSON.stringify([...document.querySelectorAll(scope + ' a[href^="/p/"]')].map((a) => [a.getAttribute('href'), a.getBoundingClientRect().top]));
+  for (let was = '', now = drawn(); was !== now; now = drawn()) {
+    was = now;
+    await frame();
+    await frame();
+  }
+})
+"""
+
+
+class Browser(render._Browser):
+    """render.py's, with PATIENCE for each answer."""
+
+    def send(self, method, params=None, session=None, timeout=PATIENCE):
+        return super().send(method, params, session, max(timeout, PATIENCE))
 
 
 @pytest.fixture(scope="module")
@@ -72,11 +103,11 @@ def hub(tmp_path_factory):
         thread = threading.Thread(target=server.run, daemon=True)
         thread.start()
         try:
-            deadline = time.monotonic() + 30
+            deadline = time.monotonic() + PATIENCE
             while not server.started and time.monotonic() < deadline:
                 time.sleep(0.05)
             base = f"http://127.0.0.1:{port}"
-            with httpx.Client(base_url=base, timeout=30) as c:
+            with httpx.Client(base_url=base, timeout=PATIENCE) as c:
                 gid = c.post("/api/groups", json={"name": "Alpha"}).raise_for_status().json()["id"]
                 for pid in IDS:
                     c.put(f"/api/projects/{pid}/group", json={"group": gid}).raise_for_status()
@@ -87,8 +118,9 @@ def hub(tmp_path_factory):
 
 
 @pytest.fixture
-def page(chrome):  # noqa: F811 - the fixture
-    with render._Browser(chrome) as b:
+def page(chrome, monkeypatch):  # noqa: F811 - the fixture
+    monkeypatch.setattr(render, "CONNECT_TIMEOUT", PATIENCE)  # a loaded machine took over 10 s to connect
+    with Browser(chrome) as b:
         p = render._Page(b, 1400, 900, 1)
         # Without motion a tooltip shown on focus goes at once when focus moves on: else hundreds of quick
         # Tabs pile up tooltips on their way out, each slower to place than the last.
@@ -99,20 +131,22 @@ def page(chrome):  # noqa: F811 - the fixture
             p.close()
 
 
-def wait_for(page, expression: str, seconds: float = 30):
-    deadline = time.monotonic() + seconds
+def wait_for(page, expression: str) -> None:
+    deadline = time.monotonic() + PATIENCE
     while time.monotonic() < deadline:
         if page.eval(expression):
             return
         time.sleep(0.1)
-    raise AssertionError(f"never true: {expression}")
+    shown = page.eval("document.body.innerText.slice(0, 600)")
+    raise AssertionError(f"not true in {PATIENCE} s: {expression}; the page shows {shown!r}")
 
 
 def open_page(page, url: str, scope: str) -> None:
+    page.eval("window.__left = true")  # the page before, which may draw the same list
     page.cmd("Page.navigate", {"url": url})
     links = json.dumps(scope + ' a[href^="/p/"]')
-    wait_for(page, f"document.querySelectorAll({links}).length > 5")
-    time.sleep(0.5)  # the rows measured and the window drawn again with their heights
+    wait_for(page, f"!window.__left && document.querySelectorAll({links}).length > 5")
+    page.eval(f"{SETTLED}({json.dumps(scope)})")
     page.eval(WATCH)
 
 
@@ -130,12 +164,12 @@ def press_tab(page, times: int, burst: int, back: bool = False) -> None:
         # Only a guard against a browser that stops answering: a burst is 2 x 4 x BURST_ROWS key
         # events, each moving focus and a tooltip, and a loaded machine (two suites on 4 CPUs) took
         # over 30 s for one.
-        deadline = time.monotonic() + 120
+        deadline = time.monotonic() + PATIENCE
         while sent:
             try:
                 data = json.loads(b.ws.recv(timeout=max(0.01, deadline - time.monotonic())))
             except TimeoutError:
-                raise AssertionError(f"the browser left {len(sent)} of a burst's key events unanswered for 120 s") from None
+                raise AssertionError(f"the browser left {len(sent)} of a burst's key events unanswered for {PATIENCE} s") from None
             if "error" in data:
                 raise AssertionError(data["error"])
             sent.discard(data.get("id"))
@@ -152,6 +186,19 @@ def rested(page) -> list[str]:
     return out
 
 
+def trace(page, scope: str, sent: int) -> str:
+    """What a failure needs to be told from another: the Tabs that came, the stops in each row in turn (one too
+    few or too many there is a press lost, or a stop that is not the row's), and the list as it is drawn now."""
+    tabs, odd, seen = page.eval("[window.__tabs, window.__odd, window.__seen]")
+    stops = " ".join(f"{row} x{len(list(same))}" for row, same in itertools.groupby(seen))
+    drawn = page.eval(f"""(() => {{
+      const ids = {ROWS}({json.dumps(scope)}).rows.map((r) => (r.matches('a') ? r : r.querySelector('a[href^="/p/"]')).getAttribute('href').split('/')[2]);
+      const at = document.activeElement;
+      return `${{ids[0]}} to ${{ids[ids.length - 1]}} (${{ids.length}}), focus on ${{at.outerHTML.slice(0, 200)}}`;
+    }})()""")
+    return f"{tabs} of {sent} Tabs came; stops: {stops}; neither link nor button: {odd}; drawn: {drawn}"
+
+
 def tab_through(page, scope: str, rows: int = N) -> None:
     """From the first row's first stop, Tab through `rows` rows (past the last, for all of them); then,
     from what is after the list on a fresh page (the list drawn from its top), Shift+Tab back through
@@ -163,10 +210,12 @@ def tab_through(page, scope: str, rows: int = N) -> None:
     press_tab(page, stops * rows, burst=stops * BURST_ROWS)
     seen = rested(page)
     gap = next((want for want, got in zip(IDS, seen, strict=False) if want != got), None)
-    assert seen[:rows] == IDS[:rows], f"Tab reached {len(set(seen) & set(IDS))} rows, the first missed {gap}"
+    assert seen[:rows] == IDS[:rows], (
+        f"Tab reached {len(set(seen) & set(IDS))} rows, the first missed {gap}. {trace(page, scope, stops * rows)}")
     # Then one more: the next row, or past the last row, out of the list.
-    [then] = seen[rows:]
-    assert then == IDS[rows] if rows < N else then.startswith("out:")
+    then = seen[rows:]
+    assert then == [IDS[rows]] if rows < N else len(then) == 1 and then[0].startswith("out:"), (
+        f"after {rows} rows Tab reached {then}. {trace(page, scope, stops * rows)}")
 
     open_page(page, url, scope)
     # What Tab reaches after the list: past the last row drawn, the first stop in no project's row.
@@ -177,10 +226,11 @@ def tab_through(page, scope: str, rows: int = N) -> None:
         && !last.contains(s) && !(s.closest('li, [role="listitem"]') || s).matches(':has(a[href^="/p/"]), a[href^="/p/"]'));
       after.focus();
       window.__seen = [];
+      window.__odd = [];
     }})()""")
     assert page.eval(f"{find}.rows.length") < N  # the list is drawn a window at a time
     press_tab(page, stops * rows, back=True, burst=stops * BURST_ROWS)
-    assert rested(page) == IDS[::-1][:rows]
+    assert rested(page) == IDS[::-1][:rows], f"Shift+Tab: {trace(page, scope, stops * rows)}"
 
 
 def places(page, scope: str) -> list[tuple[str, str, str]]:
