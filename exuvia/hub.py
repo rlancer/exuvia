@@ -175,7 +175,18 @@ class Hub:
                 "nodes": len(project.node_files()),
                 "loaded": ctx is not None,
                 "description": project.readme_summary(),
+                # An outside agent working in it now (agentwork.py): only a loaded project can have one.
+                "working": ctx.ws.agent_work.busy() if ctx else None,
             })
+        return out
+
+    def working(self) -> dict[str, dict[str, Any]]:
+        """The projects an outside agent is working in now, by id (agentwork.py)."""
+        out = {}
+        for pid, ctx in list(self._ctxs.items()):
+            busy = ctx.ws.agent_work.busy()
+            if busy is not None:
+                out[pid] = busy
         return out
 
     def files_changed(self, project_id: str) -> float | None:

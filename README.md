@@ -4841,6 +4841,38 @@ home page writes this setup out (**Connect agent**), with a person's own
 agent token already in it on a hub where people sign in. For an agent that should
 see only one project, give `<hub>/p/<project>` instead.
 
+**Confirming the project.** An agent connected to a whole hub picks the
+project itself, so before its first change to one it has to say which
+project that is. Reading needs nothing, but the first call that would change
+a project (writing, deleting or running anything in it, or its group or
+sharing) is refused with `CONFIRM_PROJECT` and the project's name, id and
+workbench link. Nothing changes. The agent tells you that project and asks
+whether it is the one you mean, and once you say yes it calls
+`confirm_project` with it. That tool is not marked read-only, so a client
+that asks before such calls asks you too. The confirmation lasts while the
+agent keeps working in the project and lapses after 30 minutes without a
+call there. A project the agent made itself (`create_project`,
+`fork_project`) needs none. The local relay keeps confirmations for its one
+session. The hub's `/mcp` is stateless, so it keeps one list per person, in
+the process. An endpoint bound to one project (`<hub>/p/<project>/mcp`,
+`exuvia serve`, `exuvia mcp DIR`) asks nothing, and neither does
+`exuvia tool`: each of its commands is a process of its own and names its
+project.
+
+**The workbench lights up while an agent works.** Every call from an MCP
+client (or `exuvia tool`) shows in that project's workbench as it happens.
+A glow runs around the window, and a pill at its foot says whose agent is
+working in which project and what it is doing ("Writing prices",
+"Running forecast"). An "Agent working" badge pulses beside the project's
+name, the tab's title starts with ●, and each node a call is on flashes on
+the canvas. The hub's list of projects marks each project an agent is
+working in. The agent counts as working while a call goes on and for 20
+seconds after its last one, while its model thinks. A tab opened mid-work
+sees it at once. The state goes out on the project's event stream as
+`agent_work` (`GET /api/events`), and the hub's `GET /api/working` lists the
+projects you can open that an agent is in. Like presence, it lives in the
+process and is never written anywhere.
+
 This needs exuvia 0.3.11 or newer on the agent's machine, so the hub's
 commands say `uvx exuvia@latest`: a plain `uvx exuvia` runs the `exuvia`
 installed with `uv tool install` when there is one, however old. An older

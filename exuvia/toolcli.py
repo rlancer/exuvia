@@ -112,6 +112,10 @@ async def _backend(url: str | None, project: str | None, allow_http: bool = Fals
         except ValueError as e:
             raise SystemExit(f"exuvia tool: {e}") from None
         if isinstance(backend, HubBackend):
+            # Each command is a process of its own, which can't remember a confirm_project:
+            # every call names its project, so none is asked for (mcp_server.CONFIRM_TOOL).
+            backend.confirm = False
+        if isinstance(backend, HubBackend):
             await backend.start()  # says plainly when the token is missing or wrong
         assert isinstance(backend, (HubBackend, RemoteBackend))
         return backend

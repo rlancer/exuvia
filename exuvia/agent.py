@@ -1573,6 +1573,9 @@ class Agent:
         if problem:
             return False, f"INVALID_INPUT: {problem}", {}
         token = _reader.set(reader or f"{origin}:{auth.current_id() or ''}")
+        # An outside agent's call lights up the workbench while it works (agentwork.py).
+        work = self.ws.agent_work.start(name, args) if origin == "mcp" else None
+        ok = False
         try:
             ok, text, extra = await self._call(name, args, origin)
         except Exception as e:  # noqa: BLE001 - surface tool crashes to the model, not the user
@@ -1582,6 +1585,8 @@ class Agent:
             ), {}
         finally:
             _reader.reset(token)
+            if work is not None:
+                self.ws.agent_work.end(work, ok)
         if len(text) > TOOL_ANSWER_MAX and text[:1] in "[{":
             # A long JSON answer is cut to whole items, saying so, never mid-value.
             try:

@@ -136,6 +136,16 @@ def _hub_routes(
 
     hub.visible = visible_projects  # the hub's MCP lists the same projects (mcp_http.py)
 
+    @app.get("/api/working")
+    def working() -> dict[str, Any]:
+        """The projects this request can open that an outside agent (MCP) is
+        working in now (agentwork.py): cheap, for the home page to ask often."""
+        busy = hub.working()
+        if busy and hub.sharing is not None:
+            seen = hub.sharing.overview(list(busy), auth.current())
+            busy = {k: v for k, v in busy.items() if k in seen}
+        return {"working": busy}
+
     def check_new_group(group: str | None) -> None:
         """A group to start a new project in. Checked before the project
         exists, as putting one in the group later would be: the creator owns

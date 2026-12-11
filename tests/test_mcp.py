@@ -34,7 +34,7 @@ def nums():
 TOTAL = "select sum(n) as s from nums\n"
 TOOL_NAMES = {"guide", *(t["name"] for t in TOOLS)}
 HUB_TOOL_NAMES = {
-    "list_projects", "create_project", "fork_project", "list_people", "list_groups", "get_group", "create_group", "update_group",
+    "list_projects", "confirm_project", "create_project", "fork_project", "list_people", "list_groups", "get_group", "create_group", "update_group",
     "delete_group", "set_group_member", "set_project_group", "get_project_sharing", "set_project_member",
     "set_project_access",
 }

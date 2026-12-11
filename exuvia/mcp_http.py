@@ -32,18 +32,24 @@ from typing import Any
 
 from .mcp_server import (
     HUB_API_TOOLS,
+    HUB_PROJECT_CHANGES,
     Backend,
+    Confirmed,
     HUB_GUIDE_TOOL,
     NO_PROJECT,
     ORIGIN,
     PROJECT_FREE,
     build_server,
+    confirm_answer,
     hub_api_call,
     hub_instructions,
     hub_tool_list,
+    made_project,
+    needs_confirm,
     project_free,
     secret_request_links,
     tool_result,
+    unconfirmed,
 )
 
 # What the request being served is about. Set by McpEndpoint before the MCP
@@ -113,6 +119,10 @@ class HubLocalBackend(Backend):
     def __init__(self, hub: Any, role_of: Callable[[str], str | None] | None = None):
         self.hub = hub
         self.role_of = role_of or (lambda _project: "owner")
+        # The projects each person's agent confirmed (confirm_project). The
+        # endpoint is stateless, so it is one list per person, not per
+        # client session; in this process, as presence is.
+        self.confirmed = Confirmed()
 
     def instructions_now(self) -> str:
         return hub_instructions(_base_url.get(), self.hub.visible())
@@ -163,13 +173,42 @@ class HubLocalBackend(Backend):
         ctx, problem = await self._project(args["project"])
         return (False, problem) if problem else (True, ctx.agent.instructions())
 
+    def _entry(self, project: str) -> dict[str, Any]:
+        """The hub's listing of ``project``, as the caller sees it."""
+        return next((p for p in self.hub.visible() if p["id"] == project), {"id": project})
+
+    def _unconfirmed(self, name: str, project: str) -> str | None:
+        """The refusal of ``name``'s change to ``project`` when the caller has not confirmed it."""
+        from . import auth
+
+        if self.confirmed.ok(auth.current_id() or "", project):
+            return None
+        return unconfirmed(project, name, f"{_base_url.get()}/p/{project}/", self._entry(project).get("name"))
+
     async def call_tool(self, name: str, args: dict[str, Any]) -> tuple[bool, str]:
+        from . import auth
+
+        who = auth.current_id() or ""
         if name == "list_projects":
             return True, json.dumps({"projects": self.hub.visible(), "templates": self.hub.templates()}, indent=1)
+        if name == "confirm_project":
+            _ctx, problem = await self._project(args.get("project"))
+            if problem:
+                return False, problem
+            self.confirmed.confirm(who, args["project"])
+            return True, confirm_answer(self._entry(args["project"]), f"{_base_url.get()}/p/{args['project']}/")
         if name in PROJECT_FREE:
             return await project_free(name, args, "hub")
         if name in HUB_API_TOOLS:
-            return await hub_api_call(name, args, self._api, _base_url.get())
+            if name in HUB_PROJECT_CHANGES and isinstance(args.get("project"), str):
+                refused = self._unconfirmed(name, args["project"])
+                if refused:
+                    return False, refused
+            ok, text = await hub_api_call(name, args, self._api, _base_url.get())
+            made = made_project(name, ok, text)
+            if made:  # a project the agent made is the one it means
+                self.confirmed.confirm(who, made)
+            return ok, text
         args = dict(args)
         project = args.pop("project", None)
         ctx, problem = await self._project(project)
@@ -177,6 +216,11 @@ class HubLocalBackend(Backend):
             return False, problem
         if not _may(self.role_of(project), name):
             return False, _view_only(project)
+        if needs_confirm(name):
+            refused = self._unconfirmed(name, project)
+            if refused:
+                return False, refused
+            self.confirmed.confirm(who, project)  # still working in it: it stays confirmed
         ok, text, extra = await ctx.agent.call_tool(name, args, ORIGIN)
         if extra.get("images"):
             return tool_result(ok, text, extra)
