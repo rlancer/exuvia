@@ -26,6 +26,11 @@ dependencies = [
     "cryptography>=42",  # encrypts the projects' secrets (exuvia/envvars.py)
     "orjson>=3.10",
     "markdown-it-py>=3",  # renders what a node emails (exuvia.email) as HTML (exuvia/mail.py)
+    "botocore>=1.34",  # finds the output bucket's AWS credentials and refreshes them (exuvia/artifacts.py)
+    # Project timezones (zoneinfo) on a system without a tz database (a
+    # minimal container). It used to come with python-dateutil 4, which
+    # botocore holds below 3.
+    "tzdata>=2024.1",
     "websockets>=13",  # drives a headless Chrome over CDP for pictures in emails (exuvia/render.py); uvicorn[standard] has it too
 ]
 

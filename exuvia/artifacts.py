@@ -19,14 +19,29 @@ Objects are keyed ``<prefix><project>/<node>/<digest>.<ext>``. Configuration:
     EXUVIA_ARTIFACT_STORE   s3://bucket/optional/prefix
     EXUVIA_S3_ENDPOINT      e.g. https://<account>.r2.cloudflarestorage.com
                             (default: AWS, https://s3.<region>.amazonaws.com)
-    EXUVIA_S3_REGION        default AWS_REGION, then us-east-1 (R2: auto)
+    EXUVIA_S3_REGION        default AWS_REGION, then the region botocore is
+                            configured with (AWS_DEFAULT_REGION, the profile),
+                            then us-east-1 (R2: auto)
     EXUVIA_S3_ADDRESSING    path (default) or virtual (bucket in the host name)
-    AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_SESSION_TOKEN
     EXUVIA_ARTIFACT_CACHE_MB  how much of each project's outputs the local
                             cache keeps (default: all of them); see trim_cache
 
-Requests are signed with AWS Signature Version 4 over httpx; only
-GetObject, HeadObject, PutObject, DeleteObject and ListObjectsV2 are used.
+The bucket's credentials are whatever botocore's default chain finds, as the
+AWS CLI would (``AwsCredentials``): AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY
+/ AWS_SESSION_TOKEN, AWS_PROFILE and the shared config and credentials files
+(with their SSO, credential_process and assume-role profiles), web identity
+(AWS_ROLE_ARN + AWS_WEB_IDENTITY_TOKEN_FILE, as IRSA sets), the ECS and EKS
+Pod Identity container endpoint, and EC2 instance metadata (IMDSv2). They are
+looked for when the store is first used, not when it is configured, and
+temporary ones are refreshed before they expire: every request is signed with
+the keys of that moment. A request S3 refuses for its credentials (an expired
+token, an unknown key) makes the chain run again and is sent once more.
+``CREDENTIAL_ENV`` names every variable that leads to them; node processes
+start without those when a bucket is configured (pool.node_environ).
+
+Requests are signed with AWS Signature Version 4 over httpx (botocore only
+finds the keys); only GetObject, HeadObject, PutObject, DeleteObject and
+ListObjectsV2 are used.
 
 Downloads are checked. An object is read in ranged GETs of at most
 ``PART_BYTES``, and each answer must name the range asked for and carry
@@ -149,6 +164,178 @@ def _length(value: str | None) -> int | None:
     return int(value.strip())
 
 
+# -- credentials ----------------------------------------------------------------
+# What a request is signed with: access key id, secret key, session token.
+Keys = tuple[str, str, str | None]
+
+# Every variable through which botocore's default chain reaches credentials
+# (botocore.credentials.create_credential_resolver and its providers): the
+# keys themselves, the profile and files that hold them or say how to get
+# them (SSO, credential_process, assume-role), web identity (IRSA), and the
+# ECS / EKS Pod Identity container endpoint. When a bucket is configured
+# these are the hub's, and node processes start without them (pool.py).
+# Region and endpoint settings are not here: they reach no credential.
+CREDENTIAL_ENV = frozenset({
+    # EnvProvider
+    "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_SECURITY_TOKEN",
+    "AWS_CREDENTIAL_EXPIRATION",
+    # profiles and the files they live in (SharedCredentialProvider,
+    # ConfigProvider, ProcessProvider, SSOProvider, AssumeRoleProvider), the
+    # old EC2 credentials file (OriginalEC2Provider) and boto 2's (BotoProvider)
+    "AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE",
+    "AWS_CREDENTIAL_FILE", "BOTO_CONFIG",
+    # AssumeRoleWithWebIdentityProvider
+    "AWS_ROLE_ARN", "AWS_ROLE_SESSION_NAME", "AWS_WEB_IDENTITY_TOKEN_FILE",
+    # ContainerProvider: ECS task roles and EKS Pod Identity
+    "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+    "AWS_CONTAINER_AUTHORIZATION_TOKEN", "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
+})
+
+# What S3 says when the keys a request was signed with are no good any more
+# (or not yet known): worth finding the credentials again and asking once more.
+CREDENTIAL_ERRORS = frozenset({
+    "ExpiredToken", "ExpiredTokenException", "InvalidToken", "TokenRefreshRequired", "InvalidAccessKeyId",
+})
+
+NO_CREDENTIALS = (
+    "no AWS credentials found for the artifact store: botocore looked in AWS_ACCESS_KEY_ID / "
+    "AWS_SECRET_ACCESS_KEY, AWS_PROFILE and the shared config and credentials files, web identity "
+    "(AWS_ROLE_ARN + AWS_WEB_IDENTITY_TOKEN_FILE), the ECS / EKS container endpoint and EC2 instance "
+    "metadata, and none had any (README, \"Storage\")"
+)
+
+
+class StaticCredentials:
+    """Keys given outright (tests, a host that builds its own store)."""
+
+    method = "static"
+
+    def __init__(self, access_key: str, secret_key: str, session_token: str | None = None):
+        self._keys: Keys = (access_key, secret_key, session_token or None)
+
+    def keys(self) -> Keys:
+        return self._keys
+
+    def refresh(self, used: Keys) -> bool:
+        return False  # nothing to find again
+
+
+class AwsCredentials:
+    """The keys botocore's default credential chain finds, as the AWS CLI
+    and boto3 would, refreshed while the hub runs.
+
+    The chain runs on first use, never on import or when the store is
+    configured, so a hub without a bucket never touches it. Temporary
+    credentials come back as botocore ``RefreshableCredentials``, which fetch
+    new ones before the old expire; ``keys()`` is called for every request.
+
+    A hub with no credentials anywhere fails with ``NO_CREDENTIALS`` when the
+    store is first used. On a machine that is not on EC2 the chain's last
+    step, instance metadata, waits up to ``AWS_METADATA_SERVICE_TIMEOUT``
+    (botocore's default: 1 s, one attempt) for an answer that does not come;
+    a failure is remembered for ``RETRY_AFTER_S`` so that every upload in the
+    meantime does not wait again. ``AWS_EC2_METADATA_DISABLED=true`` skips
+    the step.
+    """
+
+    # How long a failed search is remembered before the chain runs again.
+    RETRY_AFTER_S = 30.0
+    # The least time between two searches S3's refusals force (refresh).
+    REFRESH_EVERY_S = 10.0
+
+    def __init__(self, session_factory: Any = None):
+        self._session_factory = session_factory
+        self._lock = threading.Lock()
+        self._creds: Any = None
+        self._failed: tuple[float, str] | None = None
+        self._forced_at: float | None = None
+
+    def _session(self) -> Any:
+        if self._session_factory is not None:
+            return self._session_factory()
+        import botocore.session
+
+        return botocore.session.Session()
+
+    def _search(self) -> Any:
+        """Run the chain afresh (a new session reads the environment and the
+        files again). ArtifactStoreError when it finds nothing."""
+        from botocore.exceptions import BotoCoreError
+
+        try:
+            creds = self._session().get_credentials()
+        except BotoCoreError as e:
+            raise ArtifactStoreError(f"could not get AWS credentials for the artifact store: {e}") from e
+        if creds is None:
+            raise ArtifactStoreError(NO_CREDENTIALS)
+        return creds
+
+    def _current(self) -> Any:
+        with self._lock:
+            if self._creds is None:
+                if self._failed is not None and time.monotonic() - self._failed[0] < self.RETRY_AFTER_S:
+                    raise ArtifactStoreError(self._failed[1])
+                try:
+                    self._creds = self._search()
+                except ArtifactStoreError as e:
+                    self._failed = (time.monotonic(), str(e))
+                    raise
+                self._failed = None
+            return self._creds
+
+    @staticmethod
+    def _frozen(creds: Any) -> Keys:
+        try:
+            f = creds.get_frozen_credentials()
+        except Exception as e:  # botocore raises several kinds when a refresh fails
+            raise ArtifactStoreError(
+                f"could not get the artifact store's AWS credentials from {getattr(creds, 'method', '?')}: "
+                f"{type(e).__name__}: {e}"
+            ) from e
+        return (f.access_key, f.secret_key, f.token or None)
+
+    def keys(self) -> Keys:
+        return self._frozen(self._current())
+
+    @property
+    def method(self) -> str:
+        """Where the keys come from, as botocore names it (env,
+        shared-credentials-file, assume-role-with-web-identity,
+        container-role, iam-role, sso, ...). Runs the chain if it has not
+        run yet."""
+        return str(getattr(self._current(), "method", "") or "unknown")
+
+    def refresh(self, used: Keys) -> bool:
+        """S3 refused a request signed with ``used`` for its credentials:
+        run the chain again (at most once every ``REFRESH_EVERY_S``). True
+        when there are other keys to sign the retry with."""
+        with self._lock:
+            if self._creds is not None:
+                try:
+                    now = self._frozen(self._creds)
+                except ArtifactStoreError:
+                    now = used
+                if now != used:
+                    return True  # another request has already found new ones
+            if self._forced_at is not None and time.monotonic() - self._forced_at < self.REFRESH_EVERY_S:
+                return False
+            self._forced_at = time.monotonic()
+            try:
+                self._creds = self._search()
+            except ArtifactStoreError:
+                return False
+            return self._frozen(self._creds) != used
+
+
+def _error_code(res: httpx.Response) -> str | None:
+    """The ``<Code>`` of an S3 error answer (or its x-amz-error-code header)."""
+    code = res.headers.get("x-amz-error-code")
+    if code:
+        return code.strip()
+    m = re.search(rb"<Code>\s*([^<\s]+)\s*</Code>", res.content[:4096])
+    return m.group(1).decode("utf-8", "replace") if m else None
+
+
 # -- store --------------------------------------------------------------------
 class S3Store:
     """An S3-compatible bucket (or a prefix of one) holding node outputs."""
@@ -163,6 +350,7 @@ class S3Store:
         access_key: str = "",
         secret_key: str = "",
         session_token: str | None = None,
+        credentials: StaticCredentials | AwsCredentials | None = None,
         virtual_host: bool = False,
         transport: httpx.BaseTransport | None = None,
         part_bytes: int = PART_BYTES,
@@ -174,9 +362,8 @@ class S3Store:
         self.prefix = prefix.strip("/") + "/" if prefix.strip("/") else ""
         self.endpoint = (endpoint or f"https://s3.{region}.amazonaws.com").rstrip("/")
         self.region = region
-        self.access_key = access_key
-        self.secret_key = secret_key
-        self.session_token = session_token
+        # The keys given, or (from the environment, _from_env) botocore's chain.
+        self.credentials = credentials or StaticCredentials(access_key, secret_key, session_token)
         self.virtual_host = virtual_host
         self.part_bytes = part_bytes
         self.parallel_parts = max(1, parallel_parts)
@@ -194,21 +381,50 @@ class S3Store:
     def _url(self, key: str) -> str:
         return f"{self._bucket_url()}/{quote(self.prefix + key, safe='/-_.~')}"
 
-    def _signed(self, method: str, url: str, payload_hash: str = EMPTY_SHA256, headers: dict[str, str] | None = None) -> dict[str, str]:
-        return sigv4_headers(
+    def _signed(
+        self, method: str, url: str, payload_hash: str = EMPTY_SHA256, headers: dict[str, str] | None = None
+    ) -> tuple[dict[str, str], Keys]:
+        """The headers to send, signed with the credentials of this moment,
+        and those credentials (for ``_refused``)."""
+        keys = self.credentials.keys()
+        access_key, secret_key, session_token = keys
+        signed = sigv4_headers(
             method,
             url,
             headers or {},
-            access_key=self.access_key,
-            secret_key=self.secret_key,
+            access_key=access_key,
+            secret_key=secret_key,
             region=self.region,
             payload_hash=payload_hash,
-            session_token=self.session_token,
+            session_token=session_token,
         )
+        return signed, keys
+
+    def _refused(self, res: httpx.Response, used: Keys) -> bool:
+        """Whether S3 refused the request for the credentials it was signed
+        with (an expired token, a key it does not know) and there are new
+        ones to send it again with. A HEAD answer has no body to say why: a
+        400 to one counts (S3's answer to an expired or malformed token), a
+        403 does not, since that is also how S3 answers a HEAD for a missing
+        object when the policy grants no unconditioned s3:ListBucket. The
+        body must have been read."""
+        if res.status_code not in (400, 403):
+            return False
+        code = _error_code(res)
+        if code is None and not (res.request.method == "HEAD" and res.status_code == 400):
+            return False
+        if code is not None and code not in CREDENTIAL_ERRORS:
+            return False
+        return self.credentials.refresh(used)
 
     def _request(self, method: str, url: str, content: bytes | None = None) -> httpx.Response:
         payload_hash = hashlib.sha256(content).hexdigest() if content is not None else EMPTY_SHA256
-        return self.http.request(method, url, content=content, headers=self._signed(method, url, payload_hash))
+        for attempt in range(2):
+            headers, used = self._signed(method, url, payload_hash)
+            res = self.http.request(method, url, content=content, headers=headers)
+            if attempt or not self._refused(res, used):
+                return res
+        raise AssertionError("unreachable")
 
     def put(self, key: str, path: Path) -> None:
         """Upload a file as ``key``: one PutObject, streamed from disk. The
@@ -220,11 +436,14 @@ class S3Store:
             for chunk in iter(lambda: f.read(1024 * 1024), b""):
                 digest.update(chunk)
                 size += len(chunk)
-        headers = self._signed("PUT", url, digest.hexdigest())
-        # A known length, not chunked: PutObject needs Content-Length.
-        headers["Content-Length"] = str(size)
-        with open(path, "rb") as f:
-            res = self.http.request("PUT", url, content=f, headers=headers)
+        for attempt in range(2):
+            headers, used = self._signed("PUT", url, digest.hexdigest())
+            # A known length, not chunked: PutObject needs Content-Length.
+            headers["Content-Length"] = str(size)
+            with open(path, "rb") as f:
+                res = self.http.request("PUT", url, content=f, headers=headers)
+            if attempt or not self._refused(res, used):
+                break
         if res.status_code >= 300:
             raise ArtifactStoreError(f"PUT {key} -> {res.status_code} {res.text[:200]}")
 
@@ -340,28 +559,38 @@ class S3Store:
         Streamed: a part is never held whole, and an answer that is not the
         range asked for is refused before its body is read (or as soon as it
         runs long)."""
-        headers = self._signed("GET", url, headers={"Range": f"bytes={first}-{last}"})
+        for attempt in range(2):
+            headers, used = self._signed("GET", url, headers={"Range": f"bytes={first}-{last}"})
+            with self.http.stream("GET", url, headers=headers) as res:
+                if res.status_code >= 300:
+                    res.read()
+                    if not attempt and self._refused(res, used):
+                        continue  # signed again with the credentials found anew
+                    error = _Transient if res.status_code >= 500 else ArtifactStoreError
+                    raise error(f"GET {key} bytes {first}-{last} -> {res.status_code} {res.text[:200]}")
+                self._write_part(key, res, first, last, size, out, stop)
+                return
+
+    @staticmethod
+    def _write_part(
+        key: str, res: httpx.Response, first: int, last: int, size: int, out: BinaryIO, stop: threading.Event
+    ) -> None:
         want = last - first + 1
         got = 0
-        with self.http.stream("GET", url, headers=headers) as res:
-            if res.status_code >= 300:
-                res.read()
-                error = _Transient if res.status_code >= 500 else ArtifactStoreError
-                raise error(f"GET {key} bytes {first}-{last} -> {res.status_code} {res.text[:200]}")
-            if res.status_code == 206:
-                answered = res.headers.get("content-range")
-                if answered != f"bytes {first}-{last}/{size}":
-                    raise ArtifactStoreError(f"GET {key}: asked for bytes {first}-{last}/{size}, got {answered}")
-            elif not (res.status_code == 200 and first == 0 and last == size - 1):
-                # A 200 is the whole object: right only when the whole object was asked for.
-                raise ArtifactStoreError(f"GET {key}: asked for bytes {first}-{last}, got the whole object ({res.status_code})")
-            for chunk in res.iter_bytes():
-                if stop.is_set():
-                    raise _Stopped(f"GET {key} bytes {first}-{last}: stopped")
-                got += len(chunk)
-                if got > want:
-                    break
-                out.write(chunk)
+        if res.status_code == 206:
+            answered = res.headers.get("content-range")
+            if answered != f"bytes {first}-{last}/{size}":
+                raise ArtifactStoreError(f"GET {key}: asked for bytes {first}-{last}/{size}, got {answered}")
+        elif not (res.status_code == 200 and first == 0 and last == size - 1):
+            # A 200 is the whole object: right only when the whole object was asked for.
+            raise ArtifactStoreError(f"GET {key}: asked for bytes {first}-{last}, got the whole object ({res.status_code})")
+        for chunk in res.iter_bytes():
+            if stop.is_set():
+                raise _Stopped(f"GET {key} bytes {first}-{last}: stopped")
+            got += len(chunk)
+            if got > want:
+                break
+            out.write(chunk)
         if got != want:
             came = f"more than {want}" if got > want else str(got)
             raise ArtifactStoreError(f"GET {key}: bytes {first}-{last} came back as {came} bytes")
@@ -411,15 +640,16 @@ def parse_store_url(url: str) -> tuple[str, str]:
     return u.netloc, u.path.strip("/")
 
 
+# The settings a store is built from: a change to any rebuilds it, and so
+# finds the credentials again.
 _ENV = (
     "EXUVIA_ARTIFACT_STORE",
     "EXUVIA_S3_ENDPOINT",
     "EXUVIA_S3_REGION",
     "EXUVIA_S3_ADDRESSING",
     "AWS_REGION",
-    "AWS_ACCESS_KEY_ID",
-    "AWS_SECRET_ACCESS_KEY",
-    "AWS_SESSION_TOKEN",
+    "AWS_DEFAULT_REGION",
+    *sorted(CREDENTIAL_ENV),
 )
 _lock = threading.Lock()
 _configured: tuple[str, S3Store | None] | None = None
@@ -429,20 +659,33 @@ def _env_spec() -> str:
     return "|".join(os.environ.get(k, "") for k in _ENV)
 
 
+def _region() -> str:
+    """EXUVIA_S3_REGION, then AWS_REGION, then the region botocore is
+    configured with (AWS_DEFAULT_REGION, the profile's ``region``), then
+    us-east-1. Reading botocore's settings reads files, never the network."""
+    region = os.environ.get("EXUVIA_S3_REGION") or os.environ.get("AWS_REGION")
+    if region:
+        return region
+    try:
+        import botocore.session
+
+        region = botocore.session.Session().get_config_variable("region")
+    except Exception:  # noqa: BLE001 - a broken profile: the credentials will say what is wrong with it
+        region = None
+    return region or "us-east-1"
+
+
 def _from_env() -> S3Store | None:
     url = os.environ.get("EXUVIA_ARTIFACT_STORE", "").strip()
     if not url:
         return None
     bucket, prefix = parse_store_url(url)
-    region = os.environ.get("EXUVIA_S3_REGION") or os.environ.get("AWS_REGION") or "us-east-1"
     return S3Store(
         bucket,
         prefix,
         endpoint=os.environ.get("EXUVIA_S3_ENDPOINT") or None,
-        region=region,
-        access_key=os.environ.get("AWS_ACCESS_KEY_ID", ""),
-        secret_key=os.environ.get("AWS_SECRET_ACCESS_KEY", ""),
-        session_token=os.environ.get("AWS_SESSION_TOKEN") or None,
+        region=_region(),
+        credentials=AwsCredentials(),
         virtual_host=os.environ.get("EXUVIA_S3_ADDRESSING", "path").lower() == "virtual",
     )
 

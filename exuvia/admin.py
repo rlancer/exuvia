@@ -98,10 +98,25 @@ def _sign_in(auth_method: str) -> list[dict[str, Any]]:
     from .sharing import new_project_general
     from .users import pinned_admins
 
-    how = {"headers": "a sign-in proxy names each person", "token": "the shared API token", "none": "nobody signs in"}
+    how = {"headers": "a sign-in proxy names each person", "oidc": "exuvia signs them in through an OIDC provider",
+           "token": "the shared API token", "none": "nobody signs in"}
     admins = sorted(pinned_admins())
+    oidc = [
+        _url("OIDC provider", "EXUVIA_OIDC_ISSUER", "not set", "The issuer exuvia signs people in through."),
+        _item("OIDC client", "EXUVIA_OIDC_CLIENT_ID", _env("EXUVIA_OIDC_CLIENT_ID") or "not set"),
+        _secret("OIDC client secret", "EXUVIA_OIDC_CLIENT_SECRET", "Without one, a public client with PKCE."),
+        _item("OIDC scopes", "EXUVIA_OIDC_SCOPES", " ".join(_env("EXUVIA_OIDC_SCOPES").replace(",", " ").split())
+              or "openid profile email"),
+        _item("User name from", "EXUVIA_OIDC_USERNAME_CLAIM", _env("EXUVIA_OIDC_USERNAME_CLAIM") or "preferred_username",
+              note="The claim records and the account menu show people by."),
+        _item("Verified email required", "EXUVIA_OIDC_REQUIRE_VERIFIED_EMAIL",
+              "yes" if _env("EXUVIA_OIDC_REQUIRE_VERIFIED_EMAIL").lower() in ("on", "true", "1", "yes") else "no",
+              note="An email the provider has not verified is never stored or mailed either way."),
+        _item("Sessions last", "EXUVIA_OIDC_SESSION_HOURS", f"{_env('EXUVIA_OIDC_SESSION_HOURS') or '12'} hours"),
+    ] if auth_method == "oidc" else []
     return [
         _item("How people get in", "EXUVIA_AUTH", how.get(auth_method, auth_method), is_set=bool(_env("EXUVIA_AUTH"))),
+        *oidc,
         _secret("API token", "EXUVIA_API_TOKEN", "Scripts and agents send it as a bearer token."),
         _item("Admins always", "EXUVIA_ADMINS", ", ".join(admins) if admins else "nobody named",
               note="Always admins, and nobody can demote or disable them here."),
@@ -158,16 +173,51 @@ def _storage() -> list[dict[str, Any]]:
         parts = urlsplit(db)
         where = f"{parts.scheme.split('+')[0]} on {parts.hostname or '?'}{parts.path}"
     store = _env("EXUVIA_ARTIFACT_STORE")
+    bucket: list[dict[str, Any]] = [_url("Bucket endpoint", "EXUVIA_S3_ENDPOINT", "AWS")]
+    if store:
+        bucket.append(_bucket_credentials())
     return [
         _item("Run history, schedules and chats", "EXUVIA_DB", where),
         _item("Its scope prefix", "EXUVIA_DB_SCOPE", _env("EXUVIA_DB_SCOPE") or "none"),
         _item("Node outputs", "EXUVIA_ARTIFACT_STORE", shown_url(store) if store else "on this server's disk"),
-        _url("Bucket endpoint", "EXUVIA_S3_ENDPOINT", "AWS"),
+        *bucket,
         _item("Secrets key", "EXUVIA_SECRETS_KEY",
               "the server's key" if _env("EXUVIA_SECRETS_KEY") or _env("EXUVIA_SECRETS_KEY_FILE") else "a key per project",
               is_set=bool(_env("EXUVIA_SECRETS_KEY") or _env("EXUVIA_SECRETS_KEY_FILE")),
               note="What encrypts the projects', groups' and hub's secrets."),
     ]
+
+
+# botocore's names for where it found credentials (Credentials.method).
+_CREDENTIAL_SOURCES = {
+    "env": "environment variables (AWS_ACCESS_KEY_ID)",
+    "shared-credentials-file": "the shared credentials file",
+    "config-file": "the AWS config file",
+    "custom-process": "a profile's credential_process",
+    "sso": "AWS IAM Identity Center (SSO)",
+    "assume-role": "a profile's assumed role",
+    "assume-role-with-web-identity": "web identity (AWS_ROLE_ARN, AWS_WEB_IDENTITY_TOKEN_FILE)",
+    "container-role": "the ECS / EKS Pod Identity container endpoint",
+    "iam-role": "EC2 instance metadata (the instance profile)",
+    "static": "keys the host gave",
+}
+
+
+def _bucket_credentials() -> dict[str, Any]:
+    """Where the bucket's credentials come from, as botocore found them:
+    never the keys. Looks for them now if nothing has needed them yet."""
+    from .artifacts import ArtifactStoreError, artifact_store
+
+    try:
+        store = artifact_store()
+        method = store.credentials.method if store is not None else ""
+    except (ArtifactStoreError, ValueError) as e:
+        return _item("Bucket credentials", None, f"none: {e}", is_set=False)
+    return _item(
+        "Bucket credentials", None, _CREDENTIAL_SOURCES.get(method, method), is_set=True,
+        note="Found by botocore's standard chain; temporary ones are refreshed before they expire. "
+        "Node code never gets these variables (README, \"Storage\").",
+    )
 
 
 def _agent(auth_method: str) -> list[dict[str, Any]]:

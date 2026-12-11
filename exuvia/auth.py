@@ -11,6 +11,9 @@
   ``X-Forwarded-Email``). exuvia trusts them as given, so it must only be
   reachable through that proxy; ``EXUVIA_AUTH_TRUSTED_PROXIES`` (IPs or
   CIDRs) ignores the headers on requests from anywhere else.
+* ``oidc``: exuvia signs browsers in itself, through an OpenID Connect
+  provider (Keycloak, Entra ID, Okta, ...), and keeps each sign-in as a
+  session in its database (``oidc.py``).
 
 The identity of the request being served is in a context variable, so code
 deep in the workspace (a run starting, a file being saved) can record who did
@@ -31,7 +34,7 @@ from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from typing import Any, Callable, Iterator, Mapping
 
-MODES = ("token", "headers")
+MODES = ("token", "headers", "oidc")
 DEFAULT_USER_HEADER = "X-Forwarded-User"
 DEFAULT_EMAIL_HEADER = "X-Forwarded-Email"
 MAX_VALUE = 256

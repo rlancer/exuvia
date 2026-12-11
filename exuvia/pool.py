@@ -9,7 +9,9 @@ parent dies, the workers' stdin closes and they exit on their own.
 Workers start without exuvia's own settings and keys (``node_environ``):
 node code, which the agent may have written, has no use for the API or
 executor token, the database URL, package index credentials, the agent's
-model provider key or the output bucket's credentials, so it never sees them.
+model provider key or the output bucket's credentials (or anything that
+points at them, such as AWS_PROFILE or a web identity token file), so it
+never sees them.
 The one exception is the model endpoint a host gives nodes (NODE_SETTINGS).
 """
 
@@ -24,6 +26,7 @@ import threading
 from pathlib import Path
 from typing import Mapping
 
+from .artifacts import CREDENTIAL_ENV
 from .llm import NODE_LLM_BASE_URL, NODE_LLM_MODEL
 
 # exuvia's own settings, which node code never needs: its tokens, database
@@ -38,13 +41,15 @@ NODE_SETTINGS = frozenset({NODE_LLM_BASE_URL, NODE_LLM_MODEL})
 INDEX_CREDENTIAL = re.compile(r"^UV_INDEX_[A-Z0-9_]+_(USERNAME|PASSWORD)(_FILE)?$")
 # The keys exuvia itself spends: the agent's model provider (llm.py), and,
 # when outputs go to a bucket (EXUVIA_ARTIFACT_STORE), that bucket's
-# credentials (artifacts.py). Node code, which the agent may have written,
+# credentials: every variable botocore finds them through, the keys
+# themselves, the profile and files, web identity and the container endpoint
+# (artifacts.CREDENTIAL_ENV). Node code, which the agent may have written,
 # would otherwise read the server's keys. A node that needs one of its own
 # gets it as a project, group or hub variable (envvars.py), which a run sets
-# on top of this environment. Without a bucket the AWS_* keys are not
+# on top of this environment. Without a bucket the AWS_* settings are not
 # exuvia's but the nodes' own, and they stay.
 PROVIDER_KEYS = frozenset({"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENROUTER_API_KEY", "OPEN_ROUTER_KEY", "OPENAI_API_KEY"})
-STORE_KEYS = frozenset({"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"})
+STORE_KEYS = CREDENTIAL_ENV
 
 
 def server_keys(env: Mapping[str, str]) -> frozenset[str]:

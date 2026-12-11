@@ -13,6 +13,7 @@
     exuvia executor              run nodes for a remote control plane (HTTP service)
     exuvia runner --url URL --label L  run a hub's runs_on nodes on this machine (approve code with `runner approve`)
     exuvia env list|set|rm       a project's environment variables (a secret is asked for, never an argument)
+    exuvia users link-oidc DIR --claim C  link the users who signed in through a proxy to their OIDC sign-in
     exuvia secrets-key           print a new key for EXUVIA_SECRETS_KEY
     exuvia --version             print the installed version
 """
@@ -41,6 +42,7 @@ SECRET_ENV = (
     "EXUVIA_SMTP_PASSWORD",
     "EXUVIA_SECRETS_KEY",
     "EXUVIA_BACKUP_TOKEN",
+    "EXUVIA_OIDC_CLIENT_SECRET",
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "OPENROUTER_API_KEY",
@@ -463,6 +465,48 @@ def cmd_runner(args: argparse.Namespace) -> None:
         runner.close()
 
 
+def cmd_users(args: argparse.Namespace) -> None:
+    """``exuvia users link-oidc``: link each user who signed in through a
+    sign-in proxy to the OIDC claim value their first OIDC sign-in will
+    have (users.propose_links). A dry run unless --apply."""
+    from .db import SQLiteDatabase, database_url
+    from .users import open_users, propose_links
+
+    root = Path(args.dir).resolve()
+    _load_dotenv(root)
+    hub_db, project_db = root / ".exuvia" / "hub.db", root / ".exuvia" / "exuvia.db"
+    if database_url() or hub_db.is_file():
+        store = open_users(hub_db)  # a hub's list (or the shared EXUVIA_DB's, under EXUVIA_DB_SCOPE)
+    elif project_db.is_file():
+        store = open_users(SQLiteDatabase(project_db))  # `exuvia serve`'s, in the project's database
+    else:
+        raise SystemExit(f"exuvia users: no user list at {root}: give the hub's folder (or a project's, for exuvia serve)")
+    try:
+        try:
+            plan = propose_links(store, args.claim, args.source, args.strip_domain)
+        except ValueError as e:
+            raise SystemExit(f"exuvia users: {e}") from None
+        if args.apply:
+            for r in plan["links"]:
+                store.add_link(r["user_id"], r["claim"], r["value"], by="exuvia users link-oidc")
+        if args.json:
+            print(json.dumps({**plan, "applied": bool(args.apply)}))
+            return
+        verb = "linked" if args.apply else "would link"
+        print(f"{verb} {len(plan['links'])} user{'s' * (len(plan['links']) != 1)} to their first OIDC sign-in"
+              f" with {plan['claim']}:")
+        for r in plan["links"]:
+            print(f"  {r['name']} ({r['user_id']}, signed in as {r['from']}) -> {r['claim']}={r['value']}")
+        if plan["skipped"]:
+            print(f"skipped {len(plan['skipped'])}:")
+            for r in plan["skipped"]:
+                print(f"  {r['name']} ({r['user_id']}): {r['why']}")
+        if not args.apply:
+            print("dry run: nothing was written. Run it again with --apply to make these links.")
+    finally:
+        store.close()
+
+
 def cmd_executor(args: argparse.Namespace) -> None:
     import os
 
@@ -612,6 +656,23 @@ def main() -> None:
     from .envcli import add_parser as add_env_parser
 
     add_env_parser(sub)
+
+    p = sub.add_parser("users", help="a hub's user list: link people to their OIDC sign-in before switching to it")
+    users_sub = p.add_subparsers(dest="action", required=True)
+    q = users_sub.add_parser(
+        "link-oidc",
+        help="link each user who signed in through a sign-in proxy to the OIDC claim value their first OIDC "
+             "sign-in will have, so it keeps their projects (a dry run unless --apply)",
+    )
+    q.add_argument("dir", help="the hub's folder (or a project's, for exuvia serve)")
+    q.add_argument("--claim", required=True, metavar="CLAIM",
+                   help="the OIDC claim to match, e.g. preferred_username or windows_username")
+    q.add_argument("--from", dest="source", choices=["subject", "name", "email"], default="subject",
+                   help="the value to expect: the user header's value (subject, the default), their name or email")
+    q.add_argument("--strip-domain", action="store_true", help=r"drop a DOMAIN\ prefix or an @REALM suffix")
+    q.add_argument("--apply", action="store_true", help="write the links (without it, only list them)")
+    q.add_argument("--json", action="store_true", help="print the plan as JSON")
+    q.set_defaults(fn=cmd_users)
 
     p = sub.add_parser("secrets-key", help="print a new key for EXUVIA_SECRETS_KEY (encrypts the projects' secrets)")
     p.set_defaults(fn=cmd_secrets_key)

@@ -2470,9 +2470,11 @@ it at start.
   Nor do the keys exuvia spends itself: the agent's model keys
   (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENROUTER_API_KEY`,
   `OPEN_ROUTER_KEY`, `OPENAI_API_KEY`) and, when outputs go to a bucket
-  (`EXUVIA_ARTIFACT_STORE`), its `AWS_ACCESS_KEY_ID`,
-  `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`, each with its `_FILE`
-  form. Without a bucket the `AWS_*` keys are not exuvia's, and they stay.
+  (`EXUVIA_ARTIFACT_STORE`), every variable that leads to its credentials:
+  the `AWS_*` keys, the profile and its files, web identity and the
+  container endpoint, each with its `_FILE` form (the full list is in
+  [Storage](#storage-every-output-kept-as-parquet), "Kept from node code").
+  Without a bucket those `AWS_*` settings are not exuvia's, and they stay.
   Everything else still reaches every node (`PATH`, proxies, a project's
   `.env`), and the project's own variables are set on top (see
   [Environment variables and secrets](#environment-variables-and-secrets)):
@@ -2926,6 +2928,110 @@ connection drops, or that the store answers with a 5xx, is asked for up
 to twice more first. The small rows beside the files (runs,
 schedules, code versions, conversations) go to SQLite or Postgres: see
 "Records".
+
+**The bucket's credentials.** exuvia finds them the way the AWS CLI and
+boto3 do, with botocore's standard chain, in this order:
+`AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_SESSION_TOKEN`; the
+profile in `AWS_PROFILE` (or `default`) in the shared `~/.aws/credentials`
+and `~/.aws/config` files, including its `credential_process`, SSO
+(IAM Identity Center) or assume-role settings; web identity, `AWS_ROLE_ARN`
+with `AWS_WEB_IDENTITY_TOKEN_FILE`, which EKS sets for IRSA; the container
+endpoint, which ECS sets for a task role and EKS for Pod Identity; and EC2
+instance metadata (IMDSv2) for an instance profile.
+
+- **Refreshed while the hub runs.** The chain runs when the bucket is first
+  used, not at start. Temporary credentials (a role, web identity, the
+  container endpoint, instance metadata, SSO) are fetched again before they
+  expire, and every request is signed with the keys of that moment, so a
+  hub runs for weeks on credentials that last an hour. If S3 refuses a
+  request's keys anyway (`ExpiredToken`, `InvalidToken`,
+  `TokenRefreshRequired`, `InvalidAccessKeyId`), the chain runs again and
+  the request is sent once more with what it finds.
+- **None found.** A hub with a bucket and no credentials anywhere runs, but
+  each upload fails with `no AWS credentials found for the artifact store`,
+  naming where botocore looked; the outputs stay on local disk, a hub export
+  carries them, and the project uploads them when it next loads (after a
+  restart, say) with credentials in place. Off EC2, the
+  instance metadata step waits up to `AWS_METADATA_SERVICE_TIMEOUT`
+  (1 second) for an answer; `AWS_EC2_METADATA_DISABLED=true` skips it.
+- **Region.** `EXUVIA_S3_REGION`, then `AWS_REGION`, then botocore's
+  (`AWS_DEFAULT_REGION`, the profile's `region`), then `us-east-1`.
+- **Other S3-compatible stores** (R2, MinIO, ...) usually take an access
+  key and secret in `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, with
+  `EXUVIA_S3_ENDPOINT` set and, for R2, `EXUVIA_S3_REGION=auto`.
+
+The admin page's Storage section says which source the credentials came
+from (botocore's name for it, never a key).
+
+**Scope them to the prefix.** exuvia makes five calls, all on objects
+under its prefix: PutObject (one request per output, never multipart),
+HeadObject and ranged GetObject to download, DeleteObject, and
+ListObjectsV2 under `<prefix>/<project>/` when a project is deleted. It
+never reads or changes the bucket's settings. So this policy, for
+`EXUVIA_ARTIFACT_STORE=s3://shared-bucket/exuvia`, is all it needs
+(`s3:GetObject` covers HEAD as well as GET):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+      "Resource": "arn:aws:s3:::shared-bucket/exuvia/*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::shared-bucket",
+      "Condition": {"StringLike": {"s3:prefix": "exuvia/*"}}
+    }
+  ]
+}
+```
+
+Attach it to the role the hub runs as (the IRSA or Pod Identity role, the
+ECS task role, the instance profile) or to the IAM user whose keys it is
+given. A bucket encrypted with a KMS key of your own also needs
+`kms:GenerateDataKey` and `kms:Decrypt` on that key. With the list
+permission limited to the prefix, S3 answers a HEAD for an object that is
+not there with 403 rather than 404; exuvia reports either as an output it
+could not download. [Outputs in an existing bucket](#outputs-in-an-existing-bucket)
+says how to share a bucket safely.
+
+**Kept from node code.** With a bucket configured, a node's process starts
+without any variable that leads to the hub's credentials: the keys
+(`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`,
+`AWS_SECURITY_TOKEN`, `AWS_CREDENTIAL_EXPIRATION`), the profile and its
+files (`AWS_PROFILE`, `AWS_DEFAULT_PROFILE`, `AWS_SHARED_CREDENTIALS_FILE`,
+`AWS_CONFIG_FILE`, `AWS_CREDENTIAL_FILE`, `BOTO_CONFIG`), web identity
+(`AWS_ROLE_ARN`, `AWS_ROLE_SESSION_NAME`, `AWS_WEB_IDENTITY_TOKEN_FILE`) and
+the container endpoint (`AWS_CONTAINER_CREDENTIALS_RELATIVE_URI`,
+`AWS_CONTAINER_CREDENTIALS_FULL_URI`, `AWS_CONTAINER_AUTHORIZATION_TOKEN`,
+`AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE`), each with its `_FILE` form.
+Region settings stay. A node that needs AWS access of its own gets it as a
+project, group or hub variable, which a run sets on top. Without a bucket
+none of these are exuvia's, and nodes keep them.
+
+That hides the variables, not what they point at. With the local executor,
+node code runs as the hub's OS user (see "Execution model"), so it can read
+whatever that user can: `~/.aws`, the token file a variable named, and the
+instance metadata and container endpoints, which answer anything on the
+machine or in the pod that asks. What keeps a node from the bucket's
+credentials is a boundary they don't cross:
+
+- **Run nodes on a separate executor** (`EXUVIA_EXECUTOR_URL`, see
+  "Architecture"). The hub alone reads and writes the bucket; an executor
+  is sent its inputs and hands back its output over HTTP, so give its
+  machine, task or pod none of the hub's credentials.
+- **On EKS**, bind the IRSA or Pod Identity role to the hub's service
+  account only, and run executors under another. Keep the nodes' instance
+  role out of reach of pods: IMDSv2 with a hop limit of 1
+  (`HttpPutResponseHopLimit`) stops a container from fetching it.
+- **On ECS**, give the task role to the hub's task only.
+- **On EC2 with nodes in containers**, set the same hop limit of 1, so
+  only processes on the host itself, not in a container, reach the
+  instance profile.
 
 **Reading it**
 
@@ -3890,7 +3996,9 @@ hands the browser that cookie (`SameSite=Lax`, so other websites can't send
 requests with it), while API calls without the cookie or the token still get
 a 401, so agents and MCP clients keep using the token. It lets in anyone who
 can load the page, so use it only behind a VPN or an internal-only address. Always set `EXUVIA_EXECUTOR_TOKEN` on a networked executor
-— it runs arbitrary code by design.
+— it runs arbitrary code by design. To know who each person is, let a
+sign-in proxy name them ("Signed-in users from a proxy") or have exuvia
+sign them in through an OIDC provider ("Sign-in with OIDC").
 
 #### Signed-in users from a proxy
 
@@ -3916,6 +4024,128 @@ else. The proxy must also drop any of these headers a client sends itself.
 `EXUVIA_API_TOKEN` still works alongside: agents and MCP clients that
 cannot pass through the proxy send the token instead, and are recorded as
 nobody. `EXUVIA_BROWSER_AUTH` has no effect in this mode.
+
+#### Sign-in with OIDC
+
+exuvia can sign people in itself, through an OpenID Connect provider
+(Keycloak, Entra ID, Okta, Authentik, ...), with nothing but an ordinary
+HTTPS ingress in front: no login proxy, and no proxy passing identity
+headers. Set `EXUVIA_AUTH=oidc` and:
+
+| Env | Default | |
+|---|---|---|
+| `EXUVIA_OIDC_ISSUER` | — | the provider's issuer URL, exactly as its discovery document gives it, a trailing slash included (Keycloak: `https://sso.example.com/realms/<realm>`; Auth0: `https://<tenant>.auth0.com/`); exuvia reads `<issuer>/.well-known/openid-configuration` |
+| `EXUVIA_OIDC_CLIENT_ID` | — | the client exuvia is registered as |
+| `EXUVIA_OIDC_CLIENT_SECRET` | — | a confidential client's secret (also `_FILE`); without it exuvia is a public client, which PKCE alone protects |
+| `EXUVIA_PUBLIC_URL` | — | required: the address browsers open exuvia at. The provider sends them back to `<it>/auth/callback` |
+| `EXUVIA_OIDC_SCOPES` | `openid profile email` | the scopes asked for |
+| `EXUVIA_OIDC_USERNAME_CLAIM` | `preferred_username` | the claim that names a person in records and the account menu, such as `windows_username`; without it, `preferred_username`, then the verified email, then `sub` |
+| `EXUVIA_OIDC_REQUIRE_VERIFIED_EMAIL` | `off` | `on` turns away a sign-in whose email the provider has not verified |
+| `EXUVIA_OIDC_SESSION_HOURS` | `12` | how long a sign-in lasts, from when it happened |
+
+A missing or malformed setting stops the server when it starts, naming
+the setting. A browser that opens a page without a session is sent to
+the provider (the authorization code flow with PKCE, `state` and
+`nonce`) and back to the page it asked for; only a path on exuvia's own
+host is ever a way back. exuvia checks the ID token itself: its signature
+against the provider's published keys (RS256, PS256, ES256 and their
+longer variants; never `none` or a shared-secret HS256), its issuer,
+audience, `azp`, expiry and nonce. It reaches the provider through the
+system trust store, so a company CA works, and fetches the keys again
+when a token names a key it doesn't have, so the provider can rotate
+them. A claim the ID token lacks (the username claim, the email) is read
+from the provider's userinfo endpoint.
+
+Anyone the provider lets in becomes a member on their first sign-in, so
+decide who may sign in at the provider (in Keycloak, the client's or the
+realm's access settings). An account is the provider's `iss` and `sub`,
+so a renamed user keeps theirs. The email is kept only when the provider
+says it is verified (`email_verified`); an unverified one is not stored
+and nothing is mailed to it. `EXUVIA_ADMINS` matches the user name or a
+verified email.
+
+Each sign-in is a session in exuvia's database (the user list's, so any
+replica answers it): the browser holds a random id in an HttpOnly,
+`SameSite=Lax` cookie (`Secure`, and `__Host-` prefixed, when
+`EXUVIA_PUBLIC_URL` is https), and exuvia keeps only its hash. It lasts
+`EXUVIA_OIDC_SESSION_HOURS` whatever happens meanwhile; disabling a user
+ends theirs at once. **Sign out**, in the account menu, ends the session
+and the provider's own (its `end_session_endpoint`, with `id_token_hint`,
+`client_id` and `post_logout_redirect_uri`), then shows
+`/auth/signed-out`, which stays put, with a **Sign in again** button. A
+page that loses its session asks the person to sign in again, as behind a
+proxy. With several replicas, another replica can take up to a minute to
+notice a sign-out, as with a disabled user.
+
+API and MCP calls are never redirected: without valid credentials they
+get a 401 (JSON). Everything that is not a browser's session keeps
+working beside it: agent tokens (`exv_...`, "Agent tokens" below; MCP at
+`<hub>/mcp`), `EXUVIA_API_TOKEN` (as a bearer token, or a browser's
+`/?token=`), data API keys, share links and render passes. On a hub with
+app addresses (`EXUVIA_APPS_DOMAIN`), an app's own host is signed in
+through the hub: a browser there without a session gets a cookie of that
+host's and goes to the hub, which signs it in if need be and hands it a
+one-time code for that one host, which only the browser holding that
+cookie can use; signing out of the hub signs the app's host out too.
+
+**Keycloak.** In the realm, create a client:
+
+- Client ID `exuvia`, OpenID Connect, **Standard flow** on (and direct
+  access grants off). **Client authentication** on for a confidential
+  client (copy the secret from its Credentials tab into
+  `EXUVIA_OIDC_CLIENT_SECRET`), or off for a public one.
+- **Valid redirect URIs**: `https://exuvia.example.com/auth/callback`.
+  **Valid post logout redirect URIs**:
+  `https://exuvia.example.com/auth/signed-out`. **Web origins**:
+  `https://exuvia.example.com`. Under Advanced, **Proof Key for Code
+  Exchange Code Challenge Method**: `S256`.
+- For a username claim of your own, such as a `windows_username` user
+  attribute: in **Realm settings → User profile** add the attribute (or
+  allow unmanaged attributes), then in the client's dedicated scope
+  (**Client scopes → exuvia-dedicated → Add mapper → By configuration →
+  User Attribute**) map the user attribute `windows_username` to the
+  token claim `windows_username`, with **Add to ID token** on, and set
+  `EXUVIA_OIDC_USERNAME_CLAIM=windows_username`. Let only admins edit
+  the attribute (in the user profile, its edit permission; or unmanaged
+  attributes that only administrators can write): whoever can set the
+  claim can take a link made for that value, or a name in
+  `EXUVIA_ADMINS`. The same goes for `preferred_username`, so leave
+  **Edit username** off in the realm.
+
+Then `EXUVIA_OIDC_ISSUER=https://sso.example.com/realms/<realm>`,
+`EXUVIA_OIDC_CLIENT_ID=exuvia` and
+`EXUVIA_PUBLIC_URL=https://exuvia.example.com`.
+
+**Moving from a sign-in proxy.** A new OIDC account never joins an
+existing user by email: an admin links it beforehand. A link names a
+user and the value a claim will have on their first OIDC sign-in; that
+sign-in consumes it and becomes that user, with their projects, sharing,
+runs, revisions and agent tokens. The first OIDC sign-in that matches no
+link is a new user. Make the links while still on the proxy, then switch:
+
+```bash
+# Which users would be linked: each user who signed in through the proxy and
+# never with OIDC, to the claim with the value the proxy's user header gave.
+exuvia users link-oidc /srv/hub --claim windows_username --strip-domain
+# The same, written.
+exuvia users link-oidc /srv/hub --claim windows_username --strip-domain --apply
+```
+
+It is a dry run unless `--apply`, and lists who it leaves out and why
+(already on OIDC, already linked, or two users who would get the same
+value). `--from name` or `--from email` takes the user's name or email
+instead of the header's value, and `--strip-domain` drops a `DOMAIN\`
+prefix or an `@REALM` suffix; values match in any case. It reads the
+hub's `.exuvia/hub.db`, or the shared `EXUVIA_DB` under
+`EXUVIA_DB_SCOPE` (a project's folder for `exuvia serve`). An admin links
+one person through the API: `POST /api/users/{id}/links` with
+`{"claim": "preferred_username", "value": "jdoe"}`, `GET
+/api/users/links` lists the links not used yet, and `DELETE
+/api/users/{id}/links?claim=...&value=...` removes one. A sign-in that
+links of two different users match is turned away until an admin removes
+one. Link on a claim the provider controls, such as the user name, not
+on an email it doesn't verify. Hub exports carry the links with the user
+list.
 
 #### Agent tokens
 
@@ -3957,9 +4187,11 @@ latest sign-in gave, a role (`admin` or `member`), whether they are
 disabled, and when they were first and last seen. Runs and revisions link to
 that id as well as the name (`started_by_user`, `author_user`), so a renamed
 person keeps their history. A user can have several *identities*, one per
-way of signing in (the headers now, SSO later); a new identity whose email
+way of signing in (the headers, OIDC); a new header identity whose email
 an existing user already has joins that user, so adding a sign-in method
-later does not split anyone in two.
+later does not split anyone in two. A new OIDC identity joins a user only
+through a link an admin made (see "Sign-in with OIDC"), never by email, so
+two users can share an email.
 
 `EXUVIA_ADMINS` (user names or emails, comma-separated) names the first
 admins. They are admins whenever they sign in, and nobody can demote or
@@ -3968,8 +4200,9 @@ hub, an admin finds **Users** on the admin page (`/admin`: **Admin** in
 the hub's left nav, or in the account menu); on
 `exuvia serve` it is **Users…** in the account menu. There, everyone who has signed in is listed, and an admin
 can make others admins or members and disable or re-enable them. A
-disabled user gets a 403 even though the proxy lets them through, which
-locks them out of exuvia without touching the company sign-in. Nobody can
+disabled user gets a 403 even though the proxy or the OIDC provider lets
+them through (and their OIDC sessions end), which locks them out of exuvia
+without touching the company sign-in. Nobody can
 demote or disable themselves. A caller with the API token counts as an
 admin for the user routes (`GET /api/users`, `PATCH /api/users/{id}`), so a
 script can manage users too.
@@ -4053,7 +4286,7 @@ instead: set `<NAME>_FILE` to its path, such as
 `EXUVIA_API_TOKEN_FILE=/run/secrets/exuvia_api_token` for a Docker or Swarm
 secret, or a file in a Kubernetes secret volume. Surrounding whitespace is
 dropped. This works for `EXUVIA_API_TOKEN`, `EXUVIA_EXECUTOR_TOKEN`,
-`EXUVIA_DB`, `EXUVIA_FAILURE_WEBHOOK`, `EXUVIA_SMTP_URL`, `EXUVIA_SMTP_USERNAME`, `EXUVIA_SMTP_PASSWORD`, `EXUVIA_SECRETS_KEY`, `ANTHROPIC_API_KEY`,
+`EXUVIA_DB`, `EXUVIA_FAILURE_WEBHOOK`, `EXUVIA_SMTP_URL`, `EXUVIA_SMTP_USERNAME`, `EXUVIA_SMTP_PASSWORD`, `EXUVIA_SECRETS_KEY`, `EXUVIA_OIDC_CLIENT_SECRET`, `ANTHROPIC_API_KEY`,
 `ANTHROPIC_AUTH_TOKEN`, `OPENROUTER_API_KEY`, `PORTKEY_API_KEY`, `OPENAI_API_KEY`, the
 `AWS_*` keys, and the package index credentials `UV_INDEX_<NAME>_USERNAME`
 and `UV_INDEX_<NAME>_PASSWORD` (see "Packages"). Setting both forms to different values, or naming a missing or
@@ -4066,7 +4299,7 @@ empty file, stops exuvia with an error.
 | `EXUVIA_EXECUTOR_URL` / `EXUVIA_EXECUTOR_TOKEN` | local pool | remote executor + its token |
 | `EXUVIA_SCHEDULER` | `internal` | `external` = only `POST /api/schedule/tick` advances schedules |
 | `EXUVIA_API_TOKEN` | off | shared-secret auth for the control plane API |
-| `EXUVIA_AUTH` | `token` | `headers` = a sign-in proxy in front says who each request is from (see "Signed-in users from a proxy" above) |
+| `EXUVIA_AUTH` | `token` | `headers` = a sign-in proxy in front says who each request is from (see "Signed-in users from a proxy" above); `oidc` = exuvia signs people in through an OIDC provider (see "Sign-in with OIDC" above, with its `EXUVIA_OIDC_*` settings) |
 | `EXUVIA_AUTH_USER_HEADER` / `EXUVIA_AUTH_EMAIL_HEADER` | `X-Forwarded-User` / `X-Forwarded-Email` | the headers that carry the user name and email with `EXUVIA_AUTH=headers` |
 | `EXUVIA_AUTH_TRUSTED_PROXIES` | any peer | IPs or CIDRs (comma-separated) whose identity headers are trusted; others are ignored |
 | `EXUVIA_ADMINS` | — | user names or emails (comma-separated) who are always admins of the user list (see "Users and admins" above) |
@@ -4135,10 +4368,10 @@ empty file, stops exuvia with an error.
 | `EXUVIA_DB_SCOPE` | — | prefix for project scopes in a shared `EXUVIA_DB` (e.g. a user id) |
 | `EXUVIA_ARTIFACT_STORE` | local disk | `s3://bucket/prefix`: keep node outputs in an S3-compatible bucket, keyed `<prefix>/<project>/<node>/<sha>.<ext>` |
 | `EXUVIA_S3_ENDPOINT` | AWS | e.g. `https://<account>.r2.cloudflarestorage.com` or a MinIO URL |
-| `EXUVIA_S3_REGION` | `AWS_REGION`, then `us-east-1` | signing region (`auto` for R2) |
+| `EXUVIA_S3_REGION` | `AWS_REGION`, then botocore's region (`AWS_DEFAULT_REGION`, the profile's), then `us-east-1` | signing region (`auto` for R2) |
 | `EXUVIA_S3_ADDRESSING` | `path` | `virtual` puts the bucket in the host name |
 | `EXUVIA_ARTIFACT_CACHE_MB` | unset (keep all) | with a bucket, how many megabytes of each project's outputs the local cache keeps, the least recently read going first |
-| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_SESSION_TOKEN` | — | bucket credentials (requests are SigV4-signed) |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_SESSION_TOKEN`, `AWS_PROFILE`, web identity, the container endpoint, instance metadata | — | bucket credentials, found by botocore's standard chain and refreshed while the hub runs (see [Storage](#storage-every-output-kept-as-parquet)); requests are SigV4-signed |
 
 ### Outputs in an existing bucket
 
@@ -4158,26 +4391,8 @@ keep it away from everything else in the bucket:
   `demo` overwrite each other's outputs, and deleting `demo` on one deletes
   the other's outputs too.
 
-Credentials can then be limited to the prefix. On AWS:
-
-```json
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Effect": "Allow",
-      "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
-      "Resource": "arn:aws:s3:::shared-bucket/exuvia/*"
-    },
-    {
-      "Effect": "Allow",
-      "Action": "s3:ListBucket",
-      "Resource": "arn:aws:s3:::shared-bucket",
-      "Condition": {"StringLike": {"s3:prefix": "exuvia/*"}}
-    }
-  ]
-}
-```
+Credentials can then be limited to the prefix: [Storage](#storage-every-output-kept-as-parquet)
+has an IAM policy that allows exactly the calls exuvia makes there.
 
 ## The agent
 
