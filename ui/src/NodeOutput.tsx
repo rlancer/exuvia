@@ -1120,7 +1120,7 @@ export function NodeChart({
       // Linked to a table: a selection on the chart picks the rows it shows.
       const brush = linked ? chartBrush(chart) : null;
       const spec = {
-        $schema: "https://vega.github.io/schema/vega-lite/v5.json",
+        $schema: "https://vega.github.io/schema/vega-lite/v6.json",
         width: "container",
         height: drawnHeight.current,
         autosize: { type: "fit", contains: "padding" },
