@@ -435,6 +435,10 @@ def test_mcp_organizes_groups_and_sharing_as_its_person(tmp_path):
         async def as_bob():
             async with http_client(f"{url}/mcp", bob) as c:
                 listing = json.loads(text(await c.call_tool("list_projects", {})))
+                # Alice made `a` (which confirmed it for her): Bob's agent confirms it for him (mcp_server.CONFIRM_TOOL).
+                unconfirmed = await call(c, "write_node", {"project": "a", "name": "nums", "kind": "python", "source": NODE})
+                for project in ("a", "solo"):
+                    await call(c, "confirm_project", {"project": project})
                 wrote = await call(c, "write_node", {"project": "a", "name": "nums", "kind": "python", "source": NODE})
                 rename = await call(c, "update_group", {"group": a["gid"], "name": "Mine"})
                 delete = await call(c, "delete_group", {"group": a["gid"]})
@@ -446,6 +450,7 @@ def test_mcp_organizes_groups_and_sharing_as_its_person(tmp_path):
 
         b = asyncio.run(as_bob())
         assert {p["id"] for p in b["listing"]["projects"]} == {"a", "solo"}  # a by the group, solo by general access
+        assert b["unconfirmed"][0] and b["unconfirmed"][1].startswith("CONFIRM_PROJECT")
         assert not b["wrote"][0]
         assert b["rename"][0] and "HTTP 403" in b["rename"][1] and "owner" in b["rename"][1]
         assert b["delete"][0] and "HTTP 403" in b["delete"][1]

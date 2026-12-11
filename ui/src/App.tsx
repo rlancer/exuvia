@@ -52,6 +52,8 @@ import { barLayout } from "./barLayout";
 import { format, landing, parse, routeOf, type Layout, type Mode, type Route } from "./route";
 import { movedFrom, oneOf, usePersisted } from "./ui/usePersisted";
 import { PresenceFaces } from "./PresenceFaces";
+import { AgentBusyDot, AgentWorking, useAgentBusy } from "./AgentWorking";
+import { NO_WORK, type AgentWork } from "./agentWork";
 import { onNode, others as othersOf, SESSION_ID, type PresenceSession } from "./presence";
 import { useAwake } from "./awake";
 import { shareProject } from "./share";
@@ -158,6 +160,8 @@ export function Workbench() {
   // The "timeline" events, per node: a run's posts are kept a moment after the run is seen to finish.
   const [posted, setPosted] = useState<Record<string, Posted>>({});
   const [flash, setFlash] = useState<Record<string, number>>({});
+  // What an outside agent (MCP) is doing here now (exuvia/agentwork.py): the workbench lights up while it works.
+  const [agentWork, setAgentWork] = useState<AgentWork>(NO_WORK);
   const [newOpen, setNewOpen] = useState(false);
   // The agent panel: as it was left, else open where there is room beside the graph.
   const [agentKept, setAgentKept] = usePersisted("exuvia-agent", () => (window.matchMedia("(min-width: 1101px)").matches ? "open" : "closed"), openClosed);
@@ -321,6 +325,8 @@ export function Workbench() {
         if (e.presence) setPresent(othersOf(e.presence));
       }
       if (e.type === "presence") setPresent(othersOf(e.sessions ?? []));
+      if (e.type === "agent_work" && e.work) setAgentWork(e.work);
+      if (e.type === "hello") setAgentWork(e.agent_work ?? NO_WORK);
     };
     const tick = setInterval(refreshSoon, 30_000); // keeps "next run in…" honest
     return () => {
@@ -375,9 +381,11 @@ export function Workbench() {
     if (layout === "notebook") goTo({ page: "notebook", node: selected });
     else if (parse(location.hash).page === "notebook") goTo({ page: "graph" });
   }, [mode, layout, selected]);
+  const agentBusy = useAgentBusy(agentWork);
   useEffect(() => {
-    if (project?.name) document.title = `${project.name} · exuvia`;
-  }, [project?.name]);
+    // A dot in the tab's title while an outside agent works here, as on the pill and the bar.
+    if (project?.name) document.title = `${agentBusy ? "● " : ""}${project.name} · exuvia`;
+  }, [project?.name, agentBusy]);
   // Once the first screen is drawn, the inspector's piece is fetched while the page is idle, so a node picked shows at once.
   const loaded = !!project;
   useEffect(() => {
@@ -416,6 +424,15 @@ export function Workbench() {
   const touch = useCallback((name: string) => {
     setFlash((f) => ({ ...f, [name]: Date.now() }));
   }, []);
+  // Each node an outside agent's call is on flashes as the call starts, on the canvas and in the notebook.
+  const agentSeen = useRef(new Set<number>());
+  useEffect(() => {
+    for (const call of agentWork.active) {
+      if (agentSeen.current.has(call.id)) continue;
+      agentSeen.current.add(call.id);
+      if (call.node && nodes.some((n) => n.name === call.node)) touch(call.node);
+    }
+  }, [agentWork, nodes, touch]);
 
   /** A file picked in the side panel's Files tab, opened where it is edited. */
   const openFile = (ref: FileRef) => {
@@ -740,6 +757,7 @@ export function Workbench() {
             {project?.name ?? "…"}
           </Brand>
           <HStack gap={1} vAlign="center">
+            <AgentBusyDot work={agentWork} busy={agentBusy} compact={compact} />
             <PresenceFaces others={present} />
             {canShare && (
               <Button
@@ -1165,6 +1183,7 @@ export function Workbench() {
           />
         </Suspense>
       )}
+      <AgentWorking work={agentWork} busy={agentBusy} project={project?.name ?? "this project"} />
       <Toasts />
     </div>
   );

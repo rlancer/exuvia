@@ -31,8 +31,9 @@ class EventBus:
 
     def publish(self, event: dict[str, Any]) -> None:
         """Safe to call from any thread."""
-        # Neither a log line, a view task nor who is here (presence.py) changes anything kept.
-        if event.get("type") not in ("log", "agent_event", "view_task", "presence"):
+        # Neither a log line, a view task, who is here (presence.py) nor what an
+        # outside agent is doing (agentwork.py) changes anything kept.
+        if event.get("type") not in ("log", "agent_event", "view_task", "presence", "agent_work"):
             self.version += 1
         if self._loop is None or self._loop.is_closed():
             return

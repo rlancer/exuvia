@@ -21,7 +21,8 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { VStack } from "@astryxdesign/core/VStack";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
-import { ApiError, groupApi, hubApi, PROJECT_ID, type GeneralAccess, type HubGroup, type HubListing, type HubProject } from "./api";
+import { ApiError, groupApi, hubApi, PROJECT_ID, type GeneralAccess, type HubGroup, type HubListing, type HubProject, type HubWorking } from "./api";
+import { AgentWorkingBadge } from "./AgentWorking";
 import { GroupDialog, GroupNameDialog, ProjectGroupDialog } from "./GroupDialog";
 import { notifyError } from "./toast";
 import { GENERAL_LABEL, ShareDialog } from "./ShareDialog";
@@ -62,6 +63,8 @@ type Listing = HubListing;
 type Filter = "all" | "mine" | "shared";
 
 // Owner, on a project someone else owns, is what an admin has: everything its owner can do.
+// How often the home page asks which projects an outside agent is working in (GET /api/working).
+const WORKING_POLL_MS = 5000;
 const ROLE_WORD = { viewer: "can view", editor: "can edit", owner: "can manage it" } as const;
 
 /** The project list's order, kept in this browser. */
@@ -139,6 +142,17 @@ export default function Hub() {
         }),
     [],
   );
+
+  // The projects an outside agent works in now (exuvia/agentwork.py), asked for every few seconds while the page shows.
+  const [working, setWorking] = useState<Record<string, HubWorking>>({});
+  useEffect(() => {
+    const ask = () => {
+      if (document.visibilityState === "visible") hubApi.working().then((w) => setWorking(w.working), () => {});
+    };
+    ask();
+    const t = setInterval(ask, WORKING_POLL_MS);
+    return () => clearInterval(t);
+  }, []);
 
   useEffect(() => {
     load();
@@ -256,6 +270,7 @@ export default function Hub() {
           <Text weight="semibold" maxLines={1}>
             {p.name || p.id}
           </Text>
+          {working[p.id] ? <AgentWorkingBadge working={working[p.id]} /> : null}
           {p.requests ? (
             <Tooltip content="People asking for access: open Share to answer">
               <Badge variant="info" label={`${p.requests} request${p.requests === 1 ? "" : "s"}`} />

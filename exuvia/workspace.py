@@ -62,6 +62,7 @@ from croniter import croniter
 
 from . import auth, envvars, mail
 from .artifacts import artifact_store, cache_limit
+from .agentwork import AgentWork
 from .events import EventBus
 from .presence import Presence
 from . import runners as runners_mod
@@ -152,6 +153,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         self.bus = EventBus()
         # Who has the workbench open, on which node (presence.py).
         self.presence = Presence(self.bus.publish)
+        # What an outside agent (MCP) is doing here right now (agentwork.py).
+        self.agent_work = AgentWork(self.bus.publish)
         # sql_tables' last answer, with the (bus version, params) it is for.
         self._sql_tables: tuple[tuple[int, str], list[dict[str, Any]]] | None = None
         self._sql_tables_lock = threading.Lock()

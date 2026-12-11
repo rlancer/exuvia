@@ -280,6 +280,115 @@ HUB_API_TOOLS = {"create_project", "fork_project", *(t["name"] for t in ORGANIZE
 # The hub's own tools that change nothing (the project tools': agent.READ_TOOLS).
 HUB_READ_TOOLS = {"list_projects", "list_people", "list_groups", "get_group", "get_project_sharing"}
 
+# Confirming the project. An agent on a whole hub picks the project itself, so
+# before its first change to one the hub makes it say which project that is
+# and hear the user agree: the change is refused (CONFIRM_PROJECT) until the
+# agent calls confirm_project with it. Reads need no confirmation. A confirmed
+# project stays so while the agent keeps working in it, and lapses after
+# CONFIRM_IDLE_S without a call there. Making a project (create_project,
+# fork_project) confirms the new one. An endpoint bound to one project
+# (``<hub>/p/<project>/mcp``, ``exuvia serve``, ``exuvia mcp DIR``) has nothing
+# to choose between and asks nothing.
+CONFIRM_IDLE_S = 1800.0
+CONFIRM_TOOL: dict[str, Any] = {
+    "name": "confirm_project",
+    "description": (
+        "Confirm the project you are about to change, once the user has agreed it is the one they mean. Every "
+        "change to a project on this hub (writing, deleting or running anything, its sharing) is refused with "
+        "CONFIRM_PROJECT until you call this with that project. Before you call it, tell the user the project's "
+        "name, id and workbench link (list_projects or the refusal gives them) and ask whether that is the project "
+        "they mean; never call it on their behalf without asking. Returns the project's name, id and link: "
+        "say them to the user again as you start. It lasts while you keep working in the project and lapses after "
+        f"{int(CONFIRM_IDLE_S // 60)} minutes without a call there."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {"project": {"type": "string", "description": "The project's id, as list_projects shows it."}},
+        "required": ["project"],
+        "additionalProperties": False,
+    },
+}
+HUB_TOOLS.insert(1, CONFIRM_TOOL)
+HUB_TOOL_NAMES = frozenset(t["name"] for t in HUB_TOOLS)
+# The hub tools that change a project (its group or who can open it): confirmed first, as project tools are.
+HUB_PROJECT_CHANGES = {"set_project_group", "set_project_member", "set_project_access"}
+
+
+def needs_confirm(name: str) -> bool:
+    """Whether hub tool ``name`` changes a project: a project tool that is
+    not read-only, or one of HUB_PROJECT_CHANGES."""
+    from .agent import READ_TOOLS
+
+    if name in HUB_PROJECT_CHANGES:
+        return True
+    return name not in READ_TOOLS and name not in PROJECT_FREE and name not in HUB_TOOL_NAMES and name != "guide"
+
+
+class Confirmed:
+    """The projects an agent has confirmed (confirm_project), by who it signs
+    in as (``who``: a person's name, "" for the API token or nobody), each
+    with when it was last confirmed or worked in. A relay (``exuvia mcp
+    --url``) is one agent's session and keeps its own; the hub's ``/mcp``
+    serves every client statelessly and keeps one per person, in the process."""
+
+    def __init__(self) -> None:
+        self._at: dict[tuple[str, str], float] = {}
+
+    def ok(self, who: str, project: str) -> bool:
+        import time
+
+        at = self._at.get((who, project))
+        return at is not None and time.monotonic() - at < CONFIRM_IDLE_S
+
+    def confirm(self, who: str, project: str) -> None:
+        """Confirmed now, or worked in now (which keeps it confirmed)."""
+        import time
+
+        now = time.monotonic()
+        self._at[(who, project)] = now
+        for k, at in list(self._at.items()):  # forget the lapsed
+            if now - at >= CONFIRM_IDLE_S:
+                del self._at[k]
+
+
+def unconfirmed(project: str, name: str, workbench: str, title: str | None = None) -> str:
+    """The refusal of a change to ``project`` the agent has not confirmed."""
+    called = f'"{title}" ({project})' if title and title != project else project
+    return (
+        f"CONFIRM_PROJECT: {name} would change project {called} on this hub, at {workbench}, and you have not "
+        "confirmed it is the project the user means. Nothing was changed. Tell the user that project's name, id and "
+        "link, ask whether it is the one they want you to work in, and wait for their answer. If they say yes, call "
+        f'confirm_project with project "{project}", then call {name} again. If they mean another project, work there '
+        "instead (list_projects shows them). Never confirm a project on the user's behalf."
+    )
+
+
+def confirm_answer(entry: dict[str, Any], workbench: str) -> str:
+    """confirm_project's answer: the project, from the hub's listing."""
+    out = {k: entry.get(k) for k in ("id", "name", "description", "nodes") if entry.get(k) not in (None, "")}
+    owner = entry.get("owner")
+    if isinstance(owner, dict) and owner.get("name"):
+        out["owner"] = owner["name"]
+    out["workbench"] = workbench
+    out["message"] = (
+        f"Confirmed: you may change {entry.get('name') or entry['id']} ({entry['id']}) while you keep working in it "
+        f"(it lapses after {int(CONFIRM_IDLE_S // 60)} minutes without a call there). Tell the user you are starting "
+        "in it, with its link: its workbench lights up while you work."
+    )
+    return json.dumps(out, indent=1)
+
+
+def made_project(name: str, ok: bool, text: str) -> str | None:
+    """The id of the project create_project or fork_project just made, if it did."""
+    if not ok or name not in ("create_project", "fork_project"):
+        return None
+    try:
+        answer = json.loads(text)
+    except ValueError:
+        return None
+    pid = answer.get("id") if isinstance(answer, dict) else None
+    return pid if isinstance(pid, str) else None
+
 
 def read_only(name: str) -> bool:
     """Whether tool ``name`` only reads, for MCP's ``readOnlyHint``: clients
@@ -520,6 +629,10 @@ def hub_instructions(url: str, projects: list[dict[str, Any]] | str) -> str:
         "works in. When neither says which project and the hub has more than one, ask the user which one "
         "(list its projects for them) before you call any project tool: never pick one yourself, and "
         "never the first one listed just because it is first. With exactly one project, use it. "
+        "Then confirm it: before your first change to a project (writing, deleting or running anything in it), "
+        "tell the user its name, id and workbench link, ask whether that is the project they mean, and once they "
+        "say yes call `confirm_project` with it. Until then every change there is refused with CONFIRM_PROJECT, "
+        "and reading is not. "
         "When the user asks, create_project makes a project and fork_project copies one's code into a new one. "
         "You can also organize the hub as the person you sign in as, when they ask: groups (list_groups, "
         "create_group, set_group_member, ...), which group a project is in (set_project_group) and who a project "
@@ -835,9 +948,13 @@ class HubBackend(_Relay):
 
     guide_tool = HUB_GUIDE_TOOL
 
-    def __init__(self, url: str, token: str | None = None):
+    def __init__(self, url: str, token: str | None = None, *, confirm: bool = True):
         super().__init__(url, token)
         self._project_tools: list[dict[str, Any]] | None = None
+        # This relay is one agent's session: the projects it confirmed (confirm_project).
+        # ``confirm`` false: every call stands alone (``exuvia tool``), and nothing is asked.
+        self.confirm = confirm
+        self.confirmed = Confirmed()
 
     async def start(self) -> None:
         from .remote import Unreachable
@@ -914,6 +1031,32 @@ class HubBackend(_Relay):
             return False, f"no project {project} on this hub: list_projects shows them"
         return True, r.json()["instructions"]
 
+    async def _entry(self, project: Any) -> dict[str, Any] | ToolResult:
+        """The hub's listing of ``project``, or a failed ToolResult saying why not."""
+        from .hub import PROJECT_ID
+
+        if not isinstance(project, str) or not PROJECT_ID.match(project):
+            return ToolResult(False, NO_PROJECT)
+        listing = await self._projects()
+        if isinstance(listing, ToolResult):
+            return listing
+        entry = next((p for p in listing.get("projects", []) if p.get("id") == project), None)
+        return entry if entry is not None else ToolResult(False, f"no project {project} on this hub: list_projects shows them")
+
+    async def _unconfirmed(self, name: str, project: Any) -> ToolResult | None:
+        """The refusal of ``name``'s change to ``project`` when it is not confirmed; None when it may go ahead."""
+        from .hub import PROJECT_ID
+
+        # An id that is not one is the call's own error to give (hub_api_call, NO_PROJECT).
+        if not self.confirm or not isinstance(project, str) or not PROJECT_ID.match(project):
+            return None
+        if self.confirmed.ok("", project):
+            return None
+        entry = await self._entry(project)
+        if isinstance(entry, ToolResult):
+            return entry
+        return ToolResult(False, unconfirmed(project, name, f"{self.url}/p/{project}/", entry.get("name")))
+
     async def call_tool(self, name: str, args: dict[str, Any]) -> tuple[bool, str] | ToolResult:
         import json
 
@@ -924,16 +1067,34 @@ class HubBackend(_Relay):
             if name == "list_projects":
                 listing = await self._projects()
                 return listing if isinstance(listing, ToolResult) else (True, json.dumps(listing, indent=1))
+            if name == "confirm_project":
+                entry = await self._entry(args.get("project"))
+                if isinstance(entry, ToolResult):
+                    return entry
+                self.confirmed.confirm("", entry["id"])
+                return True, confirm_answer(entry, f"{self.url}/p/{entry['id']}/")
             if name == "version":  # the hub's and this machine's
                 return await relay_version(await self._hub_about(), self.url, args)
             if name in PROJECT_FREE:  # the docs of this install, which may be a different version than the hub
                 return await project_free(name, args, "mcp", f"--url {self.url}")
             if name in HUB_API_TOOLS:
-                return await hub_api_call(name, args, self._api, self.url)
+                refused = await self._unconfirmed(name, args.get("project")) if name in HUB_PROJECT_CHANGES else None
+                if refused is not None:
+                    return refused
+                ok, text = await hub_api_call(name, args, self._api, self.url)
+                made = made_project(name, ok, text)
+                if made:  # a project the agent made is the one it means
+                    self.confirmed.confirm("", made)
+                return ok, text
             args = dict(args)
             project = args.pop("project", None)
             if not isinstance(project, str) or not PROJECT_ID.match(project):
                 return False, NO_PROJECT
+            if needs_confirm(name):
+                refused = await self._unconfirmed(name, project)
+                if refused is not None:
+                    return refused
+                self.confirmed.confirm("", project)  # still working in it: it stays confirmed
             r = await self._request("POST", f"{self.url}/p/{project}/api/tools/{name}", json=args, also=(404,))
         except Unreachable as e:  # from hub_api_call
             return ToolResult(False, self.unreachable(e), unreachable=True)
