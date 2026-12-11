@@ -1,0 +1,16 @@
+// The website's old address, https://exuvia.lobster.mp/, as a Worker of its
+// own that redirects each page to the same one on https://exuvia.run/.
+// Released versions of exuvia, their READMEs and the help videos name the old
+// address, so it has to keep answering.
+//
+// Deployed with the site: `mise run site-deploy`, and from main by
+// .github/workflows/deploy-site.yml.
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "exuvia-redirect",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-01",
+  "routes": [{ "pattern": "exuvia.lobster.mp", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false
+}

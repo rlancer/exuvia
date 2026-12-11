@@ -9,7 +9,7 @@
     "preview": "astro preview",
     "typecheck": "astro check",
     "capture": "bun tools/capture.mjs",
-    "deploy": "wrangler deploy"
+    "deploy": "wrangler deploy && wrangler deploy --config redirect/wrangler.jsonc"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.0",
