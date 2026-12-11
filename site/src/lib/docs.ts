@@ -20,7 +20,7 @@ import path from "node:path";
 import { Lexer, Marked, type Tokens } from "marked";
 import { codeFigure, escapeHtml, getHighlighter } from "./highlight";
 import { absolute, markdownPath, url } from "./paths";
-import { SITE } from "./project";
+import { RAW, SITE } from "./project";
 import { DEPLOY_TARGETS, EXAMPLE_HOSTNAME } from "./targets";
 import { CHANNEL, VIDEOS, isVideoName, videoList, watchUrl, type VideoName } from "./videos";
 
@@ -650,10 +650,10 @@ export function agentSetupPrompt(): string {
 export function agentDeployPrompt(): string {
   const prompt = checkPrompt(textBlock(DEPLOY.heading, DEPLOY.subheading));
   // The landing page fills in the reader's hostname and target by swapping these.
-  if (!prompt.includes(EXAMPLE_HOSTNAME) || !prompt.includes(`${SITE}/agent/deploy/${DEPLOY_TARGETS[0].id}.txt`)) {
+  if (!prompt.includes(EXAMPLE_HOSTNAME) || !prompt.includes(`${RAW}/agent/deploy/${DEPLOY_TARGETS[0].id}.txt`)) {
     throw new Error(
       `The README's deploy prompt must name the host ${EXAMPLE_HOSTNAME} and ` +
-        `${SITE}/agent/deploy/${DEPLOY_TARGETS[0].id}.txt: the landing page replaces them.`,
+        `${RAW}/agent/deploy/${DEPLOY_TARGETS[0].id}.txt: the landing page replaces them.`,
     );
   }
   return prompt;
@@ -663,7 +663,9 @@ export type AgentFile = { path: string; text: string };
 
 /**
  * The steps the prompts send an agent to, as plain text files under /agent/:
- * the setup steps as written, and the deploy steps once per target.
+ * the setup steps as written, and the deploy steps once per target. The
+ * prompts fetch them from the repository's copy (checkAgentMirror); the site
+ * serves them too, for copies of the prompt that name exuvia.run.
  */
 export function agentFiles(): AgentFile[] {
   const deploy = textBlock(DEPLOY.heading, DEPLOY.subheading, "agent/deploy/<target>.txt");
@@ -677,10 +679,10 @@ export function agentFiles(): AgentFile[] {
 }
 
 /**
- * The repository's copy of the agent files, under `agent/` at its root, for
- * networks that block this site: raw.githubusercontent.com/rlancer/exuvia/main/agent/setup.txt
- * is the same text as exuvia.run/agent/setup.txt. The build fails when the copy
- * differs from what the README makes; `bun run agent-mirror` rewrites it.
+ * The repository's copy of the agent files, under `agent/` at its root: what
+ * the prompts fetch, from raw.githubusercontent.com/rlancer/exuvia/main/agent/.
+ * The build fails when the copy differs from what the README makes;
+ * `bun run agent-mirror` rewrites it.
  */
 export function checkAgentMirror(files: AgentFile[]): void {
   const dir = path.join(SITE_ROOT, "..", "agent");
@@ -716,15 +718,21 @@ export function checkAgentMirror(files: AgentFile[]): void {
   }
 }
 
-/** Fails the build when a prompt sends the agent to a file under this site that the build does not make. */
+/** Fails the build when a prompt sends the agent to an agent file the build does not make. */
 function checkPrompt(prompt: string): string {
-  const site = SITE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const made = new Set([
     "/agent/setup.txt",
     ...DEPLOY_TARGETS.map((t) => `/agent/deploy/${t.id}.txt`),
   ]);
-  for (const m of prompt.matchAll(new RegExp(`${site}(/\\S*)`, "g"))) {
-    if (!made.has(m[1])) throw new Error(`A README prompt links to ${m[0]}, which the site does not serve.`);
+  for (const base of [SITE, RAW]) {
+    const at = base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    for (const m of prompt.matchAll(new RegExp(`${at}(/\\S*)`, "g"))) {
+      if (base === RAW && !m[1].startsWith("/agent/")) continue;
+      if (!made.has(m[1])) throw new Error(`A README prompt links to ${m[0]}, which the build does not make.`);
+    }
+  }
+  if (![...made].some((file) => prompt.includes(`${RAW}${file}`))) {
+    throw new Error("A README prompt must fetch its steps from the repository's copy (RAW in lib/project.ts).");
   }
   return prompt;
 }

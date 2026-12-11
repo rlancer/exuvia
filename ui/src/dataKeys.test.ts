@@ -16,7 +16,7 @@ describe("data API key handoff", () => {
     expect(p).toContain("Projects it reads: sales, crm.");
     expect(p).toContain('"sales".<node>');
     expect(p).toContain("Fetch https://hub.example.com/api/data/openapi.json (no key needed)");
-    expect(p).toContain("https://exuvia.run/docs/hub.md");
+    expect(p).toContain("https://raw.githubusercontent.com/rlancer/exuvia/main/README.md");
     expect(p).toMatch(/don't|out of code you commit/);
   });
 

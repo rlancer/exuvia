@@ -1139,6 +1139,8 @@ export interface About {
   changes_url: string | null;
   repo_url: string;
   docs_url: string;
+  /** The README on GitHub at this version's tag: the docs where a web filter blocks the docs site. */
+  readme_url: string;
   issues_url: string;
 }
 
