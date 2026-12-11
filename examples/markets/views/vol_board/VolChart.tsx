@@ -19,7 +19,7 @@ export function VolChart({ sector }: { sector: string }) {
     const result = embed(
       el.current,
       {
-        $schema: "https://vega.github.io/schema/vega-lite/v5.json",
+        $schema: "https://vega.github.io/schema/vega-lite/v6.json",
         width: "container",
         height: 260,
         data: { values: rows(q.data) },

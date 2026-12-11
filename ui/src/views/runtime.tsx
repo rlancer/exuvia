@@ -27,6 +27,7 @@ import {
 import { ViewError, createLoader, whereOf } from "./loader";
 import { consoleText } from "./console";
 import { runSteps } from "./script";
+import { onBundledVegaLite } from "./vegaSchema";
 import * as sdk from "./sdk";
 
 /** A module object an `import x from` / `import * as x from` both work with. */
@@ -51,7 +52,7 @@ interface Chart {
 let charts: Chart[] = [];
 
 const embed = (async (el: HTMLElement | string, spec: never, opts?: never) => {
-  const result = await vegaEmbed(el, spec, opts);
+  const result = await vegaEmbed(el, onBundledVegaLite(spec), opts);
   const node = typeof el === "string" ? document.querySelector(el) : el;
   if (node) charts = [...charts.filter((c) => c.el !== node && c.el.isConnected), { el: node, view: result.view, spec: result.spec, vgSpec: result.vgSpec }];
   return result;

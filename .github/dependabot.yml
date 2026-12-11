@@ -1,0 +1,18 @@
+# Dependabot: security updates only. The JavaScript projects (ui/, site/) are
+# managed by Bun, which Dependabot updates only when this file names the "bun"
+# ecosystem for them; without it every security update for them fails.
+# `open-pull-requests-limit: 0` turns routine version updates off and leaves
+# security updates on. The Python lockfile (uv) and GitHub Actions need no
+# entry for security updates.
+version: 2
+updates:
+  - package-ecosystem: "bun"
+    directory: "/ui"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
+  - package-ecosystem: "bun"
+    directory: "/site"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 0
