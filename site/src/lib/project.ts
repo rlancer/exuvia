@@ -9,3 +9,6 @@ export const PYPI = "https://pypi.org/project/exuvia/";
 export const SUMMARY =
   "exuvia turns an analysis into a graph of plain Python and SQL files, with per-node schedules, " +
   "stored outputs and an AI agent that works on the graph with you.";
+
+/** Where a security problem is reported privately: GitHub's private vulnerability reporting. */
+export const ADVISORY = `${GITHUB}/security/advisories/new`;
