@@ -27,14 +27,16 @@ import sqlite3
 import sys
 import tarfile
 import tempfile
+import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from . import envvars, locks
+from . import envvars, filestamp, locks
 from .artifacts import artifact_store
 from .db import HUB_STORES, database_url, shared_database
 from .pool import WarmPool
-from .project import VIEW_DIR, Project, clean_name
+from .project import VIEW_DIR, Project, clean_name, is_link
 from .store import Store, project_scope, stored_paths_at
 
 PROJECT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
@@ -148,7 +150,7 @@ class Hub:
         self._pool_started = False
         # Whether each project not loaded has a schedule, by the stamp of the
         # files that say (_has_schedule): loaded only when it does.
-        self._schedules: dict[str, tuple[tuple[Any, ...], bool]] = {}
+        self._schedules: dict[str, tuple[tuple[filestamp.Stamp, ...], bool]] = {}
         self._scanning: asyncio.Task[None] | None = None
 
     def start(self) -> None:
@@ -467,8 +469,6 @@ class Hub:
         read-only, and what revokes them: a share link (sharing.py) that
         expires in RENDER_LINK_SECONDS, revoked once the picture is taken.
         Without sharing (a hub with no auth), no headers are needed."""
-        import time
-
         if self.sharing is None:
             return {}, (lambda: None)
         row, token = self.sharing.create_link(project_id, RENDER_LINK_LABEL, time.time() + RENDER_LINK_SECONDS, by=None)
@@ -610,11 +610,13 @@ class Hub:
         for pid in project_ids:
             root = self.root / pid
             try:
+                now = time.time_ns()
                 stamp = _schedule_stamp(root)
                 kept = self._schedules.get(pid)
                 if kept is None or kept[0] != stamp:
                     kept = (stamp, any(n.schedule for n in Project(root).load().nodes.values()))
-                    self._schedules[pid] = kept
+                    if filestamp.settled(stamp, now):
+                        self._schedules[pid] = kept
                 if kept[1]:
                     out.add(pid)
             except Exception:  # noqa: BLE001 - see above
@@ -730,7 +732,7 @@ class Hub:
                 # nodes/ marks a project folder for restore(); it is added on its
                 # own because a project with no nodes has no file inside it.
                 tar.add(base / "nodes", arcname=f"{pid}/nodes", recursive=False)
-                for path in sorted(base.rglob("*")):
+                for path in sorted(_files_in(base)):
                     rel = path.relative_to(base)
                     if not path.is_file() or SKIP_DIRS & set(rel.parts):
                         continue
@@ -821,18 +823,16 @@ class Hub:
         return found
 
 
-def _schedule_stamp(root: Path) -> tuple[Any, ...]:
-    """(name, mtime, size, inode) of a project's node files and exuvia.json:
+def _schedule_stamp(root: Path) -> tuple[filestamp.Stamp, ...]:
+    """The stamp (filestamp.py) of a project's node files and exuvia.json:
     what says whether it has a schedule (Hub._with_schedules)."""
     out = []
     for p in (root / "exuvia.json", root / "nodes"):
         with contextlib.suppress(OSError):
-            st = p.stat()
-            out.append((p.name, st.st_mtime_ns, st.st_size, st.st_ino))
+            out.append(filestamp.stamp(str(p)))
     with contextlib.suppress(OSError), os.scandir(root / "nodes") as it:
         for e in it:
-            st = e.stat()
-            out.append((e.name, st.st_mtime_ns, st.st_size, st.st_ino))
+            out.append(filestamp.stamp(e.path))
     return tuple(sorted(out))
 
 
@@ -844,6 +844,14 @@ def warm_runners() -> int:
         return max(0, int(raw))
     except ValueError:
         raise ValueError(f"EXUVIA_HUB_WARM_RUNNERS must be a whole number, not {raw!r}") from None
+
+
+def _files_in(folder: Path) -> Iterator[Path]:
+    """Every file under ``folder``, without going through links to other folders."""
+    for dirpath, dirnames, filenames in os.walk(folder):
+        dirnames[:] = [d for d in dirnames if not is_link(os.path.join(dirpath, d))]
+        for name in filenames:
+            yield Path(dirpath, name)
 
 
 async def _remove_tree(path: Path) -> None:

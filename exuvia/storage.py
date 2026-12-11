@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any
 from . import partitioned
 from .artifacts import artifact_store, cache_limit
 from .db import SQLiteDatabase
+from .project import is_link
 
 if TYPE_CHECKING:
     from .workspace import Workspace
@@ -97,7 +98,8 @@ def _walk(path: Path, skip: set[str] | None = None) -> tuple[int, int, float]:
                 continue
             try:
                 if e.is_dir(follow_symlinks=False):
-                    stack.append(Path(e.path))
+                    if not is_link(e.path):  # a junction
+                        stack.append(Path(e.path))
                 elif e.is_file(follow_symlinks=False):
                     st = e.stat(follow_symlinks=False)
                     total += st.st_size

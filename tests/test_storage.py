@@ -7,7 +7,10 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from exuvia import partitioned as partitions
+from exuvia import storage
 from exuvia.server import create_app
+
+from links import link_folder
 
 
 def write(root: Path, rel: str, body: str) -> None:
@@ -88,3 +91,12 @@ def test_outputs_by_node_parquet_and_compaction(tmp_path, monkeypatch):
         assert s["database"]["bytes"] == keys["exuvia.db"]["bytes"] > 0
         assert s["database"]["rows"]["runs"] == 9
         assert s["remote"] == {"configured": False, "cache_limit": None, "uploaded": 0, "missing": 0}
+
+
+def test_a_folder_link_is_not_counted(tmp_path):
+    (tmp_path / "outside").mkdir()
+    (tmp_path / "outside" / "big.bin").write_bytes(b"x" * 1000)
+    (tmp_path / "p").mkdir()
+    (tmp_path / "p" / "kept.bin").write_bytes(b"x" * 10)
+    link_folder(tmp_path / "p" / "leaks", tmp_path / "outside")
+    assert storage._walk(tmp_path / "p")[:2] == (10, 1)

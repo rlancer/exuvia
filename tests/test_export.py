@@ -19,6 +19,8 @@ from exuvia import exports
 from exuvia.server import _needed_role, create_app
 from exuvia.workspace import Workspace
 
+from links import link_file, link_folder
+
 
 def write(root: Path, rel: str, body: str) -> None:
     p = root / rel
@@ -322,12 +324,14 @@ def test_code_archive_of_one_node_or_view(client):
 
 def test_code_archive_skips_symlinks_out_of_the_project(tmp_path):
     outside = tmp_path / "outside"
-    outside.mkdir()
-    (outside / "secret.py").write_text("TOKEN = 1\n")
+    for name in ("secret.py", "secret.md", "secret.sql"):
+        write(outside, name, "select 1 as token\n")
     root = tmp_path / "proj"
     write(root, "nodes/a.sql", "select 1 as x\n")
-    (root / "lib").mkdir(parents=True, exist_ok=True)
-    (root / "lib" / "leak.py").symlink_to(outside / "secret.py")
+    for folder, suffix in (("lib", "py"), ("docs", "md"), ("nodes", "sql")):
+        (root / folder).mkdir(exist_ok=True)
+        link_folder(root / folder / "leaks", outside)
+        link_file(root / folder / f"leak.{suffix}", outside / f"secret.{suffix}")
     ws = Workspace(root)
     body, _ = exports.code_archive(ws.project, ws.graph)
     names = zipfile.ZipFile(io.BytesIO(body)).namelist()

@@ -6,12 +6,14 @@ Needs a Chrome or Chromium binary, named by EXUVIA_TEST_CHROME (CI uses the
 runner's google-chrome), and the chart script the UI build writes
 (exuvia/static/chart/chart.js); skipped without them."""
 
+import contextlib
 import http.server
 import os
 import re
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 from pathlib import Path
@@ -65,6 +67,27 @@ SCHEME = """<!doctype html><meta charset="utf-8">
 <div data-view-phase="rendered" style="height:2000px"></div>
 """
 
+# Runs Chrome until this process closes the pipe to it, which its end does too, however it ends (a run
+# interrupted or killed, pytest-timeout's thread method): then Chrome is closed and its profile removed.
+KEEPER = """
+import os, shutil, signal, subprocess, sys, threading, time
+profile, *cmd = sys.argv[1:]
+chrome = subprocess.Popen(cmd, stdin=subprocess.DEVNULL)
+signal.signal(signal.SIGINT, signal.SIG_IGN)  # Ctrl-C ends the run, which closes the pipe
+def close():
+    os.read(0, 1)
+    if os.name == "nt":  # with its helpers: some outlive it by minutes there, and hold the profile
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(chrome.pid)], capture_output=True)
+    chrome.kill()
+threading.Thread(target=close, daemon=True).start()
+chrome.wait()
+for _ in range(120):  # a process on its way out still holds its files
+    shutil.rmtree(profile, ignore_errors=True)
+    if not os.path.exists(profile):
+        break
+    time.sleep(1)
+"""
+
 
 @pytest.fixture(scope="module")
 def chrome():
@@ -75,25 +98,27 @@ def chrome():
         pytest.skip("no Chrome to drive: EXUVIA_TEST_CHROME names one")
     profile = tempfile.mkdtemp(prefix="exuvia-chrome-")
     proc = subprocess.Popen(
-        [exe, "--headless", "--no-sandbox", "--disable-gpu", "--remote-debugging-port=0", f"--user-data-dir={profile}",
+        [sys.executable, "-c", KEEPER, profile,
+         exe, "--headless", "--no-sandbox", "--disable-gpu", "--remote-debugging-port=0", f"--user-data-dir={profile}",
          "about:blank"],
-        stderr=subprocess.PIPE, text=True,
+        stdin=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
     )
-    port = None
-    assert proc.stderr is not None
-    for line in proc.stderr:
-        m = re.search(r"DevTools listening on ws://[^:]+:(\d+)/", line)
-        if m:
-            port = m.group(1)
-            break
-    if port is None:
-        proc.kill()
-        pytest.skip(f"{exe} did not open its DevTools")
-    threading.Thread(target=proc.stderr.read, daemon=True).start()  # keep its pipe drained
-    yield f"http://127.0.0.1:{port}"
-    proc.kill()
-    proc.wait()
-    shutil.rmtree(profile, ignore_errors=True)
+    assert proc.stdin is not None and proc.stderr is not None
+    try:
+        port = None
+        for line in proc.stderr:
+            m = re.search(r"DevTools listening on ws://[^:]+:(\d+)/", line)
+            if m:
+                port = m.group(1)
+                break
+        if port is None:
+            pytest.skip(f"{exe} did not open its DevTools")
+        threading.Thread(target=proc.stderr.read, daemon=True).start()  # keep its pipe drained
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        proc.stdin.close()
+        with contextlib.suppress(subprocess.TimeoutExpired):  # Windows can take minutes to end a Chrome: left to the keeper
+            proc.wait(10)
 
 
 @pytest.fixture

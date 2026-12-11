@@ -100,10 +100,11 @@ def test_load_parses_again_only_when_a_file_it_reads_changed(tmp_path, monkeypat
     """Workspace loads the project at the start of every run, push, cascade
     and tick, on the event loop: an unchanged project costs a stat per file,
     and any change to a node, a helper, a view or exuvia.json is still seen.
-    A file changed within LOAD_SETTLE_NS is never trusted to its stamp."""
+    A file changed within SETTLE_NS is never trusted to its stamp."""
     import os
 
     import exuvia.project as project_mod
+    from exuvia import filestamp
 
     py(tmp_path, "a", body="from lib.util import one\n    return pd.DataFrame({'x': [one()]})")
     py(tmp_path, "b", params="a")
@@ -121,6 +122,8 @@ def test_load_parses_again_only_when_a_file_it_reads_changed(tmp_path, monkeypat
             os.utime(d, (old, old))
 
     age()
+    settle = filestamp.SETTLE_NS
+    monkeypatch.setattr(filestamp, "SETTLE_NS", -3600 * 10**9)  # age() cannot set when a file last changed
     g = p.load()
     assert p.load() is g  # nothing changed: the same graph, not parsed again
     parsed = []
@@ -143,9 +146,10 @@ def test_load_parses_again_only_when_a_file_it_reads_changed(tmp_path, monkeypat
     assert "b" not in p.load().nodes
     assert len(parsed) == 4
     # A file written just now is parsed again on every load until it settles.
+    monkeypatch.setattr(filestamp, "SETTLE_NS", settle)
     py(tmp_path, "c")
     assert p.load() is not p.load()
-    monkeypatch.setattr(project_mod, "LOAD_SETTLE_NS", 0)
+    monkeypatch.setattr(filestamp, "SETTLE_NS", -3600 * 10**9)
     assert p.load() is p.load()
 
 

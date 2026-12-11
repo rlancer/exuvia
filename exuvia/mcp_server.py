@@ -40,6 +40,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import shlex
 import sys
 from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
@@ -643,6 +645,18 @@ def hub_instructions(url: str, projects: list[dict[str, Any]] | str) -> str:
     )
 
 
+def shell_quote(path: str, windows: bool = os.name == "nt") -> str:
+    """``path`` as one word of a command for a person to paste. On Windows
+    that is in double quotes: PowerShell, cmd and Git Bash all take those, and
+    cmd passes single ones on as part of the path."""
+    if not windows:
+        return shlex.quote(path)
+    if "$" in path or "`" in path:  # expanded inside double quotes, except by cmd
+        return "'" + path.replace("'", "''") + "'"
+    # A closing \" would be read as a quote in the path (a drive's root, a share).
+    return f'"{path}\\"' if path.endswith("\\") else f'"{path}"'
+
+
 def secret_request_links(text: str, workbench: str | None, terminal: str) -> str:
     """A ``request_secret`` answer with where the user sets the value: the
     workbench's Environment dialog opened on it (``workbench``: the project's
@@ -787,9 +801,7 @@ class LocalBackend(Backend):
         if extra.get("images"):
             return tool_result(ok, text, extra)
         if ok and name == "request_secret":
-            import shlex
-
-            text = secret_request_links(text, None, shlex.quote(str(self.ws.project.root)))
+            text = secret_request_links(text, None, shell_quote(str(self.ws.project.root)))
         return ok, text
 
 

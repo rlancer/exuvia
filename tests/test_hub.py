@@ -3,6 +3,7 @@ host app drives (parameters, as-of runs, backfill, schedules set from the UI).""
 
 import io
 import json
+import tarfile
 import time
 from pathlib import Path
 
@@ -10,6 +11,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from exuvia.server import create_app, create_hub_app
+
+from links import link_folder
 
 PRICES = '''import exuvia
 
@@ -222,6 +225,19 @@ def test_export_and_restore_a_project_with_no_nodes(tmp_path, hub):
         assert snap["name"] == "Empty" and snap["nodes"] == []
 
 
+def test_export_leaves_out_what_a_folder_link_leads_to(tmp_path, hub):
+    assert hub.post("/api/projects", json={"id": "a"}).status_code == 200
+    (tmp_path / "outside").mkdir()
+    (tmp_path / "outside" / "secret.txt").write_text("s3cret")
+    folder = tmp_path / "hub" / "a"
+    (folder / "data").mkdir()
+    (folder / "data" / "kept.txt").write_text("kept")
+    link_folder(folder / "data" / "leaks", tmp_path / "outside")
+    with tarfile.open(fileobj=io.BytesIO(hub.get("/api/hub/export").content)) as tar:
+        names = tar.getnames()
+    assert "a/data/kept.txt" in names and not any("leaks" in n for n in names)
+
+
 def locked_rmtree(monkeypatch, name: str, times: float):
     """Make removing a folder called ``name`` leave a file behind ``times``
     times, as a file still open on Windows does."""
@@ -414,10 +430,10 @@ def test_the_ui_assets_are_cached_for_good_and_gzipped(tmp_path, monkeypatch):
     deploy shows; so is the views runtime, gzipped too."""
     fake_ui(tmp_path, monkeypatch)
     big = "export const x = 1;\n" * 5000
-    (tmp_path / "static" / "assets" / "index-abc.js").write_text(big, encoding="utf-8")
+    (tmp_path / "static" / "assets" / "index-abc.js").write_text(big, encoding="utf-8", newline="")
     (tmp_path / "static" / "assets" / "font-abc.woff2").write_bytes(b"\x00" * 2000)
     (tmp_path / "static" / "view-runtime").mkdir()
-    (tmp_path / "static" / "view-runtime" / "runtime.js").write_text(big, encoding="utf-8")
+    (tmp_path / "static" / "view-runtime" / "runtime.js").write_text(big, encoding="utf-8", newline="")
     year = "public, max-age=31536000, immutable"
     for is_hub in (False, True):
         app = create_hub_app(tmp_path / "hub", template(tmp_path)) if is_hub else create_app(template(tmp_path / "serve") / "dated")
@@ -522,8 +538,6 @@ def test_browser_auth_rejects_unknown_modes(tmp_path, monkeypatch):
 
 
 def test_export_carries_a_multi_output_but_not_its_extracted_parts(tmp_path, hub):
-    import tarfile
-
     hub.post("/api/projects", json={"id": "mo", "name": "Multi"})
     hub.put(
         "/p/mo/api/nodes/fit",

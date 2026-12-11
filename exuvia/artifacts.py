@@ -568,7 +568,8 @@ class S3Store:
         try:
             for attempt in range(PART_RETRIES + 1):
                 try:
-                    with open(path, "r+b") as out:
+                    # A small buffer: Python 3.14's default is 128 KB, for each part in flight.
+                    with open(path, "r+b", buffering=8 * 1024) as out:
                         out.seek(first)
                         self._get_part(key, url, first, last, size, out, stop)
                     return
