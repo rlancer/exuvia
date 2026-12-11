@@ -2,7 +2,8 @@ name: Deploy exuvia site
 
 # site/ (landing page + docs portal) → the `exuvia-site` Cloudflare Worker
 # (static assets, site/wrangler.jsonc) on its custom domain,
-# https://exuvia.run/.
+# https://exuvia.run/, and site/redirect/ → the `exuvia-redirect` Worker, which
+# sends the old address, https://exuvia.lobster.mp/, there.
 #   main     → production: `wrangler deploy` makes the build live.
 #   branches → `wrangler versions upload`: a version with its own preview URL
 #              on workers.dev (in the job summary) that takes no production
@@ -14,9 +15,9 @@ name: Deploy exuvia site
 # as well as its deploy.
 #
 # Secrets (environments `production` and `development`):
-#   CLOUDFLARE_ACCOUNT_ID  the account that owns the exuvia.run zone
+#   CLOUDFLARE_ACCOUNT_ID  the account that owns both zones
 #   CLOUDFLARE_API_TOKEN   Account › Workers Scripts: Edit, and on the
-#                          exuvia.run zone: Workers Routes: Edit, DNS: Edit
+#                          exuvia.run and lobster.mp zones: Workers Routes: Edit, DNS: Edit
 #                          (the custom domain's DNS record)
 
 on:
@@ -76,18 +77,25 @@ jobs:
         if: github.ref == 'refs/heads/main'
         run: bun run wrangler deploy --message "exuvia site ${GITHUB_SHA::7}"
 
+      - name: Deploy the old address's redirect
+        if: github.ref == 'refs/heads/main'
+        run: bun run wrangler deploy --config redirect/wrangler.jsonc --message "exuvia redirect ${GITHUB_SHA::7}"
+
       # A new custom domain's certificate can take a little while to issue
       # (curl fails the TLS handshake until it does), so retry.
       - name: Check production
         if: github.ref == 'refs/heads/main'
         run: |
           echo "Deployed: $PRODUCTION_URL/" | tee -a "$GITHUB_STEP_SUMMARY"
-          for _ in $(seq 1 24); do
-            code=$(curl -s -o /dev/null -w '%{http_code}' "$PRODUCTION_URL/docs/getting-started/" || true)
-            [ "$code" = "200" ] && exit 0
-            sleep 5
+          # The old address is followed to the page it redirects to.
+          for url in "$PRODUCTION_URL" https://exuvia.lobster.mp; do
+            for _ in $(seq 1 24); do
+              code=$(curl -sL -o /dev/null -w '%{http_code}' "$url/docs/getting-started/" || true)
+              [ "$code" = "200" ] && continue 2
+              sleep 5
+            done
+            echo "$url did not answer 200 (last status $code)"; exit 1
           done
-          echo "$PRODUCTION_URL did not answer 200 (last status $code)"; exit 1
 
       # The alias is the branch name made DNS-safe, so each branch keeps one
       # stable preview URL across pushes.
