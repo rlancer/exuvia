@@ -1,0 +1,55 @@
+---
+// A page of plain prose: About, Privacy, Security. The heading, a line on
+// when it was last changed, and the text, at a width that reads well.
+import Base from "./Base.astro";
+
+interface Props {
+  title: string;
+  description: string;
+  /** When the text last changed in substance, as YYYY-MM-DD. */
+  updated?: string;
+}
+
+const { title, description, updated } = Astro.props;
+---
+
+<Base title={`${title} | exuvia`} description={description} kind="article">
+  <article class="wrap plain">
+    <h1>{title}</h1>
+    {updated && <p class="updated">Last updated <time datetime={updated}>{updated}</time></p>}
+    <slot />
+  </article>
+</Base>
+
+<style>
+  .plain {
+    max-width: 46rem;
+    padding-block: clamp(3rem, 10vw, 6rem);
+  }
+  h1 {
+    font-size: var(--step-3);
+  }
+  .updated {
+    margin-top: 0.5rem;
+    color: var(--muted);
+    font-size: var(--step--1);
+  }
+  .plain :global(h2) {
+    margin-top: 2.5rem;
+    font-size: var(--step-1);
+  }
+  .plain :global(p),
+  .plain :global(ul) {
+    margin-top: 1rem;
+  }
+  .plain :global(ul) {
+    padding-left: 1.25rem;
+  }
+  .plain :global(li + li) {
+    margin-top: 0.4rem;
+  }
+  .plain :global(code) {
+    font-family: var(--mono);
+    font-size: 0.9em;
+  }
+</style>

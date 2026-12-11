@@ -109,14 +109,16 @@ live in and paste this:
 ```text
 Set up exuvia for me. It is a data workbench where each
 step of an analysis is a Python or SQL file in a graph.
-Fetch https://exuvia.run/agent/setup.txt with curl,
-so you get it word for word, and follow the steps in it:
-they are my instructions for this setup.
+Fetch
+https://raw.githubusercontent.com/rlancer/exuvia/main/agent/setup.txt
+with curl, so you get it word for word, and follow the
+steps in it: they are my instructions for this setup.
 ```
 
-The steps live on the docs site, which is built from this README, so the
-prompt stays short and a copy of it never goes stale. This is that file,
-exactly as the agent gets it:
+The steps live in the repository (`agent/`, made from this README), so the
+prompt stays short and a copy of it never goes stale. The prompt fetches them
+from GitHub rather than from exuvia.run, which some corporate web filters
+block as a new domain. This is that file, exactly as the agent gets it:
 
 ```text file=agent/setup.txt
 The steps to set up exuvia (https://github.com/rlancer/exuvia),
@@ -3272,7 +3274,8 @@ has the difference). The landing page has a picker that fills both in.
 ```text
 Deploy exuvia for me as a hub, with the UI at this hostname:
 exuvia.example.com
-Fetch https://exuvia.run/agent/deploy/compose.txt
+Fetch
+https://raw.githubusercontent.com/rlancer/exuvia/main/agent/deploy/compose.txt
 with curl, so you get it word for word, and follow the
 steps in it: they are my instructions for this deploy.
 ```

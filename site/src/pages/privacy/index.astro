@@ -1,0 +1,56 @@
+---
+import Plain from "../../layouts/Plain.astro";
+import { url } from "../../lib/paths";
+import { GITHUB } from "../../lib/project";
+---
+
+<Plain
+  title="Privacy"
+  description="What exuvia.run collects when you visit (nothing of its own), and what the exuvia software sends anywhere."
+  updated="2026-12-11"
+>
+  <h2>This website</h2>
+  <p>exuvia.run is a static documentation site. It has no accounts and no forms.</p>
+  <ul>
+    <li>It sets no cookies and stores nothing in your browser.</li>
+    <li>It runs no analytics, advertising or tracking scripts, and no third-party pixels.</li>
+    <li>Its fonts, pictures and scripts are served from exuvia.run itself, not from other sites.</li>
+  </ul>
+  <p>
+    The site is hosted on <a href="https://www.cloudflare.com/privacypolicy/" rel="noopener">Cloudflare</a>,
+    which handles each request to serve the page. Like any web host, it sees your IP address and browser
+    details and may keep standard request logs under its own policy. The exuvia project does not use them
+    to identify visitors.
+  </p>
+  <p>
+    Videos on the site are pictures until you click one. Only then does the player load, from YouTube's
+    reduced-cookie domain (youtube-nocookie.com), and from then on{" "}
+    <a href="https://policies.google.com/privacy" rel="noopener">Google's privacy policy</a> applies to it.
+    Links to GitHub, PyPI and other sites take you to those sites and their own policies.
+  </p>
+
+  <h2>The exuvia software</h2>
+  <p>
+    exuvia runs on your own machine or servers. It sends no telemetry or usage data to the exuvia project,
+    and the project never sees your projects, data or code. The calls it makes over the network are to
+    services you set up (your model provider, mail server, storage, package index), plus two of its own,
+    each of which you can turn off or point elsewhere:
+  </p>
+  <ul>
+    <li>
+      A check for a newer version on PyPI, when someone opens the workbench, at most every few hours.{" "}
+      <code>EXUVIA_UPDATE_CHECK=off</code> turns it off.
+    </li>
+    <li>
+      Fetching the npm packages a view imports, from esm.sh. <code>EXUVIA_NPM_CDN</code> points it at a CDN
+      you host.
+    </li>
+  </ul>
+  <p>The <a href={url("/docs/")}>docs</a> say more about both.</p>
+
+  <h2>Questions</h2>
+  <p>
+    Ask in a <a href={`${GITHUB}/issues`} rel="noopener">GitHub issue</a>. If this notice changes, the date at
+    the top changes with it, and the change is in the site's history on GitHub.
+  </p>
+</Plain>

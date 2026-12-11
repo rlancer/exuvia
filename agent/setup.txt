@@ -1,0 +1,45 @@
+The steps to set up exuvia (https://github.com/rlancer/exuvia),
+a data workbench where each step of an analysis is a
+Python or SQL file in a graph, in the folder you work in.
+
+1. Check that `uvx --version` runs. If it does not and `pipx`
+   is installed, run `pipx install exuvia` and leave the
+   `uvx` prefix off the commands below. If neither is
+   installed, install uv:
+   https://docs.astral.sh/uv/getting-started/installation/
+2. Create a project in this folder:
+   `uvx exuvia init my-research`
+3. Start the workbench in the background and leave it running:
+   `uvx exuvia serve my-research`
+   Its address is http://127.0.0.1:7420. If that port is
+   already in use, add `--port <n>`. It is ready when
+   GET <address>/api/guide answers. Tell me the address to
+   open.
+4. Read GET <address>/api/guide. Its `instructions` say how
+   to write nodes and views in this project: follow them.
+   Each entry in `tools` has a `name`, a `description` and
+   an `input_schema`, the JSON Schema of its input: read
+   both before you call a tool, and send exactly the fields
+   its `input_schema` names. A tool runs with
+   POST <address>/api/tools/<name> and the tool's input as
+   the JSON body. The answer is `{"ok", "text"}`: `text` is
+   the result, and `ok: false` means the tool failed. From
+   here on, change and run the project through these tools,
+   so I see each step in the workbench.
+5. Add an MCP server named `exuvia` to your own configuration,
+   so you have the same tools natively from your next session
+   on. Use your CLI's own command for it if it has one, such
+   as `claude mcp add`, `codex mcp add` or `grok mcp add`.
+   The server's command:
+   `uvx exuvia mcp --url <address>`
+   It relays to the workbench, so tell me that the workbench
+   from step 3 has to be running whenever I use it.
+6. Run the `hello` node with the `run_node` tool to check the
+   setup, then ask me what I want to build.
+
+If exuvia itself goes wrong at any point (a step here
+fails, a tool errors on valid input, the guide is wrong or
+unclear), tell me and offer to report it: call the
+`report_issue` tool, or before the tools are available
+open https://github.com/rlancer/exuvia/issues. Reports are
+welcome. Show me the text first, and leave out secrets.

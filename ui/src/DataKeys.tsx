@@ -29,9 +29,14 @@ function Note({ children }: { children: ReactNode }) {
   );
 }
 
-/** The data API's section of the docs, and the same page as Markdown for an agent. */
+/**
+ * The data API's section of the docs, and the same section in the README on
+ * GitHub (for a network whose web filter blocks the docs site). An agent gets
+ * the README raw, as Markdown.
+ */
 const DOCS = "https://exuvia.run/docs/hub/#data-api-read-only-keys-for-your-own-apps";
-const DOCS_MD = "https://exuvia.run/docs/hub.md";
+const DOCS_GITHUB = "https://github.com/rlancer/exuvia/blob/main/README.md#data-api-read-only-keys-for-your-own-apps";
+const DOCS_MD = "https://raw.githubusercontent.com/rlancer/exuvia/main/README.md";
 
 /** The data API's own OpenAPI spec on the hub at `origin`: the routes a key can use, read with no key. */
 export const specUrl = (origin: string) => `${origin}/api/data/openapi.json`;
@@ -170,6 +175,9 @@ export function DataKeysDialog(props: { onClose: () => void }) {
         <HStack gap={4} wrap="wrap">
           <Link isExternalLink href={DOCS}>
             Data API docs
+          </Link>
+          <Link isExternalLink href={DOCS_GITHUB}>
+            On GitHub
           </Link>
           <Link isExternalLink href={specUrl(location.origin)}>
             OpenAPI spec
