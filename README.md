@@ -3040,6 +3040,12 @@ credentials is a boundary they don't cross:
   role out of reach of pods: IMDSv2 with a hop limit of 1
   (`HttpPutResponseHopLimit`) stops a container from fetching it.
 - **On ECS**, give the task role to the hub's task only.
+- **On Docker Swarm**, deploy `deploy/swarm-executor.yaml` beside
+  `swarm.yaml` ([Compose, Swarm and Kubernetes](#compose-swarm-and-kubernetes)):
+  nodes run in an `executor` service, and a Swarm secret reaches only the
+  services that list it, so give the bucket's keys to the hub alone. On
+  EC2, the instance profile is the one credential a secret can't fence
+  off; the file's comments say where to keep it.
 - **On EC2 with nodes in containers**, set the same hop limit of 1, so
   only processes on the host itself, not in a container, reach the
   instance profile.
@@ -3232,6 +3238,25 @@ agent's API key, one project at `/` instead of a hub, a hostname with TLS
 (an Ingress on Kubernetes, Traefik labels on Swarm, Caddy or Traefik on
 Compose), and on Swarm the
 secrets, the volume's node and stop-first updates.
+
+**Nodes away from the hub's credentials, on Swarm.** On the hub above, node
+code runs in the hub's container as its user, so it can read whatever the
+hub can: its secrets, its `/data`, the instance role. `deploy/swarm-executor.yaml`
+adds an `executor` service (the same image) that runs every node instead,
+with none of the hub's secrets and no volume, and points the hub at it.
+Deploy it with `swarm.yaml`, after creating its token:
+
+```bash
+curl -O https://raw.githubusercontent.com/rlancer/exuvia/main/deploy/swarm-executor.yaml
+openssl rand -hex 32 | docker secret create exuvia_executor_token -
+docker stack deploy -c swarm.yaml -c swarm-executor.yaml --detach=false exuvia
+```
+
+The executor keeps each run's state in memory, so it runs as one task;
+`EXUVIA_MAX_PARALLEL` sets how many nodes it runs at once. The file's
+comments cover the bucket's keys as hub-only secrets and the instance
+role. CI deploys the two files together and runs a node that checks it sees
+none of the hub's secrets or data.
 
 ### Hand it to an agent
 

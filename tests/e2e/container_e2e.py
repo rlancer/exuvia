@@ -30,6 +30,9 @@ Environment:
     E2E_IMAGE          image tag to build / use (default: exuvia:e2e)
     E2E_SKIP_BUILD     1: use E2E_IMAGE as it is, don't build it
     E2E_RUN_TIMEOUT    seconds a run may take (default: 180)
+    E2E_SEPARATE_EXECUTOR  1 (URL mode): the hub runs its nodes on an executor
+                       of their own (deploy/swarm-executor.yaml); check that
+                       node code there sees none of the hub's secrets or data
 
 In container mode the container is always removed, and its logs are printed
 when a step fails. Not collected by ``pytest`` (no ``test_`` prefix).
@@ -264,6 +267,33 @@ def exercise(http: Http, demo: str, scratch: str, from_template: bool) -> None:
     check(scratch not in ids and demo in ids, "the scratch project is gone", ids)
 
 
+ISOLATION_PROBE = """import exuvia
+
+
+@exuvia.node()
+def probe():
+    import os
+    import pandas as pd
+
+    secrets = sorted(os.listdir("/run/secrets")) if os.path.isdir("/run/secrets") else []
+    data = sorted(os.listdir("/data")) if os.path.isdir("/data") else []
+    return pd.DataFrame([{"secrets": ",".join(secrets), "data": ",".join(data)}])
+"""
+
+
+def check_separate_executor(http: Http, pid: str) -> None:
+    """A node run on the hub's own executor (deploy/swarm-executor.yaml) sees
+    the executor's container: its token secret and nothing of the hub's, not
+    the API token, not the hub's /data. Run on the hub, the same node would
+    list the hub's secrets and its projects."""
+    http.json("POST", "/api/projects", {"id": pid, "name": "Isolation probe"})
+    http.json("PUT", f"/p/{pid}/api/nodes/probe", {"source": ISOLATION_PROBE, "kind": "python"})
+    run = http.json("POST", f"/p/{pid}/api/nodes/probe/run", {"wait": RUN_TIMEOUT}, timeout=RUN_TIMEOUT + 30)
+    check(run["ok"] is True, "the isolation probe ran", run)
+    seen = run["head"][0]
+    check(seen == {"secrets": "exuvia_executor_token", "data": ""}, "node code on the executor sees none of the hub's secrets or data", seen)
+
+
 def check_health(health: dict[str, Any]) -> None:
     check(health.get("ok") is True and health.get("mode") == "hub", "/healthz answers in hub mode", health)
 
@@ -271,7 +301,7 @@ def check_health(health: dict[str, Any]) -> None:
 def run_against_url(url: str) -> bool:
     http = Http(url, os.environ.get("E2E_TOKEN"))
     suffix = uuid.uuid4().hex[:6]
-    demo, scratch = f"e2e-demo-{suffix}", f"e2e-scratch-{suffix}"
+    demo, scratch, probe = f"e2e-demo-{suffix}", f"e2e-scratch-{suffix}", f"e2e-probe-{suffix}"
     log(f"testing the hub at {url}")
     try:
         check_health(wait_healthy(http))
@@ -279,12 +309,14 @@ def run_against_url(url: str) -> bool:
         if http.token:
             check(status == 401, "the API refuses a request without the token", status)
         exercise(http, demo, scratch, from_template=False)
+        if os.environ.get("E2E_SEPARATE_EXECUTOR") == "1":
+            check_separate_executor(http, probe)
         return True
     except Exception as e:  # noqa: BLE001 -- report any failure, then clean up
         log(f"FAILED: {type(e).__name__}: {e}")
         return False
     finally:
-        for pid in (demo, scratch):  # leave a long-lived hub as it was
+        for pid in (demo, scratch, probe):  # leave a long-lived hub as it was
             try:
                 http.request("DELETE", f"/api/projects/{pid}")
             except OSError:
