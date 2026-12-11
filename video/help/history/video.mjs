@@ -8,7 +8,7 @@ import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-const DOCS = "exuvia.lobster.mp/docs/execution-model";
+const DOCS = "exuvia.run/docs/execution-model";
 const APP = "http://127.0.0.1:7420/";
 
 export default async function film(s, { stage }) {

@@ -151,7 +151,7 @@ export function HelpMenu(props: { onCommands?: () => void } = {}) {
             </>
           )}
           <VStack as="nav" gap={1.5}>
-            <Link isExternalLink href={info?.docs_url ?? "https://exuvia.lobster.mp/"}>
+            <Link isExternalLink href={info?.docs_url ?? "https://exuvia.run/"}>
               Documentation
             </Link>
             <Link isExternalLink href={info?.issues_url ?? "https://github.com/rlancer/exuvia/issues"}>

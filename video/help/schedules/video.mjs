@@ -14,7 +14,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-const DOCS = "exuvia.lobster.mp/docs/run-parameters";
+const DOCS = "exuvia.run/docs/run-parameters";
 const APP = "http://127.0.0.1:7420/";
 // A fixed fortnight: well after fx's START and before any day this is recorded on.
 const DAY = "2026-11-20";

@@ -65,7 +65,7 @@ REPO = Path(__file__).resolve().parents[2]
 README = REPO / "README.md"
 PROJECT = "my-research"
 PORTS = range(7420, 7440)
-SITE_STEPS = "https://exuvia.lobster.mp/agent/setup.txt"
+SITE_STEPS = "https://exuvia.run/agent/setup.txt"
 
 ANALYSIS_PROMPT = (
     "Use exuvia to build a simple analysis in my-research: make up a year of "

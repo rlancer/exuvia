@@ -13,7 +13,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-const DOCS = "exuvia.lobster.mp/docs/views";
+const DOCS = "exuvia.run/docs/views";
 const APP = "http://127.0.0.1:7420/";
 const PROMPT = "Make a view called signups: daily sign-ups per plan as a line chart, with the number of accounts waiting in the queue as a big number above it.";
 // The default model wrote a broken view in four takes out of four (rlancer/exuvia#266);

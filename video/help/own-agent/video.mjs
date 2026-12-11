@@ -11,13 +11,13 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const DOCS = "exuvia.lobster.mp/docs/agent-setup";
+const DOCS = "exuvia.run/docs/agent-setup";
 const APP = "http://127.0.0.1:7420/";
 
 // The prompt as the README has it, word for word.
 const SETUP = `Set up exuvia for me. It is a data workbench where each
 step of an analysis is a Python or SQL file in a graph.
-Fetch https://exuvia.lobster.mp/agent/setup.txt with curl,
+Fetch https://exuvia.run/agent/setup.txt with curl,
 so you get it word for word, and follow the steps in it:
 they are my instructions for this setup.`;
 const ASK = "Add a node with a year of made-up daily temperatures for three cities, and a SQL node with each city's monthly average. Run them.";
@@ -187,7 +187,7 @@ export default async function film(s, { stage }) {
     await s.wait(1.5);
   });
 
-  const end = await s.card({ kicker: "exuvia docs", title: "Where to go next", url: "exuvia.lobster.mp/docs/mcp" });
+  const end = await s.card({ kicker: "exuvia docs", title: "Where to go next", url: "exuvia.run/docs/mcp" });
   await s.show(end);
   await s.beat("outro");
 }

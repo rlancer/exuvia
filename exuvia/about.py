@@ -33,7 +33,7 @@ from . import __version__
 PYPI_URL = "https://pypi.org/pypi/exuvia/json"
 REPO_URL = "https://github.com/rlancer/exuvia"
 IMAGE = "ghcr.io/rlancer/exuvia"
-DOCS_URL = "https://exuvia.lobster.mp/"
+DOCS_URL = "https://exuvia.run/"
 CHECK_EVERY = 6 * 3600  # seconds between checks that answered
 RETRY_AFTER = 15 * 60  # seconds before a failed check is tried again
 REFRESH_MIN = 60  # "Check again" asks PyPI at most this often

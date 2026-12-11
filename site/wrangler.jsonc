@@ -1,5 +1,5 @@
 // The exuvia website as a Cloudflare Worker with static assets, served at
-// https://exuvia.lobster.mp/ (a Workers custom domain: wrangler creates its
+// https://exuvia.run/ (a Workers custom domain: wrangler creates its
 // DNS record and certificate on deploy). The site is built for the root of
 // that host, so the assets directory is Astro's output as it is.
 //
@@ -18,8 +18,13 @@
     // A miss gets the site's own 404.html, with status 404.
     "not_found_handling": "404-page"
   },
-  "routes": [{ "pattern": "exuvia.lobster.mp", "custom_domain": true }],
-  // Production is exuvia.lobster.mp only. Branch builds upload a version with
+  // Every address of the site is listed here: a deploy detaches any custom
+  // domain of the Worker that is not (one added in the dashboard or by API).
+  "routes": [
+    { "pattern": "exuvia.run", "custom_domain": true },
+    { "pattern": "www.exuvia.run", "custom_domain": true }
+  ],
+  // Production is exuvia.run (and www) only. Branch builds upload a version with
   // a preview URL on workers.dev (`wrangler versions upload --preview-alias`)
   // that never takes production traffic.
   "workers_dev": false,

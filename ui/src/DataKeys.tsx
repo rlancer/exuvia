@@ -30,8 +30,8 @@ function Note({ children }: { children: ReactNode }) {
 }
 
 /** The data API's section of the docs, and the same page as Markdown for an agent. */
-const DOCS = "https://exuvia.lobster.mp/docs/hub/#data-api-read-only-keys-for-your-own-apps";
-const DOCS_MD = "https://exuvia.lobster.mp/docs/hub.md";
+const DOCS = "https://exuvia.run/docs/hub/#data-api-read-only-keys-for-your-own-apps";
+const DOCS_MD = "https://exuvia.run/docs/hub.md";
 
 /** The data API's own OpenAPI spec on the hub at `origin`: the routes a key can use, read with no key. */
 export const specUrl = (origin: string) => `${origin}/api/data/openapi.json`;
