@@ -154,6 +154,9 @@ export function HelpMenu(props: { onCommands?: () => void } = {}) {
             <Link isExternalLink href={info?.docs_url ?? "https://exuvia.run/"}>
               Documentation
             </Link>
+            <Link isExternalLink href={info?.readme_url ?? "https://github.com/rlancer/exuvia/blob/main/README.md"}>
+              Documentation on GitHub
+            </Link>
             <Link isExternalLink href={info?.issues_url ?? "https://github.com/rlancer/exuvia/issues"}>
               Report an issue
             </Link>

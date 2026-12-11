@@ -126,6 +126,14 @@ def test_a_development_build_is_not_compared(clean, monkeypatch):
     assert not clean
 
 
+def test_the_docs_on_github_match_the_version(monkeypatch):
+    """The README at the release's tag, for a network that blocks the docs site;
+    main for a development build, which has no tag."""
+    assert run(about.about())["readme_url"] == "https://github.com/rlancer/exuvia/blob/v0.3.5/README.md"
+    monkeypatch.setattr(about, "__version__", "0.3.6.dev2+g1a2b3c")
+    assert run(about.about())["readme_url"] == "https://github.com/rlancer/exuvia/blob/main/README.md"
+
+
 def test_the_endpoint_on_serve_and_hub(tmp_path, monkeypatch):
     monkeypatch.setattr(about, "install_kind", lambda: "uvx")
     with TestClient(create_app(tmp_path / "p")) as client:
