@@ -213,6 +213,11 @@ def _bucket_credentials() -> dict[str, Any]:
         method = store.credentials.method if store is not None else ""
     except (ArtifactStoreError, ValueError) as e:
         return _item("Bucket credentials", None, f"none: {e}", is_set=False)
+    if method == "proxy":
+        return _item(
+            "Bucket credentials", "EXUVIA_S3_SIGNING", "none in this server: the signing proxy at EXUVIA_S3_ENDPOINT "
+            "holds them and signs each request", is_set=True,
+        )
     return _item(
         "Bucket credentials", None, _CREDENTIAL_SOURCES.get(method, method), is_set=True,
         note="Found by botocore's standard chain; temporary ones are refreshed before they expire. "

@@ -23,6 +23,10 @@ Objects are keyed ``<prefix><project>/<node>/<digest>.<ext>``. Configuration:
                             configured with (AWS_DEFAULT_REGION, the profile),
                             then us-east-1 (R2: auto)
     EXUVIA_S3_ADDRESSING    path (default) or virtual (bucket in the host name)
+    EXUVIA_S3_SIGNING       hub (default): the hub signs each request with the
+                            credentials below; proxy: EXUVIA_S3_ENDPOINT is a
+                            signing proxy that holds them, and the hub sends
+                            requests unsigned (``ProxySigning``)
     EXUVIA_ARTIFACT_CACHE_MB  how much of each project's outputs the local
                             cache keeps (default: all of them); see trim_cache
 
@@ -38,6 +42,12 @@ the keys of that moment. A request S3 refuses for its credentials (an expired
 token, an unknown key) makes the chain run again and is sent once more.
 ``CREDENTIAL_ENV`` names every variable that leads to them; node processes
 start without those when a bucket is configured (pool.node_environ).
+
+With ``EXUVIA_S3_SIGNING=proxy`` the hub has no credentials at all and never
+looks for any: ``EXUVIA_S3_ENDPOINT`` is a proxy that holds them, limits what
+may be asked and signs each request before passing it on to S3. The hub sends
+each request with its ``x-amz-content-sha256`` and ``x-amz-date`` and no
+``Authorization``.
 
 Requests are signed with AWS Signature Version 4 over httpx (botocore only
 finds the keys); only GetObject, HeadObject, PutObject, DeleteObject and
@@ -205,6 +215,25 @@ NO_CREDENTIALS = (
 )
 
 
+SIGNING_MODES = ("hub", "proxy")
+
+
+class ProxySigning:
+    """No credentials in the hub (``EXUVIA_S3_SIGNING=proxy``): the endpoint
+    is a signing proxy that holds them and signs every request it passes on
+    to S3, so the hub sends them unsigned, with only the payload hash and
+    date the signature covers. Nothing is ever looked for, so a hub with no
+    AWS settings at all never waits on instance metadata."""
+
+    method = "proxy"
+
+    def keys(self) -> Keys | None:
+        return None
+
+    def refresh(self, used: Keys | None) -> bool:
+        return False  # the proxy's keys are its own business
+
+
 class StaticCredentials:
     """Keys given outright (tests, a host that builds its own store)."""
 
@@ -350,7 +379,7 @@ class S3Store:
         access_key: str = "",
         secret_key: str = "",
         session_token: str | None = None,
-        credentials: StaticCredentials | AwsCredentials | None = None,
+        credentials: StaticCredentials | AwsCredentials | ProxySigning | None = None,
         virtual_host: bool = False,
         transport: httpx.BaseTransport | None = None,
         part_bytes: int = PART_BYTES,
@@ -383,10 +412,14 @@ class S3Store:
 
     def _signed(
         self, method: str, url: str, payload_hash: str = EMPTY_SHA256, headers: dict[str, str] | None = None
-    ) -> tuple[dict[str, str], Keys]:
+    ) -> tuple[dict[str, str], Keys | None]:
         """The headers to send, signed with the credentials of this moment,
-        and those credentials (for ``_refused``)."""
+        and those credentials (for ``_refused``). Behind a signing proxy
+        (``ProxySigning``): only the payload hash and the date, unsigned."""
         keys = self.credentials.keys()
+        if keys is None:
+            return {**(headers or {}), "x-amz-date": dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ"),
+                    "x-amz-content-sha256": payload_hash}, None
         access_key, secret_key, session_token = keys
         signed = sigv4_headers(
             method,
@@ -400,7 +433,7 @@ class S3Store:
         )
         return signed, keys
 
-    def _refused(self, res: httpx.Response, used: Keys) -> bool:
+    def _refused(self, res: httpx.Response, used: Keys | None) -> bool:
         """Whether S3 refused the request for the credentials it was signed
         with (an expired token, a key it does not know) and there are new
         ones to send it again with. A HEAD answer has no body to say why: a
@@ -647,6 +680,7 @@ _ENV = (
     "EXUVIA_S3_ENDPOINT",
     "EXUVIA_S3_REGION",
     "EXUVIA_S3_ADDRESSING",
+    "EXUVIA_S3_SIGNING",
     "AWS_REGION",
     "AWS_DEFAULT_REGION",
     *sorted(CREDENTIAL_ENV),
@@ -680,12 +714,19 @@ def _from_env() -> S3Store | None:
     if not url:
         return None
     bucket, prefix = parse_store_url(url)
+    endpoint = os.environ.get("EXUVIA_S3_ENDPOINT", "").strip() or None
+    signing = os.environ.get("EXUVIA_S3_SIGNING", "").strip().lower() or "hub"
+    if signing not in SIGNING_MODES:
+        raise ValueError(f"EXUVIA_S3_SIGNING must be hub or proxy, not {signing!r}")
+    if signing == "proxy" and endpoint is None:
+        raise ValueError("EXUVIA_S3_SIGNING=proxy needs EXUVIA_S3_ENDPOINT, the signing proxy's address: "
+                         "without it requests would go to AWS unsigned")
     return S3Store(
         bucket,
         prefix,
-        endpoint=os.environ.get("EXUVIA_S3_ENDPOINT") or None,
+        endpoint=endpoint,
         region=_region(),
-        credentials=AwsCredentials(),
+        credentials=ProxySigning() if signing == "proxy" else AwsCredentials(),
         virtual_host=os.environ.get("EXUVIA_S3_ADDRESSING", "path").lower() == "virtual",
     )
 

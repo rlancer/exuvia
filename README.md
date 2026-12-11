@@ -2959,6 +2959,17 @@ instance metadata (IMDSv2) for an instance profile.
 - **Other S3-compatible stores** (R2, MinIO, ...) usually take an access
   key and secret in `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, with
   `EXUVIA_S3_ENDPOINT` set and, for R2, `EXUVIA_S3_REGION=auto`.
+- **A signing proxy that holds the credentials.** With
+  `EXUVIA_S3_SIGNING=proxy`, `EXUVIA_S3_ENDPOINT` is a proxy of yours that
+  keeps the bucket's credentials, limits requests to the prefix and signs
+  each one before passing it on to S3. The hub then has no AWS credentials
+  and never looks for any. It sends every request with its
+  `x-amz-content-sha256` (the payload hash the proxy signs over) and
+  `x-amz-date`, and no `Authorization`. A refusal is the proxy's answer: the
+  hub does not retry it. The mode needs `EXUVIA_S3_ENDPOINT`; without it the
+  hub stops on the first use of the store rather than send unsigned requests
+  to AWS. This keeps the credentials out of the hub's process altogether, and
+  so out of node code under the local executor too.
 
 The admin page's Storage section says which source the credentials came
 from (botocore's name for it, never a key).
@@ -4370,6 +4381,7 @@ empty file, stops exuvia with an error.
 | `EXUVIA_S3_ENDPOINT` | AWS | e.g. `https://<account>.r2.cloudflarestorage.com` or a MinIO URL |
 | `EXUVIA_S3_REGION` | `AWS_REGION`, then botocore's region (`AWS_DEFAULT_REGION`, the profile's), then `us-east-1` | signing region (`auto` for R2) |
 | `EXUVIA_S3_ADDRESSING` | `path` | `virtual` puts the bucket in the host name |
+| `EXUVIA_S3_SIGNING` | `hub` | `proxy`: `EXUVIA_S3_ENDPOINT` is a signing proxy that holds the bucket's credentials, and the hub sends its requests unsigned (see [Storage](#storage-every-output-kept-as-parquet)) |
 | `EXUVIA_ARTIFACT_CACHE_MB` | unset (keep all) | with a bucket, how many megabytes of each project's outputs the local cache keeps, the least recently read going first |
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_SESSION_TOKEN`, `AWS_PROFILE`, web identity, the container endpoint, instance metadata | — | bucket credentials, found by botocore's standard chain and refreshed while the hub runs (see [Storage](#storage-every-output-kept-as-parquet)); requests are SigV4-signed |
 
