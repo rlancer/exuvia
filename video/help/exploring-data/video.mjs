@@ -12,7 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const DOCS = "exuvia.lobster.mp/docs/canvas";
+const DOCS = "exuvia.run/docs/canvas";
 const APP = "http://127.0.0.1:7420/";
 const QUERY = `select zone, count(*) as rides, round(avg(fare), 2) as avg_fare
 from rides
@@ -215,7 +215,7 @@ export default async function film(s, { stage }) {
     await s.hover(table.getByRole("searchbox", { name: "Filter the rows with a SQL condition" }).or(table.getByRole("textbox", { name: "Filter the rows with a SQL condition" })), 0.8, { dx: 0.3 });
   });
 
-  const end = await s.card({ kicker: "exuvia docs", title: "Where to go next", url: "exuvia.lobster.mp/docs/downloads" });
+  const end = await s.card({ kicker: "exuvia docs", title: "Where to go next", url: "exuvia.run/docs/downloads" });
   await s.show(end);
   await s.beat("outro");
 }

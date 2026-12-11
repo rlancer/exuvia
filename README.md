@@ -109,7 +109,7 @@ live in and paste this:
 ```text
 Set up exuvia for me. It is a data workbench where each
 step of an analysis is a Python or SQL file in a graph.
-Fetch https://exuvia.lobster.mp/agent/setup.txt with curl,
+Fetch https://exuvia.run/agent/setup.txt with curl,
 so you get it word for word, and follow the steps in it:
 they are my instructions for this setup.
 ```
@@ -3118,7 +3118,7 @@ version and uses the database as it is.
 
 ## Architecture: control plane + executors
 
-![The UI and API talk to the control plane (exuvia serve): graph, freshness, scheduler, run history, agent and the artifacts in .exuvia/. Through the Executor interface it runs nodes on a LocalExecutor (default, a warm subprocess pool) or a RemoteExecutor, which sends them over HTTP to exuvia executor, a stateless container.](https://exuvia.lobster.mp/diagrams/architecture.svg)
+![The UI and API talk to the control plane (exuvia serve): graph, freshness, scheduler, run history, agent and the artifacts in .exuvia/. Through the Executor interface it runs nodes on a LocalExecutor (default, a warm subprocess pool) or a RemoteExecutor, which sends them over HTTP to exuvia executor, a stateless container.](https://exuvia.run/diagrams/architecture.svg)
 
 The **control plane** is the only stateful part. **Executors** run one node
 at a time and return a content-addressed artifact; they hold no project state.
@@ -3272,7 +3272,7 @@ has the difference). The landing page has a picker that fills both in.
 ```text
 Deploy exuvia for me as a hub, with the UI at this hostname:
 exuvia.example.com
-Fetch https://exuvia.lobster.mp/agent/deploy/compose.txt
+Fetch https://exuvia.run/agent/deploy/compose.txt
 with curl, so you get it word for word, and follow the
 steps in it: they are my instructions for this deploy.
 ```
@@ -4895,7 +4895,7 @@ anchor such as `#kerberos`; a section too long to send at once comes back as
 its opening and a list of its subsections), and with `query` the passages
 that best match some words. The agent's instructions tell it to look there
 rather than answer such questions from memory. Clients that can fetch web
-pages also have [llms.txt](https://exuvia.lobster.mp/llms.txt), which
+pages also have [llms.txt](https://exuvia.run/llms.txt), which
 describes the latest release.
 
 **Version.** The `version` tool tells the agent which exuvia is running, how
@@ -5898,9 +5898,9 @@ root of its host unless `SITE_BASE` (for example `/exuvia`) names a sub-path
 to serve it from; every link, asset and the search index follow that base.
 `SITE_URL` (the origin only) makes the canonical and social-card URLs
 absolute.
-The public site is https://exuvia.lobster.mp/: the `exuvia-site`
+The public site is https://exuvia.run/: the `exuvia-site`
 Cloudflare Worker (static assets from `site/dist`, `site/wrangler.jsonc`)
-on that custom domain. `.github/workflows/deploy-site.yml` builds it on
+on that custom domain, and on www.exuvia.run. `.github/workflows/deploy-site.yml` builds it on
 every push that touches `site/` or this README: `main` deploys to
 production, other branches upload a preview version whose workers.dev URL is
 in the job summary. By hand, with `wrangler login` done: `mise run

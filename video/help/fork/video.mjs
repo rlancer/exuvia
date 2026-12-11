@@ -17,7 +17,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { HUB, api, headers, makeMarkets, settle, startHub, waitUp } from "./hub.mjs";
 
-const DOCS = "exuvia.lobster.mp/docs/hub";
+const DOCS = "exuvia.run/docs/hub";
 const NAME = "Markets sandbox";
 const COPY = "markets-sandbox";
 const KEY = "mdk_test_4c19be70d2";

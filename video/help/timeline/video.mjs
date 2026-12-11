@@ -22,7 +22,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const DOCS = "exuvia.lobster.mp/docs/timeline";
+const DOCS = "exuvia.run/docs/timeline";
 const APP = "http://127.0.0.1:7420/";
 const EXUVIA = (process.env.EXUVIA ?? "uvx exuvia").split(" ").filter(Boolean);
 const EXAMPLE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../examples/markets");

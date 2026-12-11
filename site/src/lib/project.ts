@@ -3,7 +3,7 @@
 
 export const GITHUB = "https://github.com/rlancer/exuvia";
 /** The site in production. The README prompts send agents to files under it. */
-export const SITE = "https://exuvia.lobster.mp";
+export const SITE = "https://exuvia.run";
 export const PYPI = "https://pypi.org/project/exuvia/";
 
 export const SUMMARY =

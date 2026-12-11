@@ -8,7 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const DOCS = "exuvia.lobster.mp/docs/getting-started";
+const DOCS = "exuvia.run/docs/getting-started";
 const APP = "http://127.0.0.1:7420/";
 
 // The view's three files, as the tutorial has them.
@@ -319,7 +319,7 @@ export default async function film(s, { stage }) {
     await s.click(tab("Code"));
   });
 
-  const end = await s.card({ kicker: "exuvia docs", title: "Where to go next", url: "exuvia.lobster.mp/docs" });
+  const end = await s.card({ kicker: "exuvia docs", title: "Where to go next", url: "exuvia.run/docs" });
   await s.show(end);
   await s.beat("outro");
 }

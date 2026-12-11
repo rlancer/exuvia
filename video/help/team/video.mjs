@@ -10,7 +10,7 @@
  */
 import { HUB, api, settle, signIn, startHub } from "../deploy-hub/hub.mjs";
 
-const DOCS = "exuvia.lobster.mp/docs/hub";
+const DOCS = "exuvia.run/docs/hub";
 
 const ORDERS = `import exuvia
 import pandas as pd

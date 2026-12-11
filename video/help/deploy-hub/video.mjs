@@ -13,7 +13,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-const DOCS = "exuvia.lobster.mp/docs/deploying";
+const DOCS = "exuvia.run/docs/deploying";
 const COMPOSE_URL = "https://raw.githubusercontent.com/rlancer/exuvia/main/deploy/compose.yaml";
 
 // Two made-up people for Dex; both passwords are "demo" (bcrypt).
