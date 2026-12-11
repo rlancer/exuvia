@@ -1,0 +1,107 @@
+# Nodes on an executor of their own, beside the hub of swarm.yaml: deploy
+# both files as one stack. The hub runs no node code; the `executor`
+# service does, as a separate container that gets none of the hub's
+# secrets, so node code can't read the bucket's credentials, the database
+# URL or the hub's tokens (README "Storage", "Kept from node code").
+#
+# On a manager node, with swarm.yaml set up as it says:
+#   curl -O https://raw.githubusercontent.com/rlancer/exuvia/main/deploy/swarm-executor.yaml
+#   openssl rand -hex 32 | docker secret create exuvia_executor_token -
+#   docker stack deploy -c swarm.yaml -c swarm-executor.yaml --detach=false exuvia
+#
+# Swarm gives a secret only to the services that list it. Give the bucket's
+# credentials (EXUVIA_ARTIFACT_STORE) to the hub alone, as below; never list
+# them under `executor`. A node that needs AWS access of its own gets it as
+# a project, group or hub variable, which each run carries to the executor.
+#
+# The instance role. On EC2, a container reaches the instance metadata
+# endpoint, and with it the instance profile's credentials, unless the
+# instance requires IMDSv2 with a hop limit of 1 (HttpPutResponseHopLimit),
+# which stops every container on it, the hub included. So either:
+#   - give the hub the bucket's keys as secrets (below) and set the hop limit
+#     to 1 on every node, or
+#   - keep the instance profile that reaches the bucket on the hub's node
+#     (labelled exuvia=true) only, and put the executor on nodes whose
+#     instance profile grants nothing, or that have the hop limit of 1:
+#       docker node update --label-add exuvia-executor=true <node>
+#     and uncomment the executor's placement constraint below, or
+#   - keep the credentials out of the swarm with a signing proxy
+#     (EXUVIA_S3_SIGNING=proxy, README "Storage").
+#
+# What node code on the executor can still read: the executor's own token
+# (it only lets a caller run nodes there, which node code already does) and
+# the executor's scratch folder, with the code and inputs of the runs
+# going on beside it.
+#
+# One executor task: it keeps each run's state in memory, so with replicas
+# behind Swarm's load balancer a run's upload and its start would reach
+# different tasks. Scale it with EXUVIA_MAX_PARALLEL (concurrent runs).
+#
+# Variables (`docker stack deploy` reads the shell environment):
+#   EXUVIA_EXECUTOR_SECRET  name of the executor's token secret, default
+#                           exuvia_executor_token
+#   EXUVIA_MAX_PARALLEL     concurrent node runs on the executor, default 4
+
+services:
+  hub:
+    environment:
+      EXUVIA_EXECUTOR_URL: http://executor:8080
+      EXUVIA_EXECUTOR_TOKEN_FILE: /run/secrets/exuvia_executor_token
+      # EXUVIA_ARTIFACT_STORE: s3://bucket/exuvia-prod
+      # AWS_REGION: us-east-1
+      # AWS_ACCESS_KEY_ID_FILE: /run/secrets/exuvia_aws_access_key_id
+      # AWS_SECRET_ACCESS_KEY_FILE: /run/secrets/exuvia_aws_secret_access_key
+    secrets:
+      - source: exuvia_executor_token
+        target: exuvia_executor_token
+        uid: "10001"  # the image's `exuvia` user
+        gid: "10001"
+        mode: 0400
+      # - source: exuvia_aws_access_key_id
+      #   target: exuvia_aws_access_key_id
+      #   uid: "10001"
+      #   gid: "10001"
+      #   mode: 0400
+      # - source: exuvia_aws_secret_access_key
+      #   target: exuvia_aws_secret_access_key
+      #   uid: "10001"
+      #   gid: "10001"
+      #   mode: 0400
+
+  executor:
+    image: ${EXUVIA_IMAGE:-ghcr.io/rlancer/exuvia:latest}
+    command: ["exuvia", "executor", "--host", "0.0.0.0", "--port", "8080"]
+    environment:
+      EXUVIA_EXECUTOR_TOKEN_FILE: /run/secrets/exuvia_executor_token
+      EXUVIA_MAX_PARALLEL: ${EXUVIA_MAX_PARALLEL:-4}
+    secrets:
+      - source: exuvia_executor_token
+        target: exuvia_executor_token
+        uid: "10001"
+        gid: "10001"
+        mode: 0400
+    # No `ports`: only the hub reaches it, over the stack's network.
+    networks:
+      - exuvia
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    deploy:
+      replicas: 1  # see "One executor task" above
+      # placement:
+      #   constraints: ["node.labels.exuvia-executor == true"]
+      restart_policy:
+        condition: any
+        delay: 5s
+
+secrets:
+  exuvia_executor_token:
+    external: true
+    name: ${EXUVIA_EXECUTOR_SECRET:-exuvia_executor_token}
+  # exuvia_aws_access_key_id:
+  #   external: true
+  # exuvia_aws_secret_access_key:
+  #   external: true

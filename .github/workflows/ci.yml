@@ -335,6 +335,24 @@ jobs:
           python3 tests/e2e/container_e2e.py || { docker service ps --no-trunc exuvia_hub; docker service logs exuvia_hub; exit 1; }
           docker stack rm exuvia
 
+      # The same hub with its nodes on an executor of their own: the test
+      # also runs a node that must see none of the hub's secrets or data.
+      - name: Deploy as a Swarm stack with a separate executor (deploy/swarm-executor.yaml)
+        env:
+          EXUVIA_IMAGE: exuvia:ci
+          EXUVIA_PORT: "7423"
+          E2E_URL: http://127.0.0.1:7423
+          E2E_TOKEN: ci-token
+          E2E_SEPARATE_EXECUTOR: "1"
+        run: |
+          printf ci-executor-token | docker secret create exuvia_executor_token -
+          docker stack deploy -c deploy/swarm.yaml -c deploy/swarm-executor.yaml --resolve-image never --detach=false exuvia-exec
+          python3 tests/e2e/container_e2e.py || {
+            for s in hub executor; do docker service ps --no-trunc "exuvia-exec_$s"; docker service logs "exuvia-exec_$s"; done
+            exit 1
+          }
+          docker stack rm exuvia-exec
+
       - name: Deploy to Kubernetes on kind (deploy/kubernetes.yaml)
         env:
           E2E_URL: http://127.0.0.1:7422
