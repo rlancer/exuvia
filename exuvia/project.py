@@ -21,7 +21,7 @@ from datetime import date, datetime, tzinfo
 from pathlib import Path
 from typing import Any, Callable
 
-from . import attach, destinations
+from . import attach, destinations, filestamp
 from .keys import key_columns, on_duplicate_value
 
 NODE_NAME = re.compile(r"^[a-z_][a-z0-9_]*$")
@@ -38,9 +38,6 @@ _NAME_BAD = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u20
 HELPER_DIR = "lib"
 HELPER_MAX_BYTES = 512 * 1024
 _MODULE_PART = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-# How long a file has to have been left alone before Project.load trusts its
-# stamp (mtime, size) to say it has not changed since.
-LOAD_SETTLE_NS = 2_000_000_000
 
 # Project documents: Markdown for people (the working plan, a decision log,
 # open caveats) under ``docs/``, and a ``README.md`` at the root that says
@@ -335,7 +332,7 @@ class Project:
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.config = self._load_config()
         # load()'s last graph, the stamp of the files it was parsed from, and the config it read.
-        self._loaded: tuple[tuple[tuple[str, int, int, int], ...], Graph, dict[str, Any]] | None = None
+        self._loaded: tuple[tuple[filestamp.Stamp, ...], Graph, dict[str, Any]] | None = None
 
     @property
     def name(self) -> str:
@@ -435,18 +432,15 @@ class Project:
             if p.is_file() and p.suffix in NODE_SUFFIXES and not p.name.startswith("_")
         )
 
-    def _load_stamp(self) -> tuple[tuple[str, int, int, int], ...]:
-        """(path, mtime, size, inode) of every file and folder load() reads:
+    def _load_stamp(self) -> tuple[filestamp.Stamp, ...]:
+        """The stamp (filestamp.py) of every file and folder load() reads:
         exuvia.json, nodes/, lib/ and the view folders. A load that changes
         nothing costs these stats (a few ms for 300 nodes) instead of a parse."""
-        out: list[tuple[str, int, int, int]] = []
+        out: list[filestamp.Stamp] = []
 
         def add(path: str) -> None:
-            try:
-                st = os.stat(path)
-            except OSError:
-                return
-            out.append((path, st.st_mtime_ns, st.st_size, st.st_ino))
+            with suppress(OSError):
+                out.append(filestamp.stamp(path))
 
         add(str(self.root / "exuvia.json"))
         add(str(self.nodes_dir))
@@ -477,10 +471,7 @@ class Project:
             self.config = kept[2]
             return kept[1]
         graph = self._parse_all()
-        # A file written in the clock tick its stamp was taken in could change
-        # again without its stamp changing: keep only what has been still a while.
-        settled = all(now - mtime > LOAD_SETTLE_NS for _, mtime, _, _ in stamp)
-        self._loaded = (stamp, graph, self.config) if settled else None
+        self._loaded = (stamp, graph, self.config) if filestamp.settled(stamp, now) else None
         return graph
 
     def _parse_all(self) -> Graph:

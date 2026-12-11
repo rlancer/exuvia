@@ -178,11 +178,18 @@ def test_refresh_route(tmp_path):
         assert res.status_code == 200 and res.json()["started"] == ["ticks"]
         assert client.get("/api/views").json()["views"][0]["live"] == ["ticks"]
         assert client.post("/api/views/nope/refresh", json={}).status_code == 404
-        for _ in range(100):
-            if client.get("/api/views").json()["views"][0]["state"] == "ready":
+        # The run starts a process that imports pandas: on a busy machine, far more than seconds.
+        deadline = time.monotonic() + 240
+        while True:
+            runs = client.get("/api/nodes/ticks/runs").json()
+            v = client.get("/api/views").json()["views"][0]
+            if v["state"] == "ready":
                 break
+            seen = f"view {v['state']} ({v['reason']}), runs {[(r['status'], r['error']) for r in runs]}"
+            assert not any(r["status"] == "failed" for r in runs) and time.monotonic() < deadline, seen
             time.sleep(0.05)
-        assert client.get("/api/views").json()["views"][0]["state"] == "ready"
+        runs = client.get("/api/nodes/ticks/runs").json()
+        assert [(r["status"], r["trigger"]) for r in runs] == [("success", "live")]
 
 
 def test_viewers_may_refresh_a_view():

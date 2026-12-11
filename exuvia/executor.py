@@ -23,13 +23,14 @@ import os
 import re
 import tempfile
 import threading
+import time
 import zipfile
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
-from . import packages
+from . import filestamp, packages
 from .pool import WarmPool, kill
 from .project import VIEW_DIR
 from .runner import DUCKDB_PARQUET
@@ -462,15 +463,15 @@ class RemoteExecutor:
         self.http.close()
 
     def _bundle(self, root: Path) -> str:
-        files = bundle_files(root)
-        sig = tuple((p.as_posix(), p.stat().st_size, p.stat().st_mtime_ns) for p in files)
         with self._lock:
+            now = time.time_ns()
+            sig = tuple(filestamp.stamp(str(p)) for p in bundle_files(root))
             if self._bundle_cache and self._bundle_cache[0] == sig:
                 digest = self._bundle_cache[1]
                 blob = self._bundle_cache[2]
             else:
                 digest, blob = make_bundle(root)
-                self._bundle_cache = (sig, digest, blob)
+                self._bundle_cache = (sig, digest, blob) if filestamp.settled(sig, now) else None
         if self.http.head(f"/v1/bundles/{digest}").status_code != 200:
             self.http.put(f"/v1/bundles/{digest}", content=blob).raise_for_status()
         return digest
