@@ -650,7 +650,8 @@ def test_a_trimmed_output_is_downloaded_again_when_read(tmp_path, s3, monkeypatc
 def no_aws(monkeypatch, tmp_path):
     """An environment where botocore's chain finds nothing of this machine's:
     no AWS variables, no ~/.aws, no instance metadata."""
-    for name in (*artifacts.CREDENTIAL_ENV, "AWS_REGION", "AWS_DEFAULT_REGION", "EXUVIA_S3_REGION", "EXUVIA_S3_ENDPOINT"):
+    for name in (*artifacts.CREDENTIAL_ENV, "AWS_REGION", "AWS_DEFAULT_REGION", "EXUVIA_S3_REGION", "EXUVIA_S3_ENDPOINT",
+                 "EXUVIA_S3_SIGNING"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "home" / "config"))
@@ -999,3 +1000,101 @@ def test_the_admin_page_says_where_the_bucket_credentials_come_from(no_aws, monk
     row = storage()["Bucket credentials"]
     assert row["value"] == "environment variables (AWS_ACCESS_KEY_ID)" and row["set"] is True
     assert "AKIASECRETID" not in json.dumps(admin.settings("headers")) and "secret-value" not in json.dumps(admin.settings("headers"))
+
+
+# -- a signing proxy that holds the credentials (EXUVIA_S3_SIGNING=proxy, #493) ----
+
+
+class SigningProxy(FakeS3):
+    """A FakeS3 behind a signing proxy: the hub's requests reach it with no
+    Authorization (the proxy adds its own), and each carries the hash of its
+    body, which the proxy signs over."""
+
+    def __init__(self):
+        super().__init__()
+        self.seen: list[dict[str, str]] = []
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        headers = dict(request.headers)
+        self.seen.append(headers)
+        assert "authorization" not in headers and "x-amz-security-token" not in headers
+        assert headers["x-amz-content-sha256"] == hashlib.sha256(request.read()).hexdigest()
+        assert len(headers["x-amz-date"]) == 16 and headers["x-amz-date"].endswith("Z")
+        # What the proxy would then send S3, signed with the proxy's own keys.
+        signed = sigv4_headers(request.method, str(request.url), {"range": headers["range"]} if "range" in headers else {},
+                               access_key="key", secret_key="proxy-secret", region="us-east-1",
+                               payload_hash=headers["x-amz-content-sha256"])
+        for name, value in signed.items():
+            request.headers[name] = value
+        return super().handle(request)
+
+
+def test_a_signing_proxy_carries_uploads_and_reads_with_no_aws_credentials_in_the_hub(no_aws, monkeypatch, tmp_path):
+    """EXUVIA_S3_SIGNING=proxy: the hub has no AWS settings at all and never
+    looks for any; every request goes to EXUVIA_S3_ENDPOINT unsigned, with
+    its payload hash, and an upload, a check, a ranged read, a list and a
+    delete all work through it (0.4.82's behaviour, which 0.4.83 broke)."""
+    import botocore.session
+
+    monkeypatch.setattr(botocore.session.Session, "get_credentials", lambda self: pytest.fail("looked for credentials"))
+    monkeypatch.setenv("EXUVIA_ARTIFACT_STORE", "s3://outputs/pre")
+    monkeypatch.setenv("EXUVIA_S3_ENDPOINT", "http://signer.internal:8080")
+    monkeypatch.setenv("EXUVIA_S3_SIGNING", "proxy")
+    store = artifacts.artifact_store()
+    assert store is not None and store.endpoint == "http://signer.internal:8080"
+    assert store.credentials.method == "proxy"
+    proxy = SigningProxy()
+    store.http = httpx.Client(transport=proxy.transport())
+    store.part_bytes = 4  # several ranged GETs
+    src = tmp_path / "a.json"
+    src.write_text("[1, 2, 3]", encoding="utf-8")
+    store.put("wf/n/a.json", src)
+    assert proxy.objects == {"pre/wf/n/a.json": b"[1, 2, 3]"}
+    assert store.exists("wf/n/a.json")
+    out = tmp_path / "back.json"
+    assert store.fetch("wf/n/a.json", out)
+    assert out.read_bytes() == b"[1, 2, 3]"
+    assert store.delete_under("wf/") == 1 and proxy.objects == {}
+    methods = [c.split()[0] for c in proxy.calls]
+    assert methods[0] == "PUT" and "HEAD" in methods and methods.count("GET") >= 3 and "DELETE" in methods
+    # A refusal is the proxy's to deal with: nothing is looked for or sent again.
+    calls = []
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(403, content=b"<Error><Code>ExpiredToken</Code></Error>")
+
+    store.http = httpx.Client(transport=httpx.MockTransport(refuse))
+    with pytest.raises(artifacts.ArtifactStoreError, match="403"):
+        store.put("wf/n/a.json", src)
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("env, error", [
+    ({"EXUVIA_S3_SIGNING": "proxy"}, "EXUVIA_S3_SIGNING=proxy needs EXUVIA_S3_ENDPOINT"),
+    ({"EXUVIA_S3_SIGNING": "nobody", "EXUVIA_S3_ENDPOINT": "http://signer"}, "EXUVIA_S3_SIGNING must be hub or proxy"),
+])
+def test_the_signing_setting_is_checked(no_aws, monkeypatch, env, error):
+    monkeypatch.setenv("EXUVIA_ARTIFACT_STORE", "s3://outputs/pre")
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    with pytest.raises(ValueError, match=error):
+        artifacts.artifact_store()
+
+
+def test_signing_by_the_hub_is_still_the_default(no_aws, monkeypatch):
+    monkeypatch.setenv("EXUVIA_ARTIFACT_STORE", "s3://outputs/pre")
+    monkeypatch.setenv("EXUVIA_S3_ENDPOINT", "http://minio:9000")
+    for value in ("", "hub", "HUB"):
+        monkeypatch.setenv("EXUVIA_S3_SIGNING", value)
+        assert isinstance(artifacts.artifact_store().credentials, artifacts.AwsCredentials)
+
+
+def test_the_admin_page_says_a_signing_proxy_holds_the_credentials(no_aws, monkeypatch):
+    from exuvia import admin
+
+    monkeypatch.setenv("EXUVIA_ARTIFACT_STORE", "s3://outputs/pre")
+    monkeypatch.setenv("EXUVIA_S3_ENDPOINT", "http://signer.internal:8080")
+    monkeypatch.setenv("EXUVIA_S3_SIGNING", "proxy")
+    row = next(r for r in admin._storage() if r["label"] == "Bucket credentials")
+    assert row["env"] == "EXUVIA_S3_SIGNING" and "signing proxy" in row["value"]
