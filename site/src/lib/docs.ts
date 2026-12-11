@@ -15,7 +15,7 @@
  * `![title](video:<name> "caption")`, in a paragraph of its own (several
  * such lines in one paragraph sit side by side).
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Lexer, Marked, type Tokens } from "marked";
 import { codeFigure, escapeHtml, getHighlighter } from "./highlight";
@@ -674,6 +674,46 @@ export function agentFiles(): AgentFile[] {
       text: stepsFor(deploy, target.label).replaceAll("<target>", target.name) + "\n",
     })),
   ];
+}
+
+/**
+ * The repository's copy of the agent files, under `agent/` at its root, for
+ * networks that block this site: raw.githubusercontent.com/rlancer/exuvia/main/agent/setup.txt
+ * is the same text as exuvia.run/agent/setup.txt. The build fails when the copy
+ * differs from what the README makes; `bun run agent-mirror` rewrites it.
+ */
+export function checkAgentMirror(files: AgentFile[]): void {
+  const dir = path.join(SITE_ROOT, "..", "agent");
+  const write = process.env.AGENT_MIRROR === "write";
+  const want = new Map(files.map((f) => [f.path.replace(/^\/agent\//, ""), f.text]));
+  const have = new Map<string, string>();
+  const walk = (rel: string) => {
+    const at = path.join(dir, rel);
+    if (!existsSync(at)) return;
+    for (const entry of readdirSync(at, { withFileTypes: true })) {
+      const name = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) walk(name);
+      else if (name.endsWith(".txt")) have.set(name, readFileSync(path.join(dir, name), "utf8"));
+    }
+  };
+  walk("");
+  const stale = [
+    ...[...want].filter(([name, text]) => have.get(name) !== text).map(([name]) => name),
+    ...[...have.keys()].filter((name) => !want.has(name)),
+  ];
+  if (!stale.length) return;
+  if (!write) {
+    throw new Error(
+      `agent/ at the repository root is out of date with the README (${stale.join(", ")}): ` +
+        "run `bun run agent-mirror` in site/ and commit agent/.",
+    );
+  }
+  for (const name of stale) {
+    const at = path.join(dir, name);
+    if (!want.has(name)) throw new Error(`agent/${name} is not made by the README any more: delete it by hand.`);
+    mkdirSync(path.dirname(at), { recursive: true });
+    writeFileSync(at, want.get(name)!);
+  }
 }
 
 /** Fails the build when a prompt sends the agent to a file under this site that the build does not make. */

@@ -9,6 +9,7 @@
     "preview": "astro preview",
     "typecheck": "astro check",
     "capture": "bun tools/capture.mjs",
+    "agent-mirror": "AGENT_MIRROR=write astro build",
     "deploy": "wrangler deploy && wrangler deploy --config redirect/wrangler.jsonc"
   },
   "dependencies": {

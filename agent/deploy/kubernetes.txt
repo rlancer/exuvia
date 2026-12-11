@@ -1,0 +1,116 @@
+Deploy exuvia (https://github.com/rlancer/exuvia, a
+file-backed DAG workbench with a web UI and an HTTP API)
+as a hub on Kubernetes, at the hostname for the UI I gave
+you. The hub serves the API and the web UI from one
+container on port 7420: there is no separate frontend to
+build, deploy or route.
+
+Done means: I open https://<hostname>/ in my browser and
+get the hub's home page over TLS, and you are connected to
+the hub over MCP. A healthy container is not enough: the
+hostname has to route to it (step 5), and step 6 checks
+everything through that hostname.
+
+1. If I gave you no hostname, or the placeholder
+   exuvia.example.com, ask me for mine before going on.
+   Then check the host and download the deploy file
+   (curl -O):
+   check that `kubectl` reaches the cluster
+   (`kubectl version`), then download
+   https://raw.githubusercontent.com/rlancer/exuvia/main/deploy/kubernetes.yaml
+   Read the comments at the top of the file; they are the
+   instructions.
+2. Generate a random API token (e.g. `openssl rand -hex 32`)
+   and store it without printing it or committing it:
+   `kubectl create namespace exuvia`, then
+   `api-token` in a secret named `exuvia` in it.
+   Also keep it on this machine in
+   ~/.config/exuvia/<hostname>.token (the file the hub's
+   Connect agent uses), readable only by me: `mkdir -p
+   ~/.config/exuvia`, then write it with `umask 077`. The
+   MCP server (step 7) and my browser need it.
+3. Image: ghcr.io/rlancer/exuvia:latest, public, no login
+   needed. If the hosts can't reach ghcr.io, copy it to a
+   registry they can reach (docker pull, tag, push) and
+   point the deploy at the copy:
+   set the Deployment's image.
+4. Bring it up and wait until it is healthy:
+   `kubectl -n exuvia apply -f kubernetes.yaml`,
+   then `kubectl -n exuvia rollout status
+   deployment/exuvia-hub`
+   Keep one replica (the hub owns its volume). If outputs
+   go to an existing bucket (EXUVIA_ARTIFACT_STORE), use a
+   prefix only this hub writes to, e.g.
+   s3://<bucket>/exuvia-prod.
+5. Route the hostname to the hub, with TLS. This is how I
+   reach the UI, so don't skip it or leave it for later:
+   uncomment the Ingress at the bottom of
+   kubernetes.yaml, put the hostname in `tls` and
+   `rules`, set `ingressClassName` and the annotations
+   for the cluster's ingress controller (`kubectl get
+   ingressclass`; cert-manager's issuer if it has one)
+   and apply again. No ingress controller: stop and tell
+   me.
+   The comments at the top of the file say more. The UI is
+   not a separate service or path: route the whole host
+   (every path: /, /p/..., /api/..., /assets/...) to the
+   hub. Point the hostname's DNS at the proxy or the
+   ingress controller's external address (tell me the
+   record to add if you can't), then wait until
+   https://<hostname>/healthz answers with a valid
+   certificate. From then on <hub url> is
+   https://<hostname>. If I tell you I have no hostname,
+   keep the hub private instead (port-forward, or an SSH
+   tunnel to localhost:7420), use that address as <hub url>
+   and say so in the report: never expose it without TLS.
+6. Verify through <hub url>, not localhost or a
+   port-forward (unless I told you I have no hostname):
+   GET /healthz returns {"ok": true, "mode": "hub"}.
+   GET /api/projects without the token returns 401; if it
+   doesn't, the hub has no auth: take it down and stop.
+   With `Authorization: Bearer <token>`:
+   POST /api/projects {"id": "smoke"},
+   PUT /p/smoke/api/nodes/hello
+     {"source": "select 42 as answer", "kind": "sql"},
+   POST /p/smoke/api/run {"wait": 60} returns "ok": true,
+   GET /p/smoke/api/nodes/hello/data returns the column
+   `answer` and rows [[42]]; GET /p/smoke/ returns the
+   workbench page (HTML) and GET / the hub's home page;
+   then DELETE /api/projects/smoke. A request that works
+   directly but fails through the hostname means the route
+   from step 5 is wrong: fix it before going on.
+   If /p/smoke/ is a 404, the image predates the built-in
+   UI (/healthz "version" below 0.3.5): pull
+   ghcr.io/rlancer/exuvia:latest again and redeploy. Don't
+   build or deploy a separate frontend.
+7. Create a project for me:
+   POST /api/projects {"id": "my-research"}.
+   Then add an MCP server named `exuvia` to your own
+   configuration, so you have exuvia's tools natively from
+   your next session on, for every project on the hub. Use
+   your CLI's own command for it if it has one, such as
+   `claude mcp add` (with --scope user), `codex mcp add`
+   or `grok mcp add`. The server's command:
+   `uvx exuvia@latest mcp --url <hub url>`
+   (`pipx run exuvia mcp ...` without uv; @latest because
+   an older exuvia installed here can't serve a whole hub),
+   with the environment variable EXUVIA_API_TOKEN_FILE set
+   to the file from step 2, so the token itself stays
+   out of the MCP configuration. <hub url> is the address
+   this machine reaches the hub at. Check that its
+   list_projects tool shows my-research.
+8. Report the hub URL (https://<hostname>), where the token is stored, the
+   verification output, the MCP server you added, and the
+   hub's home page to open in a
+   browser: <hub url>/ (it lists my-research, creates and
+   deletes projects, opens each one's workbench, and under
+   Connect agent sets up MCP for any other agent). It
+   asks for the token once and the browser keeps it in a
+   cookie; tell me to paste it from the file from step 2
+   rather than printing it. Also tell me how to let
+   browsers in without the token, for a hub only a private
+   network can reach (agents and the API still need it),
+   and if I asked for that, do it now and check that
+   GET /api/projects without the token still returns 401:
+   uncomment EXUVIA_BROWSER_AUTH in
+   kubernetes.yaml and apply it again.

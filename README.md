@@ -115,8 +115,11 @@ they are my instructions for this setup.
 ```
 
 The steps live on the docs site, which is built from this README, so the
-prompt stays short and a copy of it never goes stale. This is that file,
-exactly as the agent gets it:
+prompt stays short and a copy of it never goes stale. If your network blocks
+exuvia.run, swap the address in the prompt for
+https://raw.githubusercontent.com/rlancer/exuvia/main/agent/setup.txt: the
+repository keeps the same file under `agent/`. This is that file, exactly as
+the agent gets it:
 
 ```text file=agent/setup.txt
 The steps to set up exuvia (https://github.com/rlancer/exuvia),
@@ -3276,6 +3279,11 @@ Fetch https://exuvia.run/agent/deploy/compose.txt
 with curl, so you get it word for word, and follow the
 steps in it: they are my instructions for this deploy.
 ```
+
+On a network that blocks exuvia.run, the same steps are in the repository:
+swap the address for
+`https://raw.githubusercontent.com/rlancer/exuvia/main/agent/deploy/compose.txt`
+(or `swarm.txt`, `kubernetes.txt`).
 
 Besides deploying and checking the hub, the agent creates a first project on
 it, connects itself to the hub over

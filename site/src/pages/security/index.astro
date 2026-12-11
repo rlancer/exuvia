@@ -1,0 +1,44 @@
+---
+import Plain from "../../layouts/Plain.astro";
+import { url } from "../../lib/paths";
+import { ADVISORY, GITHUB } from "../../lib/project";
+---
+
+<Plain
+  title="Security"
+  description="How to report a security problem in exuvia privately, and what happens next."
+  updated="2026-12-11"
+>
+  <h2>Reporting a vulnerability</h2>
+  <p>
+    Please report security problems privately, not in a public issue: use{" "}
+    <a href={ADVISORY} rel="noopener">GitHub's private vulnerability reporting</a> for the repository
+    (the repository's <strong>Security</strong> tab, then <strong>Report a vulnerability</strong>). Only the
+    maintainers see the report.
+  </p>
+  <p>A useful report says:</p>
+  <ul>
+    <li>the exuvia version (<code>exuvia --version</code>, or the workbench's help menu),</li>
+    <li>how it runs: on a laptop (<code>exuvia serve</code>), as a hub, or from the container image,</li>
+    <li>the steps to reproduce it, and what an attacker gains.</li>
+  </ul>
+
+  <h2>What happens next</h2>
+  <p>
+    The maintainers acknowledge the report, fix it, and ship the fix as a new release on PyPI and
+    ghcr.io/rlancer/exuvia, with a GitHub security advisory that credits you unless you would rather not be
+    named. Fixes go to the latest release only, so upgrading is how you get them.
+  </p>
+
+  <h2>Scope</h2>
+  <p>
+    The exuvia package, its container image and this website. On a hub, node code runs as the hub's own
+    operating-system user by design; the <a href={url("/docs/execution-model/")}>execution model</a> says
+    what that means.
+  </p>
+  <p>
+    This policy is also published as{" "}
+    <a href={url("/.well-known/security.txt")}>/.well-known/security.txt</a> and as{" "}
+    <a href={`${GITHUB}/blob/main/SECURITY.md`} rel="noopener">SECURITY.md</a> in the repository.
+  </p>
+</Plain>
