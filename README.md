@@ -4369,7 +4369,7 @@ empty file, stops exuvia with an error.
 | `EXUVIA_MAIL_DOMAINS` | any | the domains (comma-separated) that nodes may email with `exuvia.email`, and a project's `failure_email` may name; other addresses are left out |
 | `EXUVIA_RENDER_URL` | off | the headless Chrome that draws email pictures of views and charts and the agent's `screenshot_view`: `http://` for its DevTools port (`https://` through a TLS proxy), `ws://` or `wss://` for a CDP endpoint (see "Pictures of views: a headless browser" under [Email](#email-reports-and-alerts-from-a-node)) |
 | `EXUVIA_RENDER_SOURCE_URL` | `EXUVIA_PUBLIC_URL` | where that browser finds this server, e.g. `http://hub:7420` beside it in compose |
-| `EXUVIA_PUBLIC_URL` | — | where this server is reachable (e.g. `https://exuvia.example.com`), for links in failure webhooks and emails; on a hub with `EXUVIA_APPS_DOMAIN`, where its apps link back to the workbench |
+| `EXUVIA_PUBLIC_URL` | — | where this server is reachable (e.g. `https://exuvia.example.com`), for links in failure webhooks and emails and in what the `/mcp` endpoints tell agents; on a hub with `EXUVIA_APPS_DOMAIN`, where its apps link back to the workbench |
 | `EXUVIA_APPS_DOMAIN` | off | on a hub: the domain whose subdomains open views as apps (`apps.example.com` gives `https://<name>.apps.example.com/`); needs `EXUVIA_PUBLIC_URL` (see "Apps at addresses of their own" under [Hub](#hub-many-projects-from-one-process)) |
 | `EXUVIA_MAX_PARALLEL` | 4 | concurrent node runs (control plane and executor) |
 | `EXUVIA_HUB_WARM_RUNNERS` | `EXUVIA_MAX_PARALLEL` | on a hub: runners kept warm for all its projects together (about 55 MB each; see "Architecture: control plane + executors") |
@@ -4820,7 +4820,12 @@ Codex reads the token from an environment variable, so set
 request stands alone, so any replica can answer it. It can't ask the client
 anything back, so when the agent asks for a secret (`request_secret`), the
 link to set it comes in the tool's answer rather than as a prompt in the
-client (see [When the agent needs a key](#when-the-agent-needs-a-key)). `exuvia mcp --url` (the
+client (see [When the agent needs a key](#when-the-agent-needs-a-key)). The links the endpoint
+gives the agent (the hub's address, a project's workbench, where to set a
+secret) start at `EXUVIA_PUBLIC_URL` when it is set; otherwise at the
+address the client used, as a TLS proxy names it in `X-Forwarded-Proto` and
+`X-Forwarded-Host`. Behind a proxy that speaks plain http to exuvia and
+drops those headers, set `EXUVIA_PUBLIC_URL`. `exuvia mcp --url` (the
 local relay, below) still works, and is how a client reads the shared API
 token from a file (`EXUVIA_API_TOKEN_FILE`).
 
