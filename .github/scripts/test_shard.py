@@ -1,13 +1,16 @@
 """The test files for one of N CI shards (ci.yml), printed one per line.
 
-Usage: python .github/scripts/test_shard.py <shard> <of>   # shard counts from 1
+Usage:
+    python .github/scripts/test_shard.py <shard> <of>                 # shard counts from 1
+    python .github/scripts/test_shard.py --postgres                   # files that use EXUVIA_TEST_POSTGRES_URL
+    python .github/scripts/test_shard.py --no-postgres <shard> <of>   # all other files, sharded
 
 Files are weighed by the seconds their tests took (test_times.json, beside
 this file), the heaviest first, each going to the lightest shard so far, so
 the shards come out about even. A file the timings don't name yet weighs
 SECONDS_A_TEST for each test it defines (``def test_``). The same files
 always land in the same shard, and every test file lands in exactly one:
-together the shards are the whole suite.
+together the shards (and ``--postgres`` when split) are the whole suite.
 
 To refresh the timings (when a shard has grown much slower than the others):
 
@@ -24,10 +27,16 @@ from pathlib import Path
 TESTS = Path(__file__).resolve().parents[2] / "tests"
 TIMES = Path(__file__).with_name("test_times.json")
 SECONDS_A_TEST = 0.7
+POSTGRES_ENV = "EXUVIA_TEST_POSTGRES_URL"
 
 
-def shards(n: int) -> list[list[str]]:
-    files = sorted(TESTS.glob("test_*.py"))
+def uses_postgres(path: Path) -> bool:
+    return POSTGRES_ENV in path.read_text(encoding="utf-8")
+
+
+def shards(n: int, files: list[Path] | None = None) -> list[list[str]]:
+    if files is None:
+        files = sorted(TESTS.glob("test_*.py"))
     times = json.loads(TIMES.read_text(encoding="utf-8")) if TIMES.exists() else {}
 
     def weight(f: Path) -> float:
@@ -58,10 +67,18 @@ def write_times(durations: Path) -> None:
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["--times"]:
-        write_times(Path(sys.argv[2]))
+    args = sys.argv[1:]
+    if args[:1] == ["--times"]:
+        write_times(Path(args[1]))
         sys.exit(0)
-    shard, of = int(sys.argv[1]), int(sys.argv[2])
+    all_files = sorted(TESTS.glob("test_*.py"))
+    if args == ["--postgres"]:
+        print("\n".join(f"tests/{f.name}" for f in all_files if uses_postgres(f)))
+        sys.exit(0)
+    if args[:1] == ["--no-postgres"]:
+        all_files = [f for f in all_files if not uses_postgres(f)]
+        args = args[1:]
+    shard, of = int(args[0]), int(args[1])
     if not 1 <= shard <= of:
         sys.exit(f"shard {shard} of {of}?")
-    print("\n".join(sorted(shards(of)[shard - 1])))
+    print("\n".join(sorted(shards(of, all_files)[shard - 1])))

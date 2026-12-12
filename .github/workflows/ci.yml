@@ -10,8 +10,9 @@ name: CI
 # whether anything besides the site and Markdown changed, and when nothing did
 # the heavy jobs are skipped, which reports them as passing. If `changes`
 # itself fails they run anyway, so a broken filter never lets code through
-# untested. Pushes to main keep the paths filter; no ruleset requires checks
-# there, but release.yml tags a commit only once this workflow passed on it.
+# untested. Pushes to main keep the paths filter and skip `changes`; no ruleset
+# requires checks there, but release.yml tags a commit only once this workflow
+# passed on it.
 #
 # The README is also the agent's `docs` tool (exuvia/docs.py), and
 # tests/test_docs.py and tests/test_doc_links.py read it, AGENTS.md, deploy/
@@ -19,11 +20,13 @@ name: CI
 # files instead, and the required `test` check counts its result.
 #
 # Both heavy jobs overlap their slow parts to keep a run short. The Python
-# tests run as three shards side by side (each on one pytest worker per core),
-# beside the UI build; `test` gathers them into the one required check. The container job brings the kind cluster up
-# while the image builds, and loads the image into it while the Compose and
-# Swarm steps run (.github/scripts/bg.sh runs a command in the background and
-# a later step collects its log and exit status).
+# tests split into four Postgres-free shards (no Postgres container pull/boot)
+# plus one Postgres job, beside the UI build + parallel headless-Chrome tests;
+# `test` gathers them into the one required check. The container job brings the
+# kind cluster and uv env up while the image builds, then runs the Compose,
+# Swarm, Swarm+executor, Hub e2e, Kubernetes and remote-executor checks side by
+# side (.github/scripts/bg.sh runs commands in the background and later steps
+# collect their logs and exit statuses).
 
 on:
   push:
@@ -41,26 +44,28 @@ concurrency:
 jobs:
   changes:
     name: Detect code changes
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       code: ${{ steps.diff.outputs.code }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        if: github.event_name == 'pull_request'
-        with:
-          fetch-depth: 0
-
       - id: diff
         env:
-          EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
         run: |
-          if [ "$EVENT" != "pull_request" ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"; exit 0
+          count=$(gh api "repos/${REPO}/pulls/${PR}" --jq '.changed_files')
+          if [ "$count" -ge 3000 ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "PR changes ${count} files: running full CI."
+            exit 0
           fi
-          code=$(git diff --name-only "$BASE...$HEAD" | grep -vE '^site/|\.md$' || true)
+          code=$(gh api --paginate "repos/${REPO}/pulls/${PR}/files" --jq '.[].filename' | grep -vE '^site/|\.md$' || true)
           if [ -n "$code" ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"
             printf 'Code changes:\n%s\n' "$code"
@@ -85,9 +90,10 @@ jobs:
       - name: ruff check
         run: uvx ruff@0.14.0 check exuvia tests scripts
 
-  # The Python tests in three jobs at once, each a third of the test files
-  # (.github/scripts/test_shard.py, which weighs them by test_times.json so
-  # the shards take about as long), on one pytest worker per core.
+  # Postgres-free Python tests in four shards at once (.github/scripts/test_shard.py,
+  # weighed by test_times.json), on one pytest worker per core. Keeping Postgres
+  # tests in `pytest-postgres` avoids pulling and booting postgres:17 on all four
+  # shards.
   #
   # A test that hangs is named rather than holding the job until its timeout
   # (#454). Past 280 s faulthandler prints every thread's stack (where it
@@ -97,7 +103,7 @@ jobs:
   # starts another. The slowest test takes about 10 s, and a test's own waits
   # for a run are at most 150 s.
   pytest:
-    name: Python tests (${{ matrix.shard }}/3)
+    name: Python tests (${{ matrix.shard }}/4)
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
     runs-on: ubuntu-latest
@@ -105,11 +111,33 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
-    # The record-store tests also run against Postgres (tests/test_revisions.py),
-    # and so do Postgres destinations (tests/test_publish.py).
-    # The health check asks over TCP: while the image initialises the database
-    # it runs a temporary server on the Unix socket only, which must not count.
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+
+      # xdist is added here rather than to the `dev` extra: a change to
+      # pyproject.toml or uv.lock is a release.
+      - name: Python tests
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          uv sync --extra dev --extra iceberg --extra charts --python 3.12
+          mapfile -t files < <(python3 .github/scripts/test_shard.py --no-postgres "$SHARD" 4)
+          uv run --with pytest-xdist==3.8.0 --with pytest-timeout==2.4.0 pytest -q -n auto \
+            --timeout 300 --timeout-method thread -o faulthandler_timeout=280 "${files[@]}"
+
+  # Every test file that uses EXUVIA_TEST_POSTGRES_URL (detected automatically by
+  # test_shard.py --postgres), run against a single Postgres 17 service.
+  # The health check asks over TCP: while the image initialises the database
+  # it runs a temporary server on the Unix socket only, which must not count.
+  pytest-postgres:
+    name: Python tests (Postgres)
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:17
@@ -126,15 +154,12 @@ jobs:
 
       # Workers share the empty Postgres database and create its schema at the
       # same moment, which also exercises the advisory lock in store.prepare.
-      # xdist is added here rather than to the `dev` extra: a change to
-      # pyproject.toml or uv.lock is a release.
-      - name: Python tests
+      - name: Python tests (Postgres)
         env:
           EXUVIA_TEST_POSTGRES_URL: postgresql://postgres:ci@127.0.0.1:5432/postgres
-          SHARD: ${{ matrix.shard }}
         run: |
           uv sync --extra dev --extra postgres --extra iceberg --extra charts --python 3.12
-          mapfile -t files < <(python3 .github/scripts/test_shard.py "$SHARD" 3)
+          mapfile -t files < <(python3 .github/scripts/test_shard.py --postgres)
           uv run --with pytest-xdist==3.8.0 --with pytest-timeout==2.4.0 pytest -q -n auto \
             --timeout 300 --timeout-method thread -o faulthandler_timeout=280 "${files[@]}"
 
@@ -149,6 +174,10 @@ jobs:
 
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
 
+      # Sync the Python env in the background while Bun builds/tests the UI.
+      - name: Sync Python env (in the background)
+        run: .github/scripts/bg.sh start uv-sync uv sync --extra dev --extra charts --python 3.12
+
       # The bun version matches mise.toml; the cache is bun's package cache,
       # keyed on the lockfile.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -161,26 +190,38 @@ jobs:
           key: bun-ui-${{ runner.os }}-${{ hashFiles('ui/bun.lock') }}
           restore-keys: bun-ui-${{ runner.os }}-
 
-      - name: UI typecheck + build
-        run: cd ui && bun install --frozen-lockfile && bun run build
+      # Reuse the built UI when ui/ did not change (exact key, no fallback), and
+      # share it with publish.yml on releases. Vitest still runs on a cache hit
+      # because ui/src/brand.test.ts checks site/ consistency too.
+      - name: Cache built UI
+        id: ui-static
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: exuvia/static
+          key: ui-static-${{ runner.os }}-${{ hashFiles('ui/package.json', 'ui/bun.lock', 'ui/bunfig.toml', 'ui/index.html', 'ui/tsconfig.json', 'ui/vite*.ts', 'ui/src/**') }}
 
-      - name: Views runtime unit tests
-        run: cd ui && bun run test
+      - name: UI build, typecheck and unit tests
+        if: steps.ui-static.outputs.cache-hit != 'true'
+        run: .github/scripts/ui-build.sh
+
+      - name: Views runtime unit tests (UI build cached)
+        if: steps.ui-static.outputs.cache-hit == 'true'
+        run: cd ui && bun install --frozen-lockfile && bun run test
 
       # Pictures for emails (exuvia/render.py) drawn by a real headless Chrome,
       # the one the runner image has, over CDP: after the UI build, which
       # writes the chart script they load (exuvia/static/chart/chart.js). And
       # what a view's useQuery gives it, in the views runtime that build
       # writes (tests/test_view_numbers.py), and Tab through the hub's windowed
-      # lists (tests/test_hub_windowed.py). A hang is named, as in the shards.
+      # lists (tests/test_hub_windowed.py). Run across cores with xdist.
       - name: Email pictures, views and the hub's lists (headless Chrome)
         env:
           EXUVIA_TEST_CHROME: google-chrome
         run: |
-          uv sync --extra dev --extra charts --python 3.12
-          uv run --with pytest-timeout==2.4.0 pytest -q -rs --timeout 300 --timeout-method thread \
-            -o faulthandler_timeout=280 tests/test_render.py tests/test_view_numbers.py \
-            tests/test_hub_windowed.py
+          .github/scripts/bg.sh wait uv-sync 300
+          uv run --with pytest-xdist==3.8.0 --with pytest-timeout==2.4.0 pytest -q -n auto -rs \
+            --timeout 300 --timeout-method thread -o faulthandler_timeout=280 \
+            tests/test_hub_windowed.py tests/test_render.py tests/test_view_numbers.py
 
       - name: CLI smoke (run example DAG headless)
         run: uv run exuvia run examples/markets && uv run exuvia status examples/markets
@@ -205,24 +246,25 @@ jobs:
             -o faulthandler_timeout=280 tests/test_docs.py tests/test_doc_links.py
 
   # The check the `main` ruleset requires, by this name: it passes when every
-  # shard and the UI job passed, or were skipped because only the site or
-  # Markdown changed (and then the docs tests passed); it fails when any of
-  # them failed or was cancelled.
+  # shard, the Postgres job and the UI job passed, or were skipped because only
+  # the site or Markdown changed (and then the docs tests passed); it fails when
+  # any of them failed or was cancelled.
   test:
     name: Python tests + UI build
-    needs: [changes, pytest, ui, docs]
+    needs: [changes, pytest, pytest-postgres, ui, docs]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Every shard, the UI job and the docs tests
+      - name: Every shard, the Postgres job, the UI job and the docs tests
         env:
           PYTEST: ${{ needs.pytest.result }}
+          PYTEST_PG: ${{ needs.pytest-postgres.result }}
           UI: ${{ needs.ui.result }}
           DOCS: ${{ needs.docs.result }}
         run: |
-          echo "Python tests: $PYTEST, UI build: $UI, docs tests: $DOCS"
-          for r in "$PYTEST" "$UI" "$DOCS"; do
+          echo "Python tests: $PYTEST, Postgres tests: $PYTEST_PG, UI build: $UI, docs tests: $DOCS"
+          for r in "$PYTEST" "$PYTEST_PG" "$UI" "$DOCS"; do
             case "$r" in success|skipped) ;; *) exit 1 ;; esac
           done
 
@@ -242,14 +284,17 @@ jobs:
 
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
 
+      # Sync the host uv environment while the container image builds.
+      - name: Sync host uv env (in the background)
+        run: .github/scripts/bg.sh start uv-sync uv sync --python 3.12
+
       # The layer cache lives in the Actions cache (scope `ci`, apart from
       # image.yml's pull request one). Pushes to main write it; pull requests
       # (here and in image.yml's `check`) and image.yml's release build read
-      # main's, so a change that leaves
-      # ui/ and uv.lock alone skips the UI build and the dependency install.
-      # Pull requests don't write it:
-      # uploading the layers took about 80 s on a cold cache, more than a
-      # later push to the pull request would save.
+      # main's, so a change that leaves ui/ and uv.lock alone skips the UI build
+      # and the dependency install. Pull requests don't write it: uploading the
+      # layers took about 80 s on a cold cache, more than a later push to the
+      # pull request would save.
       # The runner's Docker uses the containerd image store, so its default
       # builder can use this cache and loads the image without a tarball.
       - name: Build image
@@ -265,10 +310,20 @@ jobs:
           cache-from: type=gha,scope=ci
           cache-to: ${{ github.event_name == 'push' && 'type=gha,scope=ci,mode=max' || '' }}
 
-      # Loading the image into the cluster and rolling the hub out takes about
-      # 25 s; the steps up to the Kubernetes one run meanwhile.
-      - name: Deploy to the kind cluster (in the background)
-        run: .github/scripts/bg.sh start kind-deploy .github/scripts/kind-deploy.sh
+      # Overlap kind-deploy and the Compose, Swarm, Swarm+executor and Hub e2e
+      # suites on distinct ports while the executor container and Kerberos checks
+      # run in the foreground.
+      - name: Start deployment checks (in the background)
+        run: |
+          .github/scripts/bg.sh start kind-deploy .github/scripts/kind-deploy.sh
+          docker swarm init
+          docker node update --label-add exuvia=true "$(docker node ls -q)"
+          printf ci-token | docker secret create exuvia_api_token -
+          printf ci-executor-token | docker secret create exuvia_executor_token -
+          .github/scripts/bg.sh start hub-e2e    .github/scripts/container-checks.sh hub-e2e
+          .github/scripts/bg.sh start compose    .github/scripts/container-checks.sh compose
+          .github/scripts/bg.sh start swarm      .github/scripts/container-checks.sh swarm
+          .github/scripts/bg.sh start swarm-exec .github/scripts/container-checks.sh swarm-exec
 
       - name: Start executor container
         run: |
@@ -295,63 +350,18 @@ jobs:
           EXUVIA_EXECUTOR_URL: http://127.0.0.1:8080
           EXUVIA_EXECUTOR_TOKEN: ci-token
         run: |
-          uv sync --python 3.12
+          .github/scripts/bg.sh wait uv-sync 300
           uv run exuvia run examples/markets
           uv run exuvia status examples/markets | tee status.txt
           ! grep -vq "fresh" status.txt
 
-      - name: Hub end-to-end (the same image, driven over HTTP)
-        env:
-          CONTAINER_ENGINE: docker
-          E2E_IMAGE: exuvia:ci
-          E2E_SKIP_BUILD: "1"
-        run: python3 tests/e2e/container_e2e.py
-
-      # The deploy/ recipes, each brought up with the image built above and
-      # tested with the same script in URL mode.
-      - name: Deploy with Compose (deploy/compose.yaml)
-        env:
-          EXUVIA_IMAGE: exuvia:ci
-          EXUVIA_API_TOKEN: ci-token
-          EXUVIA_PORT: "7420"
-          E2E_URL: http://127.0.0.1:7420
-          E2E_TOKEN: ci-token
+      - name: Collect Hub, Compose and Swarm e2e results
         run: |
-          docker compose -f deploy/compose.yaml up -d --wait --wait-timeout 120
-          python3 tests/e2e/container_e2e.py || { docker compose -f deploy/compose.yaml logs; exit 1; }
-          docker compose -f deploy/compose.yaml down -v
-
-      - name: Deploy as a Swarm stack (deploy/swarm.yaml)
-        env:
-          EXUVIA_IMAGE: exuvia:ci
-          EXUVIA_PORT: "7421"
-          E2E_URL: http://127.0.0.1:7421
-          E2E_TOKEN: ci-token
-        run: |
-          docker swarm init
-          docker node update --label-add exuvia=true "$(docker node ls -q)"
-          printf ci-token | docker secret create exuvia_api_token -
-          docker stack deploy -c deploy/swarm.yaml --resolve-image never --detach=false exuvia
-          python3 tests/e2e/container_e2e.py || { docker service ps --no-trunc exuvia_hub; docker service logs exuvia_hub; exit 1; }
-          docker stack rm exuvia
-
-      # The same hub with its nodes on an executor of their own: the test
-      # also runs a node that must see none of the hub's secrets or data.
-      - name: Deploy as a Swarm stack with a separate executor (deploy/swarm-executor.yaml)
-        env:
-          EXUVIA_IMAGE: exuvia:ci
-          EXUVIA_PORT: "7423"
-          E2E_URL: http://127.0.0.1:7423
-          E2E_TOKEN: ci-token
-          E2E_SEPARATE_EXECUTOR: "1"
-        run: |
-          printf ci-executor-token | docker secret create exuvia_executor_token -
-          docker stack deploy -c deploy/swarm.yaml -c deploy/swarm-executor.yaml --resolve-image never --detach=false exuvia-exec
-          python3 tests/e2e/container_e2e.py || {
-            for s in hub executor; do docker service ps --no-trunc "exuvia-exec_$s"; docker service logs "exuvia-exec_$s"; done
-            exit 1
-          }
-          docker stack rm exuvia-exec
+          failed=0
+          for check in hub-e2e compose swarm swarm-exec; do
+            .github/scripts/bg.sh wait "$check" 300 || failed=1
+          done
+          exit "$failed"
 
       - name: Deploy to Kubernetes on kind (deploy/kubernetes.yaml)
         env:

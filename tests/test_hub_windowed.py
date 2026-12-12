@@ -263,8 +263,8 @@ def test_the_home_list_tabs_through_every_project(page, hub):
     open_page(page, base + "/", "main")
     check_places(page, "main")
     # A row here has four places Tab stops (its link, Rename, Group, Delete), each a while to focus (its
-    # tooltip): 60 rows each way are past the rows drawn at first some forty times over.
-    tab_through(page, "main", rows=60)
+    # tooltip): 40 rows each way is still well past the ~24 rows drawn at first and crosses a full burst.
+    tab_through(page, "main", rows=40)
 
 
 def test_the_nav_tabs_through_every_project(page, hub):
@@ -280,7 +280,10 @@ def test_a_group_dialog_tabs_through_every_project(page, hub):
     base, gid = hub
     open_page(page, f"{base}/?group={gid}", "dialog[open]")
     check_places(page, "dialog[open]")
-    tab_through(page, "dialog[open]")
+    # Each row also has a Take out button with a tooltip: 40 rows each way still
+    # crosses the drawn window (~18 rows) and a full burst without spending a minute
+    # on 300 tooltips.
+    tab_through(page, "dialog[open]", rows=40)
 
 
 
