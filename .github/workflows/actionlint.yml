@@ -45,4 +45,4 @@ jobs:
         run: actionlint
 
       - name: shellcheck the workflows' scripts
-        run: shellcheck .github/scripts/bg.sh .github/scripts/kind-deploy.sh
+        run: shellcheck .github/scripts/*.sh
