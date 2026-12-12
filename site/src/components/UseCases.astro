@@ -1,0 +1,176 @@
+---
+// Concrete internal data apps teams build and ship on exuvia: each card shows
+// the real stack (nodes -> storage -> app / delivery) without marketing fluff.
+import { url } from "../lib/paths";
+
+const cases = [
+  {
+    name: "Risk and market monitors",
+    summary:
+      "Daily or intraday pipelines that backfill once, append new partitions by key, power a standalone React board, and post threshold breaches to the timeline or email with rendered view screenshots.",
+    flow: ["prices.py + rolling_vol.py", "Partitioned Parquet", "vol_board + Timeline + Email"],
+    links: [
+      { label: "Partitioned nodes", href: "/docs/partitioned-nodes/" },
+      { label: "Timeline", href: "/docs/timeline/" },
+      { label: "Email from nodes", href: "/docs/node-email/" },
+    ],
+  },
+  {
+    name: "Operations and executive portals",
+    summary:
+      "Read directly from Postgres, MySQL, DuckDB or Iceberg catalogs in SQL, mark fast queries live so opening the app refreshes them, and serve the React view at its own hostname behind OIDC sign-in.",
+    flow: ["attach: postgres + live=300", "DuckDB SQL", "ops.apps.company.com (OIDC)"],
+    links: [
+      { label: "Attach databases", href: "/docs/attach/" },
+      { label: "Live nodes", href: "/docs/live-nodes/" },
+      { label: "Views as apps", href: "/docs/hub/#apps-at-addresses-of-their-own" },
+    ],
+  },
+  {
+    name: "Scheduled AI workflows",
+    summary:
+      "Call models and tools inside Python nodes with exuvia.llm and llm.run_tools, keep cursors across runs with exuvia.state(), and ship a review UI where every classification is tied to the exact prompt and code that produced it.",
+    flow: ["exuvia.llm + exuvia.state()", "Versioned Parquet", "Review view + Audit trail"],
+    links: [
+      { label: "Nodes and exuvia.llm", href: "/docs/nodes/" },
+      { label: "State between runs", href: "/docs/state/" },
+      { label: "Execution model", href: "/docs/execution-model/" },
+    ],
+  },
+  {
+    name: "Shared internal data layer",
+    summary:
+      "Run one hub for the whole team with shared secret groups, automatic git backups, incremental publishing to Iceberg or Postgres, and scoped read-only Data API keys for external services in JSON or Arrow.",
+    flow: ["Multi-project Hub", "S3 / R2 + Iceberg", "Data API (JSON / Arrow)"],
+    links: [
+      { label: "Hub and sharing", href: "/docs/hub/" },
+      { label: "Publishing", href: "/docs/publishing/" },
+      { label: "Data API", href: "/docs/hub/#data-api-read-only-keys-for-your-own-apps" },
+    ],
+  },
+];
+---
+
+<section class="use-cases" id="use-cases">
+  <div class="wrap">
+    <header>
+      <h2>What teams ship on exuvia</h2>
+      <p>
+        From scheduled monitoring boards to OIDC-protected internal apps and AI workflows — every one is the same
+        plain folder of Python, SQL and React files.
+      </p>
+    </header>
+
+    <ul class="cases">
+      {
+        cases.map((item) => (
+          <li class="case">
+            <h3>{item.name}</h3>
+            <p class="flow mono" aria-label="Architecture flow">
+              <span>{item.flow[0]}</span>
+              <span class="arrow" aria-hidden="true">→</span>
+              <span>{item.flow[1]}</span>
+              <span class="arrow" aria-hidden="true">→</span>
+              <span class="out">{item.flow[2]}</span>
+            </p>
+            <p class="body">{item.summary}</p>
+            <p class="links">
+              {item.links.map((link) => (
+                <a href={url(link.href)}>{link.label}</a>
+              ))}
+            </p>
+          </li>
+        ))
+      }
+    </ul>
+  </div>
+</section>
+
+<style>
+  .use-cases {
+    padding: clamp(4rem, 8vw, 6.5rem) 0;
+    border-top: var(--border);
+    background: var(--band);
+  }
+  header {
+    max-width: 46rem;
+  }
+  h2 {
+    font-size: var(--step-3);
+  }
+  header p {
+    max-width: 44rem;
+    margin-top: 1rem;
+    color: var(--muted);
+    font-size: var(--step-1);
+    line-height: 1.4;
+  }
+
+  .cases {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.25rem;
+    margin: 2.25rem 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .case {
+    display: grid;
+    grid-template-rows: auto auto 1fr auto;
+    gap: 0.85rem;
+    padding: 1.5rem 1.6rem 1.4rem;
+    border: var(--border-strong);
+    border-radius: 0.7rem;
+    background: var(--bg-deep);
+  }
+  .case h3 {
+    font-size: 1.4rem;
+  }
+  .flow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem 0.5rem;
+    padding: 0.55rem 0.75rem;
+    border: var(--border);
+    border-radius: 0.45rem;
+    background: var(--panel);
+    color: var(--muted);
+    font-size: 0.84rem;
+    line-height: 1.4;
+  }
+  .flow .arrow {
+    color: var(--faint);
+  }
+  .flow .out {
+    color: var(--accent-hover);
+    font-weight: 600;
+  }
+  .body {
+    color: var(--muted);
+    font-size: 1.1rem;
+    line-height: 1.5;
+  }
+  .links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem 1.25rem;
+    padding-top: 0.8rem;
+    border-top: 1px solid var(--line);
+    font-size: 1rem;
+    font-weight: 600;
+  }
+  .links a {
+    text-decoration-color: var(--accent);
+    text-decoration-thickness: 2px;
+  }
+  .links a:hover {
+    color: var(--accent-hover);
+  }
+
+  @media (max-width: 860px) {
+    .cases {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

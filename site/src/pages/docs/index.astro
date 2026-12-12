@@ -39,6 +39,33 @@ const about: Record<string, string> = {
     <span class="go">Start the tutorial</span>
   </a>
 
+  <ul class="paths" aria-label="Common starting points">
+    <li>
+      <a href={url("/docs/agent-setup/")}>
+        <b>Set up with your agent</b>
+        <span>Paste one prompt into Claude Code, Cursor or Codex to install, start and connect over MCP.</span>
+      </a>
+    </li>
+    <li>
+      <a href={url("/docs/views/")}>
+        <b>Ship a React data app</b>
+        <span>Build sandboxed TypeScript views over node outputs and open them at their own hostname.</span>
+      </a>
+    </li>
+    <li>
+      <a href={url("/docs/deploying/")}>
+        <b>Deploy a team hub</b>
+        <span>Run Compose, Swarm or Kubernetes with native OIDC sign-in, isolated executors and S3/R2 storage.</span>
+      </a>
+    </li>
+    <li>
+      <a href={url("/docs/hub/#data-api-read-only-keys-for-your-own-apps")}>
+        <b>Query over the Data API</b>
+        <span>Create scoped read-only keys to run DuckDB SQL across projects in JSON, Arrow or Parquet.</span>
+      </a>
+    </li>
+  </ul>
+
   {
     GROUPS.filter((g) => g !== "Start").map((group) => (
       <section class="group">
@@ -143,6 +170,48 @@ const about: Record<string, string> = {
   }
   .first:hover .go {
     background: var(--accent-hover);
+  }
+  .paths {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+    margin: 1rem 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .paths li {
+    margin: 0;
+  }
+  .paths a {
+    display: grid;
+    gap: 0.25rem;
+    height: 100%;
+    padding: 0.95rem 1.1rem;
+    border: var(--border);
+    border-radius: 0.6rem;
+    background: var(--panel);
+    color: var(--muted);
+    font-size: 1rem;
+    line-height: 1.45;
+    text-decoration: none;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .paths a:hover,
+  .paths a:focus-visible {
+    border-color: var(--accent);
+    background: var(--panel-2);
+  }
+  .paths b {
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 1.05rem;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+  }
+  @media (max-width: 600px) {
+    .paths {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
   /* `section` is here for weight: the docs layout spaces every child of the
      article, and without it the two rules tie and the build's order decides. */

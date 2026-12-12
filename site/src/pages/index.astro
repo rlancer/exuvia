@@ -4,14 +4,16 @@ import Base from "../layouts/Base.astro";
 import HeroGraph from "../components/HeroGraph.astro";
 import PolyMolts from "../components/PolyMolts.astro";
 import Sea from "../components/Sea.astro";
-import Evolution from "../components/Evolution.astro";
-import NodeAnatomy from "../components/NodeAnatomy.astro";
-import Workbench from "../components/Workbench.astro";
-import ViewAnatomy from "../components/ViewAnatomy.astro";
-import Compare from "../components/Compare.astro";
-import History from "../components/History.astro";
-import Lake from "../components/Lake.astro";
 import Workflows from "../components/Workflows.astro";
+import UseCases from "../components/UseCases.astro";
+import Workbench from "../components/Workbench.astro";
+import NodeAnatomy from "../components/NodeAnatomy.astro";
+import History from "../components/History.astro";
+import ViewAnatomy from "../components/ViewAnatomy.astro";
+import Lake from "../components/Lake.astro";
+import Evolution from "../components/Evolution.astro";
+import Compare from "../components/Compare.astro";
+import Capabilities from "../components/Capabilities.astro";
 import agentPanel from "../assets/shots/agent-panel.png";
 import { DEPLOY_TARGETS, EXAMPLE_HOSTNAME, agentDeployPrompt, agentSetupPrompt } from "../lib/docs";
 import { codeFigure, copyButton, getHighlighter } from "../lib/highlight";
@@ -24,14 +26,14 @@ const handoffs = [
   {
     id: "local",
     label: "On your machine",
-    body: "Paste this into Claude Code, Cursor, Codex, Grok or any coding agent with a terminal. It fetches the setup steps from this site and runs them: it installs exuvia, creates a project, starts the workbench and connects itself to the graph. No model key is needed: the model is the one your agent already runs on.",
+    body: "Paste this into Claude Code, Cursor, Codex, Grok or any coding agent with a terminal. It installs exuvia, creates a project, starts the workbench and connects itself over MCP. No extra model key is needed.",
     steps: "/agent/setup.txt",
     prompt: codeFigure(h, agentSetupPrompt(), "text"),
   },
   {
     id: "server",
     label: "On a server",
-    body: "Pick how you deploy and type your hostname, then paste this into an agent that can reach your Docker host or Kubernetes cluster: a cloud VM, or GKE, EKS or AKS. It deploys a hub from the published image behind a generated API token, puts it on your hostname with TLS, checks it end to end, then creates a project, connects itself to the whole hub over MCP and hands you the hub's home page.",
+    body: "Pick your deploy target and hostname, then paste this into an agent that can reach your Docker host or Kubernetes cluster. It deploys a hub with TLS, checks it end to end, creates a project and connects over MCP.",
     steps: `/agent/deploy/${DEPLOY_TARGETS[0].id}.txt`,
     prompt: codeFigure(h, agentDeployPrompt(), "text"),
   },
@@ -44,212 +46,132 @@ const providers = [
   { name: "A local or self-hosted model", set: ["EXUVIA_BASE_URL", "EXUVIA_MODEL"] },
 ];
 
-// Against the two ways teams already try to build internal data tools with AI:
-// asking a chat with data connectors, and having a coding agent build a separate
-// web app from scratch for every request.
-const aiComparison = [
-  [
-    "How it is built",
-    "Tool calls, and whatever fits in one conversation",
-    "Code the agent writes and runs in a new repo",
-    "Python, SQL and React files in one project graph",
-  ],
-  [
-    "Running it again",
-    "Ask again and get a different answer",
-    "Wire up cron, retries and script order yourself",
-    "Run any node live, by hand or on a schedule; dependencies run first",
-  ],
-  [
-    "Last week's numbers",
-    "Buried in a chat transcript",
-    "Overwritten, unless you built storage and schemas for them",
-    "Kept as Parquet per run date, queryable across every run",
-  ],
-  [
-    "The app",
-    "A reply in a chat thread",
-    "A separate backend, auth layer and front end per tool",
-    "React views served as standalone apps with no backend to write",
-  ],
-  [
-    "Shipping to a team",
-    "Copy-paste screenshots or links to chats",
-    "Host, secure and maintain one more service per app",
-    "Built-in OIDC sign-in, sharing, app hostnames, email briefings and a Data API",
-  ],
-  [
-    "What you are left with",
-    "A conversation",
-    "A growing pile of one-off apps to keep running",
-    "Plain files on one self-hosted platform, with every version kept",
-  ],
-];
-
-const comparison = [
-  ["Unit of work", "A cell", "A task or an asset", "A node file and a React view"],
-  ["Dependencies", "Hidden state, or reactive cells", "Declared in code", "Function parameters and SQL table names"],
-  ["Scheduling", "None", "The whole DAG, or asset jobs", "Per node, by cron or live when a view opens"],
-  ["Iteration loop", "Fast", "Slow: deploy first", "Fast: edit, run, inspect data and UI"],
-  ["Reading it", "Top to bottom", "A DAG diagram and a run log", "A canvas, or the same graph as a notebook"],
-  [
-    "Outputs",
-    "In memory, gone when the kernel restarts",
-    "Whatever each task writes, wherever it writes it",
-    "Parquet for every run, in your bucket, queryable with SQL",
-  ],
-  [
-    "Apps and UI",
-    "Widgets and HTML built from Python",
-    "None: you build a separate web app",
-    "Views: TypeScript, React and CSS served as standalone apps",
-  ],
-  [
-    "Telling people",
-    "Export it and send it yourself",
-    "An email when a task fails",
-    "Email reports with charts and view pictures, a run-by-run timeline, and a Data API",
-  ],
-  ["On disk", "Notebook JSON", "A Python package", "Plain Python, SQL and React files"],
-];
-
-const more = [
+// Four comparisons consolidated into one tabbed matrix so the page stays crisp
+// without losing technical depth.
+const comparisons = [
   {
-    title: "SQL across every table",
-    href: "/docs/nodes/",
-    body: "The <strong>Data</strong> tab lists every table the graph builds, with lineage, Parquet column stats, saved DuckDB queries across them, and one-click promotion to a node.",
+    id: "ai-tools",
+    label: "AI chat & coding agents",
+    aria: "exuvia beside AI chat and standalone coding agents",
+    columns: ["AI chat with connectors", "A coding agent on its own", "exuvia"],
+    rows: [
+      [
+        "How it is built",
+        "Tool calls inside one conversation",
+        "A new repo written from scratch",
+        "Python, SQL and React files in one project graph",
+      ],
+      [
+        "Running it again",
+        "Ask again and get a different answer",
+        "Wire up cron, retries and script order yourself",
+        "Run any node live, by hand or on a schedule; dependencies run first",
+      ],
+      [
+        "Last week's numbers",
+        "Buried in a chat transcript",
+        "Overwritten unless you built storage for them",
+        "Kept as Parquet per run date, queryable across every run",
+      ],
+      [
+        "The app",
+        "A reply in a chat thread",
+        "A separate backend, auth layer and front end per tool",
+        "React views served as standalone apps with no backend to write",
+      ],
+      [
+        "Shipping to a team",
+        "Paste screenshots or chat links",
+        "Host, secure and maintain one more service per app",
+        "Built-in OIDC sign-in, sharing, app hostnames, email briefings and a Data API",
+      ],
+      [
+        "What you are left with",
+        "A conversation",
+        "A growing pile of one-off apps",
+        "Plain files on one self-hosted platform, with every version kept",
+      ],
+    ],
   },
   {
-    title: "Publish to Iceberg and Postgres",
-    href: "/docs/publishing/",
-    body: "Add <code>publish=</code> to a node to keep an Iceberg or Postgres table up to date: each run sends only the partitions whose rows changed, with credentials kept out of node code.",
+    id: "notebooks",
+    label: "Notebooks & orchestrators",
+    aria: "exuvia beside notebooks and orchestrators",
+    columns: ["Notebooks", "Orchestrators", "exuvia"],
+    rows: [
+      ["Unit of work", "A cell", "A task or an asset", "A node file and a React view"],
+      ["Dependencies", "Hidden state, or reactive cells", "Declared in code", "Function parameters and SQL table names"],
+      ["Scheduling", "None", "The whole DAG, or asset jobs", "Per node, by cron or live when a view opens"],
+      ["Iteration loop", "Fast", "Slow: deploy first", "Fast: edit, run, inspect data and UI"],
+      ["Reading it", "Top to bottom", "A DAG diagram and a run log", "A canvas, or the same graph as a notebook"],
+      [
+        "Outputs",
+        "In memory, gone on kernel restart",
+        "Whatever each task writes, wherever it writes it",
+        "Parquet for every run, in your bucket, queryable with SQL",
+      ],
+      [
+        "Apps and UI",
+        "Widgets and HTML built from Python",
+        "None: build a separate web app",
+        "Views: TypeScript, React and CSS served as standalone apps",
+      ],
+      [
+        "Telling people",
+        "Export and send it yourself",
+        "An email when a task fails",
+        "Email reports with charts and view pictures, a timeline, and a Data API",
+      ],
+      ["On disk", "Notebook JSON", "A Python package", "Plain Python, SQL and React files"],
+    ],
   },
   {
-    title: "Node state between runs",
-    href: "/docs/state/",
-    body: "<code>exuvia.state()</code> keeps a cursor, watermark or short work queue between runs and saves it atomically only when the run succeeds.",
+    id: "lake",
+    label: "DIY data lake",
+    aria: "exuvia beside a data lake you assemble",
+    columns: ["A lake you assemble", "exuvia"],
+    rows: [
+      ["Getting data in", "Ingestion jobs to write, schedule and watch", "A node returns rows, and its schedule runs it"],
+      ["File layout", "Partitions, file sizes and compaction jobs to tune", "A partition column, compacted as it grows"],
+      ["Duplicates", "Found later, in a total that came out double", "A key, checked across history before anything is stored"],
+      ["Last month's numbers", "Snapshots until a retention job removes them", "Every run's Parquet output, kept by content hash"],
+      ["Which code made a table", "A lineage tool wired up after the fact", "Recorded on every run with the exact inputs it read"],
+      [
+        "Querying & publishing",
+        "A catalog and query engine to operate",
+        "DuckDB over every output, a cross-project Data API, or publish to Iceberg and Postgres",
+      ],
+    ],
   },
   {
-    title: "Run parameters and replays",
-    href: "/docs/run-parameters/",
-    body: "Run the graph for a date and keep one output per date. Replay a range, and query every run of a node as one table.",
-  },
-  {
-    title: "Project documents",
-    href: "/docs/documents/",
-    body: "Keep a project <code>README.md</code>, plan and decision log in <code>docs/</code> with live <code>[[node:...]]</code> and <code>[[view:...]]</code> links, version history and agent tools.",
-  },
-  {
-    title: "A timeline of findings",
-    href: "/docs/timeline/",
-    body: "Nodes post what a run found, as Markdown and pinned views, with <code>exuvia.post</code>. The timeline keeps every post, run by run, so last week's commentary sits beside last week's numbers.",
-  },
-  {
-    title: "Models inside nodes",
-    href: "/docs/nodes/",
-    body: "Call models from Python nodes with <code>exuvia.llm</code> and <code>llm.run_tools</code>, pick a model per call, or point at a host's keyless gateway.",
-  },
-  {
-    title: "Reports by email",
-    href: "/docs/node-email/",
-    body: "A node emails its results with <code>exuvia.email</code>: tables, charts drawn as pictures, and a picture of a view, laid out for any mail app. Failed runs and sharing are emailed too.",
-  },
-  {
-    title: "Live nodes",
-    href: "/docs/live-nodes/",
-    body: "Mark a node live and opening a view that reads it runs it again, so quotes and queues are current without a schedule running all day.",
-  },
-  {
-    title: "Other databases in SQL",
-    href: "/docs/attach/",
-    body: "A SQL node attaches Postgres, MySQL, SQLite, a DuckDB file or an Iceberg catalog by name in its header, read-only, with the password kept out of the file.",
-  },
-  {
-    title: "Data only one desktop can reach",
-    href: "/docs/push-nodes/",
-    body: "A licensed terminal, or results another process writes on someone's machine, can only be read there. A push node uploads them, or a runner on that desktop runs the node and sends its output to the hub.",
-  },
-  {
-    title: "Many projects, one process",
-    href: "/docs/hub/",
-    body: "Serve every project under one directory from a single process, with shared groups, read-only data API keys, and an Admin dashboard.",
-  },
-  {
-    title: "Share a project",
-    href: "/docs/hub/#sharing-projects",
-    body: "Share each project on a hub the way you share a document: viewers, editors, read-only links and access requests.",
-  },
-  {
-    title: "Views as apps",
-    href: "/docs/hub/#apps-at-addresses-of-their-own",
-    body: "Open a view as an app of its own, without the workbench around it, and on a hub give it a hostname such as <code>board.apps.example.com</code>.",
-  },
-  {
-    title: "Make a copy",
-    href: "/docs/hub/#copying-a-project",
-    body: "On a hub, copy any project you can open into one of your own, with its code as it is now, to try a change without asking for edit access.",
-  },
-  {
-    title: "Working on it together",
-    href: "/docs/hub/#who-else-is-here-and-two-people-saving-one-node",
-    body: "See who else has the project open and which node they are on. Two people saving one node never overwrite each other: the later save is stopped with a diff.",
-  },
-  {
-    title: "Native OIDC and SSO proxy sign-in",
-    href: "/docs/deploying/#schedules-auth-and-settings",
-    body: "Sign people in directly through an OIDC provider (Okta, Entra, Google, Keycloak, Auth0) with <code>EXUVIA_AUTH=oidc</code>, or sit behind your existing SSO proxy.",
-  },
-  {
-    title: "Isolated executors and credential-free storage",
-    href: "/docs/deploying/",
-    body: "Run nodes on stateless remote containers (Cloud Run, Fly, Swarm, Kubernetes) away from hub credentials, and use refreshable S3 credentials or a signing proxy.",
-  },
-  {
-    title: "Git backups, mirrors and locked projects",
-    href: "/docs/execution-model/#the-history-in-git-exuvia-mirror-for-code-backups",
-    body: "Back up every hub project to git automatically, let each person mirror their own projects, lock git-managed projects, or mirror from the CLI with <code>exuvia mirror</code>.",
-  },
-  {
-    title: "Tags",
-    href: "/docs/execution-model/#tags-a-name-for-one-version-of-the-whole-project",
-    body: "Name the whole project's code at one save, like a git tag: the version behind the Q3 numbers, to read, compare or restore.",
-  },
-  {
-    title: "Schedules that recover",
-    href: "/docs/execution-model/",
-    body: "A failed run retries with a growing delay, a late run computes the day it was due for, and overlapping fires queue or skip.",
-  },
-  {
-    title: "Headless runs",
-    href: "/docs/command-line/",
-    body: "<code>exuvia run</code> brings a project up to date and exits non-zero when a node fails, so it fits CI and cron.",
-  },
-  {
-    title: "An HTTP API",
-    href: "/docs/http-api/",
-    body: "Everything the UI does is a plain HTTP call, with Arrow streams, Parquet files, and a scoped Data API with its own OpenAPI spec.",
-  },
-  {
-    title: "Live MCP workbench",
-    href: "/docs/mcp/",
-    body: "Drive a project or an entire hub from Claude Code, Cursor or Codex over MCP; the open workbench lights up live as the agent works.",
+    id: "git",
+    label: "Git-only analysis",
+    aria: "Keeping analysis code in git beside exuvia's history",
+    columns: ["Analysis code in git", "exuvia"],
+    rows: [
+      ["Saving a version", "A commit, when someone remembers to make one", "Every save by anyone or any agent, kept as it happens"],
+      ["The data it produced", "Left out of the repo, or overwritten in a bucket", "Kept for every run, linked to the code that made it"],
+      ["Which code made this number", "Line up timestamps with commits and guess", "Recorded on the run with the upstream hashes it read"],
+      ["Edits by an AI agent", "Mixed into your working tree", "Attributed to the agent and restorable in one click"],
+      ["Backups & branches", "Manual pushes and merges", "Automatic hub git backups and mirrors when you want git too"],
+    ],
   },
 ];
 
 const steps = [
   {
     title: "Install it",
-    body: "exuvia is one Python package with the web UI inside. uv and pipx give it an environment of its own, and pip works too.",
-    code: codeFigure(h, "uv tool install exuvia    # or: pipx install exuvia", "bash"),
+    body: "exuvia is one Python package with the workbench and app runtime inside. uv and pipx give it an environment of its own.",
+    code: codeFigure(h, "uv tool install exuvia    # or: pip install exuvia", "bash"),
   },
   {
     title: "Create a project and open it",
-    body: "A project is a folder. This makes one with a first node, then serves the workbench at 127.0.0.1:7420.",
-    code: codeFigure(h, "exuvia init my-research\nexuvia serve my-research", "bash"),
+    body: "A project is a folder. This creates one with a starter node and serves the workbench at 127.0.0.1:7420.",
+    code: codeFigure(h, "exuvia init my-app\nexuvia serve my-app", "bash"),
   },
   {
     title: "Add a node",
-    body: "Save a file in nodes/. The parameter name is the dependency. The canvas picks the file up by itself.",
+    body: "Save a file in nodes/. The parameter name is the dependency — the canvas picks it up automatically.",
     code: codeFigure(
       h,
       `import exuvia\n\n\n@exuvia.node()\ndef squares(hello):\n    return hello[hello["y"] > 1]`,
@@ -259,8 +181,8 @@ const steps = [
   },
   {
     title: "Turn on the agent",
-    body: "Put a model key in the project's .env and restart. Then ask for a node, a fix or a chart.",
-    code: codeFigure(h, `echo "ANTHROPIC_API_KEY=sk-ant-..." >> my-research/.env`, "bash"),
+    body: "Put a model key in .env and restart, or connect Claude Code, Cursor or Codex over MCP.",
+    code: codeFigure(h, `echo "ANTHROPIC_API_KEY=sk-ant-..." >> my-app/.env`, "bash"),
   },
 ];
 ---
@@ -276,10 +198,9 @@ const steps = [
       <div class="pitch">
         <h1>The AI data app development platform</h1>
         <p class="lede">
-          exuvia gives you and your AI agents one place to build, schedule and ship internal data apps. Plain Python
-          and SQL files compute and keep every output as Parquet in your own bucket, React views turn those outputs
-          into standalone apps with no backend to write, and built-in or MCP agents build, run and test the whole
-          stack alongside you.
+          Build, schedule and ship internal data apps on one graph. Plain Python and SQL files compute and store every
+          output as Parquet; React views ship as standalone apps with auth and sharing built in — while AI agents
+          build, run and test the whole stack alongside you.
         </p>
         <div class="actions">
           <a class="btn btn-primary" href={url("/docs/getting-started/")}>Get started</a>
@@ -296,8 +217,8 @@ const steps = [
           </div>
         </div>
         <p class="handoff-link">
-          Or <a href="#agent-setup">paste one prompt into your coding agent</a> and let it do the setup, on your
-          machine or on a server.
+          Or <a href="#agent-setup">paste one prompt into your coding agent</a> and let it handle setup locally or on a
+          server.
         </p>
         <ul class="facts mono" aria-label="At a glance">
           <li>Apache-2.0</li>
@@ -343,31 +264,25 @@ const steps = [
       <header>
         <h2>One platform instead of a dozen one-off data apps</h2>
         <p>
-          Teams building data tools with AI usually end up in one of two traps: chat answers that disappear tomorrow,
-          or a pile of separate full-stack apps to host, auth and maintain. exuvia gives you and your agents one
+          Teams building data tools with AI usually land in one of two traps: chat answers that disappear tomorrow, or
+          a growing pile of separate full-stack apps to host, auth and maintain. exuvia gives you and your agents one
           platform to build on instead.
         </p>
       </header>
       <Workflows />
-      <Compare
-        label="exuvia beside AI chat and coding agents"
-        columns={["AI chat with connectors", "A coding agent on its own", "exuvia"]}
-        rows={aiComparison}
-      />
       <p class="keep">
-        You keep the agent you already use. exuvia's tools are an <a href={url("/docs/mcp/")}>MCP server</a>, so
-        Claude Code, Cursor or Codex builds data apps in the graph instead of wiring up backends from scratch.
-        <a href={url("/docs/run-parameters/")}>Run parameters and replays</a> keep every run as a point in time you
-        can go back to.
+        Bring the coding agent you already use. exuvia exposes its full toolset as an{" "}
+        <a href={url("/docs/mcp/")}>MCP server</a>, so Claude Code, Cursor or Codex builds data apps in the graph
+        instead of wiring up backends from scratch.
       </p>
     </div>
   </section>
 
-  <NodeAnatomy />
+  <UseCases />
   <Workbench />
-  <ViewAnatomy />
+  <NodeAnatomy />
   <History />
-  <Lake />
+  <ViewAnatomy />
 
   <section class="agent reverse" id="agent">
     <div class="wrap agent-grid">
@@ -375,16 +290,16 @@ const steps = [
         <h2>Agents that build and test the whole app</h2>
         <p class="intro">
           AI in exuvia is not a chat box beside your work. The built-in agent — and Claude Code, Cursor or Codex over
-          MCP — uses the same handles you do: it writes nodes, runs them, queries outputs with DuckDB, builds React
-          views, takes screenshots of them and clicks their controls.
+          MCP — uses the same handles you do: writing nodes, running them, querying DuckDB, building React views,
+          rendering screenshots and clicking through controls.
         </p>
         <ul class="habits">
-          <li>It checks the real column names and types before writing a line of code.</li>
-          <li>It runs what it writes, reads tracebacks when a run fails, and verifies the output it made.</li>
-          <li>It tests the views it builds: reads their console, renders screenshots, and clicks and types through their controls.</li>
-          <li>Every tool call shows in the conversation, and the nodes it touches flash on the canvas — including over MCP.</li>
-          <li>Nodes themselves can call models and tools with <code>exuvia.llm</code> and <code>llm.run_tools</code>.</li>
-          <li>What it leaves behind are ordinary Python, SQL and React files, with every earlier version kept and restorable.</li>
+          <li>Checks real column names and types before writing a line of code.</li>
+          <li>Runs what it writes, reads tracebacks when a run fails, and verifies the output it made.</li>
+          <li>Tests the views it builds: reads console errors, takes screenshots, and clicks and types through UI controls.</li>
+          <li>Lights up the live canvas as it touches nodes — including over MCP from external coding agents.</li>
+          <li>Nodes themselves call models and tools with <code>exuvia.llm</code> and <code>llm.run_tools</code>.</li>
+          <li>Leaves behind plain Python, SQL and React files, with every save attributed and restorable.</li>
         </ul>
 
         <h3>Bring your own model</h3>
@@ -411,7 +326,7 @@ const steps = [
           </tbody>
         </table>
         <p class="aside">
-          The model needs to support function calling. <a href={url("/docs/agent/")}>Providers, project notes and sessions</a>
+          Any model with function calling works. <a href={url("/docs/agent/")}>Providers, project notes and sessions</a>
         </p>
       </div>
 
@@ -430,33 +345,46 @@ const steps = [
     </div>
   </section>
 
+  <Lake />
   <Evolution />
 
   <section class="between" id="compare">
     <div class="wrap">
       <header>
-        <h2>The iteration speed of a notebook, the primitives of an app platform</h2>
+        <h2>How exuvia compares</h2>
         <p>
-          Notebooks are quick to work in and awkward to ship or schedule. Orchestrators run every day and leave you to
-          build every app and API yourself. exuvia keeps the fast loop and adds scheduling, storage, views, auth and
-          sharing on top.
+          One self-hosted platform where notebooks, orchestrators, data lakes and one-off web apps usually force you to
+          stitch four tools together.
         </p>
       </header>
-      <Compare label="exuvia beside notebooks and orchestrators" columns={["Notebooks", "Orchestrators", "exuvia"]} rows={comparison} />
 
-      <h3 class="more-title">Everything else built into the platform</h3>
-      <dl class="more">
+      <div class="compare-tabs" data-tabs>
+        <div class="tablist" role="tablist" aria-label="Compare exuvia against">
+          {
+            comparisons.map((c, i) => (
+              <button
+                type="button"
+                role="tab"
+                id={`cmp-tab-${c.id}`}
+                aria-controls={`cmp-panel-${c.id}`}
+                aria-selected={i === 0 ? "true" : "false"}
+                tabindex={i === 0 ? 0 : -1}
+              >
+                {c.label}
+              </button>
+            ))
+          }
+        </div>
         {
-          more.map((item) => (
-            <div>
-              <dt>
-                <a href={url(item.href)}>{item.title}</a>
-              </dt>
-              <dd set:html={item.body} />
+          comparisons.map((c, i) => (
+            <div role="tabpanel" id={`cmp-panel-${c.id}`} aria-labelledby={`cmp-tab-${c.id}`} hidden={i !== 0}>
+              <Compare label={c.aria} columns={c.columns} rows={c.rows} />
             </div>
           ))
         }
-      </dl>
+      </div>
+
+      <Capabilities />
     </div>
   </section>
 
@@ -593,7 +521,6 @@ const steps = [
     const steps = new RegExp(`/agent/deploy/(?:${ids})\\.txt`);
     const update = () => {
       const target = panel.querySelector<HTMLInputElement>('input[name="deploy-target"]:checked')?.value ?? DEPLOY_TARGETS[0].id;
-      // What a person pastes is often a URL: keep its host (and port) only.
       const name = host.value
         .trim()
         .replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")
@@ -628,10 +555,10 @@ const steps = [
   }
   .lede {
     max-width: 36rem;
-    margin-top: 1.6rem;
+    margin-top: 1.5rem;
     color: var(--muted);
     font-size: var(--step-1);
-    line-height: 1.4;
+    line-height: 1.42;
   }
   .actions {
     display: flex;
@@ -646,7 +573,7 @@ const steps = [
     align-items: center;
     gap: 0.55rem 0.75rem;
     max-width: 100%;
-    padding: 0.25rem 0.4rem 0.25rem 0.4rem;
+    padding: 0.25rem 0.4rem;
     border: var(--border-strong);
     border-radius: 0.5rem;
     background: var(--panel);
@@ -752,7 +679,7 @@ const steps = [
 
   /* ---- film --------------------------------------------------------------- */
   .film {
-    padding: clamp(4rem, 9vw, 7rem) 0;
+    padding: clamp(3.5rem, 8vw, 6rem) 0;
     border-top: var(--border);
     background: var(--band);
   }
@@ -795,7 +722,7 @@ const steps = [
 
   /* ---- agent -------------------------------------------------------------- */
   .agent {
-    padding: clamp(4rem, 9vw, 7rem) 0;
+    padding: clamp(4rem, 8vw, 6.5rem) 0;
     border-top: var(--border);
   }
   .agent-grid {
@@ -824,7 +751,7 @@ const steps = [
     background: linear-gradient(var(--accent), var(--accent)) 0 0.7em / 0.9rem 2px no-repeat;
   }
   .agent h3 {
-    margin-top: 2.75rem;
+    margin-top: 2.5rem;
     font-size: 1.5rem;
   }
   .providers {
@@ -879,7 +806,7 @@ const steps = [
 
   /* ---- comparison --------------------------------------------------------- */
   .between {
-    padding: clamp(4rem, 9vw, 7rem) 0;
+    padding: clamp(4rem, 8vw, 6.5rem) 0;
     border-top: var(--border);
     background: var(--band);
   }
@@ -890,7 +817,7 @@ const steps = [
     color: var(--muted);
   }
   .keep {
-    max-width: 44rem;
+    max-width: 46rem;
     margin-top: 1.75rem;
     color: var(--muted);
   }
@@ -898,36 +825,20 @@ const steps = [
     text-decoration-color: var(--accent);
     text-decoration-thickness: 2px;
   }
-  .more-title {
-    margin-top: clamp(3rem, 6vw, 4.5rem);
-    font-size: 1.5rem;
+  .compare-tabs {
+    margin-top: 2rem;
   }
-  .more {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0 2.5rem;
-    margin: 1.25rem 0 0;
+  .compare-tabs [role="tabpanel"][hidden] {
+    display: none;
   }
-  .more div {
-    padding: 0.9rem 0 1.2rem;
-    border-top: var(--border);
-  }
-  .more dt {
-    font-size: 1.15rem;
-    font-weight: 600;
-  }
-  .more a {
-    text-decoration-color: var(--accent);
-    text-decoration-thickness: 2px;
-  }
-  .more dd {
-    margin: 0.25rem 0 0;
-    color: var(--muted);
+  .compare-tabs :global(.table-scroll) {
+    margin-top: 1.5rem;
   }
 
   /* ---- get started -------------------------------------------------------- */
   .start {
-    padding: clamp(4rem, 9vw, 7rem) 0;
+    padding: clamp(4rem, 8vw, 6.5rem) 0;
+    border-top: var(--border);
   }
   .start header p {
     color: var(--muted);
@@ -998,7 +909,6 @@ const steps = [
     flex-wrap: wrap;
     gap: 0.5rem;
   }
-  /* The same segmented control as the workbench screenshots. */
   [role="tab"] {
     padding: 0.3rem 0.9rem 0.35rem;
     border: var(--border-strong);
@@ -1008,6 +918,7 @@ const steps = [
     font-size: 1rem;
     font-weight: 600;
     cursor: pointer;
+    transition: background 0.12s, border-color 0.12s;
   }
   [role="tab"]:hover {
     background: var(--panel);
@@ -1048,7 +959,6 @@ const steps = [
     flex-wrap: wrap;
     gap: 0.5rem;
   }
-  /* Radio buttons drawn as the same segmented control as the tabs. */
   .choices label {
     position: relative;
   }
@@ -1121,9 +1031,6 @@ const steps = [
     }
     .transcript {
       max-width: 340px;
-    }
-    .more {
-      grid-template-columns: minmax(0, 1fr);
     }
     .steps li,
     .handoff-panel {

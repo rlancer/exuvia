@@ -25,10 +25,10 @@ const { current } = Astro.props;
       <span>surface</span>
     </span>
     <nav aria-label="Site">
-      <a href={url("/#ai")} data-covers="film ai">Why exuvia</a>
-      <a href={url("/#node")} data-covers="node workbench views history">How it works</a>
-      <a class="storage-link" href={url("/#storage")} data-covers="storage">Storage</a>
-      <a class="ai-link" href={url("/#agent")} data-covers="agent evolution compare">With AI</a>
+      <a href={url("/#ai")} data-covers="film ai use-cases">Why exuvia</a>
+      <a href={url("/#workbench")} data-covers="workbench node history views">How it works</a>
+      <a class="ai-link" href={url("/#agent")} data-covers="agent">With AI</a>
+      <a class="storage-link" href={url("/#storage")} data-covers="storage evolution compare">Storage</a>
       <a class="docs-link" href={url("/docs/")} aria-current={current === "docs" ? "page" : undefined}>Docs</a>
       <a href={PYPI} rel="noopener">PyPI</a>
     </nav>
