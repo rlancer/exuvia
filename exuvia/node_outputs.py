@@ -132,34 +132,34 @@ class NodeOutputsMixin:
         version = prev.get("version") if prev and was == column else None
         parts, files = self.store.manifest(name, key, version)
         base = Manifest(column, parts, files, version)
-        w = Writer(self.project.state_dir / "artifacts" / name, lambda p: self._rel(str(p)) or "", self._local_file)
         unique_key = json.dumps(node.key) if node.key else None
-        done = commit(
-            base, staged, w, full_refresh=full_refresh, unique=node.key or None, on_duplicate=node.on_duplicate,
-            # The stored output was checked against this key when it was written.
-            verified=bool(version) and (prev or {}).get("unique_key") == unique_key,
-            merge=node.merge,
-            log=lambda text: self.store.append_log(run_id, text),
-        )
-        if done is None:  # identical rows, or none: the output stays as it is
-            self.store.append_log(run_id, "exuvia: no partition changed\n")
-            return {
-                "artifact_id": base.logical_id, "artifact_path": None, "kind": "table", "rows": base.rows,
-                "schema": (prev or {}).get("schema") if version else [], "version": version or 0,
-                "partition_by": column, "unique_key": unique_key,
+        with Writer(self.project.state_dir / "artifacts" / name, lambda p: self._rel(str(p)) or "", self._local_file) as w:
+            done = commit(
+                base, staged, w, full_refresh=full_refresh, unique=node.key or None, on_duplicate=node.on_duplicate,
+                # The stored output was checked against this key when it was written.
+                verified=bool(version) and (prev or {}).get("unique_key") == unique_key,
+                merge=node.merge,
+                log=lambda text: self.store.append_log(run_id, text),
+            )
+            if done is None:  # identical rows, or none: the output stays as it is
+                self.store.append_log(run_id, "exuvia: no partition changed\n")
+                return {
+                    "artifact_id": base.logical_id, "artifact_path": None, "kind": "table", "rows": base.rows,
+                    "schema": (prev or {}).get("schema") if version else [], "version": version or 0,
+                    "partition_by": column, "unique_key": unique_key,
+                }
+            m = done.manifest
+            for rel in done.written:
+                self._upload(rel)
+            changed = sort_values(v for v in set(m.partitions) | set(parts) if m.partitions.get(v) != parts.get(v))
+            shown = ", ".join(changed[:5]) + (f" and {len(changed) - 5} more" if len(changed) > 5 else "")
+            self.store.append_log(
+                run_id, f"exuvia: {len(changed)} partition(s) written ({shown}); {len(m.files)} file(s), {m.rows} rows\n"
+            )
+            fields = {
+                "artifact_id": m.logical_id, "artifact_path": None, "kind": "table", "rows": m.rows,
+                "schema": w.schema([f["file"] for f in m.files]), "partition_by": column, "unique_key": unique_key,
             }
-        m = done.manifest
-        for rel in done.written:
-            self._upload(rel)
-        changed = sort_values(v for v in set(m.partitions) | set(parts) if m.partitions.get(v) != parts.get(v))
-        shown = ", ".join(changed[:5]) + (f" and {len(changed) - 5} more" if len(changed) > 5 else "")
-        self.store.append_log(
-            run_id, f"exuvia: {len(changed)} partition(s) written ({shown}); {len(m.files)} file(s), {m.rows} rows\n"
-        )
-        fields = {
-            "artifact_id": m.logical_id, "artifact_path": None, "kind": "table", "rows": m.rows,
-            "schema": w.schema([f["file"] for f in m.files]), "partition_by": column, "unique_key": unique_key,
-        }
         fields["version"] = self.store.record_manifest(
             name, key, (m.partitions, m.files), run_id,
             **{k: v for k, v in fields.items() if k != "version"}, finished_at=time.time(),
@@ -265,7 +265,9 @@ class NodeOutputsMixin:
             ls = self.store.run(run_id)
             return ls if ls is not None and ls["node"] == name and ls["status"] == "success" else None
         if name in self.graph.nodes:
-            return self.store.last_success(name, self.node_params(name, self.resolve_params(params))[1])
+            return self.store.last_success(
+                name, self.node_params(name, self.resolve_params(params))[1], include_log=False
+            )
         return None
 
     def _partitioned_read(
@@ -281,27 +283,31 @@ class NodeOutputsMixin:
         files = self.manifest_files(ls, lo, hi)
         meta: dict[str, Any] = {"partition_by": ls.get("partition_by")}
         con = outputs.reader()
-        if partitions is None:
-            total = int(ls.get("rows") or 0)
-            keep = None
-        else:
-            keep = [p for f in files for p in f["partitions"] if in_range(p, lo, hi)]
-            parts = self.store.manifest(ls["node"], ls.get("params_key") or "", ls.get("version"))[0]
-            total = sum(parts[p][1] for p in keep if p in parts)
-            meta["partitions"] = [lo, hi]
-        if not files:
-            every = self.manifest_files(ls) if partitions is not None else []
-            if not every:
-                return con, None, total, meta
-            # No partition in the range: no rows, but the output's columns.
-            return con, con.read_parquet([self._local_file(f["file"]) for f in every], union_by_name=True).limit(0), total, meta
-        rel = con.read_parquet([self._local_file(f["file"]) for f in files], union_by_name=True)
-        if keep is not None:
-            column = '"' + str(ls.get("partition_by")).replace('"', '""') + '"'
-            con.execute("create or replace temp table __keep (v varchar)")
-            con.executemany("insert into __keep values (?)", [(p,) for p in keep])
-            rel = rel.filter(f"cast({column} as varchar) in (select v from __keep)")
-        return con, rel, total, meta
+        try:
+            if partitions is None:
+                total = int(ls.get("rows") or 0)
+                keep = None
+            else:
+                keep = [p for f in files for p in f["partitions"] if in_range(p, lo, hi)]
+                parts = self.store.manifest(ls["node"], ls.get("params_key") or "", ls.get("version"))[0]
+                total = sum(parts[p][1] for p in keep if p in parts)
+                meta["partitions"] = [lo, hi]
+            if not files:
+                every = self.manifest_files(ls) if partitions is not None else []
+                if not every:
+                    return con, None, total, meta
+                # No partition in the range: no rows, but the output's columns.
+                return con, con.read_parquet([self._local_file(f["file"]) for f in every], union_by_name=True).limit(0), total, meta
+            rel = con.read_parquet([self._local_file(f["file"]) for f in files], union_by_name=True)
+            if keep is not None:
+                column = '"' + str(ls.get("partition_by")).replace('"', '""') + '"'
+                con.execute("create or replace temp table __keep (v varchar)")
+                con.executemany("insert into __keep values (?)", [(p,) for p in keep])
+                rel = rel.filter(f"cast({column} as varchar) in (select v from __keep)")
+            return con, rel, total, meta
+        except BaseException:
+            con.close()
+            raise
 
     def preview(
         self,
@@ -329,20 +335,24 @@ class NodeOutputsMixin:
         total = ls.get("rows")
         read = self._partitioned_read(ls, partitions)
         if read is not None:
-            if part is not None:
-                raise KeyError(f"{name} has a single output, not several: leave out part")
             con, rel, total, extra = read
-            if rel is None:
-                return {"kind": "table", "columns": [], "rows": [], "total": total, **meta, **extra}
-            rel = rel.limit(int(limit), int(offset))
-            return {
-                "kind": "table",
-                "columns": [{"name": c, "type": str(t)} for c, t in zip(rel.columns, rel.types, strict=True)],
-                "rows": rel.fetchall() if raw else jsonable([list(r) for r in rel.fetchall()]),
-                "total": total,
-                **meta,
-                **extra,
-            }
+            try:
+                if part is not None:
+                    raise KeyError(f"{name} has a single output, not several: leave out part")
+                if rel is None:
+                    return {"kind": "table", "columns": [], "rows": [], "total": total, **meta, **extra}
+                rel = rel.limit(int(limit), int(offset))
+                rows = rel.fetchall()
+                return {
+                    "kind": "table",
+                    "columns": [{"name": c, "type": str(t)} for c, t in zip(rel.columns, rel.types, strict=True)],
+                    "rows": rows if raw else jsonable([list(r) for r in rows]),
+                    "total": total,
+                    **meta,
+                    **extra,
+                }
+            finally:
+                con.close()
         if kind == "multi":
             parts = output_parts(ls.get("schema"))
             meta["parts"] = parts
@@ -362,16 +372,19 @@ class NodeOutputsMixin:
             path = self.artifact_path(ls)
         if kind == "table":
             con = outputs.reader()
-            rel = con.sql(f"select * from read_parquet(?) limit {int(limit)} offset {int(offset)}", params=[path])
-            cols = rel.columns
-            rows = rel.fetchall()
-            return {
-                "kind": "table",
-                "columns": [{"name": c, "type": str(t)} for c, t in zip(cols, rel.types, strict=True)],
-                "rows": rows if raw else jsonable([list(r) for r in rows]),
-                "total": total,
-                **meta,
-            }
+            try:
+                rel = con.sql(f"select * from read_parquet(?) limit {int(limit)} offset {int(offset)}", params=[path])
+                cols = rel.columns
+                rows = rel.fetchall()
+                return {
+                    "kind": "table",
+                    "columns": [{"name": c, "type": str(t)} for c, t in zip(cols, rel.types, strict=True)],
+                    "rows": rows if raw else jsonable([list(r) for r in rows]),
+                    "total": total,
+                    **meta,
+                }
+            finally:
+                con.close()
         if kind == "json":
             # finite(): an output stored before NaN became null when written
             return {"kind": "json", "value": finite(json.loads(Path(path or "").read_text(encoding="utf-8"))), **meta}
@@ -399,14 +412,19 @@ class NodeOutputsMixin:
         if read is not None:
             con, rel, total, extra = read
             if rel is None or part is not None:
+                con.close()
                 return None  # nothing to stream: preview answers
-            if limit is not None or offset:
-                rel = rel.limit(_ALL_ROWS if limit is None else int(limit), int(offset))
-            meta = {
-                "kind": "table", "total": total, "run_id": ls["id"], "run_params": ls.get("params") or {},
-                "finished_at": ls.get("finished_at"), **extra,
-            }
-            return ArrowStream(rel, meta, owner=con)
+            try:
+                if limit is not None or offset:
+                    rel = rel.limit(_ALL_ROWS if limit is None else int(limit), int(offset))
+                meta = {
+                    "kind": "table", "total": total, "run_id": ls["id"], "run_params": ls.get("params") or {},
+                    "finished_at": ls.get("finished_at"), **extra,
+                }
+                return ArrowStream(rel, meta, owner=con)
+            except BaseException:
+                con.close()
+                raise
         if ls["kind"] == "multi" and part is not None:
             found = self.part_file(ls, part)
             if found is None or found[1] != "table":
@@ -419,18 +437,22 @@ class NodeOutputsMixin:
         else:
             return None
         con = outputs.reader()
-        rel = con.sql("select * from read_parquet(?)", params=[path])
-        if limit is not None or offset:
-            rel = rel.limit(_ALL_ROWS if limit is None else int(limit), int(offset))
-        meta = {
-            "kind": "table",
-            "total": total,
-            "run_id": ls["id"],
-            "run_params": ls.get("params") or {},
-            "finished_at": ls.get("finished_at"),
-            **extra,
-        }
-        return ArrowStream(rel, meta, owner=con)
+        try:
+            rel = con.sql("select * from read_parquet(?)", params=[path])
+            if limit is not None or offset:
+                rel = rel.limit(_ALL_ROWS if limit is None else int(limit), int(offset))
+            meta = {
+                "kind": "table",
+                "total": total,
+                "run_id": ls["id"],
+                "run_params": ls.get("params") or {},
+                "finished_at": ls.get("finished_at"),
+                **extra,
+            }
+            return ArrowStream(rel, meta, owner=con)
+        except BaseException:
+            con.close()
+            raise
 
     def table_stats(
         self,
@@ -585,7 +607,11 @@ class NodeOutputsMixin:
 
     def view_query(self, view: str, sql: str, limit: int = 500, params: dict[str, Any] | None = None) -> dict[str, Any]:
         """``query`` for a view: only the nodes in its ``reads`` exist."""
-        return outputs.query_json(self._outputs_db(params, only=self._view_reads(view)), sql, limit)
+        con = self._outputs_db(params, only=self._view_reads(view))
+        try:
+            return outputs.query_json(con, sql, limit)
+        finally:
+            con.close()
 
     def view_query_arrow(
         self, view: str, sql: str, limit: int | None = None, params: dict[str, Any] | None = None
@@ -595,7 +621,11 @@ class NodeOutputsMixin:
     def post_query(self, post_id: str, sql: str, limit: int = 500) -> dict[str, Any]:
         """``view_query`` for a timeline post's view: the nodes it reads, each
         at the run the post pinned, and their history up to the post."""
-        return outputs.query_json(self._post_db(post_id), sql, limit)
+        con = self._post_db(post_id)
+        try:
+            return outputs.query_json(con, sql, limit)
+        finally:
+            con.close()
 
     def post_query_arrow(self, post_id: str, sql: str, limit: int | None = None) -> ArrowStream:
         return outputs.query_arrow(self._post_db(post_id), sql, limit)
@@ -612,7 +642,11 @@ class NodeOutputsMixin:
         """Ad-hoc DuckDB SQL over node outputs (the views of ``_outputs_db``):
         ``limit`` rows of the result from row ``offset`` on (``raw``: see
         ``outputs.query_json``)."""
-        return outputs.query_json(self._outputs_db(params), sql, limit, offset, raw=raw, explain=self._no_table(params))
+        con = self._outputs_db(params)
+        try:
+            return outputs.query_json(con, sql, limit, offset, raw=raw, explain=self._no_table(params))
+        finally:
+            con.close()
 
     def query_arrow(
         self, sql: str, limit: int | None = None, params: dict[str, Any] | None = None, offset: int = 0

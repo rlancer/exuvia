@@ -105,11 +105,10 @@ def add_output_views(
         return str(found[0]) if found else None
 
     schemas: set[str] = set()
+    node_keys = {name: ws.node_params(name, resolved)[1] for name in names} if pinned is None else {}
+    successes = ws.store.last_successes(node_keys.items()) if pinned is None else {}
     for name in names:
-        if pinned is not None:
-            ls = pinned.get(name)
-        else:
-            ls = ws.store.last_success(name, ws.node_params(name, resolved)[1])
+        ls = pinned.get(name) if pinned is not None else successes.get((name, node_keys[name]))
         if ws.is_partitioned(ls):
             # Exactly the manifest's files: no chunk of another version is readable.
             paths = ws.table_files(ls)  # type: ignore[arg-type]
@@ -192,7 +191,7 @@ def no_table(ws: Workspace, name: str, params: dict[str, Any] | None, catalog: s
     if name not in ws.graph.nodes:
         return None
     shown = f"{_ident(catalog)}.{name}" if catalog else name
-    ls = ws.store.last_success(name, ws.node_params(name, ws.resolve_params(params))[1])
+    ls = ws.store.last_success(name, ws.node_params(name, ws.resolve_params(params))[1], include_log=False)
     if ls is None:
         if ws.graph.effective_params(name) and ws.store.history(name, 1):
             return f"{shown} has not run with these parameters yet, so it has no output for them: run it with them first"
@@ -264,10 +263,14 @@ def query_arrow(
     con: Any, sql: str, limit: int | None, offset: int = 0, explain: Explain | None = None
 ) -> ArrowStream:
     """``sql`` on ``con`` as an Arrow stream: every row unless ``limit``, from row ``offset`` on."""
-    rel = _sql(con, sql, explain)
-    if rel is not None and (limit is not None or offset):
-        rel = rel.limit(_ALL_ROWS if limit is None else int(limit), int(offset))
-    return ArrowStream(rel, owner=con)
+    try:
+        rel = _sql(con, sql, explain)
+        if rel is not None and (limit is not None or offset):
+            rel = rel.limit(_ALL_ROWS if limit is None else int(limit), int(offset))
+        return ArrowStream(rel, owner=con)
+    except BaseException:
+        con.close()
+        raise
 
 
 _ALL_ROWS = 2**62  # the limit of an offset-only read

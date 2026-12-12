@@ -16,6 +16,7 @@ import shutil
 import stat
 import time
 import unicodedata
+from collections import deque
 from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, tzinfo
@@ -208,11 +209,20 @@ class Graph:
     # downstream() scanned every node and effective_params() walked every
     # ancestor, so status() and topo_order() were quadratic in the nodes.
     _children: dict[str, list[str]] | None = field(default=None, init=False, repr=False, compare=False)
+    _readers: dict[str, list[str]] | None = field(default=None, init=False, repr=False, compare=False)
     _params: dict[str, frozenset[str]] = field(default_factory=dict, init=False, repr=False, compare=False)
 
     def readers(self, name: str) -> list[str]:
         """Views that read node ``name``'s output."""
-        return sorted(v.name for v in self.views.values() if name in v.reads)
+        if self._readers is None:
+            by_node: dict[str, list[str]] = {}
+            for v in self.views.values():
+                for r in dict.fromkeys(v.reads):
+                    by_node.setdefault(r, []).append(v.name)
+            for names in by_node.values():
+                names.sort()
+            self._readers = by_node
+        return list(self._readers.get(name, ()))
 
     def upstream(self, name: str) -> list[str]:
         return [d for d in self.nodes[name].deps if d in self.nodes]
@@ -278,10 +288,10 @@ class Graph:
         """Kahn's algorithm. Raises ValueError on a cycle."""
         names = set(self.nodes) if subset is None else set(subset)
         indeg = {n: sum(1 for d in self.upstream(n) if d in names) for n in names}
-        ready = sorted(n for n, k in indeg.items() if k == 0)
+        ready = deque(sorted(n for n, k in indeg.items() if k == 0))
         order: list[str] = []
         while ready:
-            cur = ready.pop(0)
+            cur = ready.popleft()
             order.append(cur)
             for child in sorted(self.downstream(cur)):
                 if child in indeg:
@@ -492,31 +502,36 @@ class Project:
     def _parse_all(self) -> Graph:
         self.config = self._load_config()  # picks up hand edits to exuvia.json
         raw: dict[str, Node] = {}
-        helper_cache: dict[Path, tuple[str, set[str]]] = {}
+        sql_texts: dict[str, str] = {}
+        helper_cache: dict[Path, tuple[str, set[str], ast.AST | None]] = {}
         helper_logic: dict[str, str] = {}
         for path in self.node_files():
-            n = parse_node(path, self.root)
+            n, text, tree, logic_src = _parse_node_full(path, self.root)
             if n.kind == "python":
                 # A helper edit changes what the node computes, so the node's
                 # code hash covers every lib/ file it imports.
-                text = path.read_text(encoding="utf-8")
-                n.helpers = self.helper_deps(text, helper_cache)
+                n.helpers = self.helper_deps(text, helper_cache, tree=tree)
                 if n.helpers:
                     n.code_hash = _hash(
                         text + "".join(f"\0{rel}\0{helper_cache[self.root / rel][0]}" for rel in n.helpers)
                     )
                     for rel in n.helpers:
                         if rel not in helper_logic:
-                            helper_logic[rel] = python_logic(helper_cache[self.root / rel][0])
+                            h_text, _, h_tree = helper_cache[self.root / rel]
+                            h_norm = h_text.replace("\r\n", "\n").replace("\r", "\n")
+                            helper_logic[rel] = _python_logic_ast(h_norm, h_tree) if h_tree is not None else h_norm
+                    base_logic = logic_src if logic_src is not None else python_logic(text)
                     n.logic_hash = _hash(
-                        python_logic(text) + "".join(f"\0{rel}\0{helper_logic[rel]}" for rel in n.helpers)
+                        base_logic + "".join(f"\0{rel}\0{helper_logic[rel]}" for rel in n.helpers)
                     )
+            elif n.parse_error is None:
+                sql_texts[n.name] = text
             raw[n.name] = n
         # SQL deps can only be resolved once every node name is known.
         names = set(raw)
         for n in raw.values():
             if n.kind == "sql" and n.parse_error is None:
-                n.deps = sql_deps(self.source(n.name), names - {n.name}, set(n.attach))
+                n.deps = sql_deps(sql_texts[n.name], names - {n.name}, set(n.attach))
         graph = Graph(raw)
         for name in graph.cycle_members():
             graph.nodes[name].parse_error = "Dependency cycle: this node (indirectly) depends on itself."
@@ -881,15 +896,22 @@ class Project:
             raise KeyError(name)
         shutil.rmtree(base)
 
-    def helper_deps(self, source: str, cache: dict[Path, tuple[str, set[str]]] | None = None) -> list[str]:
+    def helper_deps(
+        self,
+        source: str,
+        cache: dict[Path, tuple[str, set[str], ast.AST | None]] | None = None,
+        *,
+        tree: ast.AST | None = None,
+    ) -> list[str]:
         """The ``lib/`` files a Python module imports, directly or through other
         helpers. Only static ``import`` / ``from … import`` statements count;
-        ``cache`` maps a helper file to its text and imported module names."""
+        ``cache`` maps a helper file to its text, imported module names and AST."""
         cache = {} if cache is None else cache
-        try:
-            tree = ast.parse(source)
-        except SyntaxError:
-            return []
+        if tree is None:
+            try:
+                tree = ast.parse(source)
+            except SyntaxError:
+                return []
         found: set[Path] = set()
         queue = [p for m in _imported_modules(tree, None) for p in self._module_files(m)]
         while queue:
@@ -901,9 +923,10 @@ class Project:
                 text = path.read_text(encoding="utf-8", errors="replace")
                 package = ".".join(path.parent.relative_to(self.root).parts)
                 try:
-                    cache[path] = (text, _imported_modules(ast.parse(text), package))
-                except SyntaxError:
-                    cache[path] = (text, set())
+                    h_tree = ast.parse(text.replace("\r\n", "\n").replace("\r", "\n"))
+                    cache[path] = (text, _imported_modules(h_tree, package), h_tree)
+                except (SyntaxError, ValueError):
+                    cache[path] = (text, set(), None)
             queue.extend(p for m in cache[path][1] for p in self._module_files(m))
         return sorted(p.relative_to(self.root).as_posix() for p in found)
 
@@ -946,6 +969,10 @@ def _hash(text: str) -> str:
 
 
 def parse_node(path: Path, root: Path) -> Node:
+    return _parse_node_full(path, root)[0]
+
+
+def _parse_node_full(path: Path, root: Path) -> tuple[Node, str, ast.AST | None, str | None]:
     kind = NODE_SUFFIXES[path.suffix]
     text = path.read_text(encoding="utf-8")
     node = Node(
@@ -957,19 +984,33 @@ def parse_node(path: Path, root: Path) -> Node:
     node.logic_hash = node.code_hash
     if not NODE_NAME.match(node.name):
         node.parse_error = "File name must be a snake_case identifier."
-        return node
-    node.logic_hash = _hash(logic_text(kind, text))
+        return node, text, None, None
+    if kind == "python":
+        norm = text.replace("\r\n", "\n").replace("\r", "\n")
+        try:
+            tree = ast.parse(norm)
+        except SyntaxError as e:
+            node.logic_hash = _hash(norm)
+            node.parse_error = f"SyntaxError line {e.lineno}: {e.msg}"
+            node.line = e.lineno or 1
+            return node, text, None, norm
+        except ValueError as e:
+            node.logic_hash = _hash(norm)
+            node.parse_error = str(e)
+            return node, text, None, norm
+        logic_src = _python_logic_ast(norm, tree)
+        node.logic_hash = _hash(logic_src)
+        try:
+            _parse_python(node, norm, tree=tree)
+        except ValueError as e:
+            node.parse_error = str(e)
+        return node, text, tree, logic_src
+    node.logic_hash = _hash(_sql_logic(text))
     try:
-        if kind == "python":
-            _parse_python(node, text)
-        else:
-            _parse_sql(node, text)
-    except SyntaxError as e:
-        node.parse_error = f"SyntaxError line {e.lineno}: {e.msg}"
-        node.line = e.lineno or 1
+        _parse_sql(node, text)
     except ValueError as e:
         node.parse_error = str(e)
-    return node
+    return node, text, None, None
 
 
 def same_code(run: dict[str, Any], node: Node) -> bool:
@@ -998,6 +1039,10 @@ def python_logic(text: str) -> str:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
         return text
+    return _python_logic_ast(text, tree)
+
+
+def _python_logic_ast(text: str, tree: ast.AST) -> str:
     data = text.encode("utf-8")
     lines = data.split(b"\n")
     starts = [0]
@@ -1083,8 +1128,9 @@ def _is_node_decorator(dec: ast.expr) -> ast.Call | bool:
     return dec if isinstance(dec, ast.Call) else True
 
 
-def _parse_python(node: Node, text: str) -> None:
-    tree = ast.parse(text)
+def _parse_python(node: Node, text: str, *, tree: ast.AST | None = None) -> None:
+    if tree is None:
+        tree = ast.parse(text)
     fn: ast.FunctionDef | None = None
     call: ast.Call | bool = False
     for item in tree.body:

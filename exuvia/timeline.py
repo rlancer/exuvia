@@ -135,11 +135,12 @@ def snapshot_view(ws: "Workspace", name: str, params: dict[str, Any]) -> dict[st
         ws.store.keep_blob(digest, text)  # usually there already, as a saved version
         files[rel] = digest
     status = ws.status(params)
+    reads = [n for n in view.reads if n in ws.graph.nodes]
+    read_keys = {n: ws.node_params(n, params)[1] for n in reads}
+    successes = ws.store.last_successes(read_keys.items())
     outputs: dict[str, dict[str, Any]] = {}
-    for n in view.reads:
-        if n not in ws.graph.nodes:
-            continue
-        ls = ws.store.last_success(n, ws.node_params(n, params)[1])
+    for n in reads:
+        ls = successes.get((n, read_keys[n]))
         st = status.get(n) or {}
         out: dict[str, Any] = {
             "run_id": ls["id"] if ls else None,

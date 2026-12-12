@@ -676,12 +676,25 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             order = sorted(g.nodes)
         paused = self.store.paused()
         sched_state = self.store.schedule_states()
+        node_keys = {name: self.node_params(name, params) for name in order}
+        if len(order) > 1:
+            pairs = [(name, node_keys[name][1]) for name in order]
+            successes: dict[tuple[str, str], dict[str, Any]] | None = self.store.last_successes(pairs)
+            runs = self.store.last_runs(pairs)
+            attempts = self.store.last_attempts(pairs)
+        else:
+            successes = runs = attempts = None
         for name in order:
             node = g.nodes[name]
-            own, key = self.node_params(name, params)
-            ls = self.store.last_success(name, key)
-            lr = self.store.last_run(name, key)
-            la = self.store.last_attempt(name, key)
+            own, key = node_keys[name]
+            if successes is not None:
+                ls = successes.get((name, key))
+                lr = runs.get((name, key))  # type: ignore[union-attr]
+                la = attempts.get((name, key))  # type: ignore[union-attr]
+            else:
+                ls = self.store.last_success(name, key, include_log=False)
+                lr = self.store.last_run(name, key)
+                la = self.store.last_attempt(name, key)
             current[name] = ls["artifact_id"] if ls else None
             reason = None
             if node.parse_error:
@@ -721,8 +734,12 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 if state != "error":
                     state, reason = "failed", la.get("error")
             if (name, key) in self._inflight:
-                run = self.store.run(self._inflight[(name, key)])
-                state = run["status"] if run else "running"
+                rid = self._inflight[(name, key)]
+                if lr and lr["id"] == rid:
+                    state = lr["status"]
+                else:
+                    run = self.store.run(rid)
+                    state = run["status"] if run else "running"
             sched = None
             if node.schedule:
                 st = sched_state.get(name)
@@ -999,7 +1016,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             for d in g.upstream(name):
                 kept = carried.get(d)
                 if kept is not None:
-                    ls = self.store.last_success(d, kept["params_key"])
+                    ls = self.store.last_success(d, kept["params_key"], include_log=False)
                     if (ls["artifact_id"] if ls else None) != kept["artifact_id"]:
                         del carried[d]
             return carried
@@ -1146,7 +1163,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         self._emit_run(run_id)
         # Two pushes of the same output are recorded one after the other.
         async with self._node_locks.setdefault((name, key), asyncio.Lock()):
-            prev = self.store.last_success(name, key)
+            prev = self.store.last_success(name, key, include_log=False)
             self._in_flight(name, key, run_id)
             self.store.update_run(
                 run_id,
@@ -1253,7 +1270,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         running = {n: self._inflight[(n, status[n]["params_key"])] for n in sorted(held)}
         if not targets:
             return [], None, up_to_date, running
-        made = {n: self.store.last_success(n, status[n]["params_key"]) for n in names}
+        found = self.store.last_successes([(n, status[n]["params_key"]) for n in names])
+        made = {n: found.get((n, status[n]["params_key"])) for n in names}
         parents: dict[str, dict[str, Any]] = {}
         for t in targets:
             up = self.graph.ancestors(t)
@@ -1442,8 +1460,14 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         if node.parse_error:
             return self._finish(run_id, name, key, status="failed", error=node.parse_error)
         inputs, input_ids = {}, {}
-        for dep in g.upstream(name):
-            ls = self.store.last_success(dep, self.node_params(dep, params)[1])
+        deps = g.upstream(name)
+        dep_keys = {dep: self.node_params(dep, params)[1] for dep in deps}
+        need_success = [(dep, dep_keys[dep]) for dep in deps]
+        if node.partition_by:
+            need_success.append((name, key))
+        found = self.store.last_successes(need_success) if need_success else {}
+        for dep in deps:
+            ls = found.get((dep, dep_keys[dep]))
             if ls is None:
                 why = "has not been pushed yet (exuvia push)" if g.nodes[dep].push else "has no output yet"
                 return self._finish(run_id, name, key, status="failed", error=f"upstream {dep} {why}")
@@ -1454,7 +1478,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 path = await asyncio.to_thread(self.artifact_path, ls)
                 inputs[dep] = {"path": path, "kind": ls["kind"], "artifact_id": ls["artifact_id"]}
             input_ids[dep] = ls["artifact_id"]
-        prev = self.store.last_success(name, key) if node.partition_by else None
+        prev = found.get((name, key)) if node.partition_by else None
         have: list[str] = []
         if node.partition_by and not full_refresh and self.is_partitioned(prev) and prev.get("partition_by") == node.partition_by:
             have = sort_values(self.store.manifest(name, key, prev.get("version"))[0])
@@ -1847,6 +1871,10 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         paused = self.store.paused()
         states = self.store.schedule_states()
         status = self.status()
+        scheduled_names = [node.name for node in g.nodes.values() if node.schedule]
+        live_names = [node.name for node in g.nodes.values() if node.live is not None]
+        last_scheduled = self.store.last_by_triggers(scheduled_names, "schedule")
+        last_live = self.store.last_by_triggers(live_names, "live")
         nodes: list[dict[str, Any]] = []
         for node in g.nodes.values():
             if not node.schedule:
@@ -1867,7 +1895,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 "overlap": node.overlap,
                 "next": times[0] if times else None,
                 "upcoming": times,
-                "last": self.store.last_by_trigger(node.name, "schedule"),
+                "last": last_scheduled.get(node.name),
                 "cascades": sorted(self._cascade_set([node.name])),
                 "state": status.get(node.name, {}).get("state"),
                 "parse_error": node.parse_error,
@@ -1882,7 +1910,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 "name": node.name,
                 "live": node.live,
                 "views": views,
-                "last": self.store.last_by_trigger(node.name, "live"),
+                "last": last_live.get(node.name),
                 "state": status.get(node.name, {}).get("state"),
             })
         return {
