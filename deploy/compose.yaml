@@ -135,6 +135,21 @@ services:
       EXUVIA_HOME_LABEL: ${EXUVIA_HOME_LABEL:-}
       EXUVIA_ACTIONS: ${EXUVIA_ACTIONS:-}
       EXUVIA_PROJECT_IDS: ${EXUVIA_PROJECT_IDS:-}
+      # External database, secrets key and S3-compatible artifact bucket
+      # (README "Deploying", "Outputs in an existing bucket").
+      EXUVIA_DB: ${EXUVIA_DB:-}
+      EXUVIA_DB_SCOPE: ${EXUVIA_DB_SCOPE:-}
+      EXUVIA_SECRETS_KEY: ${EXUVIA_SECRETS_KEY:-}
+      EXUVIA_ARTIFACT_STORE: ${EXUVIA_ARTIFACT_STORE:-}
+      EXUVIA_S3_ENDPOINT: ${EXUVIA_S3_ENDPOINT:-}
+      EXUVIA_S3_REGION: ${EXUVIA_S3_REGION:-}
+      EXUVIA_S3_ADDRESSING: ${EXUVIA_S3_ADDRESSING:-}
+      EXUVIA_S3_SIGNING: ${EXUVIA_S3_SIGNING:-}
+      EXUVIA_ARTIFACT_CACHE_MB: ${EXUVIA_ARTIFACT_CACHE_MB:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
+      AWS_REGION: ${AWS_REGION:-}
       # Pictures of views (and charts) in the emails nodes send, drawn by the
       # headless Chrome below: EXUVIA_RENDER_URL=http://browser:9222 in .env,
       # and `docker compose --profile browser up -d`. Without it, emails
