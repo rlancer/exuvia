@@ -63,7 +63,15 @@ const points = [
   },
   {
     title: "SQL over all of it",
-    body: "DuckDB reads every node's output as a table: in the workbench, in the agent's tools, in views, and through a data API that joins projects for your own apps, in JSON or Arrow.",
+    body: "DuckDB reads every node's output as a table: in the workbench's Data tab, in the agent's tools, in views, and through a data API that joins projects for your own apps, in JSON or Arrow.",
+  },
+  {
+    title: "Publish to Iceberg and Postgres",
+    body: "When downstream teams read a lake or warehouse, add <code>publish=</code> to a node. Each run sends only the partitions whose rows changed, with destination credentials kept out of node code.",
+  },
+  {
+    title: "Bucket access without static keys",
+    body: "Run with refreshable AWS/OIDC credentials or point storage at a signing proxy so the hub never holds long-lived bucket secrets.",
   },
 ];
 
@@ -73,7 +81,7 @@ const lakeComparison = [
   ["Duplicates", "Found later, in a total that came out double", "A key, checked before anything is stored"],
   ["Last month's numbers", "Snapshots, until a retention job removes them", "Every run's output, kept"],
   ["Which code made a table", "A lineage tool, wired up after the fact", "Recorded on every run, with the inputs it read"],
-  ["Querying it", "A catalog and a query engine to run", "DuckDB over every output, and a data API across projects"],
+  ["Querying it", "A catalog and a query engine to run", "DuckDB over every output, a data API across projects, or publish to Iceberg and Postgres"],
 ];
 ---
 
@@ -83,9 +91,9 @@ const lakeComparison = [
       <h2>A data lake that fills itself</h2>
       <p>
         Every run of every node leaves its output behind as Parquet, on disk or in your own bucket, beside the code
-        and the inputs that made it. Query any of it with SQL, from the workbench or from your own apps. There is no
-        table format to choose, no catalog to run and no job that copies results somewhere they can be read: the
-        pipeline that computes the data is the lake that keeps it.
+        and the inputs that made it. Query any of it with SQL, from the workbench or from your own apps, or publish
+        changed partitions straight to Iceberg or Postgres. There is no catalog you have to run first: the pipeline
+        that computes the data is the lake that keeps it.
       </p>
     </header>
 
@@ -141,9 +149,10 @@ const lakeComparison = [
     <p class="aside">
       How it is stored, where, and every way to read it: <a href={url("/docs/storage/")}>Storage</a>.{" "}
       <a href={url("/docs/partitioned-nodes/")}>Partitioned nodes</a> and <a href={url("/docs/keys/")}>keys</a> cover
-      histories that grow, and the{" "}
+      histories that grow, <a href={url("/docs/publishing/")}>publishing</a> writes changed partitions to Iceberg or
+      Postgres, and the{" "}
       <a href={url("/docs/hub/#data-api-read-only-keys-for-your-own-apps")}>data API</a>{" "}
-      reading it from your own apps.
+      reads it from your own apps.
     </p>
   </div>
 </section>

@@ -1,0 +1,478 @@
+---
+import Base from "../../layouts/Base.astro";
+import { url } from "../../lib/paths";
+import { ADVISORY, GITHUB, PYPI } from "../../lib/project";
+
+const topics = [
+  { id: "question", label: "Question or help", labels: "" },
+  { id: "bug", label: "Bug report", labels: "bug" },
+  { id: "feature", label: "Feature request", labels: "enhancement" },
+  { id: "deploy", label: "Deploying a hub", labels: "" },
+  { id: "security", label: "Security vulnerability", labels: "" },
+  { id: "general", label: "General or press", labels: "" },
+];
+---
+
+<Base
+  title="Contact | exuvia"
+  description="Ask a question, report a bug, suggest a feature, or reach the exuvia maintainers."
+  kind="website"
+>
+  <div class="wrap contact-page">
+    <header class="top">
+      <p class="crumb mono">Contact</p>
+      <h1>Get in touch with exuvia</h1>
+      <p class="lede">
+        exuvia is developed in the open on GitHub. Pick a topic below to draft a pre-filled report or question, or
+        use one of the direct channels beside it.
+      </p>
+    </header>
+
+    <div class="layout">
+      <form class="composer" data-contact-form novalidate>
+        <fieldset class="field">
+          <legend>What is this about?</legend>
+          <div class="topics" role="radiogroup" aria-label="Topic">
+            {
+              topics.map((t, i) => (
+                <label class="topic">
+                  <input type="radio" name="topic" value={t.id} data-labels={t.labels} checked={i === 0} />
+                  <span>{t.label}</span>
+                </label>
+              ))
+            }
+          </div>
+        </fieldset>
+
+        <div class="security-note" data-security-note hidden>
+          <p>
+            <strong>Do not post security details in a public issue.</strong> Use GitHub's private vulnerability
+            reporting instead: only the maintainers see it. You can still draft and copy the report here, then paste
+            it into the private advisory form.
+          </p>
+        </div>
+
+        <label class="field">
+          <span>Summary</span>
+          <input
+            type="text"
+            name="summary"
+            placeholder="One line describing your question, bug or request"
+            autocomplete="off"
+            required
+          />
+        </label>
+
+        <div class="meta-row" data-meta-row hidden>
+          <label class="field">
+            <span>exuvia version <span class="opt">(optional)</span></span>
+            <input type="text" name="version" placeholder="e.g. 0.42.0 or exuvia --version" class="mono" autocomplete="off" />
+          </label>
+          <label class="field">
+            <span>How it runs <span class="opt">(optional)</span></span>
+            <select name="env">
+              <option value="">Select…</option>
+              <option value="Local laptop (exuvia serve)">Local laptop (exuvia serve)</option>
+              <option value="Hub with Docker Compose">Hub with Docker Compose</option>
+              <option value="Hub with Docker Swarm">Hub with Docker Swarm</option>
+              <option value="Hub on Kubernetes">Hub on Kubernetes</option>
+              <option value="Container image (ghcr.io/rlancer/exuvia)">Container image (ghcr.io/rlancer/exuvia)</option>
+              <option value="Not running it yet">Not running it yet</option>
+            </select>
+          </label>
+        </div>
+
+        <label class="field">
+          <span>Details</span>
+          <textarea
+            name="details"
+            rows="6"
+            placeholder="What you were trying to do, what happened, or what you would like to ask."
+          ></textarea>
+        </label>
+
+        <div class="actions">
+          <a
+            class="btn btn-primary"
+            href={`${GITHUB}/issues/new`}
+            target="_blank"
+            rel="noopener"
+            data-submit-link
+            data-github={GITHUB}
+            data-advisory={ADVISORY}
+          >
+            Open pre-filled GitHub issue
+          </a>
+          <button type="button" class="btn btn-secondary" data-copy-draft>
+            Copy formatted message
+          </button>
+          <span class="status" role="status" aria-live="polite" data-form-status></span>
+        </div>
+
+        <p class="honest">
+          Everything you type stays in your browser until you submit it on GitHub. exuvia.run stores no form data
+          and sets no cookies (<a href={url("/privacy/")}>privacy notice</a>).
+        </p>
+      </form>
+
+      <aside class="channels">
+        <section>
+          <h2>Direct channels</h2>
+          <dl>
+            <div>
+              <dt>Bugs, questions and ideas</dt>
+              <dd>
+                <a href={`${GITHUB}/issues`} rel="noopener">github.com/rlancer/exuvia/issues</a> — public issue
+                tracker for the package, the workbench, deployment and the docs.
+              </dd>
+            </div>
+            <div>
+              <dt>Security vulnerabilities</dt>
+              <dd>
+                <a href={ADVISORY} rel="noopener">GitHub private vulnerability reporting</a> — seen only by the
+                maintainers. See the <a href={url("/security/")}>security policy</a>.
+              </dd>
+            </div>
+            <div>
+              <dt>From your coding agent</dt>
+              <dd>
+                Connected over <a href={url("/docs/mcp/")}>MCP</a>? Call <code>report_issue</code> and your agent
+                will draft an issue with the relevant context for you to review and submit.
+              </dd>
+            </div>
+            <div>
+              <dt>Releases and source</dt>
+              <dd>
+                <a href={GITHUB} rel="noopener">GitHub repository</a>, <a href={PYPI} rel="noopener">PyPI package</a>,
+                and <a href={`${GITHUB}/pkgs/container/exuvia`} rel="noopener">GHCR container image</a>.
+              </dd>
+            </div>
+          </dl>
+        </section>
+
+        <section class="brand-box">
+          <h2>Writing about exuvia?</h2>
+          <p>
+            The <a href={url("/brand/")}>brand page</a> has the lowercase name rules, downloadable SVG and PNG marks,
+            the exact palette tokens, and the social cards.
+          </p>
+        </section>
+      </aside>
+    </div>
+  </div>
+</Base>
+
+<script>
+  const form = document.querySelector<HTMLFormElement>("[data-contact-form]");
+  if (form) {
+    const link = form.querySelector<HTMLAnchorElement>("[data-submit-link]")!;
+    const copyBtn = form.querySelector<HTMLButtonElement>("[data-copy-draft]")!;
+    const status = form.querySelector<HTMLElement>("[data-form-status]")!;
+    const securityNote = form.querySelector<HTMLElement>("[data-security-note]")!;
+    const metaRow = form.querySelector<HTMLElement>("[data-meta-row]")!;
+    const summaryEl = form.querySelector<HTMLInputElement>('input[name="summary"]')!;
+    const versionEl = form.querySelector<HTMLInputElement>('input[name="version"]')!;
+    const envEl = form.querySelector<HTMLSelectElement>('select[name="env"]')!;
+    const detailsEl = form.querySelector<HTMLTextAreaElement>('textarea[name="details"]')!;
+    const github = link.dataset.github!;
+    const advisory = link.dataset.advisory!;
+
+    const selectedTopic = () => form.querySelector<HTMLInputElement>('input[name="topic"]:checked')!;
+
+    function formatBody() {
+      const topic = selectedTopic();
+      const label = topic.parentElement?.querySelector("span")?.textContent?.trim() ?? topic.value;
+      const lines: string[] = [];
+      lines.push(`**Topic:** ${label}`);
+      if (versionEl.value.trim()) lines.push(`**exuvia version:** \`${versionEl.value.trim()}\``);
+      if (envEl.value.trim()) lines.push(`**Environment:** ${envEl.value.trim()}`);
+      if (detailsEl.value.trim()) {
+        lines.push("", detailsEl.value.trim());
+      }
+      return lines.join("\n");
+    }
+
+    function update() {
+      const topic = selectedTopic();
+      const id = topic.value;
+      const isSecurity = id === "security";
+      const showMeta = id === "bug" || id === "deploy" || id === "security";
+      securityNote.hidden = !isSecurity;
+      metaRow.hidden = !showMeta;
+
+      if (isSecurity) {
+        // Never leak vulnerability details into a public issue URL or query string.
+        link.href = advisory;
+        link.textContent = "Open private security advisory";
+        return;
+      }
+
+      const params = new URLSearchParams();
+      if (summaryEl.value.trim()) params.set("title", summaryEl.value.trim());
+      const labels = topic.dataset.labels;
+      if (labels) params.set("labels", labels);
+      const body = formatBody();
+      if (body.trim()) params.set("body", body);
+      const qs = params.toString();
+      link.href = `${github}/issues/new${qs ? `?${qs}` : ""}`;
+      link.textContent = "Open pre-filled GitHub issue";
+    }
+
+    form.addEventListener("input", update);
+    form.addEventListener("change", update);
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      window.open(link.href, "_blank", "noopener");
+    });
+
+    copyBtn.addEventListener("click", async () => {
+      const title = summaryEl.value.trim();
+      const text = [title ? `# ${title}` : "", formatBody()].filter(Boolean).join("\n\n");
+      try {
+        await navigator.clipboard.writeText(text);
+        status.textContent = "Copied to clipboard.";
+      } catch {
+        status.textContent = "Could not access the clipboard.";
+      }
+      setTimeout(() => {
+        status.textContent = "";
+      }, 2400);
+    });
+
+    update();
+  }
+</script>
+
+<style>
+  .contact-page {
+    padding-block: clamp(3rem, 8vw, 5.5rem) clamp(4rem, 9vw, 6.5rem);
+  }
+  .top {
+    max-width: 46rem;
+  }
+  .crumb {
+    color: var(--accent);
+    font-size: 1rem;
+    font-weight: 700;
+  }
+  h1 {
+    margin-top: 0.5rem;
+    font-size: var(--step-3);
+  }
+  .lede {
+    margin-top: 1rem;
+    color: var(--muted);
+    font-size: var(--step-1);
+    line-height: 1.45;
+  }
+
+  .layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.9fr);
+    gap: clamp(2rem, 5vw, 4.5rem);
+    align-items: start;
+    margin-top: clamp(2.25rem, 5vw, 3.25rem);
+  }
+
+  .composer {
+    display: grid;
+    gap: 1.35rem;
+    padding: clamp(1.35rem, 3vw, 2rem);
+    border: var(--border-strong);
+    border-radius: 0.75rem;
+    background: var(--panel);
+  }
+  .field {
+    display: grid;
+    gap: 0.45rem;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .field legend,
+  .field > span {
+    font-size: 1.05rem;
+    font-weight: 600;
+  }
+  .opt {
+    color: var(--muted);
+    font-weight: 400;
+  }
+
+  .topics {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.15rem;
+  }
+  .topic {
+    position: relative;
+  }
+  .topic input {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .topic span {
+    display: inline-block;
+    padding: 0.32rem 0.8rem 0.36rem;
+    border: var(--border-strong);
+    border-radius: 0.45rem;
+    background: var(--bg-deep);
+    color: var(--text);
+    font-size: 0.98rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.12s, border-color 0.12s;
+  }
+  .topic span:hover {
+    background: var(--panel-2);
+  }
+  .topic input:checked + span {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+  .topic input:focus-visible + span {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .security-note {
+    padding: 0.85rem 1rem;
+    border: 1px solid var(--stale);
+    border-radius: 0.5rem;
+    background: var(--bg-deep);
+    color: var(--text);
+    font-size: 1rem;
+  }
+  .security-note[hidden] {
+    display: none;
+  }
+
+  .meta-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+  }
+  .meta-row[hidden] {
+    display: none;
+  }
+
+  input[type="text"],
+  select,
+  textarea {
+    width: 100%;
+    padding: 0.55rem 0.75rem;
+    border: var(--border-strong);
+    border-radius: 0.45rem;
+    background: var(--bg-deep);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 1.05rem;
+    line-height: 1.45;
+  }
+  input[type="text"].mono {
+    font-family: var(--mono);
+    font-size: 0.95rem;
+  }
+  textarea {
+    resize: vertical;
+    min-height: 8.5rem;
+  }
+  input[type="text"]::placeholder,
+  textarea::placeholder {
+    color: var(--faint);
+  }
+  input[type="text"]:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem 1rem;
+    margin-top: 0.25rem;
+  }
+  .btn-secondary {
+    border: var(--border-strong);
+    background: var(--bg-deep);
+    color: var(--text);
+  }
+  .btn-secondary:hover {
+    border-color: var(--text);
+    background: var(--panel-2);
+  }
+  .status {
+    color: var(--fresh);
+    font-size: 0.98rem;
+    font-weight: 600;
+  }
+  .honest {
+    padding-top: 1rem;
+    border-top: var(--border);
+    color: var(--muted);
+    font-size: 0.98rem;
+  }
+  .honest a,
+  .channels a {
+    text-decoration-color: var(--accent);
+    text-decoration-thickness: 2px;
+  }
+
+  .channels {
+    display: grid;
+    gap: 2rem;
+  }
+  .channels h2 {
+    font-size: 1.4rem;
+  }
+  .channels dl {
+    display: grid;
+    margin: 1rem 0 0;
+  }
+  .channels dl div {
+    padding: 0.9rem 0;
+    border-top: var(--border);
+  }
+  .channels dt {
+    font-weight: 600;
+  }
+  .channels dd {
+    margin: 0.25rem 0 0;
+    color: var(--muted);
+    font-size: 1.05rem;
+  }
+  .channels code {
+    padding: 0.08em 0.3em;
+    border-radius: 0.25rem;
+    background: var(--panel-2);
+    color: var(--text);
+  }
+  .brand-box {
+    padding: 1.25rem 1.35rem;
+    border: var(--border);
+    border-radius: 0.65rem;
+    background: var(--panel);
+  }
+  .brand-box p {
+    margin-top: 0.5rem;
+    color: var(--muted);
+    font-size: 1.05rem;
+  }
+
+  @media (max-width: 900px) {
+    .layout {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @media (max-width: 600px) {
+    .meta-row {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

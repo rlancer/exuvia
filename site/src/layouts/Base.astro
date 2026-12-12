@@ -4,6 +4,7 @@ import Nav from "../components/Nav.astro";
 import Footer from "../components/Footer.astro";
 import { CARD, getCard } from "../lib/cards";
 import { url } from "../lib/paths";
+import { GITHUB, SITE } from "../lib/project";
 
 interface Props {
   title: string;
@@ -22,6 +23,49 @@ const card = await getCard(cardName);
 // Absolute when the build knows its address (SITE_URL): most sites that
 // unfold a link will not fetch a relative picture.
 const picture = Astro.site ? new URL(url(card.src), Astro.site).href : url(card.src);
+const origin = Astro.site ? Astro.site.origin : SITE;
+const structuredData =
+  current === "home"
+    ? {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebSite",
+            name: "exuvia",
+            url: `${origin}/`,
+            description,
+          },
+          {
+            "@type": "SoftwareApplication",
+            name: "exuvia",
+            applicationCategory: "DeveloperApplication",
+            operatingSystem: "Linux, macOS, Windows",
+            url: `${origin}/`,
+            codeRepository: GITHUB,
+            license: "https://www.apache.org/licenses/LICENSE-2.0",
+            description,
+            offers: {
+              "@type": "Offer",
+              price: "0",
+              priceCurrency: "USD",
+            },
+          },
+        ],
+      }
+    : kind === "article" && current === "docs"
+      ? {
+          "@context": "https://schema.org",
+          "@type": "TechArticle",
+          headline: title,
+          description,
+          url: canonical ?? `${origin}${Astro.url.pathname}`,
+          publisher: {
+            "@type": "Organization",
+            name: "exuvia",
+            url: `${origin}/`,
+          },
+        }
+      : null;
 ---
 
 <!doctype html>
@@ -53,6 +97,7 @@ const picture = Astro.site ? new URL(url(card.src), Astro.site).href : url(card.
     <meta name="twitter:image" content={picture} />
     <meta name="twitter:image:alt" content={card.alt} />
     <link rel="alternate" type="text/plain" href={url("/llms.txt")} title="llms.txt" />
+    {structuredData && <script is:inline type="application/ld+json" set:html={JSON.stringify(structuredData)} />}
     <slot name="head" />
   </head>
   <body>

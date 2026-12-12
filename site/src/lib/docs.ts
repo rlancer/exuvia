@@ -67,7 +67,7 @@ const PAGES: PageSpec[] = [
     slug: "nodes",
     group: "Build",
     source: { heading: "Nodes" },
-    summary: "Python and SQL node files, how dependencies are read, and shared helpers.",
+    summary: "Python and SQL node files, dependencies, shared helpers, the Data tab for querying across tables, and calling models from node code with exuvia.llm.",
   },
   {
     slug: "packages",
@@ -187,7 +187,7 @@ const PAGES: PageSpec[] = [
     slug: "execution-model",
     group: "Run",
     source: { heading: "Execution model" },
-    summary: "Content-addressed outputs, derived freshness, schedules, cascade, every version of the code, tags, and the history mirrored to git.",
+    summary: "Content-addressed outputs, derived freshness, schedules, cascade, every version of the code, tags, and the history mirrored or backed up to git.",
   },
   {
     slug: "command-line",
@@ -206,7 +206,7 @@ const PAGES: PageSpec[] = [
     slug: "deploying",
     group: "Run",
     source: { heading: "Deploying" },
-    summary: "The published image, ready hubs for Compose, Swarm and Kubernetes, auth, email through an SMTP relay, hosting exuvia inside another app, and every environment variable.",
+    summary: "The published image, Compose, Swarm (with isolated executors) and Kubernetes hubs, native OIDC and proxy auth, signing-proxy S3 storage, SMTP email, and every environment variable.",
   },
   {
     slug: "storage",
@@ -227,7 +227,7 @@ const PAGES: PageSpec[] = [
     group: "Run",
     source: { heading: "Hub: many projects from one process" },
     title: "Hub",
-    summary: "Serve every project under one directory from a single process, shared with people, grouped into folders that share access and secrets, with views as apps at their own hostnames, who else is here, renaming and copying projects, and data API keys for your own apps.",
+    summary: "Serve every project under one directory from a single process, shared with people, grouped into folders, backed up to git, with views as apps, presence, locked projects, and read-only data API keys.",
   },
   {
     slug: "http-api",
@@ -241,13 +241,13 @@ const PAGES: PageSpec[] = [
     group: "Integrate",
     source: { heading: "MCP: the agent's tools in your own agent" },
     title: "MCP",
-    summary: "Give Claude Code, Cursor or any MCP client the agent's tools: list, write and run nodes from your own agent, or call them with exuvia tool when MCP won't connect.",
+    summary: "Give Claude Code, Cursor or any MCP client the agent's tools with live workbench feedback, or call them with exuvia tool when MCP won't connect.",
   },
   {
     slug: "status",
     group: "Project",
     source: { heading: "Status" },
-    summary: "What exuvia does not do yet.",
+    summary: "Where exuvia stands and what it does not do yet.",
   },
 ];
 
@@ -270,7 +270,7 @@ const FIGURES: Record<string, Figure[]> = {
     {
       shot: "data",
       after: "Download then saves the rows shown",
-      alt: "rolling_vol's Data tab after a prompt filter: the words AAPL, MSFT and NVDA since July 2026 in the box, the SQL condition the model wrote under it, the chart drawing those three tickers since July, and 327 of 3,832 rows.",
+      alt: "rolling_vol's Data tab after a prompt filter: the words AAPL, MSFT and NVDA since July 2026 in the box, the SQL condition the model wrote under it, the chart drawing those three tickers since July, and 345 of 3,880 rows.",
       caption: "A filter in words. The model writes the SQL condition, shown under the box, and the chart and the rows follow it.",
     },
     {
@@ -300,6 +300,22 @@ const FIGURES: Record<string, Figure[]> = {
       caption: "The notebook: the same graph read top to bottom, with its contents down the left.",
     },
   ],
+  documents: [
+    {
+      shot: "docs-tab",
+      after: "- **In the workbench** they have a mode of their own",
+      alt: "The Docs tab of the example project: README and docs/plan.md down the left, and the rendered Markets monitor README on the right with live links to nodes, views and other documents, a schedule table, and a rendered formula.",
+      caption: "The Docs tab. A project README and working plan rendered beside the graph, with live links into nodes and views.",
+    },
+  ],
+  timeline: [
+    {
+      shot: "timeline",
+      after: "- **The Timeline mode**",
+      alt: "The Timeline tab of the example project: vol_alerts posted that a ticker crossed 40% annualized volatility, with the Volatility board view embedded underneath, pinned to the exact outputs and view code from that run.",
+      caption: "The Timeline tab. A node's Markdown finding beside the Volatility board pinned to the exact outputs of that run.",
+    },
+  ],
   storage: [
     {
       shot: "storage",
@@ -312,7 +328,7 @@ const FIGURES: Record<string, Figure[]> = {
     {
       shot: "packages",
       after: "**Adding a package in the workbench.**",
-      alt: "The Packages dialog over the workbench: a field to add packages, scipy 1.18.1 installed, and buttons to edit pyproject.toml and show the install log.",
+      alt: "The Packages dialog over the workbench: a field to add packages, scipy installed, and buttons to edit pyproject.toml and show the install log.",
       caption: "Packages, from the side panel's Settings tab: scipy added and installed for this project alone.",
     },
   ],
@@ -342,7 +358,7 @@ const FIGURES: Record<string, Figure[]> = {
     {
       shot: "agent",
       after: "The agent runs a tool loop over the live workspace",
-      alt: "The workbench after an agent turn. The agent panel shows the request, its six tool calls folded under the last one, set_stage, then a summary of the node it made. The new drawdown node is selected in its stage on the canvas, with its chart over its rows.",
+      alt: "The workbench after an agent turn. The agent panel shows the request, its tool calls folded under set_stage, then a summary of the node it made. The new drawdown node is selected in its stage on the canvas, with its chart over 4,040 rows.",
       caption: "Asked for a drawdown node, the agent wrote it, ran it, put it in its stage, and said what it made.",
     },
   ],
@@ -366,6 +382,18 @@ const FIGURES: Record<string, Figure[]> = {
       after: "Each project on a hub is one workflow, and it is shared the way a document",
       alt: "The Share dialog for the Markets project: a request for edit access with a note, the people with access and their roles, general access set to only people added here, and the address that opens a view as an app.",
       caption: "The Share dialog: an access request to answer, people and their roles, general access, and a view opened as an app.",
+    },
+    {
+      shot: "data-keys",
+      after: "Views show a project's data inside exuvia.",
+      alt: "The Data API keys dialog showing a newly created read-only key scoped to Markets, alongside a ready-to-paste prompt for coding agents and a curl example.",
+      caption: "Data API keys: create a read-only key scoped to chosen projects, with a ready prompt for a coding agent.",
+    },
+    {
+      shot: "admin-keys",
+      after: "- **Counted.** Each key's requests are counted by day",
+      alt: "The hub Admin page's API keys section: total keys, requests today and over 30 days, failed or turned-away counts, and a table of every key on the hub with its owner, projects, usage and revoke button.",
+      caption: "Admin API keys: every data API key on the hub, whose it is, what it reads, and its daily request counts.",
     },
   ],
 };

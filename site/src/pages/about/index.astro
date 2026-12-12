@@ -8,42 +8,42 @@ const IMAGE = "https://github.com/rlancer/exuvia/pkgs/container/exuvia";
 
 <Plain
   title="About exuvia"
-  description="What exuvia is, who makes it, where its code and releases live, and how to get in touch."
+  description="What exuvia is, who makes it, where its code and releases live on exuvia.run and GitHub, and how to get in touch."
 >
   <p>
     exuvia is an open-source data workbench. It turns an analysis into a graph of plain Python and SQL files,
-    with schedules for each node, stored outputs, views, and an AI agent that works on the graph with you.
-    It is free software under the <a href="https://www.apache.org/licenses/LICENSE-2.0" rel="noopener"
-      >Apache License 2.0</a
-    >.
+    with schedules for each node, Parquet outputs kept in your own storage, React views, a built-in SQL Data tab,
+    and an AI agent that works on the graph with you. It is free software under the{" "}
+    <a href="https://www.apache.org/licenses/LICENSE-2.0" rel="noopener">Apache License 2.0</a>.
   </p>
 
   <h2>Where it lives</h2>
   <ul>
+    <li>Website and documentation: <a href={url("/")}>exuvia.run</a> and <a href={url("/docs/")}>exuvia.run/docs</a> (moved from <code>exuvia.lobster.mp</code>, which redirects here)</li>
     <li>Source code, issues and releases: <a href={GITHUB} rel="noopener">github.com/rlancer/exuvia</a></li>
     <li>Python package: <a href={PYPI} rel="noopener">pypi.org/project/exuvia</a></li>
     <li>Container image: <a href={IMAGE} rel="noopener">ghcr.io/rlancer/exuvia</a></li>
-    <li>Documentation: <a href={url("/docs/")}>exuvia.run/docs</a>, built from the README in the repository</li>
+    <li>Walkthrough videos: <a href={url("/docs/videos/")}>exuvia.run/docs/videos</a></li>
   </ul>
   <p>
-    You install and run exuvia yourself, on your laptop or your own servers. This website is documentation
-    only: it has no accounts, takes no payments and asks for no sign-in.
+    You install and run exuvia yourself, on your laptop or your own servers. This website is documentation and
+    project information only: it has no accounts, takes no payments and asks for no sign-in.
   </p>
 
   <h2>Who makes it</h2>
   <p>
-    exuvia is developed in the open on GitHub by its maintainer, <a href="https://github.com/rlancer" rel="noopener"
-      >@rlancer</a
-    >, and its contributors. Every change goes through a public pull request, and every release is built and
-    published by GitHub Actions from a tagged commit.
+    exuvia is developed in the open on GitHub by its maintainer,{" "}
+    <a href="https://github.com/rlancer" rel="noopener">@rlancer</a>, and its contributors. Every change goes through
+    a public pull request, and every release is built and published automatically by GitHub Actions from a tagged
+    commit. See <a href={url("/docs/status/")}>Status</a> for what is still in progress.
   </p>
 
-  <h2>Get in touch</h2>
+  <h2>Policies and contact</h2>
   <ul>
-    <li>
-      Questions, bugs and feature requests: <a href={`${GITHUB}/issues`} rel="noopener">GitHub issues</a>
-    </li>
-    <li>Security problems: privately, as the <a href={url("/security/")}>security policy</a> says</li>
-    <li>What this website does with your visit: the <a href={url("/privacy/")}>privacy notice</a></li>
+    <li>Questions, bugs, deployment help and general inquiries: <a href={url("/contact/")}>contact page</a> or <a href={`${GITHUB}/issues`} rel="noopener">GitHub issues</a></li>
+    <li>Security problems: privately, as the <a href={url("/security/")}>security policy</a> describes</li>
+    <li>What this website and the software do with data: <a href={url("/privacy/")}>privacy notice</a></li>
+    <li>License and site terms: <a href={url("/terms/")}>terms</a></li>
+    <li>Name, mark, colours and voice: <a href={url("/brand/")}>brand page</a></li>
   </ul>
 </Plain>

@@ -316,13 +316,24 @@ covers providers, local models and project notes.
 
 ## Where to go next
 
-- [Nodes](#nodes) has everything the decorator and SQL header accept.
+- [Nodes](#nodes) has everything the decorator and SQL header accept, plus the
+  **Data** tab for running DuckDB SQL across every table in the project and
+  saving a query as a node.
 - [Run parameters and replays](#run-parameters-and-replays) runs one graph
-  for many dates and keeps an output for each.
-- [Views](#views) has the view API, the sandbox, and what a view can import.
+  for many dates and keeps an output for each; [Partitioned nodes](#partitioned-nodes-a-history-that-grows-each-run)
+  and [State](#state-what-a-node-keeps-between-runs) grow histories incrementally.
+- [Publishing](#publishing-a-nodes-output-in-a-lake-or-warehouse) keeps an
+  Iceberg or Postgres table up to date from a node's changed partitions.
+- [Views](#views) has the view API, the sandbox, and what a view can import;
+  [Documents](#documents-the-projects-readme-and-its-plan) and
+  [Timeline](#timeline-what-the-analysis-said-run-by-run) keep notes and
+  run-by-run findings beside the graph.
 - [Downloads](#downloads) saves any table as CSV, Excel, Parquet or JSON,
   and the project's code as a zip.
+- [MCP](#mcp-the-agents-tools-in-your-own-agent) lets Claude Code, Cursor or
+  Codex work directly on the graph while the workbench lights up live.
 - [Hub](#hub-many-projects-from-one-process) serves many projects from one
-  process, and shares each one with the people who should see it.
-- [Deploying](#deploying) moves node execution into a container and outputs
-  into object storage.
+  process, shares them with people, backs them up to git, and exposes
+  read-only data API keys.
+- [Deploying](#deploying) sets up native OIDC sign-in, isolated executors,
+  and outputs in S3 or R2 object storage.

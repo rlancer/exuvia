@@ -10,7 +10,7 @@
  *   # in exuvia/site/
  *   node tools/capture.mjs app http://127.0.0.1:7431
  *       -> workbench, downloads, data, history, packages, files, views, view-code, data-tab,
- *          data-table, notebook, storage, agent, agent-panel
+ *          data-table, timeline, docs-tab, notebook, storage, agent, agent-panel
  *
  *   # a hub on an empty directory, with sign-in from headers, ada as admin, and an agent key set
  *   EXUVIA_AUTH=headers EXUVIA_ADMINS=ada uv run exuvia hub /tmp/hub --port 7432
@@ -241,6 +241,62 @@ async function app() {
   await columns.getByText("vol_20d", { exact: true }).waitFor();
   await page.getByRole("columnheader", { name: /^vol_20d/ }).waitFor();
   await shot(page, "data-table");
+
+  // Timeline: what vol_alerts posted, with the Volatility board pinned to that run's data.
+  await page.goto(base);
+  await page.getByRole("tab", { name: /^Timeline/ }).click();
+  const manualToggle = page.getByLabel("Runs started by someone too");
+  if ((await manualToggle.count()) && !(await manualToggle.isChecked())) await manualToggle.check();
+  await page.getByText("annualized vol", { exact: false }).first().waitFor({ timeout: 30_000 });
+  const pinnedFrame = page.locator("iframe").filter({ visible: true }).first();
+  if (await pinnedFrame.count()) {
+    await pinnedFrame.contentFrame().locator("body *").first().waitFor({ timeout: 30_000 });
+    await page.waitForTimeout(1200);
+  }
+  await page.mouse.move(700, 880);
+  await shot(page, "timeline");
+
+  // Docs: the project's README and plan, with live links into the graph and views.
+  await api("PUT", "/api/docs/README", {
+    source: [
+      "# Markets monitor",
+      "",
+      "Daily realized volatility across eight US equities, grouped by sector.",
+      "Open [[view:vol_board|Volatility board]] for the current ranking, or read [[doc:plan|the working plan]].",
+      "",
+      "## Pipeline",
+      "",
+      "- **Ingest**: [[node:universe]] defines the tickers and sectors; [[node:prices]] appends each business day's closes (partitioned by `date`, keyed by `date, ticker`).",
+      "- **Features**: [[node:returns]] computes daily log returns and [[node:rolling_vol]] calculates 20-day annualized volatility using `lib/stats.py`.",
+      "- **Reports**: [[node:sector_summary]] rolls up latest sector averages in DuckDB SQL, and [[node:vol_alerts]] posts to the timeline when any ticker crosses 40% vol.",
+      "",
+      "## Schedules",
+      "",
+      "| Node | Schedule | Output |",
+      "| --- | --- | --- |",
+      "| `prices` | `0 17 * * 1-5` | Partitioned Parquet, keyed by `(date, ticker)` |",
+      "| `vol_alerts` | `30 18 * * 1-5` | Timeline post with pinned [[view:vol_board]] |",
+      "",
+      "Annualized volatility uses the standard 252 trading-day scaling: $\\sigma_{\\text{ann}} = \\sigma_{20d} \\sqrt{252}$.",
+    ].join("\n"),
+  });
+  await api("PUT", "/api/docs/plan", {
+    source: [
+      "# Working plan",
+      "",
+      "- [x] Partition [[node:prices]] by date so daily runs append instead of rebuilding",
+      "- [x] Share annualized volatility helper in `lib/stats.py`",
+      "- [x] Alert on 40%+ annualized volatility in [[node:vol_alerts]]",
+      "- [ ] Publish [[node:sector_summary]] to the risk warehouse table",
+    ].join("\n"),
+  });
+  await page.goto(base);
+  await page.reload();
+  await page.getByRole("tab", { name: /^Docs/ }).click();
+  await page.getByText("Markets monitor").first().waitFor({ timeout: 15_000 });
+  await page.getByText("Volatility board").first().waitFor({ timeout: 15_000 });
+  await page.mouse.move(700, 880);
+  await shot(page, "docs-tab");
 
   // Notebook: the same graph read top to bottom, on rolling_vol's cell, with
   // the contents down the left and the side panel folded away.

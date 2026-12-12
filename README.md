@@ -1760,7 +1760,7 @@ def vol_alerts(rolling_vol, sector_summary):  # every node vol_board reads: it r
   much): it then runs after them, and the view it posts is that run's
   whole picture. The view's npm packages are the project's current ones.
 - **The Timeline mode** (`#timeline`, `#timeline/<node>`), beside Graph,
-  Views and Docs, lists the posts newest first, grouped by day, each with
+  Views, Data and Docs, lists the posts newest first, grouped by day, each with
   its node, the time, what started its run, the run's parameters
   (`as_of=2026-11-25`: a replay posts once per value, moments apart) and
   its view (the newest shown, the others on **Show**; **Current version**
@@ -5077,7 +5077,7 @@ exuvia hub ./projects --templates ./templates --scheduler external
 | Route | |
 |---|---|
 | `GET /` | the hub's home page (the web UI): list, create, open and delete projects |
-| `GET /admin` | the admin page (the web UI): an overview, users, every project, storage, API keys, app addresses, hub variables, MCP servers on offer, export and import, and the server's settings |
+| `GET /admin` | the admin page (the web UI): an overview, users, every project, storage, API keys, app addresses, hub variables, MCP servers on offer, backup to git, export and import, and the server's settings |
 | `GET /api/admin/settings` | how the server is set up, for the admin page: each setting's value and the environment variable that sets it, read-only; secrets show only as set or not set (admins only) |
 | `GET /api/admin/apps` | every [app address](#apps-at-addresses-of-their-own) on the hub, for the admin page's **App addresses**: the project and view each opens, who made it and when, and `missing` when that view or project is gone (the address then shows nothing). Listed without `EXUVIA_APPS_DOMAIN` too, with `url` null (admins only) |
 | `GET /api/admin/storage` | what the hub keeps on disk, for the admin page's **Storage**: each project's size by kind (node outputs, its own files, its records database, caches), the folders the hub shares between projects (packages, view modules, the hub's database), the hub's largest outputs, and the disk's free space. Measured from the disk, without loading a project (admins only) |
@@ -6011,9 +6011,10 @@ the package to public once (package settings → Change visibility).
 
 ## Status
 
-Prototype. Not yet: SSO in exuvia itself (people are identified only by a sign-in
-proxy's headers, or share a token), sharing one project with several
-groups (a project is in at most one), executor autoscaling, non-Python runtimes, reading secrets from an external secret manager (Vault, a cloud's).
+Prototype. Not yet: SAML sign-in or syncing groups from OIDC claims (native OIDC
+sign-in works, and sign-in proxy headers still work too), sharing one project with
+several groups (a project is in at most one), executor autoscaling, non-Python
+runtimes, reading secrets from an external secret manager (Vault, a cloud's).
 
 Found a bug, or something missing? Open an issue at
 [github.com/rlancer/exuvia/issues](https://github.com/rlancer/exuvia/issues). Your agent can draft one
