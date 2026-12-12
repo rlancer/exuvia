@@ -7,7 +7,7 @@ import sqlite3
 import pytest
 from fastapi.testclient import TestClient
 
-from exuvia import auth, server
+from exuvia import admin, auth, server
 from exuvia.server import create_app, create_hub_app
 from exuvia.workspace import Workspace
 
@@ -353,6 +353,55 @@ def test_custom_header_names(headers_mode, tmp_path, monkeypatch):
         assert client.get("/api/project", headers=ALICE).status_code == 401
         me = client.get("/api/me", headers={"remote-user": "carol", "remote-email": "c@example.com"}).json()
         assert me["user"]["id"] == "carol" and me["user"]["email"] == "c@example.com"
+
+
+def _sign_in_messages(client):
+    """What a request without the headers is told, from the API (JSON) and
+    from a page (HTML)."""
+    api = client.get("/api/project")
+    page = client.get("/")
+    assert api.status_code == 401 and page.status_code == 401
+    return api.json()["detail"], page.text
+
+
+def test_the_sign_in_message_names_each_header(headers_mode, tmp_path, monkeypatch):
+    fake_ui(tmp_path, monkeypatch)
+    with TestClient(create_app(tmp_path / "p")) as client:
+        for text in _sign_in_messages(client):
+            assert "expects the X-Forwarded-User or X-Forwarded-Email header from the sign-in proxy" in text
+
+
+def test_one_header_for_user_and_email_is_named_once(headers_mode, tmp_path, monkeypatch):
+    """Behind Cloudflare Access both settings name the same header (#522);
+    header names are case-insensitive, so a difference in case is the same
+    header too."""
+    fake_ui(tmp_path, monkeypatch)
+    monkeypatch.setenv("EXUVIA_AUTH_USER_HEADER", "Cf-Access-Authenticated-User-Email")
+    monkeypatch.setenv("EXUVIA_AUTH_EMAIL_HEADER", "cf-access-authenticated-user-email")
+    with TestClient(create_app(tmp_path / "p")) as client:
+        for text in _sign_in_messages(client):
+            assert "expects the Cf-Access-Authenticated-User-Email header from the sign-in proxy" in text
+            assert text.lower().count("cf-access-authenticated-user-email") == 1
+        me = client.get("/api/me", headers={"Cf-Access-Authenticated-User-Email": "dan@example.com"}).json()
+        assert me["user"]["id"] == "dan@example.com"
+    group = next(g for g in admin.settings("headers") if g["title"] == "Sign-in")
+    row = next(i for i in group["items"] if i["env"] == "EXUVIA_AUTH_USER_HEADER")
+    assert row["value"] == "Cf-Access-Authenticated-User-Email"
+
+
+def test_a_missing_email_header_is_not_named(headers_mode, tmp_path, monkeypatch):
+    fake_ui(tmp_path, monkeypatch)
+    monkeypatch.setattr(auth, "header_auth", lambda: auth.HeaderAuth("Remote-User", "", ()))
+    with TestClient(create_app(tmp_path / "p")) as client:
+        for text in _sign_in_messages(client):
+            assert "expects the Remote-User header from the sign-in proxy" in text
+            assert " or " not in text.split("header from")[0] and "None" not in text
+
+
+def test_the_admin_page_shows_both_identity_headers(headers_mode):
+    group = next(g for g in admin.settings("headers") if g["title"] == "Sign-in")
+    row = next(i for i in group["items"] if i["env"] == "EXUVIA_AUTH_USER_HEADER")
+    assert row["value"] == "X-Forwarded-User / X-Forwarded-Email"
 
 
 def test_headers_from_an_untrusted_peer_are_ignored(headers_mode, tmp_path, monkeypatch):

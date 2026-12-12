@@ -76,6 +76,11 @@ class HeaderAuth:
     email_header: str
     trusted: tuple[_Network, ...]  # empty: any peer
 
+    @property
+    def names(self) -> tuple[str, ...]:
+        """The headers a person is named by, each once (see ``distinct_headers``)."""
+        return distinct_headers(self.user_header, self.email_header)
+
     def trusts(self, peer: str | None) -> bool:
         if not self.trusted:
             return True
@@ -95,6 +100,19 @@ class HeaderAuth:
         if not user and not email:
             return None
         return Identity(user=user, email=email, method="headers")
+
+
+def distinct_headers(*names: str | None) -> tuple[str, ...]:
+    """Header names as given, without the empty ones and each once: HTTP
+    header names are case-insensitive, so a user and an email header that
+    differ only in case are one header (behind Cloudflare Access both are
+    ``Cf-Access-Authenticated-User-Email``)."""
+    seen: dict[str, str] = {}
+    for name in names:
+        name = (name or "").strip()
+        if name:
+            seen.setdefault(name.lower(), name)
+    return tuple(seen.values())
 
 
 def _clean(value: str | None) -> str | None:
