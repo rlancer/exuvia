@@ -166,6 +166,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         self._node_locks: dict[tuple[str, str], asyncio.Lock] = {}
         self._slots = asyncio.Semaphore(MAX_PARALLEL)
         self._inflight: dict[tuple[str, str], str] = {}  # (node, params_key) -> run_id
+        self._publishing = 0  # publishes in progress (publishing.py)
         # Every run of it that has not ended, oldest first: a second one can be
         # queued behind the first, and when either ends the other is still in flight.
         self._unfinished: dict[tuple[str, str], list[str]] = {}
@@ -383,8 +384,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
 
     @property
     def busy(self) -> bool:
-        """True while any node is queued/running or a backfill is in progress."""
-        return bool(self._inflight) or bool(self._backfill and self._backfill["state"] == "running")
+        """True while any node is queued/running, a publish or a backfill is in progress."""
+        return bool(self._inflight) or self._publishing > 0 or bool(self._backfill and self._backfill["state"] == "running")
 
     # -- parameters ----------------------------------------------------------
     def resolve_params(self, params: dict[str, Any] | None = None) -> dict[str, Any]:

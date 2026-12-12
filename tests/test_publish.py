@@ -408,3 +408,36 @@ def test_postgres_partitions_and_whole_tables(tmp_path, pg, monkeypatch):
     assert [(str(r["date"]), r["px"]) for r in pg_rows(PG_URL, f"{schema}.prices")] == [
         ("2026-03-03", 20.0), ("2026-03-03", 21.0)
     ]
+
+
+def test_a_publish_keeps_the_workspace_busy_and_moves_the_version(tmp_path, iceberg, monkeypatch):
+    """A host stops an idle hub (``busy`` false in /api/hub/state) and saves it
+    when the version moves: the publish after a run must hold the first up
+    until its commit is in, and move the second when it records the outcome."""
+    ws = make(tmp_path / "p", {"destinations": {"lake": iceberg}})
+    seen = []
+    real = Workspace._publish_once
+
+    def watched(self, name, key, *a):
+        seen.append((self.busy, dict(self._inflight), self.bus.version))
+        return real(self, name, key, *a)
+
+    monkeypatch.setattr(Workspace, "_publish_once", watched)
+    run(ws)
+    assert len(ice_rows(iceberg)[0]) == 2
+    assert [(busy, inflight) for busy, inflight, _v in seen] == [(True, {})]  # the run was done, the publish was not
+    assert not ws.busy
+    assert ws.bus.version > seen[0][2]  # the publish's record is a change to save
+
+    async def now():
+        ws.bus.bind(asyncio.get_running_loop())
+        return await ws.publish_now("prices", "", full=True)
+
+    before = ws.bus.version
+    assert asyncio.run(now())["ok"]
+    assert seen[-1][0] is True and not ws.busy and ws.bus.version > before
+
+    monkeypatch.setattr(Workspace, "_publish_once", lambda *a: (_ for _ in ()).throw(destinations.DestinationError("down")))
+    before = ws.bus.version
+    assert not asyncio.run(now())["ok"]  # a failed publish is recorded too
+    assert not ws.busy and ws.bus.version > before

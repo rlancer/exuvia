@@ -23,6 +23,7 @@ twice, since what was published is recorded only once its commit worked.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 from typing import TYPE_CHECKING, Any, Callable, Iterator
 
@@ -79,7 +80,8 @@ class PublishMixin:
         node = self.graph.nodes[name]  # type: ignore[attr-defined]
         if not node.publish:
             return
-        result = await asyncio.to_thread(self._publish_tries, name, key, run_id, False)
+        with self._publishing_one():
+            result = await asyncio.to_thread(self._publish_tries, name, key, run_id, False)
         if not result["ok"]:
             run = self.store.run(run_id)  # type: ignore[attr-defined]
             if run is not None:
@@ -92,8 +94,19 @@ class PublishMixin:
         under the node's lock. ``full``: forget what was published and send
         the whole output again."""
         lock = self._node_locks.setdefault((name, key), asyncio.Lock())  # type: ignore[attr-defined]
-        async with lock:
-            return await asyncio.to_thread(self._publish_tries, name, key, None, full)
+        with self._publishing_one():
+            async with lock:
+                return await asyncio.to_thread(self._publish_tries, name, key, None, full)
+
+    @contextlib.contextmanager
+    def _publishing_one(self) -> Iterator[None]:
+        """Count a publish in progress, so the workspace is ``busy`` (and a
+        host that stops an idle hub waits) until its commit is in."""
+        self._publishing += 1  # type: ignore[attr-defined]
+        try:
+            yield
+        finally:
+            self._publishing -= 1  # type: ignore[attr-defined]
 
     def _publish_tries(self, name: str, key: str, run_id: str | None, full: bool) -> dict[str, Any]:
         """``_publish_once``, tried up to ATTEMPTS times. Blocking."""
@@ -101,6 +114,16 @@ class PublishMixin:
             if run_id:
                 self.store.append_log(run_id, text)  # type: ignore[attr-defined]
 
+        try:
+            return self._publish_attempts(name, key, run_id, full, log)
+        finally:
+            # What was published (or why not) is kept state: move the bus
+            # version, so a host that saves on a change saves it.
+            self.bus.publish({"type": "graph"})  # type: ignore[attr-defined]
+
+    def _publish_attempts(
+        self, name: str, key: str, run_id: str | None, full: bool, log: Callable[[str], None]
+    ) -> dict[str, Any]:
         node = self.graph.nodes[name]  # type: ignore[attr-defined]
         target = node.publish or ""
         error = ""
