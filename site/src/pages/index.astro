@@ -44,46 +44,53 @@ const providers = [
   { name: "A local or self-hosted model", set: ["EXUVIA_BASE_URL", "EXUVIA_MODEL"] },
 ];
 
-// Against the two ways people already do analysis with a model: asking a chat
-// that has data connectors, and having a coding agent build it from nothing.
+// Against the two ways teams already try to build internal data tools with AI:
+// asking a chat with data connectors, and having a coding agent build a separate
+// web app from scratch for every request.
 const aiComparison = [
   [
-    "How the answer is made",
+    "How it is built",
     "Tool calls, and whatever fits in one conversation",
-    "Code the agent writes and runs",
-    "Code the agent writes and runs, as nodes in a graph",
+    "Code the agent writes and runs in a new repo",
+    "Python, SQL and React files in one project graph",
   ],
   [
     "Running it again",
     "Ask again and get a different answer",
-    "Rerun whatever scripts it left, in the right order",
-    "Run any node, by hand or on a schedule. What it depends on runs first",
+    "Wire up cron, retries and script order yourself",
+    "Run any node live, by hand or on a schedule; dependencies run first",
   ],
   [
     "Last week's numbers",
-    "Somewhere in a transcript",
-    "Overwritten, unless you built storage for them",
-    "Kept: one output per run date, and a table of every run to query",
+    "Buried in a chat transcript",
+    "Overwritten, unless you built storage and schemas for them",
+    "Kept as Parquet per run date, queryable across every run",
   ],
   [
-    "The interface",
-    "A reply in the chat",
-    "A dashboard app per analysis: a backend that loads the data and a front end that shows it",
-    "A view: front-end files that read stored outputs. There is no backend to write",
+    "The app",
+    "A reply in a chat thread",
+    "A separate backend, auth layer and front end per tool",
+    "React views served as standalone apps with no backend to write",
+  ],
+  [
+    "Shipping to a team",
+    "Copy-paste screenshots or links to chats",
+    "Host, secure and maintain one more service per app",
+    "Built-in OIDC sign-in, sharing, app hostnames, email briefings and a Data API",
   ],
   [
     "What you are left with",
     "A conversation",
-    "One more app to host and keep running",
-    "Plain files in one project, with every version kept",
+    "A growing pile of one-off apps to keep running",
+    "Plain files on one self-hosted platform, with every version kept",
   ],
 ];
 
 const comparison = [
-  ["Unit of work", "A cell", "A task or an asset", "A node file"],
+  ["Unit of work", "A cell", "A task or an asset", "A node file and a React view"],
   ["Dependencies", "Hidden state, or reactive cells", "Declared in code", "Function parameters and SQL table names"],
-  ["Scheduling", "None", "The whole DAG, or asset jobs", "Per node, by cron, cascading downstream"],
-  ["Iteration loop", "Fast", "Slow: deploy first", "Fast: edit, run, see the data"],
+  ["Scheduling", "None", "The whole DAG, or asset jobs", "Per node, by cron or live when a view opens"],
+  ["Iteration loop", "Fast", "Slow: deploy first", "Fast: edit, run, inspect data and UI"],
   ["Reading it", "Top to bottom", "A DAG diagram and a run log", "A canvas, or the same graph as a notebook"],
   [
     "Outputs",
@@ -92,18 +99,18 @@ const comparison = [
     "Parquet for every run, in your bucket, queryable with SQL",
   ],
   [
-    "Custom UI",
+    "Apps and UI",
     "Widgets and HTML built from Python",
-    "None: you build a separate app",
-    "Views: TypeScript, React and CSS in files of their own",
+    "None: you build a separate web app",
+    "Views: TypeScript, React and CSS served as standalone apps",
   ],
   [
     "Telling people",
     "Export it and send it yourself",
     "An email when a task fails",
-    "Nodes email reports with charts and pictures of views, and post what each run found to a timeline",
+    "Email reports with charts and view pictures, a run-by-run timeline, and a Data API",
   ],
-  ["On disk", "Notebook JSON", "A Python package", "One plain file per node"],
+  ["On disk", "Notebook JSON", "A Python package", "Plain Python, SQL and React files"],
 ];
 
 const more = [
@@ -259,19 +266,20 @@ const steps = [
 ---
 
 <Base
-  title="exuvia: a data workbench where the graph is the interface"
-  description="exuvia turns an analysis into a graph of plain Python and SQL files, read as a canvas or a notebook, with per-node schedules, every output kept as Parquet in your own bucket, and an AI agent that works on the graph with you."
+  title="exuvia: the AI data app development platform"
+  description="Build, schedule and ship internal data apps with AI. Plain Python and SQL nodes, Parquet outputs kept in your own bucket, React views served as standalone apps, and AI agents that build, run and test the whole stack alongside you."
   current="home"
 >
   <Sea />
   <section class="hero">
     <div class="wrap hero-top">
       <div class="pitch">
-        <h1>A data workbench where the graph is the interface</h1>
+        <h1>The AI data app development platform</h1>
         <p class="lede">
-          exuvia turns an analysis into a graph of plain Python and SQL files, laid out as a canvas or read as a
-          notebook. Schedule any node on its own, keep every output it produces as Parquet in your own bucket, and
-          work with an AI agent that reads, writes, runs and debugs the graph alongside you.
+          exuvia gives you and your AI agents one place to build, schedule and ship internal data apps. Plain Python
+          and SQL files compute and keep every output as Parquet in your own bucket, React views turn those outputs
+          into standalone apps with no backend to write, and built-in or MCP agents build, run and test the whole
+          stack alongside you.
         </p>
         <div class="actions">
           <a class="btn btn-primary" href={url("/docs/getting-started/")}>Get started</a>
@@ -295,7 +303,7 @@ const steps = [
           <li>Apache-2.0</li>
           <li>Python &amp; DuckDB SQL</li>
           <li>Parquet in S3 / R2</li>
-          <li>React views</li>
+          <li>Standalone React apps</li>
           <li>MCP &amp; OIDC</li>
           <li>Self-hosted</li>
         </ul>
@@ -318,41 +326,65 @@ const steps = [
       <header>
         <h2>exuvia in two minutes</h2>
         <p>
-          Why a graph of steps and views beats cells that do both, and what you get with it: plain Python and SQL
-          files, every output kept, schedules per node, and an agent that works in the graph with you.
+          How one graph of Python and SQL nodes, stored Parquet outputs, React views and AI agents replaces the glue
+          between notebooks, pipelines and one-off internal apps.
         </p>
         <p class="film-next">
-          Ready to try it? <a href={url("/docs/getting-started/")}>Getting started</a> walks through it in a{" "}
-          {VIDEOS["getting-started"].length} video, recorded in the real app.
+          Ready to build? <a href={url("/docs/getting-started/")}>Getting started</a> walks through your first data
+          app in a {VIDEOS["getting-started"].length} video, recorded in the real app.
         </p>
       </header>
       <Fragment set:html={film} />
     </div>
   </section>
 
-  <Evolution />
+  <section class="between open" id="ai">
+    <div class="wrap">
+      <header>
+        <h2>One platform instead of a dozen one-off data apps</h2>
+        <p>
+          Teams building data tools with AI usually end up in one of two traps: chat answers that disappear tomorrow,
+          or a pile of separate full-stack apps to host, auth and maintain. exuvia gives you and your agents one
+          platform to build on instead.
+        </p>
+      </header>
+      <Workflows />
+      <Compare
+        label="exuvia beside AI chat and coding agents"
+        columns={["AI chat with connectors", "A coding agent on its own", "exuvia"]}
+        rows={aiComparison}
+      />
+      <p class="keep">
+        You keep the agent you already use. exuvia's tools are an <a href={url("/docs/mcp/")}>MCP server</a>, so
+        Claude Code, Cursor or Codex builds data apps in the graph instead of wiring up backends from scratch.
+        <a href={url("/docs/run-parameters/")}>Run parameters and replays</a> keep every run as a point in time you
+        can go back to.
+      </p>
+    </div>
+  </section>
+
   <NodeAnatomy />
   <Workbench />
   <ViewAnatomy />
   <History />
   <Lake />
 
-  <section class="agent" id="agent">
+  <section class="agent reverse" id="agent">
     <div class="wrap agent-grid">
       <div>
-        <h2>An agent with tools over the graph</h2>
+        <h2>Agents that build and test the whole app</h2>
         <p class="intro">
-          The agent is not a chat box beside your work. It has the same handles you do: it lists and reads nodes,
-          writes them, runs them, and queries their outputs with DuckDB. What it builds is not an answer in a
-          transcript but a pipeline you can run again tomorrow.
+          AI in exuvia is not a chat box beside your work. The built-in agent — and Claude Code, Cursor or Codex over
+          MCP — uses the same handles you do: it writes nodes, runs them, queries outputs with DuckDB, builds React
+          views, takes screenshots of them and clicks their controls.
         </p>
         <ul class="habits">
-          <li>It looks at the real column names before it writes a line.</li>
-          <li>It runs what it writes, reads the traceback when a run fails, and looks at the output it made.</li>
-          <li>It checks the views it builds: it reads their console, can take a picture of them, and clicks and types in them to try their controls.</li>
-          <li>Every tool call shows in the conversation, and the nodes it touches flash on the canvas — including when Claude Code, Cursor or Codex drives the graph over MCP.</li>
+          <li>It checks the real column names and types before writing a line of code.</li>
+          <li>It runs what it writes, reads tracebacks when a run fails, and verifies the output it made.</li>
+          <li>It tests the views it builds: reads their console, renders screenshots, and clicks and types through their controls.</li>
+          <li>Every tool call shows in the conversation, and the nodes it touches flash on the canvas — including over MCP.</li>
           <li>Nodes themselves can call models and tools with <code>exuvia.llm</code> and <code>llm.run_tools</code>.</li>
-          <li>What it leaves behind are ordinary files, with every earlier version kept and restorable.</li>
+          <li>What it leaves behind are ordinary Python, SQL and React files, with every earlier version kept and restorable.</li>
         </ul>
 
         <h3>Bring your own model</h3>
@@ -398,42 +430,21 @@ const steps = [
     </div>
   </section>
 
-  <section class="between" id="ai">
-    <div class="wrap">
-      <header>
-        <h2>Between a chat answer and a one-off app</h2>
-        <p>
-          There are two usual ways to do an analysis with a model, and each gives something up. exuvia gives the
-          agent a place to build instead. Here is one analysis done all three ways.
-        </p>
-      </header>
-      <Workflows />
-      <Compare
-        label="exuvia beside AI chat and coding agents"
-        columns={["AI chat with connectors", "A coding agent on its own", "exuvia"]}
-        rows={aiComparison}
-      />
-      <p class="keep">
-        You keep the agent you already use. exuvia's tools are an <a href={url("/docs/mcp/")}>MCP server</a>, so
-        Claude Code, Cursor or Codex builds in the graph instead of in an empty repo.
-        <a href={url("/docs/run-parameters/")}>Run parameters and replays</a> are what make a run a point in time
-        you can go back to.
-      </p>
-    </div>
-  </section>
+  <Evolution />
 
   <section class="between" id="compare">
     <div class="wrap">
       <header>
-        <h2>Between a notebook and an orchestrator</h2>
+        <h2>The iteration speed of a notebook, the primitives of an app platform</h2>
         <p>
-          Notebooks are quick to work in and awkward to run every day. Orchestrators run every day and are slow to
-          work in. exuvia keeps the notebook's loop and gives each node the orchestrator's schedule.
+          Notebooks are quick to work in and awkward to ship or schedule. Orchestrators run every day and leave you to
+          build every app and API yourself. exuvia keeps the fast loop and adds scheduling, storage, views, auth and
+          sharing on top.
         </p>
       </header>
       <Compare label="exuvia beside notebooks and orchestrators" columns={["Notebooks", "Orchestrators", "exuvia"]} rows={comparison} />
 
-      <h3 class="more-title">What else it does</h3>
+      <h3 class="more-title">Everything else built into the platform</h3>
       <dl class="more">
         {
           more.map((item) => (
@@ -452,8 +463,8 @@ const steps = [
   <section class="start reverse" id="get-started">
     <div class="wrap">
       <header>
-        <h2>Running in four steps</h2>
-        <p>From an empty folder to a graph with an agent on it.</p>
+        <h2>Ship your first data app in four steps</h2>
+        <p>From an empty folder to a live graph, a view and an agent on it.</p>
       </header>
       <ol class="steps">
         {
@@ -785,6 +796,7 @@ const steps = [
   /* ---- agent -------------------------------------------------------------- */
   .agent {
     padding: clamp(4rem, 9vw, 7rem) 0;
+    border-top: var(--border);
   }
   .agent-grid {
     display: grid;
@@ -870,6 +882,9 @@ const steps = [
     padding: clamp(4rem, 9vw, 7rem) 0;
     border-top: var(--border);
     background: var(--band);
+  }
+  .between.open {
+    background: transparent;
   }
   .between header p {
     color: var(--muted);

@@ -17,9 +17,9 @@ export const GET: APIRoute = async () => {
     "# exuvia",
     `> ${SUMMARY}`,
     [
-      "exuvia is a Python package (`pip install exuvia`) with a browser workbench, a command line,",
-      "an HTTP API and an MCP server. Each docs page below is plain Markdown. To have a coding agent",
-      "install and set up exuvia, start with Agent setup.",
+      "exuvia is a self-hosted Python package (`uv tool install exuvia` / `pip install exuvia`) and container image",
+      "with a browser workbench, standalone React app runtime, command line, HTTP/Data API and MCP server.",
+      "Each docs page below is plain Markdown. To have a coding agent install and set up exuvia, start with Agent setup.",
       "",
       "Steps written for an agent to follow, as plain text:",
       `- ${absolute("/agent/setup.txt")}: set exuvia up on this machine`,

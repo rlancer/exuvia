@@ -1,19 +1,20 @@
 # exuvia
 
-**An AI-first DAG workbench for analysts and data scientists.**
+**An open-source AI data app development platform.**
 
-Marimo showed that notebooks work better as a reactive graph than as a list of cells.
-exuvia takes the next step: the graph *is* the interface. Each node is a plain
-file (Python or SQL) that can be scheduled on its own, every output is cached
-and content-addressed, and an AI agent (Claude, DeepSeek, or any OpenRouter
-model) can read, write, run, and debug nodes alongside you on a live canvas.
+exuvia gives you and your AI agents one platform to build, schedule and ship
+internal data apps. Data pipelines are plain Python and SQL files whose outputs
+are stored as Parquet in your own bucket, React views turn those outputs into
+standalone apps with auth and sharing built in, and an AI agent (built-in, or
+Claude Code, Cursor or Codex over MCP) reads, writes, runs and visually tests
+the whole app alongside you.
 
-*Exuvia* (n.): the shell a lobster leaves behind when it molts. Every run
+*exuvia* (n.): the shell a lobster leaves behind when it molts. Every run
 leaves one too: an immutable, content-addressed output you can go back to.
 
 ```
-universe ──► prices (cron 17:00 weekdays) ──► returns ──► rolling_vol ──► sector_summary.sql
-    └──────────────────────────────────────────────────────────────────────────┘
+universe ──► prices (cron 17:00 weekdays) ──► returns ──► rolling_vol ──► sector_summary.sql ──► views/vol_board/
+    └────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 > Everything here runs from the published package (PyPI) and image (GHCR),
@@ -22,38 +23,41 @@ universe ──► prices (cron 17:00 weekdays) ──► returns ──► roll
 
 ## Why
 
-| | notebooks | orchestrators (Airflow, Dagster) | **exuvia** |
-|---|---|---|---|
-| Unit of work | cell | task / asset | **node file** |
-| Dependencies | hidden state / reactive cells | declared in code | **function parameters & SQL table names** |
-| Scheduling | none | whole DAG / asset jobs | **per node, cron, cascades downstream** |
-| Iteration loop | fast | slow (deploy) | **fast — edit, run, see data** |
-| Reading it | top to bottom | a DAG diagram and a run log | **a canvas, or the same graph as a notebook** |
-| Outputs | in memory, gone when the kernel restarts | whatever each task writes | **Parquet for every run, in your bucket, queryable with SQL** |
-| AI | sidebar chat | none | **agent with tools over the graph** |
-| Custom UI | widgets and HTML built from Python | none (a separate app) | **views: TypeScript, React and CSS in files of their own** |
-| Telling people | export it and send it yourself | an email when a task fails | **nodes email reports with charts and pictures of views, and post what each run found to a timeline** |
-| Storage | `.ipynb` JSON | Python package | **one plain file per node, git-friendly** |
-
-exuvia is also a place to build analytics with AI, and the two usual ways of
-doing that each give something up. A chat with data connectors (MCP servers
-over your warehouse, say) can only assemble what fits in a conversation, and a
-good answer cannot be run again. A coding agent can build a far stronger
-analysis, but each one becomes an app of its own, with a backend that loads
-the data and a front end that shows it, and nothing kept of what it said last
-week.
+Teams building internal data tools with AI usually end up in one of two traps.
+A chat with data connectors can only assemble what fits in one conversation,
+and a good answer cannot be scheduled or shipped to a team. A coding agent in
+an empty repo can build a full-stack app, but every request becomes one more
+service to host, auth, schedule and maintain, with last week's numbers
+overwritten unless you built storage for them.
 
 | | AI chat with connectors | a coding agent on its own | **exuvia** |
 |---|---|---|---|
-| How the answer is made | tool calls, and whatever fits in one conversation | code the agent writes and runs | **code the agent writes and runs, as nodes in a graph** |
-| Running it again | ask again and get a different answer | rerun whatever scripts it left, in the right order | **run any node, by hand or on a schedule; what it depends on runs first** |
-| Last week's numbers | somewhere in a transcript | overwritten, unless you built storage for them | **kept: one output per run date, and a table of every run to query** |
-| The interface | a reply in the chat | a dashboard app per analysis: backend and front end | **a view: front-end files that read stored outputs, with no backend to write** |
-| What you are left with | a conversation | one more app to host and keep running | **plain files in one project, with every version kept** |
+| How it is built | tool calls, and whatever fits in one conversation | code the agent writes and runs in a new repo | **Python, SQL and React files in one project graph** |
+| Running it again | ask again and get a different answer | wire up cron, retries and script order yourself | **run any node live, by hand or on a schedule; dependencies run first** |
+| Last week's numbers | buried in a chat transcript | overwritten, unless you built storage for them | **kept as Parquet per run date, queryable across every run** |
+| The app | a reply in a chat thread | a separate backend, auth layer and front end per tool | **React views served as standalone apps with no backend to write** |
+| Shipping to a team | copy-paste screenshots or chat links | host, secure and maintain one more service per app | **built-in OIDC sign-in, sharing, app hostnames, email briefings and a Data API** |
+| What you are left with | a conversation | a growing pile of one-off apps to keep running | **plain files on one self-hosted platform, with every version kept** |
 
 You keep the agent you already use: exuvia's tools are an MCP server (see
 [MCP](#mcp-the-agents-tools-in-your-own-agent)), so Claude Code, Cursor or
-Codex builds in the graph instead of in an empty repo.
+Codex builds data apps in the graph instead of wiring up backends from scratch.
+
+exuvia also keeps what made notebooks fast without stopping at cells, and adds
+the scheduling and storage of an orchestrator without slow deploy loops:
+
+| | notebooks | orchestrators (Airflow, Dagster) | **exuvia** |
+|---|---|---|---|
+| Unit of work | cell | task / asset | **node file and React view** |
+| Dependencies | hidden state / reactive cells | declared in code | **function parameters & SQL table names** |
+| Scheduling | none | whole DAG / asset jobs | **per node, cron or live when a view opens** |
+| Iteration loop | fast | slow (deploy) | **fast — edit, run, inspect data and UI** |
+| Reading it | top to bottom | a DAG diagram and a run log | **a canvas, or the same graph as a notebook** |
+| Outputs | in memory, gone when the kernel restarts | whatever each task writes | **Parquet for every run, in your bucket, queryable with SQL** |
+| AI | sidebar chat | none | **built-in & MCP agents that build, run and visually test apps, plus `exuvia.llm` in nodes** |
+| Apps and UI | widgets and HTML built from Python | none (a separate web app) | **views: TypeScript, React and CSS served as standalone apps** |
+| Telling people | export it and send it yourself | an email when a task fails | **email reports with charts and view pictures, a run-by-run timeline, and a Data API** |
+| Storage | `.ipynb` JSON | Python package | **plain Python, SQL and React files, git-friendly** |
 
 ## Quick start
 
