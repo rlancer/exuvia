@@ -1,0 +1,343 @@
+---
+// Filterable platform capabilities grid: replaces an undifferentiated 24-item
+// list with four clear domains (Pipelines & SQL, Apps & Delivery, AI & Agents,
+// Teams & Ops) plus an All view.
+import { url } from "../lib/paths";
+
+type Category = "pipelines" | "apps" | "ai" | "ops";
+
+const categories: { id: "all" | Category; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "pipelines", label: "Pipelines & SQL" },
+  { id: "apps", label: "Apps & delivery" },
+  { id: "ai", label: "AI & agents" },
+  { id: "ops", label: "Teams & ops" },
+];
+
+const items: { cat: Category; catLabel: string; title: string; href: string; body: string }[] = [
+  {
+    cat: "pipelines",
+    catLabel: "Pipelines & SQL",
+    title: "SQL across every table",
+    href: "/docs/nodes/",
+    body: "The <strong>Data</strong> tab lists every table the graph builds, with lineage, Parquet column stats, saved DuckDB queries, and one-click promotion to a node.",
+  },
+  {
+    cat: "pipelines",
+    catLabel: "Pipelines & SQL",
+    title: "Publish to Iceberg and Postgres",
+    href: "/docs/publishing/",
+    body: "Add <code>publish=</code> to a node to keep an Iceberg or Postgres table current: each run sends only changed partitions, with credentials kept out of node code.",
+  },
+  {
+    cat: "pipelines",
+    catLabel: "Pipelines & SQL",
+    title: "Node state between runs",
+    href: "/docs/state/",
+    body: "<code>exuvia.state()</code> keeps a cursor, watermark or work queue between runs and saves it atomically only when the run succeeds.",
+  },
+  {
+    cat: "pipelines",
+    catLabel: "Pipelines & SQL",
+    title: "Run parameters and replays",
+    href: "/docs/run-parameters/",
+    body: "Run the graph for a date and keep one output per date. Replay a range and query every run of a node as one table.",
+  },
+  {
+    cat: "pipelines",
+    catLabel: "Pipelines & SQL",
+    title: "Attach other databases in SQL",
+    href: "/docs/attach/",
+    body: "Attach Postgres, MySQL, SQLite, DuckDB files or Iceberg catalogs by name in a SQL header, read-only and with secrets kept out of code.",
+  },
+  {
+    cat: "pipelines",
+    catLabel: "Pipelines & SQL",
+    title: "Schedules that recover",
+    href: "/docs/execution-model/",
+    body: "Failed runs retry with backoff, late runs compute the day they were due for, and overlapping fires queue or skip cleanly.",
+  },
+  {
+    cat: "apps",
+    catLabel: "Apps & delivery",
+    title: "Views as standalone apps",
+    href: "/docs/hub/#apps-at-addresses-of-their-own",
+    body: "Serve any React view full-screen without the workbench chrome, at a hostname of its own such as <code>board.apps.example.com</code>.",
+  },
+  {
+    cat: "apps",
+    catLabel: "Apps & delivery",
+    title: "Live nodes",
+    href: "/docs/live-nodes/",
+    body: "Mark a node live and opening a view that reads it refreshes it on demand, so quotes and queues stay current without polling all day.",
+  },
+  {
+    cat: "apps",
+    catLabel: "Apps & delivery",
+    title: "A timeline of findings",
+    href: "/docs/timeline/",
+    body: "Nodes post Markdown findings with <code>exuvia.post</code> alongside a view pinned to that run's exact outputs and code.",
+  },
+  {
+    cat: "apps",
+    catLabel: "Apps & delivery",
+    title: "Reports by email",
+    href: "/docs/node-email/",
+    body: "Send Markdown reports with <code>exuvia.email</code>: tables, charts and rendered pictures of views, plus failure and sharing notifications.",
+  },
+  {
+    cat: "apps",
+    catLabel: "Apps & delivery",
+    title: "Project documents",
+    href: "/docs/documents/",
+    body: "Keep a project <code>README.md</code>, plan and decision log in <code>docs/</code> with live <code>[[node:...]]</code> and <code>[[view:...]]</code> links.",
+  },
+  {
+    cat: "apps",
+    catLabel: "Apps & delivery",
+    title: "HTTP and Data API",
+    href: "/docs/http-api/",
+    body: "Read outputs as JSON, Arrow streams or immutable Parquet files, with scoped read-only Data API keys and an OpenAPI spec.",
+  },
+  {
+    cat: "ai",
+    catLabel: "AI & agents",
+    title: "Live MCP workbench",
+    href: "/docs/mcp/",
+    body: "Drive a project or an entire hub from Claude Code, Cursor or Codex over MCP; the open workbench lights up live as your agent works.",
+  },
+  {
+    cat: "ai",
+    catLabel: "AI & agents",
+    title: "Models inside nodes",
+    href: "/docs/nodes/",
+    body: "Call models from Python nodes with <code>exuvia.llm</code> and <code>llm.run_tools</code>, pick a model per call, or point at a host's keyless gateway.",
+  },
+  {
+    cat: "ai",
+    catLabel: "AI & agents",
+    title: "Visual view verification",
+    href: "/docs/views/",
+    body: "The agent reads view console errors, captures rendered screenshots, and clicks and types through interactive controls to verify what it built.",
+  },
+  {
+    cat: "ai",
+    catLabel: "AI & agents",
+    title: "Plain-English row filters",
+    href: "/docs/nodes/",
+    body: "Ask for a slice of rows in words; the model writes the transparent DuckDB SQL filter under the box and charts and tables update across every row.",
+  },
+  {
+    cat: "ops",
+    catLabel: "Teams & ops",
+    title: "Multi-project Hub and sharing",
+    href: "/docs/hub/",
+    body: "Serve every project under one directory with shared secret groups, viewers, editors, read-only links, access requests and project forks.",
+  },
+  {
+    cat: "ops",
+    catLabel: "Teams & ops",
+    title: "Native OIDC and SSO proxy auth",
+    href: "/docs/deploying/#schedules-auth-and-settings",
+    body: "Sign people in directly through Okta, Entra, Google, Keycloak or Auth0 with <code>EXUVIA_AUTH=oidc</code>, or sit behind an existing SSO proxy.",
+  },
+  {
+    cat: "ops",
+    catLabel: "Teams & ops",
+    title: "Isolated executors and signing-proxy S3",
+    href: "/docs/deploying/",
+    body: "Run nodes on stateless remote containers (Cloud Run, Fly, Swarm, Kubernetes) away from hub credentials, with refreshable S3 credentials or a signing proxy.",
+  },
+  {
+    cat: "ops",
+    catLabel: "Teams & ops",
+    title: "Git backups, mirrors and locked projects",
+    href: "/docs/execution-model/#the-history-in-git-exuvia-mirror-for-code-backups",
+    body: "Back up every hub project to git automatically, let people mirror their own projects, lock git-managed projects, or mirror with <code>exuvia mirror</code>.",
+  },
+  {
+    cat: "ops",
+    catLabel: "Teams & ops",
+    title: "Presence and conflict protection",
+    href: "/docs/hub/#who-else-is-here-and-two-people-saving-one-node",
+    body: "See who else has a project open; two people editing the same node never overwrite each other — the later save stops with a diff.",
+  },
+  {
+    cat: "ops",
+    catLabel: "Teams & ops",
+    title: "Desktop push nodes and runners",
+    href: "/docs/push-nodes/",
+    body: "Pull data only one desktop can reach (a licensed terminal or local process) by pushing outputs or running a desktop runner.",
+  },
+  {
+    cat: "ops",
+    catLabel: "Teams & ops",
+    title: "Project tags",
+    href: "/docs/execution-model/#tags-a-name-for-one-version-of-the-whole-project",
+    body: "Name the whole project's code at one save, like a git tag — the exact release behind Q3 numbers, ready to inspect or restore.",
+  },
+  {
+    cat: "ops",
+    catLabel: "Teams & ops",
+    title: "Headless CI runs",
+    href: "/docs/command-line/",
+    body: "<code>exuvia run</code> brings a project up to date and exits non-zero when a node fails, fitting straight into CI and cron.",
+  },
+];
+---
+
+<div class="caps" data-caps>
+  <div class="caps-head">
+    <h3>Everything built into the platform</h3>
+    <div class="filters" role="tablist" aria-label="Filter capabilities by area">
+      {
+        categories.map((c, i) => (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={i === 0 ? "true" : "false"}
+            tabindex={i === 0 ? 0 : -1}
+            data-cat={c.id}
+          >
+            {c.label}
+          </button>
+        ))
+      }
+    </div>
+  </div>
+
+  <dl class="grid" data-caps-grid>
+    {
+      items.map((item) => (
+        <div class="item" data-item-cat={item.cat}>
+          <span class="tag mono">{item.catLabel}</span>
+          <dt>
+            <a href={url(item.href)}>{item.title}</a>
+          </dt>
+          <dd set:html={item.body} />
+        </div>
+      ))
+    }
+  </dl>
+</div>
+
+<script>
+  for (const root of document.querySelectorAll<HTMLElement>("[data-caps]")) {
+    const tabs = [...root.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    const items = [...root.querySelectorAll<HTMLElement>("[data-item-cat]")];
+    const select = (tab: HTMLButtonElement, focus = false) => {
+      const cat = tab.dataset.cat ?? "all";
+      for (const t of tabs) {
+        const on = t === tab;
+        t.setAttribute("aria-selected", String(on));
+        t.tabIndex = on ? 0 : -1;
+      }
+      for (const el of items) {
+        el.hidden = cat !== "all" && el.dataset.itemCat !== cat;
+      }
+      if (focus) tab.focus();
+    };
+    tabs.forEach((tab, i) => {
+      tab.addEventListener("click", () => select(tab));
+      tab.addEventListener("keydown", (e) => {
+        const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+        if (!step) return;
+        e.preventDefault();
+        select(tabs[(i + step + tabs.length) % tabs.length], true);
+      });
+    });
+  }
+</script>
+
+<style>
+  .caps {
+    margin-top: clamp(3.5rem, 7vw, 5rem);
+    padding-top: clamp(2.5rem, 5vw, 3.5rem);
+    border-top: var(--border-strong);
+  }
+  .caps-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem 2rem;
+  }
+  h3 {
+    font-size: 1.55rem;
+  }
+  .filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+  }
+  [role="tab"] {
+    padding: 0.3rem 0.85rem 0.35rem;
+    border: var(--border-strong);
+    border-radius: 0.45rem;
+    background: transparent;
+    color: var(--text);
+    font-size: 0.98rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.12s, border-color 0.12s;
+  }
+  [role="tab"]:hover {
+    background: var(--panel);
+  }
+  [role="tab"][aria-selected="true"] {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0 2.25rem;
+    margin: 1.5rem 0 0;
+  }
+  .item {
+    padding: 1rem 0 1.25rem;
+    border-top: var(--border);
+  }
+  .item[hidden] {
+    display: none;
+  }
+  .tag {
+    display: block;
+    color: var(--faint);
+    font-size: 0.78rem;
+    margin-bottom: 0.25rem;
+  }
+  dt {
+    font-size: 1.12rem;
+    font-weight: 600;
+  }
+  dt a {
+    text-decoration-color: var(--accent);
+    text-decoration-thickness: 2px;
+  }
+  dt a:hover {
+    color: var(--accent-hover);
+  }
+  dd {
+    margin: 0.3rem 0 0;
+    color: var(--muted);
+    font-size: 1.05rem;
+    line-height: 1.48;
+  }
+  dd :global(code) {
+    color: var(--text);
+  }
+
+  @media (max-width: 960px) {
+    .grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (max-width: 620px) {
+    .grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

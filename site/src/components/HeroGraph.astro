@@ -1,34 +1,43 @@
 ---
-// A working sketch of the example project (examples/markets). No Python runs
-// here: the script below applies exuvia's freshness rules to five fake nodes,
-// with the same states, reasons and log wording the real thing prints.
+// An interactive full-stack sketch of the example project (examples/markets):
+// five data nodes feeding a live standalone React view (`vol_board`). No Python
+// runs here: the script applies exuvia's content-addressed freshness rules and
+// updates the app card live whenever upstream outputs change.
 const nodes = [
-  { name: "universe", kind: "py", rows: "8 rows", deps: [] as string[], ms: 380 },
-  { name: "prices", kind: "py", rows: "2,080 rows", deps: ["universe"], ms: 720, schedule: "17:00 weekdays" },
-  { name: "returns", kind: "py", rows: "2,072 rows", deps: ["prices"], ms: 520 },
-  { name: "rolling_vol", kind: "py", rows: "1,920 rows", deps: ["returns"], ms: 620 },
-  { name: "sector_summary", kind: "sql", rows: "6 rows", deps: ["universe", "rolling_vol", "returns"], ms: 480 },
+  { name: "universe", kind: "py", rows: "8 rows", deps: [] as string[], ms: 340 },
+  { name: "prices", kind: "py", rows: "4,064 rows", deps: ["universe"], ms: 620, schedule: "17:00 weekdays" },
+  { name: "returns", kind: "py", rows: "4,056 rows", deps: ["prices"], ms: 460 },
+  { name: "rolling_vol", kind: "py", rows: "3,904 rows", deps: ["returns"], ms: 540 },
+  { name: "sector_summary", kind: "sql", rows: "6 rows", deps: ["universe", "rolling_vol", "returns"], ms: 420 },
 ];
 
-// Which side of each card an edge leaves and enters, wide and narrow layouts.
+// Edges between nodes (`kind: "node"`) and dashed view-read edges (`kind: "view"`).
 const edges = [
-  { from: "universe", to: "prices", wide: "top,left", narrow: "bottom,top" },
-  { from: "prices", to: "returns", wide: "right,left", narrow: "bottom,top" },
-  { from: "returns", to: "rolling_vol", wide: "right,left", narrow: "bottom,top" },
-  { from: "rolling_vol", to: "sector_summary", wide: "right,top", narrow: "bottom,top" },
-  { from: "returns", to: "sector_summary", wide: "bottom,left", narrow: "right,right", bulge: 20 },
-  { from: "universe", to: "sector_summary", wide: "right,left", narrow: "right,right", bulge: 38 },
+  { from: "universe", to: "prices", wide: "top,left", narrow: "bottom,top", kind: "node" },
+  { from: "prices", to: "returns", wide: "right,left", narrow: "bottom,top", kind: "node" },
+  { from: "returns", to: "rolling_vol", wide: "right,left", narrow: "bottom,top", kind: "node" },
+  { from: "rolling_vol", to: "sector_summary", wide: "bottom,top", narrow: "bottom,top", kind: "node" },
+  { from: "returns", to: "sector_summary", wide: "bottom,left", narrow: "right,right", bulge: 18, kind: "node" },
+  { from: "universe", to: "sector_summary", wide: "right,left", narrow: "right,right", bulge: 34, kind: "node" },
+  { from: "rolling_vol", to: "vol_board", wide: "right,left", narrow: "right,right", bulge: 24, kind: "view" },
+  { from: "sector_summary", to: "vol_board", wide: "right,left", narrow: "bottom,top", kind: "view" },
+];
+
+const initialSectors = [
+  { name: "Health", vol: 42.2 },
+  { name: "Industrials", vol: 35.7 },
+  { name: "Tech", vol: 28.2 },
 ];
 ---
 
 <figure class="tank" data-graph data-nodes={JSON.stringify(nodes)} data-edges={JSON.stringify(edges)}>
   <div class="tank-bar">
-    <span class="project mono">markets demo</span>
+    <span class="project mono">markets · live demo</span>
     <div class="controls">
       <button type="button" class="ctl" data-act="edit">Edit returns.py</button>
       <button type="button" class="ctl" data-act="run">Run stale nodes</button>
       <span class="ctl-group">
-        <button type="button" class="ctl" data-act="schedule">Fire the 17:00 schedule</button>
+        <button type="button" class="ctl" data-act="schedule">Fire 17:00 schedule</button>
         <label class="newdata"><input type="checkbox" data-newdata checked /> new prices arrived</label>
       </span>
     </div>
@@ -40,8 +49,19 @@ const edges = [
         <marker id="tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
           <path d="M0 0.5 7.5 4 0 7.5z"></path>
         </marker>
+        <marker id="tip-view" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+          <path d="M0 0.5 7.5 4 0 7.5z"></path>
+        </marker>
       </defs>
-      {edges.map((e) => <path data-edge={`${e.from}>${e.to}`} marker-end="url(#tip)" />)}
+      {
+        edges.map((e) => (
+          <path
+            data-edge={`${e.from}>${e.to}`}
+            data-kind={e.kind}
+            marker-end={e.kind === "view" ? "url(#tip-view)" : "url(#tip)"}
+          />
+        ))
+      }
     </svg>
     {
       nodes.map((n) => (
@@ -65,6 +85,35 @@ const edges = [
         </button>
       ))
     }
+
+    <div class="gview" data-view="vol_board" data-state="new" style="grid-area:vol_board" aria-live="polite">
+      <div class="gview-bar">
+        <span class="gview-url mono">board.apps.exuvia.run</span>
+        <span class="kind mono">view</span>
+      </div>
+      <div class="gview-body">
+        <div class="gview-head">
+          <strong class="mono">vol_board</strong>
+          <span class="gview-state" data-view-state>waiting</span>
+        </div>
+        <ul class="gview-bars" data-view-bars>
+          {
+            initialSectors.map((s) => (
+              <li data-sector={s.name}>
+                <span class="sec-name">{s.name}</span>
+                <span class="sec-track">
+                  <span class="sec-fill" style={`width:${Math.min(100, s.vol * 1.8).toFixed(1)}%`} />
+                </span>
+                <span class="sec-val mono" data-sec-val>
+                  —
+                </span>
+              </li>
+            ))
+          }
+        </ul>
+        <p class="gview-foot mono" data-view-rev>reads rolling_vol, sector_summary</p>
+      </div>
+    </div>
   </div>
 
   <div class="log mono" role="log" aria-live="polite" aria-label="Run log" data-log>
@@ -72,8 +121,9 @@ const edges = [
   </div>
 
   <figcaption>
-    A sketch of the example project that ships with exuvia, running in your browser. Select a node to save an
-    edit to its file, then run what went stale. A solid bar is fresh, a hatched bar is stale.
+    Select any node to edit its file, then run what went stale — or fire the 17:00 schedule with or without new
+    prices. When upstream hashes change, <code>vol_board</code> updates automatically; when they stay identical, the
+    cascade stops.
   </figcaption>
 </figure>
 
@@ -84,6 +134,7 @@ const edges = [
     border-radius: 0.75rem;
     overflow: hidden;
     background: var(--bg);
+    box-shadow: 0 24px 60px -28px rgb(0 0 0 / 0.7);
   }
   .tank-bar {
     display: flex;
@@ -95,7 +146,7 @@ const edges = [
     border-bottom: var(--border);
   }
   .project {
-    font-size: 1rem;
+    font-size: 0.98rem;
     font-weight: 700;
   }
   .controls {
@@ -114,13 +165,14 @@ const edges = [
     border: var(--border-strong);
     border-radius: 0.45rem;
     background: var(--panel);
-    font-size: 1rem;
+    font-size: 0.98rem;
     font-weight: 600;
     line-height: 1.25;
     cursor: pointer;
+    transition: background 0.12s, border-color 0.12s;
   }
   .ctl:hover:not([aria-disabled="true"]) {
-    border-color: var(--faint);
+    border-color: var(--accent);
     background: var(--panel-2);
   }
   .ctl[aria-disabled="true"] {
@@ -132,7 +184,7 @@ const edges = [
     display: inline-flex;
     align-items: center;
     gap: 0.4rem;
-    font-size: 1rem;
+    font-size: 0.98rem;
     cursor: pointer;
   }
   .newdata input {
@@ -144,12 +196,13 @@ const edges = [
   .canvas {
     position: relative;
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(15rem, 1.35fr);
     grid-template-areas:
-      ". prices returns rolling_vol ."
-      "universe . . . sector_summary";
-    gap: 2.25rem 2.5rem;
-    padding: 2.25rem 1.5rem;
+      ". prices returns rolling_vol vol_board"
+      "universe . . sector_summary vol_board";
+    gap: 2.1rem 2rem;
+    align-items: center;
+    padding: 2rem 1.35rem;
     background-image: radial-gradient(circle, var(--line) 1px, transparent 1.4px);
     background-size: 20px 20px;
   }
@@ -166,9 +219,16 @@ const edges = [
     stroke: #55585f;
     stroke-width: 1.5;
   }
+  .edges path[data-kind="view"] {
+    stroke: color-mix(in srgb, var(--accent) 55%, #55585f);
+    stroke-dasharray: 5 4;
+  }
   .edges marker path {
     fill: #55585f;
     stroke: none;
+  }
+  .edges #tip-view path {
+    fill: color-mix(in srgb, var(--accent) 70%, #55585f);
   }
   .edges :global(path[data-live]) {
     stroke: var(--running);
@@ -182,15 +242,13 @@ const edges = [
     }
   }
 
-  /* A node card, as the app draws one. The bar down its left edge carries the
-     state twice over, by pattern and by colour: empty for new, hatched amber
-     for stale, hatched blue while it runs, solid green for fresh. */
+  /* A node card, as the app draws one. */
   .gnode {
     position: relative;
     display: grid;
     gap: 0.1rem;
     min-width: 0;
-    padding: 0.5rem 0.65rem 0.6rem 1rem;
+    padding: 0.5rem 0.65rem 0.6rem 0.95rem;
     border: var(--border);
     border-radius: 0.6rem;
     background: var(--panel);
@@ -198,6 +256,7 @@ const edges = [
     text-align: left;
     cursor: pointer;
     overflow: hidden;
+    transition: border-color 0.12s, background 0.12s;
   }
   .gnode:hover {
     border-color: var(--line-strong);
@@ -234,7 +293,7 @@ const edges = [
   }
   .name {
     overflow: hidden;
-    font-size: 0.95rem;
+    font-size: 0.92rem;
     font-weight: 700;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -245,16 +304,16 @@ const edges = [
     border-radius: 0.25rem;
     background: var(--panel-2);
     color: var(--muted);
-    font-size: 0.7rem;
+    font-size: 0.68rem;
     line-height: 1.3;
     text-transform: uppercase;
   }
   .row2 {
     display: flex;
     justify-content: space-between;
-    gap: 0.5rem;
+    gap: 0.4rem;
     color: var(--muted);
-    font-size: 1rem;
+    font-size: 0.92rem;
     line-height: 1.3;
     white-space: nowrap;
   }
@@ -274,7 +333,7 @@ const edges = [
   .row3 {
     overflow: hidden;
     color: var(--muted);
-    font-size: 0.8rem;
+    font-size: 0.78rem;
     line-height: 1.4;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -301,16 +360,133 @@ const edges = [
     }
   }
 
+  /* The standalone React app card wired to the graph. */
+  .gview {
+    border: var(--border-strong);
+    border-radius: 0.65rem;
+    background: var(--bg-deep);
+    box-shadow: 0 12px 28px -16px #000;
+    overflow: hidden;
+    transition: border-color 0.2s, box-shadow 0.2s;
+  }
+  .gview[data-state="ready"] {
+    border-color: color-mix(in srgb, var(--accent) 60%, var(--line-strong));
+  }
+  .gview[data-state="stale"] {
+    border-color: color-mix(in srgb, var(--stale) 65%, var(--line-strong));
+  }
+  .gview[data-flash="true"] {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgb(111 155 255 / 0.25);
+  }
+  .gview-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.42rem 0.65rem;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel);
+  }
+  .gview-url {
+    overflow: hidden;
+    color: var(--muted);
+    font-size: 0.74rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .gview-body {
+    padding: 0.75rem 0.8rem 0.7rem;
+  }
+  .gview-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+  .gview-head strong {
+    font-size: 0.94rem;
+  }
+  .gview-state {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .gview[data-state="ready"] .gview-state {
+    color: var(--fresh);
+  }
+  .gview[data-state="stale"] .gview-state {
+    color: var(--stale);
+  }
+  .gview[data-state="updating"] .gview-state {
+    color: var(--running);
+  }
+  .gview-bars {
+    display: grid;
+    gap: 0.45rem;
+    margin: 0.7rem 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .gview-bars li {
+    display: grid;
+    grid-template-columns: 4.9rem minmax(0, 1fr) 3rem;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.82rem;
+  }
+  .sec-name {
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .sec-track {
+    display: block;
+    height: 6px;
+    border-radius: 3px;
+    background: var(--panel-2);
+    overflow: hidden;
+  }
+  .sec-fill {
+    display: block;
+    height: 100%;
+    border-radius: 3px;
+    background: var(--accent);
+    transition: width 0.35s ease, opacity 0.2s;
+  }
+  .gview[data-state="new"] .sec-fill {
+    opacity: 0.2;
+  }
+  .gview[data-state="stale"] .sec-fill {
+    background: var(--stale);
+    opacity: 0.65;
+  }
+  .sec-val {
+    text-align: right;
+    font-size: 0.76rem;
+    color: var(--text);
+  }
+  .gview-foot {
+    margin-top: 0.65rem;
+    padding-top: 0.45rem;
+    border-top: 1px solid var(--line);
+    color: var(--faint);
+    font-size: 0.72rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   .log {
     display: grid;
     align-content: end;
     gap: 0.1rem;
-    min-height: 7.4rem;
-    padding: 0.8rem 1.1rem;
+    min-height: 6.8rem;
+    padding: 0.75rem 1.1rem;
     border-top: var(--border);
     background: var(--bg-deep);
     color: var(--faint);
-    font-size: 0.95rem;
+    font-size: 0.92rem;
     line-height: 1.5;
   }
   .log :global(p:last-child) {
@@ -324,15 +500,18 @@ const edges = [
     padding: 0.7rem 1.1rem 0.85rem;
     border-top: 1px solid var(--line);
     color: var(--muted);
-    font-size: 1rem;
+    font-size: 0.98rem;
+  }
+  figcaption code {
+    color: var(--text);
   }
 
-  @media (max-width: 900px) {
+  @media (max-width: 1020px) {
     .canvas {
       grid-template-columns: minmax(0, 1fr);
-      grid-template-areas: "universe" "prices" "returns" "rolling_vol" "sector_summary";
-      gap: 1.6rem;
-      padding: 1.5rem 3.75rem 1.5rem 1rem;
+      grid-template-areas: "universe" "prices" "returns" "rolling_vol" "sector_summary" "vol_board";
+      gap: 1.5rem;
+      padding: 1.4rem 3.5rem 1.4rem 1rem;
     }
     .ctl-group {
       flex-wrap: wrap;
@@ -343,13 +522,13 @@ const edges = [
 <script>
   type State = "new" | "fresh" | "stale" | "running";
   type Spec = { name: string; deps: string[]; ms: number };
-  type Edge = { from: string; to: string; wide: string; narrow: string; bulge?: number };
+  type Edge = { from: string; to: string; wide: string; narrow: string; bulge?: number; kind: "node" | "view" };
   type Live = Spec & {
-    code: number; // bumped by every saved edit
-    ranCode: number | null; // the code version the stored output came from
-    data: number; // bumped when a source pulls new data
-    out: string | null; // content hash of the stored output
-    consumed: Record<string, string | null>; // upstream hashes that output was built from
+    code: number;
+    ranCode: number | null;
+    data: number;
+    out: string | null;
+    consumed: Record<string, string | null>;
     running: boolean;
   };
   type Side = "top" | "right" | "bottom" | "left";
@@ -363,17 +542,22 @@ const edges = [
     const canvas = root.querySelector<HTMLElement>("[data-canvas]")!;
     const svg = canvas.querySelector<SVGSVGElement>("svg")!;
     const log = root.querySelector<HTMLElement>("[data-log]")!;
+    const viewEl = canvas.querySelector<HTMLElement>('[data-view="vol_board"]')!;
+    const viewStateEl = viewEl.querySelector<HTMLElement>("[data-view-state]")!;
+    const viewRevEl = viewEl.querySelector<HTMLElement>("[data-view-rev]")!;
     const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const narrow = matchMedia("(max-width: 900px)");
+    const narrow = matchMedia("(max-width: 1020px)");
 
     const live = new Map<string, Live>(
       specs.map((s) => [s.name, { ...s, code: 1, ranCode: null, data: 1, out: null, consumed: {}, running: false }]),
     );
-    const order = specs.map((s) => s.name); // already topological
-    const card = (name: string) => canvas.querySelector<HTMLElement>(`[data-node="${name}"]`)!;
+    const order = specs.map((s) => s.name);
+    const card = (name: string) =>
+      name === "vol_board" ? viewEl : canvas.querySelector<HTMLElement>(`[data-node="${name}"]`)!;
+    const viewReads = ["rolling_vol", "sector_summary"];
+    let lastViewSig = "";
     let busy = false;
 
-    // ---- freshness, derived the way exuvia derives it -----------------------
     function derive(): Map<string, { state: State; reason: string }> {
       const result = new Map<string, { state: State; reason: string }>();
       for (const name of order) {
@@ -396,6 +580,25 @@ const edges = [
       return result;
     }
 
+    function updateViewNumbers(sig: string) {
+      const base = [
+        { name: "Health", min: 36, span: 12 },
+        { name: "Industrials", min: 28, span: 11 },
+        { name: "Tech", min: 22, span: 12 },
+      ];
+      let seed = parseInt(sig.slice(0, 6), 16) || 1;
+      for (const s of base) {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        const val = s.min + ((seed % 1000) / 1000) * s.span;
+        const row = viewEl.querySelector<HTMLElement>(`[data-sector="${s.name}"]`)!;
+        row.querySelector<HTMLElement>("[data-sec-val]")!.textContent = `${val.toFixed(1)}%`;
+        row.querySelector<HTMLElement>(".sec-fill")!.style.width = `${Math.min(100, val * 1.85).toFixed(1)}%`;
+      }
+      viewRevEl.textContent = `live · output ${sig}`;
+      viewEl.dataset.flash = "true";
+      setTimeout(() => delete viewEl.dataset.flash, 650);
+    }
+
     function paint() {
       const states = derive();
       for (const name of order) {
@@ -411,9 +614,39 @@ const edges = [
           `${name}, ${state}${reason ? ` (${reason})` : ""}. Select to save an edit to this node.`,
         );
       }
+
+      // Derive the standalone view's state from the nodes it reads.
+      const readStates = viewReads.map((r) => states.get(r)!.state);
+      const allHaveOut = viewReads.every((r) => live.get(r)!.out !== null);
+      let vState = "new";
+      let vLabel = "waiting";
+      if (!allHaveOut) {
+        vState = readStates.includes("running") ? "updating" : "new";
+        vLabel = readStates.includes("running") ? "loading" : "waiting";
+      } else if (readStates.includes("running")) {
+        vState = "updating";
+        vLabel = "updating";
+      } else if (readStates.includes("stale")) {
+        vState = "stale";
+        vLabel = "stale data";
+      } else {
+        vState = "ready";
+        vLabel = "ready";
+        const sig = hash(viewReads.map((r) => live.get(r)!.out).join("|"));
+        if (sig !== lastViewSig) {
+          const first = !lastViewSig;
+          lastViewSig = sig;
+          updateViewNumbers(sig);
+          if (!first) say(`<b>vol_board</b> refreshed live from new <b>rolling_vol</b> and <b>sector_summary</b> outputs.`);
+        }
+      }
+      viewEl.dataset.state = vState;
+      viewStateEl.textContent = vLabel;
+
       for (const e of edges) {
         const path = svg.querySelector<SVGPathElement>(`[data-edge="${e.from}>${e.to}"]`)!;
-        path.toggleAttribute("data-live", live.get(e.to)!.running);
+        const active = e.kind === "view" ? vState === "updating" : live.get(e.to)!.running;
+        path.toggleAttribute("data-live", active);
       }
       for (const b of root.querySelectorAll<HTMLElement>("[data-act]")) b.setAttribute("aria-disabled", String(busy));
       return states;
@@ -426,7 +659,6 @@ const edges = [
       while (log.children.length > 4) log.firstElementChild!.remove();
     }
 
-    // ---- running ------------------------------------------------------------
     function hash(text: string): string {
       let h = 0x811c9dc5;
       for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
@@ -441,16 +673,14 @@ const edges = [
       await wait(n.ms);
       const before = n.out;
       n.consumed = Object.fromEntries(n.deps.map((d) => [d, live.get(d)!.out]));
-      // An output's hash names its content: same code and same inputs, same hash.
       n.out = hash([name, n.code, n.data, ...n.deps.map((d) => n.consumed[d])].join("|"));
       n.ranCode = n.code;
       n.running = false;
-      if (before === n.out) say(`<b>${name}</b> ran (${why}). Output unchanged, so nothing downstream needs to run.`);
-      else say(`<b>${name}</b> ran (${why}). New output ${n.out}.`);
+      if (before === n.out) say(`<b>${name}</b> ran (${why}). Output unchanged, so downstream nodes and views stay fresh.`);
+      else say(`<b>${name}</b> ran (${why}). Stored Parquet output ${n.out}.`);
       paint();
     }
 
-    /** Runs `forced` first, then anything left stale, level by level in parallel. */
     async function run(forced: string[], why: string, cascadeWhy = why) {
       busy = true;
       let pending = new Set(forced);
@@ -479,7 +709,7 @@ const edges = [
       const file = `${name}.${name === "sector_summary" ? "sql" : "py"}`;
       say(
         `Saved <b>${file}</b>. ${name} is stale (code changed)` +
-          (downstream ? `, and so ${downstream === 1 ? "is 1 node" : `are ${downstream} nodes`} downstream.` : "."),
+          (downstream ? `, along with ${downstream === 1 ? "1 node" : `${downstream} nodes`} downstream and <b>vol_board</b>.` : ", along with <b>vol_board</b>."),
       );
     }
 
@@ -502,7 +732,6 @@ const edges = [
       }
     });
 
-    // ---- edges, measured from the laid-out cards ----------------------------
     function anchor(rect: DOMRect, side: Side, origin: DOMRect): [number, number, number, number] {
       const x = rect.left - origin.left;
       const y = rect.top - origin.top;
@@ -519,34 +748,30 @@ const edges = [
         const [a, b] = (narrow.matches ? e.narrow : e.wide).split(",") as [Side, Side];
         const [x1, y1, nx1, ny1] = anchor(card(e.from).getBoundingClientRect(), a, origin);
         const [x2, y2, nx2, ny2] = anchor(card(e.to).getBoundingClientRect(), b, origin);
-        const loop = a === b; // out and back on the same side: bulge into the gutter
-        const reach = loop ? (e.bulge ?? 24) * 1.35 : Math.min(120, Math.max(18, Math.hypot(x2 - x1, y2 - y1) * 0.45));
-        const tip = 3; // stop short so the arrowhead meets the card edge
+        const loop = a === b;
+        const reach = loop ? (e.bulge ?? 24) * 1.35 : Math.min(110, Math.max(18, Math.hypot(x2 - x1, y2 - y1) * 0.42));
+        const tip = 3;
         const d = `M${x1},${y1} C${x1 + nx1 * reach},${y1 + ny1 * reach} ${x2 + nx2 * reach},${y2 + ny2 * reach} ${x2 + nx2 * tip},${y2 + ny2 * tip}`;
         svg.querySelector(`[data-edge="${e.from}>${e.to}"]`)!.setAttribute("d", d);
       }
     }
 
-    // The edges hang off the cards, so a card that changes size (a font
-    // arriving, a restyle) moves them as surely as the canvas does.
     const resized = new ResizeObserver(drawEdges);
     resized.observe(canvas);
-    for (const name of order) resized.observe(card(name));
+    for (const name of [...order, "vol_board"]) resized.observe(card(name));
     document.fonts?.ready.then(drawEdges);
     drawEdges();
     paint();
 
-    // The one moment of unprompted motion on the page: the first run. It
-    // waits until the graph is on screen, so it is seen rather than missed.
     log.replaceChildren();
-    say("First run: every node is new.");
+    say("First run: computing pipeline outputs and rendering <b>vol_board</b>.");
     const seen = new IntersectionObserver(
       (entries) => {
         if (!entries.some((e) => e.isIntersecting)) return;
         seen.disconnect();
-        setTimeout(() => run([], "first run"), still ? 0 : 500);
+        setTimeout(() => run([], "first run"), still ? 0 : 450);
       },
-      { threshold: 0.3 },
+      { threshold: 0.25 },
     );
     seen.observe(canvas);
   }

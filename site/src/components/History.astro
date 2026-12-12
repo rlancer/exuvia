@@ -1,11 +1,8 @@
 ---
-// Version control for analysis: the code, the runs and the outputs kept in one
+// Version control for data apps: the code, the runs and the outputs kept in one
 // system and linked. The drawing follows one node through a week: the version
 // of its code in force, a scheduled run each evening, and the output each run
-// kept, with one output traced up to the code that made it. What the records
-// hold is exuvia/store.py (runs: code_hash, inputs, params, started_by;
-// code_revisions keyed by the same hash).
-import Compare from "./Compare.astro";
+// kept, with one output traced up to the code that made it.
 import { url } from "../lib/paths";
 
 // The time axis: one scheduled run a day at 18:00.
@@ -33,27 +30,27 @@ const AXIS_Y = 304;
 const points = [
   {
     title: "Nothing to commit",
-    body: "Every save is kept, whether it came from the workbench, the agent, your editor or the API. There is no staging, no commit message and no push.",
+    body: "Every save is kept — from the workbench, the agent, your editor or the API — with no staging or commit dance.",
   },
   {
     title: "Who changed what",
-    body: "Each version says who saved it: you, a teammate signed in through your SSO, or the agent. The agent's edits never blur into yours.",
+    body: "Every version names its author: you, a teammate signed in via OIDC or SSO, or the agent. Agent edits never blur into yours.",
   },
   {
     title: "Diff and restore",
-    body: "Compare a version with the one before it or with the file now, and restore it, deleted nodes and views included. A restore is a version too, so it can be undone.",
+    body: "Compare any revision against the previous save or the live file, and restore nodes, views or helpers in one click.",
   },
   {
     title: "Every output knows its code",
-    body: "A run records the exact code it ran and the exact upstream outputs it read. Ask which code made last Tuesday's numbers and you get the file.",
+    body: "Each run records the exact code it ran and upstream outputs it read. Ask which code made last Tuesday's numbers and get the file.",
   },
   {
     title: "Stale means the code moved on",
-    body: "When the code changes after an output was made, the node turns stale and says why, so an old number is never taken for a new one.",
+    body: "When code changes after an output was written, downstream nodes and views turn stale and say why.",
   },
   {
     title: "Old outputs stay readable",
-    body: "A new run does not overwrite last week's result. Each run date keeps its own output, and an earlier run's data can still be opened.",
+    body: "New runs never overwrite last week's result. Each run date keeps its own Parquet output, still queryable later.",
   },
 ];
 
@@ -62,23 +59,7 @@ const receipt = [
   { label: "Read", html: "<code>returns</code> output <code>7c1e09</code>, made by that evening's run upstream" },
   { label: "Parameters", html: "<code>date=2026-11-18</code>" },
   { label: "Started by", html: "its schedule, at 18:00" },
-  { label: "Kept", html: "2,080 rows of Parquet, still readable after later runs" },
-];
-
-const gitComparison = [
-  ["Saving a version", "A commit, when someone remembers to make one", "Every save, by anyone, kept as it happens"],
-  [
-    "The data it produced",
-    "Left out of the repo, or overwritten in a bucket",
-    "Kept for every run, next to the code that made it",
-  ],
-  [
-    "Which code made this number",
-    "Guesswork: line up timestamps with commits",
-    "Recorded on the run, with the inputs it read",
-  ],
-  ["Edits by an AI agent", "Mixed into your working tree", "Saved as the agent's, and restorable"],
-  ["What you have to learn", "Staging, commits, branches, merges and remotes", "Nothing: open the History tab"],
+  { label: "Kept", html: "3,904 rows of Parquet, still readable after later runs" },
 ];
 ---
 
@@ -87,9 +68,9 @@ const gitComparison = [
     <header>
       <h2>Version control that knows what ran</h2>
       <p>
-        Analysis is hard to keep under version control. Git keeps the code but not the data it produced, so the
-        question that matters, which code made this number, has no answer. exuvia keeps the code, the runs and the
-        outputs in one system and links them. You get the parts of git an analysis needs without learning git.
+        Git versions code, not the outputs it produced. exuvia keeps every save of every file, every run and every
+        output linked in one place — and mirrors the full history to git automatically when your team wants branches
+        or backups.
       </p>
     </header>
 
@@ -233,16 +214,10 @@ const gitComparison = [
       </ul>
     </div>
 
-    <Compare
-      label="Keeping analysis code in git beside exuvia's history"
-      columns={["Analysis code in git", "exuvia"]}
-      rows={gitComparison}
-    />
-
     <p class="aside">
-      History is one line per file, with no branches. The files are still plain text, so a team that wants branches
-      and pull requests can keep the project in git as well. <a href={url("/docs/execution-model/")}>How versions and
-      runs are recorded</a>
+      History is one line per file, with no branches to manage. Because everything is plain text, hub backups or{" "}
+      <code>exuvia mirror</code> keep a git mirror automatically when you want one.{" "}
+      <a href={url("/docs/execution-model/")}>How versions and runs are recorded</a>
     </p>
   </div>
 </section>
