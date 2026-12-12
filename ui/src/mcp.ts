@@ -18,6 +18,34 @@
  * HTTP clients have no portable way to read a header from a file. The same
  * file name is in the README's deploy prompt.
  */
+export type ConnectClient = "prompt" | "claude" | "codex" | "antigravity" | "json";
+
+export const CONNECT_CLIENTS: { id: ConnectClient; label: string; hint: string }[] = [
+  { id: "prompt", label: "Ask your agent", hint: "Paste this into Claude Code, Cursor, Codex, Grok or any coding agent with a terminal: it adds the server itself." },
+  { id: "claude", label: "Claude Code", hint: "Run this in a terminal. The tools are there from your next session." },
+  { id: "codex", label: "Codex", hint: "Run this in a terminal. The tools are there from your next session." },
+  { id: "antigravity", label: "Antigravity", hint: "Use local MCP config for App / CLI / IDE, or a Network secret and repo skill for Remote Agents." },
+  { id: "json", label: "JSON config", hint: "Add this under mcpServers in your client's MCP config (Cursor, a project's .mcp.json, ...)." },
+];
+
+export interface AntigravitySetup {
+  /** Local Antigravity (`~/.gemini/config/mcp_config.json`) snippet. */
+  localConfig: string;
+  /** CLI command that merges the `exuvia` entry into `~/.gemini/config/mcp_config.json`. */
+  localCommand: string;
+  /** Network secret fields for Antigravity Project Settings -> Environment (null when hub has no auth). */
+  cloudSecret: {
+    envVar: string;
+    allowedHost: string;
+    auth: string;
+    value: string;
+  } | null;
+  /** CLI command that scaffolds `.agents/skills/exuvia/SKILL.md` for Antigravity Remote Agents. */
+  cloudCommand: string;
+  /** Example `uvx exuvia@latest tool` command for Antigravity Remote Agents. */
+  cloudTool: string;
+}
+
 export interface McpSetup {
   /** The MCP server's name in the client. */
   server: string;
@@ -35,6 +63,8 @@ export interface McpSetup {
   prompt: string;
   claude: string;
   codex: string;
+  /** Local Antigravity MCP config and Antigravity Remote Agents (cloud) setup. */
+  antigravity: AntigravitySetup;
   /** `mcpServers` JSON for Cursor, a project's .mcp.json and the like. */
   json: string;
 }
@@ -51,7 +81,7 @@ export function mcpSetup(o: { origin: string; host: string; auth: boolean; token
   if (o.token !== undefined && !AGENT_TOKEN.test(o.token)) throw new Error("not an agent token");
   const token = o.token;
   // Straight to the hub's /mcp unless the shared token has to come from a file.
-  if (token || !o.auth) return direct(server, url, token);
+  if (token || !o.auth) return direct(server, url, o.host, token);
 
   const tokenFile = `~/.config/exuvia/${hostSlug(o.host)}.token`;
   // In a shell, `~` after `=` is not expanded; $HOME is (inside double quotes).
@@ -69,6 +99,12 @@ export function mcpSetup(o: { origin: string; host: string; auth: boolean; token
     `Then check that its \`list_projects\` tool answers, and tell me what you added.`,
   ].join(" ");
 
+  const relayJson = JSON.stringify(
+    { mcpServers: { [server]: { command: command[0], args: command.slice(1), env: { EXUVIA_API_TOKEN_FILE: tokenFile } } } },
+    null,
+    2,
+  );
+
   return {
     server,
     url,
@@ -81,16 +117,24 @@ export function mcpSetup(o: { origin: string; host: string; auth: boolean; token
     // --scope user: from any folder, not only the one the command ran in.
     claude: `claude mcp add ${server} --scope user --env ${envVar} -- ${command.join(" ")}`,
     codex: `codex mcp add ${server} --env ${envVar} -- ${command.join(" ")}`,
-    json: JSON.stringify(
-      { mcpServers: { [server]: { command: command[0], args: command.slice(1), env: { EXUVIA_API_TOKEN_FILE: tokenFile } } } },
-      null,
-      2,
-    ),
+    antigravity: {
+      localConfig: relayJson,
+      localCommand: `uvx exuvia@latest setup antigravity --url ${url} --token-file ${tokenFile}`,
+      cloudSecret: {
+        envVar: "EXUVIA_API_TOKEN",
+        allowedHost: o.host,
+        auth: "Bearer",
+        value: "<hub API token>",
+      },
+      cloudCommand: `uvx exuvia@latest setup antigravity --cloud --url ${url}`,
+      cloudTool: `uvx exuvia@latest tool --url ${url} list_projects`,
+    },
+    json: relayJson,
   };
 }
 
 /** A client of the hub's own MCP endpoint, with a person's agent token or none. */
-function direct(server: string, url: string, token: string | undefined): McpSetup {
+function direct(server: string, url: string, host: string, token: string | undefined): McpSetup {
   const endpoint = `${url}/mcp`;
   const bearer = token && `Authorization: Bearer ${token}`;
   const prompt = [
@@ -117,6 +161,24 @@ function direct(server: string, url: string, token: string | undefined): McpSetu
     // --scope user: from any folder, not only the one the command ran in.
     claude: `claude mcp add --transport http --scope user ${server} ${endpoint}${bearer ? ` --header "${bearer}"` : ""}`,
     codex: `codex mcp add ${server} --url ${endpoint}${token ? " --bearer-token-env-var EXUVIA_API_TOKEN" : ""}`,
+    antigravity: {
+      localConfig: JSON.stringify(
+        { mcpServers: { [server]: { serverUrl: endpoint, ...(bearer ? { headers: { Authorization: `Bearer ${token}` } } : {}) } } },
+        null,
+        2,
+      ),
+      localCommand: `uvx exuvia@latest setup antigravity --url ${url}${token ? ` --token ${token}` : ""}`,
+      cloudSecret: token
+        ? {
+            envVar: "EXUVIA_API_TOKEN",
+            allowedHost: host,
+            auth: "Bearer",
+            value: token,
+          }
+        : null,
+      cloudCommand: `uvx exuvia@latest setup antigravity --cloud --url ${url}`,
+      cloudTool: `uvx exuvia@latest tool --url ${url} list_projects`,
+    },
     json: JSON.stringify(
       { mcpServers: { [server]: { type: "http", url: endpoint, ...(bearer ? { headers: { Authorization: `Bearer ${token}` } } : {}) } } },
       null,

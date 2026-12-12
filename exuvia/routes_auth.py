@@ -30,7 +30,7 @@ from .apphosts import NAME as APP_NAME, apps_config
 from .mirrors import enabled as mirrors_enabled
 from .routes_apps import APP_SCOPE
 from .sharing import LINK_COOKIE, looks_like_link
-from .users import LinkConflict, LinkTaken, UserStore, looks_like_token
+from .users import TOKEN_PREFIX, LinkConflict, LinkTaken, UserStore, looks_like_token
 
 
 class UserPatch(BaseModel):
@@ -84,6 +84,33 @@ def _token_ok(request: Request, api_token: str) -> bool:
     cookie = request.cookies.get("exuvia_token", "")
     return hmac.compare_digest(header.encode(), f"Bearer {api_token}".encode()) or \
         hmac.compare_digest(cookie.encode(), api_token.encode())
+
+
+def _bearer_token(request: Request) -> str | None:
+    """The token carried in ``Authorization: Bearer ...``, or None when the
+    request did not send a Bearer header."""
+    raw = request.headers.get("authorization", "")
+    parts = raw.split(None, 1)
+    if parts and parts[0].lower() == "bearer":
+        return parts[1].strip() if len(parts) > 1 else ""
+    return None
+
+
+def _request_host(request: Request, oidc_public_url: str | None = None) -> str:
+    """This hub's host for auth diagnostics: ``EXUVIA_PUBLIC_URL`` or OIDC's
+    public URL when set, otherwise ``X-Forwarded-Host`` or ``Host``."""
+    from .mail import public_url
+
+    for url in (public_url(), oidc_public_url):
+        if url:
+            host = urlsplit(url).netloc
+            if host:
+                return host
+    return (
+        request.headers.get("x-forwarded-host", "").split(",")[0].strip()
+        or request.headers.get("host", "").strip()
+        or request.url.netloc
+    )
 
 
 def _browser_open() -> bool:
@@ -330,7 +357,41 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
     def is_api(path: str) -> bool:
         return path.startswith("/api/") or bool(_HUB_API.match(path)) or bool(_MCP_PATH.match(path))
 
-    def unidentified(path: str) -> Any:
+    def rejected_bearer(request: Request, sent: str) -> JSONResponse:
+        """Distinct 401 when an API/MCP caller presented ``Authorization: Bearer ...``
+        that matched neither a valid ``exv_...`` agent token nor ``api_token``.
+        Never echoes ``sent``."""
+        if sent.startswith(TOKEN_PREFIX):
+            if tokens:
+                detail = (
+                    "Authorization: Bearer token was rejected: this exv_... agent token is not valid on this hub "
+                    "(it may be revoked or from another hub; make a new one in the account menu under Connect an agent)"
+                )
+            elif api_token:
+                detail = "Authorization: Bearer token was rejected: it does not match this server's API token"
+            else:
+                detail = "Authorization: Bearer token was rejected: personal tokens are disabled on this server"
+        else:
+            host = _request_host(request, oidc_cfg.public_url if oidc_cfg else None)
+            target = f" to {host}" if host else " to this hub's host"
+            if tokens:
+                expected = "an agent token (exv_...) or the server API token" if api_token else "an agent token (exv_...)"
+                detail = (
+                    f"Authorization: Bearer token was rejected: expected {expected}, not a non-exv_ value. "
+                    f"If using a proxy-injected secret (such as an Antigravity Network secret), set its Allowed host{target}."
+                )
+            else:
+                detail = (
+                    "Authorization: Bearer token was rejected: it does not match this server's API token. "
+                    f"If using a proxy-injected secret (such as an Antigravity Network secret), set its Allowed host{target}."
+                )
+        return JSONResponse({"detail": detail}, status_code=401)
+
+    def unidentified(path: str, request: Request | None = None) -> Any:
+        if request is not None and is_api(path):
+            sent = _bearer_token(request)
+            if sent is not None:
+                return rejected_bearer(request, sent)
         if headers is not None:
             why = (f"not signed in: exuvia expects the {' or '.join(headers.names)} "
                    "header from the sign-in proxy in front of it")
@@ -372,7 +433,7 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
         in and back to it (on an app's host, through the hub); an API or MCP
         call, or anything else, gets a 401, never a redirect."""
         if is_api(path) or not _wants_page(request):
-            return unidentified(path)
+            return unidentified(path, request)
         shown = _shown_path(request) + (f"?{request.url.query}" if request.url.query else "")
         host_app = request.scope.get(APP_SCOPE)
         if host_app is not None and apps_cfg is not None:
@@ -427,9 +488,9 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
                     return await call_next(request)
         # An agent token (users.py): signed in as the person who made it,
         # from anywhere, since MCP clients and scripts can't pass the proxy.
-        bearer = request.headers.get("authorization", "")
-        if tokens and bearer[:7].lower() == "bearer " and looks_like_token(bearer[7:].strip()):
-            owner = await asyncio.to_thread(users.by_token, bearer[7:].strip())
+        bearer = _bearer_token(request)
+        if tokens and bearer and looks_like_token(bearer):
+            owner = await asyncio.to_thread(users.by_token, bearer)
             if owner is not None:
                 if owner.disabled:
                     return disabled(path)
@@ -460,7 +521,7 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
                 "token" in request.query_params and not is_api(path)))):
             return challenge(request, path)  # nor with the API token, which still lets scripts in
         if not api_token:  # header auth alone: nobody gets in without the headers
-            return unidentified(path)
+            return unidentified(path, request)
         qs_token = request.query_params.get("token")
         if qs_token is not None and not is_api(path):
             if not hmac.compare_digest(qs_token.encode(), api_token.encode()):
@@ -468,8 +529,10 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
             return give_cookie(request, RedirectResponse(_shown_path(request)))
         if is_api(path):
             if not _token_ok(request, api_token):
+                if bearer is not None:
+                    return rejected_bearer(request, bearer)
                 if headers or oidc_cfg is not None:
-                    return unidentified(path)
+                    return unidentified(path, request)
                 return JSONResponse({"detail": "unauthorized"}, status_code=401)
             return await call_next(request)
         resp = await call_next(request)

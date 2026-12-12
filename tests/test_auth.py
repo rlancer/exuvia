@@ -466,3 +466,82 @@ def test_a_database_from_before_users_gains_the_columns(tmp_path, monkeypatch):
     run_id = ws.store.create_run("nums", "b", "manual", started_by="dave")
     assert ws.store.run(run_id)["started_by"] == "dave"
     ws.store.close()
+
+
+def test_rejected_bearer_401_distinguishes_missing_exv_and_placeholder(headers_mode, tmp_path, monkeypatch):
+    """An API/MCP request carrying a rejected Authorization: Bearer token gets
+    a diagnostic 401 instead of the generic proxy-header message, without ever
+    echoing the token value."""
+    monkeypatch.setenv("EXUVIA_PUBLIC_URL", "https://exuvia.dunderquest.com")
+    bad_exv = "exv_secret_revoked_value_1234567890"
+    placeholder = "AGY_PROXY_PLACEHOLDER_DO_NOT_ECHO"
+    with TestClient(create_hub_app(tmp_path / "hub")) as hub:
+        # 1. No auth header: existing sign-in proxy message.
+        r = hub.get("/api/projects")
+        assert r.status_code == 401
+        detail = r.json()["detail"]
+        assert "not signed in" in detail and "X-Forwarded-User" in detail
+
+        # 2. Invalid exv_... token on API and MCP routes.
+        for path in ("/api/projects", "/mcp"):
+            r = hub.get(path, headers={"Authorization": f"Bearer {bad_exv}"})
+            assert r.status_code == 401, path
+            detail = r.json()["detail"]
+            assert "Authorization: Bearer" in detail and "rejected" in detail
+            assert "agent token" in detail
+            assert "not signed in" not in detail
+            assert bad_exv not in detail
+
+        # 3. Non-exv_ placeholder Bearer token (e.g. unswapped Antigravity Network secret).
+        for path in ("/api/projects", "/mcp"):
+            r = hub.get(path, headers={"Authorization": f"Bearer {placeholder}"})
+            assert r.status_code == 401, path
+            detail = r.json()["detail"]
+            assert "Authorization: Bearer" in detail and "rejected" in detail
+            assert "Allowed host" in detail and "exuvia.dunderquest.com" in detail
+            assert "proxy-injected secret" in detail
+            assert "not signed in" not in detail
+            assert placeholder not in detail
+
+        # 4. Without EXUVIA_PUBLIC_URL, falls back to X-Forwarded-Host / Host.
+        monkeypatch.delenv("EXUVIA_PUBLIC_URL")
+        r = hub.get(
+            "/api/projects",
+            headers={"Authorization": f"Bearer {placeholder}", "X-Forwarded-Host": "hub.internal.example"},
+        )
+        assert r.status_code == 401
+        detail = r.json()["detail"]
+        assert "hub.internal.example" in detail and placeholder not in detail
+
+
+def test_rejected_bearer_401_with_api_token_mode(tmp_path, monkeypatch):
+    """Token-only mode (EXUVIA_API_TOKEN without sign-in headers) also returns
+    the rejected Bearer diagnostic and Allowed host hint without echoing the token."""
+    for name in ("EXUVIA_AUTH", "EXUVIA_PUBLIC_URL", "EXUVIA_DB"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("EXUVIA_API_TOKEN", "real-hub-secret")
+    placeholder = "UNSWAPPED_PROXY_TOKEN_XYZ"
+    with TestClient(create_app(tmp_path / "p")) as client:
+        # No auth header -> existing unauthorized response.
+        r = client.get("/api/project")
+        assert r.status_code == 401 and r.json() == {"detail": "unauthorized"}
+
+        # Non-exv_ Bearer token -> rejected Bearer + Allowed host hint, never echoes token.
+        r = client.get(
+            "/api/project",
+            headers={"Authorization": f"Bearer {placeholder}", "Host": "exuvia.example.com"},
+        )
+        assert r.status_code == 401
+        detail = r.json()["detail"]
+        assert "Authorization: Bearer" in detail and "rejected" in detail
+        assert "Allowed host" in detail and "exuvia.example.com" in detail
+        assert placeholder not in detail
+
+        # Invalid exv_ token in token-only mode -> rejected Bearer, never echoes token.
+        bad_exv = "exv_not_a_server_api_token_123456"
+        r = client.get("/api/project", headers={"Authorization": f"Bearer {bad_exv}"})
+        assert r.status_code == 401
+        detail = r.json()["detail"]
+        assert "Authorization: Bearer" in detail and "rejected" in detail
+        assert bad_exv not in detail
+

@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { hostSlug, mcpSetup } from "./mcp";
+import { CONNECT_CLIENTS, hostSlug, mcpSetup } from "./mcp";
 
 const base = { origin: "https://exuvia.example.com", host: "exuvia.example.com" };
 
 describe("MCP setup for a hub", () => {
+  it("lists Antigravity among the ConnectDialog client tabs", () => {
+    expect(CONNECT_CLIENTS.map((c) => c.id)).toEqual(["prompt", "claude", "codex", "antigravity", "json"]);
+    expect(CONNECT_CLIENTS.find((c) => c.id === "antigravity")?.label).toBe("Antigravity");
+  });
+
   it("keeps the hub's shared token in a file, read by the local relay", () => {
     const s = mcpSetup({ ...base, auth: true });
     expect(s.server).toBe("exuvia");
@@ -25,6 +30,18 @@ describe("MCP setup for a hub", () => {
         },
       },
     });
+    expect(JSON.parse(s.antigravity.localConfig)).toEqual(JSON.parse(s.json));
+    expect(s.antigravity.localCommand).toBe(
+      "uvx exuvia@latest setup antigravity --url https://exuvia.example.com --token-file ~/.config/exuvia/exuvia.example.com.token",
+    );
+    expect(s.antigravity.cloudSecret).toEqual({
+      envVar: "EXUVIA_API_TOKEN",
+      allowedHost: "exuvia.example.com",
+      auth: "Bearer",
+      value: "<hub API token>",
+    });
+    expect(s.antigravity.cloudCommand).toBe("uvx exuvia@latest setup antigravity --cloud --url https://exuvia.example.com");
+    expect(s.antigravity.cloudTool).toBe("uvx exuvia@latest tool --url https://exuvia.example.com list_projects");
     expect(s.saveToken).toBe("mkdir -p ~/.config/exuvia && (umask 077 && cat > ~/.config/exuvia/exuvia.example.com.token)");
     expect(s.prompt).toContain("every project on it");
     expect(s.prompt).toContain("EXUVIA_API_TOKEN_FILE to ~/.config/exuvia/exuvia.example.com.token");
@@ -41,6 +58,13 @@ describe("MCP setup for a hub", () => {
     expect(s.claude).toBe("claude mcp add --transport http --scope user exuvia https://exuvia.example.com/mcp");
     expect(s.codex).toBe("codex mcp add exuvia --url https://exuvia.example.com/mcp");
     expect(JSON.parse(s.json)).toEqual({ mcpServers: { exuvia: { type: "http", url: "https://exuvia.example.com/mcp" } } });
+    expect(JSON.parse(s.antigravity.localConfig)).toEqual({
+      mcpServers: { exuvia: { serverUrl: "https://exuvia.example.com/mcp" } },
+    });
+    expect(s.antigravity.localCommand).toBe("uvx exuvia@latest setup antigravity --url https://exuvia.example.com");
+    expect(s.antigravity.cloudSecret).toBeNull();
+    expect(s.antigravity.cloudCommand).toBe("uvx exuvia@latest setup antigravity --cloud --url https://exuvia.example.com");
+    expect(s.antigravity.cloudTool).toBe("uvx exuvia@latest tool --url https://exuvia.example.com list_projects");
     expect(s.prompt).not.toContain("TOKEN");
     expect(s.prompt).not.toContain("uvx");
   });
@@ -61,6 +85,20 @@ describe("MCP setup for a hub", () => {
     expect(JSON.parse(s.json)).toEqual({
       mcpServers: { exuvia: { type: "http", url: "https://exuvia.example.com/mcp", headers: { Authorization: `Bearer ${token}` } } },
     });
+    expect(JSON.parse(s.antigravity.localConfig)).toEqual({
+      mcpServers: { exuvia: { serverUrl: "https://exuvia.example.com/mcp", headers: { Authorization: `Bearer ${token}` } } },
+    });
+    expect(s.antigravity.localCommand).toBe(
+      `uvx exuvia@latest setup antigravity --url https://exuvia.example.com --token ${token}`,
+    );
+    expect(s.antigravity.cloudSecret).toEqual({
+      envVar: "EXUVIA_API_TOKEN",
+      allowedHost: "exuvia.example.com",
+      auth: "Bearer",
+      value: token,
+    });
+    expect(s.antigravity.cloudCommand).toBe("uvx exuvia@latest setup antigravity --cloud --url https://exuvia.example.com");
+    expect(s.antigravity.cloudTool).toBe("uvx exuvia@latest tool --url https://exuvia.example.com list_projects");
     expect(s.prompt).toContain(`Authorization: Bearer ${token}`);
     expect(s.prompt).toContain("https://exuvia.example.com/mcp");
     expect(s.prompt).not.toContain("TOKEN_FILE");

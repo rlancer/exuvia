@@ -30,6 +30,8 @@ Python or SQL file in a graph, in the folder you work in.
    so you have the same tools natively from your next session
    on. Use your CLI's own command for it if it has one, such
    as `claude mcp add`, `codex mcp add` or `grok mcp add`.
+   For Antigravity, run `uvx exuvia setup antigravity --url <address>`
+   (or add `--cloud` in a repo for Antigravity Remote Agents).
    The server's command:
    `uvx exuvia mcp --url <address>`
    It relays to the workbench, so tell me that the workbench

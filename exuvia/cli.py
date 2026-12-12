@@ -8,6 +8,7 @@
     exuvia status [dir]          print node freshness
     exuvia mcp [dir | --url URL] the agent's tools for MCP clients (Claude Code, Cursor, ...)
     exuvia tool [name] [--url URL] the same tools from a terminal, one call per command (no MCP needed)
+    exuvia setup antigravity --url URL  configure Antigravity (local MCP config, or --cloud repo skill)
     exuvia mirror <dest>         the project's code history as git commits; --remote / --github push them; --json
     exuvia push NODE FILE [NODE FILE ...] --url URL  upload push nodes' outputs, then cascade once
     exuvia executor              run nodes for a remote control plane (HTTP service)
@@ -657,6 +658,10 @@ def main() -> None:
 
     add_env_parser(sub)
 
+    from .setupcli import add_parser as add_setup_parser
+
+    add_setup_parser(sub)
+
     p = sub.add_parser("users", help="a hub's user list: link people to their OIDC sign-in before switching to it")
     users_sub = p.add_subparsers(dest="action", required=True)
     q = users_sub.add_parser(
@@ -679,8 +684,9 @@ def main() -> None:
 
     args = ap.parse_args()
     try:
-        load_secret_files()
-        if args.cmd != "secrets-key":
+        if args.cmd != "setup":
+            load_secret_files()
+        if args.cmd not in ("secrets-key", "setup"):
             check_secrets_key()
     except SystemExit as e:
         if args.cmd == "mirror" and args.json and isinstance(e.code, str):

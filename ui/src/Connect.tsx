@@ -4,6 +4,7 @@ import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Center } from "@astryxdesign/core/Center";
 import { Code as InlineCode } from "@astryxdesign/core/Code";
+import { Divider } from "@astryxdesign/core/Divider";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
 import { Link } from "@astryxdesign/core/Link";
@@ -16,17 +17,9 @@ import { VStack } from "@astryxdesign/core/VStack";
 import { tokensApi, type AgentToken } from "./api";
 import { Code } from "./Code";
 import { AppDialog } from "./ui/AppDialog";
-import { mcpSetup } from "./mcp";
+import { CONNECT_CLIENTS, mcpSetup, type ConnectClient } from "./mcp";
 import { useMe } from "./useMe";
 import { ago } from "./util";
-
-type Client = "prompt" | "claude" | "codex" | "json";
-const CLIENTS: { id: Client; label: string; hint: string }[] = [
-  { id: "prompt", label: "Ask your agent", hint: "Paste this into Claude Code, Cursor, Codex, Grok or any coding agent with a terminal: it adds the server itself." },
-  { id: "claude", label: "Claude Code", hint: "Run this in a terminal. The tools are there from your next session." },
-  { id: "codex", label: "Codex", hint: "Run this in a terminal. The tools are there from your next session." },
-  { id: "json", label: "JSON config", hint: "Add this under mcpServers in your client's MCP config (Cursor, a project's .mcp.json, ...)." },
-];
 
 /** A hint under a step's title or beside a block to copy. */
 function Note({ children }: { children: ReactNode }) {
@@ -54,13 +47,13 @@ function Step({ title, children }: { title: string; children: ReactNode }) {
  * shared API token goes in a file first, then one client's command.
  */
 export function ConnectDialog(props: { auth?: boolean; onClose: () => void }) {
-  const [client, setClient] = useState<Client>("prompt");
+  const [client, setClient] = useState<ConnectClient>("prompt");
   const who = useMe();
   const [made, setMade] = useState<(AgentToken & { token: string }) | null>(null);
   // A request signed in with an agent token can't make another one.
   const personal = !!(who?.tokens && who.user && who.user.method !== "token");
   const setup = mcpSetup({ origin: location.origin, host: location.host, auth: !!props.auth, token: made?.token });
-  const current = CLIENTS.find((c) => c.id === client)!;
+  const current = CONNECT_CLIENTS.find((c) => c.id === client)!;
   const showCommands = who !== undefined && (!personal || made);
   const panel = useId();
 
@@ -101,29 +94,101 @@ export function ConnectDialog(props: { auth?: boolean; onClose: () => void }) {
         )}
         {showCommands && (
           <Step title={`${personal || setup.saveToken ? "2. " : ""}${personal ? "Copy it into your agent" : "Add the MCP server"}`}>
-            <TabList role="tablist" size="sm" hasDivider value={client} onChange={(c) => setClient(c as Client)}>
-              {CLIENTS.map((c) => (
+            <TabList role="tablist" size="sm" hasDivider value={client} onChange={(c) => setClient(c as ConnectClient)}>
+              {CONNECT_CLIENTS.map((c) => (
                 <Tab key={c.id} value={c.id} label={c.label} panelId={panel} />
               ))}
             </TabList>
             <VStack gap={2} id={panel} role="tabpanel" aria-label={current.label}>
-              {client === "codex" && setup.codexToken && (
+              {client === "antigravity" ? (
+                <VStack gap={4}>
+                  <VStack gap={2}>
+                    <Heading level={4}>Local Antigravity (App / CLI / IDE)</Heading>
+                    <Note>
+                      Run this to merge <InlineCode>exuvia</InlineCode> into{" "}
+                      <InlineCode>~/.gemini/config/mcp_config.json</InlineCode>:
+                    </Note>
+                    <Code text={setup.antigravity.localCommand} />
+                    <Note>
+                      Or add it to <InlineCode>mcp_config.json</InlineCode> directly:
+                    </Note>
+                    <Code text={setup.antigravity.localConfig} />
+                  </VStack>
+                  <Divider />
+                  <VStack gap={2}>
+                    <Heading level={4}>Antigravity Remote Agents (cloud)</Heading>
+                    <Note>
+                      Remote Agents ignore repo-scoped <InlineCode>.agents/mcp_config.json</InlineCode> and auto-load
+                      skills from <InlineCode>.agents/skills/</InlineCode> instead.
+                    </Note>
+                    {setup.antigravity.cloudSecret && (
+                      <>
+                        <Note>
+                          Add a Network secret in{" "}
+                          <Text type="inherit" weight="semibold" color="primary">
+                            Project Settings → Environment
+                          </Text>
+                          :
+                        </Note>
+                        <List hasDividers edge="flush">
+                          <ListItem
+                            label="Env var"
+                            endContent={<InlineCode>{setup.antigravity.cloudSecret.envVar}</InlineCode>}
+                          />
+                          <ListItem
+                            label="Allowed host"
+                            endContent={<InlineCode>{setup.antigravity.cloudSecret.allowedHost}</InlineCode>}
+                          />
+                          <ListItem
+                            label="Auth"
+                            endContent={<InlineCode>{setup.antigravity.cloudSecret.auth}</InlineCode>}
+                          />
+                          <ListItem
+                            label="Value"
+                            endContent={<InlineCode>{setup.antigravity.cloudSecret.value}</InlineCode>}
+                          />
+                        </List>
+                        {made && (
+                          <>
+                            <Note>Copy the token value for the Network secret:</Note>
+                            <Code text={setup.antigravity.cloudSecret.value} />
+                          </>
+                        )}
+                      </>
+                    )}
+                    <Note>
+                      Scaffold <InlineCode>.agents/skills/exuvia/SKILL.md</InlineCode> in your repo so Remote Agents
+                      auto-discover this hub:
+                    </Note>
+                    <Code text={setup.antigravity.cloudCommand} />
+                    <Note>Remote Agents call hub tools over HTTPS with the CLI:</Note>
+                    <Code text={setup.antigravity.cloudTool} />
+                  </VStack>
+                  {personal && (
+                    <Note>Your token is in these snippets: keep it to yourself, and don&apos;t commit it.</Note>
+                  )}
+                </VStack>
+              ) : (
                 <>
+                  {client === "codex" && setup.codexToken && (
+                    <>
+                      <Note>
+                        Codex reads the token from the <InlineCode>EXUVIA_API_TOKEN</InlineCode> environment variable. On macOS or Linux, add this to
+                        your shell profile (<InlineCode>~/.zshrc</InlineCode>, <InlineCode>~/.bashrc</InlineCode>) and open a new terminal:
+                      </Note>
+                      <Code text={setup.codexToken.posix} />
+                      <Note>On Windows, run this, then open a new terminal:</Note>
+                      <Code text={setup.codexToken.windows} />
+                      <Note>Then add the server:</Note>
+                    </>
+                  )}
+                  <Code text={setup[client]} wrap={client === "prompt"} />
                   <Note>
-                    Codex reads the token from the <InlineCode>EXUVIA_API_TOKEN</InlineCode> environment variable. On macOS or Linux, add this to
-                    your shell profile (<InlineCode>~/.zshrc</InlineCode>, <InlineCode>~/.bashrc</InlineCode>) and open a new terminal:
+                    {current.hint}
+                    {personal && " Your token is in it: keep it to yourself, and don't commit it."}
                   </Note>
-                  <Code text={setup.codexToken.posix} />
-                  <Note>On Windows, run this, then open a new terminal:</Note>
-                  <Code text={setup.codexToken.windows} />
-                  <Note>Then add the server:</Note>
                 </>
               )}
-              <Code text={setup[client]} wrap={client === "prompt"} />
-              <Note>
-                {current.hint}
-                {personal && " Your token is in it: keep it to yourself, and don't commit it."}
-              </Note>
             </VStack>
           </Step>
         )}
