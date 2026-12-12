@@ -579,6 +579,8 @@ def test_the_admin_page_and_its_settings(tmp_path, monkeypatch):
     monkeypatch.setenv("EXUVIA_SMTP_URL_FILE", str(tmp_path / "smtp-url"))
     monkeypatch.setenv("EXUVIA_SMTP_USERNAME", "secret-user-5")
     monkeypatch.setenv("EXUVIA_SMTP_PASSWORD", "secret-pw-6")
+    monkeypatch.setenv("EXUVIA_RENDER_URL", "ws://user:secret-pw-7@browserless:3000/cdp?token=secret-tok-8")
+    monkeypatch.setenv("EXUVIA_RENDER_SOURCE_URL", "http://hub:7420")
     alice = {"X-Forwarded-User": "alice", "X-Forwarded-Email": "alice@example.com"}
     bob = {"X-Forwarded-User": "bob", "X-Forwarded-Email": "bob@example.com"}
     with TestClient(create_hub_app(tmp_path / "hub", template(tmp_path))) as hub:
@@ -598,9 +600,53 @@ def test_the_admin_page_and_its_settings(tmp_path, monkeypatch):
         assert rows["EXUVIA_AUTH"]["value"] == "a sign-in proxy names each person"
         assert rows["EXUVIA_SMTP_URL"]["value"] == "smtp+starttls://smtp.example:587" and rows["EXUVIA_SMTP_URL"]["set"]
         assert rows["EXUVIA_SMTP_USERNAME"]["value"] == "EXUVIA_SMTP_USERNAME and EXUVIA_SMTP_PASSWORD"
+        assert rows["EXUVIA_RENDER_URL"]["value"] == "ws://browserless:3000/cdp" and rows["EXUVIA_RENDER_URL"]["set"]
+        assert rows["EXUVIA_RENDER_SOURCE_URL"]["value"] == "http://hub:7420" and rows["EXUVIA_RENDER_SOURCE_URL"]["set"]
+
+        # Without EXUVIA_RENDER_URL / EXUVIA_RENDER_SOURCE_URL: renderer is off and source falls back to EXUVIA_PUBLIC_URL.
+        monkeypatch.delenv("EXUVIA_RENDER_URL", raising=False)
+        monkeypatch.delenv("EXUVIA_RENDER_SOURCE_URL", raising=False)
+        monkeypatch.setenv("EXUVIA_PUBLIC_URL", "https://exuvia.example.com?token=secret-tok-9")
+        r2 = hub.get("/api/admin/settings", headers=alice)
+        assert r2.status_code == 200 and "secret-" not in r2.text
+        rows2 = {i["env"]: i for g in r2.json()["groups"] for i in g["items"]}
+        assert rows2["EXUVIA_RENDER_URL"]["set"] is False and rows2["EXUVIA_RENDER_URL"]["value"].startswith("off")
+        assert rows2["EXUVIA_RENDER_SOURCE_URL"]["value"] == "https://exuvia.example.com"
+        assert rows2["EXUVIA_RENDER_SOURCE_URL"]["set"] is False
+
+        monkeypatch.delenv("EXUVIA_PUBLIC_URL", raising=False)
+        r3 = hub.get("/api/admin/settings", headers=alice)
+        rows3 = {i["env"]: i for g in r3.json()["groups"] for i in g["items"]}
+        assert rows3["EXUVIA_RENDER_SOURCE_URL"]["value"] == "not set"
+        assert rows3["EXUVIA_RENDER_SOURCE_URL"]["set"] is False
 
     assert shown_url("postgresql://u:pw@db.example:5432/exuvia?sslmode=require") == "postgresql://db.example:5432/exuvia"
     assert shown_url("nope") == "(not a URL)"
+
+
+def test_compose_passes_storage_db_and_secrets_env():
+    """deploy/compose.yaml passes storage, DB, secrets key and AWS variables from .env to the hub (#510)."""
+    import re
+
+    text = (Path(__file__).resolve().parents[1] / "deploy" / "compose.yaml").read_text(encoding="utf-8")
+    env_block = text.split("    environment:\n", 1)[1].split("    volumes:\n", 1)[0]
+    declared = dict(re.findall(r"^\s+([A-Z][A-Z0-9_]+):\s*(.+?)\s*$", env_block, re.MULTILINE))
+    for name in (
+        "EXUVIA_DB",
+        "EXUVIA_DB_SCOPE",
+        "EXUVIA_SECRETS_KEY",
+        "EXUVIA_ARTIFACT_STORE",
+        "EXUVIA_S3_ENDPOINT",
+        "EXUVIA_S3_REGION",
+        "EXUVIA_S3_ADDRESSING",
+        "EXUVIA_S3_SIGNING",
+        "EXUVIA_ARTIFACT_CACHE_MB",
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_SESSION_TOKEN",
+        "AWS_REGION",
+    ):
+        assert declared.get(name) == f"${{{name}:-}}", f"{name} missing or wrong default in deploy/compose.yaml"
 
 
 def test_the_admin_storage_report(tmp_path, monkeypatch):

@@ -134,6 +134,8 @@ def _runs() -> list[dict[str, Any]]:
     from .workspace import SCHEDULER
 
     executor = _env("EXUVIA_EXECUTOR_URL")
+    render_source = _env("EXUVIA_RENDER_SOURCE_URL")
+    public_url = _env("EXUVIA_PUBLIC_URL")
     return [
         _item("Schedules", "EXUVIA_SCHEDULER",
               "advance here" if SCHEDULER == "internal" else "advance only when POST /api/schedule/tick is called"),
@@ -154,6 +156,11 @@ def _runs() -> list[dict[str, Any]]:
               note="Needed with the relay: without it no email is sent."),
         _item("Nodes may email", "EXUVIA_MAIL_DOMAINS", _env("EXUVIA_MAIL_DOMAINS") or "any address",
               note="The domains exuvia.email and a project's failure_email may send to."),
+        _url("Browser for view pictures", "EXUVIA_RENDER_URL", "off: emails link to views without a picture",
+             "Headless Chrome (CDP) that draws view and chart pictures for emails and screenshot_view."),
+        _item("Address the browser opens", "EXUVIA_RENDER_SOURCE_URL",
+              shown_url(render_source) if render_source else shown_url(public_url) if public_url else "not set",
+              note="Where the browser reaches this server (defaults to EXUVIA_PUBLIC_URL)."),
         _url("This server's address", "EXUVIA_PUBLIC_URL", "not set", "For links in failure reports and emails."),
         _item("Views as apps at", "EXUVIA_APPS_DOMAIN",
               f"<name>.{_env('EXUVIA_APPS_DOMAIN').removeprefix('*.')}" if _env("EXUVIA_APPS_DOMAIN") else "the hub's own address only",
