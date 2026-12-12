@@ -108,34 +108,29 @@ const comparison = [
 
 const more = [
   {
+    title: "SQL across every table",
+    href: "/docs/nodes/",
+    body: "The <strong>Data</strong> tab lists every table the graph builds, with lineage, Parquet column stats, saved DuckDB queries across them, and one-click promotion to a node.",
+  },
+  {
+    title: "Publish to Iceberg and Postgres",
+    href: "/docs/publishing/",
+    body: "Add <code>publish=</code> to a node to keep an Iceberg or Postgres table up to date: each run sends only the partitions whose rows changed, with credentials kept out of node code.",
+  },
+  {
+    title: "Node state between runs",
+    href: "/docs/state/",
+    body: "<code>exuvia.state()</code> keeps a cursor, watermark or short work queue between runs and saves it atomically only when the run succeeds.",
+  },
+  {
     title: "Run parameters and replays",
     href: "/docs/run-parameters/",
     body: "Run the graph for a date and keep one output per date. Replay a range, and query every run of a node as one table.",
   },
   {
-    title: "Many projects, one process",
-    href: "/docs/hub/",
-    body: "Serve every project under one directory from a single process.",
-  },
-  {
-    title: "Remote executors",
-    href: "/docs/architecture/",
-    body: "Keep the control plane on your laptop and run nodes in a container on Cloud Run, Fly, Kubernetes or Cloudflare.",
-  },
-  {
-    title: "Data only one desktop can reach",
-    href: "/docs/push-nodes/",
-    body: "A licensed terminal, or results another process writes on someone's machine, can only be read there. A push node uploads them, or a runner on that desktop runs the node and sends its output to the hub; several runners spread the load.",
-  },
-  {
-    title: "Other databases in SQL",
-    href: "/docs/attach/",
-    body: "A SQL node attaches Postgres, MySQL, SQLite, a DuckDB file or an Iceberg catalog by name in its header, read-only, with the password kept out of the file.",
-  },
-  {
-    title: "Reports by email",
-    href: "/docs/node-email/",
-    body: "A node emails its results with <code>exuvia.email</code>: tables, charts drawn as pictures, and a picture of a view, laid out for any mail app. Failed runs and sharing are emailed too.",
+    title: "Project documents",
+    href: "/docs/documents/",
+    body: "Keep a project <code>README.md</code>, plan and decision log in <code>docs/</code> with live <code>[[node:...]]</code> and <code>[[view:...]]</code> links, version history and agent tools.",
   },
   {
     title: "A timeline of findings",
@@ -143,19 +138,34 @@ const more = [
     body: "Nodes post what a run found, as Markdown and pinned views, with <code>exuvia.post</code>. The timeline keeps every post, run by run, so last week's commentary sits beside last week's numbers.",
   },
   {
+    title: "Models inside nodes",
+    href: "/docs/nodes/",
+    body: "Call models from Python nodes with <code>exuvia.llm</code> and <code>llm.run_tools</code>, pick a model per call, or point at a host's keyless gateway.",
+  },
+  {
+    title: "Reports by email",
+    href: "/docs/node-email/",
+    body: "A node emails its results with <code>exuvia.email</code>: tables, charts drawn as pictures, and a picture of a view, laid out for any mail app. Failed runs and sharing are emailed too.",
+  },
+  {
     title: "Live nodes",
     href: "/docs/live-nodes/",
     body: "Mark a node live and opening a view that reads it runs it again, so quotes and queues are current without a schedule running all day.",
   },
   {
-    title: "Headless runs",
-    href: "/docs/command-line/",
-    body: "<code>exuvia run</code> brings a project up to date and exits non-zero when a node fails, so it fits CI and cron.",
+    title: "Other databases in SQL",
+    href: "/docs/attach/",
+    body: "A SQL node attaches Postgres, MySQL, SQLite, a DuckDB file or an Iceberg catalog by name in its header, read-only, with the password kept out of the file.",
   },
   {
-    title: "An HTTP API",
-    href: "/docs/http-api/",
-    body: "Everything the UI does is a plain HTTP call, with Arrow streams and Parquet files when you want the data itself.",
+    title: "Data only one desktop can reach",
+    href: "/docs/push-nodes/",
+    body: "A licensed terminal, or results another process writes on someone's machine, can only be read there. A push node uploads them, or a runner on that desktop runs the node and sends its output to the hub.",
+  },
+  {
+    title: "Many projects, one process",
+    href: "/docs/hub/",
+    body: "Serve every project under one directory from a single process, with shared groups, read-only data API keys, and an Admin dashboard.",
   },
   {
     title: "Share a project",
@@ -175,12 +185,22 @@ const more = [
   {
     title: "Working on it together",
     href: "/docs/hub/#who-else-is-here-and-two-people-saving-one-node",
-    body: "See who else has the project open and which node they are on. Two people saving one node never overwrite each other: the later save is stopped, with their version to compare, load or save over.",
+    body: "See who else has the project open and which node they are on. Two people saving one node never overwrite each other: the later save is stopped with a diff.",
   },
   {
-    title: "Sign-in you already have",
+    title: "Native OIDC and SSO proxy sign-in",
     href: "/docs/deploying/#schedules-auth-and-settings",
-    body: "Behind your SSO proxy everyone is a named user, and each run and code save says who made it.",
+    body: "Sign people in directly through an OIDC provider (Okta, Entra, Google, Keycloak, Auth0) with <code>EXUVIA_AUTH=oidc</code>, or sit behind your existing SSO proxy.",
+  },
+  {
+    title: "Isolated executors and credential-free storage",
+    href: "/docs/deploying/",
+    body: "Run nodes on stateless remote containers (Cloud Run, Fly, Swarm, Kubernetes) away from hub credentials, and use refreshable S3 credentials or a signing proxy.",
+  },
+  {
+    title: "Git backups, mirrors and locked projects",
+    href: "/docs/execution-model/#the-history-in-git-exuvia-mirror-for-code-backups",
+    body: "Back up every hub project to git automatically, let each person mirror their own projects, lock git-managed projects, or mirror from the CLI with <code>exuvia mirror</code>.",
   },
   {
     title: "Tags",
@@ -188,14 +208,24 @@ const more = [
     body: "Name the whole project's code at one save, like a git tag: the version behind the Q3 numbers, to read, compare or restore.",
   },
   {
-    title: "A copy of the code in git",
-    href: "/docs/execution-model/#the-history-in-git-exuvia-mirror-for-code-backups",
-    body: "<code>exuvia mirror</code> copies every saved version into a git repository, one commit per save. Several projects can share one repository, each under its own folder.",
-  },
-  {
     title: "Schedules that recover",
     href: "/docs/execution-model/",
     body: "A failed run retries with a growing delay, a late run computes the day it was due for, and overlapping fires queue or skip.",
+  },
+  {
+    title: "Headless runs",
+    href: "/docs/command-line/",
+    body: "<code>exuvia run</code> brings a project up to date and exits non-zero when a node fails, so it fits CI and cron.",
+  },
+  {
+    title: "An HTTP API",
+    href: "/docs/http-api/",
+    body: "Everything the UI does is a plain HTTP call, with Arrow streams, Parquet files, and a scoped Data API with its own OpenAPI spec.",
+  },
+  {
+    title: "Live MCP workbench",
+    href: "/docs/mcp/",
+    body: "Drive a project or an entire hub from Claude Code, Cursor or Codex over MCP; the open workbench lights up live as the agent works.",
   },
 ];
 
@@ -245,15 +275,30 @@ const steps = [
         </p>
         <div class="actions">
           <a class="btn btn-primary" href={url("/docs/getting-started/")}>Get started</a>
-          <div class="install" data-code>
-            <pre class="mono"><span aria-hidden="true">$ </span>pip install exuvia</pre>
-            <Fragment set:html={copyButton("pip install exuvia")} />
+          <div class="install" data-code data-install>
+            <div class="install-modes" role="radiogroup" aria-label="Install method">
+              <button type="button" role="radio" aria-checked="true" data-cmd="uv tool install exuvia">uv</button>
+              <button type="button" role="radio" aria-checked="false" data-cmd="pip install exuvia">pip</button>
+              <button type="button" role="radio" aria-checked="false" data-cmd="docker pull ghcr.io/rlancer/exuvia">docker</button>
+            </div>
+            <div class="install-cmd">
+              <pre class="mono"><span aria-hidden="true">$ </span><span data-install-cmd>uv tool install exuvia</span></pre>
+              <Fragment set:html={copyButton("uv tool install exuvia")} />
+            </div>
           </div>
         </div>
         <p class="handoff-link">
           Or <a href="#agent-setup">paste one prompt into your coding agent</a> and let it do the setup, on your
           machine or on a server.
         </p>
+        <ul class="facts mono" aria-label="At a glance">
+          <li>Apache-2.0</li>
+          <li>Python &amp; DuckDB SQL</li>
+          <li>Parquet in S3 / R2</li>
+          <li>React views</li>
+          <li>MCP &amp; OIDC</li>
+          <li>Self-hosted</li>
+        </ul>
       </div>
       <figure class="specimen">
         <PolyMolts />
@@ -305,7 +350,8 @@ const steps = [
           <li>It looks at the real column names before it writes a line.</li>
           <li>It runs what it writes, reads the traceback when a run fails, and looks at the output it made.</li>
           <li>It checks the views it builds: it reads their console, can take a picture of them, and clicks and types in them to try their controls.</li>
-          <li>Every tool call shows in the conversation, and the nodes it touches flash on the canvas.</li>
+          <li>Every tool call shows in the conversation, and the nodes it touches flash on the canvas — including when Claude Code, Cursor or Codex drives the graph over MCP.</li>
+          <li>Nodes themselves can call models and tools with <code>exuvia.llm</code> and <code>llm.run_tools</code>.</li>
           <li>What it leaves behind are ordinary files, with every earlier version kept and restorable.</li>
         </ul>
 
@@ -341,7 +387,7 @@ const steps = [
         <div class="clip">
           <Image
             src={agentPanel}
-            alt="An agent conversation. The request: add a drawdown node per ticker with a chart. Six tool calls, folded under the last, set_stage, which put the node in the features stage; then a summary: what it reads, what it computes, its 3,992 rows across eight tickers and its chart."
+            alt="An agent conversation. The request: add a drawdown node per ticker with a chart. Tool calls folded under set_stage, which put the node in the features stage; then a summary: what it reads, what it computes, its 4,040 rows across eight tickers and its chart."
             widths={[340, 678]}
             sizes="340px"
             loading="lazy"
@@ -496,7 +542,8 @@ const steps = [
       <div class="next">
         <a class="btn btn-primary" href={url("/docs/getting-started/")}>Follow the full tutorial</a>
         <p>
-          exuvia is an early release. <a href={url("/docs/status/")}>See what it does not do yet.</a>
+          exuvia is an early release. <a href={url("/docs/status/")}>See what it does not do yet</a>, or{" "}
+          <a href={url("/contact/")}>get in touch</a>.
         </p>
       </div>
     </div>
@@ -505,6 +552,22 @@ const steps = [
 
 <script>
   import { DEPLOY_TARGETS, EXAMPLE_HOSTNAME } from "../lib/targets";
+
+  // Hero install bar switcher (uv / pip / docker): swaps the displayed command
+  // and updates the copy button's payload.
+  const install = document.querySelector<HTMLElement>("[data-install]");
+  if (install) {
+    const buttons = [...install.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+    const cmdEl = install.querySelector<HTMLElement>("[data-install-cmd]")!;
+    const copyBtn = install.querySelector<HTMLButtonElement>("[data-copy]")!;
+    const pick = (btn: HTMLButtonElement) => {
+      for (const b of buttons) b.setAttribute("aria-checked", String(b === btn));
+      const cmd = btn.dataset.cmd ?? "";
+      cmdEl.textContent = cmd;
+      copyBtn.dataset.copy = cmd;
+    };
+    buttons.forEach((btn) => btn.addEventListener("click", () => pick(btn)));
+  }
 
   // The deploy prompt (README, "Hand it to an agent") names the example host
   // and the first target's steps file. The picker and the hostname field swap
@@ -568,22 +631,59 @@ const steps = [
   }
   .install {
     display: inline-flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 0.9rem;
-    padding: 0 0.4rem 0 1rem;
+    gap: 0.55rem 0.75rem;
+    max-width: 100%;
+    padding: 0.25rem 0.4rem 0.25rem 0.4rem;
     border: var(--border-strong);
     border-radius: 0.5rem;
     background: var(--panel);
   }
+  .install-modes {
+    display: inline-flex;
+    gap: 0.15rem;
+    padding: 0.15rem;
+    border-radius: 0.35rem;
+    background: var(--bg-deep);
+  }
+  .install-modes button {
+    padding: 0.2rem 0.5rem;
+    border: 0;
+    border-radius: 0.25rem;
+    background: transparent;
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .install-modes button:hover {
+    color: var(--text);
+  }
+  .install-modes button[aria-checked="true"] {
+    background: var(--panel-2);
+    color: var(--text);
+  }
+  .install-cmd {
+    display: inline-flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 0.65rem;
+    min-width: 0;
+  }
   .install pre {
     margin: 0;
-    font-size: 1.05rem;
+    padding-left: 0.25rem;
+    font-size: 1rem;
     font-weight: 700;
+    overflow-x: auto;
   }
-  .install pre span {
+  .install pre span[aria-hidden] {
     color: var(--accent);
   }
   .install :global(.copy) {
+    margin-left: auto;
     border-color: transparent;
     background: transparent;
     color: var(--text);
@@ -602,6 +702,23 @@ const steps = [
   .handoff-link a {
     text-decoration-color: var(--accent);
     text-decoration-thickness: 2px;
+  }
+  .facts {
+    display: grid;
+    grid-template-columns: repeat(3, max-content);
+    gap: 0.4rem 1.75rem;
+    margin: 1.5rem 0 0;
+    padding: 1rem 0 0;
+    border-top: var(--border);
+    color: var(--muted);
+    font-size: 0.88rem;
+    list-style: none;
+  }
+  @media (max-width: 600px) {
+    .facts {
+      grid-template-columns: repeat(2, minmax(0, max-content));
+      gap: 0.45rem 1.5rem;
+    }
   }
   .specimen {
     margin: 0;

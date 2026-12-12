@@ -1,6 +1,6 @@
 import { defineConfig } from "astro/config";
 
-// SITE_URL (e.g. https://exuvia.dev) makes canonical and social-card URLs
+// SITE_URL (e.g. https://exuvia.run) makes canonical and social-card URLs
 // absolute. Without it the site still builds and every link stays relative.
 // It is the origin only; the sub-path goes in SITE_BASE.
 //

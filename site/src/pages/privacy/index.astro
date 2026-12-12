@@ -6,51 +6,69 @@ import { GITHUB } from "../../lib/project";
 
 <Plain
   title="Privacy"
-  description="What exuvia.run collects when you visit (nothing of its own), and what the exuvia software sends anywhere."
-  updated="2026-12-11"
+  description="What exuvia.run collects when you visit (nothing of its own), and what the self-hosted exuvia software sends over the network."
+  updated="2026-12-12"
 >
   <h2>This website</h2>
-  <p>exuvia.run is a static documentation site. It has no accounts and no forms.</p>
+  <p>
+    exuvia.run is a static documentation and project website. It has no user accounts and collects no personal data
+    of its own.
+  </p>
   <ul>
-    <li>It sets no cookies and stores nothing in your browser.</li>
-    <li>It runs no analytics, advertising or tracking scripts, and no third-party pixels.</li>
-    <li>Its fonts, pictures and scripts are served from exuvia.run itself, not from other sites.</li>
+    <li>It sets no cookies and writes nothing to browser storage.</li>
+    <li>It runs no analytics, advertising or tracking scripts, and loads no third-party pixels.</li>
+    <li>Its fonts, pictures and scripts are served directly from exuvia.run, not from external CDNs.</li>
+    <li>
+      The <a href={url("/contact/")}>contact composer</a> formats a GitHub link locally in your browser; nothing you
+      type is sent to or stored on exuvia.run.
+    </li>
+    <li>
+      The project's earlier address, <code>exuvia.lobster.mp</code>, redirects each path directly to the matching
+      page on <code>exuvia.run</code> without tracking parameters.
+    </li>
   </ul>
   <p>
-    The site is hosted on <a href="https://www.cloudflare.com/privacypolicy/" rel="noopener">Cloudflare</a>,
-    which handles each request to serve the page. Like any web host, it sees your IP address and browser
-    details and may keep standard request logs under its own policy. The exuvia project does not use them
-    to identify visitors.
+    The site is hosted on <a href="https://www.cloudflare.com/privacypolicy/" rel="noopener">Cloudflare</a>, which
+    handles each HTTP request to deliver the page. Like any web host, Cloudflare processes your IP address and
+    request headers and may retain standard edge logs under its own policy. The exuvia project does not sell, share
+    or use those logs to identify visitors.
   </p>
   <p>
-    Videos on the site are pictures until you click one. Only then does the player load, from YouTube's
-    reduced-cookie domain (youtube-nocookie.com), and from then on{" "}
-    <a href="https://policies.google.com/privacy" rel="noopener">Google's privacy policy</a> applies to it.
-    Links to GitHub, PyPI and other sites take you to those sites and their own policies.
+    Videos on the site are static poster images until you click play. Only then does the embedded player load from
+    YouTube's reduced-cookie domain (<code>youtube-nocookie.com</code>), after which{" "}
+    <a href="https://policies.google.com/privacy" rel="noopener">Google's privacy policy</a> applies. Links to
+    GitHub, PyPI and other sites take you to those services under their own policies.
   </p>
 
   <h2>The exuvia software</h2>
   <p>
-    exuvia runs on your own machine or servers. It sends no telemetry or usage data to the exuvia project,
-    and the project never sees your projects, data or code. The calls it makes over the network are to
-    services you set up (your model provider, mail server, storage, package index), plus two of its own,
-    each of which you can turn off or point elsewhere:
+    exuvia is self-hosted software that runs on your laptop or your own infrastructure. It sends no telemetry,
+    crash reports or usage analytics to the exuvia project, and the project never sees your graphs, outputs,
+    credentials or prompts.
+  </p>
+  <p>
+    Outbound network calls go only to the services you configure (your model provider, OIDC identity provider,
+    object storage or signing proxy, database, SMTP relay, git remote or private package index), plus two default
+    features that you can turn off or point elsewhere:
   </p>
   <ul>
     <li>
-      A check for a newer version on PyPI, when someone opens the workbench, at most every few hours.{" "}
-      <code>EXUVIA_UPDATE_CHECK=off</code> turns it off.
+      A check for a newer release on PyPI when someone opens the workbench, at most every few hours. Set{" "}
+      <code>EXUVIA_UPDATE_CHECK=off</code> to disable it.
     </li>
     <li>
-      Fetching the npm packages a view imports, from esm.sh. <code>EXUVIA_NPM_CDN</code> points it at a CDN
-      you host.
+      Fetching npm packages that a custom view imports, from <code>esm.sh</code>. Set <code>EXUVIA_NPM_CDN</code>{" "}
+      to point it at a mirror you control, or disable external imports.
     </li>
   </ul>
-  <p>The <a href={url("/docs/")}>docs</a> say more about both.</p>
+  <p>
+    The <a href={url("/docs/deploying/")}>deploying docs</a> list every network-related environment variable.
+  </p>
 
   <h2>Questions</h2>
   <p>
-    Ask in a <a href={`${GITHUB}/issues`} rel="noopener">GitHub issue</a>. If this notice changes, the date at
-    the top changes with it, and the change is in the site's history on GitHub.
+    Ask through the <a href={url("/contact/")}>contact page</a> or open a{" "}
+    <a href={`${GITHUB}/issues`} rel="noopener">GitHub issue</a>. When this notice changes in substance, the date at
+    the top changes with it, and every revision is public in the repository history on GitHub.
   </p>
 </Plain>

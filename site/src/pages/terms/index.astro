@@ -1,0 +1,55 @@
+---
+import Plain from "../../layouts/Plain.astro";
+import { url } from "../../lib/paths";
+import { GITHUB } from "../../lib/project";
+---
+
+<Plain
+  title="Terms"
+  description="License terms for the exuvia software, using the exuvia.run website, and rules for the exuvia name and mark."
+  updated="2026-12-12"
+>
+  <h2>The exuvia software</h2>
+  <p>
+    exuvia is open-source software released under the{" "}
+    <a href="https://www.apache.org/licenses/LICENSE-2.0" rel="noopener">Apache License 2.0</a>. You can use,
+    modify, self-host and distribute it for personal or commercial work under the terms of that license.
+  </p>
+  <p>
+    As the Apache-2.0 license states, the software is provided "as is", without warranty of any kind. You are
+    responsible for the infrastructure where you run exuvia, the credentials and data you connect to it, and the
+    code your nodes and views execute.
+  </p>
+
+  <h2>This website</h2>
+  <p>
+    exuvia.run is a static documentation and project website operated for the exuvia open-source project. It is
+    provided for informational use without uptime guarantees. There are no user accounts, subscriptions or paid
+    services on this site.
+  </p>
+  <p>
+    Links to third-party services (such as GitHub, PyPI, YouTube and external documentation) take you off
+    exuvia.run and are governed by those sites' own terms and privacy policies.
+  </p>
+
+  <h2>The name, mark and brand assets</h2>
+  <p>
+    The Apache-2.0 license covers the source code and does not grant trademark rights. You may use the exuvia name,
+    claw mark and files on the <a href={url("/brand/")}>brand page</a> to refer to exuvia in articles, talks,
+    documentation or integrations, provided you do not imply official endorsement or present a modified distribution
+    as the official exuvia release.
+  </p>
+
+  <h2>Privacy and security</h2>
+  <ul>
+    <li>How this website and the software handle data: <a href={url("/privacy/")}>privacy notice</a></li>
+    <li>How to report a security issue privately: <a href={url("/security/")}>security policy</a></li>
+    <li>How to reach the maintainers: <a href={url("/contact/")}>contact</a></li>
+  </ul>
+
+  <h2>Changes</h2>
+  <p>
+    Changes to these terms are recorded in the <a href={GITHUB} rel="noopener">repository history on GitHub</a>,
+    with the date at the top updated when the substance changes.
+  </p>
+</Plain>

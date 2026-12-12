@@ -10,19 +10,23 @@ import { GITHUB, PYPI } from "../lib/project";
       <a class="brand" href={url("/")}><Mark size={22} /><span>exuvia</span></a>
       <p>
         An open-source workbench for data work that is a graph of files. Released under the Apache-2.0
-        license.
+        license at <span class="mono">exuvia.run</span>.
       </p>
     </div>
     <nav aria-label="Docs">
       <h2>Learn</h2>
       <a href={url("/docs/getting-started/")}>Getting started</a>
-      <a href={url("/docs/nodes/")}>Nodes</a>
-      <a href={url("/docs/agent/")}>The agent</a>
+      <a href={url("/docs/nodes/")}>Nodes and Data</a>
       <a href={url("/docs/views/")}>Views</a>
+      <a href={url("/docs/agent/")}>The agent</a>
+      <a href={url("/docs/mcp/")}>MCP</a>
+      <a href={url("/docs/videos/")}>Videos</a>
     </nav>
     <nav aria-label="Operate">
       <h2>Run</h2>
       <a href={url("/docs/execution-model/")}>Execution model</a>
+      <a href={url("/docs/publishing/")}>Publishing</a>
+      <a href={url("/docs/hub/")}>Hub and sharing</a>
       <a href={url("/docs/deploying/")}>Deploying</a>
       <a href={url("/docs/http-api/")}>HTTP API</a>
       <a href={url("/docs/status/")}>Status</a>
@@ -32,11 +36,12 @@ import { GITHUB, PYPI } from "../lib/project";
       <a href={GITHUB} rel="noopener">Source on GitHub</a>
       <a href={PYPI} rel="noopener">exuvia on PyPI</a>
       <a href={url("/llms.txt")}>llms.txt for agents</a>
-      <a href={url("/brand/")}>Brand</a>
       <a href={url("/about/")}>About</a>
+      <a href={url("/contact/")}>Contact</a>
+      <a href={url("/brand/")}>Brand</a>
       <a href={url("/privacy/")}>Privacy</a>
       <a href={url("/security/")}>Security</a>
-      <a href="https://www.apache.org/licenses/LICENSE-2.0" rel="noopener">Apache-2.0 license</a>
+      <a href={url("/terms/")}>Terms</a>
     </nav>
   </div>
 </footer>

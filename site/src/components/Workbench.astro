@@ -1,15 +1,17 @@
 ---
 import { Image } from "astro:assets";
 import workbench from "../assets/shots/workbench.png";
+import dataTab from "../assets/shots/data-tab.png";
 import data from "../assets/shots/data.png";
 import notebook from "../assets/shots/notebook.png";
-import views from "../assets/shots/views.png";
 import agent from "../assets/shots/agent.png";
+import views from "../assets/shots/views.png";
+import timeline from "../assets/shots/timeline.png";
 import history from "../assets/shots/history.png";
 import share from "../assets/shots/share.png";
 
 // Real screenshots of `exuvia serve` on the example project (tools/capture.mjs),
-// shown in the app's own colours.
+// shown in the app's own colours. Clicking any screenshot opens it full-size.
 const tabs = [
   {
     id: "graph",
@@ -20,10 +22,18 @@ const tabs = [
       "The canvas is the project. Select a node to see its code, every run it has had, every version of its code, and its data: its chart over every row, whether there are ten or ten million.",
   },
   {
+    id: "sql",
+    label: "Data and SQL",
+    image: dataTab,
+    alt: "The project's Data tab: every table the graph builds down the left with row counts, a saved DuckDB SQL query named Volatility by sector joining rolling_vol and universe, and the query's rows underneath.",
+    caption:
+      "The Data tab lists every table the graph builds. Run DuckDB SQL across them, inspect a table's lineage and Parquet column stats, and promote any query straight into a node.",
+  },
+  {
     id: "data",
     label: "Ask the rows",
     image: data,
-    alt: "rolling_vol's Data tab after a filter in words: AAPL, MSFT and NVDA since July 2026. Under the box, the SQL condition the model wrote; the chart draws those three tickers since July, and the table holds 327 of 3,832 rows.",
+    alt: "rolling_vol's Data tab after a filter in words: AAPL, MSFT and NVDA since July 2026. Under the box, the SQL condition the model wrote; the chart draws those three tickers since July, and the table holds 345 of 3,880 rows.",
     caption:
       "Say which rows you want and the model writes the SQL condition, in plain sight under the box. Or type SQL, filter a column, sort, or brush the chart: each reads the whole output, not a preview.",
   },
@@ -39,7 +49,7 @@ const tabs = [
     id: "agent",
     label: "The agent at work",
     image: agent,
-    alt: "The workbench after an agent turn. The agent panel shows the request, its six tool calls folded under the last one, set_stage, then a summary: what drawdown reads, what it computes, its rows and its chart. The new drawdown node is selected in the Features stage, with its chart of each ticker's drawdown over its rows.",
+    alt: "The workbench after an agent turn. The agent panel shows the request, its tool calls folded under set_stage, then a summary: what drawdown reads, what it computes, its 4,040 rows and its chart. The new drawdown node is selected in the Features stage, with its chart of each ticker's drawdown over its rows.",
     caption:
       "Asked for a drawdown node, the agent wrote it, ran it, put it in its stage and said what it made. It is on the canvas with its chart.",
   },
@@ -50,6 +60,14 @@ const tabs = [
     alt: "A view named Volatility board: three summary tiles, a table of sectors ranked by average volatility, and a line chart for the selected sector.",
     caption:
       "A view is your own React UI over node outputs. It runs in a sandboxed frame and can read only the nodes it names.",
+  },
+  {
+    id: "timeline",
+    label: "Timeline",
+    image: timeline,
+    alt: "The Timeline tab: vol_alerts posted a Markdown finding that a ticker crossed 40% annualized volatility, with the Volatility board view embedded underneath, pinned to the outputs and view code from that run.",
+    caption:
+      "Nodes post what a run found with exuvia.post. Each post pins its view to the exact outputs and view code from that run, so last month's briefing still shows last month's board.",
   },
   {
     id: "history",
@@ -76,7 +94,8 @@ const tabs = [
       <h2>One command opens the workbench</h2>
       <p>
         <code>exuvia serve</code> starts the UI, the API and the scheduler on your machine. These are screenshots of
-        it running the example project, and of a hub serving it to a team.
+        it running the example project, and of a hub serving it to a team. Select any screenshot to inspect it full
+        size.
       </p>
     </header>
 
@@ -100,7 +119,7 @@ const tabs = [
       {
         tabs.map((tab, i) => (
           <figure role="tabpanel" id={`panel-${tab.id}`} aria-labelledby={`tab-${tab.id}`} hidden={i !== 0}>
-            <div class="frame">
+            <button type="button" class="frame" data-zoom-shot aria-label={`Inspect ${tab.label} screenshot full size`}>
               <Image
                 src={tab.image}
                 alt={tab.alt}
@@ -109,14 +128,56 @@ const tabs = [
                 loading="lazy"
                 quality={82}
               />
-            </div>
+            </button>
             <figcaption>{tab.caption}</figcaption>
           </figure>
         ))
       }
     </div>
   </div>
+
+  <dialog class="wb-lightbox" data-wb-lightbox aria-label="Screenshot">
+    <button type="button" class="wb-close" data-wb-close aria-label="Close">
+      <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" /></svg>
+    </button>
+    <figure>
+      <img data-wb-img alt="" />
+      <figcaption data-wb-caption></figcaption>
+    </figure>
+  </dialog>
 </section>
+
+<script>
+  const lightbox = document.querySelector<HTMLDialogElement>("[data-wb-lightbox]");
+  if (lightbox) {
+    const img = lightbox.querySelector<HTMLImageElement>("[data-wb-img]")!;
+    const caption = lightbox.querySelector<HTMLElement>("[data-wb-caption]")!;
+    let opener: HTMLButtonElement | undefined;
+
+    for (const btn of document.querySelectorAll<HTMLButtonElement>("[data-zoom-shot]")) {
+      btn.addEventListener("click", () => {
+        const thumb = btn.querySelector("img");
+        if (!thumb) return;
+        img.src = thumb.currentSrc || thumb.src;
+        img.alt = thumb.alt;
+        const text = btn.closest("figure")?.querySelector("figcaption")?.textContent ?? "";
+        caption.textContent = text;
+        caption.hidden = !text;
+        lightbox.setAttribute("aria-label", thumb.alt || "Screenshot");
+        opener = btn;
+        lightbox.showModal();
+      });
+    }
+
+    lightbox.addEventListener("click", (e) => {
+      if (!(e.target as HTMLElement).closest("figcaption")) lightbox.close();
+    });
+    lightbox.addEventListener("close", () => {
+      opener?.focus();
+      opener = undefined;
+    });
+  }
+</script>
 
 <style>
   .workbench {
@@ -148,14 +209,15 @@ const tabs = [
   }
   /* Tabs as the app's segmented control: the selected one is in the accent. */
   [role="tab"] {
-    padding: 0.35rem 1rem 0.4rem;
+    padding: 0.35rem 0.95rem 0.4rem;
     border: var(--border-strong);
     border-radius: 0.45rem;
     background: transparent;
     color: var(--text);
-    font-size: 1.05rem;
+    font-size: 1.02rem;
     font-weight: 600;
     cursor: pointer;
+    transition: background 0.12s, border-color 0.12s;
   }
   [role="tab"]:hover {
     background: var(--panel);
@@ -169,10 +231,19 @@ const tabs = [
     margin: 1rem 0 0;
   }
   .frame {
+    display: block;
+    width: 100%;
+    padding: 0;
     border: var(--border-strong);
     border-radius: 0.6rem;
     overflow: hidden;
     background: var(--bg-deep);
+    cursor: zoom-in;
+    transition: border-color 0.15s;
+  }
+  .frame:hover,
+  .frame:focus-visible {
+    border-color: var(--accent);
   }
   .frame :global(img) {
     display: block;
@@ -184,5 +255,78 @@ const tabs = [
     margin-top: 0.9rem;
     color: var(--muted);
   }
-</style>
 
+  .wb-lightbox {
+    width: 100vw;
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    margin: 0;
+    padding: clamp(1rem, 3vw, 2.5rem);
+    border: 0;
+    background: transparent;
+    color: var(--text);
+  }
+  :global(html:has(.wb-lightbox[open])) {
+    overflow: hidden;
+  }
+  .wb-lightbox[open] {
+    display: grid;
+    place-items: center;
+  }
+  .wb-lightbox::backdrop {
+    background: rgb(5 6 8 / 0.94);
+    backdrop-filter: blur(6px);
+  }
+  .wb-lightbox figure {
+    display: grid;
+    justify-items: center;
+    gap: 0.75rem;
+    max-width: 100%;
+    max-height: 100%;
+    margin: 0;
+  }
+  .wb-lightbox img {
+    display: block;
+    max-width: 100%;
+    max-height: calc(100dvh - clamp(2rem, 6vw, 5rem) - 3.5rem);
+    width: auto;
+    height: auto;
+    border: var(--border-strong);
+    border-radius: 0.5rem;
+    background: var(--bg-deep);
+    cursor: zoom-out;
+  }
+  .wb-lightbox figcaption {
+    max-width: 60rem;
+    margin-top: 0;
+    color: var(--muted);
+    font-size: 1rem;
+    line-height: 1.45;
+    text-align: center;
+  }
+  .wb-close {
+    position: fixed;
+    top: 0.75rem;
+    right: 0.75rem;
+    display: grid;
+    place-items: center;
+    width: 2.5rem;
+    height: 2.5rem;
+    padding: 0;
+    border: var(--border-strong);
+    border-radius: 0.45rem;
+    background: var(--panel);
+    color: var(--text);
+    cursor: pointer;
+  }
+  .wb-close:hover {
+    background: var(--panel-2);
+  }
+  .wb-close svg {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+    stroke-linecap: round;
+  }
+</style>

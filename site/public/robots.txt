@@ -1,5 +1,7 @@
 User-agent: *
 Allow: /
 
+Sitemap: https://exuvia.run/sitemap.xml
+
 # For language models: /llms.txt indexes the docs as Markdown, and
 # /llms-full.txt is every docs page in one file.
