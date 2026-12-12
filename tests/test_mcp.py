@@ -564,6 +564,108 @@ def test_mcp_over_http_works_as_the_agent_tokens_owner(tmp_path, monkeypatch):
         thread.join(timeout=10)
 
 
+# -- the links MCP gives agents: EXUVIA_PUBLIC_URL, else the request's address ----
+
+
+def rpc(client, path: str, method: str, params: dict, headers: dict | None = None, token: str | None = "s3cret") -> dict:
+    """One JSON-RPC request to a stateless /mcp, through a TestClient: plain
+    http, as a proxy that drops X-Forwarded-Proto hands it on."""
+    auth = {"Authorization": f"Bearer {token}"} if token else {}
+    r = client.post(path, json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, headers={
+        "Accept": "application/json, text/event-stream", **auth, **(headers or {})})
+    assert r.status_code == 200, r.text
+    [data] = [line[len("data:"):] for line in r.text.splitlines() if line.startswith("data:")]
+    return json.loads(data)["result"]
+
+
+def mcp_init(client, path: str, headers: dict | None = None) -> str:
+    return rpc(client, path, "initialize", {
+        "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}, headers)["instructions"]
+
+
+def mcp_call(client, path: str, name: str, args: dict, headers: dict | None = None, token: str | None = "s3cret") -> dict:
+    out = rpc(client, path, "tools/call", {"name": name, "arguments": args}, headers, token)
+    assert not out.get("isError"), out
+    return json.loads("".join(c["text"] for c in out["content"]))
+
+
+@pytest.fixture
+def a_hub(tmp_path, monkeypatch):
+    from exuvia.server import create_hub_app
+
+    monkeypatch.setenv("EXUVIA_API_TOKEN", "s3cret")
+    monkeypatch.delenv("EXUVIA_PUBLIC_URL", raising=False)
+    return create_hub_app(tmp_path / "hub")
+
+
+def test_mcp_links_use_the_public_url_behind_a_plain_http_proxy(a_hub, monkeypatch):
+    """#521: a proxy in front speaks plain http to the hub and drops
+    X-Forwarded-Proto; EXUVIA_PUBLIC_URL still makes every link https, as
+    in emails."""
+    monkeypatch.setenv("EXUVIA_PUBLIC_URL", " https://exuvia.example.com/ ")
+    pub = "https://exuvia.example.com"
+    with TestClient(a_hub) as hub:  # http://testserver, no X-Forwarded-Proto
+        assert f"An exuvia hub at {pub}: " in mcp_init(hub, "/mcp")
+        assert "testserver" not in mcp_init(hub, "/mcp")
+        made = mcp_call(hub, "/mcp", "create_project", {"id": "books", "name": "Books"})
+        assert made["workbench"] == f"{pub}/p/books/"
+        confirmed = mcp_call(hub, "/mcp", "confirm_project", {"project": "books"})
+        assert confirmed["workbench"] == f"{pub}/p/books/"
+        asked = mcp_call(hub, "/mcp", "request_secret", {"project": "books", "name": "HUB_KEY", "reason": "x"})
+        assert asked["workbench"] == f"{pub}/p/books/#env=HUB_KEY"
+        assert asked["terminal"] == f"exuvia env set HUB_KEY --url {pub}/p/books"
+        # The project's own endpoint, with and without the trailing slash some clients add.
+        for path in ("/p/books/mcp", "/p/books/mcp/"):
+            asked = mcp_call(hub, path, "request_secret", {"name": "API_KEY", "reason": "x"})
+            assert asked["workbench"] == f"{pub}/p/books/#env=API_KEY", path
+            assert asked["terminal"] == f"exuvia env set API_KEY --url {pub}/p/books", path
+
+
+def test_mcp_links_use_the_public_url_on_exuvia_serve(tmp_path, monkeypatch):
+    monkeypatch.setenv("EXUVIA_API_TOKEN", "s3cret")
+    monkeypatch.setenv("EXUVIA_PUBLIC_URL", "https://bench.example.com")
+    with TestClient(create_app(project(tmp_path))) as client:
+        asked = mcp_call(client, "/mcp", "request_secret", {"name": "API_KEY", "reason": "x"})
+    assert asked["workbench"] == "https://bench.example.com/#env=API_KEY"
+    assert asked["terminal"] == "exuvia env set API_KEY --url https://bench.example.com"
+
+
+def test_mcp_links_follow_a_path_in_the_public_url_once(a_hub, monkeypatch):
+    """Mounted at /exuvia (uvicorn --root-path, which puts the prefix in the
+    path too) with EXUVIA_PUBLIC_URL=https://x.example/exuvia: the prefix
+    appears once, as in emails (mail.project_link)."""
+    monkeypatch.setenv("EXUVIA_PUBLIC_URL", "https://x.example/exuvia/")
+    with TestClient(a_hub, root_path="/exuvia") as hub:
+        assert "An exuvia hub at https://x.example/exuvia: " in mcp_init(hub, "/exuvia/mcp")
+        made = mcp_call(hub, "/exuvia/mcp", "create_project", {"id": "books"})
+        assert made["workbench"] == "https://x.example/exuvia/p/books/"
+        asked = mcp_call(hub, "/exuvia/p/books/mcp", "request_secret", {"name": "API_KEY", "reason": "x"})
+        assert asked["workbench"] == "https://x.example/exuvia/p/books/#env=API_KEY"
+
+
+def test_without_a_public_url_mcp_links_follow_the_request(a_hub):
+    """EXUVIA_PUBLIC_URL unset: the address the client used, as a TLS proxy
+    names it in X-Forwarded-Proto and X-Forwarded-Host."""
+    with TestClient(a_hub) as hub:
+        assert "An exuvia hub at http://testserver: " in mcp_init(hub, "/mcp")
+        tls = {"X-Forwarded-Proto": "https", "X-Forwarded-Host": "exuvia.example.com"}
+        assert "An exuvia hub at https://exuvia.example.com: " in mcp_init(hub, "/mcp", tls)
+        made = mcp_call(hub, "/mcp", "create_project", {"id": "books"}, tls)
+        assert made["workbench"] == "https://exuvia.example.com/p/books/"
+        asked = mcp_call(hub, "/p/books/mcp", "request_secret", {"name": "API_KEY", "reason": "x"}, tls)
+        assert asked["workbench"] == "https://exuvia.example.com/p/books/#env=API_KEY"
+        asked = mcp_call(hub, "/p/books/mcp", "request_secret", {"name": "API_KEY", "reason": "x"})
+        assert asked["workbench"] == "http://testserver/p/books/#env=API_KEY"
+
+
+def test_without_a_public_url_mcp_links_carry_the_mount_prefix_once(a_hub):
+    with TestClient(a_hub, root_path="/exuvia") as hub:
+        mcp_call(hub, "/exuvia/mcp", "create_project", {"id": "books"})
+        assert "An exuvia hub at http://testserver/exuvia: " in mcp_init(hub, "/exuvia/mcp")
+        asked = mcp_call(hub, "/exuvia/p/books/mcp", "request_secret", {"name": "API_KEY", "reason": "x"})
+        assert asked["workbench"] == "http://testserver/exuvia/p/books/#env=API_KEY"
+
+
 # -- request_secret: the value never passes through the client ----------------------
 
 @pytest.mark.parametrize("mode", ["auto", "legacy"])  # 2026-07-28 input_required / 2025-11-25 elicitation/create

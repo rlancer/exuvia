@@ -332,7 +332,7 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
 
     def unidentified(path: str) -> Any:
         if headers is not None:
-            why = (f"not signed in: exuvia expects the {headers.user_header} or {headers.email_header} "
+            why = (f"not signed in: exuvia expects the {' or '.join(headers.names)} "
                    "header from the sign-in proxy in front of it")
         else:
             assert oidc_cfg is not None

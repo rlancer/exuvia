@@ -95,6 +95,7 @@ def _smtp_login() -> dict[str, Any]:
 
 
 def _sign_in(auth_method: str) -> list[dict[str, Any]]:
+    from .auth import DEFAULT_EMAIL_HEADER, DEFAULT_USER_HEADER, distinct_headers
     from .sharing import new_project_general
     from .users import pinned_admins
 
@@ -121,7 +122,8 @@ def _sign_in(auth_method: str) -> list[dict[str, Any]]:
         _item("Admins always", "EXUVIA_ADMINS", ", ".join(admins) if admins else "nobody named",
               note="Always admins, and nobody can demote or disable them here."),
         _item("Identity headers", "EXUVIA_AUTH_USER_HEADER",
-              f"{_env('EXUVIA_AUTH_USER_HEADER') or 'X-Forwarded-User'} / {_env('EXUVIA_AUTH_EMAIL_HEADER') or 'X-Forwarded-Email'}"),
+              " / ".join(distinct_headers(_env("EXUVIA_AUTH_USER_HEADER") or DEFAULT_USER_HEADER,
+                                          _env("EXUVIA_AUTH_EMAIL_HEADER") or DEFAULT_EMAIL_HEADER))),
         _item("Proxies trusted for them", "EXUVIA_AUTH_TRUSTED_PROXIES", _env("EXUVIA_AUTH_TRUSTED_PROXIES") or "any peer"),
         _item("Browsers get the token", "EXUVIA_BROWSER_AUTH",
               "on every page load" if _env("EXUVIA_BROWSER_AUTH").lower() == "open" else "after entering it once"),
@@ -161,7 +163,7 @@ def _runs() -> list[dict[str, Any]]:
         _item("Address the browser opens", "EXUVIA_RENDER_SOURCE_URL",
               shown_url(render_source) if render_source else shown_url(public_url) if public_url else "not set",
               note="Where the browser reaches this server (defaults to EXUVIA_PUBLIC_URL)."),
-        _url("This server's address", "EXUVIA_PUBLIC_URL", "not set", "For links in failure reports and emails."),
+        _url("This server's address", "EXUVIA_PUBLIC_URL", "not set", "For links in failure reports, emails and what MCP tells agents."),
         _item("Views as apps at", "EXUVIA_APPS_DOMAIN",
               f"<name>.{_env('EXUVIA_APPS_DOMAIN').removeprefix('*.')}" if _env("EXUVIA_APPS_DOMAIN") else "the hub's own address only",
               note="Owners name a view's address in the Share dialog."),
