@@ -163,7 +163,7 @@ def _runs() -> list[dict[str, Any]]:
         _item("Address the browser opens", "EXUVIA_RENDER_SOURCE_URL",
               shown_url(render_source) if render_source else shown_url(public_url) if public_url else "not set",
               note="Where the browser reaches this server (defaults to EXUVIA_PUBLIC_URL)."),
-        _url("This server's address", "EXUVIA_PUBLIC_URL", "not set", "For links in failure reports and emails."),
+        _url("This server's address", "EXUVIA_PUBLIC_URL", "not set", "For links in failure reports, emails and what MCP tells agents."),
         _item("Views as apps at", "EXUVIA_APPS_DOMAIN",
               f"<name>.{_env('EXUVIA_APPS_DOMAIN').removeprefix('*.')}" if _env("EXUVIA_APPS_DOMAIN") else "the hub's own address only",
               note="Owners name a view's address in the Share dialog."),

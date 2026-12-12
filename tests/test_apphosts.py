@@ -184,6 +184,19 @@ def test_an_app_host_serves_its_view_and_the_projects_api(open_hub):
     assert on_app(hub, "/", host="board.other.example.com").status_code == 200  # the hub's home
 
 
+def test_mcp_on_an_app_host_links_to_the_hubs_own_address(open_hub):
+    """The workbench is not served on an app's host: the links MCP gives an
+    agent there go to the hub's address (EXUVIA_PUBLIC_URL), not the app's."""
+    from tests.test_mcp import mcp_call
+
+    hub = open_hub
+    assert hub.put("/api/projects/sales/apps/board", json={"view": "vol_board"}).status_code == 200
+    asked = mcp_call(hub, "/p/sales/mcp", "request_secret", {"name": "API_KEY", "reason": "x"},
+                     headers={"Host": APP_HOST}, token=None)
+    assert asked["workbench"] == "https://exuvia.example.com/p/sales/#env=API_KEY"
+    assert asked["terminal"] == "exuvia env set API_KEY --url https://exuvia.example.com/p/sales"
+
+
 def test_names_point_at_existing_views_and_belong_to_one_project(open_hub):
     hub = open_hub
     assert hub.put("/api/projects/sales/apps/board", json={"view": "nope"}).status_code == 404

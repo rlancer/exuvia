@@ -57,8 +57,8 @@ from .mcp_server import (
 # and so see the request's values (and its signed-in person, auth.py).
 _ctx: contextvars.ContextVar[Any] = contextvars.ContextVar("exuvia_mcp_ctx", default=None)
 _base_url: contextvars.ContextVar[str] = contextvars.ContextVar("exuvia_mcp_base_url", default="")
-# The workbench of the project an endpoint serves: the address the client
-# used, without the /mcp at its end (``<server>`` or ``<hub>/p/<project>``).
+# The workbench of the project an endpoint serves: the endpoint's address
+# (_base) without the /mcp at its end (``<server>`` or ``<hub>/p/<project>``).
 _workbench: contextvars.ContextVar[str] = contextvars.ContextVar("exuvia_mcp_workbench", default="")
 # The request's role in the project a /p/<id>/mcp request is about (sharing.py).
 _role: contextvars.ContextVar[str | None] = contextvars.ContextVar("exuvia_mcp_role", default="owner")
@@ -230,16 +230,36 @@ class HubLocalBackend(Backend):
         return ok, text
 
 
+def _route_path(scope: dict[str, Any]) -> str:
+    """The request's path within the app, without the prefix it is mounted
+    at: servers put ``root_path`` in front of ``path`` (uvicorn
+    ``--root-path``, a Starlette ``Mount``), older ones may not."""
+    path, root = scope.get("path", ""), scope.get("root_path", "")
+    if root and (path == root or path.startswith(root.rstrip("/") + "/")):
+        return path[len(root.rstrip("/")):]
+    return path
+
+
 def _base(scope: dict[str, Any]) -> str:
-    """The address the client used, for links in what the agent is told.
-    Behind a TLS proxy uvicorn may see plain http: X-Forwarded-Proto says
-    otherwise. Only text for the agent, so an untrusted header can't do harm."""
+    """The hub's (or server's) address, for links in what the agent is told:
+    ``EXUVIA_PUBLIC_URL`` when it is set, as in emails and failure reports
+    (a path in it is where the app is mounted, so ``/p/<project>/`` goes
+    after it). Unset, the address the client used: behind a TLS proxy
+    uvicorn may see plain http, so X-Forwarded-Proto and X-Forwarded-Host
+    say otherwise, and the prefix the app is mounted at (``root_path``)
+    follows. A proxy that drops those headers needs EXUVIA_PUBLIC_URL. Only
+    text for the agent, so an untrusted header can't do harm."""
+    from .mail import public_url
+
+    public = public_url()
+    if public:
+        return public
     headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
     scheme = headers.get("x-forwarded-proto", "").split(",")[0].strip() or scope.get("scheme", "http")
     host = headers.get("x-forwarded-host", "").split(",")[0].strip() or headers.get("host", "")
     if not host and scope.get("server"):
         host = "%s:%s" % scope["server"]
-    return f"{scheme}://{host}"
+    return f"{scheme}://{host}{scope.get('root_path', '').rstrip('/')}"
 
 
 class McpEndpoint:
@@ -281,9 +301,9 @@ class McpEndpoint:
             if isinstance(ctx, JSONResponse):
                 await ctx(scope, receive, send)
                 return
-        ctx_token, url_token = _ctx.set(ctx), _base_url.set(_base(scope))
-        path = (scope.get("root_path", "") + scope.get("path", "")).rstrip("/")
-        bench_token = _workbench.set(_base(scope) + path.removesuffix("/mcp"))
+        base = _base(scope)
+        ctx_token, url_token = _ctx.set(ctx), _base_url.set(base)
+        bench_token = _workbench.set(base + _route_path(scope).rstrip("/").removesuffix("/mcp"))
         role_token = _role.set(self.role(scope) if self.role is not None else "owner")
         try:
             await self.manager.handle_request(scope, receive, send)
