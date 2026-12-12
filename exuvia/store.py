@@ -273,6 +273,23 @@ RUN_COLS = (
     "artifact_id,kind,rows,error,params,params_key,started_by,started_by_user,version,partition_by,unique_key,emails,cascade_from"
 )
 
+# Every runs column except ``project`` and ``log``: for status, output views and
+# listings that never read the (potentially large) run log.
+RUN_NO_LOG_COLS = (
+    "id,node,batch_id,trigger,status,queued_at,started_at,finished_at,"
+    "code_hash,inputs,artifact_id,artifact_path,kind,rows,schema,error,"
+    "params,params_key,started_by,started_by_user,version,partition_by,"
+    "unique_key,logic_hash,emails,cascade_from"
+)
+
+_LAST_RUN_COLS = "id,status,trigger,queued_at,started_at,finished_at,error,rows,params,params_key"
+_LAST_ATTEMPT_WHERE = (
+    "status in ('success','failed') and not (status='failed' and error='cancelled' and started_at is null)"
+)
+# Pairs per batched lookup: 200 pairs = 400 bind parameters, well under SQLite's
+# and Postgres's parameter limits while keeping large projects to a few queries.
+_BATCH_CHUNK = 200
+
 # One changed file for ``Store.record_code``: (path, node, view, hash,
 # source). ``node`` / ``view`` name the node or view the file belongs to (or
 # None); hash and source are None for a deletion.
@@ -584,15 +601,38 @@ class Store:
         )
         return [_row(r) for r in rows]
 
-    def last_success(self, node: str, params_key: str = "") -> dict[str, Any] | None:
+    def last_success(self, node: str, params_key: str = "", *, include_log: bool = True) -> dict[str, Any] | None:
         # The newest is picked by id first: sorting whole rows would carry
         # every candidate's log through the sort (status() asks per node).
+        cols = "*" if include_log else RUN_NO_LOG_COLS
         rows = self._q(
-            "select * from runs where project=? and id=(select id from runs where project=? and node=? "
+            f"select {cols} from runs where project=? and id=(select id from runs where project=? and node=? "
             "and params_key=? and status='success' order by finished_at desc limit 1)",
             (self.scope, self.scope, node, params_key),
         )
         return _row(rows[0]) if rows else None
+
+    def last_successes(self, pairs: Iterable[tuple[str, str]]) -> dict[tuple[str, str], dict[str, Any]]:
+        """The latest successful run (without ``log``) for each ``(node, params_key)``
+        in ``pairs``, using ``runs_success`` per pair in one query per chunk."""
+        unique = list(dict.fromkeys(pairs))
+        out: dict[tuple[str, str], dict[str, Any]] = {}
+        for i in range(0, len(unique), _BATCH_CHUNK):
+            chunk = unique[i : i + _BATCH_CHUNK]
+            values = ", ".join("(cast(? as text), cast(? as text))" for _ in chunk)
+            flat = [x for pair in chunk for x in pair]
+            rows = self._q(
+                f"with wanted(node, params_key) as (values {values}) "
+                f"select {RUN_NO_LOG_COLS} from runs where project=? and id in ("
+                "select (select r.id from runs r where r.project=? and r.node=wanted.node "
+                "and r.params_key=wanted.params_key and r.status='success' "
+                "order by r.finished_at desc limit 1) from wanted)",
+                (*flat, self.scope, self.scope),
+            )
+            for r in rows:
+                d = _row(r)
+                out[(d["node"], d["params_key"])] = d
+        return out
 
     def run_with_artifact(self, node: str, artifact_id: str) -> dict[str, Any] | None:
         """The latest successful run of ``node`` whose output is ``artifact_id``."""
@@ -605,21 +645,63 @@ class Store:
 
     def last_run(self, node: str, params_key: str = "") -> dict[str, Any] | None:
         rows = self._q(
-            "select id,status,trigger,queued_at,started_at,finished_at,error,rows,params,params_key "
+            f"select {_LAST_RUN_COLS} "
             "from runs where project=? and node=? and params_key=? order by queued_at desc limit 1",
             (self.scope, node, params_key),
         )
         return _row(rows[0]) if rows else None
 
+    def last_runs(self, pairs: Iterable[tuple[str, str]]) -> dict[tuple[str, str], dict[str, Any]]:
+        """``last_run`` for each ``(node, params_key)`` in ``pairs``, using
+        ``runs_node_key`` per pair in one query per chunk."""
+        unique = list(dict.fromkeys(pairs))
+        out: dict[tuple[str, str], dict[str, Any]] = {}
+        for i in range(0, len(unique), _BATCH_CHUNK):
+            chunk = unique[i : i + _BATCH_CHUNK]
+            values = ", ".join("(cast(? as text), cast(? as text))" for _ in chunk)
+            flat = [x for pair in chunk for x in pair]
+            rows = self._q(
+                f"with wanted(node, params_key) as (values {values}) "
+                f"select node, {_LAST_RUN_COLS} from runs where project=? and id in ("
+                "select (select r.id from runs r where r.project=? and r.node=wanted.node "
+                "and r.params_key=wanted.params_key order by r.queued_at desc limit 1) from wanted)",
+                (*flat, self.scope, self.scope),
+            )
+            for r in rows:
+                d = _row(r)
+                node = d.pop("node")
+                out[(node, d["params_key"])] = d
+        return out
+
     def last_by_trigger(self, node: str, trigger: str) -> dict[str, Any] | None:
         """The latest run of ``node`` that ``trigger`` started (``schedule``,
         ``live``, ...), for any parameter set."""
         rows = self._q(
-            "select id,status,trigger,queued_at,started_at,finished_at,error,rows,params,params_key "
+            f"select {_LAST_RUN_COLS} "
             "from runs where project=? and node=? and trigger=? order by queued_at desc limit 1",
             (self.scope, node, trigger),
         )
         return _row(rows[0]) if rows else None
+
+    def last_by_triggers(self, nodes: Iterable[str], trigger: str) -> dict[str, dict[str, Any]]:
+        """``last_by_trigger`` for each node in ``nodes``, in one query per chunk."""
+        unique = list(dict.fromkeys(nodes))
+        out: dict[str, dict[str, Any]] = {}
+        for i in range(0, len(unique), _BATCH_CHUNK):
+            chunk = unique[i : i + _BATCH_CHUNK]
+            values = ", ".join("(cast(? as text))" for _ in chunk)
+            rows = self._q(
+                f"with wanted(node) as (values {values}) "
+                f"select node, {_LAST_RUN_COLS} from runs where project=? and id in ("
+                "select (select r.id from runs r where r.project=? and r.node=wanted.node "
+                "and r.trigger=? order by r.queued_at desc limit 1) from wanted)",
+                (*chunk, self.scope, self.scope, trigger),
+            )
+            for r in rows:
+                d = _row(r)
+                node = d.pop("node")
+                out[node] = d
+        return out
 
     def last_attempt(self, node: str, params_key: str = "") -> dict[str, Any] | None:
         """The latest run that executed the node's code: one that succeeded or
@@ -627,12 +709,35 @@ class Store:
         cancelled before they started didn't try, so they say nothing about
         whether the node works."""
         rows = self._q(
-            "select id,status,queued_at,error from runs where project=? and node=? and params_key=? "
-            "and status in ('success','failed') and not (status='failed' and error='cancelled' and started_at is null) "
+            f"select id,status,queued_at,error from runs where project=? and node=? and params_key=? "
+            f"and {_LAST_ATTEMPT_WHERE} "
             "order by queued_at desc limit 1",
             (self.scope, node, params_key),
         )
         return _row(rows[0]) if rows else None
+
+    def last_attempts(self, pairs: Iterable[tuple[str, str]]) -> dict[tuple[str, str], dict[str, Any]]:
+        """``last_attempt`` for each ``(node, params_key)`` in ``pairs``, using
+        ``runs_node_key`` per pair in one query per chunk."""
+        unique = list(dict.fromkeys(pairs))
+        out: dict[tuple[str, str], dict[str, Any]] = {}
+        for i in range(0, len(unique), _BATCH_CHUNK):
+            chunk = unique[i : i + _BATCH_CHUNK]
+            values = ", ".join("(cast(? as text), cast(? as text))" for _ in chunk)
+            flat = [x for pair in chunk for x in pair]
+            rows = self._q(
+                f"with wanted(node, params_key) as (values {values}) "
+                "select node, params_key, id, status, queued_at, error from runs where project=? and id in ("
+                "select (select r.id from runs r where r.project=? and r.node=wanted.node "
+                f"and r.params_key=wanted.params_key and {_LAST_ATTEMPT_WHERE} "
+                "order by r.queued_at desc limit 1) from wanted)",
+                (*flat, self.scope, self.scope),
+            )
+            for r in rows:
+                d = _row(r)
+                key = (d.pop("node"), d.pop("params_key"))
+                out[key] = d
+        return out
 
     def history(self, node: str, limit: int = 400, until: float | None = None) -> list[dict[str, Any]]:
         """The current output of ``node`` for every parameter set it has run
@@ -792,10 +897,10 @@ class Store:
 
     def counts(self) -> dict[str, int]:
         """How many rows this project has in each table that grows with use."""
-        out = {}
-        for table in ("runs", "code_revisions", "code_blobs", "agent_sessions", "output_partitions", "output_files"):
-            out[table] = int(self._q(f"select count(*) as n from {table} where project=?", (self.scope,))[0]["n"])
-        return out
+        tables = ("runs", "code_revisions", "code_blobs", "agent_sessions", "output_partitions", "output_files")
+        selects = ", ".join(f"(select count(*) from {t} where project=?) as {t}" for t in tables)
+        (row,) = self._q(f"select {selects}", (self.scope,) * len(tables))
+        return {t: int(row[t]) for t in tables}
 
     def run_counts(self) -> dict[str, int]:
         """How many runs each node has had, by node."""
@@ -1291,7 +1396,13 @@ class Store:
         )
 
     def code_tag(self, name: str) -> dict[str, Any] | None:
-        return next((t for t in self.code_tags() if t["name"] == name), None)
+        rows = self._q(
+            "select t.name, t.revision, t.message, t.author, t.author_user, t.created_at, r.saved_at "
+            "from code_tags t left join code_revisions r on r.project = t.project and r.id = t.revision "
+            "where t.project=? and t.name=?",
+            (self.scope, name),
+        )
+        return rows[0] if rows else None
 
     def delete_tag(self, name: str) -> bool:
         had = bool(self._q("select 1 from code_tags where project=? and name=?", (self.scope, name)))

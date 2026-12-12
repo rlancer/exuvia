@@ -141,8 +141,18 @@ class Writer:
         self.con = duckdb.connect(config={"autoinstall_known_extensions": False, "autoload_known_extensions": False})
         self.created: set[str] = set()  # files this writer made that did not exist before
 
+    def close(self) -> None:
+        self.con.close()
+
+    def __enter__(self) -> "Writer":
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        self.close()
+
     def _keep(self, tmp: Path) -> str:
-        digest = hashlib.sha256(tmp.read_bytes()).hexdigest()[:16]
+        with open(tmp, "rb") as f:
+            digest = hashlib.file_digest(f, "sha256").hexdigest()[:16]
         final = self.out_dir / f"{digest}.parquet"
         rel = self.rel(final)
         if final.exists():

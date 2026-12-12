@@ -80,19 +80,21 @@ def check(con: Any, table: str, key: list[str], *, what: str = "the table the no
             f"the node's key is ({', '.join(key)}), but {what} has no "
             f"{', '.join(f'`{m}`' for m in missing)} column (it has {', '.join(cols) or 'none'})"
         )
-    for k in key:
-        (nulls,) = con.execute(f"select count(*) from {table} where {_ident(k)} is null").fetchone() or (0,)
+    null_counts = ", ".join(f"count(*) filter (where {_ident(k)} is null)" for k in key)
+    cols_sql = ", ".join(_ident(k) for k in key)
+    row = con.execute(
+        f"select {null_counts}, count(*) - count(distinct ({cols_sql})) from {table}"
+    ).fetchone()
+    if row is None:
+        return 0
+    for k, nulls in zip(key, row[:-1], strict=True):
         if nulls:
             some = "1 row" if nulls == 1 else f"{nulls} rows"
             raise KeyViolation(
                 f"{some} in {what} {'has' if nulls == 1 else 'have'} no `{k}`: "
                 f"every row needs a value in each key column ({', '.join(key)})"
             )
-    cols_sql = ", ".join(_ident(k) for k in key)
-    (extra,) = con.execute(
-        f"select count(*) - count(distinct ({cols_sql})) from {table}"
-    ).fetchone() or (0,)
-    return int(extra)
+    return int(row[-1])
 
 
 def duplicates_error(con: Any, table: str, key: list[str], extra: int, *, what: str = "the table the node returned") -> KeyViolation:
@@ -146,11 +148,11 @@ def enforce_file(path: str, key: list[str], on_duplicate: str) -> tuple[str, str
         os.close(fd)
         tmp = Path(name)
         try:
-            con.execute(
+            (rows,) = con.execute(
                 f"copy ({keep_last_sql(read_numbered(path), key)}) to {_lit(str(tmp))} ({DUCKDB_PARQUET})"
-            )
-            (rows,) = con.execute(f"select count(*) from read_parquet({_lit(str(tmp))})").fetchone() or (0,)
-            digest = hashlib.sha256(tmp.read_bytes()).hexdigest()[:16]
+            ).fetchone() or (0,)
+            with open(tmp, "rb") as f:
+                digest = hashlib.file_digest(f, "sha256").hexdigest()[:16]
             final = out_dir / f"{digest}.parquet"
             if final.exists():
                 tmp.unlink()

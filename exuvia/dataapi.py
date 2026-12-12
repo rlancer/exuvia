@@ -621,9 +621,11 @@ def describe(ws: Workspace, pid: str) -> list[dict[str, Any]]:
         resolved = ws.resolve_params(None)
     except ValueError:
         resolved = {}
+    node_keys = {name: ws.node_params(name, resolved)[1] for name in ws.graph.nodes}
+    successes = ws.store.last_successes(node_keys.items())
     out = []
     for name, node in ws.graph.nodes.items():
-        ls = ws.store.last_success(name, ws.node_params(name, resolved)[1])
+        ls = successes.get((name, node_keys[name]))
         kind = ls["kind"] if ls else None
         item: dict[str, Any] = {
             "name": name,
@@ -709,7 +711,7 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
         if hit and hit[0] == stamp and time.monotonic() - hit[1] < CACHE_TTL:
             return hit[2]
         now = time.monotonic()
-        ls = ws.store.last_success(node, ws.node_params(node, resolved)[1])
+        ls = ws.store.last_success(node, ws.node_params(node, resolved)[1], include_log=False)
         out = ls and [ls.get("id"), ls.get("artifact_id"), ls.get("version")]
         if len(output_runs) > 4096:
             output_runs.clear()

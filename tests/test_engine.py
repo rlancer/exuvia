@@ -499,3 +499,141 @@ def test_json_output_nan_is_null_even_when_stored_before(tmp_path):
     # An output written before NaN became null still reads as null.
     path.write_text('{"mean": NaN, "n": 0, "hi": Infinity, "name": "NaN"}')
     assert ws.preview("cfg")["value"] == want
+
+
+def test_status_batches_store_queries_and_chunks(tmp_path, monkeypatch):
+    import exuvia.store as store_mod
+
+    n = 15
+    for i in range(n):
+        py(tmp_path, f"n{i}", kw='schedule="0 9 * * 1-5"' if i < 4 else "")
+    py(tmp_path, "broken", body="raise ValueError('boom')")
+    py(tmp_path, "unrun")
+    ws = Workspace(tmp_path)
+    fake_executor(ws)
+    run(ws, [f"n{i}" for i in range(n)])
+    # Record a failed attempt on `broken` directly so the test stays fast.
+    rid = ws.store.create_run("broken", "b1", "manual", {}, "", None, None)
+    ws.store.update_run(rid, status="failed", error="boom", started_at=time.time(), finished_at=time.time())
+    # Give every successful run a large log to ensure status() never selects it.
+    for i in range(n):
+        ls = ws.store.last_success(f"n{i}")
+        assert ls is not None
+        ws.store.append_log(ls["id"], "x" * 10_000)
+
+    sqls: list[str] = []
+    real_query = ws.store.db.query
+    monkeypatch.setattr(ws.store.db, "query", lambda sql, args=(): sqls.append(sql) or real_query(sql, args))
+
+    st = ws.status()
+    assert len(sqls) <= 6, f"expected batched status queries, ran {len(sqls)}"
+    assert not any("select *" in s.lower() for s in sqls)
+    assert all(st[f"n{i}"]["state"] == "fresh" for i in range(n))
+    assert st["broken"]["state"] == "failed" and st["broken"]["reason"] == "boom"
+    assert st["unrun"]["state"] == "new"
+
+    # Batched lookups match single-node lookups, including across chunk boundaries.
+    monkeypatch.setattr(store_mod, "_BATCH_CHUNK", 4)
+    pairs = [(f"n{i}", "") for i in range(n)] + [("broken", ""), ("unrun", "")]
+    batch_s = ws.store.last_successes(pairs)
+    batch_r = ws.store.last_runs(pairs)
+    batch_a = ws.store.last_attempts(pairs)
+    for name, key in pairs:
+        single_s = ws.store.last_success(name, key, include_log=False)
+        assert batch_s.get((name, key)) == single_s
+        assert batch_r.get((name, key)) == ws.store.last_run(name, key)
+        assert batch_a.get((name, key)) == ws.store.last_attempt(name, key)
+
+    # Single-query Store.counts() and direct Store.code_tag().
+    sqls.clear()
+    counts = ws.store.counts()
+    assert len(sqls) == 1 and counts["runs"] >= n + 1
+    ws.create_tag("v1", "first")
+    ws.create_tag("v2", "second")
+    assert ws.store.code_tag("v1")["message"] == "first"
+    assert ws.store.code_tag("missing") is None
+
+
+def test_project_load_parses_each_python_file_once(tmp_path, monkeypatch):
+    import ast
+
+    (tmp_path / "lib").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "lib" / "math_util.py").write_text('"""Helper doc."""\nSCALE = 2\n', encoding="utf-8")
+    for i in range(5):
+        write(
+            tmp_path,
+            f"n{i}.py",
+            f'"""Node {i} doc."""\nimport exuvia\nfrom lib.math_util import SCALE\n\n@exuvia.node()\ndef n{i}():\n    return SCALE + {i}\n',
+        )
+    write(tmp_path, "summary.sql", "-- Summary\nselect * from n0\n")
+
+    parses = 0
+    real_parse = ast.parse
+
+    def counting_parse(*args, **kwargs):
+        nonlocal parses
+        parses += 1
+        return real_parse(*args, **kwargs)
+
+    monkeypatch.setattr(ast, "parse", counting_parse)
+    g = Project(tmp_path).load()
+    # 5 Python nodes + 1 helper = 6 files parsed once each (was 3-4x per node).
+    assert parses == 6
+    assert g.nodes["n0"].helpers == ["lib/math_util.py"]
+    assert g.nodes["summary"].deps == ["n0"]
+    # Editing only the helper docstring keeps logic_hash unchanged and changes code_hash.
+    before_code, before_logic = g.nodes["n0"].code_hash, g.nodes["n0"].logic_hash
+    (tmp_path / "lib" / "math_util.py").write_text('"""Updated helper doc."""\nSCALE = 2\n', encoding="utf-8")
+    g2 = Project(tmp_path).load()
+    assert g2.nodes["n0"].code_hash != before_code
+    assert g2.nodes["n0"].logic_hash == before_logic
+
+
+def test_queries_and_previews_close_duckdb_connections(tmp_path, monkeypatch):
+    import duckdb
+    import exuvia.outputs as outputs_mod
+
+    py(tmp_path, "a", body="return pd.DataFrame({'x': [1, 2]})")
+    ws = Workspace(tmp_path)
+    run(ws, ["a"])
+
+    opened = 0
+    closed = 0
+
+    class Tracked:
+        def __init__(self, inner):
+            self._inner = inner
+            self._closed = False
+
+        def close(self):
+            nonlocal closed
+            if not self._closed:
+                self._closed = True
+                closed += 1
+            return self._inner.close()
+
+        def __getattr__(self, name):
+            return getattr(self._inner, name)
+
+    real_reader = outputs_mod.reader
+    real_outputs_db = ws._outputs_db
+
+    def tracked_reader():
+        nonlocal opened
+        opened += 1
+        return Tracked(real_reader())
+
+    def tracked_outputs_db(*args, **kwargs):
+        nonlocal opened
+        opened += 1
+        return Tracked(real_outputs_db(*args, **kwargs))
+
+    monkeypatch.setattr(outputs_mod, "reader", tracked_reader)
+    monkeypatch.setattr(ws, "_outputs_db", tracked_outputs_db)
+
+    assert ws.preview("a")["rows"] == [[1], [2]]
+    assert ws.query("select count(*) from a")["rows"] == [[2]]
+    with pytest.raises(duckdb.CatalogException):
+        ws.query_arrow("select * from does_not_exist")
+    assert opened == 3 and closed == 3
+
