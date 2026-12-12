@@ -13,8 +13,8 @@ export const PYPI = "https://pypi.org/project/exuvia/";
 export const RAW = "https://raw.githubusercontent.com/rlancer/exuvia/main";
 
 export const SUMMARY =
-  "exuvia turns an analysis into a graph of plain Python and SQL files, with per-node schedules, " +
-  "stored outputs and an AI agent that works on the graph with you.";
+  "exuvia is an open-source AI data app development platform: plain Python and SQL pipelines, " +
+  "stored Parquet outputs, React views served as standalone apps, and AI agents that build and test them alongside you.";
 
 /** Where a security problem is reported privately: GitHub's private vulnerability reporting. */
 export const ADVISORY = `${GITHUB}/security/advisories/new`;

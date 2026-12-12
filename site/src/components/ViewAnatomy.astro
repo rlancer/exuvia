@@ -78,8 +78,8 @@ const notes = [
 
 <Anatomy
   id="views"
-  title="The interface is front-end code, not Python"
-  lede="In a notebook the UI is assembled from Python: widget calls, or HTML and JavaScript held in strings. In exuvia, Python and SQL compute, and the interface is a <b>view</b>: TypeScript, React and CSS in files of their own. This is the view in the screenshot above."
+  title="Ship React data apps with no backend to write"
+  lede="Python and SQL nodes compute and store the data. A <b>view</b> is the app you put on top: TypeScript, React and CSS in files of their own, compiled in the browser, sandboxed, and served standalone at its own hostname. This is the app in the screenshot above."
   files={[
     { name: "views/vol_board/view.json", ref: "a", html: manifest },
     { name: "views/vol_board/App.tsx (shortened)", html: app },
@@ -88,15 +88,16 @@ const notes = [
 >
   <div class="beyond">
     <p>
-      <b>Ask the agent for one.</b> It writes views with the same kind of tools it has for nodes, and what it writes
-      runs in the same sandbox.
+      <b>Built and tested by the agent.</b> The built-in agent and MCP clients write views, read their console,
+      take screenshots of them and click through their controls — all inside the same sandbox.
     </p>
     <p>
-      <b>Not a React app?</b> Outside the workbench the same outputs are plain HTTP: Arrow streams and Parquet
-      files, for an app in any language.
+      <b>Standalone apps, or your own stack.</b> Open any view full-screen at a hostname of its own with OIDC sign-in
+      and sharing, or query the same outputs over the read-only Data API in JSON, Arrow or Parquet.
     </p>
     <p class="links">
       <a href="/docs/views/">How views work</a>
+      <a href="/docs/hub/#apps-at-addresses-of-their-own">Views as standalone apps</a>
       <a href="/docs/http-api/#binary-data-arrow-and-parquet">Reading outputs over HTTP</a>
     </p>
   </div>
