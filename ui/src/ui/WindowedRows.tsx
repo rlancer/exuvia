@@ -139,8 +139,11 @@ export function WindowedRows<T>(props: {
   };
   // Focus coming in from outside onto the first or last row drawn, while rows are left out before or after
   // it, came by Tab from above the list or by Shift+Tab from below it (a dialog's focus going round): it
-  // belongs on the list's own first or last row, which is drawn and focused here at once.
-  const onFocus = (e: FocusEvent<HTMLDivElement>) => {
+  // belongs on the list's own first or last row, which is drawn and focused here at once. Taken as the focus
+  // goes down to the row, not as it comes back up: what takes focus in the row (a tooltip that opens) can
+  // have React draw at once, and with it a redraw still to come from a scroll, which drops the row, and a
+  // focus event from a row no longer drawn never comes back up to here (#496).
+  const onFocusCapture = (e: FocusEvent<HTMLDivElement>) => {
     const el = box.current;
     const rows = drawn();
     if (!windowed || !el || !scroller || !rows?.length || el.contains(e.relatedTarget as Node | null)) return;
@@ -161,7 +164,7 @@ export function WindowedRows<T>(props: {
     if (Object.keys(measured).some((k) => Math.abs(measured[k] - (sizes[k] ?? 0)) > 0.5)) setSizes((s) => ({ ...s, ...measured }));
   });
   return (
-    <div ref={box} onFocus={onFocus} onKeyDown={onKeyDown} {...stylex.props(props.xstyle)}>
+    <div ref={box} onFocusCapture={onFocusCapture} onKeyDown={onKeyDown} {...stylex.props(props.xstyle)}>
       {windowed && win.padTop > 0 && <div ref={top} {...stylex.props(spacer.height(win.padTop))} />}
       {props.wrap(shown.map((it, k) => props.row(it, { "aria-posinset": (windowed ? win.start : 0) + k + 1, "aria-setsize": items.length })))}
       {windowed && win.padBottom > 0 && <div ref={bottom} {...stylex.props(spacer.height(win.padBottom))} />}

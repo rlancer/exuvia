@@ -153,28 +153,39 @@ def open_page(page, url: str, scope: str) -> None:
 def press_tab(page, times: int, burst: int, back: bool = False) -> None:
     """Tab (Shift+Tab) `times` times, `burst` presses at a time sent back to back, each burst sent
     before the browser has answered any of it: far quicker than a scroll redraws the list."""
-    b = page.b
     for done in range(0, times, burst):
         sent = set()
         for _ in range(min(burst, times - done)):
-            for kind in ("rawKeyDown", "keyUp"):
-                sent.add(b.post("Input.dispatchKeyEvent", {
-                    "type": kind, "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9, "modifiers": 8 if back else 0,
-                }, page.session))
-        # Only a guard against a browser that stops answering: a burst is 2 x 4 x BURST_ROWS key
-        # events, each moving focus and a tooltip, and a loaded machine (two suites on 4 CPUs) took
-        # over 30 s for one.
-        deadline = time.monotonic() + PATIENCE
-        while sent:
-            try:
-                data = json.loads(b.ws.recv(timeout=max(0.01, deadline - time.monotonic())))
-            except TimeoutError:
-                raise AssertionError(f"the browser left {len(sent)} of a burst's key events unanswered for {PATIENCE} s") from None
-            if "error" in data:
-                raise AssertionError(data["error"])
-            sent.discard(data.get("id"))
-            if "method" in data:
-                b.events.append(data)
+            sent |= post_tab(page, back)
+        answered(page, sent)
+
+
+def post_tab(page, back: bool = False) -> set[int]:
+    """Tab (Shift+Tab) pressed once, not waited for: the ids of the key events sent."""
+    return {page.b.post("Input.dispatchKeyEvent", {
+        "type": kind, "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9, "modifiers": 8 if back else 0,
+    }, page.session) for kind in ("rawKeyDown", "keyUp")}
+
+
+def answered(page, sent: set[int]) -> None:
+    """Waits for the browser to answer each of the commands `sent`."""
+    b = page.b
+    # Only a guard against a browser that stops answering: a burst is 2 x 4 x BURST_ROWS key
+    # events, each moving focus and a tooltip, and a loaded machine (two suites on 4 CPUs) took
+    # over 30 s for one.
+    deadline = time.monotonic() + PATIENCE
+    while sent:
+        try:
+            data = json.loads(b.ws.recv(timeout=max(0.01, deadline - time.monotonic())))
+        except TimeoutError:
+            raise AssertionError(f"the browser left {len(sent)} of a burst's commands unanswered for {PATIENCE} s") from None
+        if "error" in data:
+            raise AssertionError(data["error"])
+        if "exceptionDetails" in data.get("result", {}):
+            raise AssertionError(data["result"]["exceptionDetails"])
+        sent.discard(data.get("id"))
+        if "method" in data:
+            b.events.append(data)
 
 
 def rested(page) -> list[str]:
@@ -271,3 +282,36 @@ def test_a_group_dialog_tabs_through_every_project(page, hub):
     check_places(page, "dialog[open]")
     tab_through(page, "dialog[open]")
 
+
+
+def test_shift_tab_onto_a_row_a_redraw_drops_reaches_the_last_row(page, hub):
+    """Shift+Tab from below the home list onto its last row drawn, while a scroll's redraw that leaves that row out
+    is still to come (#496). The row's tooltip opens as the row takes focus, and React draws it at once, the redraw
+    with it, before the focus reaches the list: the list still sends focus on to its own last row."""
+    base, _ = hub
+    find = f"{ROWS}({json.dumps('main')})"
+    for _ in range(3):
+        open_page(page, base + "/", "main")
+        # The first stop after the list, focused with the list left drawn from its top.
+        page.eval(f"""(() => {{
+          const r = {find};
+          const last = r.rows[r.rows.length - 1];
+          r.stops(document.querySelector('main')).find((s) => (last.compareDocumentPosition(s) & Node.DOCUMENT_POSITION_FOLLOWING)
+            && !(s.closest('li, [role="listitem"]') || s).matches(':has(a[href^="/p/"]), a[href^="/p/"]')).focus({{ preventScroll: true }});
+        }})()""")
+        # Then, sent together: the page scrolled to its bottom with the list told of it (a redraw to come, at a
+        # scroll's priority, which React leaves for later), and Shift+Tab, an input the browser takes first.
+        sent = {page.b.post("Runtime.evaluate", {"expression": """(() => {
+          let s = document.querySelector('main');
+          while (s && !['auto', 'scroll'].includes(getComputedStyle(s).overflowY)) s = s.parentElement;
+          s.scrollTop = s.scrollHeight;
+          s.dispatchEvent(new Event('scroll'));
+        })()"""}, page.session)}
+        answered(page, sent | post_tab(page, back=True))
+        page.eval(f"{SETTLED}('main')")
+        at = page.eval("""(() => {
+          const el = document.activeElement;
+          const row = el.closest('main li, main [role="listitem"]');
+          return [row ? row.ariaPosInSet : null, el.outerHTML.slice(0, 200)];
+        })()""")
+        assert at[0] == str(N), f"focus after Shift+Tab onto the list's last row drawn is on {at[1]} (row {at[0]})"
