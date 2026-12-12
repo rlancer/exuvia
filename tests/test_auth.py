@@ -498,7 +498,7 @@ def test_rejected_bearer_401_distinguishes_missing_exv_and_placeholder(headers_m
             assert r.status_code == 401, path
             detail = r.json()["detail"]
             assert "Authorization: Bearer" in detail and "rejected" in detail
-            assert "Allowed host" in detail and "exuvia.dunderquest.com" in detail
+            assert "set its Allowed host to exuvia.dunderquest.com." in detail
             assert "proxy-injected secret" in detail
             assert "not signed in" not in detail
             assert placeholder not in detail
@@ -511,7 +511,7 @@ def test_rejected_bearer_401_distinguishes_missing_exv_and_placeholder(headers_m
         )
         assert r.status_code == 401
         detail = r.json()["detail"]
-        assert "hub.internal.example" in detail and placeholder not in detail
+        assert "set its Allowed host to hub.internal.example." in detail and placeholder not in detail
 
 
 def test_rejected_bearer_401_with_api_token_mode(tmp_path, monkeypatch):
@@ -534,7 +534,7 @@ def test_rejected_bearer_401_with_api_token_mode(tmp_path, monkeypatch):
         assert r.status_code == 401
         detail = r.json()["detail"]
         assert "Authorization: Bearer" in detail and "rejected" in detail
-        assert "Allowed host" in detail and "exuvia.example.com" in detail
+        assert "set its Allowed host to exuvia.example.com." in detail
         assert placeholder not in detail
 
         # Invalid exv_ token in token-only mode -> rejected Bearer, never echoes token.

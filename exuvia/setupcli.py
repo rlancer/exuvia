@@ -1,7 +1,7 @@
 """``exuvia setup``: configure coding agents for an exuvia hub or project.
 
-    exuvia setup antigravity --url URL [--token TOKEN | --token-stdin | --token-file PATH]
-    exuvia setup antigravity --cloud --url URL [--dir DIR]
+    exuvia setup antigravity --url URL [--token TOKEN | --token-stdin | --token-prompt | --token-file PATH] [--check]
+    exuvia setup antigravity --cloud --url URL [--dir DIR] [--check]
 
 Local mode (default) merges an ``exuvia`` entry into Antigravity's MCP config
 (``~/.gemini/config/mcp_config.json``): direct Streamable HTTP (``serverUrl``)
@@ -19,9 +19,11 @@ Network secret settings to configure in Antigravity Project Settings.
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -82,6 +84,11 @@ def add_parser(sub: Any) -> None:
         metavar="PATH",
         help="path to Antigravity mcp_config.json (default: ~/.gemini/config/mcp_config.json)",
     )
+    q.add_argument(
+        "--check",
+        action="store_true",
+        help="verify connectivity and authentication against --url after writing the configuration",
+    )
     auth = q.add_mutually_exclusive_group()
     auth.add_argument(
         "--token",
@@ -92,6 +99,11 @@ def add_parser(sub: Any) -> None:
         "--token-stdin",
         action="store_true",
         help="read the bearer token from stdin instead of passing it as an argument",
+    )
+    auth.add_argument(
+        "--token-prompt",
+        action="store_true",
+        help="prompt for the bearer token without echo on an interactive terminal",
     )
     auth.add_argument(
         "--token-file",
@@ -126,47 +138,84 @@ def _local_entry(
     *,
     token: str | None,
     token_stdin: bool,
+    token_prompt: bool,
     token_file: str | None,
     stdin: Any = None,
-) -> tuple[dict[str, Any], str]:
-    """Build the ``mcpServers.<name>`` entry and a short mode description (never
-    containing the secret)."""
+) -> tuple[dict[str, Any], str, str | None, str | None]:
+    """Build the ``mcpServers.<name>`` entry, a short mode description (never
+    containing the secret), and ``(bearer, token_file)`` for optional ``--check``."""
+    from .nethttp import loopback
+
+    stream = stdin or sys.stdin
     if token_file is not None:
         tf = token_file.strip()
         if not tf:
             raise SystemExit("exuvia setup antigravity: --token-file cannot be empty")
-        return {
-            "command": "uvx",
-            "args": ["exuvia@latest", "mcp", "--url", base_url],
-            "env": {"EXUVIA_API_TOKEN_FILE": tf},
-        }, f"stdio relay using EXUVIA_API_TOKEN_FILE={tf}"
+        return (
+            {
+                "command": "uvx",
+                "args": ["exuvia@latest", "mcp", "--url", base_url],
+                "env": {"EXUVIA_API_TOKEN_FILE": tf},
+            },
+            f"stdio relay using EXUVIA_API_TOKEN_FILE={tf}",
+            None,
+            tf,
+        )
 
     bearer: str | None = None
     if token_stdin:
-        bearer = (stdin or sys.stdin).read().strip()
+        bearer = stream.read().strip()
         if not bearer:
             raise SystemExit("exuvia setup antigravity: --token-stdin read an empty token")
+    elif token_prompt:
+        if not stream.isatty():
+            raise SystemExit(
+                "exuvia setup antigravity: --token-prompt needs an interactive terminal "
+                "(use --token-stdin or EXUVIA_API_TOKEN instead)"
+            )
+        bearer = getpass.getpass("Agent token (exv_..., not shown): ").strip()
+        if not bearer:
+            raise SystemExit("exuvia setup antigravity: no token given")
     elif token is not None:
         bearer = token.strip()
         if not bearer:
             raise SystemExit("exuvia setup antigravity: --token cannot be empty")
     elif os.environ.get("EXUVIA_API_TOKEN_FILE"):
         tf = os.environ["EXUVIA_API_TOKEN_FILE"].strip()
-        return {
-            "command": "uvx",
-            "args": ["exuvia@latest", "mcp", "--url", base_url],
-            "env": {"EXUVIA_API_TOKEN_FILE": tf},
-        }, f"stdio relay using EXUVIA_API_TOKEN_FILE={tf}"
+        return (
+            {
+                "command": "uvx",
+                "args": ["exuvia@latest", "mcp", "--url", base_url],
+                "env": {"EXUVIA_API_TOKEN_FILE": tf},
+            },
+            f"stdio relay using EXUVIA_API_TOKEN_FILE={tf}",
+            None,
+            tf,
+        )
     elif os.environ.get("EXUVIA_API_TOKEN"):
         bearer = os.environ["EXUVIA_API_TOKEN"].strip()
+    elif stream.isatty() and not loopback(urlsplit(base_url).hostname or ""):
+        entered = getpass.getpass("Agent token (exv_..., not shown; press Enter to skip): ").strip()
+        if entered:
+            bearer = entered
 
     if bearer:
-        return {
-            "serverUrl": mcp_url,
-            "headers": {"Authorization": f"Bearer {bearer}"},
-        }, f"direct Streamable HTTP ({mcp_url}) with Authorization: Bearer header"
+        return (
+            {
+                "serverUrl": mcp_url,
+                "headers": {"Authorization": f"Bearer {bearer}"},
+            },
+            f"direct Streamable HTTP ({mcp_url}) with Authorization: Bearer header",
+            bearer,
+            None,
+        )
 
-    return {"serverUrl": mcp_url}, f"direct Streamable HTTP ({mcp_url}) without auth headers"
+    return (
+        {"serverUrl": mcp_url},
+        f"direct Streamable HTTP ({mcp_url}) without auth headers",
+        None,
+        None,
+    )
 
 
 def _merge_mcp_config(config_path: Path, name: str, entry: dict[str, Any]) -> bool:
@@ -217,6 +266,81 @@ def _merge_mcp_config(config_path: Path, name: str, entry: dict[str, Any]) -> bo
         tmp_path.unlink(missing_ok=True)
         raise
     return existed
+
+
+def _warn_if_gitignored(repo: Path, skill_path: Path) -> bool:
+    """Print a warning to stderr when ``skill_path`` is ignored by git in ``repo``."""
+    try:
+        r = subprocess.run(
+            ["git", "check-ignore", "-q", str(skill_path)],
+            cwd=repo,
+            capture_output=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if r.returncode == 0:
+        print(
+            "warning: .agents/skills/exuvia/SKILL.md is ignored by git (.gitignore). "
+            "Antigravity Remote Agents only auto-load committed skills; unignore .agents/skills/ before committing.",
+            file=sys.stderr,
+        )
+        return True
+    return False
+
+
+def _check_connection(
+    base_url: str,
+    allow_http: bool,
+    *,
+    bearer: str | None = None,
+    token_file: str | None = None,
+) -> str:
+    """Verify reachability and auth against ``base_url``. Returns a concise
+    status line on success or raises ``SystemExit`` with actionable diagnostics."""
+    from . import remote
+
+    tok = bearer
+    if tok is None and token_file:
+        try:
+            tok = Path(token_file).expanduser().read_text(encoding="utf-8").strip() or None
+        except OSError as e:
+            raise SystemExit(
+                f"exuvia setup antigravity: --check cannot read token file {token_file}: {e.strerror or e}"
+            ) from None
+    elif tok is None and token_file is None:
+        try:
+            tok = remote.token()
+        except ValueError as e:
+            raise SystemExit(f"exuvia setup antigravity: {e}") from None
+
+    try:
+        with remote.connect(base_url, allow_http, origin="setup", token=tok, timeout=15.0) as http:
+            health = http.get("/healthz")
+            is_hub = False
+            if health.status_code == 200:
+                try:
+                    is_hub = health.json().get("mode") == "hub"
+                except ValueError:
+                    is_hub = False
+            endpoint = "/api/projects" if is_hub else "/api/guide"
+            r = http.get(endpoint)
+    except ValueError as e:
+        raise SystemExit(f"exuvia setup antigravity: {e}") from None
+    except remote.Unreachable as e:
+        raise SystemExit(f"exuvia setup antigravity: {e}") from None
+
+    if r.status_code == 401:
+        raise SystemExit(f"exuvia setup antigravity: {remote.auth_error(base_url, r)}")
+    if r.status_code != 200:
+        raise SystemExit(f"exuvia setup antigravity: GET {base_url}{endpoint} answered HTTP {r.status_code}")
+    if is_hub:
+        try:
+            n = len(r.json().get("projects", []))
+        except ValueError:
+            return f"Verified connection to {base_url} (hub)."
+        return f"Verified connection to {base_url} (hub, {n} project{'s' * (n != 1)})."
+    return f"Verified connection to {base_url}."
 
 
 def render_antigravity_skill(base_url: str) -> str:
@@ -306,7 +430,7 @@ def cmd_antigravity(args: argparse.Namespace) -> None:
     base_url, mcp_url = _normalize_url(args.url, args.allow_http)
 
     if args.cloud:
-        if args.token or args.token_stdin or args.token_file or args.config:
+        if args.token or args.token_stdin or args.token_prompt or args.token_file or args.config:
             raise SystemExit(
                 "exuvia setup antigravity: --cloud / --workspace writes a repo skill file and never embeds "
                 "tokens or modifies local mcp_config.json. Configure EXUVIA_API_TOKEN as a Network secret "
@@ -323,6 +447,7 @@ def cmd_antigravity(args: argparse.Namespace) -> None:
         origin = f"{parts.scheme}://{parts.netloc}"
         verb = "Updated" if existed else "Created"
         print(f"{verb} {skill_path}")
+        _warn_if_gitignored(repo, skill_path)
         print()
         print("Configure this Network secret in Antigravity Project Settings -> Environment:")
         print("  Env var:      EXUVIA_API_TOKEN")
@@ -331,13 +456,16 @@ def cmd_antigravity(args: argparse.Namespace) -> None:
         print(f"  Value:        <agent token (exv_...) from {origin} -> Connect an agent>")
         print()
         print("Commit .agents/skills/exuvia/SKILL.md so Antigravity Remote Agents auto-load it.")
+        if args.check:
+            print(_check_connection(base_url, args.allow_http))
         return
 
-    entry, mode_desc = _local_entry(
+    entry, mode_desc, bearer, token_file = _local_entry(
         base_url,
         mcp_url,
         token=args.token,
         token_stdin=args.token_stdin,
+        token_prompt=args.token_prompt,
         token_file=args.token_file,
     )
     config_path = Path(args.config).expanduser() if args.config else Path.home() / ".gemini" / "config" / "mcp_config.json"
@@ -345,3 +473,5 @@ def cmd_antigravity(args: argparse.Namespace) -> None:
     verb = "Updated" if existed else "Added"
     print(f"{verb} MCP server {args.name!r} in {config_path} ({mode_desc}).")
     print("Restart or reload Antigravity so it picks up the updated MCP server configuration.")
+    if args.check:
+        print(_check_connection(base_url, args.allow_http, bearer=bearer, token_file=token_file))

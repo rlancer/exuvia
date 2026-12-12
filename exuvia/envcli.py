@@ -123,17 +123,14 @@ class Remote:
             self.url, self.base = url, "/api"
 
     def _call(self, method: str, path: str, body: Any = None) -> dict[str, Any]:
-        from .remote import Unreachable
+        from .remote import Unreachable, auth_error
 
         try:
             r = self.http.request(method, self.base + path, json=body)
         except Unreachable as e:
             raise SystemExit(str(e)) from e
         if r.status_code == 401:
-            raise SystemExit(
-                f"{self.url} needs a token: set EXUVIA_API_TOKEN (or EXUVIA_API_TOKEN_FILE) to the server's token "
-                "or to your own agent token from the workbench's account menu"
-            )
+            raise SystemExit(auth_error(self.url, r))
         if r.status_code == 404 and "/api/groups/" in str(r.request.url):
             raise SystemExit(f"{self.url}: {_detail(r)} (is --url the hub's address, and the group's id right?)")
         if r.status_code == 404 and "/api/hub/" in str(r.request.url):

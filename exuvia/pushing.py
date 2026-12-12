@@ -176,7 +176,7 @@ def push(
     names): your own agent token from the workbench's account menu, or the
     server's. Plain http is refused unless the server is on this machine or
     ``allow_http``. Raises PushError when the push did not happen."""
-    from .remote import Unreachable
+    from .remote import Unreachable, auth_error
 
     data, fmt = encode(value)
     query: dict[str, str] = {"format": fmt}
@@ -194,10 +194,7 @@ def push(
     except Unreachable as e:
         raise PushError(str(e)) from e
     if r.status_code == 401:
-        raise PushError(
-            f"{base} needs a token: set EXUVIA_API_TOKEN (or EXUVIA_API_TOKEN_FILE) to your own agent token "
-            "from the workbench's account menu, or to the server's token"
-        )
+        raise PushError(auth_error(base, r))
     if r.status_code >= 400:
         try:
             detail = str(r.json().get("detail", r.text))
@@ -240,7 +237,7 @@ def cascade_from(
     ``up_to_date``: those downstream already fresh, and ``already_running``:
     those a run already going brings up to date, ``{node: run id}``; both
     left alone)."""
-    from .remote import Unreachable
+    from .remote import Unreachable, auth_error
 
     body: dict[str, Any] = {"nodes": list(nodes)}
     if params:
@@ -254,7 +251,7 @@ def cascade_from(
     except Unreachable as e:
         raise PushError(str(e)) from e
     if r.status_code == 401:
-        raise PushError(f"{base} needs a token: set EXUVIA_API_TOKEN (or EXUVIA_API_TOKEN_FILE)")
+        raise PushError(auth_error(base, r))
     if r.status_code == 404 and "no node" not in r.text:
         raise PushError(f"{base} is too old to cascade from several nodes at once (POST /api/cascade): upgrade it")
     if r.status_code >= 400:
@@ -304,7 +301,7 @@ def push_many(
 def cancel_run(url: str, run_id: str, *, token: str | None = None, allow_http: bool = False) -> None:
     """Stop run ``run_id`` of the exuvia project at ``url`` (as for
     :func:`push`). Raises PushError when it could not be stopped."""
-    from .remote import Unreachable
+    from .remote import Unreachable, auth_error
 
     try:
         with _connect(url, allow_http, "cli", token, 30.0) as http:
@@ -313,7 +310,7 @@ def cancel_run(url: str, run_id: str, *, token: str | None = None, allow_http: b
     except Unreachable as e:
         raise PushError(str(e)) from e
     if r.status_code == 401:
-        raise PushError(f"{base} needs a token: set EXUVIA_API_TOKEN (or EXUVIA_API_TOKEN_FILE)")
+        raise PushError(auth_error(base, r))
     if r.status_code >= 400:
         raise PushError(f"{base}: HTTP {r.status_code}: {r.text[:300]}")
     if not r.json().get("ok"):

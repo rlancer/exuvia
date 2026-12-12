@@ -84,17 +84,14 @@ class RemoteSource:
         self.where = self.http.where
 
     def _get(self, path: str, **params: Any) -> Any:
-        from .remote import Unreachable
+        from .remote import Unreachable, auth_error
 
         try:
             r = self.http.get(f"/api{path}", params=params)
         except Unreachable as e:
             raise MirrorError(str(e)) from e
         if r.status_code == 401:
-            raise MirrorError(
-                f"{self.where} needs a token: set EXUVIA_API_TOKEN (or EXUVIA_API_TOKEN_FILE) to your own agent "
-                "token from the workbench's account menu, or to the server's token"
-            )
+            raise MirrorError(auth_error(self.where, r))
         # The address asked, without its query: a proxy in front of the
         # server that does not pass this path on shows in it.
         asked = str(r.request.url).split("?", 1)[0]

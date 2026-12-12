@@ -228,7 +228,7 @@ class DesktopRunner:
         self.http.close()
 
     def _call(self, method: str, path: str, **kw: Any) -> Any:
-        from .remote import Unreachable
+        from .remote import Unreachable, auth_error
 
         try:
             r = self.http.request(method, path, **kw)
@@ -236,7 +236,11 @@ class DesktopRunner:
             raise ConnectionError(str(e)) from e
         if r.status_code == 401:
             raise RunnerStop(
-                f"{self.where} needs a token: set EXUVIA_API_TOKEN to your own agent token from the workbench's account menu"
+                auth_error(
+                    self.where,
+                    r,
+                    hint="set EXUVIA_API_TOKEN to your own agent token from the workbench's account menu",
+                )
             )
         if r.status_code == 404 and path.endswith("/claim"):
             raise RunnerStop(f"{self.where} has no runners endpoint: is it an exuvia hub, and new enough?")

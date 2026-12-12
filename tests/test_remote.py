@@ -92,3 +92,16 @@ def test_every_command_names_the_proxy_when_it_cannot_reach_exuvia(behind_a_dead
 
     for ok, text in asyncio.run(relay()):
         assert not ok and said_proxy(text), text
+
+
+def test_auth_error_surfaces_server_detail():
+    import httpx
+
+    r_json = httpx.Response(401, json={"detail": "Authorization: Bearer token was rejected: set Allowed host"})
+    msg = remote.auth_error("https://hub.example", r_json)
+    assert "needs a token" in msg and "Authorization: Bearer token was rejected: set Allowed host" in msg
+
+    r_html = httpx.Response(401, text="<html>Unauthorized</html>")
+    msg2 = remote.auth_error("https://hub.example", r_html)
+    assert msg2.startswith("https://hub.example needs a token: ") and "<html>" not in msg2
+

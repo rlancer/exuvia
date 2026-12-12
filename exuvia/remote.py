@@ -68,6 +68,30 @@ def unreachable(url: str, error: BaseException, *, what: str = "exuvia", advice:
     return f"could not reach {what} at {url} ({type(error).__name__}): {advice}{proxy_hint(url, error)}"
 
 
+def auth_error(
+    url: str,
+    response: Any,
+    *,
+    lead: str = "needs a token",
+    hint: str = (
+        "set EXUVIA_API_TOKEN (or EXUVIA_API_TOKEN_FILE) to your own agent token "
+        "from the workbench's account menu, or to the server's token"
+    ),
+) -> str:
+    """One 401 message for remote CLI commands, keeping the server's JSON
+    ``detail`` (such as a rejected Bearer token or proxy Allowed host hint)
+    when it sent one."""
+    detail: str | None = None
+    try:
+        body = response.json()
+        if isinstance(body, dict) and body.get("detail"):
+            detail = str(body["detail"])
+    except (ValueError, AttributeError):
+        pass
+    extra = f" ({detail})" if detail else ""
+    return f"{url} {lead}{extra}: {hint}"
+
+
 class Unreachable(Exception):
     """A running exuvia did not answer: refused, timed out, or the proxy or
     TLS failed. ``str()`` is :func:`unreachable`'s message; ``url`` and

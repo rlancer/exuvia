@@ -125,12 +125,12 @@ def test_cloud_and_workspace_mode_scaffolds_skill_and_prints_network_secret(tmp_
     assert skill.is_file()
     content = skill.read_text(encoding="utf-8")
     assert "name: exuvia" in content
-    assert "https://exuvia.dunderquest.com" in content
+    assert "exuvia hub at `https://exuvia.dunderquest.com`" in content
     assert "uvx exuvia@latest tool --url https://exuvia.dunderquest.com list_projects" in content
     assert "uvx exuvia@latest tool --url https://exuvia.dunderquest.com guide" in content
     assert "EXUVIA_API_TOKEN" in content
-    assert "exuvia.dunderquest.com" in content
-    assert "Allowed host" in content and "Bearer" in content and "401" in content
+    assert "**Allowed host:** `exuvia.dunderquest.com`" in content
+    assert "**Auth:** `Bearer`" in content and "HTTP 401" in content
 
     # Output prints exact Network secret fields for Antigravity Project Settings.
     assert "Env var:      EXUVIA_API_TOKEN" in r.stdout
@@ -145,9 +145,115 @@ def test_cloud_and_workspace_mode_scaffolds_skill_and_prints_network_secret(tmp_
     assert "Updated" in r2.stdout
     assert "Allowed host: exuvia.dunderquest.com" in r2.stdout
     content2 = skill.read_text(encoding="utf-8")
-    assert "https://exuvia.dunderquest.com/p/research" in content2
-    assert "project `research`" in content2
+    assert "exuvia project `research` at `https://exuvia.dunderquest.com/p/research`" in content2
     assert "uvx exuvia@latest tool --url https://exuvia.dunderquest.com/p/research guide" in content2
+
+
+def test_cloud_mode_warns_when_agents_dir_is_gitignored(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    (repo / ".gitignore").write_text(".agents/\n", encoding="utf-8")
+
+    r = setup_cli("--cloud", "--url", "https://exuvia.example.com", cwd=repo)
+    assert r.returncode == 0, r.stderr
+    assert "ignored by git" in r.stderr
+
+
+def test_check_flag_verifies_live_hub_and_surfaces_401_diagnostic(tmp_path, monkeypatch):
+    import socket
+    import threading
+    import time
+
+    import uvicorn
+
+    from exuvia.server import create_hub_app
+
+    for var in ("EXUVIA_AUTH", "EXUVIA_DB", "EXUVIA_PUBLIC_URL"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("EXUVIA_API_TOKEN", "live-hub-secret")
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    server = uvicorn.Server(
+        uvicorn.Config(create_hub_app(tmp_path / "hub"), host="127.0.0.1", port=port, log_level="warning")
+    )
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 30
+    while not server.started:
+        assert time.monotonic() < deadline, "server did not start"
+        time.sleep(0.05)
+
+    url = f"http://127.0.0.1:{port}"
+    home = tmp_path / "home"
+    try:
+        # Valid token succeeds with --check.
+        ok = setup_cli("--url", url, "--token", "live-hub-secret", "--check", home=home)
+        assert ok.returncode == 0, ok.stderr
+        assert "Verified connection to" in ok.stdout and "hub" in ok.stdout
+        assert "live-hub-secret" not in ok.stdout
+
+        # Token file also works with --check.
+        tok_file = tmp_path / "hub.token"
+        tok_file.write_text("live-hub-secret\n", encoding="utf-8")
+        ok_file = setup_cli("--url", url, "--token-file", str(tok_file), "--check", home=home)
+        assert ok_file.returncode == 0, ok_file.stderr
+        assert "Verified connection to" in ok_file.stdout
+
+        # Wrong placeholder token fails --check and surfaces the rejected Bearer 401 diagnostic.
+        bad = setup_cli("--url", url, "--token", "WRONG_PLACEHOLDER_TOKEN", "--check", home=home)
+        assert bad.returncode != 0
+        assert "Authorization: Bearer token was rejected" in bad.stderr
+        assert "Allowed host" in bad.stderr
+        assert "WRONG_PLACEHOLDER_TOKEN" not in bad.stderr
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+
+
+def test_interactive_token_prompt_in_tty(monkeypatch):
+    import io
+
+    from exuvia import setupcli
+
+    class FakeTTY(io.StringIO):
+        def isatty(self) -> bool:
+            return True
+
+    # Explicit --token-prompt uses getpass without echo.
+    monkeypatch.setattr(setupcli.getpass, "getpass", lambda _prompt: "exv_prompted_secret_123456")
+    entry, desc, bearer, tok_file = setupcli._local_entry(
+        "https://exuvia.example.com",
+        "https://exuvia.example.com/mcp",
+        token=None,
+        token_stdin=False,
+        token_prompt=True,
+        token_file=None,
+        stdin=FakeTTY(),
+    )
+    assert entry == {
+        "serverUrl": "https://exuvia.example.com/mcp",
+        "headers": {"Authorization": "Bearer exv_prompted_secret_123456"},
+    }
+    assert bearer == "exv_prompted_secret_123456" and tok_file is None
+    assert "exv_prompted_secret_123456" not in desc
+
+    # Automatic prompt on non-loopback TTY when no token flags/env are set; Enter skips auth.
+    monkeypatch.delenv("EXUVIA_API_TOKEN", raising=False)
+    monkeypatch.delenv("EXUVIA_API_TOKEN_FILE", raising=False)
+    monkeypatch.setattr(setupcli.getpass, "getpass", lambda _prompt: "")
+    entry2, _, bearer2, _ = setupcli._local_entry(
+        "https://exuvia.example.com",
+        "https://exuvia.example.com/mcp",
+        token=None,
+        token_stdin=False,
+        token_prompt=False,
+        token_file=None,
+        stdin=FakeTTY(),
+    )
+    assert entry2 == {"serverUrl": "https://exuvia.example.com/mcp"} and bearer2 is None
 
 
 def test_setup_antigravity_validation_errors(tmp_path):
@@ -162,6 +268,10 @@ def test_setup_antigravity_validation_errors(tmp_path):
     # --cloud refuses --token so secrets never leak into committed skill files.
     r = setup_cli("--cloud", "--url", "https://exuvia.example.com", "--token", "exv_nope", cwd=tmp_path)
     assert r.returncode != 0 and "never embeds tokens" in r.stderr
+
+    # --token-prompt refused without an interactive terminal.
+    r = setup_cli("--url", "https://exuvia.example.com", "--token-prompt", home=tmp_path)
+    assert r.returncode != 0 and "interactive terminal" in r.stderr
 
     # Corrupt mcp_config.json is reported rather than overwritten.
     bad = tmp_path / "bad.json"

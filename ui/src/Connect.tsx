@@ -4,11 +4,11 @@ import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Center } from "@astryxdesign/core/Center";
 import { Code as InlineCode } from "@astryxdesign/core/Code";
-import { Divider } from "@astryxdesign/core/Divider";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
 import { Link } from "@astryxdesign/core/Link";
 import { List, ListItem } from "@astryxdesign/core/List";
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { Text } from "@astryxdesign/core/Text";
@@ -17,7 +17,8 @@ import { VStack } from "@astryxdesign/core/VStack";
 import { tokensApi, type AgentToken } from "./api";
 import { Code } from "./Code";
 import { AppDialog } from "./ui/AppDialog";
-import { CONNECT_CLIENTS, mcpSetup, type ConnectClient } from "./mcp";
+import { useCopy } from "./ui/useCopy";
+import { CONNECT_CLIENTS, mcpSetup, type AntigravitySetup, type ConnectClient } from "./mcp";
 import { useMe } from "./useMe";
 import { ago } from "./util";
 
@@ -36,6 +37,91 @@ function Step({ title, children }: { title: string; children: ReactNode }) {
     <VStack gap={2}>
       <Heading level={3}>{title}</Heading>
       {children}
+    </VStack>
+  );
+}
+
+/** One Network secret row with an inline Copy button. */
+function SecretField(props: { label: string; value: string; copyable?: boolean }) {
+  const [copied, copy] = useCopy();
+  return (
+    <ListItem
+      label={props.label}
+      endContent={
+        <HStack gap={2} vAlign="center">
+          <InlineCode>{props.value}</InlineCode>
+          {props.copyable !== false && (
+            <Button size="sm" variant="ghost" label={copied ? "Copied" : "Copy"} onClick={() => copy(props.value)} />
+          )}
+        </HStack>
+      }
+    />
+  );
+}
+
+/** Antigravity tab: switch between Local (App / CLI / IDE) and Remote Agents (cloud). */
+function AntigravityPanel(props: { setup: AntigravitySetup; hasToken: boolean; personal: boolean }) {
+  const [mode, setMode] = useState<"local" | "cloud">("local");
+  const { setup } = props;
+  return (
+    <VStack gap={3}>
+      <SegmentedControl
+        size="sm"
+        layout="fill"
+        label="Antigravity environment"
+        value={mode}
+        onChange={(v) => setMode(v === "cloud" ? "cloud" : "local")}
+      >
+        <SegmentedControlItem value="local" label="Local (App / CLI / IDE)" />
+        <SegmentedControlItem value="cloud" label="Remote Agents (cloud)" />
+      </SegmentedControl>
+      {mode === "local" ? (
+        <VStack gap={2}>
+          <Note>
+            Run this to merge <InlineCode>exuvia</InlineCode> into{" "}
+            <InlineCode>~/.gemini/config/mcp_config.json</InlineCode>:
+          </Note>
+          <Code text={setup.localCommand} />
+          <Note>
+            Or add it to <InlineCode>mcp_config.json</InlineCode> directly:
+          </Note>
+          <Code text={setup.localConfig} />
+        </VStack>
+      ) : (
+        <VStack gap={2}>
+          <Note>
+            Remote Agents ignore repo-scoped <InlineCode>.agents/mcp_config.json</InlineCode> and auto-load skills from{" "}
+            <InlineCode>.agents/skills/</InlineCode> instead.
+          </Note>
+          {setup.cloudSecret && (
+            <>
+              <Note>
+                Add a Network secret in{" "}
+                <Text type="inherit" weight="semibold" color="primary">
+                  Project Settings → Environment
+                </Text>
+                :
+              </Note>
+              <List hasDividers edge="flush">
+                <SecretField label="Env var" value={setup.cloudSecret.envVar} />
+                <SecretField label="Allowed host" value={setup.cloudSecret.allowedHost} />
+                <SecretField label="Auth" value={setup.cloudSecret.auth} />
+                <SecretField label="Value" value={setup.cloudSecret.value} copyable={props.hasToken} />
+              </List>
+            </>
+          )}
+          <Note>
+            Scaffold <InlineCode>.agents/skills/exuvia/SKILL.md</InlineCode> in your repo so Remote Agents
+            auto-discover this hub:
+          </Note>
+          <Code text={setup.cloudCommand} />
+          <Note>Remote Agents call hub tools over HTTPS with the CLI:</Note>
+          <Code text={setup.cloudTool} />
+        </VStack>
+      )}
+      {props.personal && (
+        <Note>Your token is in these snippets: keep it to yourself, and don&apos;t commit it.</Note>
+      )}
     </VStack>
   );
 }
@@ -101,73 +187,7 @@ export function ConnectDialog(props: { auth?: boolean; onClose: () => void }) {
             </TabList>
             <VStack gap={2} id={panel} role="tabpanel" aria-label={current.label}>
               {client === "antigravity" ? (
-                <VStack gap={4}>
-                  <VStack gap={2}>
-                    <Heading level={4}>Local Antigravity (App / CLI / IDE)</Heading>
-                    <Note>
-                      Run this to merge <InlineCode>exuvia</InlineCode> into{" "}
-                      <InlineCode>~/.gemini/config/mcp_config.json</InlineCode>:
-                    </Note>
-                    <Code text={setup.antigravity.localCommand} />
-                    <Note>
-                      Or add it to <InlineCode>mcp_config.json</InlineCode> directly:
-                    </Note>
-                    <Code text={setup.antigravity.localConfig} />
-                  </VStack>
-                  <Divider />
-                  <VStack gap={2}>
-                    <Heading level={4}>Antigravity Remote Agents (cloud)</Heading>
-                    <Note>
-                      Remote Agents ignore repo-scoped <InlineCode>.agents/mcp_config.json</InlineCode> and auto-load
-                      skills from <InlineCode>.agents/skills/</InlineCode> instead.
-                    </Note>
-                    {setup.antigravity.cloudSecret && (
-                      <>
-                        <Note>
-                          Add a Network secret in{" "}
-                          <Text type="inherit" weight="semibold" color="primary">
-                            Project Settings → Environment
-                          </Text>
-                          :
-                        </Note>
-                        <List hasDividers edge="flush">
-                          <ListItem
-                            label="Env var"
-                            endContent={<InlineCode>{setup.antigravity.cloudSecret.envVar}</InlineCode>}
-                          />
-                          <ListItem
-                            label="Allowed host"
-                            endContent={<InlineCode>{setup.antigravity.cloudSecret.allowedHost}</InlineCode>}
-                          />
-                          <ListItem
-                            label="Auth"
-                            endContent={<InlineCode>{setup.antigravity.cloudSecret.auth}</InlineCode>}
-                          />
-                          <ListItem
-                            label="Value"
-                            endContent={<InlineCode>{setup.antigravity.cloudSecret.value}</InlineCode>}
-                          />
-                        </List>
-                        {made && (
-                          <>
-                            <Note>Copy the token value for the Network secret:</Note>
-                            <Code text={setup.antigravity.cloudSecret.value} />
-                          </>
-                        )}
-                      </>
-                    )}
-                    <Note>
-                      Scaffold <InlineCode>.agents/skills/exuvia/SKILL.md</InlineCode> in your repo so Remote Agents
-                      auto-discover this hub:
-                    </Note>
-                    <Code text={setup.antigravity.cloudCommand} />
-                    <Note>Remote Agents call hub tools over HTTPS with the CLI:</Note>
-                    <Code text={setup.antigravity.cloudTool} />
-                  </VStack>
-                  {personal && (
-                    <Note>Your token is in these snippets: keep it to yourself, and don&apos;t commit it.</Note>
-                  )}
-                </VStack>
+                <AntigravityPanel setup={setup.antigravity} hasToken={!!made} personal={personal} />
               ) : (
                 <>
                   {client === "codex" && setup.codexToken && (

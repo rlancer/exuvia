@@ -65,10 +65,38 @@ def run(cmd: list[str], cwd: Path = ROOT, env: dict[str, str] | None = None) -> 
         sys.exit(code)
 
 
+def _lockfile_version(text: str) -> int | None:
+    import re
+
+    m = re.search(r'"lockfileVersion"\s*:\s*(\d+)', text)
+    return int(m.group(1)) if m else None
+
+
+def bun_install(directory: Path, env: dict[str, str]) -> None:
+    """Install dependencies with Bun without letting an older Bun silently
+    downgrade a newer ``bun.lock`` (e.g. lockfileVersion 2 -> 1)."""
+    lock = directory / "bun.lock"
+    before = lock.read_bytes() if lock.is_file() else None
+    before_ver = _lockfile_version(before.decode("utf-8", errors="ignore")) if before is not None else None
+    run(["bun", "install", "--backend=hardlink"], cwd=directory, env=env)
+    if before is not None and before_ver is not None and lock.is_file():
+        after = lock.read_bytes()
+        after_ver = _lockfile_version(after.decode("utf-8", errors="ignore"))
+        if after_ver is not None and after_ver < before_ver:
+            lock.write_bytes(before)
+            bun = shutil.which("bun") or "bun"
+            ver = subprocess.run([bun, "--version"], capture_output=True, text=True).stdout.strip() or "this bun"
+            print(
+                f"warning: bun {ver} downgraded {lock.relative_to(ROOT)} from lockfileVersion {before_ver} "
+                f"to {after_ver}; restored the tracked lockfile. Upgrade bun to match CI.",
+                file=sys.stderr,
+            )
+
+
 def sync() -> None:
     env = tool_env()
     run(["uv", "sync", "--extra", "dev"], env=env)
-    run(["bun", "install", "--backend=hardlink"], cwd=UI, env=env)
+    bun_install(UI, env)
 
 
 def ui_key(cache: Path) -> str:
@@ -86,7 +114,7 @@ def build_ui(dest: Path, runtime: Path, chart: Path, env: dict[str, str]) -> Non
     renderer's chart script into chart, side by side; the two then move to
     dest/view-runtime and dest/chart (the app build empties its outDir, so
     they cannot share one while running)."""
-    run(["bun", "install", "--backend=hardlink"], cwd=UI, env=env)
+    bun_install(UI, env)
     bun = shutil.which("bun") or "bun"
     procs = [
         subprocess.Popen([bun, "run", "vite", "build", *args], cwd=UI, env=env)

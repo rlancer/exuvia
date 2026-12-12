@@ -969,20 +969,19 @@ class HubBackend(_Relay):
         self.confirmed = Confirmed()
 
     async def start(self) -> None:
-        from .remote import Unreachable
+        from .remote import Unreachable, auth_error
 
         try:
             r = await self.http.get(f"{self.url}/api/projects")
             if r.status_code == 401:
-                detail = None
-                try:
-                    detail = r.json().get("detail")
-                except ValueError:
-                    pass
-                extra = f" ({detail})" if detail else ""
                 raise RuntimeError(
-                    f"{self.url} turned the token away{extra}: set EXUVIA_API_TOKEN (or EXUVIA_API_TOKEN_FILE, a file that "
-                    "holds it) to the hub's API token, or to your agent token (the hub's account menu: Connect an agent)"
+                    auth_error(
+                        self.url,
+                        r,
+                        lead="turned the token away",
+                        hint="set EXUVIA_API_TOKEN (or EXUVIA_API_TOKEN_FILE, a file that holds it) to the hub's "
+                             "API token, or to your agent token (the hub's account menu: Connect an agent)",
+                    )
                 )
             if r.status_code != 200:
                 raise RuntimeError(f"GET {self.url}/api/projects: HTTP {r.status_code} {r.text[:300]}")
