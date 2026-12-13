@@ -16,6 +16,7 @@ Both satisfy the same contract and are exercised by the same tests.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import json
@@ -286,6 +287,7 @@ class LocalExecutor:
                 "partition_by": req.partition_by,
                 "partitions": req.partitions,
                 "state": req.state,
+                "duckdb_memory_limit": os.environ.get("EXUVIA_DUCKDB_MEMORY_LIMIT", "").strip() or None,
                 "out_dir": str(req.out_dir),
                 "result_path": str(result_path),
             }
@@ -496,7 +498,8 @@ class RemoteExecutor:
         for p, i in zip(paths, ids, strict=True):
             if i in missing:
                 with open(p, "rb") as f:
-                    self.http.put(f"/v1/chunks/{i}", content=f.read()).raise_for_status()
+                    size = os.fstat(f.fileno()).st_size
+                    self.http.put(f"/v1/chunks/{i}", content=f, headers={"Content-Length": str(size)}).raise_for_status()
         return ids
 
     def execute(self, req: ExecRequest, on_log: LogFn) -> ExecResult:
@@ -509,11 +512,17 @@ class RemoteExecutor:
                     if ids is not None:
                         chunked[dep] = ids
                         continue
-                    blob = _combined(inp["paths"])  # an executor without a chunk cache
-                    self.http.put(f"/v1/runs/{req.run_id}/inputs/{dep}", content=blob).raise_for_status()
+                    with _combined_file(inp["paths"]) as combined_path, open(combined_path, "rb") as f:  # an executor without a chunk cache
+                        size = os.fstat(f.fileno()).st_size
+                        self.http.put(
+                            f"/v1/runs/{req.run_id}/inputs/{dep}", content=f, headers={"Content-Length": str(size)}
+                        ).raise_for_status()
                 elif inp.get("path"):
                     with open(inp["path"], "rb") as f:
-                        self.http.put(f"/v1/runs/{req.run_id}/inputs/{dep}", content=f.read()).raise_for_status()
+                        size = os.fstat(f.fileno()).st_size
+                        self.http.put(
+                            f"/v1/runs/{req.run_id}/inputs/{dep}", content=f, headers={"Content-Length": str(size)}
+                        ).raise_for_status()
             spec = {
                 "bundle": digest,
                 "node": req.node,
@@ -594,22 +603,27 @@ class RemoteExecutor:
 CHUNK_ID = re.compile(r"^[0-9a-f]{16}$")
 
 
-def _combined(paths: list[str]) -> bytes:
-    """A partitioned output's chunk files as one Parquet file's bytes."""
+@contextlib.contextmanager
+def _combined_file(paths: list[str]):
+    """A partitioned output's chunk files combined into a temporary Parquet file."""
     import duckdb
 
     with tempfile.TemporaryDirectory(prefix="exuvia-") as tmp:
         out = Path(tmp) / "combined.parquet"
         con = duckdb.connect()
-        if paths:
-            files = ", ".join("'" + p.replace("'", "''") + "'" for p in paths)
-            con.execute(f"copy (select * from read_parquet([{files}], union_by_name = true)) to '{out.as_posix()}' ({DUCKDB_PARQUET})")
-        else:
-            import pandas as pd
+        try:
+            if paths:
+                files = ", ".join("'" + p.replace("'", "''") + "'" for p in paths)
+                con.execute(
+                    f"copy (select * from read_parquet([{files}], union_by_name = true)) to '{out.as_posix()}' ({DUCKDB_PARQUET})"
+                ).fetchall()
+            else:
+                import pandas as pd
 
-            pd.DataFrame().to_parquet(out)
-        con.close()
-        return out.read_bytes()
+                pd.DataFrame().to_parquet(out)
+        finally:
+            con.close()
+        yield out
 
 
 def make_executor(root: Path, workers: int, pool: WarmPool | None = None) -> Executor:

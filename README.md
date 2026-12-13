@@ -229,9 +229,22 @@ A pyarrow table, or a polars DataFrame, is stored as Arrow, with its column
 types as they are: an `int16` column with a null stays `int16`, and decimals,
 lists, structs and time zones are kept. So is any other table that hands
 out Arrow data (the Arrow PyCapsule interface): a node can return a DuckDB
-relation (`duckdb.sql(...)`) or a pyarrow `RecordBatchReader` as it is,
-and it is read once. A polars LazyFrame is collected first. A pandas DataFrame is stored with the types pandas holds (pandas
-makes an integer column with a null `float64`).
+relation (`duckdb.sql(...)`), a pyarrow `RecordBatchReader`, or a polars
+`LazyFrame`, and it is read once and streamed straight to Parquet without
+materializing the whole table in Python memory (DuckDB relations via `COPY`,
+`RecordBatchReader` batch-by-batch, `LazyFrame` via `sink_parquet`). A
+pandas DataFrame is stored with the types pandas holds (pandas makes an
+integer column with a null `float64`).
+
+By default, an upstream table reaches a Python node as a pandas DataFrame.
+To avoid loading large tables into pandas, annotate the parameter with
+`duckdb.DuckDBPyRelation` (a lazy `read_parquet` relation on DuckDB's
+default connection, so `duckdb.sql("select ... from a join b ...")` queries
+multiple inputs directly and spills to the run's temporary directory),
+`pyarrow.dataset.Dataset`, `pyarrow.RecordBatchReader`, `pyarrow.Table`,
+`polars.LazyFrame` or `polars.DataFrame`. Single files and partitioned
+outputs (`partition_by`) are handled the same way, as are table fields on a
+dataclass or Pydantic model for a multi-output upstream.
 
 **SQL** (DuckDB) — upstream nodes are tables:
 
@@ -4376,6 +4389,7 @@ empty file, stops exuvia with an error.
 | `EXUVIA_MAX_PARALLEL` | 4 | concurrent node runs (control plane and executor) |
 | `EXUVIA_HUB_WARM_RUNNERS` | `EXUVIA_MAX_PARALLEL` | on a hub: runners kept warm for all its projects together (about 55 MB each; see "Architecture: control plane + executors") |
 | `EXUVIA_RUN_TIMEOUT` | 1800 | seconds before a node run is killed |
+| `EXUVIA_DUCKDB_MEMORY_LIMIT` | DuckDB default | per-run DuckDB `memory_limit` (e.g. `2GB`); past this DuckDB spills to the run's temporary directory |
 | `EXUVIA_MAX_LOG_KB` | 1024 | log kept per run attempt: the first ¾ as it streams, the last ¼ when the attempt ends, the middle dropped (`0` = no cap); exuvia's own lines are kept whole |
 | `EXUVIA_RUNNER_WAIT` | 3600 | seconds a run of a `runs_on` node waits for a runner to take it before it fails (see "Runners") |
 | `EXUVIA_RUNNER_SILENCE` | 120 | seconds without a heartbeat after which a run a runner took fails |

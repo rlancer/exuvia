@@ -30,23 +30,184 @@ from pathlib import Path
 from typing import Any
 
 
-def load_artifact(path: str | None, kind: str | None, paths: list[str] | None = None) -> Any:
-    if paths is not None and kind == "table":  # a partitioned output: its chunk files
-        if not paths:
-            import pandas as pd
+def _unwrap_optional(hint: Any) -> Any:
+    """Unwrap ``T | None`` / ``Optional[T]`` to ``T``."""
+    import types
+    import typing
 
-            return pd.DataFrame()
-        return read_files(paths).df()
-    if not path or kind in (None, "none"):
+    origin = typing.get_origin(hint)
+    if origin is typing.Union or origin is types.UnionType:
+        args = [a for a in typing.get_args(hint) if a is not type(None)]
+        if len(args) == 1:
+            return args[0]
+    return hint
+
+
+def _table_target(hint: Any) -> str | None:
+    """Which table representation a parameter annotation asks for, or None for
+    the default (pandas DataFrame). Recognizes ``duckdb.DuckDBPyRelation``,
+    ``pyarrow.dataset.Dataset``, ``pyarrow.RecordBatchReader``,
+    ``pyarrow.Table``, ``polars.LazyFrame`` and ``polars.DataFrame``."""
+    hint = _unwrap_optional(hint)
+    if hint is None:
         return None
-    if kind == "table":
+    if isinstance(hint, str):
+        text = hint.strip()
+        for suffix in (" | None", "| None"):
+            if text.endswith(suffix):
+                text = text[: -len(suffix)].strip()
+        for prefix_none in ("None | ", "None |"):
+            if text.startswith(prefix_none):
+                text = text[len(prefix_none) :].strip()
+        name = text.rsplit(".", 1)[-1]
+        prefix = text.partition(".")[0]
+        if name == "DuckDBPyRelation":
+            return "duckdb"
+        if name == "LazyFrame" and prefix in ("polars", "pl", "LazyFrame"):
+            return "polars_lazy"
+        if name == "Dataset" and prefix in ("pyarrow", "ds", "dataset", "Dataset"):
+            return "pyarrow_dataset"
+        if name == "RecordBatchReader" and prefix in ("pyarrow", "pa", "RecordBatchReader"):
+            return "pyarrow_reader"
+        if name == "Table" and prefix in ("pyarrow", "pa"):
+            return "pyarrow_table"
+        if name == "DataFrame" and prefix in ("polars", "pl"):
+            return "polars_frame"
+        return None
+    if not isinstance(hint, type):
+        return None
+    mod = getattr(hint, "__module__", "") or ""
+    pkg = mod.partition(".")[0]
+    name = hint.__name__
+    if pkg in ("duckdb", "_duckdb") and name == "DuckDBPyRelation":
+        return "duckdb"
+    if pkg == "pyarrow":
+        if name == "Dataset" and "dataset" in mod:
+            return "pyarrow_dataset"
+        if name == "RecordBatchReader":
+            return "pyarrow_reader"
+        if name == "Table":
+            return "pyarrow_table"
+    if pkg == "polars":
+        if name == "LazyFrame":
+            return "polars_lazy"
+        if name == "DataFrame":
+            return "polars_frame"
+    return None
+
+
+def _parquet_dataset(path: str | None, paths: list[str] | None) -> Any:
+    """One Parquet file or a partitioned output's chunk files as a PyArrow
+    Dataset, unifying schemas by name when chunks differ."""
+    import pyarrow as pa
+    import pyarrow.dataset as ds
+    import pyarrow.parquet as pq
+
+    if paths is not None:
+        if not paths:
+            return ds.dataset(pa.table({}))
+        if len(paths) == 1:
+            return ds.dataset(paths[0], format="parquet")
+        unified = pa.unify_schemas([pq.read_schema(p) for p in paths], promote_options="permissive")
+        return ds.dataset(list(paths), schema=unified, format="parquet")
+    return ds.dataset(path, format="parquet")
+
+
+def _load_table(
+    path: str | None,
+    paths: list[str] | None,
+    target: str | None,
+    *,
+    dep: str | None = None,
+) -> Any:
+    """Read a table output (one Parquet file, or a partitioned output's chunk
+    files) in the representation ``target`` asks for (default: pandas)."""
+    if target is None:
+        if paths is not None:
+            if not paths:
+                import pandas as pd
+
+                return pd.DataFrame()
+            return read_files(paths).df()
         import pandas as pd
 
         return pd.read_parquet(path)
+
+    if target == "duckdb":
+        import duckdb
+
+        if paths is not None:
+            if not paths:
+                who = f"upstream {dep}" if dep else "this upstream"
+                raise ValueError(
+                    f"{who} is a partitioned output with no partitions yet, so it has no columns DuckDB can read"
+                )
+            return duckdb.read_parquet(list(paths), union_by_name=True)
+        return duckdb.read_parquet(path)
+
+    if target == "pyarrow_dataset":
+        return _parquet_dataset(path, paths)
+
+    if target == "pyarrow_reader":
+        import pyarrow as pa
+
+        if paths is not None and not paths:
+            return pa.RecordBatchReader.from_batches(pa.schema([]), [])
+        return _parquet_dataset(path, paths).scanner().to_reader()
+
+    if target == "pyarrow_table":
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        if paths is not None:
+            if not paths:
+                return pa.table({})
+            return read_files(paths).to_arrow_table()
+        return pq.read_table(path)
+
+    if target == "polars_lazy":
+        import polars as pl
+
+        if paths is not None:
+            if not paths:
+                return pl.LazyFrame()
+            if len(paths) == 1:
+                return pl.scan_parquet(paths[0])
+            return pl.concat([pl.scan_parquet(p) for p in paths], how="diagonal_relaxed")
+        return pl.scan_parquet(path)
+
+    if target == "polars_frame":
+        import polars as pl
+
+        if paths is not None:
+            if not paths:
+                return pl.DataFrame()
+            return pl.from_arrow(read_files(paths).to_arrow_table())
+        return pl.read_parquet(path)
+
+    raise ValueError(f"unknown table input target {target!r}")
+
+
+def load_artifact(
+    path: str | None,
+    kind: str | None,
+    paths: list[str] | None = None,
+    *,
+    hint: Any = None,
+    scratch: Path | None = None,
+    dep: str | None = None,
+) -> Any:
+    if paths is not None and kind == "table":  # a partitioned output: its chunk files
+        return _load_table(None, paths, _table_target(hint), dep=dep)
+    if not path or kind in (None, "none"):
+        return None
+    if kind == "table":
+        return _load_table(path, None, _table_target(hint), dep=dep)
     if kind == "json":
         return json.loads(Path(path).read_text(encoding="utf-8"))
     if kind == "multi":
-        return read_parts(path)
+        part_hints = _part_hints(hint)
+        return read_parts(path, hints=part_hints, scratch=scratch, dep=dep)
     if kind == "pickle":
         # Older exuvia pickled outputs it could not store as JSON. Loading a
         # pickle runs code, so they are never read; the workspace reports such
@@ -59,7 +220,8 @@ def read_files(paths: list[str], con: Any = None) -> Any:
     """A partitioned output's chunk files (at least one) as one DuckDB relation."""
     import duckdb
 
-    con = con or duckdb.connect()
+    if con is None:
+        return duckdb.read_parquet(list(paths), union_by_name=True)
     return con.read_parquet(list(paths), union_by_name=True)
 
 
@@ -106,21 +268,37 @@ def _member_part(member: str) -> tuple[str, str]:
     return stem, kind
 
 
-def read_parts(path: str | Path) -> dict[str, Any]:
-    """A multi-output artifact as ``{part: DataFrame | JSON value}``."""
+def read_parts(
+    path: str | Path,
+    *,
+    hints: dict[str, Any] | None = None,
+    scratch: Path | None = None,
+    dep: str | None = None,
+) -> dict[str, Any]:
+    """A multi-output artifact as ``{part: table | JSON value}``. Table parts
+    default to pandas DataFrames; when ``hints`` names a lazy/Arrow/Polars
+    type for a part, that member is extracted to ``scratch`` and opened
+    directly without loading into pandas."""
     import io
 
     out: dict[str, Any] = {}
     with zipfile.ZipFile(path) as z:
         for member in z.namelist():
             part, kind = _member_part(member)
-            data = z.read(member)
             if kind == "table":
-                import pandas as pd
+                target = _table_target((hints or {}).get(part))
+                if target is not None and scratch is not None:
+                    local = scratch / (dep or "_parts") / member
+                    local.parent.mkdir(parents=True, exist_ok=True)
+                    with z.open(member) as src, open(local, "wb") as dst:
+                        shutil.copyfileobj(src, dst)
+                    out[part] = _load_table(str(local), None, target, dep=f"{dep}.{part}" if dep else part)
+                else:
+                    import pandas as pd
 
-                out[part] = pd.read_parquet(io.BytesIO(data))
+                    out[part] = pd.read_parquet(io.BytesIO(z.read(member)))
             else:
-                out[part] = json.loads(data)
+                out[part] = json.loads(z.read(member))
     return out
 
 
@@ -149,6 +327,18 @@ def _as_frame(value: Any) -> Any:
         out = value.to_pandas()
         return out.to_frame() if isinstance(out, pd.Series) else out
     return None
+
+
+def _is_duckdb_relation(value: Any) -> bool:
+    """A DuckDB relation (``duckdb.sql(...)``, ``con.read_parquet(...)``)."""
+    cls = type(value)
+    return cls.__module__.partition(".")[0] in ("duckdb", "_duckdb") and cls.__name__ == "DuckDBPyRelation"
+
+
+def _is_record_batch_reader(value: Any) -> bool:
+    """A pyarrow RecordBatchReader (streams record batches one at a time)."""
+    cls = type(value)
+    return cls.__module__.partition(".")[0] == "pyarrow" and cls.__name__ == "RecordBatchReader"
 
 
 def _is_lazy_polars(value: Any) -> bool:
@@ -388,25 +578,119 @@ def _parquet_bytes(df: Any) -> bytes:
     return buf.getvalue()
 
 
+def _check_unique_columns(names: list[str]) -> None:
+    if len(set(names)) != len(names):
+        repeated = sorted({n for n in names if names.count(n) > 1})
+        raise ValueError(f"Duplicate column names found: {repeated}")
+
+
+def _parquet_meta(path: Path) -> tuple[int, list[dict[str, str]]]:
+    """Row count and Arrow column schema from a Parquet file's footer alone."""
+    import pyarrow.parquet as pq
+
+    pf = pq.ParquetFile(path)
+    return int(pf.metadata.num_rows), [{"name": f.name, "type": str(f.type)} for f in pf.schema_arrow]
+
+
+def _write_duckdb_relation(rel: Any, dest: Path) -> tuple[int, list[dict[str, str]]]:
+    """Stream a DuckDB relation straight to Parquet via COPY without pulling
+    rows into Python memory."""
+    import duckdb
+
+    _check_unique_columns(list(rel.columns))
+    con = getattr(rel, "_con", None)
+    if con is None:
+        con = duckdb.default_connection()
+    view = "__exuvia_rel"
+    con.register(view, rel)
+    try:
+        con.execute(
+            f"copy (select * from {view}) to {_sql_literal(dest.as_posix())} ({DUCKDB_PARQUET})"
+        ).fetchall()
+    finally:
+        try:
+            con.unregister(view)
+        except Exception:  # noqa: BLE001 - best-effort cleanup if the connection errored
+            pass
+    return _parquet_meta(dest)
+
+
+def _write_record_batch_reader(reader: Any, dest: Path) -> tuple[int, list[dict[str, str]]]:
+    """Stream a pyarrow RecordBatchReader batch-by-batch into Parquet."""
+    import pyarrow.parquet as pq
+
+    schema = reader.schema
+    index = (schema.pandas_metadata or {}).get("index_columns") or []
+    if any(isinstance(c, str) for c in index):
+        df = _frame_for_parquet(reader.read_pandas())
+        _write_parquet(df, dest)
+        return int(len(df)), _table_schema(df)
+    _check_unique_columns(list(schema.names))
+    rows = 0
+    wrote_any = False
+    with pq.ParquetWriter(dest, schema, **PARQUET_OPTIONS) as writer:
+        for batch in reader:
+            if batch.num_rows or not wrote_any:
+                writer.write_batch(batch)
+                rows += batch.num_rows
+                wrote_any = True
+        if not wrote_any:
+            writer.write_table(schema.empty_table())
+    return rows, [{"name": f.name, "type": str(f.type)} for f in schema]
+
+
+def _write_table(value: Any, dest: Path) -> tuple[int, list[dict[str, str]]] | None:
+    """Write ``value`` as a Parquet file at ``dest`` if it is table-like,
+    returning ``(rows, schema)``; else None. DuckDB relations, pyarrow
+    RecordBatchReaders and polars LazyFrames stream directly to disk without
+    materializing the full table in memory."""
+    if isinstance(value, type):
+        return None
+    if _is_duckdb_relation(value):
+        return _write_duckdb_relation(value, dest)
+    if _is_record_batch_reader(value):
+        return _write_record_batch_reader(value, dest)
+    if _is_lazy_polars(value) and callable(getattr(value, "sink_parquet", None)):
+        try:
+            value.sink_parquet(dest, compression="zstd")
+            return _parquet_meta(dest)
+        except Exception:  # noqa: BLE001 - plan not supported by streaming sink: fall back to collect()
+            if dest.exists():
+                dest.unlink()
+    frame = _as_frame(value)
+    if frame is None:
+        return None
+    df = _frame_for_parquet(frame)
+    _write_parquet(df, dest)
+    return int(len(df)), _table_schema(df)
+
+
 def _write_parts(parts: dict[str, Any], path: Path) -> list[dict[str, Any]]:
-    """Write a multi-output zip; returns one schema entry per part."""
+    """Write a multi-output zip; returns one schema entry per part. Table parts
+    stream through a temporary file on disk instead of buffering in memory."""
     schema: list[dict[str, Any]] = []
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as z:
-        for name, value in parts.items():
-            frame = _as_frame(value)
-            if frame is not None:
-                frame = _frame_for_parquet(frame)
-                data = _parquet_bytes(frame)
-                kind = "table"
-                schema.append({"name": name, "type": "table", "rows": int(len(frame)), "columns": _table_schema(frame)})
-            else:
-                data = _to_json(value).encode("utf-8")
-                kind = "json"
-                schema.append({"name": name, "type": "json", "rows": None, "columns": None})
-            info = zipfile.ZipInfo(f"{name}.{PART_EXT[kind]}", date_time=_ZIP_EPOCH)
-            info.compress_type = zipfile.ZIP_STORED
-            info.external_attr = 0o644 << 16
-            z.writestr(info, data)
+    with tempfile.TemporaryDirectory(prefix="exuvia-parts-", dir=path.parent) as tmp_dir:
+        tmp_root = Path(tmp_dir)
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as z:
+            for name, value in parts.items():
+                part_tmp = tmp_root / f"{name}.parquet"
+                written = _write_table(value, part_tmp)
+                if written is not None:
+                    rows, cols = written
+                    info = zipfile.ZipInfo(f"{name}.parquet", date_time=_ZIP_EPOCH)
+                    info.compress_type = zipfile.ZIP_STORED
+                    info.external_attr = 0o644 << 16
+                    with open(part_tmp, "rb") as src, z.open(info, "w") as dst:
+                        shutil.copyfileobj(src, dst)
+                    part_tmp.unlink(missing_ok=True)
+                    schema.append({"name": name, "type": "table", "rows": rows, "columns": cols})
+                else:
+                    data = _to_json(value).encode("utf-8")
+                    info = zipfile.ZipInfo(f"{name}.json", date_time=_ZIP_EPOCH)
+                    info.compress_type = zipfile.ZIP_STORED
+                    info.external_attr = 0o644 << 16
+                    z.writestr(info, data)
+                    schema.append({"name": name, "type": "json", "rows": None, "columns": None})
     return schema
 
 
@@ -422,19 +706,19 @@ def save_artifact(value: Any, out_dir: Path) -> dict[str, Any]:
             tmp_path.unlink()
             return {"kind": "none", "artifact_id": "none", "artifact_path": None, **meta}
         parts = _parts_of(value)
-        frame = None if parts is not None else _as_frame(value)
         if parts is not None:
             meta["schema"] = _write_parts(parts, tmp_path)
             kind, ext = "multi", "zip"
-        elif frame is not None:
-            df = _frame_for_parquet(frame)
-            _write_parquet(df, tmp_path)
-            kind, ext = "table", "parquet"
-            meta = {"rows": int(len(df)), "schema": _table_schema(df)}
         else:
-            tmp_path.write_text(_to_json(value), encoding="utf-8")
-            kind, ext = "json", "json"
-            meta["schema"] = [{"name": "value", "type": type(value).__name__}]
+            written = _write_table(value, tmp_path)
+            if written is not None:
+                rows, cols = written
+                kind, ext = "table", "parquet"
+                meta = {"rows": rows, "schema": cols}
+            else:
+                tmp_path.write_text(_to_json(value), encoding="utf-8")
+                kind, ext = "json", "json"
+                meta["schema"] = [{"name": "value", "type": type(value).__name__}]
         return {"kind": kind, **_keep(tmp_path, out_dir, ext), **meta}
     finally:
         if tmp_path.exists():
@@ -527,8 +811,49 @@ def _project_on_path(root: Path) -> None:
     _import_project_from_source(root)
 
 
+def _configure_duckdb(con: Any, scratch: Path | None = None, memory_limit: str | None = None) -> None:
+    """Point DuckDB's spill directory at ``scratch`` (so large joins/sorts
+    spill to disk and clean up with the run) and apply an optional memory
+    limit (``EXUVIA_DUCKDB_MEMORY_LIMIT``)."""
+    if scratch is not None:
+        spill = scratch / "duckdb-tmp"
+        spill.mkdir(parents=True, exist_ok=True)
+        con.execute(f"set temp_directory = {_sql_literal(spill.as_posix())}").fetchall()
+    if memory_limit:
+        con.execute(f"set memory_limit = {_sql_literal(memory_limit)}").fetchall()
+
+
+def _configure_default_duckdb(scratch: Path, memory_limit: str | None = None) -> Any:
+    """Configure DuckDB's default connection for a Python node run. Returns the
+    connection so ``_reset_duckdb`` can restore it when the run finishes."""
+    try:
+        import duckdb
+    except ImportError:
+        return None
+    con = duckdb.default_connection()
+    _configure_duckdb(con, scratch, memory_limit)
+    return con
+
+
+def _reset_duckdb(con: Any, *, memory_limit: bool = False) -> None:
+    """Reset per-run settings on DuckDB's default connection so in-process
+    callers do not keep a deleted scratch directory."""
+    try:
+        con.execute("reset temp_directory").fetchall()
+        if memory_limit:
+            con.execute("reset memory_limit").fetchall()
+    except Exception:  # noqa: BLE001 - best-effort cleanup if the node left a cursor open
+        pass
+
+
 def _run_sql(
-    sql: str, params: dict[str, Any], inputs: dict[str, Any], out_dir: Path, sources: dict[str, str] | None = None
+    sql: str,
+    params: dict[str, Any],
+    inputs: dict[str, Any],
+    out_dir: Path,
+    sources: dict[str, str] | None = None,
+    *,
+    memory_limit: str | None = None,
 ) -> dict[str, Any]:
     """Run a SQL node in DuckDB and write its result straight to Parquet with
     COPY. The rows never become a DataFrame, so every column keeps its DuckDB
@@ -542,14 +867,16 @@ def _run_sql(
 
     out_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="exuvia-sql-") as scratch:
+        scratch_dir = Path(scratch)
         con = duckdb.connect()
         try:
+            _configure_duckdb(con, scratch_dir, memory_limit)
             from exuvia import attach
 
             attached = attach.Attached(con, print)
             for alias, source in (sources or {}).items():
                 attached.attach(alias, source)
-            _sql_inputs(con, inputs, Path(scratch))
+            _sql_inputs(con, inputs, scratch_dir)
             sql = _without_trailing_terminators(sql)
             result = con.sql(sql, params=params) if params else con.sql(sql)
             if result is None:
@@ -559,9 +886,9 @@ def _run_sql(
             os.close(fd)
             tmp_path = Path(tmp)
             try:
-                (rows,) = con.execute(
+                [(rows,)] = con.execute(
                     f"copy (select * from __exuvia_result) to {_sql_literal(tmp_path.as_posix())} ({DUCKDB_PARQUET})"
-                ).fetchone()
+                ).fetchall()
                 described = con.execute(f"describe select * from read_parquet({_sql_literal(tmp_path.as_posix())})")
                 schema = [{"name": r[0], "type": r[1]} for r in described.fetchall()]
                 con.close()
@@ -659,6 +986,7 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
     have: list[str] = list(spec.get("partitions") or [])
     if partition_by:
         exuvia._runtime["partitions"] = have  # what exuvia.partitions() reads
+    memory_limit = spec.get("duckdb_memory_limit") or None
     if spec["kind"] != "python":
         # A SQL node runs entirely in DuckDB: it always returns one table,
         # which is what a partitioned node must return too.
@@ -674,13 +1002,33 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
         header = sql_header(sql)
         if header.attach:
             _project_on_path(root)  # a connector under lib/
-        return _run_sql(sql, used, spec["inputs"], Path(spec["out_dir"]), header.attach)
-    inputs = {dep: load_artifact(i.get("path"), i.get("kind"), i.get("paths")) for dep, i in spec["inputs"].items()}
+        return _run_sql(
+            sql, used, spec["inputs"], Path(spec["out_dir"]), header.attach, memory_limit=memory_limit
+        )
     fn = _load_python_node(root, root / spec["path"], spec["node"])
-    value = fn(**_typed_inputs(fn, inputs))
-    if partition_by:
-        _check_partitioned(value, partition_by)
-    saved = save_artifact(value, Path(spec["out_dir"]))
+    hints = _resolve_hints(fn)
+    with tempfile.TemporaryDirectory(prefix="exuvia-py-") as scratch:
+        scratch_dir = Path(scratch)
+        con = _configure_default_duckdb(scratch_dir, memory_limit)
+        try:
+            inputs = {
+                dep: load_artifact(
+                    i.get("path"),
+                    i.get("kind"),
+                    i.get("paths"),
+                    hint=hints.get(dep),
+                    scratch=scratch_dir,
+                    dep=dep,
+                )
+                for dep, i in spec["inputs"].items()
+            }
+            value = fn(**_typed_inputs(fn, inputs, hints=hints))
+            if partition_by:
+                _check_partitioned(value, partition_by)
+            saved = save_artifact(value, Path(spec["out_dir"]))
+        finally:
+            if con is not None:
+                _reset_duckdb(con, memory_limit=bool(memory_limit))
     # What the node published with exuvia.post and exuvia.email: kept with
     # the run, only if it succeeds.
     extra = {k: exuvia._runtime[k] for k in ("posts", "emails") if exuvia._runtime.get(k)}
@@ -701,19 +1049,53 @@ def _check_partitioned(value: Any, column: str) -> None:
         )
 
 
-def _typed_inputs(fn: Any, inputs: dict[str, Any]) -> dict[str, Any]:
-    """Build the parameters annotated with a dataclass or a pydantic model
-    from their upstream's output: a JSON object, or the parts of a node with
-    several outputs. Other parameters get the output as it is."""
+def _resolve_hints(obj: Any, globalns: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Resolve type annotations on a function or class, falling back to
+    per-attribute evaluation so an unresolvable return type or unrelated field
+    does not drop the rest. Unresolvable forward references stay as strings so
+    ``_table_target`` can still recognize common lazy types under
+    ``TYPE_CHECKING``."""
     import typing
 
     try:
-        hints = typing.get_type_hints(fn)
-    except Exception:  # noqa: BLE001 - an annotation that does not resolve: leave every input untyped
-        hints = {}
+        return typing.get_type_hints(obj, globalns=globalns)
+    except Exception:  # noqa: BLE001 - fall back to resolving each annotation on its own
+        pass
+    raw = getattr(obj, "__annotations__", None) or {}
+    ns = globalns if globalns is not None else getattr(obj, "__globals__", {})
+    out: dict[str, Any] = {}
+    for name, ann in raw.items():
+        if isinstance(ann, str):
+            try:
+                out[name] = eval(ann, ns)
+            except Exception:  # noqa: BLE001 - keep raw forward ref string
+                out[name] = ann
+        else:
+            out[name] = ann
+    return out
+
+
+def _part_hints(hint: Any) -> dict[str, Any] | None:
+    """Field type annotations of a dataclass or Pydantic model used as a
+    multi-output parameter type, else None."""
+    cls = _unwrap_optional(hint)
+    if not isinstance(cls, type):
+        return None
+    if dataclasses.is_dataclass(cls) or (hasattr(cls, "model_validate") and hasattr(cls, "model_fields")):
+        mod = sys.modules.get(cls.__module__)
+        ns = vars(mod) if mod is not None else {}
+        return _resolve_hints(cls, globalns=ns)
+    return None
+
+
+def _typed_inputs(fn: Any, inputs: dict[str, Any], *, hints: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Build the parameters annotated with a dataclass or a pydantic model
+    from their upstream's output: a JSON object, or the parts of a node with
+    several outputs. Other parameters get the output as it is."""
+    resolved = _resolve_hints(fn) if hints is None else hints
     out = dict(inputs)
     for dep, value in inputs.items():
-        cls = hints.get(dep)
+        cls = _unwrap_optional(resolved.get(dep))
         if not isinstance(cls, type) or not isinstance(value, dict):
             continue
         try:

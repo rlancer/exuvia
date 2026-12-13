@@ -139,14 +139,25 @@ def create_executor_app() -> FastAPI:
     @app.put("/v1/chunks/{chunk}", dependencies=[Depends(auth)])
     async def put_chunk(chunk: str, request: Request) -> dict[str, Any]:
         f = chunk_file(chunk)
-        blob = await request.body()
-        if hashlib.sha256(blob).hexdigest()[:16] != chunk:
-            raise HTTPException(400, "chunk content does not match its hash")
-        if not f.exists():
-            fd, tmp = tempfile.mkstemp(dir=chunks, prefix=".incoming-")
+        fd, tmp = tempfile.mkstemp(dir=chunks, prefix=".incoming-")
+        h = hashlib.sha256()
+        try:
             with os.fdopen(fd, "wb") as out:
-                out.write(blob)
-            os.replace(tmp, f)
+                async for part in request.stream():
+                    if part:
+                        h.update(part)
+                        out.write(part)
+            if h.hexdigest()[:16] != chunk:
+                os.unlink(tmp)
+                raise HTTPException(400, "chunk content does not match its hash")
+            if f.exists():
+                os.unlink(tmp)
+            else:
+                os.replace(tmp, f)
+        except BaseException:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+            raise
         return {"ok": True}
 
     @app.head("/v1/bundles/{digest}", dependencies=[Depends(auth)])
@@ -187,7 +198,17 @@ def create_executor_app() -> FastAPI:
             raise HTTPException(400, "bad input name")
         d = run_dir(run_id) / "inputs"
         d.mkdir(parents=True, exist_ok=True)
-        (d / dep).write_bytes(await request.body())
+        fd, tmp = tempfile.mkstemp(dir=d, prefix=".incoming-")
+        try:
+            with os.fdopen(fd, "wb") as out:
+                async for part in request.stream():
+                    if part:
+                        out.write(part)
+            os.replace(tmp, d / dep)
+        except BaseException:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+            raise
         return {"ok": True}
 
     @app.post("/v1/runs/{run_id}", dependencies=[Depends(auth)])
