@@ -240,7 +240,9 @@ By default, an upstream table reaches a Python node as a pandas DataFrame.
 To avoid loading large tables into pandas, annotate the parameter with
 `duckdb.DuckDBPyRelation` (a lazy `read_parquet` relation on DuckDB's
 default connection, so `duckdb.sql("select ... from a join b ...")` queries
-multiple inputs directly and spills to the run's temporary directory),
+multiple inputs directly and spills to the run's temporary directory; prefer
+`duckdb.sql(...)` over opening a separate `duckdb.connect()` so it shares
+those relations and spill settings),
 `pyarrow.dataset.Dataset`, `pyarrow.RecordBatchReader`, `pyarrow.Table`,
 `polars.LazyFrame` or `polars.DataFrame`. Single files and partitioned
 outputs (`partition_by`) are handled the same way, as are table fields on a
@@ -4389,7 +4391,7 @@ empty file, stops exuvia with an error.
 | `EXUVIA_MAX_PARALLEL` | 4 | concurrent node runs (control plane and executor) |
 | `EXUVIA_HUB_WARM_RUNNERS` | `EXUVIA_MAX_PARALLEL` | on a hub: runners kept warm for all its projects together (about 55 MB each; see "Architecture: control plane + executors") |
 | `EXUVIA_RUN_TIMEOUT` | 1800 | seconds before a node run is killed |
-| `EXUVIA_DUCKDB_MEMORY_LIMIT` | DuckDB default | per-run DuckDB `memory_limit` (e.g. `2GB`); past this DuckDB spills to the run's temporary directory |
+| `EXUVIA_DUCKDB_MEMORY_LIMIT` | DuckDB default | per-connection DuckDB `memory_limit` (e.g. `2GB`) for node runs, `key=`/`partition_by` commits, and hub queries; runs and commits spill to a temporary directory past this |
 | `EXUVIA_MAX_LOG_KB` | 1024 | log kept per run attempt: the first ¾ as it streams, the last ¼ when the attempt ends, the middle dropped (`0` = no cap); exuvia's own lines are kept whole |
 | `EXUVIA_RUNNER_WAIT` | 3600 | seconds a run of a `runs_on` node waits for a runner to take it before it fails (see "Runners") |
 | `EXUVIA_RUNNER_SILENCE` | 120 | seconds without a heartbeat after which a run a runner took fails |

@@ -138,11 +138,27 @@ class Writer:
         self.rel = rel
         self.local = local
         out_dir.mkdir(parents=True, exist_ok=True)
-        self.con = duckdb.connect(config={"autoinstall_known_extensions": False, "autoload_known_extensions": False})
+        self._scratch = tempfile.TemporaryDirectory(prefix="exuvia-part-")
+        cfg: dict[str, Any] = {
+            "autoinstall_known_extensions": False,
+            "autoload_known_extensions": False,
+            "temp_directory": self._scratch.name,
+        }
+        limit = os.environ.get("EXUVIA_DUCKDB_MEMORY_LIMIT", "").strip()
+        if limit:
+            cfg["memory_limit"] = limit
+        try:
+            self.con = duckdb.connect(config=cfg)
+        except BaseException:
+            self._scratch.cleanup()
+            raise
         self.created: set[str] = set()  # files this writer made that did not exist before
 
     def close(self) -> None:
-        self.con.close()
+        try:
+            self.con.close()
+        finally:
+            self._scratch.cleanup()
 
     def __enter__(self) -> "Writer":
         return self

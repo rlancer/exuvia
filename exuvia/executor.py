@@ -327,6 +327,18 @@ class LocalExecutor:
                 on_log(f"\nexuvia: {error}: the attempt was stopped\n")
                 return ExecResult(ok=False, error=error)
             if not result_path.exists():
+                if code == -9:
+                    if req.kind == "python":
+                        on_log(
+                            "\nexuvia: hint — to avoid out-of-memory kills on large tables, annotate upstream "
+                            "parameters with `duckdb.DuckDBPyRelation` (query via `duckdb.sql(...)`), move pure "
+                            "table transforms to a `.sql` node, or set `EXUVIA_DUCKDB_MEMORY_LIMIT` so DuckDB spills to disk\n"
+                        )
+                    else:
+                        on_log(
+                            "\nexuvia: hint — set `EXUVIA_DUCKDB_MEMORY_LIMIT` (e.g. `2GB`) so DuckDB spills "
+                            "large joins and sorts to disk instead of growing in memory\n"
+                        )
                 return ExecResult(ok=False, error=exit_reason(code))
             return ExecResult.from_runner(json.loads(result_path.read_text(encoding="utf-8")))
 

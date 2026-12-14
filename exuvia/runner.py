@@ -113,6 +113,35 @@ def _parquet_dataset(path: str | None, paths: list[str] | None) -> Any:
     return ds.dataset(path, format="parquet")
 
 
+# Warn in the run log before loading a Parquet table this big (on disk) into
+# pandas, since compressed Parquet expands several times in memory and is the
+# most common cause of worker OOMs. Flushed before reading so the hint is
+# already in the log if the OOM killer strikes during the load.
+LARGE_PANDAS_BYTES = 100 * 1024 * 1024
+
+
+def _input_bytes(path: str | None, paths: list[str] | None) -> int:
+    total = 0
+    for p in (paths if paths is not None else ([path] if path else [])):
+        try:
+            total += os.path.getsize(p)
+        except OSError:
+            pass
+    return total
+
+
+def _warn_large_pandas(dep: str | None, size_bytes: int) -> None:
+    if size_bytes < LARGE_PANDAS_BYTES:
+        return
+    who = dep or "upstream"
+    mb = size_bytes / (1024 * 1024)
+    print(
+        f"exuvia: loading {who} ({mb:.0f} MB Parquet) as a pandas DataFrame; "
+        f"annotate `{who}: duckdb.DuckDBPyRelation` (or use a .sql node) to read lazily without pandas",
+        flush=True,
+    )
+
+
 def _load_table(
     path: str | None,
     paths: list[str] | None,
@@ -128,9 +157,11 @@ def _load_table(
                 import pandas as pd
 
                 return pd.DataFrame()
+            _warn_large_pandas(dep, _input_bytes(None, paths))
             return read_files(paths).df()
         import pandas as pd
 
+        _warn_large_pandas(dep, _input_bytes(path, None))
         return pd.read_parquet(path)
 
     if target == "duckdb":
@@ -279,24 +310,25 @@ def read_parts(
     default to pandas DataFrames; when ``hints`` names a lazy/Arrow/Polars
     type for a part, that member is extracted to ``scratch`` and opened
     directly without loading into pandas."""
-    import io
-
     out: dict[str, Any] = {}
     with zipfile.ZipFile(path) as z:
         for member in z.namelist():
             part, kind = _member_part(member)
             if kind == "table":
                 target = _table_target((hints or {}).get(part))
+                part_label = f"{dep}.{part}" if dep else part
                 if target is not None and scratch is not None:
                     local = scratch / (dep or "_parts") / member
                     local.parent.mkdir(parents=True, exist_ok=True)
                     with z.open(member) as src, open(local, "wb") as dst:
                         shutil.copyfileobj(src, dst)
-                    out[part] = _load_table(str(local), None, target, dep=f"{dep}.{part}" if dep else part)
+                    out[part] = _load_table(str(local), None, target, dep=part_label)
                 else:
                     import pandas as pd
 
-                    out[part] = pd.read_parquet(io.BytesIO(z.read(member)))
+                    _warn_large_pandas(part_label, z.getinfo(member).file_size)
+                    with z.open(member) as src:
+                        out[part] = pd.read_parquet(src)
             else:
                 out[part] = json.loads(z.read(member))
     return out
@@ -1122,6 +1154,21 @@ def _node_traceback(e: BaseException) -> str:
 
 
 WARM_IMPORTS = ("pandas", "pyarrow", "duckdb", "numpy")
+# Log peak memory when a run uses at least this much RSS, so heavy nodes are
+# visible before they hit the OOM killer (without adding noise to small runs).
+PEAK_RSS_LOG_MB = 512
+
+
+def _peak_rss_mb() -> int | None:
+    """Peak resident set size of this runner process in MiB, or None where unavailable."""
+    try:
+        import resource
+    except ImportError:
+        return None
+    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    if rss <= 0:
+        return None
+    return int(round(rss / (1024 * 1024) if sys.platform == "darwin" else rss / 1024))
 
 
 def main() -> None:
@@ -1149,6 +1196,11 @@ def main() -> None:
         sys.stdout.flush()  # what the node printed comes first in the log
         sys.stderr.write(tb)
         result = {"ok": False, "error": f"{type(e).__name__}: {e}", "traceback": tb}
+    peak = _peak_rss_mb()
+    if peak is not None:
+        result["peak_rss_mb"] = peak
+        if peak >= PEAK_RSS_LOG_MB:
+            print(f"exuvia: peak memory {peak} MB", flush=True)
     Path(spec["result_path"]).write_text(json.dumps(result), encoding="utf-8")
 
 

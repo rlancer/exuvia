@@ -89,21 +89,31 @@ def save_pushed(path: Path, fmt: str, out_dir: Path) -> dict[str, Any]:
         raise ValueError(f"format must be parquet or json, not {fmt!r}")
     try:
         if fmt == "parquet":
-            # Read as Arrow, so its column types are stored as they are (see
-            # runner._as_frame); a file pandas wrote with an index still goes
-            # through pandas there, as it always has.
+            # Stream row batches through ParquetWriter so large uploads never
+            # materialize whole in hub memory; a file pandas wrote with a real
+            # index still goes through pandas so its index becomes a column.
+            import pyarrow as pa
             import pyarrow.parquet as pq
 
-            value: Any = pq.read_table(path)
-        else:
-            value = json.loads(Path(path).read_text(encoding="utf-8"))
-    except Exception as e:  # noqa: BLE001 - any reader's error, without the server's path
+            pf = pq.ParquetFile(path)
+            schema = pf.schema_arrow
+            index = (schema.pandas_metadata or {}).get("index_columns") or []
+            if any(isinstance(c, str) for c in index):
+                return save_artifact(pf.read(), out_dir)
+            reader = pa.RecordBatchReader.from_batches(schema, pf.iter_batches())
+            return save_artifact(reader, out_dir)
+        value: Any = json.loads(Path(path).read_text(encoding="utf-8"))
+    except Exception as e:
+        if isinstance(e, ValueError) and "Duplicate column names" in str(e):
+            raise
         # The upload sits in a temporary file on the server: its path means
         # nothing to whoever pushed, and says where the server keeps projects.
         # On Windows Arrow writes it with forward slashes and an OSError doubles the backslashes.
         error = str(e)
         for written in (str(path), path.as_posix(), str(path).replace("\\", "\\\\")):
             error = error.replace(written, "the pushed file")
+        if "the pushed file" not in error:
+            error = f"the pushed file: {error}"
         raise UnreadablePush(f"{type(e).__name__}: {error}") from None
     if value is None:
         raise ValueError("the JSON is null: nothing to store")
@@ -146,6 +156,17 @@ def encode(value: Any) -> tuple[bytes, str]:
     return _to_json(value).encode("utf-8"), "json"
 
 
+def _parquet_file(value: Any) -> Path | None:
+    """When ``value`` is a path to an existing Parquet file, return it so
+    ``push`` can stream it from disk without buffering it in memory."""
+    if not isinstance(value, (str, os.PathLike)):
+        return None
+    path = Path(value).expanduser()
+    if path.suffix.lower() in (".parquet", ".pq") and path.is_file():
+        return path
+    return None
+
+
 def push(
     url: str,
     node: str,
@@ -178,7 +199,12 @@ def push(
     ``allow_http``. Raises PushError when the push did not happen."""
     from .remote import Unreachable, auth_error
 
-    data, fmt = encode(value)
+    pq_path = _parquet_file(value)
+    if pq_path is not None:
+        data: bytes | None = None
+        fmt = "parquet"
+    else:
+        data, fmt = encode(value)
     query: dict[str, str] = {"format": fmt}
     if params:
         query["params"] = json.dumps(params, default=str)
@@ -189,8 +215,22 @@ def push(
     try:
         with _connect(url, allow_http, "push", token, timeout) as http:
             base = http.where
-            r = http.post(f"/api/nodes/{quote(node, safe='')}/push", params=query, content=data,
-                          headers={"Content-Type": FORMATS[fmt]})
+            if pq_path is not None:
+                with open(pq_path, "rb") as f:
+                    size = os.fstat(f.fileno()).st_size
+                    r = http.post(
+                        f"/api/nodes/{quote(node, safe='')}/push",
+                        params=query,
+                        content=f,
+                        headers={"Content-Type": FORMATS[fmt], "Content-Length": str(size)},
+                    )
+            else:
+                r = http.post(
+                    f"/api/nodes/{quote(node, safe='')}/push",
+                    params=query,
+                    content=data,
+                    headers={"Content-Type": FORMATS[fmt]},
+                )
     except Unreachable as e:
         raise PushError(str(e)) from e
     if r.status_code == 401:

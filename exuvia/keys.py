@@ -135,35 +135,44 @@ def enforce_file(path: str, key: list[str], on_duplicate: str) -> tuple[str, str
     rows, how many rows were dropped). Blocking."""
     import duckdb
 
-    con = duckdb.connect(config={"autoinstall_known_extensions": False, "autoload_known_extensions": False})
-    try:
-        con.execute(f"create temp view _out as select * from read_parquet({_lit(path)})")
-        extra = check(con, "_out", key)
-        if not extra:
-            return None
-        if on_duplicate != "last":
-            raise duplicates_error(con, "_out", key, extra)
-        out_dir = Path(path).parent
-        fd, name = tempfile.mkstemp(dir=out_dir, suffix=".tmp")
-        os.close(fd)
-        tmp = Path(name)
+    limit = os.environ.get("EXUVIA_DUCKDB_MEMORY_LIMIT", "").strip()
+    with tempfile.TemporaryDirectory(prefix="exuvia-keys-") as scratch:
+        cfg: dict[str, Any] = {
+            "autoinstall_known_extensions": False,
+            "autoload_known_extensions": False,
+            "temp_directory": scratch,
+        }
+        if limit:
+            cfg["memory_limit"] = limit
+        con = duckdb.connect(config=cfg)
         try:
-            (rows,) = con.execute(
-                f"copy ({keep_last_sql(read_numbered(path), key)}) to {_lit(str(tmp))} ({DUCKDB_PARQUET})"
-            ).fetchone() or (0,)
-            with open(tmp, "rb") as f:
-                digest = hashlib.file_digest(f, "sha256").hexdigest()[:16]
-            final = out_dir / f"{digest}.parquet"
-            if final.exists():
-                tmp.unlink()
-            else:
-                tmp.replace(final)
-            return str(final), digest, int(rows), extra
+            con.execute(f"create temp view _out as select * from read_parquet({_lit(path)})")
+            extra = check(con, "_out", key)
+            if not extra:
+                return None
+            if on_duplicate != "last":
+                raise duplicates_error(con, "_out", key, extra)
+            out_dir = Path(path).parent
+            fd, name = tempfile.mkstemp(dir=out_dir, suffix=".tmp")
+            os.close(fd)
+            tmp = Path(name)
+            try:
+                (rows,) = con.execute(
+                    f"copy ({keep_last_sql(read_numbered(path), key)}) to {_lit(str(tmp))} ({DUCKDB_PARQUET})"
+                ).fetchone() or (0,)
+                with open(tmp, "rb") as f:
+                    digest = hashlib.file_digest(f, "sha256").hexdigest()[:16]
+                final = out_dir / f"{digest}.parquet"
+                if final.exists():
+                    tmp.unlink()
+                else:
+                    tmp.replace(final)
+                return str(final), digest, int(rows), extra
+            finally:
+                if tmp.exists():
+                    tmp.unlink()
         finally:
-            if tmp.exists():
-                tmp.unlink()
-    finally:
-        con.close()
+            con.close()
 
 
 def _where_key(key: list[str], values: tuple[Any, ...]) -> tuple[str, list[Any]]:

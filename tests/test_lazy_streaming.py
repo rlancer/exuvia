@@ -375,3 +375,125 @@ def test_polars_lazy_and_frame_inputs_and_sink_parquet(tmp_path):
     part_df = runner.load_artifact(None, "table", paths=[str(p1), str(p2)], hint=pl.DataFrame)
     assert isinstance(part_df, pl.DataFrame) and part_df.height == 2
 
+
+def test_hub_duckdb_connections_honor_memory_limit_and_spill(tmp_path, monkeypatch):
+    from exuvia import keys, outputs, partitioned
+
+    monkeypatch.setenv("EXUVIA_DUCKDB_MEMORY_LIMIT", "256MB")
+
+    # outputs_connection honors EXUVIA_DUCKDB_MEMORY_LIMIT
+    con = outputs.outputs_connection()
+    try:
+        [(mem,)] = con.execute("select current_setting('memory_limit')").fetchall()
+        assert "244" in mem or "256" in mem
+    finally:
+        con.close()
+
+    # partitioned.Writer sets temp_directory and memory_limit, and cleans up scratch on close
+    with partitioned.Writer(tmp_path / "out", lambda p: p.name, lambda s: s) as w:
+        [(temp_dir, mem)] = w.con.execute(
+            "select current_setting('temp_directory'), current_setting('memory_limit')"
+        ).fetchall()
+        assert Path(temp_dir).is_dir()
+        assert "244" in mem or "256" in mem
+        scratch_path = Path(temp_dir)
+    assert not scratch_path.exists()
+
+    # keys.enforce_file runs cleanly with spill temp_directory + memory_limit
+    p = tmp_path / "dups.parquet"
+    pq.write_table(pa.table({"k": ["a", "a", "b"], "v": [1, 2, 3]}), p)
+    res = keys.enforce_file(str(p), ["k"], "last")
+    assert res is not None
+    final_path, _, rows, dropped = res
+    assert rows == 2 and dropped == 1
+    assert pq.read_table(final_path).to_pydict() == {"k": ["a", "b"], "v": [2, 3]}
+
+
+def test_large_pandas_load_warns_only_for_untyped_pandas_inputs(tmp_path, monkeypatch, capsys):
+    p = tmp_path / "big.parquet"
+    pq.write_table(pa.table({"x": [1, 2, 3]}), p)
+    monkeypatch.setattr(runner, "LARGE_PANDAS_BYTES", 1)
+
+    # Lazy DuckDB input does NOT warn
+    rel = runner.load_artifact(str(p), "table", hint=duckdb.DuckDBPyRelation, dep="big")
+    assert rel.fetchall() == [(1,), (2,), (3,)]
+    assert capsys.readouterr().out == ""
+
+    # Untyped pandas input logs the actionable hint
+    df = runner.load_artifact(str(p), "table", dep="big")
+    assert len(df) == 3
+    out = capsys.readouterr().out
+    assert "loading big" in out and "duckdb.DuckDBPyRelation" in out
+
+    # Multi-output pandas load streams via ZipExtFile and warns when large
+    multi = runner.save_artifact({"t": pd.DataFrame({"x": [1, 2]}), "meta": {"n": 2}}, tmp_path / "multi")
+    parts = runner.load_artifact(multi["artifact_path"], "multi", dep="m")
+    assert parts["t"]["x"].tolist() == [1, 2]
+    assert "loading m.t" in capsys.readouterr().out
+
+
+def test_sigkill_logs_actionable_oom_hint(tmp_path):
+    write(tmp_path, "nodes/oom.py", """
+        import os
+        import signal
+        import exuvia
+
+        @exuvia.node()
+        def oom():
+            os.kill(os.getpid(), signal.SIGKILL)
+    """)
+    ws = Workspace(tmp_path)
+    finals = run(ws, ["oom"])
+    assert finals["oom"]["status"] == "failed"
+    stored = ws.store.run(finals["oom"]["id"])
+    assert "SIGKILL" in (stored["error"] or "")
+    assert "duckdb.DuckDBPyRelation" in (stored["log"] or "")
+    assert "EXUVIA_DUCKDB_MEMORY_LIMIT" in (stored["log"] or "")
+
+
+def test_peak_rss_mb_helper():
+    peak = runner._peak_rss_mb()
+    assert peak is None or (isinstance(peak, int) and peak > 0)
+
+
+def test_save_pushed_streams_parquet_without_read_table(tmp_path, monkeypatch):
+    from exuvia.pushing import UnreadablePush, encode, save_pushed
+
+    schema = pa.schema([("id", pa.int16()), ("amt", pa.decimal128(10, 2))])
+    b1 = pa.record_batch([pa.array([1, None], pa.int16()), pa.array([Decimal("1.25"), None], pa.decimal128(10, 2))], schema=schema)
+    b2 = pa.record_batch([pa.array([3], pa.int16()), pa.array([Decimal("4.50")], pa.decimal128(10, 2))], schema=schema)
+    upload = tmp_path / "upload.parquet"
+    with pq.ParquetWriter(upload, schema) as w:
+        w.write_batch(b1)
+        w.write_batch(b2)
+
+    def boom(*_args, **_kwargs):
+        raise AssertionError("pq.read_table should not be called for streaming save_pushed")
+
+    monkeypatch.setattr(pq, "read_table", boom)
+    out = save_pushed(upload, "parquet", tmp_path / "out")
+    assert out["kind"] == "table" and out["rows"] == 3
+    assert out["schema"] == [{"name": "id", "type": "int16"}, {"name": "amt", "type": "decimal128(10, 2)"}]
+    assert duckdb.read_parquet(out["artifact_path"]).fetchall() == [(1, Decimal("1.25")), (None, None), (3, Decimal("4.50"))]
+
+    # Corrupt parquet still raises UnreadablePush without leaking the server path
+    bad = tmp_path / "secret_server_dir" / "bad.parquet"
+    bad.parent.mkdir()
+    bad.write_bytes(b"not a parquet file")
+    with pytest.raises(UnreadablePush) as exc:
+        save_pushed(bad, "parquet", tmp_path / "out_bad")
+    assert "secret_server_dir" not in str(exc.value)
+
+    # Duplicate column names still raise ValueError
+    dup = tmp_path / "dup.parquet"
+    pq.write_table(pa.table([pa.array([1]), pa.array([2])], names=["a", "a"]), dup)
+    with pytest.raises(ValueError, match="Duplicate column names"):
+        save_pushed(dup, "parquet", tmp_path / "out_dup")
+
+    # Pandas-indexed parquet still turns its index into a column
+    idx_upload = tmp_path / "idx.parquet"
+    idx_upload.write_bytes(encode(pd.DataFrame({"x": [1, 2]}, index=pd.Index([5, 6], name="k")))[0])
+    pushed = save_pushed(idx_upload, "parquet", tmp_path / "out_idx")
+    assert [c["name"] for c in pushed["schema"]] == ["k", "x"]
+
+

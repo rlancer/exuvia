@@ -86,10 +86,16 @@ def create_executor_app() -> FastAPI:
         if not hmac.compare_digest(got.encode(), f"Bearer {token}".encode()):
             raise HTTPException(401, "bad or missing bearer token")
 
+    runs_base = runs.resolve()
+    chunks_base = chunks.resolve()
+
     def run_dir(run_id: str) -> Path:
         if not RUN_ID.match(run_id):
             raise HTTPException(400, "bad run id")
-        return runs / run_id
+        d = (runs_base / run_id).resolve()
+        if not d.is_relative_to(runs_base):
+            raise HTTPException(400, "bad run id")
+        return d
 
     def sweep() -> None:
         cutoff = time.time() - RUN_TTL_S
@@ -112,7 +118,10 @@ def create_executor_app() -> FastAPI:
     def chunk_file(chunk: Any) -> Path:
         if not isinstance(chunk, str) or not CHUNK_ID.match(chunk):
             raise HTTPException(400, "bad chunk id")
-        return chunks / f"{chunk}.parquet"
+        f = (chunks_base / f"{chunk}.parquet").resolve()
+        if not f.is_relative_to(chunks_base):
+            raise HTTPException(400, "bad chunk id")
+        return f
 
     @app.get("/healthz")
     def healthz() -> dict[str, Any]:
@@ -139,7 +148,9 @@ def create_executor_app() -> FastAPI:
     @app.put("/v1/chunks/{chunk}", dependencies=[Depends(auth)])
     async def put_chunk(chunk: str, request: Request) -> dict[str, Any]:
         f = chunk_file(chunk)
-        fd, tmp = tempfile.mkstemp(dir=chunks, prefix=".incoming-")
+        if not f.is_relative_to(chunks_base):
+            raise HTTPException(400, "bad chunk id")
+        fd, tmp = tempfile.mkstemp(dir=chunks_base, prefix=".incoming-")
         h = hashlib.sha256()
         try:
             with os.fdopen(fd, "wb") as out:
@@ -196,7 +207,12 @@ def create_executor_app() -> FastAPI:
     async def put_input(run_id: str, dep: str, request: Request) -> dict[str, Any]:
         if not NODE_NAME.match(dep):
             raise HTTPException(400, "bad input name")
-        d = run_dir(run_id) / "inputs"
+        d = (run_dir(run_id) / "inputs").resolve()
+        if not d.is_relative_to(runs_base):
+            raise HTTPException(400, "bad run id")
+        target = (d / dep).resolve()
+        if not target.is_relative_to(d):
+            raise HTTPException(400, "bad input name")
         d.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=d, prefix=".incoming-")
         try:
@@ -204,7 +220,7 @@ def create_executor_app() -> FastAPI:
                 async for part in request.stream():
                     if part:
                         out.write(part)
-            os.replace(tmp, d / dep)
+            os.replace(tmp, target)
         except BaseException:
             if os.path.exists(tmp):
                 os.unlink(tmp)

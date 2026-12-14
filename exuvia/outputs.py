@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import threading
 from datetime import date, datetime, time
@@ -389,9 +390,15 @@ def outputs_connection() -> Any:
     # 16 threads per database unless set. The server keeps many of these
     # databases open (the data API one per set of projects) and they only
     # read local files, which these threads don't speed up.
-    return duckdb.connect(
-        config={"autoinstall_known_extensions": False, "autoload_known_extensions": False, "async_threads": 1}
-    )
+    cfg: dict[str, Any] = {
+        "autoinstall_known_extensions": False,
+        "autoload_known_extensions": False,
+        "async_threads": 1,
+    }
+    limit = os.environ.get("EXUVIA_DUCKDB_MEMORY_LIMIT", "").strip()
+    if limit:
+        cfg["memory_limit"] = limit
+    return duckdb.connect(config=cfg)
 
 
 def lock_outputs(con: Any, files: list[str]) -> None:
