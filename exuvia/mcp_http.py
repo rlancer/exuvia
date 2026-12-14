@@ -39,6 +39,7 @@ from .mcp_server import (
     NO_PROJECT,
     ORIGIN,
     PROJECT_FREE,
+    SHARING_TOOLS,
     build_server,
     confirm_answer,
     hub_api_call,
@@ -78,9 +79,14 @@ def _view_only(project: str | None) -> str:
 
 
 def _tool_defs() -> list[dict[str, Any]]:
-    from .agent import TOOLS
+    """The project tools, but those this server's settings turn off (agent.switched_off)."""
+    from .agent import TOOLS, switched_off
 
-    return [{"name": t["name"], "description": t["description"], "input_schema": t["input_schema"]} for t in TOOLS]
+    off = switched_off()
+    return [
+        {"name": t["name"], "description": t["description"], "input_schema": t["input_schema"]}
+        for t in TOOLS if t["name"] not in off
+    ]
 
 
 class ProjectBackend(Backend):
@@ -131,7 +137,8 @@ class HubLocalBackend(Backend):
         return self.instructions_now()
 
     async def tools(self) -> list[dict[str, Any]]:
-        return hub_tool_list(_tool_defs())
+        # A hub without sharing (nobody signs in, or EXUVIA_SHARING=off) can only refuse the sharing tools.
+        return hub_tool_list(_tool_defs(), hidden=SHARING_TOOLS if self.hub.sharing is None else frozenset())
 
     async def _api(self, method: str, path: str, body: Any, query: dict[str, Any] | None) -> tuple[int, Any]:
         """A request to this hub's own HTTP API, served in this process as

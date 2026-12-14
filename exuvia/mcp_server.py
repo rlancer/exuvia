@@ -280,6 +280,9 @@ HUB_TOOLS += ORGANIZE_TOOLS
 # The hub tools answered through the hub's HTTP API (hub_api_call).
 HUB_API_TOOLS = {"create_project", "fork_project", *(t["name"] for t in ORGANIZE_TOOLS)}
 # The hub's own tools that change nothing (the project tools': agent.READ_TOOLS).
+# The tools about who a project is shared with: a hub without sharing
+# (server.py `sharing_store`) can only refuse them, so it does not offer them.
+SHARING_TOOLS = frozenset({"get_project_sharing", "set_project_member", "set_project_access"})
 HUB_READ_TOOLS = {"list_projects", "list_people", "list_groups", "get_group", "get_project_sharing"}
 
 # Confirming the project. An agent on a whole hub picks the project itself, so
@@ -592,10 +595,10 @@ async def hub_api_call(name: str, args: dict[str, Any], request: HubRequest, bas
     return True, json.dumps(answer, indent=1)
 
 
-def hub_tool_list(project_tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """A hub's tools: its own, then each project tool with a required
-    ``project`` (but those in PROJECT_FREE as they are)."""
-    out = list(HUB_TOOLS)
+def hub_tool_list(project_tools: list[dict[str, Any]], hidden: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
+    """A hub's tools: its own but ``hidden``, then each project tool with a
+    required ``project`` (but those in PROJECT_FREE as they are)."""
+    out = [t for t in HUB_TOOLS if t["name"] not in hidden]
     for t in project_tools:
         if t["name"] in PROJECT_FREE:
             out.append({"name": t["name"], "description": t["description"], "input_schema": t["input_schema"]})

@@ -1120,6 +1120,16 @@ _SPECS = {t["name"]: t for t in TOOL_SPECS}
 # What a model and an MCP client see of each tool.
 TOOLS: list[dict[str, Any]] = [{k: t[k] for k in ("name", "description", "input_schema")} for t in TOOL_SPECS]
 READ_TOOLS = frozenset(t["name"] for t in TOOL_SPECS if t["read_only"])
+# The tools that ask for packages: with EXUVIA_AGENT_PACKAGES=off they can only
+# be refused, so they are not offered (switched_off).
+PACKAGE_REQUEST_TOOLS = frozenset({"request_packages", "add_view_packages"})
+
+
+def switched_off() -> frozenset[str]:
+    """The tools this server's settings turn off. They are left out of the
+    tool list (Agent.tools, the MCP endpoints) rather than offered and then
+    refused, so neither the model nor an MCP client spends a call on one."""
+    return PACKAGE_REQUEST_TOOLS if agent_mode() == "off" else frozenset()
 VIEW_TOOLS = frozenset(t["name"] for t in TOOL_SPECS if t["handler"] == "_view_tool")
 
 RUNS_LIMIT = 100
@@ -1608,8 +1618,10 @@ class Agent:
         return self.ws.lock is None or name in READ_TOOLS or name in LOCKED_TOOLS
 
     def tools(self) -> list[dict[str, Any]]:
-        """The tools a model and an MCP client are offered here (may_call)."""
-        return TOOLS if self.ws.lock is None else [t for t in TOOLS if self.may_call(t["name"])]
+        """The tools a model and an MCP client are offered here: those it
+        may call (may_call) that no setting turns off (switched_off)."""
+        off = switched_off()
+        return [t for t in TOOLS if t["name"] not in off and self.may_call(t["name"])]
 
     async def _dispatch(self, name: str, args: dict[str, Any], origin: str = "agent") -> tuple[bool, str, dict[str, Any]]:
         spec = _SPECS.get(name)

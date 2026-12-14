@@ -465,7 +465,7 @@ def test_agent_requests_wait_for_approval(project, monkeypatch):
     assert packages.declared(root) == ["acme-internal==1.0"]
 
 
-def test_agent_tools(project):
+def test_agent_tools(project, monkeypatch):
     from exuvia.agent import Agent
 
     root, index, ws = project
@@ -482,6 +482,15 @@ def test_agent_tools(project):
     ok, text, _ = asyncio.run(call("list_packages", {}))
     assert ok and '"requests"' in text and "acme-internal" in text
     assert "request_packages" in agent.instructions()
+    offered = {t["name"] for t in agent.tools()}
+    assert {"request_packages", "add_view_packages"} <= offered
+
+    # Turned off on this server: not offered at all, and refused if called anyway.
+    monkeypatch.setenv("EXUVIA_AGENT_PACKAGES", "off")
+    offered = {t["name"] for t in agent.tools()}
+    assert "list_packages" in offered and not {"request_packages", "add_view_packages"} & offered
+    ok, text, _ = asyncio.run(call("request_packages", {"packages": ["six"], "reason": "x"}))
+    assert not ok and "turned off" in text
 
 
 def test_missing_module_is_offered_as_a_package(project):

@@ -528,6 +528,37 @@ def test_a_hub_answers_mcp_over_http(hub_served):
     assert r.status_code == 404 and "no project nope" in r.text
 
 
+def test_a_hub_leaves_out_the_tools_its_settings_turn_off(tmp_path, monkeypatch):
+    """EXUVIA_SHARING=off and EXUVIA_AGENT_PACKAGES=off: the hub's MCP does
+    not offer the sharing tools or the package requests, which could only be
+    refused there; a project's own /p/<id>/mcp leaves out the package requests."""
+    from exuvia.agent import PACKAGE_REQUEST_TOOLS
+    from exuvia.mcp_server import SHARING_TOOLS
+    from exuvia.server import create_hub_app
+
+    monkeypatch.setenv("EXUVIA_API_TOKEN", "s3cret")
+    monkeypatch.setenv("EXUVIA_SHARING", "off")
+    monkeypatch.setenv("EXUVIA_AGENT_PACKAGES", "off")
+    url, server, thread = _serve(create_hub_app(tmp_path / "hub"))
+    try:
+        async def listed():
+            async with http_client(f"{url}/mcp", "s3cret") as client:
+                hub = {t.name for t in (await client.list_tools()).tools}
+                await client.call_tool("create_project", {"id": "books"})
+            async with http_client(f"{url}/p/books/mcp", "s3cret") as client:
+                project = {t.name for t in (await client.list_tools()).tools}
+            return hub, project
+
+        hub, project = asyncio.run(listed())
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+    every = {"guide", *HUB_TOOL_NAMES, *(t["name"] for t in TOOLS)}
+    assert SHARING_TOOLS <= HUB_TOOL_NAMES and PACKAGE_REQUEST_TOOLS <= TOOL_NAMES
+    assert hub == every - SHARING_TOOLS - PACKAGE_REQUEST_TOOLS
+    assert project == TOOL_NAMES - PACKAGE_REQUEST_TOOLS
+
+
 def test_mcp_over_http_works_as_the_agent_tokens_owner(tmp_path, monkeypatch):
     """A person's agent token signs the MCP client in as them: what it
     changes and runs is theirs, as through the API."""
