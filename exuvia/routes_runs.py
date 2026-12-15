@@ -458,11 +458,20 @@ def history_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         """The project's code as a .zip: every node, ``lib/`` helper and view,
         with ``exuvia.json``, ``pyproject.toml``, ``uv.lock`` and the like.
         ``node`` narrows it to that node and the helpers it imports, ``view``
-        to that view's files. Never ``.env``, run history or outputs."""
+        to that view's files. Never ``.env``, run history or outputs. The
+        whole project's is a code export (transfer.py): another hub makes a
+        project from it."""
         if node and view:
             raise HTTPException(400, "give node or view, not both")
+        info = None
+        if node is None and view is None:
+            from . import transfer
+
+            with ctx.ws.editing():
+                revision = transfer.latest_revision(ctx.ws)
+                info = transfer.manifest(ctx.ws, "code", project_id=ctx.ws.project.root.name, hub_url=None, revision=revision)
         try:
-            body, filename = code_archive(ctx.ws.project, ctx.ws.graph, node=node, view=view)
+            body, filename = code_archive(ctx.ws.project, ctx.ws.graph, node=node, view=view, manifest=info)
         except KeyError as e:
             raise HTTPException(404, f"not found: {e.args[0]}") from e
         return zip_response(body, filename)

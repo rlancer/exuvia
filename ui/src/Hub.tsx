@@ -8,6 +8,7 @@ import { Card } from "@astryxdesign/core/Card";
 import { Center } from "@astryxdesign/core/Center";
 import { Code } from "@astryxdesign/core/Code";
 import { Divider } from "@astryxdesign/core/Divider";
+import { FileInput } from "@astryxdesign/core/FileInput";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
@@ -21,7 +22,8 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { VStack } from "@astryxdesign/core/VStack";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
-import { ApiError, groupApi, hubApi, PROJECT_ID, type GeneralAccess, type HubGroup, type HubListing, type HubProject, type HubWorking } from "./api";
+import { ApiError, groupApi, hubApi, PROJECT_ID, type GeneralAccess, type HubGroup, type HubListing, type HubProject, type HubWorking, type ImportResult } from "./api";
+import { forkNotes } from "./ForkDialog";
 import { AgentWorkingBadge } from "./AgentWorking";
 import { GroupDialog, GroupNameDialog, ProjectGroupDialog } from "./GroupDialog";
 import { notifyError } from "./toast";
@@ -509,6 +511,7 @@ export default function Hub() {
           people={people}
           onClose={() => setNewIn(null)}
           onCreated={(id) => location.assign(workbench(id))}
+          onImported={load}
         />
       )}
       {connecting && listing && <ConnectDialog auth={listing.auth} onClose={() => setConnecting(false)} />}
@@ -755,6 +758,8 @@ function NewProjectDialog(props: {
   people: boolean;
   onClose: () => void;
   onCreated: (id: string) => void;
+  /** A project was made from an export and the dialog stays to say what it still needs: the list changed. */
+  onImported: () => void;
 }) {
   const [name, setName] = useState("");
   const [access, setAccess] = useState<GeneralAccess>(props.access ?? "edit");
@@ -762,6 +767,10 @@ function NewProjectDialog(props: {
   const [idEdited, setIdEdited] = useState(false);
   // A hub with one template starts from it: its operator gave that one for new projects.
   const [template, setTemplate] = useState(props.templates.length === 1 ? props.templates[0] : "");
+  // Start from: an export .zip (EXPORT), which another hub or a project's code download made.
+  const [file, setFile] = useState<File | null>(null);
+  const [done, setDone] = useState<ImportResult | null>(null);
+  const fromExport = template === EXPORT;
   const [group, setGroup] = useState(props.group);
   const inGroup = props.groups.find((g) => g.id === group) ?? null;
   const [err, setErr] = useState<string | null>(null);
@@ -770,6 +779,8 @@ function NewProjectDialog(props: {
   const generated = useGeneratedIds();
 
   const finalId = idEdited ? id : idFromName(name);
+  // From an export, a name and id may be left out: the server names it after the original.
+  const ready = fromExport ? !!file : generated ? !!name.trim() : !!finalId;
   const problem = generated || !finalId
     ? null
     : !PROJECT_ID.test(finalId)
@@ -780,10 +791,24 @@ function NewProjectDialog(props: {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if ((generated ? !name.trim() : !finalId) || problem || busy) return;
+    if (!ready || problem || busy) return;
     setErr(null);
     setBusy(true);
     try {
+      if (fromExport && file) {
+        const r = await hubApi.importZip(file, {
+          id: generated || !finalId ? undefined : finalId,
+          name: name.trim() || undefined,
+          access: props.access ? access : undefined,
+          group: inGroup?.id,
+        });
+        if (importNotes(r).length) {
+          setBusy(false);
+          setDone(r);
+          props.onImported();
+        } else props.onCreated(r.id);
+        return;
+      }
       const made = await hubApi.create({
         id: generated ? undefined : finalId,
         name: name.trim() || undefined,
@@ -798,6 +823,22 @@ function NewProjectDialog(props: {
     }
   };
 
+  if (done)
+    return (
+      <AppDialog
+        title={`${done.name} is ready`}
+        subtitle={`Made from ${done.forked_from.name}${done.forked_from.hub ? ` on ${done.forked_from.hub}` : ""}`}
+        onClose={props.onClose}
+        footer={<Button variant="primary" label="Open it" onClick={() => props.onCreated(done.id)} />}
+      >
+        <List hasDividers>
+          {importNotes(done).map((note) => (
+            <ListItem key={note} label={<Text>{note}</Text>} />
+          ))}
+        </List>
+      </AppDialog>
+    );
+
   return (
     <AppDialog
       title="New project"
@@ -807,17 +848,23 @@ function NewProjectDialog(props: {
       footer={(formId) => (
         <>
           <Button variant="ghost" label="Cancel" onClick={props.onClose} />
-          <Button type="submit" form={formId} variant="primary" label="Create and open" isDisabled={(generated ? !name.trim() : !finalId) || !!problem || busy} />
+          <Button type="submit" form={formId} variant="primary" label={busy && fromExport ? "Importing…" : "Create and open"} isDisabled={!ready || !!problem || busy} />
         </>
       )}
     >
       <VStack gap={4}>
-        <TextInput label="Name" hasAutoFocus value={name} placeholder="Market research" onChange={setName} />
+        <TextInput
+          label="Name"
+          hasAutoFocus
+          value={name}
+          placeholder={fromExport ? "Copy of the original's name" : "Market research"}
+          onChange={setName}
+        />
         {!generated && <TextInput
           label="Id"
           description="In its URL: /p/<id>/"
           value={finalId}
-          placeholder="market-research"
+          placeholder={fromExport ? "made from its name" : "market-research"}
           hasSpellCheck={false}
           autoCapitalize="off"
           status={problem ? { type: "error", message: problem } : undefined}
@@ -826,12 +873,24 @@ function NewProjectDialog(props: {
             setId(toProjectId(v));
           }}
         />}
-        {props.templates.length > 0 && (
-          <Selector
-            label="Start from"
-            value={template || BLANK}
-            onChange={(t) => setTemplate(!t || t === BLANK ? "" : t)}
-            options={[{ value: BLANK, label: "An empty graph" }, ...props.templates.map((t) => ({ value: t, label: `Template: ${t}` }))]}
+        <Selector
+          label="Start from"
+          value={template || BLANK}
+          onChange={(t) => setTemplate(!t || t === BLANK ? "" : t)}
+          options={[
+            { value: BLANK, label: "An empty graph" },
+            ...props.templates.map((t) => ({ value: t, label: `Template: ${t}` })),
+            { value: EXPORT, label: "An export (.zip)", description: "Another hub's export, or a project's code download" },
+          ]}
+        />
+        {fromExport && (
+          <FileInput
+            label="Export"
+            description="Its schedules start paused, and its variables are asked for again by name: an export carries no values."
+            placeholder="Choose a .zip"
+            accept=".zip,application/zip"
+            value={file}
+            onChange={(f) => setFile(Array.isArray(f) ? (f[0] ?? null) : f)}
           />
         )}
         {props.access && (
@@ -873,6 +932,17 @@ function NewProjectDialog(props: {
 
 /** The Start from and Group choice that is none. */
 const BLANK = "(empty)";
+/** The Start from choice that is an export .zip. */
+const EXPORT = "(export)";
+
+/** What a project made from an export still needs, and what a full export could not bring; empty when nothing. */
+function importNotes(r: ImportResult): string[] {
+  const out = forkNotes(r, undefined, true);
+  if (r.missing_outputs?.length)
+    out.push(`${r.missing_outputs.length} output${r.missing_outputs.length === 1 ? " was" : "s were"} not in the export: run those nodes again.`);
+  if (r.not_shared?.length) out.push(`Not shared with ${r.not_shared.join(", ")}: nobody here has that email.`);
+  return out;
+}
 
 /**
  * Deleting a project takes its code, runs and outputs with it, so a click is

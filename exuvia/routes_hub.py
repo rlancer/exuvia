@@ -9,13 +9,16 @@ from __future__ import annotations
 
 import asyncio
 import os
+import tempfile
+from pathlib import Path
 from typing import Any, Callable
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
+from starlette.background import BackgroundTask
 
-from . import auth, hosting, locks
+from . import auth, hosting, locks, transfer
 from .agent_mcp import enabled as agent_mcp_enabled
 from .backup import BackupRefused
 from .envvars import EnvError, public as envvars_public
@@ -44,6 +47,13 @@ class ProjectCreate(BaseModel):
     owner: str | None = None
     # A group to put it in (groups.py): the creator needs editor on the group.
     group: str | None = None
+    # An export link (another hub's export_project) to make it from
+    # (transfer.py): the hub downloads it. Not with `template`.
+    from_export: str | None = None
+
+
+class ProjectExport(BaseModel):
+    tier: str = "code"  # code | full (a hub admin's)
 
 
 class ProjectFork(BaseModel):
@@ -168,15 +178,31 @@ def _hub_routes(
             out["group"] = hub.groups.group_of(project, fresh=True)
         return out
 
-    @app.post("/api/projects")
-    async def project_create(body: ProjectCreate) -> dict[str, Any]:
+    def require_creator(owner: str | None = None) -> None:
         ident = auth.current()
         if ident is not None and not ident.uid:
             raise HTTPException(403, "sign in to create a project")
-        if body.owner is not None and ident is not None and ident.role != "admin":
+        if owner is not None and ident is not None and ident.role != "admin":
             raise HTTPException(403, "only an admin (or the hub's API token) can create a project for someone else")
+
+    @app.post("/api/projects")
+    async def project_create(body: ProjectCreate) -> dict[str, Any]:
+        require_creator(body.owner)
         group = body.group or None
         check_new_group(group)
+        if body.from_export:
+            if body.template:
+                raise HTTPException(400, "give template or from_export, not both")
+            limit = max(transfer.max_bytes("full") if is_admin() else 0, transfer.max_bytes("code"))
+            try:
+                path = await transfer.fetch(body.from_export, allow_private=transfer.private_allowed(_auth_method()),
+                                            limit=limit)
+            except transfer.TransferError as e:
+                raise HTTPException(e.status, str(e)) from e
+            try:
+                return await import_from(path, body.id, body.name, body.access, body.owner, group)
+            finally:
+                path.unlink(missing_ok=True)
         pid = body.id or hosting.new_project_id(body.name, set(hub.ids()))
         try:
             await hub.create(pid, body.name, body.template, access=body.access, owner=body.owner)
@@ -185,6 +211,134 @@ def _hub_routes(
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
         return await started(pid, group, {"id": pid, "name": (await hub.get(pid)).ws.project.name})
+
+    async def import_from(
+        path: Any, pid: str | None, name: str | None, access: str | None, owner: str | None, group: str | None,
+    ) -> dict[str, Any]:
+        """A new project from the export at ``path`` (Hub.import_archive): a
+        full one only for a hub admin."""
+        try:
+            archive = await asyncio.to_thread(transfer.read_archive, path)
+        except transfer.TransferError as e:
+            raise HTTPException(e.status, str(e)) from e
+        if archive.tier == "full" and not is_admin():
+            raise HTTPException(403, "only a hub admin can import a full export: it carries run history and outputs")
+        source = archive.manifest.get("source") or {}
+        default = name or f"copy of {source.get('name') or source.get('project') or 'project'}"
+        pid = pid or hosting.new_project_id(default, set(hub.ids()))
+        try:
+            out = await hub.import_archive(archive, pid, name, access=access, owner=owner)
+        except FileExistsError as e:
+            raise HTTPException(409, f"project {pid} already exists") from e
+        except transfer.TransferError as e:
+            raise HTTPException(e.status, str(e)) from e
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        out = await started(pid, group, out)
+        if group is not None:  # what the group gives it is no longer needed
+            waiting = {r["name"] for r in (await hub.get(pid)).ws.env_state()["requests"]}
+            out["needs"] = [n for n in out["needs"] if n in waiting]
+        return out
+
+    @app.post("/api/projects/import")
+    async def project_import(
+        request: Request, id: str | None = None, name: str | None = None, access: str | None = None,
+        group: str | None = None,
+    ) -> dict[str, Any]:
+        """A new project from an export uploaded as the request's body (the
+        .zip export_project's link gives, or the workbench's code download):
+        as creating one, and a full export only for a hub admin. Never
+        replaces a project: the new one gets an id of its own."""
+        require_creator()
+        group = group or None
+        check_new_group(group)
+        limit = max(transfer.max_bytes("full") if is_admin() else 0, transfer.max_bytes("code"))
+        fd, name_ = tempfile.mkstemp(prefix="exuvia-upload-", suffix=".zip")
+        os.close(fd)
+        path = Path(name_)
+        try:
+            got = 0
+            with open(path, "wb") as f:
+                async for chunk in request.stream():
+                    got += len(chunk)
+                    if got > limit:
+                        raise HTTPException(413, f"the upload is larger than this hub takes ({limit // (1 << 20)} MB)")
+                    f.write(chunk)
+            return await import_from(path, id or None, name or None, access or None, None, group)
+        finally:
+            path.unlink(missing_ok=True)
+
+    def hub_url(request: Request) -> str:
+        return (os.environ.get("EXUVIA_PUBLIC_URL") or "").strip().rstrip("/") or str(request.base_url).rstrip("/")
+
+    @app.post("/api/projects/{project}/export")
+    async def project_export(project: str, body: ProjectExport, request: Request) -> dict[str, Any]:
+        """A link to download the project as an export (transfer.py) for
+        another hub's create_project (from_export) or a local backup: a code
+        export for anyone who can edit it, a full one for a hub admin. The
+        link lasts 10 minutes, works without signing in and stops working
+        once the project's code changes."""
+        if body.tier not in transfer.TIERS:
+            raise HTTPException(400, f"tier must be one of {', '.join(transfer.TIERS)}")
+        await asyncio.to_thread(require, project, "editor")
+        if body.tier == "full" and not is_admin():
+            raise HTTPException(403, "only a hub admin can export a project in full: it carries run history and outputs")
+        ctx = await hub.get(project)
+        revision = await asyncio.to_thread(transfer.latest_revision, ctx.ws)
+        key = await asyncio.to_thread(hub.keyring.current)
+        token = transfer.link_token(key, project=project, tier=body.tier, revision=revision, by=auth.current_uid())
+        path = f"{transfer.LINK_PREFIX}{token}"
+        return {"project": project, "tier": body.tier, "revision": revision, "path": path,
+                "url": f"{hub_url(request)}{path}", "expires_in": transfer.LINK_TTL_S}
+
+    @app.get(transfer.LINK_PREFIX + "{token}")
+    async def project_export_download(token: str, request: Request) -> FileResponse:
+        """An export link's archive, built now. Needs no sign-in (the link is
+        the credential), but whoever made it must still be allowed to."""
+        try:
+            link = transfer.open_link(await asyncio.to_thread(hub.keyring.keys), token)
+        except transfer.TransferError as e:
+            raise HTTPException(e.status, str(e)) from e
+        project, tier = link["project"], link["tier"]
+        if not hub.exists(project):
+            raise HTTPException(404, f"no project {project}")
+        ident = None
+        if link["by"] is not None and hub.users is not None:
+            user = hub.users.get(link["by"])
+            if user is None or user.disabled:
+                raise HTTPException(403, "whoever made this export link can no longer open the project")
+            ident = auth.Identity(user=user.name, email=user.email, method="token", uid=user.id, role=user.role)
+        with auth.signed_in(ident):
+            await asyncio.to_thread(require, project, "editor")
+            if tier == "full" and not is_admin():
+                raise HTTPException(403, "whoever made this export link is no longer a hub admin")
+        ctx = await hub.get(project)
+        if await asyncio.to_thread(transfer.latest_revision, ctx.ws) != link["revision"]:
+            raise HTTPException(410, "the project's code has changed since this export link was made: make a new one")
+        sharing = await asyncio.to_thread(sharing_of, project) if tier == "full" else None
+        fetch_output = None
+        from .artifacts import artifact_key, artifact_store
+
+        store = artifact_store()
+        if store is not None:
+            def fetch_output(rel: str, dest: Path) -> bool:
+                key = artifact_key(project, rel)
+                return bool(key) and store.fetch(key, dest)
+        path, filename, _ = await asyncio.to_thread(
+            transfer.build, ctx.ws, tier, project_id=project, hub_url=hub_url(request), sharing=sharing,
+            fetch_output=fetch_output,
+        )
+        return FileResponse(path, media_type="application/zip", filename=filename, background=BackgroundTask(os.unlink, path))
+
+    def sharing_of(project: str) -> dict[str, Any] | None:
+        """Who a project is shared with, by email, for a full export."""
+        if hub.sharing is None:
+            return None
+        about = hub.sharing.describe(project)
+        owner = about.get("owner") or {}
+        members = [{"email": m["user"]["email"], "role": m["role"]}
+                   for m in hub.sharing.members(project) if m["user"].get("email")]
+        return {"owner": owner.get("email"), "general": about.get("general"), "members": members}
 
     @app.post("/api/projects/{project}/fork")
     async def project_fork(project: str, body: ProjectFork) -> dict[str, Any]:

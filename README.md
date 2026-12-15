@@ -2009,7 +2009,9 @@ JSON output downloads as `.json`.
   helpers it imports (the node's header), or one view (the view's header).
   The archive holds the nodes, helpers, views and documents (`docs/`) with `exuvia.json`,
   `pyproject.toml`, `uv.lock`, `package.json`, `AGENTS.md` and `README.md` when present;
-  never `.env`, run history or outputs.
+  never `.env`, run history or outputs. The whole project's also holds
+  `exuvia-export.json`, which makes it an export another hub can make a
+  project from (see "To another hub: export and import").
 
 The same routes serve scripts:
 
@@ -4369,6 +4371,8 @@ empty file, stops exuvia with an error.
 | `EXUVIA_HOME_URL` / `EXUVIA_HOME_LABEL` | — | a link back to the app hosting exuvia, in every page's top bar |
 | `EXUVIA_ACTIONS` | — | JSON list of the hosting app's links on each project (`label`, `url` with `{project}` and `{params}`, `description`) |
 | `EXUVIA_LOCKED_PROJECTS` | — | JSON of project id to where its code comes from (or `{source, run_confirm}`): those projects' code and settings can't be changed on the hub, only run (see "Hosting exuvia in another app" above) |
+| `EXUVIA_IMPORT_MAX_MB` / `EXUVIA_IMPORT_FULL_MAX_MB` | 100 / 4096 | the largest code export and full export a hub makes a project from (see "To another hub: export and import") |
+| `EXUVIA_IMPORT_PRIVATE` | off | `1`: `from_export` may name a private address on a hub that needs a sign-in |
 | `EXUVIA_PROJECT_IDS` | `chosen` | `generated` = the server picks new projects' ids; the dialogs ask for a name only |
 | `EXUVIA_BROWSER_AUTH` | `token` | `open` = every page load gives the browser the auth cookie, so people never enter the token (private networks only; see "Auth" above) |
 | `EXUVIA_CORS_ORIGINS` | — | origins (comma-separated, e.g. `https://app.example.com`) whose browser pages may call the API, for an app on another origin (see "Embedding / using it inside another app") |
@@ -4854,7 +4858,9 @@ token from a file (`EXUVIA_API_TOKEN_FILE`).
 **A whole hub.** Given a hub's own address (its `/healthz` says `"mode":
 "hub"`), `exuvia mcp --url` serves every project on it: `list_projects`,
 `create_project`, `fork_project` (a [copy](#copying-a-project) of one you
-can open), and each project tool with a required `project` argument
+can open), `export_project` (a link to its export, for `create_project`'s
+`from_export` on another hub or a backup; see "To another hub: export and
+import"), and each project tool with a required `project` argument
 (the project's id); `guide` with `project` returns that project's
 instructions, and without it describes the hub and lists its projects.
 `docs` and `version` are about exuvia rather than a project, so they take no
@@ -5388,6 +5394,61 @@ group}`, all optional (without `id`, one is made from the name); the
 answer says what the copy still needs: `needs` (the variables
 to set), `paused` (the scheduled nodes) and `no_data` (push and `runs_on`
 nodes). The hub's MCP has it as `fork_project`.
+
+#### To another hub: export and import
+
+A project goes to another hub, or to a backup of your own, as an **export**:
+a .zip whose one folder holds the project's files and `exuvia-export.json`,
+which says where it came from (the hub, the project and the revision its
+code was at), the names of the variables it uses and which nodes are
+scheduled. There are two kinds:
+
+- **Code** (anyone who can edit the project): what **Download** gives as the
+  project's code. The workbench's download of the whole project is a code
+  export.
+- **Full** (a hub admin): the code, plus its code history and tags, its runs,
+  the timeline, what nodes keep between runs, every output a successful run
+  recorded (fetched from the remote artifact store when it is there), and
+  who it is shared with, by email. It is for moving a project between hubs.
+  Outputs can hold data a node fetched with a secret, so only an admin makes
+  one, and only an admin imports one.
+
+Neither carries a variable's value, nor agent conversations, share links,
+the group, the failure webhook or what was published to a destination.
+
+**A link.** `POST /api/projects/{project}/export` with `{"tier": "code"}` or
+`{"tier": "full"}` answers a `url` to download it from. It needs no sign-in,
+so treat it as a password while it lasts: ten minutes, and only while the
+project's code stays as it was (a save makes it answer 410; make a new
+one). It works more than once in that time, so a download that broke can
+start again, and only while whoever made it can still edit the project
+(and, for a full export, is still an admin). The archive is built when the
+link is used. The hub's MCP has it as `export_project`: an agent downloads
+the link for a local backup (`curl -o sales.zip <url>`) or passes it on.
+
+**Import.** A project made from an export is always a new one, with its own
+id, finished as a [copy](#copying-a-project) is: every schedule paused, no
+failure webhook, no group, and each variable the export names asked for
+again in its Environment (`needs`), plain values too. From a full export the
+original's owner owns it when they have an account here, and each person it
+was shared with gets their role on it when an account here has their
+email; the answer's `not_shared` lists the emails nobody here has. Turn its
+schedules on once the original is off, so the two don't fetch at once. The
+original is never touched: delete it yourself once the copy is right.
+
+- In the workbench: **New project**, Start from **An export (.zip)**.
+- `POST /api/projects/import?id=&name=&access=&group=` with the .zip as the
+  body.
+- `POST /api/projects` with `{"from_export": "<link>"}`, which the hub
+  downloads (the hub's MCP: `create_project` with `from_export`). It checks
+  each address it is sent to, redirects included: none on a private,
+  loopback or link-local network unless the hub needs no sign-in or
+  `EXUVIA_IMPORT_PRIVATE=1`.
+
+What an import accepts is what an export holds: one folder, nothing
+outside it (no absolute path, `..` or link), and only the files an export
+of its kind has. It takes at most `EXUVIA_IMPORT_MAX_MB` (default 100) for a
+code export and `EXUVIA_IMPORT_FULL_MAX_MB` (default 4096) for a full one.
 
 ### Groups: shared access and secrets
 

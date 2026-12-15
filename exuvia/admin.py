@@ -272,7 +272,7 @@ def _packages() -> list[dict[str, Any]]:
 
 
 def _hosting() -> list[dict[str, Any]]:
-    from . import hosting
+    from . import hosting, transfer
 
     home = hosting.home()
     acts = hosting.actions()
@@ -281,6 +281,11 @@ def _hosting() -> list[dict[str, Any]]:
               note="Off for a hub of one person's projects, with nobody to share with."),
         _item("Agent tokens and data keys", "EXUVIA_TOKENS", "on" if hosting.tokens_enabled() else "off"),
         _item("New projects' ids", "EXUVIA_PROJECT_IDS", "generated" if hosting.generated_ids() else "chosen by whoever creates one"),
+        _item("Largest code export to import", transfer.CODE_MAX_MB_ENV, f"{transfer.max_bytes('code') // (1 << 20)} MB"),
+        _item("Largest full export to import", transfer.FULL_MAX_MB_ENV, f"{transfer.max_bytes('full') // (1 << 20)} MB",
+              note="Full exports carry outputs; only an admin imports one."),
+        _item("Export links on private addresses", transfer.PRIVATE_ENV,
+              "allowed" if transfer.private_allowed("") else "refused when people sign in"),
         _item("Link back to the host app", "EXUVIA_HOME_URL", f"{home.label}: {shown_url(home.url)}" if home else "none"),
         _item("Host actions", "EXUVIA_ACTIONS", ", ".join(a.label for a in acts) if acts else "none",
               note="Links the host app adds to each project's top bar."),

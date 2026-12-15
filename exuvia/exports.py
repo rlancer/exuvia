@@ -376,9 +376,14 @@ def code_files(project: "Project", graph: Any, node: str | None = None, view: st
     return out
 
 
-def code_archive(project: "Project", graph: Any, node: str | None = None, view: str | None = None) -> tuple[bytes, str]:
+def code_archive(
+    project: "Project", graph: Any, node: str | None = None, view: str | None = None,
+    manifest: dict[str, Any] | None = None,
+) -> tuple[bytes, str]:
     """A zip of ``code_files`` under one folder named after the project (or
-    the node or view), and the file name to save it as."""
+    the node or view), and the file name to save it as. ``manifest``: the
+    whole project's, which makes it an export another hub imports
+    (transfer.py)."""
     base = slug(project.name, "project")
     folder = base if node is None and view is None else f"{base}-{slug(node or view)}"
     root = project.root.resolve()
@@ -390,6 +395,10 @@ def code_archive(project: "Project", graph: Any, node: str | None = None, view: 
             if not path.is_file() or not path.is_relative_to(root):
                 continue
             zf.write(path, f"{folder}/{rel}")
+        if manifest is not None:
+            from .transfer import MANIFEST
+
+            zf.writestr(f"{folder}/{MANIFEST}", json.dumps(manifest, indent=1))
     return buf.getvalue(), f"{folder}.zip"
 
 

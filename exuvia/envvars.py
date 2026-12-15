@@ -211,6 +211,11 @@ class Keyring:
             keys.append(own)
         return keys
 
+    def keys(self) -> list[bytes]:
+        """Every key here, the current one first (made when there is none)."""
+        current = self.current()
+        return [current, *(k for k in self._keys() if k != current)] if current else self._keys()
+
     def seal(self, value: str) -> str:
         from cryptography.fernet import Fernet
 

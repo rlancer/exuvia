@@ -301,9 +301,10 @@ def test_code_archive(client):
             "nodes/prices.py",
             "views/board/App.tsx",
             "views/board/view.json",
+            "exuvia-export.json",  # the whole project's is an export another hub imports (transfer.py)
         ]
     )
-    assert not any(".env" in n or ".exuvia" in n for n in names)
+    assert not any(".env" in n or ".exuvia/" in n for n in names)
 
 
 def test_code_archive_of_one_node_or_view(client):

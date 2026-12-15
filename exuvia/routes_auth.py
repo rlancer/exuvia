@@ -25,7 +25,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
-from . import about as about_mod, auth, dataapi, hosting, oidc
+from . import about as about_mod, auth, dataapi, hosting, oidc, transfer
 from .apphosts import NAME as APP_NAME, apps_config
 from .mirrors import enabled as mirrors_enabled
 from .routes_apps import APP_SCOPE
@@ -456,6 +456,8 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
         if oidc_cfg is not None and path in oidc.PATHS:  # the sign-in itself (_oidc_routes)
             return await call_next(request)
         if path.startswith(dataapi.PREFIX):  # a data key, which the data API checks itself (dataapi.py)
+            return await call_next(request)
+        if path.startswith(transfer.LINK_PREFIX):  # an export link, which is its own credential (transfer.py)
             return await call_next(request)
         if auth.IN_PROCESS in request.scope:  # this process calling its own API, signed in already
             with auth.signed_in(request.scope[auth.IN_PROCESS]):

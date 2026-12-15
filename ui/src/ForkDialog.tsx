@@ -23,13 +23,16 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const list = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
 /** What a copy still needs before it does what the original does, one line each; empty when nothing.
- * `group` is the original's group, whose variables the copy doesn't get either. */
-export function forkNotes(r: Pick<ForkResult, "needs" | "paused" | "no_data">, group?: string): string[] {
+ * `group` is the original's group, whose variables the copy doesn't get either. `imported`: made from an
+ * export, which carries no variable's value. */
+export function forkNotes(r: Pick<ForkResult, "needs" | "paused" | "no_data">, group?: string, imported = false): string[] {
   const out: string[] = [];
   if (r.needs.length)
     out.push(
-      `Set ${list(r.needs)} in Settings, under Environment: a copy doesn't take secrets` +
-        (group ? `, or the variables the original gets from ${group}.` : "."),
+      imported
+        ? `Set ${list(r.needs)} in Settings, under Environment: an export carries variables' names, not their values.`
+        : `Set ${list(r.needs)} in Settings, under Environment: a copy doesn't take secrets` +
+            (group ? `, or the variables the original gets from ${group}.` : "."),
     );
   if (r.paused.length)
     out.push(

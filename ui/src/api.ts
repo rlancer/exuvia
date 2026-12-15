@@ -1656,6 +1656,22 @@ export const hubApi = {
   /** A copy of `source`'s code as a new project the caller owns (exuvia/hub.py Hub.fork). */
   fork: async (source: string, b: { id?: string; name?: string; access?: GeneralAccess; group?: string }) =>
     (await sendTo("POST", `/api/projects/${encodeURIComponent(source)}/fork`, b)).json() as Promise<ForkResult>,
+  /** A new project from an export .zip (exuvia/transfer.py): another hub's export, or a project's code download. */
+  importZip: async (file: File, b: { id?: string; name?: string; access?: GeneralAccess; group?: string }) => {
+    const query = new URLSearchParams(Object.entries(b).filter((e): e is [string, string] => !!e[1]));
+    const res = await fetch(`/api/projects/import?${query}`, { method: "POST", headers: { "Content-Type": "application/zip" }, body: file });
+    noteAnswer(res.status);
+    if (!res.ok) {
+      let msg = res.statusText;
+      try {
+        msg = (await res.json()).detail ?? msg;
+      } catch {
+        /* not json */
+      }
+      throw new ApiError(msg, res.status);
+    }
+    return (await res.json()) as ImportResult;
+  },
 };
 
 /** `POST /api/projects/<id>/fork`: the copy, and what it still needs. */
@@ -1670,6 +1686,16 @@ export interface ForkResult {
   /** Push and runs_on nodes: their data comes from someone's machine. */
   no_data: string[];
   group?: GroupRef | null;
+}
+
+/** `POST /api/projects/import`: the new project, what it still needs, and from a full export what did not come along. */
+export interface ImportResult extends Omit<ForkResult, "forked_from"> {
+  forked_from: { hub: string | null; project: string; name: string; revision: string | null; tier: "code" | "full" };
+  tier: "code" | "full";
+  /** Outputs the source could not include (full exports). */
+  missing_outputs?: string[];
+  /** Emails the project was shared with that nobody here has (full exports). */
+  not_shared?: string[];
 }
 
 /** A saved conversation, as the list of past chats shows it. */

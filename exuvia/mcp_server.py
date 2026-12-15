@@ -91,7 +91,9 @@ HUB_TOOLS: list[dict[str, Any]] = [
     {
         "name": "create_project",
         "description": (
-            "Create a project on this hub, empty or from a template, and return its id and workbench URL. "
+            "Create a project on this hub, empty, from a template, or from another hub's export (`from_export`, "
+            "the link export_project gave there), and return its id and workbench URL. From an export it is a copy: "
+            "every schedule starts paused, and its variables are asked for again by name (the answer's `needs`). "
             "Ask the user before creating one they did not ask for."
         ),
         "input_schema": {
@@ -106,6 +108,13 @@ HUB_TOOLS: list[dict[str, Any]] = [
                 },
                 "name": {"type": "string", "description": "A display name (defaults to the id)."},
                 "template": {"type": "string", "description": "A template from list_projects to start from."},
+                "from_export": {
+                    "type": "string",
+                    "description": (
+                        "An export link (export_project's `url`, on this hub or another) to make the project from; "
+                        "this hub downloads it. Not with `template`. A full export needs a hub admin here."
+                    ),
+                },
                 "group": {"type": "string", "description": "A group id (list_groups) to start it in; needs editor on the group."},
                 "access": {
                     "type": "string", "enum": ["private", "view", "edit"],
@@ -134,6 +143,26 @@ HUB_TOOLS: list[dict[str, Any]] = [
                     "type": "string", "enum": ["private", "view", "edit"],
                     "description": "On a hub with sharing: what everyone else signed in gets (default: the hub's).",
                 },
+            },
+            "required": ["project"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "export_project",
+        "description": (
+            "A link to download a project as an export (.zip): to copy it to another hub (pass the link to "
+            "create_project's `from_export` there) or to keep a backup (download it, e.g. with curl). The link lasts "
+            "10 minutes, needs no sign-in, and stops working once the project's code changes. `code` (anyone who can "
+            "edit it): nodes, helpers, views, docs, stages, parameters, exuvia.json, pyproject.toml and uv.lock. "
+            "`full` (a hub admin): the code with its history, runs, outputs and sharing, to move a project between "
+            "hubs. Neither carries a variable's value, only names. Treat the link as a password while it lasts."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "project": {"type": "string", "description": "The project to export, as list_projects shows it."},
+                "tier": {"type": "string", "enum": ["code", "full"], "description": "code (default) or full (hub admins)."},
             },
             "required": ["project"],
             "additionalProperties": False,
@@ -278,7 +307,7 @@ ORGANIZE_TOOLS: list[dict[str, Any]] = [
 ]
 HUB_TOOLS += ORGANIZE_TOOLS
 # The hub tools answered through the hub's HTTP API (hub_api_call).
-HUB_API_TOOLS = {"create_project", "fork_project", *(t["name"] for t in ORGANIZE_TOOLS)}
+HUB_API_TOOLS = {"create_project", "fork_project", "export_project", *(t["name"] for t in ORGANIZE_TOOLS)}
 # The hub's own tools that change nothing (the project tools': agent.READ_TOOLS).
 # The tools about who a project is shared with: a hub without sharing
 # (server.py `sharing_store`) can only refuse them, so it does not offer them.
@@ -536,7 +565,10 @@ async def hub_api_call(name: str, args: dict[str, Any], request: HubRequest, bas
         body: Any = None
         if name == "create_project":
             method, path = "POST", "/api/projects"
-            body = {k: arg(k) for k in ("id", "name", "template", "group", "access") if args.get(k) is not None}
+            body = {k: arg(k) for k in ("id", "name", "template", "from_export", "group", "access") if args.get(k) is not None}
+        elif name == "export_project":
+            tier = arg("tier") or "code"
+            method, path, body = "POST", f"/api/projects/{project()}/export", {"tier": tier}
         elif name == "fork_project":
             method, path = "POST", f"/api/projects/{project()}/fork"
             body = {k: arg(k) for k in ("id", "name", "group", "access") if args.get(k) is not None}
@@ -592,6 +624,8 @@ async def hub_api_call(name: str, args: dict[str, Any], request: HubRequest, bas
         return False, _api_error(status, answer)
     if name in ("create_project", "fork_project") and isinstance(answer, dict) and "id" in answer:
         answer = {**answer, "workbench": f"{base_url}/p/{answer['id']}/"}
+    if name == "export_project" and isinstance(answer, dict) and isinstance(answer.get("path"), str) and base_url:
+        answer = {**answer, "url": f"{base_url}{answer['path']}"}
     return True, json.dumps(answer, indent=1)
 
 
@@ -638,7 +672,9 @@ def hub_instructions(url: str, projects: list[dict[str, Any]] | str) -> str:
         "tell the user its name, id and workbench link, ask whether that is the project they mean, and once they "
         "say yes call `confirm_project` with it. Until then every change there is refused with CONFIRM_PROJECT, "
         "and reading is not. "
-        "When the user asks, create_project makes a project and fork_project copies one's code into a new one. "
+        "When the user asks, create_project makes a project and fork_project copies one's code into a new one; "
+        "export_project gives a link to a project's export, for create_project's from_export on another hub or a "
+        "local backup. "
         "You can also organize the hub as the person you sign in as, when they ask: groups (list_groups, "
         "create_group, set_group_member, ...), which group a project is in (set_project_group) and who a project "
         "is shared with (get_project_sharing, set_project_member, set_project_access; list_people finds someone). "
