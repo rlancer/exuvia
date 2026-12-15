@@ -73,8 +73,23 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "name": "list_nodes",
         "read_only": True,
         "handler": "_tool_list_nodes",
-        "description": "List every node in the graph with its kind, upstream deps, description, schedule (its next fire in UTC), `cascade: false` when it has that, freshness state, and output schema (columns + dtypes) and row count when it has run.",
-        "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "description": (
+            "List the nodes in the graph, by name, with their kind, upstream deps, stage, description, schedule "
+            "(its next fire in UTC), `cascade: false` when it has that, freshness state, and output schema "
+            "(columns + dtypes) and row count when it has run. `brief: true` gives only name, kind, stage and "
+            "deps. The answer is a JSON array of every node when they all fit; with `limit` or `after`, or when "
+            "they do not all fit, it is `{\"nodes\": [...], \"total\": N, \"next\": name | null}`: call again "
+            "with `after` set to `next` for the rest, until `next` is null."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "brief": {"type": "boolean", "description": "only name, kind, stage and deps of each node"},
+                "after": {"type": "string", "description": "list the nodes whose names sort after this one"},
+                "limit": {"type": "integer", "description": "at most this many nodes"},
+            },
+            "additionalProperties": False,
+        },
     },
     {
         "name": "read_node",
@@ -1170,7 +1185,7 @@ CUT_HINTS = {
     "list_runs": "ask for a smaller `limit`, or one node's runs with `name`",
     "read_run": "a smaller `log_lines` shows less of the log",
     "read_timeline": "ask for a smaller `limit`, or one node or stage, and page back with `before`",
-    "list_nodes": "read_node and query_data show one node at a time",
+    "list_nodes": "page on with `after`, or ask for `brief: true`",
     "list_revisions": "read_revision shows one version",
     "list_packages": "leave out `environment`",
     "read_tag": "read_tag with `path` shows one file",
@@ -1679,24 +1694,40 @@ class Agent:
                         "that version. Read it again before writing it whole."}
 
     def _tool_list_nodes(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
+        """Every node by name, or one page of them: with ``after`` (a name, so
+        a page goes on from where the last stopped though nodes came or went
+        in between) or ``limit``, or when they do not all fit in
+        TOOL_ANSWER_MAX, an object whose ``next`` names where to go on."""
         ws = self.ws
         snap = ws.snapshot()
-        nodes = [
-            {
+        keys = ("name", "kind", "stage", "deps") if args.get("brief") else (
+            "name", "kind", "deps", "helpers", "description", "schedule", "cascade", "params", "run_params",
+            "stage", "state", "reason", "rows", "schema",
+        )
+        everything = sorted(snap["nodes"], key=lambda n: n["name"])
+        after, limit = args.get("after"), args.get("limit")
+        if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 1):
+            return False, "`limit` is a whole number of nodes, at least 1", {}
+        rest = [n for n in everything if after is None or n["name"] > after]
+        nodes = []
+        for n in rest[:limit]:
+            item = {
                 k: n.get(k)
-                for k in (
-                    "name", "kind", "deps", "helpers", "description", "schedule", "cascade", "params", "run_params",
-                    "stage", "state", "reason", "rows", "schema",
-                )
+                for k in keys
                 # Defaults left out: every node cascades unless it says otherwise.
                 if n.get(k) not in (None, [], "", {}) and not (k == "cascade" and n[k] is True)
             }
-            for n in snap["nodes"]
-        ]
-        for n in nodes:
-            if isinstance(n.get("schedule"), dict) and "next" in n["schedule"]:
-                n["schedule"] = {**n["schedule"], "next": _utc(n["schedule"]["next"])}
-        return True, json.dumps(nodes, default=str), {}
+            if isinstance(item.get("schedule"), dict) and "next" in item["schedule"]:
+                item["schedule"] = {**item["schedule"], "next": _utc(item["schedule"]["next"])}
+            nodes.append(item)
+        whole = json.dumps(nodes, default=str)
+        if after is None and limit is None and len(whole) <= TOOL_ANSWER_MAX:
+            return True, whole, {}
+        # A page of whole nodes, as many as fit with room for the wrapper.
+        shown = _leading_rows(nodes, TOOL_ANSWER_MAX - 200) or nodes[:1]
+        more = len(shown) < len(rest)
+        page = {"nodes": shown, "total": len(everything), "next": shown[-1]["name"] if more and shown else None}
+        return True, json.dumps(page, default=str), {}
 
     def _tool_read_node(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
         ws = self.ws

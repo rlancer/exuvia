@@ -4458,7 +4458,11 @@ has an IAM policy that allows exactly the calls exuvia makes there.
 
 ## The agent
 
-The agent runs a tool loop over the live workspace: `list_nodes`, `read_node`,
+The agent runs a tool loop over the live workspace: `list_nodes` (every
+node by name; `brief: true` gives only name, kind, stage and deps, and a
+listing too long for one answer comes a page at a time, as
+`{"nodes", "total", "next"}`, read on with `after: next` until `next` is
+null), `read_node`,
 `write_node`, `edit_node`, `delete_node`, `list_files` / `read_file` /
 `write_file` / `edit_file` / `delete_file` (shared helpers under `lib/`;
 the `edit_` tools change part of a file by exact string replacement and

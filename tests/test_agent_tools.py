@@ -125,13 +125,54 @@ def test_every_tool_answer_is_whole_json_or_says_where_it_was_cut(tmp_path, monk
         args = {"limit": 60, "before": got["next_before"]}
     assert seen == [f"p{i}" for i in range(60)]
 
-    for i in range(20):
-        call(agent, "write_node", {"name": f"n{i}", "kind": "python", "source": SRC.replace("def nums", f"def n{i}")})
-    monkeypatch.setattr(agent_mod, "TOOL_ANSWER_MAX", 700)
-    ok, text, _ = asyncio.run(go("list_nodes", {}))
-    got, note = _cut(text)
-    assert ok and len(text) <= 700 and [n["name"] for n in got] == [f"n{i}" for i in range(len(got))]
-    assert note.startswith("(cut to fit 700 characters: `the answer` to its first") and "read_node" in note
+
+def test_list_nodes_pages_through_a_project_too_long_for_one_answer(tmp_path):
+    """#531: 36 nodes whose listing is longer than TOOL_ANSWER_MAX come back
+    a page at a time, as JSON with a `next` to go on from, every name once,
+    the unreferenced node sorting last included; `brief` lists them in one."""
+    from exuvia import agent as agent_mod
+
+    agent = Agent(Workspace(tmp_path))
+    words = "x" * 1300
+
+    def source(name, dep):
+        return f'import exuvia\n\n\n@exuvia.node()\ndef {name}({dep}):\n    """{words}"""\n    return {dep or "None"}\n'
+
+    names = [f"n{i:02}" for i in range(35)] + ["zz_alone"]
+    for name in names:
+        dep = "" if name in ("n00", "zz_alone") else "n00"
+        assert call(agent, "write_node", {"name": name, "kind": "python", "source": source(name, dep)})[0]
+    call(agent, "set_stage", {"name": "all", "nodes": names[:10]})
+
+    def go(args):
+        ok, text, _ = asyncio.run(agent.call_tool("list_nodes", args))
+        assert ok and len(text) <= agent_mod.TOOL_ANSWER_MAX
+        return json.loads(text)  # whole JSON, no note after it
+
+    seen, args = [], {}
+    while True:
+        page = go(args)
+        assert page["total"] == 36 and page["nodes"]
+        assert all(n["description"] == words for n in page["nodes"])
+        seen += [n["name"] for n in page["nodes"]]
+        if page["next"] is None:
+            break
+        assert page["next"] == seen[-1]
+        args = {"after": page["next"]}
+    assert len(seen) > len(page["nodes"]) and seen == names  # more than one page, each name once, in order
+
+    brief = go({"brief": True})  # all of them fit: the plain array
+    assert [n["name"] for n in brief] == names
+    assert brief[1] == {"name": "n01", "kind": "python", "stage": "all", "deps": ["n00"]}
+    assert brief[-1] == {"name": "zz_alone", "kind": "python"}
+
+    page = go({"brief": True, "limit": 5, "after": "n31"})
+    assert [n["name"] for n in page["nodes"]] == ["n32", "n33", "n34", "zz_alone"] and page["next"] is None
+    page = go({"brief": True, "limit": 2})
+    assert [n["name"] for n in page["nodes"]] == ["n00", "n01"] and page["next"] == "n01"
+    assert go({"after": "zz_alone"}) == {"nodes": [], "total": 36, "next": None}
+    ok, text, _ = asyncio.run(agent.call_tool("list_nodes", {"limit": 0}))
+    assert not ok and "limit" in text
 
 
 def test_failures_come_back_to_the_model(tmp_path):
