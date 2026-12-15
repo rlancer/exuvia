@@ -319,3 +319,24 @@ def test_only_an_export_links_path_is_fetched():
     started = time.monotonic()
     assert not transfer.is_link_path("/" + "-/" * 2000 + "!")
     assert time.monotonic() - started < 0.5
+
+
+def test_from_export_connects_to_the_address_it_checked(people_hub, monkeypatch):
+    """A name that answers a public address to the check and a private one
+    after is refused: the download dials the checked address, or nothing."""
+    import socket
+
+    for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    seen = []
+
+    def getaddrinfo(host, *args, **kwargs):
+        seen.append(host)
+        addr = "93.184.215.14" if len(seen) == 1 else "10.0.0.5"
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (addr, 0))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    r = people_hub.post("/api/projects", json={"id": "x", "from_export": "http://changes.example/api/exports/t"},
+                        headers=ALICE)
+    assert r.status_code == 403 and "private address" in r.json()["detail"], r.text
+    assert seen == ["changes.example", "changes.example"]  # checked, then looked up once to connect: refused

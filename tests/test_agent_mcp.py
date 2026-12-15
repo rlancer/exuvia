@@ -107,6 +107,75 @@ def test_private_addresses_are_refused_unless_allowed():
     asyncio.run(check_reachable("https://93.184.215.14/mcp", allow_private=False))
 
 
+class _Dialer:
+    """A network backend that records what it is asked to dial, and dials nothing."""
+
+    def __init__(self):
+        self.dialed = []
+
+    async def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+        self.dialed.append((host, port))
+        raise OSError("not dialed in tests")
+
+    async def sleep(self, seconds):
+        pass
+
+
+def _answers(monkeypatch, *rounds):
+    """Make the host's name resolve to each round's address in turn: as a
+    name whose answer changes between the check and the connection."""
+    seen = []
+
+    def getaddrinfo(host, *args, **kwargs):
+        addr = rounds[min(len(seen), len(rounds) - 1)]
+        seen.append(host)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (addr, 0))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    return seen
+
+
+def test_a_connection_goes_to_the_address_that_was_checked(monkeypatch):
+    from exuvia.agent_mcp import _CheckedBackend
+
+    seen = _answers(monkeypatch, "93.184.215.14", "10.0.0.5")
+    inner = _Dialer()
+    backend = _CheckedBackend(inner)
+    with pytest.raises(OSError):
+        asyncio.run(backend.connect_tcp("mcp.example.com", 443))
+    # Looked up once, and dialed at that address, not by name again.
+    assert seen == ["mcp.example.com"] and inner.dialed == [("93.184.215.14", 443)]
+    # The next connection looks again, and a private answer is refused before dialing.
+    with pytest.raises(ValueError, match="resolves to a private address"):
+        asyncio.run(backend.connect_tcp("mcp.example.com", 443))
+    assert inner.dialed == [("93.184.215.14", 443)]
+    for host in ("127.0.0.1", "localhost", "[::1]", "169.254.169.254"):
+        with pytest.raises(ValueError, match="not allowed here"):
+            asyncio.run(backend.connect_tcp(host, 80))
+    assert inner.dialed == [("93.184.215.14", 443)]
+
+
+def test_clients_connect_only_to_checked_addresses(monkeypatch):
+    import httpx
+    import httpx2
+
+    from exuvia.agent_mcp import _CheckedBackend, connect_checked
+
+    for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    for lib in (httpx, httpx2):
+        client = lib.AsyncClient()
+        assert connect_checked(client, allow_private=False) == 1
+        assert isinstance(client._transport._pool._network_backend, _CheckedBackend)
+        assert connect_checked(client, allow_private=False) == 1  # once is enough
+        assert not isinstance(client._transport._pool._network_backend._inner, _CheckedBackend)
+        assert connect_checked(lib.AsyncClient(), allow_private=True) == 0
+    # Through a proxy the environment names, the proxy looks the name up.
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.internal:3128")
+    proxied = httpx.AsyncClient()
+    assert connect_checked(proxied, allow_private=False) == 1  # the direct transport, not the proxy's
+
+
 def test_tool_names_fit_both_providers():
     taken = {"list_nodes"}
     assert _tool_name("linear", "create.issue", taken) == "linear__create_issue"

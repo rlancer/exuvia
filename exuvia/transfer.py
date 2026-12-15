@@ -474,7 +474,7 @@ async def fetch(url: str, *, allow_private: bool, limit: int) -> Path:
     bytes. TransferError says why it could not."""
     import httpx
 
-    from .agent_mcp import check_reachable
+    from .agent_mcp import check_reachable, connect_checked
 
     def check(target: str) -> None:
         parts = urlsplit(target)
@@ -489,6 +489,7 @@ async def fetch(url: str, *, allow_private: bool, limit: int) -> Path:
     out = Path(name)
     try:
         async with httpx.AsyncClient(timeout=FETCH_TIMEOUT_S, follow_redirects=False, transport=_transport) as client:
+            connect_checked(client, allow_private)  # the address checked is the one connected to
             for _ in range(MAX_REDIRECTS + 1):
                 try:
                     await check_reachable(url, allow_private)
@@ -522,6 +523,12 @@ async def fetch(url: str, *, allow_private: bool, limit: int) -> Path:
     except httpx.HTTPError as e:
         out.unlink(missing_ok=True)
         raise TransferError(f"from_export: could not download it: {type(e).__name__}: {e}") from e
+    except TransferError:
+        out.unlink(missing_ok=True)
+        raise
+    except ValueError as e:  # an address connect_checked refused
+        out.unlink(missing_ok=True)
+        raise TransferError(f"from_export: {str(e).replace('EXUVIA_AGENT_MCP_PRIVATE', PRIVATE_ENV)}", 403) from e
     except BaseException:
         out.unlink(missing_ok=True)
         raise

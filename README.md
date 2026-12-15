@@ -4752,7 +4752,10 @@ fails to connect is left out of that turn, and the agent tells you why.
   a sign-in or a token, addresses on the machine itself, the private network
   or a cloud's metadata service are refused unless
   `EXUVIA_AGENT_MCP_PRIVATE=1`, for the MCP server and for the OAuth
-  endpoints it names alike. A local server with no auth allows them, so an
+  endpoints it names alike. Each connection goes to an address that was
+  checked: the name is looked up once, every address it gives is checked,
+  and the connection dials one of those. (Through an `HTTPS_PROXY`, the
+  proxy looks the name up.) A local server with no auth allows them, so an
   MCP server on your own machine works. `EXUVIA_AGENT_MCP=off` turns the
   feature off.
 - **Not yet:** local servers started as a command (stdio).
@@ -5444,7 +5447,8 @@ original is never touched: delete it yourself once the copy is right.
   only an export link (`…/api/exports/<token>`) and checks each address it
   is sent to, redirects included: no other page, and none on a private,
   loopback or link-local network unless the hub needs no sign-in or
-  `EXUVIA_IMPORT_PRIVATE=1`.
+  `EXUVIA_IMPORT_PRIVATE=1`, connecting to the address it checked, as the
+  agent's MCP servers do.
 
 What an import accepts is what an export holds: one folder, nothing
 outside it (no absolute path, `..` or link), and only the files an export

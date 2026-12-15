@@ -238,6 +238,82 @@ async def check_reachable(url: str, allow_private: bool) -> None:
             raise ValueError(f"{host} resolves to a private address: not allowed here (EXUVIA_AGENT_MCP_PRIVATE=1 allows it)")
 
 
+async def _checked_addresses(host: str) -> list[str]:
+    """The addresses to connect to for ``host``, each checked as
+    check_reachable checks a URL's: ValueError when any is loopback,
+    private or link-local, or when the name does not resolve."""
+    bare = host.strip("[]")
+    if bare.lower() in ("localhost", "localhost.localdomain") or bare.lower().endswith(".localhost"):
+        raise ValueError(f"{bare} is this machine: not allowed here (EXUVIA_AGENT_MCP_PRIVATE=1 allows it)")
+    try:
+        ipaddress.ip_address(bare.split("%", 1)[0])
+    except ValueError:
+        pass
+    else:
+        if _private(bare):
+            raise ValueError(f"{bare} is a private address: not allowed here (EXUVIA_AGENT_MCP_PRIVATE=1 allows it)")
+        return [bare]
+    try:
+        infos = await asyncio.to_thread(socket.getaddrinfo, bare, None, proto=socket.IPPROTO_TCP)
+    except OSError as e:
+        raise ValueError(f"{bare} does not resolve: {e}") from e
+    addresses = list(dict.fromkeys(str(info[4][0]) for info in infos))
+    if not addresses:
+        raise ValueError(f"{bare} does not resolve")
+    for addr in addresses:
+        if _private(addr):
+            raise ValueError(f"{bare} resolves to a private address: not allowed here (EXUVIA_AGENT_MCP_PRIVATE=1 allows it)")
+    return addresses
+
+
+class _CheckedBackend:
+    """An httpcore (or httpcore2) network backend that looks each host up
+    once, refuses it as check_reachable would, and connects to an address it
+    checked, so the name is not looked up again between the check and the
+    connection. TLS still names the host (httpcore takes the server name
+    from the request, not from the address it dials)."""
+
+    def __init__(self, inner: Any):
+        self._inner = inner
+
+    async def connect_tcp(self, host: str, port: int, timeout: float | None = None,
+                          local_address: str | None = None, socket_options: Any = None) -> Any:
+        last: BaseException | None = None
+        for addr in await _checked_addresses(host):
+            try:
+                return await self._inner.connect_tcp(addr, port, timeout=timeout, local_address=local_address,
+                                                     socket_options=socket_options)
+            except Exception as e:  # noqa: BLE001 - the next address may answer
+                last = e
+        assert last is not None
+        raise last
+
+    async def connect_unix_socket(self, path: str, timeout: float | None = None, socket_options: Any = None) -> Any:
+        return await self._inner.connect_unix_socket(path, timeout=timeout, socket_options=socket_options)
+
+    async def sleep(self, seconds: float) -> None:
+        await self._inner.sleep(seconds)
+
+
+def connect_checked(client: Any, allow_private: bool) -> int:
+    """Make an httpx (or httpx2) AsyncClient connect only to addresses it
+    has checked (_CheckedBackend), for every direct connection it makes.
+    A connection through a proxy the environment names is left as it is:
+    the proxy looks the name up, and check_reachable checks it before.
+    Returns how many connection pools now check their addresses."""
+    if allow_private:
+        return 0
+    done = 0
+    for transport in (getattr(client, "_transport", None), *getattr(client, "_mounts", {}).values()):
+        pool = getattr(transport, "_pool", None)
+        # AsyncHTTPProxy and AsyncSOCKSProxy are pools too: those dial the proxy.
+        if pool is not None and type(pool).__name__ == "AsyncConnectionPool" and hasattr(pool, "_network_backend"):
+            if not isinstance(pool._network_backend, _CheckedBackend):
+                pool._network_backend = _CheckedBackend(pool._network_backend)
+            done += 1
+    return done
+
+
 @dataclass(frozen=True)
 class Server:
     name: str
@@ -680,6 +756,7 @@ def _client(server: Server, seen: _Http, *, allow_private: bool = True, auth: An
     if auth is None and _signed_in(server.oauth):
         auth = _oauth(server, _SavedSignIn(server.oauth, server.save_oauth), _needs_sign_in, _needs_sign_in)
     http = create_mcp_http_client(headers=server.headers, timeout=httpx2.Timeout(30.0, read=CALL_TIMEOUT), auth=auth)
+    connect_checked(http, allow_private)
     http.event_hooks["request"].append(_guard(allow_private))
     http.event_hooks["response"].append(seen.hook)
     return http, Client(
