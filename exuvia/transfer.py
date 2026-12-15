@@ -84,7 +84,18 @@ PRIVATE_ENV = "EXUVIA_IMPORT_PRIVATE"
 FETCH_TIMEOUT_S = 60.0
 # What from_export may name, and every redirect on the way: an export link
 # (``<hub>[/<prefix>]/api/exports/<token>``), never any other page.
-LINK_PATH = re.compile(r"(?:/[A-Za-z0-9._~-]+)*/api/exports/[A-Za-z0-9_=-]+")
+_TOKEN = re.compile(r"[A-Za-z0-9_=-]+")
+_SEGMENT = re.compile(r"[A-Za-z0-9._~-]+")
+
+
+def is_link_path(path: str) -> bool:
+    """Whether ``path`` is an export link's: ``[/<prefix>...]/api/exports/<token>``."""
+    if len(path) > 4096 or not path.startswith("/"):
+        return False
+    parts = path[1:].split("/")
+    if len(parts) < 3 or parts[-3:-1] != ["api", "exports"] or not _TOKEN.fullmatch(parts[-1]):
+        return False
+    return all(_SEGMENT.fullmatch(seg) and seg not in (".", "..") for seg in parts[:-3])
 MAX_REDIRECTS = 5
 
 
@@ -469,7 +480,7 @@ async def fetch(url: str, *, allow_private: bool, limit: int) -> Path:
         parts = urlsplit(target)
         if parts.scheme not in ("https", "http") or not parts.hostname:
             raise TransferError("from_export is an http(s) link: export_project makes one")
-        if not LINK_PATH.fullmatch(parts.path) or parts.query:
+        if not is_link_path(parts.path) or parts.query:
             raise TransferError("from_export is an export link (…/api/exports/<token>), which export_project makes")
 
     check(url)

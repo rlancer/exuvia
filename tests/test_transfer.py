@@ -308,3 +308,14 @@ def test_the_mcp_tool_asks_the_hub_for_a_link():
     assert json.loads(text)["url"] == "https://hub.example/api/exports/tok"
     ok, _ = asyncio.run(hub_api_call("create_project", {"from_export": "https://a/api/exports/t", "id": "c"}, request, ""))
     assert calls[-1] == ("POST", "/api/projects", {"id": "c", "from_export": "https://a/api/exports/t"})
+
+
+def test_only_an_export_links_path_is_fetched():
+    for ok in ("/api/exports/abc_=-", "/hub/a.b/api/exports/x"):
+        assert transfer.is_link_path(ok), ok
+    for bad in ("", "/api/exports/", "/api/exports/a/b", "/admin", "/../api/exports/x", "api/exports/x",
+                "//api/exports/x", "/api/exports/a%2f", "/x/" * 3000 + "api/exports/t"):
+        assert not transfer.is_link_path(bad), bad[:40]
+    started = time.monotonic()
+    assert not transfer.is_link_path("/" + "-/" * 2000 + "!")
+    assert time.monotonic() - started < 0.5
