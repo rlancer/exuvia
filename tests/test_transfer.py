@@ -281,11 +281,19 @@ def test_a_hub_with_sign_in_does_not_fetch_private_addresses(people_hub, monkeyp
     assert r.status_code == 403 and transfer.PRIVATE_ENV in r.json()["detail"]
 
     def redirect(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(302, headers={"location": "http://10.0.0.1/secret"})
+        if request.url.path.endswith("/t"):  # to an export link on a private address
+            return httpx.Response(302, headers={"location": "http://10.0.0.1/api/exports/t2"})
+        return httpx.Response(302, headers={"location": "/admin/secret"})  # to another page
 
     monkeypatch.setattr(transfer, "_transport", httpx.MockTransport(redirect))
     r = hub.post("/api/projects", json={"id": "x", "from_export": "http://hub.invalid/api/exports/t"}, headers=ALICE)
     assert r.status_code == 403 and "10.0.0.1" in r.json()["detail"]
+    # Only export links, there and on every redirect: never another page.
+    for url in ("http://hub.invalid/admin", "http://hub.invalid/api/exports/t?x=1", "http://hub.invalid/api/projects"):
+        r = hub.post("/api/projects", json={"id": "x", "from_export": url}, headers=ALICE)
+        assert r.status_code == 400 and "export link" in r.json()["detail"], url
+    r = hub.post("/api/projects", json={"id": "x", "from_export": "http://hub.invalid/hubs/a/api/exports/x2"}, headers=ALICE)
+    assert r.status_code == 400 and "export link" in r.json()["detail"], r.text
 
 
 def test_the_mcp_tool_asks_the_hub_for_a_link():

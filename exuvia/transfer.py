@@ -49,6 +49,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import shutil
 import sqlite3
 import stat
@@ -81,6 +82,9 @@ CODE_MAX_MB_ENV = "EXUVIA_IMPORT_MAX_MB"
 FULL_MAX_MB_ENV = "EXUVIA_IMPORT_FULL_MAX_MB"
 PRIVATE_ENV = "EXUVIA_IMPORT_PRIVATE"
 FETCH_TIMEOUT_S = 60.0
+# What from_export may name, and every redirect on the way: an export link
+# (``<hub>[/<prefix>]/api/exports/<token>``), never any other page.
+LINK_PATH = re.compile(r"(?:/[A-Za-z0-9._~-]+)*/api/exports/[A-Za-z0-9_=-]+")
 MAX_REDIRECTS = 5
 
 
@@ -461,8 +465,14 @@ async def fetch(url: str, *, allow_private: bool, limit: int) -> Path:
 
     from .agent_mcp import check_reachable
 
-    if urlsplit(url).scheme not in ("https", "http"):
-        raise TransferError("from_export is an http(s) link: export_project makes one")
+    def check(target: str) -> None:
+        parts = urlsplit(target)
+        if parts.scheme not in ("https", "http") or not parts.hostname:
+            raise TransferError("from_export is an http(s) link: export_project makes one")
+        if not LINK_PATH.fullmatch(parts.path) or parts.query:
+            raise TransferError("from_export is an export link (…/api/exports/<token>), which export_project makes")
+
+    check(url)
     fd, name = tempfile.mkstemp(prefix="exuvia-fetch-", suffix=".zip")
     os.close(fd)
     out = Path(name)
@@ -477,14 +487,18 @@ async def fetch(url: str, *, allow_private: bool, limit: int) -> Path:
                 async with client.stream("GET", url) as res:
                     if res.status_code in (301, 302, 303, 307, 308) and res.headers.get("location"):
                         url = urljoin(url, res.headers["location"])
+                        check(url)
                         continue
                     if res.status_code != 200:
-                        detail = (await res.aread())[:500].decode("utf-8", "replace")
+                        # Only an exuvia hub's own reason ({"detail": "..."}), never a page's body.
+                        detail = ""
                         try:
-                            detail = json.loads(detail).get("detail", detail)
-                        except (ValueError, AttributeError):
+                            got = json.loads((await res.aread())[:2000])
+                            if isinstance(got, dict) and isinstance(got.get("detail"), str):
+                                detail = ": " + got["detail"][:300]
+                        except ValueError:
                             pass
-                        raise TransferError(f"from_export: the link answered {res.status_code}: {detail}", 400)
+                        raise TransferError(f"from_export: the link answered {res.status_code}{detail}", 400)
                     got = 0
                     with open(out, "wb") as f:
                         async for chunk in res.aiter_bytes():

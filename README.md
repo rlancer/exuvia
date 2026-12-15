@@ -5440,8 +5440,9 @@ original is never touched: delete it yourself once the copy is right.
 - `POST /api/projects/import?id=&name=&access=&group=` with the .zip as the
   body.
 - `POST /api/projects` with `{"from_export": "<link>"}`, which the hub
-  downloads (the hub's MCP: `create_project` with `from_export`). It checks
-  each address it is sent to, redirects included: none on a private,
+  downloads (the hub's MCP: `create_project` with `from_export`). It fetches
+  only an export link (`…/api/exports/<token>`) and checks each address it
+  is sent to, redirects included: no other page, and none on a private,
   loopback or link-local network unless the hub needs no sign-in or
   `EXUVIA_IMPORT_PRIVATE=1`.
 
