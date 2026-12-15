@@ -294,7 +294,10 @@ def test_invalid_input_names_the_fields_the_tool_takes():
     assert _validate("write_node", {"name": "a", "source": "x"}).endswith(
         '`kind` ("python" or "sql", required), `source` (string, required)'
     )
-    assert _validate("list_nodes", {"node": "x"}) == "unexpected field(s): node. `list_nodes` takes no fields: send {}"
+    assert _validate("list_files", {"node": "x"}) == "unexpected field(s): node. `list_files` takes no fields: send {}"
+    assert _validate("list_nodes", {"node": "x"}) == (
+        "unexpected field(s): node. `list_nodes` takes: `brief` (boolean), `after` (string), `limit` (integer)"
+    )
     assert _validate("run_node", {"name": "hello"}) is None
 
 
