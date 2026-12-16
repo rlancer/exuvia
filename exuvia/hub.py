@@ -720,6 +720,11 @@ class Hub:
                 self.mirrors.deleted(project_id)
             self._load_origin.pop(project_id, None)
             self._load_author.pop(project_id, None)
+        from .artifacts import memory_cache
+        from .outputs import outputs_pool
+
+        outputs_pool().invalidate_project(project_id)
+        memory_cache().drop_project(project_id)
         store = artifact_store()
         if store is not None:
             try:

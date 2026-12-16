@@ -25,8 +25,11 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import partitioned
-from .artifacts import artifact_store, cache_limit
+from . import auth, outputs, partitioned
+from .artifacts import (
+    ArtifactStoreError, artifact_key, artifact_store, cache_limit, direct_read_enabled, memory_cache,
+    storage_uri_visibility,
+)
 from .db import SQLiteDatabase
 from .project import is_link
 
@@ -42,12 +45,16 @@ STATE_LABELS = {
     "staging": "Runs being committed",
     "exuvia.db": "Records database",
 }
+# State entries that can be rebuilt automatically if removed from local disk.
+REBUILDABLE_LOCAL = {"parts", "packages", "npm", "staging"}
 # Folders that are not the project's own files (beside .exuvia/ and any dot folder).
 NOT_CODE = {"node_modules", "__pycache__"}
+# Cap historical object rows returned per node to keep GET /api/storage fast.
+MAX_HISTORY_OBJECTS_PER_NODE = 50
 
 _footers: dict[tuple[str, int], dict[str, Any]] = {}
 _footers_lock = threading.Lock()
-_FOOTERS_KEPT = 50_000
+_footers_kept = 50_000
 
 
 def _footer(path: Path, size: int) -> dict[str, Any] | None:
@@ -74,7 +81,7 @@ def _footer(path: Path, size: int) -> dict[str, Any] | None:
             codecs[chunk.compression] = codecs.get(chunk.compression, 0) + chunk.total_compressed_size
     out = {"rows": meta.num_rows, "row_groups": meta.num_row_groups, "uncompressed_bytes": raw, "codecs": codecs}
     with _footers_lock:
-        if len(_footers) >= _FOOTERS_KEPT:
+        if len(_footers) >= _footers_kept:
             _footers.clear()
         _footers[key] = out
     return out
@@ -165,29 +172,98 @@ def _kind(name: str) -> str:
     return {"parquet": "parquet", "json": "json", "zip": "multi"}.get(ext, "other")
 
 
-def report(ws: "Workspace") -> dict[str, Any]:
+def can_show_uris(ident: auth.Identity | None = None) -> bool:
+    """Whether the current caller may see S3 prefixes and object URIs on the
+    project Storage page, respecting deployment visibility settings and share
+    links (never exposes URIs on anonymous share links)."""
+    mode = storage_uri_visibility()
+    if mode == "off":
+        return False
+    who = auth.current() if ident is None else ident
+    if who is not None and who.method == "link":
+        return False
+    if mode == "admin":
+        return who is None or who.role == "admin"
+    return True
+
+
+def _sum_optional(values: list[int | None]) -> tuple[int | None, bool, int]:
+    """Sum known byte sizes without treating missing sizes as zero.
+    Returns ``(total_or_none, all_known, unknown_count)``."""
+    known = [v for v in values if v is not None]
+    unknown = len(values) - len(known)
+    if not values:
+        return 0, True, 0
+    if not known:
+        return None, False, unknown
+    return sum(known), unknown == 0, unknown
+
+
+def report(ws: "Workspace", *, show_uris: bool | None = None, can_verify: bool = True) -> dict[str, Any]:
     """The Storage page's figures for ``ws``'s project (see the module).
+    Separates durable remote S3 storage, upload status, local output cache,
+    other local files, and in-memory caches without double counting.
     Blocking: call it off the event loop."""
     root = ws.project.root
+    project_id = root.name
     state_dir = ws.project.state_dir
     store = ws.store
     g = ws.graph
+    s3 = artifact_store()
+    s3_on = s3 is not None
+    uris_ok = s3_on and (can_show_uris() if show_uris is None else show_uris)
 
     # -- what the records say is stored, and what is current -----------------
-    recorded: dict[str, str] = {}  # file (relative to the root) -> node
+    recorded: dict[str, dict[str, Any]] = {}  # rel path -> {node, kind, partitions, rows, finished_at, artifact_id}
     current: set[str] = set()
     latest: dict[tuple[str, str], dict[str, Any]] = {}
     for r in store.output_records():
         if r["artifact_path"]:
-            recorded[r["artifact_path"]] = r["node"]
+            recorded[r["artifact_path"]] = {
+                "node": r["node"],
+                "kind": _kind(r["artifact_path"]),
+                "partitions": None,
+                "rows": r.get("rows"),
+                "finished_at": r.get("finished_at"),
+                "artifact_id": r.get("artifact_id"),
+            }
         latest[(r["node"], r["params_key"] or "")] = r
     chunks = store.chunk_records()
     for c in chunks:
-        recorded[c["file"]] = c["node"]
+        recorded[c["file"]] = {
+            "node": c["node"],
+            "kind": _kind(c["file"]),
+            "partitions": _json_list(c["partitions"]),
+            "rows": None,
+            "finished_at": None,
+            "artifact_id": Path(c["file"]).stem,
+        }
     by_output: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for c in chunks:
         by_output.setdefault((c["node"], c["params_key"] or ""), []).append(c)
 
+    # -- what is on disk under .exuvia/artifacts/ ----------------------------
+    stored_recs = store.stored_records() if s3_on else {}
+    stored = set(stored_recs)
+    failures = store.upload_failures() if s3_on else {}
+
+    local_files: dict[str, tuple[int, str, Path]] = {}  # rel -> (size, dir_node, full_path)
+    art = state_dir / "artifacts"
+    try:
+        node_dirs = [d for d in os.scandir(art) if d.is_dir(follow_symlinks=False)]
+    except OSError:
+        node_dirs = []
+    for d in node_dirs:
+        try:
+            entries = [f for f in os.scandir(d.path) if f.is_file(follow_symlinks=False)]
+        except OSError:
+            continue
+        for f in entries:
+            rel = f"{ws._rel(f.path)}"
+            size = f.stat(follow_symlinks=False).st_size
+            local_files[rel] = (size, d.name, Path(f.path))
+
+    # -- partitioned outputs & live chunks -----------------------------------
     outputs_partitioned: list[dict[str, Any]] = []
     for (node, key), r in latest.items():
         if r["version"] is None:
@@ -201,12 +277,38 @@ def report(ws: "Workspace") -> dict[str, Any]:
         periods = set()
         merged = 0
         parts = 0
+        live_files: list[dict[str, Any]] = []
         for c in live:
             vals = _json_list(c["partitions"])
             parts += len(vals)
             merged += len(vals) > 1
             if vals:
                 periods.add(partitioned.period(min(vals, key=partitioned._sortable)))
+            rel = c["file"]
+            on_disk = rel in local_files
+            local_sz = local_files[rel][0] if on_disk else 0
+            srec = stored_recs.get(rel)
+            dur_sz = srec["bytes"] if (srec and srec["bytes"] is not None) else (local_sz if on_disk else None)
+            if s3_on:
+                st_label = (
+                    "uploaded" if rel in stored
+                    else "failed" if rel in failures
+                    else "pending" if on_disk
+                    else "unaccounted"
+                )
+            else:
+                st_label = "local_only" if on_disk else "unaccounted"
+            ckey = artifact_key(project_id, rel) if uris_ok and s3 is not None else None
+            live_files.append({
+                "file": Path(rel).name,
+                "path": rel,
+                "artifact_id": Path(rel).stem,
+                "partitions": vals,
+                "bytes": dur_sz,
+                "cached": on_disk,
+                "status": st_label,
+                "uri": s3.s3_uri(ckey) if (uris_ok and s3 is not None and ckey is not None) else None,
+            })
         superseded = {c["file"] for c in mine} - {c["file"] for c in live}
         outputs_partitioned.append({
             "node": node,
@@ -218,12 +320,17 @@ def report(ws: "Workspace") -> dict[str, Any]:
             "periods": len(periods),
             "limit": len(periods) + partitioned.COMPACT_AFTER,
             "superseded_files": len(superseded),
+            "chunk_files": live_files,
         })
     outputs_partitioned.sort(key=lambda p: (p["node"], p["params_key"]))
 
-    # -- what is on disk -------------------------------------------------------
-    stored = store.stored_paths() if artifact_store() is not None else set()
+    # -- per-node aggregation (local cache + durable + upload status) --------
     nodes: dict[str, dict[str, Any]] = {}
+    node_dur_all: dict[str, list[int | None]] = {}
+    node_dur_cur: dict[str, list[int | None]] = {}
+    node_dur_old: dict[str, list[int | None]] = {}
+    node_objects: dict[str, list[dict[str, Any]]] = {}
+    node_errors: dict[str, list[dict[str, Any]]] = {}
 
     def row(name: str) -> dict[str, Any]:
         n = nodes.get(name)
@@ -234,15 +341,40 @@ def report(ws: "Workspace") -> dict[str, Any]:
                 "exists": node is not None,
                 "partitioned": bool(node and node.partition_by),
                 "runs": 0,
+                # Local disk cache counts (kept as `files`/`bytes` for backwards compat)
                 "files": 0,
                 "bytes": 0,
                 "current_files": 0,
                 "current_bytes": 0,
+                "local_files": 0,
+                "local_bytes": 0,
+                # Durable (recorded) totals — survive local cache eviction
+                "durable_files": 0,
+                "durable_bytes": 0,
+                "durable_bytes_complete": True,
+                "unknown_size_files": 0,
+                "durable_current_files": 0,
+                "durable_current_bytes": 0,
+                "durable_current_complete": True,
+                "durable_earlier_files": 0,
+                "durable_earlier_bytes": 0,
+                "durable_earlier_complete": True,
+                # Upload & cache state
+                "uploaded_files": 0,
+                "pending_files": 0,
+                "failed_files": 0,
+                "local_only_files": 0,
+                "unaccounted_files": 0,
+                "evictable_files": 0,
+                "evictable_bytes": 0,
+                "prefix_uri": s3.s3_uri(f"{project_id}/{name}/") if (uris_ok and s3 is not None) else None,
                 "parquet_bytes": 0,
                 "uncompressed_bytes": 0,
                 "compressed_bytes": 0,
                 "rows": 0,
                 "kinds": {},
+                "objects": [],
+                "objects_total": 0,
             }
         return n
 
@@ -250,52 +382,173 @@ def report(ws: "Workspace") -> dict[str, Any]:
     parquet = {
         "files": 0, "bytes": 0, "uncompressed_bytes": 0, "compressed_bytes": 0, "rows": 0, "row_groups": 0, "codecs": {},
     }
-    seen: set[str] = set()
-    art = state_dir / "artifacts"
-    try:
-        node_dirs = [d for d in os.scandir(art) if d.is_dir(follow_symlinks=False)]
-    except OSError:
-        node_dirs = []
-    for d in node_dirs:
-        try:
-            files = [f for f in os.scandir(d.path) if f.is_file(follow_symlinks=False)]
-        except OSError:
+
+    # Measure files present locally on disk.
+    evictable_files = evictable_bytes = 0
+    pinned_files = pinned_bytes = 0
+    untracked_local = 0
+    for rel, (size, dir_name, full_path) in local_files.items():
+        rec = recorded.get(rel)
+        name = rec["node"] if rec is not None else dir_name
+        n = row(name)
+        kind = _kind(full_path.name)
+        n["files"] += 1
+        n["bytes"] += size
+        n["local_files"] += 1
+        n["local_bytes"] += size
+        n["kinds"][kind] = n["kinds"].get(kind, 0) + 1
+        totals[kind]["files"] += 1
+        totals[kind]["bytes"] += size
+        is_current = rel in current
+        if is_current:
+            n["current_files"] += 1
+            n["current_bytes"] += size
+        if s3_on and rel in stored:
+            evictable_files += 1
+            evictable_bytes += size
+            n["evictable_files"] += 1
+            n["evictable_bytes"] += size
+        else:
+            pinned_files += 1
+            pinned_bytes += size
+        if rec is None:
+            untracked_local += 1
+        if kind != "parquet":
             continue
-        for f in files:
-            rel = f"{ws._rel(f.path)}"
-            size = f.stat(follow_symlinks=False).st_size
-            name = recorded.get(rel, d.name)
-            n = row(name)
-            kind = _kind(f.name)
-            seen.add(rel)
-            n["files"] += 1
-            n["bytes"] += size
-            n["kinds"][kind] = n["kinds"].get(kind, 0) + 1
-            totals[kind]["files"] += 1
-            totals[kind]["bytes"] += size
-            is_current = rel in current
-            if is_current:
-                n["current_files"] += 1
-                n["current_bytes"] += size
-            if kind != "parquet":
-                continue
-            ft = _footer(Path(f.path), size)
-            n["parquet_bytes"] += size
-            parquet["files"] += 1
-            parquet["bytes"] += size
-            if ft is None:
-                continue
-            packed = sum(ft["codecs"].values())
-            n["uncompressed_bytes"] += ft["uncompressed_bytes"]
-            n["compressed_bytes"] += packed
-            if is_current:
-                n["rows"] += ft["rows"]
-            parquet["uncompressed_bytes"] += ft["uncompressed_bytes"]
-            parquet["compressed_bytes"] += packed
-            parquet["rows"] += ft["rows"]
-            parquet["row_groups"] += ft["row_groups"]
-            for codec, b in ft["codecs"].items():
-                parquet["codecs"][codec] = parquet["codecs"].get(codec, 0) + b
+        ft = _footer(full_path, size)
+        n["parquet_bytes"] += size
+        parquet["files"] += 1
+        parquet["bytes"] += size
+        if ft is None:
+            continue
+        packed = sum(ft["codecs"].values())
+        n["uncompressed_bytes"] += ft["uncompressed_bytes"]
+        n["compressed_bytes"] += packed
+        if is_current:
+            n["rows"] += ft["rows"]
+        parquet["uncompressed_bytes"] += ft["uncompressed_bytes"]
+        parquet["compressed_bytes"] += packed
+        parquet["rows"] += ft["rows"]
+        parquet["row_groups"] += ft["row_groups"]
+        for codec, b in ft["codecs"].items():
+            parquet["codecs"][codec] = parquet["codecs"].get(codec, 0) + b
+
+    # Measure every recorded output (durable state + upload status + exact object URIs).
+    up_uploaded = up_pending = up_failed = up_local_only = up_unaccounted = 0
+    dur_uploaded_all: list[int | None] = []
+    dur_uploaded_cur: list[int | None] = []
+    dur_uploaded_old: list[int | None] = []
+
+    for rel, rec in recorded.items():
+        name = rec["node"]
+        n = row(name)
+        on_disk = rel in local_files
+        local_sz = local_files[rel][0] if on_disk else 0
+        is_current = rel in current
+        srec = stored_recs.get(rel)
+        is_uploaded = s3_on and rel in stored
+        fail = failures.get(rel) if s3_on else None
+
+        # Durable size: recorded S3 size if uploaded with size, else local size if present, else unknown (None).
+        dur_sz = srec["bytes"] if (srec is not None and srec["bytes"] is not None) else (local_sz if on_disk else None)
+        if not on_disk and rec["kind"] not in n["kinds"]:
+            n["kinds"][rec["kind"]] = 0
+
+        if s3_on:
+            if is_uploaded:
+                status = "uploaded"
+                up_uploaded += 1
+                n["uploaded_files"] += 1
+                dur_uploaded_all.append(dur_sz)
+                (dur_uploaded_cur if is_current else dur_uploaded_old).append(dur_sz)
+            elif fail is not None:
+                status = "failed"
+                up_failed += 1
+                n["failed_files"] += 1
+                if on_disk:
+                    up_local_only += 1
+                    n["local_only_files"] += 1
+                else:
+                    up_unaccounted += 1
+                    n["unaccounted_files"] += 1
+                node_errors.setdefault(name, []).append({
+                    "path": rel,
+                    "file": Path(rel).name,
+                    "error": fail["error"],
+                    "attempted_at": fail["attempted_at"],
+                    "cached": on_disk,
+                })
+            elif on_disk:
+                status = "pending"
+                up_pending += 1
+                up_local_only += 1
+                n["pending_files"] += 1
+                n["local_only_files"] += 1
+            else:
+                status = "unaccounted"
+                up_unaccounted += 1
+                n["unaccounted_files"] += 1
+        else:
+            if on_disk:
+                status = "local_only"
+                up_local_only += 1
+                n["local_only_files"] += 1
+            else:
+                status = "unaccounted"
+                up_unaccounted += 1
+                n["unaccounted_files"] += 1
+
+        n["durable_files"] += 1
+        node_dur_all.setdefault(name, []).append(dur_sz)
+        if is_current:
+            n["durable_current_files"] += 1
+            node_dur_cur.setdefault(name, []).append(dur_sz)
+            if not on_disk and rec.get("rows") and n["rows"] == 0:
+                n["rows"] += int(rec["rows"])
+        else:
+            n["durable_earlier_files"] += 1
+            node_dur_old.setdefault(name, []).append(dur_sz)
+
+        # Build exact object URI(s) when permitted.
+        uri: str | None = None
+        part_uris: list[dict[str, Any]] | None = None
+        if uris_ok and s3 is not None and is_uploaded:
+            manifest = srec.get("manifest") if srec else None
+            if manifest and isinstance(manifest.get("parts"), list):
+                key = artifact_key(project_id, rel)
+                if key and key.endswith(".zip"):
+                    uri = s3.s3_uri(key[:-4] + ".manifest.json")
+                part_uris = [
+                    {
+                        "name": p["name"],
+                        "kind": p["kind"],
+                        "bytes": p.get("bytes"),
+                        "uri": s3.s3_uri(p["key"]),
+                    }
+                    for p in manifest["parts"]
+                    if isinstance(p, dict) and p.get("key")
+                ]
+            else:
+                key = artifact_key(project_id, rel)
+                if key:
+                    uri = s3.s3_uri(key)
+
+        node_objects.setdefault(name, []).append({
+            "path": rel,
+            "file": Path(rel).name,
+            "kind": rec["kind"],
+            "current": is_current,
+            "status": status,
+            "bytes": dur_sz,
+            "cached": on_disk,
+            "cached_bytes": local_sz if on_disk else 0,
+            "evictable": on_disk and is_uploaded,
+            "uri": uri,
+            "parts": part_uris,
+            "partitions": rec.get("partitions"),
+            "error": fail["error"] if fail else None,
+            "attempted_at": fail["attempted_at"] if fail else None,
+        })
 
     runs = store.run_counts()
     for name, count in runs.items():
@@ -304,20 +557,113 @@ def report(ws: "Workspace") -> dict[str, Any]:
     for name in g.nodes:
         row(name)
 
-    missing = [p for p in recorded if p not in seen]
+    attention: list[dict[str, Any]] = []
+    for name, n in nodes.items():
+        d_bytes, d_ok, d_unk = _sum_optional(node_dur_all.get(name, []))
+        c_bytes, c_ok, _ = _sum_optional(node_dur_cur.get(name, []))
+        o_bytes, o_ok, _ = _sum_optional(node_dur_old.get(name, []))
+        n["durable_bytes"] = d_bytes
+        n["durable_bytes_complete"] = d_ok
+        n["unknown_size_files"] = d_unk
+        n["durable_current_bytes"] = c_bytes
+        n["durable_current_complete"] = c_ok
+        n["durable_earlier_bytes"] = o_bytes
+        n["durable_earlier_complete"] = o_ok
+        objs = node_objects.get(name, [])
+        n["objects_total"] = len(objs)
+        # Keep every current + non-uploaded object, plus up to MAX_HISTORY_OBJECTS_PER_NODE historical ones.
+        important = [o for o in objs if o["current"] or o["status"] != "uploaded"]
+        earlier = [o for o in objs if not o["current"] and o["status"] == "uploaded"]
+        n["objects"] = important + earlier[-MAX_HISTORY_OBJECTS_PER_NODE:]
+        if s3_on and (n["failed_files"] or n["pending_files"] or n["unaccounted_files"]):
+            attention.append({
+                "node": name,
+                "exists": n["exists"],
+                "failed": n["failed_files"],
+                "pending": n["pending_files"],
+                "unaccounted": n["unaccounted_files"],
+                "local_only": n["local_only_files"],
+                "errors": node_errors.get(name, []),
+            })
+        elif not s3_on and n["unaccounted_files"]:
+            attention.append({
+                "node": name,
+                "exists": n["exists"],
+                "failed": 0,
+                "pending": 0,
+                "unaccounted": n["unaccounted_files"],
+                "local_only": n["local_only_files"],
+                "errors": [],
+            })
+    attention.sort(key=lambda a: (-a["failed"], -a["unaccounted"], -a["pending"], a["node"]))
+
+    missing = [p for p in recorded if p not in local_files]
     state = _state(state_dir)
     code_bytes, code_files, _ = _walk(root, NOT_CODE)
+
+    other_local: list[dict[str, Any]] = [
+        {**p, "rebuildable": p["key"] in REBUILDABLE_LOCAL}
+        for p in state
+        if p["key"] != "artifacts"
+    ]
+    other_local.append({
+        "key": "code",
+        "label": "Project files",
+        "bytes": code_bytes,
+        "files": code_files,
+        "rebuildable": False,
+    })
+    other_local.sort(key=lambda p: (-p["bytes"], p["key"]))
 
     db = store.db
     db_kind = "sqlite" if isinstance(db, SQLiteDatabase) else getattr(db, "dialect", "database")
     db_file = getattr(db, "file", None)
     in_project = bool(db_file) and Path(db_file).resolve().parent == state_dir.resolve()
 
+    s3_all_bytes, s3_all_ok, s3_unk = _sum_optional(dur_uploaded_all)
+    s3_cur_bytes, s3_cur_ok, _ = _sum_optional(dur_uploaded_cur)
+    s3_old_bytes, s3_old_ok, _ = _sum_optional(dur_uploaded_old)
+
+    s3_prefix = s3.project_uri(project_id) if s3 is not None else None
+    duckdb_cache = outputs.project_cache_stats(project_id, project_root=str(root), s3_prefix=s3_prefix)
+    obj_cache = memory_cache().project_stats(project_id)
+
+    sort_key = (
+        (lambda n: (-(n["durable_bytes"] or 0), -n["local_bytes"], n["name"]))
+        if s3_on
+        else (lambda n: (-n["bytes"], n["name"]))
+    )
+
     return {
         "generated_at": time.time(),
+        "primary_store": "s3" if s3_on else "local",
         "total_bytes": sum(p["bytes"] for p in state) + code_bytes,
         "code": {"bytes": code_bytes, "files": code_files},
         "state": state,
+        "other_local": other_local,
+        "local_cache": {
+            "files": sum(t["files"] for t in totals.values()),
+            "bytes": sum(t["bytes"] for t in totals.values()),
+            "evictable_files": evictable_files,
+            "evictable_bytes": evictable_bytes,
+            "pinned_files": pinned_files,
+            "pinned_bytes": pinned_bytes,
+            "limit_bytes": cache_limit(),
+        },
+        "uploads": {
+            "uploaded": up_uploaded,
+            "pending": up_pending,
+            "failed": up_failed,
+            "local_only": up_local_only,
+            "unaccounted": up_unaccounted,
+            "untracked_local": untracked_local,
+            "attention": attention,
+        },
+        "memory_cache": {
+            "direct_s3": direct_read_enabled(),
+            "duckdb": duckdb_cache,
+            "objects": obj_cache,
+        },
         "outputs": {
             "files": sum(t["files"] for t in totals.values()),
             "bytes": sum(t["bytes"] for t in totals.values()),
@@ -329,15 +675,31 @@ def report(ws: "Workspace") -> dict[str, Any]:
             **parquet,
             "codecs": [{"codec": c, "bytes": b} for c, b in sorted(parquet["codecs"].items(), key=lambda x: -x[1])],
         },
-        "nodes": sorted(nodes.values(), key=lambda n: (-n["bytes"], n["name"])),
+        "nodes": sorted(nodes.values(), key=sort_key),
         "partitioned": outputs_partitioned,
         "compact_after": partitioned.COMPACT_AFTER,
         "remote": {
-            "configured": artifact_store() is not None,
+            "configured": s3_on,
             # Bytes of outputs the local folder keeps (EXUVIA_ARTIFACT_CACHE_MB), or None: all of them.
             "cache_limit": cache_limit(),
             "uploaded": len(stored),
             "missing": len(missing),
+            "show_uris": uris_ok,
+            "can_verify": bool(s3_on and can_verify),
+            "prefix_uri": s3_prefix if uris_ok else None,
+            "direct_read": direct_read_enabled(),
+            "durable": {
+                "files": len(dur_uploaded_all),
+                "bytes": s3_all_bytes,
+                "bytes_complete": s3_all_ok,
+                "unknown_files": s3_unk,
+                "current_files": len(dur_uploaded_cur),
+                "current_bytes": s3_cur_bytes,
+                "current_bytes_complete": s3_cur_ok,
+                "earlier_files": len(dur_uploaded_old),
+                "earlier_bytes": s3_old_bytes,
+                "earlier_bytes_complete": s3_old_ok,
+            },
         },
         "database": {
             "kind": db_kind,
@@ -345,6 +707,155 @@ def report(ws: "Workspace") -> dict[str, Any]:
             "bytes": next((p["bytes"] for p in state if p["key"] == "exuvia.db"), None) if in_project else None,
             "rows": store.counts(),
         },
+    }
+
+
+def verify_s3(ws: "Workspace", *, show_uris: bool | None = None) -> dict[str, Any]:
+    """Explicit S3 metadata verification (POST /api/storage/verify).
+
+    Compares every recorded uploaded output for this project against S3
+    HeadObject metadata (existence and byte size). Never runs automatically
+    on page load, never scans the bucket, and never claims content checksums
+    were verified (HEAD checks metadata only). Distinguishes absent objects
+    (404) from permission errors (401/403) and unavailable storage."""
+    checked_at = time.time()
+    description = (
+        "Checked object existence and byte size via S3 HEAD metadata for every output recorded as uploaded "
+        "in this project. Content checksums (SHA-256) were not downloaded or recomputed."
+    )
+    s3 = artifact_store()
+    if s3 is None:
+        return {
+            "checked_at": checked_at,
+            "scope": "metadata",
+            "description": description,
+            "status": "not_configured",
+            "checked": 0,
+            "present": 0,
+            "missing": 0,
+            "permission_errors": 0,
+            "unavailable_errors": 0,
+            "size_mismatches": 0,
+            "bytes": 0,
+            "error": "No S3 artifact store is configured.",
+            "items": [],
+        }
+
+    project_id = ws.project.root.name
+    uris_ok = can_show_uris() if show_uris is None else show_uris
+    stored_recs = ws.store.stored_records()
+
+    # Build the exact list of expected remote objects for this project only.
+    expected: list[tuple[str, str, str, int | None, bool]] = []  # (rel, node, s3_key, expected_bytes, is_manifest_part)
+    for rel, rec in sorted(stored_recs.items()):
+        key = artifact_key(project_id, rel)
+        if key is None:
+            continue
+        node = rel.removeprefix(".exuvia/artifacts/").split("/", 1)[0]
+        manifest = rec.get("manifest")
+        if manifest and isinstance(manifest.get("parts"), list) and key.endswith(".zip"):
+            expected.append((rel, node, key[:-4] + ".manifest.json", None, True))
+            for part in manifest["parts"]:
+                pkey = part.get("key") if isinstance(part, dict) else None
+                if isinstance(pkey, str) and pkey.startswith(f"{project_id}/"):
+                    expected.append((rel, node, pkey, part.get("bytes"), True))
+        else:
+            expected.append((rel, node, key, rec.get("bytes"), False))
+
+    present = missing = perm_err = unavail_err = mismatches = 0
+    verified_bytes = 0
+    items: list[dict[str, Any]] = []
+    top_error: str | None = None
+    backfill_sizes: dict[str, int] = {}
+
+    for rel, node, s3_key, exp_bytes, is_part in expected:
+        uri = s3.s3_uri(s3_key) if uris_ok else None
+        try:
+            meta = s3.head(s3_key)
+        except ArtifactStoreError as e:
+            if e.kind == "permission":
+                perm_err += 1
+                status = "permission_denied"
+            elif e.kind == "unavailable":
+                unavail_err += 1
+                status = "unavailable"
+            else:
+                unavail_err += 1
+                status = "error"
+            top_error = top_error or str(e)
+            items.append({
+                "node": node,
+                "path": rel,
+                "file": s3_key.rsplit("/", 1)[-1],
+                "uri": uri,
+                "status": status,
+                "expected_bytes": exp_bytes,
+                "remote_bytes": None,
+                "error": str(e),
+            })
+            if status in ("unavailable", "permission_denied"):
+                break  # fail fast when the service is unreachable or access is denied
+            continue
+        if meta is None:
+            missing += 1
+            items.append({
+                "node": node,
+                "path": rel,
+                "file": s3_key.rsplit("/", 1)[-1],
+                "uri": uri,
+                "status": "missing",
+                "expected_bytes": exp_bytes,
+                "remote_bytes": None,
+                "error": "Object not found in S3 (404).",
+            })
+            continue
+        remote_sz = meta.get("bytes")
+        present += 1
+        if remote_sz is not None:
+            verified_bytes += remote_sz
+            if not is_part and exp_bytes is None:
+                backfill_sizes[rel] = remote_sz
+        if exp_bytes is not None and remote_sz is not None and remote_sz != exp_bytes:
+            mismatches += 1
+            items.append({
+                "node": node,
+                "path": rel,
+                "file": s3_key.rsplit("/", 1)[-1],
+                "uri": uri,
+                "status": "size_mismatch",
+                "expected_bytes": exp_bytes,
+                "remote_bytes": remote_sz,
+                "error": f"Expected {exp_bytes} bytes, S3 reported {remote_sz} bytes.",
+            })
+
+    # Backfill missing byte counts on older pre-migration stored_artifacts rows.
+    for rel, sz in backfill_sizes.items():
+        ws.store.mark_stored(rel, size=sz)
+
+    if unavail_err:
+        overall = "unavailable"
+    elif perm_err:
+        overall = "permission_denied"
+    elif missing or mismatches:
+        overall = "missing" if missing else "mismatch"
+    else:
+        overall = "ok"
+
+    return {
+        "checked_at": checked_at,
+        "scope": "metadata",
+        "description": description,
+        "status": overall,
+        "checked": present + missing + perm_err + unavail_err,
+        "total_expected": len(expected),
+        "present": present,
+        "missing": missing,
+        "permission_errors": perm_err,
+        "unavailable_errors": unavail_err,
+        "size_mismatches": mismatches,
+        "bytes": verified_bytes,
+        "error": top_error,
+        "items": items,
     }
 
 

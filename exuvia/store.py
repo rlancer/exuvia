@@ -97,6 +97,16 @@ TABLES = {
     "stored_artifacts": """create table if not exists stored_artifacts (
     project text not null default '',
     path text not null,        -- artifact_path of an output that is in the remote artifact store
+    bytes integer,             -- durable byte size recorded when uploaded (or verified); null for older records
+    uploaded_at double precision, -- when it was uploaded to the remote store
+    manifest text,             -- json manifest for multi-output parts uploaded independently; null for single-file/legacy
+    primary key (project, path)
+)""",
+    "artifact_upload_failures": """create table if not exists artifact_upload_failures (
+    project text not null default '',
+    path text not null,        -- artifact_path whose upload to the remote store last failed
+    error text not null,       -- why the upload failed
+    attempted_at double precision not null,
     primary key (project, path)
 )""",
     "code_blobs": """create table if not exists code_blobs (
@@ -477,9 +487,19 @@ def _agent_sessions_add_seen(db: Database) -> None:
         db.query("alter table agent_sessions add column seen text")
 
 
+def _stored_artifacts_metadata(db: Database) -> None:
+    """Step 8: record remote artifact byte sizes, upload timestamps,
+    multi-output manifests (#565), and failed upload attempts (#566)."""
+    cols = db.columns("stored_artifacts")
+    for col, kind in (("bytes", "integer"), ("uploaded_at", "double precision"), ("manifest", "text")):
+        if cols and col not in cols:
+            db.query(f"alter table stored_artifacts add column {col} {kind}")
+    db.query(TABLES["artifact_upload_failures"])
+
+
 STEPS: tuple[Migration, ...] = (
     _baseline, _add_posts, _runs_add_emails, _add_indexes, _runs_add_cascade_from, _add_state_and_publishing,
-    _agent_sessions_add_seen,
+    _agent_sessions_add_seen, _stored_artifacts_metadata,
 )
 
 
@@ -856,14 +876,77 @@ class Store:
         )
 
     # -- remote artifact store ------------------------------------------------
-    def mark_stored(self, path: str) -> None:
+    def mark_stored(
+        self,
+        path: str,
+        *,
+        size: int | None = None,
+        manifest: dict[str, Any] | None = None,
+        uploaded_at: float | None = None,
+    ) -> None:
+        when = time.time() if uploaded_at is None else uploaded_at
+        raw_manifest = json.dumps(manifest, separators=(",", ":")) if manifest is not None else None
         self._q(
-            "insert into stored_artifacts(project, path) values(?,?) on conflict(project, path) do nothing",
-            (self.scope, path),
+            "insert into stored_artifacts(project, path, bytes, uploaded_at, manifest) values(?,?,?,?,?) "
+            "on conflict(project, path) do update set "
+            "bytes=coalesce(excluded.bytes, stored_artifacts.bytes), "
+            "uploaded_at=coalesce(excluded.uploaded_at, stored_artifacts.uploaded_at), "
+            "manifest=coalesce(excluded.manifest, stored_artifacts.manifest)",
+            (self.scope, path, size, when, raw_manifest),
         )
+        self._q("delete from artifact_upload_failures where project=? and path=?", (self.scope, path))
+
+    def record_upload_failure(self, path: str, error: str, *, attempted_at: float | None = None) -> None:
+        when = time.time() if attempted_at is None else attempted_at
+        self._q(
+            "insert into artifact_upload_failures(project, path, error, attempted_at) values(?,?,?,?) "
+            "on conflict(project, path) do update set error=excluded.error, attempted_at=excluded.attempted_at",
+            (self.scope, path, str(error)[:1000], when),
+        )
+
+    def clear_upload_failure(self, path: str) -> None:
+        self._q("delete from artifact_upload_failures where project=? and path=?", (self.scope, path))
+
+    def upload_failures(self) -> dict[str, dict[str, Any]]:
+        rows = self._q(
+            "select path, error, attempted_at from artifact_upload_failures where project=?",
+            (self.scope,),
+        )
+        return {r["path"]: {"error": r["error"], "attempted_at": r["attempted_at"]} for r in rows}
 
     def stored_paths(self) -> set[str]:
         return {r["path"] for r in self._q("select path from stored_artifacts where project=?", (self.scope,))}
+
+    def stored_records(self) -> dict[str, dict[str, Any]]:
+        """Every output recorded in the remote store: path -> {bytes, uploaded_at, manifest}."""
+        rows = self._q(
+            "select path, bytes, uploaded_at, manifest from stored_artifacts where project=?",
+            (self.scope,),
+        )
+        out: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            manifest = None
+            if r["manifest"]:
+                try:
+                    manifest = json.loads(r["manifest"])
+                except ValueError:
+                    manifest = None
+            out[r["path"]] = {"bytes": r["bytes"], "uploaded_at": r["uploaded_at"], "manifest": manifest}
+        return out
+
+    def stored_manifest(self, path: str) -> dict[str, Any] | None:
+        """The part manifest recorded for a multi-output artifact, or None."""
+        rows = self._q(
+            "select manifest from stored_artifacts where project=? and path=?",
+            (self.scope, path),
+        )
+        if not rows or not rows[0]["manifest"]:
+            return None
+        try:
+            data = json.loads(rows[0]["manifest"])
+        except ValueError:
+            return None
+        return data if isinstance(data, dict) else None
 
     def unstored_outputs(self) -> list[str]:
         """Outputs recorded by successful runs that are not in the remote store yet."""
@@ -879,10 +962,11 @@ class Store:
 
     # -- storage (storage.py) ---------------------------------------------------
     def output_records(self) -> list[dict[str, Any]]:
-        """Every successful run's output, oldest first: node, params_key,
-        artifact_path (null for a partitioned one), version and kind."""
+        """Every successful run's output, oldest first: id, node, params_key,
+        artifact_id, artifact_path (null for a partitioned one), version,
+        kind, rows and finished_at."""
         return self._q(
-            "select node, params_key, artifact_path, version, kind from runs "
+            "select id, node, params_key, artifact_id, artifact_path, version, kind, rows, finished_at from runs "
             "where project=? and status='success' order by queued_at",
             (self.scope,),
         )

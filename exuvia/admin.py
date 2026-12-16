@@ -187,7 +187,25 @@ def _storage() -> list[dict[str, Any]]:
     store = _env("EXUVIA_ARTIFACT_STORE")
     bucket: list[dict[str, Any]] = [_url("Bucket endpoint", "EXUVIA_S3_ENDPOINT", "AWS")]
     if store:
+        from .artifacts import direct_read_enabled, storage_uri_visibility
+
         bucket.append(_bucket_credentials())
+        try:
+            direct = "on" if direct_read_enabled() else "off"
+        except ValueError as e:
+            direct = f"misconfigured: {e}"
+        bucket.append(_item(
+            "Direct S3 Parquet reads", "EXUVIA_S3_DIRECT_READ", direct,
+            note="Opt-in DuckDB httpfs reads directly from S3 (falls back to local downloads under proxy signing).",
+        ))
+        try:
+            vis = storage_uri_visibility()
+        except ValueError as e:
+            vis = f"misconfigured: {e}"
+        bucket.append(_item(
+            "Storage page S3 URIs", "EXUVIA_STORAGE_SHOW_URIS", vis,
+            note="Who sees copyable S3 prefixes and object URIs on a project's Storage page (project, admin or off).",
+        ))
     return [
         _item("Run history, schedules and chats", "EXUVIA_DB", where),
         _item("Its scope prefix", "EXUVIA_DB_SCOPE", _env("EXUVIA_DB_SCOPE") or "none"),

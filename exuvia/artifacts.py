@@ -76,6 +76,7 @@ import tempfile
 import threading
 import time
 import xml.etree.ElementTree as ET
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, BinaryIO, Iterator
@@ -95,10 +96,16 @@ PART_RETRIES = 2
 PART_RETRY_DELAY = 0.25
 # An output's file name: the first 16 hex digits of its SHA-256, then the extension.
 CONTENT_NAME = re.compile(r"^([0-9a-f]{16})\.[A-Za-z0-9]+$")
+# Small objects kept in the in-memory cache (JSON outputs and multi-output manifests).
+MEMORY_CACHE_DEFAULT_MB = 16.0
+MEMORY_CACHE_ENTRY_MAX = 2 * 1024 * 1024
 
 
 class ArtifactStoreError(RuntimeError):
-    pass
+    def __init__(self, message: str, *, kind: str = "error", status_code: int | None = None):
+        super().__init__(message)
+        self.kind = kind
+        self.status_code = status_code
 
 
 class _Transient(ArtifactStoreError):
@@ -401,6 +408,43 @@ class S3Store:
     def describe(self) -> str:
         return f"s3://{self.bucket}/{self.prefix}"
 
+    def s3_uri(self, key: str) -> str:
+        """Full ``s3://bucket/prefix/key`` URI for an object under this store."""
+        return f"s3://{self.bucket}/{self.prefix}{key.lstrip('/')}"
+
+    def project_uri(self, project_id: str) -> str:
+        """Copyable ``s3://bucket/prefix/<project>/`` prefix for one project."""
+        return f"s3://{self.bucket}/{self.prefix}{project_id.strip('/')}/"
+
+    def supports_direct_read(self) -> bool:
+        """Whether DuckDB httpfs can sign requests directly (hub/static credentials, not proxy signing)."""
+        return not isinstance(self.credentials, ProxySigning)
+
+    def duckdb_config(self) -> dict[str, Any] | None:
+        """Parameters for a DuckDB S3 secret, or None when requests go through a signing proxy."""
+        keys = self.credentials.keys()
+        if keys is None:
+            return None
+        access_key, secret_key, session_token = keys
+        u = urlsplit(self.endpoint)
+        endpoint = u.netloc + (u.path if u.path not in ("", "/") else "")
+        use_ssl = u.scheme != "http"
+        url_style = "vhost" if self.virtual_host else "path"
+        fp = hashlib.blake2b(
+            f"{access_key}\0{secret_key}\0{session_token or ''}\0{endpoint}\0{self.region}\0{use_ssl}\0{url_style}".encode(),
+            digest_size=16,
+        ).hexdigest()
+        return {
+            "key_id": access_key,
+            "secret": secret_key,
+            "session_token": session_token,
+            "region": self.region,
+            "endpoint": endpoint,
+            "use_ssl": use_ssl,
+            "url_style": url_style,
+            "fingerprint": fp,
+        }
+
     def _bucket_url(self) -> str:
         if self.virtual_host:
             u = urlsplit(self.endpoint)
@@ -478,15 +522,89 @@ class S3Store:
             if attempt or not self._refused(res, used):
                 break
         if res.status_code >= 300:
-            raise ArtifactStoreError(f"PUT {key} -> {res.status_code} {res.text[:200]}")
+            raise ArtifactStoreError(f"PUT {key} -> {res.status_code} {res.text[:200]}", status_code=res.status_code)
+
+    def put_bytes(self, key: str, data: bytes) -> None:
+        """Upload an in-memory payload (e.g. a small manifest or part) as ``key``."""
+        url = self._url(key)
+        payload_hash = hashlib.sha256(data).hexdigest()
+        for attempt in range(2):
+            headers, used = self._signed("PUT", url, payload_hash, {"Content-Length": str(len(data))})
+            res = self.http.request("PUT", url, content=data, headers=headers)
+            if attempt or not self._refused(res, used):
+                break
+        if res.status_code >= 300:
+            raise ArtifactStoreError(f"PUT {key} -> {res.status_code} {res.text[:200]}", status_code=res.status_code)
+
+    def head(self, key: str) -> dict[str, Any] | None:
+        """Object metadata from one HeadObject, or None when absent (404).
+        Distinguishes permission errors (401/403) from unavailable storage
+        (transport errors, 5xx, missing credentials)."""
+        try:
+            res = self._request("HEAD", self._url(key))
+        except ArtifactStoreError as e:
+            raise ArtifactStoreError(str(e), kind="unavailable", status_code=e.status_code) from e
+        except httpx.TransportError as e:
+            raise ArtifactStoreError(f"HEAD {key}: {type(e).__name__}: {e}", kind="unavailable") from e
+        if res.status_code == 404:
+            return None
+        if res.status_code in (401, 403):
+            raise ArtifactStoreError(f"HEAD {key} -> {res.status_code}", kind="permission", status_code=res.status_code)
+        if res.status_code >= 500:
+            raise ArtifactStoreError(f"HEAD {key} -> {res.status_code}", kind="unavailable", status_code=res.status_code)
+        if res.status_code >= 300:
+            raise ArtifactStoreError(f"HEAD {key} -> {res.status_code}", status_code=res.status_code)
+        return {
+            "bytes": _length(res.headers.get("content-length")),
+            "etag": res.headers.get("etag"),
+            "last_modified": res.headers.get("last-modified"),
+        }
 
     def exists(self, key: str) -> bool:
         res = self._request("HEAD", self._url(key))
         if res.status_code == 404:
             return False
         if res.status_code >= 300:
-            raise ArtifactStoreError(f"HEAD {key} -> {res.status_code}")
+            raise ArtifactStoreError(f"HEAD {key} -> {res.status_code}", status_code=res.status_code)
         return True
+
+    def get_bytes(self, key: str, *, max_bytes: int | None = None, verify_hash: bool = True) -> bytes | None:
+        """Read a small object in a single GET (no separate HEAD), checking
+        its content hash when named ``<sha256[:16]>.<ext>``. Returns None on
+        404; raises ArtifactStoreError on error, size limit or hash mismatch."""
+        url = self._url(key)
+        for attempt in range(2):
+            headers, used = self._signed("GET", url)
+            with self.http.stream("GET", url, headers=headers) as res:
+                if res.status_code == 404:
+                    return None
+                if res.status_code >= 300:
+                    res.read()
+                    if not attempt and self._refused(res, used):
+                        continue
+                    kind = "permission" if res.status_code in (401, 403) else "unavailable" if res.status_code >= 500 else "error"
+                    raise ArtifactStoreError(
+                        f"GET {key} -> {res.status_code} {res.text[:200]}", kind=kind, status_code=res.status_code
+                    )
+                expected_len = _length(res.headers.get("content-length"))
+                if max_bytes is not None and expected_len is not None and expected_len > max_bytes:
+                    raise ArtifactStoreError(f"GET {key}: {expected_len} bytes exceeds limit {max_bytes}")
+                buf = bytearray()
+                for chunk in res.iter_bytes():
+                    buf.extend(chunk)
+                    if max_bytes is not None and len(buf) > max_bytes:
+                        raise ArtifactStoreError(f"GET {key}: response exceeds limit {max_bytes} bytes")
+                data = bytes(buf)
+                if expected_len is not None and len(data) != expected_len:
+                    raise ArtifactStoreError(f"GET {key}: got {len(data)} bytes, expected {expected_len}")
+                if verify_hash:
+                    named = CONTENT_NAME.match(key.rsplit("/", 1)[-1])
+                    if named and hashlib.sha256(data).hexdigest()[:16] != named.group(1):
+                        raise ArtifactStoreError(
+                            f"GET {key}: the download does not hash to its name ({hashlib.sha256(data).hexdigest()[:16]})"
+                        )
+                return data
+        raise AssertionError("unreachable")
 
     def fetch(self, key: str, dest: Path) -> bool:
         """Download ``key`` to ``dest`` (atomically), in checked parts (see the
@@ -820,3 +938,125 @@ def trim_cache(root: Path, stored: set[str], limit: int, *, now: float | None = 
         files += 1
         freed += size
     return files, freed
+
+
+# -- direct S3 reads, visibility and in-memory object cache --------------------
+_TRUE = {"1", "on", "true", "yes"}
+_FALSE = {"", "0", "off", "false", "no"}
+URI_VISIBILITY_MODES = ("project", "admin", "off")
+
+
+def direct_read_enabled() -> bool:
+    """``EXUVIA_S3_DIRECT_READ``: opt-in direct S3 Parquet reads by DuckDB
+    (default off). Returns False when no S3 store is configured or when
+    ``EXUVIA_S3_SIGNING=proxy`` (which keeps credentials out of the hub)."""
+    raw = os.environ.get("EXUVIA_S3_DIRECT_READ", "").strip().lower()
+    if raw in _FALSE:
+        return False
+    if raw not in _TRUE:
+        raise ValueError(f"EXUVIA_S3_DIRECT_READ must be on or off, got {raw!r}")
+    store = artifact_store()
+    return store is not None and store.supports_direct_read()
+
+
+def storage_uri_visibility() -> str:
+    """``EXUVIA_STORAGE_SHOW_URIS``: who sees S3 prefixes and object URIs on
+    the project Storage page. ``project`` (default: signed-in project members,
+    never share links), ``admin`` (hub admins/operator only), or ``off``."""
+    raw = os.environ.get("EXUVIA_STORAGE_SHOW_URIS", "").strip().lower() or "project"
+    if raw not in URI_VISIBILITY_MODES:
+        raise ValueError(f"EXUVIA_STORAGE_SHOW_URIS must be one of {', '.join(URI_VISIBILITY_MODES)}, got {raw!r}")
+    return raw
+
+
+def memory_cache_limit() -> int:
+    """``EXUVIA_MEMORY_CACHE_MB`` in bytes: byte budget for the in-memory
+    cache of small JSON outputs and multi-output manifests (default 16 MiB;
+    0 disables it)."""
+    raw = os.environ.get("EXUVIA_MEMORY_CACHE_MB", "").strip()
+    if not raw:
+        return int(MEMORY_CACHE_DEFAULT_MB * 1024 * 1024)
+    try:
+        mb = float(raw)
+    except ValueError:
+        raise ValueError(f"EXUVIA_MEMORY_CACHE_MB must be a number of megabytes, got {raw!r}") from None
+    return max(0, int(mb * 1024 * 1024))
+
+
+class BytesCache:
+    """Byte-limited LRU cache of small, immutable remote objects (JSON outputs
+    and multi-output manifests), keyed by ``(project_id, rel_path)``."""
+
+    def __init__(self, budget: int | None = None, entry_max: int = MEMORY_CACHE_ENTRY_MAX) -> None:
+        self._fixed_budget = budget
+        self.entry_max = entry_max
+        self._lock = threading.Lock()
+        self._entries: "OrderedDict[tuple[str, str], bytes]" = OrderedDict()
+        self.bytes = 0
+        self.hits = 0
+        self.misses = 0
+        self.evictions = 0
+
+    @property
+    def budget(self) -> int:
+        return memory_cache_limit() if self._fixed_budget is None else self._fixed_budget
+
+    def get(self, project_id: str, rel: str) -> bytes | None:
+        key = (project_id, rel)
+        with self._lock:
+            val = self._entries.get(key)
+            if val is not None:
+                self._entries.move_to_end(key)
+                self.hits += 1
+                return val
+            self.misses += 1
+            return None
+
+    def put(self, project_id: str, rel: str, data: bytes) -> None:
+        limit = self.budget
+        size = len(data)
+        if limit <= 0 or size > min(self.entry_max, limit):
+            return
+        key = (project_id, rel)
+        with self._lock:
+            old = self._entries.pop(key, None)
+            if old is not None:
+                self.bytes -= len(old)
+            self._entries[key] = data
+            self.bytes += size
+            while self.bytes > limit and self._entries:
+                _, evicted = self._entries.popitem(last=False)
+                self.bytes -= len(evicted)
+                self.evictions += 1
+
+    def drop_project(self, project_id: str) -> None:
+        with self._lock:
+            for key in [k for k in self._entries if k[0] == project_id]:
+                self.bytes -= len(self._entries.pop(key))
+
+    def clear(self) -> None:
+        with self._lock:
+            self._entries.clear()
+            self.bytes = 0
+
+    def project_stats(self, project_id: str) -> dict[str, Any]:
+        with self._lock:
+            mine = [len(v) for (pid, _), v in self._entries.items() if pid == project_id]
+            return {
+                "entries": len(mine),
+                "bytes": sum(mine),
+                "budget": self.budget,
+                "total_bytes": self.bytes,
+                "hits": self.hits,
+                "misses": self.misses,
+                "evictions": self.evictions,
+            }
+
+
+_mem_cache = BytesCache()
+
+
+def memory_cache() -> BytesCache:
+    """Process-wide byte-limited cache of small immutable S3 objects."""
+    return _mem_cache
+

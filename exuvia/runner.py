@@ -1162,7 +1162,23 @@ PEAK_RSS_LOG_MB = 512
 
 
 def _peak_rss_mb() -> int | None:
-    """Peak resident set size of this runner process in MiB, or None where unavailable."""
+    """Peak resident set size of this runner process in MiB, or None where unavailable.
+
+    On Linux, prefer ``VmHWM`` from ``/proc/self/status``: ``ru_maxrss`` carries
+    the parent hub's RSS across ``fork``+``execve``, which would blame a small
+    node for the server's in-memory DuckDB and object caches.
+    """
+    if sys.platform.startswith("linux"):
+        try:
+            with open("/proc/self/status", encoding="ascii", errors="ignore") as f:
+                for line in f:
+                    if line.startswith("VmHWM:"):
+                        parts = line.split()
+                        if len(parts) >= 2:
+                            return int(round(int(parts[1]) / 1024))
+                        break
+        except (OSError, ValueError):
+            pass
     try:
         import resource
     except ImportError:

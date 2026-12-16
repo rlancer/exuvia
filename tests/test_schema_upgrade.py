@@ -210,9 +210,14 @@ def test_an_upgraded_database_reads_old_records_and_takes_new_ones(backend, dump
                              started_by="bo", started_by_user="u-bo", seen=seen)
         assert s.agent_session("new")["seen"] == seen
         for r in old["agent_sessions"]:  # a conversation from before goes on
-            assert s.agent_session(r["id"])["seen"] == []
+            want_seen = json.loads(r["seen"]) if r.get("seen") else []
+            assert s.agent_session(r["id"])["seen"] == want_seen
             s.save_agent_session(r["id"], json.loads(r["history"]), json.loads(r["events"]), seen=seen)
             assert s.agent_session(r["id"])["seen"] == seen
+        s.mark_stored(".exuvia/artifacts/n/new.parquet", size=4096)
+        assert s.stored_records()[".exuvia/artifacts/n/new.parquet"]["bytes"] == 4096
+        s.record_upload_failure(".exuvia/artifacts/n/fail.parquet", "503 slow down")
+        assert s.upload_failures()[".exuvia/artifacts/n/fail.parquet"]["error"] == "503 slow down"
         rid = s.create_run("n", "b", "cascade", cascade_from={"node": "up", "id": "r1", "trigger": "manual"})
         s.update_run(rid, status="success", finished_at=time.time(), artifact_id="a", logic_hash="l",
                      emails=json.dumps([{"subject": "s", "status": "sent"}]), unique_key=json.dumps(["x"]))
