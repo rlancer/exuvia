@@ -27,8 +27,6 @@ Objects are keyed ``<prefix><project>/<node>/<digest>.<ext>``. Configuration:
                             credentials below; proxy: EXUVIA_S3_ENDPOINT is a
                             signing proxy that holds them, and the hub sends
                             requests unsigned (``ProxySigning``)
-    EXUVIA_ARTIFACT_CACHE_MB  how much of each project's outputs the local
-                            cache keeps (default: all of them); see trim_cache
 
 The bucket's credentials are whatever botocore's default chain finds, as the
 AWS CLI would (``AwsCredentials``): AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY
@@ -1063,44 +1061,18 @@ def artifact_key(project_id: str, rel_path: str) -> str | None:
     return f"{project_id}/{rest}"
 
 
-# -- the local cache's size ----------------------------------------------------
-# A file read this recently is left alone however full the cache is: a run or
-# a download may be about to open it.
+# -- local scratch cleanup on S3 hubs ------------------------------------------
+# A file written or read this recently is left alone when sweeping uploaded
+# local copies: a downstream node or download may be about to open it.
 CACHE_GRACE_S = 15 * 60
 
 
-def cache_limit() -> int | None:
-    """``EXUVIA_ARTIFACT_CACHE_MB`` in bytes: how much of a project's outputs
-    its local folder keeps when a remote store holds the durable copy.
-
-    When unset and direct S3 reads are active, defaults to ``0`` (drop uploaded
-    local copies past ``CACHE_GRACE_S`` instead of keeping a permanent second
-    copy on disk). Pass ``all``/``unlimited`` (or disable direct reads) to keep
-    every copy locally, or a number of megabytes to cap the local disk cache.
-    Always None when there is no remote store."""
-    store = artifact_store()
-    if store is None:
-        return None
-    raw = os.environ.get("EXUVIA_ARTIFACT_CACHE_MB", "").strip()
-    if not raw:
-        return 0 if direct_read_enabled() else None
-    if raw.lower() in ("all", "unlimited", "none"):
-        return None
-    try:
-        mb = float(raw)
-    except ValueError:
-        raise ValueError(f"EXUVIA_ARTIFACT_CACHE_MB must be a number of megabytes, got {raw!r}") from None
-    return max(0, int(mb * 1024 * 1024))
-
-
-def trim_cache(root: Path, stored: set[str], limit: int, *, now: float | None = None) -> tuple[int, int]:
-    """Delete the least recently read outputs under ``root``'s artifacts
-    folder until it holds ``limit`` bytes or less. Only files the remote
-    store is recorded to have (``stored``, paths relative to ``root``) go,
-    and none read in the last ``CACHE_GRACE_S``: a later read downloads one
-    again (``Workspace._local_file``), as a fresh container does. Reads mark
-    a file used by setting its modification time, since access times are
-    often not kept. Returns (files, bytes) deleted."""
+def trim_cache(root: Path, stored: set[str], limit: int = 0, *, now: float | None = None) -> tuple[int, int]:
+    """Delete uploaded local copies under ``root``'s artifacts folder until it
+    holds ``limit`` bytes or less (default 0: sweep every uploaded copy past
+    ``CACHE_GRACE_S``). Only files recorded as uploaded (``stored``, paths
+    relative to ``root``) go, never ones read in the last ``CACHE_GRACE_S``,
+    and never local-only or failed uploads. Returns (files, bytes) deleted."""
     folder = root / ARTIFACTS_DIR
     if not folder.is_dir():
         return 0, 0
@@ -1132,20 +1104,13 @@ def trim_cache(root: Path, stored: set[str], limit: int, *, now: float | None = 
 
 
 # -- direct S3 reads, visibility and in-memory object cache --------------------
-_TRUE = {"1", "on", "true", "yes"}
-_FALSE = {"0", "off", "false", "no"}
 URI_VISIBILITY_MODES = ("project", "admin", "off")
+MEMORY_CACHE_BYTES = int(MEMORY_CACHE_DEFAULT_MB * 1024 * 1024)
 
 
 def direct_read_enabled() -> bool:
-    """``EXUVIA_S3_DIRECT_READ``: direct S3/HTTP Parquet reads by DuckDB
-    (default ``on`` whenever a remote store supports direct reads, including
-    ``EXUVIA_S3_SIGNING=proxy``; set ``off`` to force local downloads)."""
-    raw = os.environ.get("EXUVIA_S3_DIRECT_READ", "").strip().lower()
-    if raw in _FALSE:
-        return False
-    if raw and raw not in _TRUE:
-        raise ValueError(f"EXUVIA_S3_DIRECT_READ must be on or off, got {raw!r}")
+    """Whether direct S3/HTTP Parquet reads by DuckDB are active (always on
+    whenever the configured remote store supports direct network reads)."""
     store = artifact_store()
     return store is not None and store.supports_direct_read()
 
@@ -1160,26 +1125,12 @@ def storage_uri_visibility() -> str:
     return raw
 
 
-def memory_cache_limit() -> int:
-    """``EXUVIA_MEMORY_CACHE_MB`` in bytes: byte budget for the in-memory
-    cache of small JSON outputs and multi-output manifests (default 16 MiB;
-    0 disables it)."""
-    raw = os.environ.get("EXUVIA_MEMORY_CACHE_MB", "").strip()
-    if not raw:
-        return int(MEMORY_CACHE_DEFAULT_MB * 1024 * 1024)
-    try:
-        mb = float(raw)
-    except ValueError:
-        raise ValueError(f"EXUVIA_MEMORY_CACHE_MB must be a number of megabytes, got {raw!r}") from None
-    return max(0, int(mb * 1024 * 1024))
-
-
 class BytesCache:
     """Byte-limited LRU cache of small, immutable remote objects (JSON outputs
     and multi-output manifests), keyed by ``(project_id, rel_path)``."""
 
-    def __init__(self, budget: int | None = None, entry_max: int = MEMORY_CACHE_ENTRY_MAX) -> None:
-        self._fixed_budget = budget
+    def __init__(self, budget: int = MEMORY_CACHE_BYTES, entry_max: int = MEMORY_CACHE_ENTRY_MAX) -> None:
+        self.budget = budget
         self.entry_max = entry_max
         self._lock = threading.Lock()
         self._entries: "OrderedDict[tuple[str, str], bytes]" = OrderedDict()
@@ -1187,10 +1138,6 @@ class BytesCache:
         self.hits = 0
         self.misses = 0
         self.evictions = 0
-
-    @property
-    def budget(self) -> int:
-        return memory_cache_limit() if self._fixed_budget is None else self._fixed_budget
 
     def get(self, project_id: str, rel: str) -> bytes | None:
         key = (project_id, rel)

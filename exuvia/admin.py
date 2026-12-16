@@ -187,17 +187,9 @@ def _storage() -> list[dict[str, Any]]:
     store = _env("EXUVIA_ARTIFACT_STORE")
     bucket: list[dict[str, Any]] = [_url("Bucket endpoint", "EXUVIA_S3_ENDPOINT", "AWS")]
     if store:
-        from .artifacts import direct_read_enabled, storage_uri_visibility
+        from .artifacts import storage_uri_visibility
 
         bucket.append(_bucket_credentials())
-        try:
-            direct = "on" if direct_read_enabled() else "off"
-        except ValueError as e:
-            direct = f"misconfigured: {e}"
-        bucket.append(_item(
-            "Direct S3 Parquet reads", "EXUVIA_S3_DIRECT_READ", direct,
-            note="DuckDB httpfs reads directly from S3 or the signing proxy (default on; set off to force local downloads).",
-        ))
         try:
             vis = storage_uri_visibility()
         except ValueError as e:

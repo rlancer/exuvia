@@ -621,16 +621,6 @@ def lock_outputs(con: Any, files: list[str]) -> None:
 
 
 # -- bounded reusable DuckDB database pool ------------------------------------
-def pool_limit() -> int:
-    raw = os.environ.get("EXUVIA_DUCKDB_POOL_MAX", "").strip()
-    if not raw:
-        return POOL_MAX_DEFAULT
-    try:
-        return max(1, int(raw))
-    except ValueError:
-        return POOL_MAX_DEFAULT
-
-
 class _PoolEntry:
     """One pooled DuckDB database with active-cursor refcounting so retiring
     the entry closes its native DuckDB resources as soon as no cursor is open."""
@@ -733,18 +723,14 @@ class OutputsPool:
     metadata) before rebuilding: if outputs and credentials are unchanged,
     the warm database and its DuckDB external file cache are kept intact."""
 
-    def __init__(self, max_size: int | None = None, ttl: float = POOL_REVALIDATE_S) -> None:
-        self._fixed_max = max_size
+    def __init__(self, max_size: int = POOL_MAX_DEFAULT, ttl: float = POOL_REVALIDATE_S) -> None:
+        self.max_size = max(1, max_size)
         self.ttl = ttl
         self._lock = threading.Lock()
         self._cons: "OrderedDict[tuple[Any, ...], _PoolEntry]" = OrderedDict()
         self._building: dict[tuple[Any, ...], threading.Lock] = {}
         self.builds = 0
         self.hits = 0
-
-    @property
-    def max_size(self) -> int:
-        return pool_limit() if self._fixed_max is None else self._fixed_max
 
     def kept(self, key: tuple[Any, ...], stamp: Any, creds_fp: str | None) -> tuple[Any, str] | None:
         now = _time.monotonic()

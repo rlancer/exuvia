@@ -104,7 +104,7 @@ def test_outputs_by_node_parquet_and_compaction_local_only(tmp_path, monkeypatch
         assert s["uploads"]["local_only"] == s["outputs"]["files"]
         assert s["uploads"]["uploaded"] == 0 and s["uploads"]["failed"] == 0
         assert s["remote"]["configured"] is False
-        assert s["remote"]["cache_limit"] is None
+        assert s["local_cache"]["grace_seconds"] is None
         assert s["remote"]["uploaded"] == 0 and s["remote"]["missing"] == 0
 
 
@@ -113,7 +113,6 @@ def test_s3_storage_cached_evicted_failed_and_verify(tmp_path, monkeypatch):
     proj = tmp_path / "demo"
     proj.mkdir()
     monkeypatch.setenv("EXUVIA_ARTIFACT_STORE", "s3://outputs/prod")
-    monkeypatch.setenv("EXUVIA_ARTIFACT_CACHE_MB", "256")
     set_artifact_store(
         S3Store("outputs", "prod", endpoint="http://s3.test", access_key="key", secret_key="secret", transport=fake.transport())
     )
@@ -157,7 +156,7 @@ def test_s3_storage_cached_evicted_failed_and_verify(tmp_path, monkeypatch):
             assert durable_before > 0
             assert s1["local_cache"]["bytes"] == durable_before
             assert s1["local_cache"]["evictable_bytes"] == durable_before
-            assert s1["local_cache"]["limit_bytes"] == 256 * 1024 * 1024
+            assert s1["local_cache"]["grace_seconds"] == artifacts.CACHE_GRACE_S
             # Other local files excludes artifacts so nothing is double-counted.
             assert all(p["key"] != "artifacts" for p in s1["other_local"])
             px1 = next(n for n in s1["nodes"] if n["name"] == "px")

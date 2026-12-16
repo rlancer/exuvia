@@ -23,8 +23,8 @@ from typing import Any
 from . import outputs, sqlcatalog, timeline
 from .arrowstream import ArrowStream
 from .artifacts import (
-    MEMORY_CACHE_ENTRY_MAX, LocalStore, ObjectStore, artifact_key, artifact_store, cache_limit,
-    direct_read_enabled, memory_cache, trim_cache,
+    MEMORY_CACHE_ENTRY_MAX, LocalStore, ObjectStore, artifact_key, artifact_store, direct_read_enabled,
+    memory_cache, trim_cache,
 )
 from .keys import KeyViolation, enforce_file
 from .outputs import output_parts
@@ -35,7 +35,7 @@ from .runner import (
 )
 
 _ALL_ROWS = 2**62  # the limit of an offset-only read
-# How often the local copies of outputs are trimmed to EXUVIA_ARTIFACT_CACHE_MB.
+# How often uploaded local scratch copies are swept past CACHE_GRACE_S.
 CACHE_TRIM_EVERY_S = 10 * 60
 
 
@@ -81,11 +81,11 @@ class NodeOutputsMixin:
             self._download(rel, local)
         elif is_manifest(rel):
             self._ensure_manifest_parts(rel, local)
-            if cache_limit() is not None:
+            if artifact_store() is not None:
                 with suppress(OSError):
                     os.utime(local)
-        elif cache_limit() is not None:
-            # Read now: the cache keeps what was read most recently (trim_cache).
+        elif artifact_store() is not None:
+            # Read now: keep active scratch files within CACHE_GRACE_S.
             with suppress(OSError):
                 os.utime(local)
         return str(local)
@@ -116,7 +116,7 @@ class NodeOutputsMixin:
         the remote URI if recorded in the remote store. Otherwise downloads it."""
         local = Path(rel) if Path(rel).is_absolute() else self.project.root / rel
         if local.is_file():
-            if cache_limit() is not None:
+            if artifact_store() is not None:
                 with suppress(OSError):
                     os.utime(local)
             return str(local), False
@@ -321,7 +321,7 @@ class NodeOutputsMixin:
         for entry in manifest["parts"]:
             dest = manifest_part_path(local_manifest, entry)
             if dest.is_file():
-                if cache_limit() is not None:
+                if artifact_store() is not None:
                     with suppress(OSError):
                         os.utime(dest)
                 continue
@@ -353,7 +353,7 @@ class NodeOutputsMixin:
             if local_part is None:
                 return None
             if local_part.is_file():
-                if cache_limit() is not None:
+                if artifact_store() is not None:
                     with suppress(OSError):
                         os.utime(local_part)
                 return local_part, kind
@@ -420,7 +420,7 @@ class NodeOutputsMixin:
                 return None
             local_part = self._part_local_path(node, entry)
             if local_part is not None and local_part.is_file():
-                if cache_limit() is not None:
+                if artifact_store() is not None:
                     with suppress(OSError):
                         os.utime(local_part)
                 return str(local_part), kind, False
@@ -458,7 +458,7 @@ class NodeOutputsMixin:
                     return None
                 local_part = self._part_local_path(node, entry)
                 if local_part is not None and local_part.is_file():
-                    if cache_limit() is not None:
+                    if artifact_store() is not None:
                         with suppress(OSError):
                             os.utime(local_part)
                     return local_part.read_bytes()
@@ -505,7 +505,7 @@ class NodeOutputsMixin:
 
         local = Path(rel) if Path(rel).is_absolute() else self.project.root / rel
         if local.is_file():
-            if cache_limit() is not None:
+            if artifact_store() is not None:
                 with suppress(OSError):
                     os.utime(local)
             return local.read_bytes()
@@ -703,13 +703,12 @@ class NodeOutputsMixin:
         return paths
 
     def trim_cache(self) -> tuple[int, int]:
-        """Keep the local copies of outputs within EXUVIA_ARTIFACT_CACHE_MB,
-        dropping what the remote store has and was read longest ago
-        (artifacts.trim_cache). (files, bytes) deleted. Blocking."""
-        limit = cache_limit()
-        if limit is None:
+        """Sweep uploaded local copies of outputs past ``CACHE_GRACE_S``
+        (artifacts.trim_cache). Never runs without a remote store and never
+        deletes local-only or failed uploads. (files, bytes) deleted. Blocking."""
+        if artifact_store() is None:
             return 0, 0
-        deleted, freed = trim_cache(self.project.root, self._evictable_stored_paths(), limit)
+        deleted, freed = trim_cache(self.project.root, self._evictable_stored_paths(), 0)
         if deleted:
             outputs.outputs_pool().invalidate_project(self.project.root.name)
         return deleted, freed

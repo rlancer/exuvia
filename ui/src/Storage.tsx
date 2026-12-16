@@ -951,20 +951,13 @@ export function Storage(props: {
                       Local output cache
                     </Heading>
                     <Text type="supporting" color="secondary">
-                      Cached copies of outputs on this server&apos;s disk. Only uploaded copies can be evicted and re-fetched from S3.
+                      Temporary copies of outputs on this server&apos;s disk. Uploaded copies are swept automatically once idle; local-only copies are kept until uploaded.
                     </Text>
                   </HStack>
                   <MetadataList columns="multi">
-                    <MetadataListItem label="Cached outputs">
+                    <MetadataListItem label="On local disk">
                       <Text hasTabularNumbers>
                         {fmtBytes(localCache.bytes)} in {files(localCache.files)}
-                      </Text>
-                    </MetadataListItem>
-                    <MetadataListItem label="Cache target">
-                      <Text hasTabularNumbers>
-                        {localCache.limit_bytes != null
-                          ? `${fmtBytes(localCache.limit_bytes)} (EXUVIA_ARTIFACT_CACHE_MB)`
-                          : "Unlimited (keep all)"}
                       </Text>
                     </MetadataListItem>
                     <MetadataListItem label="Evictable">
@@ -972,6 +965,13 @@ export function Storage(props: {
                         {fmtBytes(localCache.evictable_bytes)} in {files(localCache.evictable_files)}
                       </Text>
                     </MetadataListItem>
+                    {localCache.grace_seconds != null && (
+                      <MetadataListItem label="Auto-cleanup">
+                        <Text hasTabularNumbers>
+                          Uploaded copies swept after {Math.round(localCache.grace_seconds / 60)} min idle
+                        </Text>
+                      </MetadataListItem>
+                    )}
                     {localCache.pinned_files > 0 && (
                       <MetadataListItem label="Local-only (kept)">
                         <Text hasTabularNumbers>
@@ -980,16 +980,6 @@ export function Storage(props: {
                       </MetadataListItem>
                     )}
                   </MetadataList>
-                  {localCache.limit_bytes != null && localCache.limit_bytes > 0 && (
-                    <ProgressBar
-                      label="Local output cache usage against target"
-                      hasValueLabel
-                      value={Math.min(localCache.bytes, localCache.limit_bytes)}
-                      max={localCache.limit_bytes}
-                      formatValueLabel={() => `${fmtBytes(localCache.bytes)} / ${fmtBytes(localCache.limit_bytes ?? 0)}`}
-                      variant={localCache.bytes > localCache.limit_bytes ? "warning" : "accent"}
-                    />
-                  )}
                 </VStack>
 
                 {showMemory && (

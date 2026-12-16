@@ -224,7 +224,7 @@ export interface StorageState {
     evictable_bytes: number;
     pinned_files: number;
     pinned_bytes: number;
-    limit_bytes: number | null;
+    grace_seconds: number | null;
   };
   uploads: {
     uploaded: number;
@@ -275,10 +275,8 @@ export interface StorageState {
   nodes: StorageNode[];
   partitioned: StoragePartitioned[];
   compact_after: number;
-  /** cache_limit: bytes of outputs kept on local disk (EXUVIA_ARTIFACT_CACHE_MB), null for all of them. */
   remote: {
     configured: boolean;
-    cache_limit: number | null;
     uploaded: number;
     missing: number;
     show_uris: boolean;
