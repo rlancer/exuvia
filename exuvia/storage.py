@@ -257,14 +257,19 @@ def report(ws: "Workspace", *, show_uris: bool | None = None, can_verify: bool =
     except OSError:
         node_dirs = []
     for d in node_dirs:
-        try:
-            entries = [f for f in os.scandir(d.path) if f.is_file(follow_symlinks=False)]
-        except OSError:
-            continue
-        for f in entries:
-            rel = f"{ws._rel(f.path)}"
-            size = f.stat(follow_symlinks=False).st_size
-            local_files[rel] = (size, d.name, Path(f.path))
+        scan_dirs = [d.path]
+        parts_dir = os.path.join(d.path, "parts")
+        if os.path.isdir(parts_dir) and not os.path.islink(parts_dir):
+            scan_dirs.append(parts_dir)
+        for cur in scan_dirs:
+            try:
+                entries = [f for f in os.scandir(cur) if f.is_file(follow_symlinks=False)]
+            except OSError:
+                continue
+            for f in entries:
+                rel = f"{ws._rel(f.path)}"
+                size = f.stat(follow_symlinks=False).st_size
+                local_files[rel] = (size, d.name, Path(f.path))
 
     # -- partitioned outputs & live chunks -----------------------------------
     outputs_partitioned: list[dict[str, Any]] = []

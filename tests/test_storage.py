@@ -324,3 +324,41 @@ def test_a_folder_link_is_not_counted(tmp_path):
     (tmp_path / "p" / "kept.bin").write_bytes(b"x" * 10)
     link_folder(tmp_path / "p" / "leaks", tmp_path / "outside")
     assert storage._walk(tmp_path / "p")[:2] == (10, 1)
+
+
+def test_multi_output_parts_counted_in_local_storage(tmp_path):
+    """Multi-output parts under .exuvia/artifacts/<node>/parts/ are included in
+    local cache size, durable local size, and Parquet stats."""
+    proj = tmp_path / "multi"
+    proj.mkdir()
+    write(proj, "nodes/bundle.py", '''
+        import exuvia
+
+        @exuvia.node()
+        def bundle():
+            import pandas as pd
+            return {
+                "summary": {"ok": True, "n": 3},
+                "detail": pd.DataFrame({"k": ["a", "b", "c"], "v": [1, 2, 3]}),
+            }
+    ''')
+    with TestClient(create_app(proj)) as client:
+        assert client.post("/api/nodes/bundle/run", json={"wait": 60}).json()["ok"]
+        art_dir = proj / ".exuvia" / "artifacts" / "bundle"
+        manifest = next(art_dir.glob("*.manifest.json"))
+        part_files = list((art_dir / "parts").iterdir())
+        assert len(part_files) == 2
+        expected_bytes = manifest.stat().st_size + sum(p.stat().st_size for p in part_files)
+
+        st = client.get("/api/storage").json()
+        assert st["local_cache"]["files"] == 3
+        assert st["local_cache"]["bytes"] == expected_bytes
+        assert st["local_cache"]["pinned_files"] == 3
+        assert st["local_cache"]["pinned_bytes"] == expected_bytes
+        assert st["parquet"]["files"] == 1
+        assert st["parquet"]["rows"] == 3
+        node_row = next(n for n in st["nodes"] if n["name"] == "bundle")
+        assert node_row["local_files"] == 3
+        assert node_row["local_bytes"] == expected_bytes
+        assert node_row["durable_bytes"] == expected_bytes
+
