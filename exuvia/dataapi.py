@@ -81,10 +81,12 @@ from .http_util import (
     ARTIFACT_EXTENSIONS, ARTIFACT_KINDS, ARTIFACT_MEDIA_TYPES, FastJSON, arrow_response, need_partitioned,
     partition_range, query_params, resolve_params,
 )
+from .artifacts import artifact_store
 from .datakeys import MAX_PROJECTS, TURNED_AWAY, DataKey, DataKeyStore, clean_projects, looks_like_key
 from .sharing import at_least
 from .outputs import (
-    NoOutput, json_limit, lock_outputs, no_table, output_parts, outputs_connection, query_arrow, query_json, say_truncated,
+    NoOutput, OutputsPool, is_s3_credential_error, json_limit, lock_outputs, no_table, output_parts,
+    outputs_connection, outputs_fingerprint, query_arrow, query_json, register_pool, s3_query_config, say_truncated,
 )
 from .workspace import Workspace
 
@@ -299,30 +301,35 @@ def read_only(cur: Any) -> Any:
 
 class QueryConnections:
     """Locked DuckDB connections over sets of projects, kept between
-    requests (see the module docstring)."""
+    requests (see the module docstring). Backed by ``outputs.OutputsPool``
+    so warm DuckDB external file caches survive past ``CACHE_TTL`` whenever
+    outputs and credentials have not changed."""
 
     def __init__(self) -> None:
-        self._lock = threading.Lock()
-        # projects -> (stamp, built at, connection, digest of its views)
-        self._cons: "OrderedDict[tuple[str, ...], tuple[Any, float, Any, str]]" = OrderedDict()
-        # projects -> the lock held while that set's connection is built, so
-        # requests that miss together wait for one build instead of each
-        # making their own (a run finishing invalidates the connection for
-        # every request at once).
-        self._building: dict[tuple[str, ...], threading.Lock] = {}
-        self.builds = 0  # connections built, for tests and the load test
+        self._pool = OutputsPool(max_size=CACHE_MAX, ttl=CACHE_TTL)
+        register_pool(self._pool)
+
+    @property
+    def builds(self) -> int:
+        return self._pool.builds
 
     @staticmethod
     def _stamp(workspaces: dict[str, Workspace]) -> tuple[Any, ...]:
         return tuple((pid, id(ws), ws.bus.version) for pid, ws in sorted(workspaces.items()))
 
-    def _cached(self, key: tuple[str, ...], stamp: tuple[Any, ...]) -> tuple[Any, str] | None:
-        with self._lock:
-            hit = self._cons.get(key)
-            if hit and hit[0] == stamp and time.monotonic() - hit[1] < CACHE_TTL:
-                self._cons.move_to_end(key)
-                return hit[2].cursor(), hit[3]
-        return None
+    @staticmethod
+    def _fingerprint(workspaces: dict[str, Workspace]) -> tuple[Any, ...]:
+        out = []
+        for pid, ws in sorted(workspaces.items()):
+            if hasattr(ws, "store") and hasattr(ws, "graph"):
+                out.append((pid, id(ws), outputs_fingerprint(ws, None)))
+            else:
+                out.append((pid, id(ws), ws.bus.version))
+        return tuple(out)
+
+    @staticmethod
+    def _pool_key(workspaces: dict[str, Workspace], direct: bool) -> tuple[Any, ...]:
+        return ("data", tuple(sorted(workspaces)), direct)
 
     def cursor(self, workspaces: dict[str, Workspace]) -> Any:
         """A cursor on a connection with each project's outputs in a catalog
@@ -332,25 +339,33 @@ class QueryConnections:
     def kept(self, workspaces: dict[str, Workspace]) -> tuple[Any, str] | None:
         """``open`` when the connection is kept and current; None when it
         would have to be built."""
-        return self._cached(tuple(sorted(workspaces)), self._stamp(workspaces))
+        s3_cfg = s3_query_config()
+        creds_fp = s3_cfg["fingerprint"] if s3_cfg is not None else None
+        self._pool.ttl = CACHE_TTL
+        return self._pool.kept(self._pool_key(workspaces, s3_cfg is not None), self._stamp(workspaces), creds_fp)
 
     def open(self, workspaces: dict[str, Workspace]) -> tuple[Any, str]:
         """``cursor``, and a digest of what the connection reads: its views,
         each project's files named relative to the project (content-
         addressed), so the same data has the same digest in every process.
         Blocking."""
-        key = tuple(sorted(workspaces))
+        s3_cfg = s3_query_config()
+        creds_fp = s3_cfg["fingerprint"] if s3_cfg is not None else None
+        key = self._pool_key(workspaces, s3_cfg is not None)
         stamp = self._stamp(workspaces)
-        hit = self._cached(key, stamp)
-        if hit is not None:
-            return hit
-        with self._lock:
-            building = self._building.setdefault(key, threading.Lock())
-        with building:
-            hit = self._cached(key, stamp)  # built while this request waited
-            if hit is not None:
-                return hit
-            return self._build(key, workspaces, stamp)
+        self._pool.ttl = CACHE_TTL
+        return self._pool.open(
+            key,
+            stamp=stamp,
+            creds_fp=creds_fp,
+            fingerprint_fn=lambda: self._fingerprint(workspaces),
+            build_fn=lambda: self._build(tuple(sorted(workspaces)), workspaces, s3_cfg),
+            projects=frozenset(workspaces),
+        )
+
+    def invalidate(self, workspaces: dict[str, Workspace]) -> None:
+        for direct in (False, True):
+            self._pool.invalidate(self._pool_key(workspaces, direct))
 
     @staticmethod
     def _digest(statements: list[str], workspaces: dict[str, Workspace]) -> str:
@@ -359,33 +374,32 @@ class QueryConnections:
             text = text.replace(str(ws.project.root), f"<{pid}>")
         return hashlib.blake2b(text.encode(), digest_size=16).hexdigest()
 
-    def _build(self, key: tuple[str, ...], workspaces: dict[str, Workspace], stamp: tuple[Any, ...]) -> tuple[Any, str]:
-        now = time.monotonic()
-        con = outputs_connection()
-        rec = Recorder(con)  # what the views are made of, for the digest
-        files: list[str] = []
-        for pid in key:
-            if pid.lower() in RESERVED_CATALOGS:
-                raise ValueError(
-                    f"project {pid} can't be queried with others: {pid} is the name of one of DuckDB's own "
-                    f"catalogs. Read its nodes at {PREFIX}projects/{pid}/nodes/<node>"
-                )
-            files += workspaces[pid].add_output_views(rec, None, catalog=pid)
-        digest = self._digest(rec.statements, workspaces)
-        lock_outputs(con, files)
-        with self._lock:
-            self.builds += 1
-            self._cons[key] = (stamp, now, con, digest)
-            self._cons.move_to_end(key)
-            while len(self._cons) > CACHE_MAX:
-                old, _ = self._cons.popitem(last=False)  # a cursor still reading keeps it alive
-                self._building.pop(old, None)
-        return con.cursor(), digest
+    def _build(
+        self, key: tuple[str, ...], workspaces: dict[str, Workspace], s3_cfg: dict[str, Any] | None
+    ) -> tuple[Any, str]:
+        con = outputs_connection(s3_cfg=s3_cfg)
+        try:
+            rec = Recorder(con)  # what the views are made of, for the digest
+            files: list[str] = []
+            for pid in key:
+                if pid.lower() in RESERVED_CATALOGS:
+                    raise ValueError(
+                        f"project {pid} can't be queried with others: {pid} is the name of one of DuckDB's own "
+                        f"catalogs. Read its nodes at {PREFIX}projects/{pid}/nodes/<node>"
+                    )
+                if s3_cfg is not None:
+                    files += workspaces[pid].add_output_views(rec, None, catalog=pid, allow_direct_s3=True)
+                else:
+                    files += workspaces[pid].add_output_views(rec, None, catalog=pid)
+            digest = self._digest(rec.statements, workspaces)
+            lock_outputs(con, files)
+            return con, digest
+        except BaseException:
+            con.close()
+            raise
 
     def clear(self) -> None:
-        with self._lock:
-            self._cons.clear()
-            self._building.clear()
+        self._pool.clear()
 
 
 class Recorder:
@@ -1101,19 +1115,39 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
             timer = None
             streaming = False
             try:
-                cur, digest = connections.open(workspaces)
-                tag = tagged(digest)
-                if matches(if_none_match, tag):
-                    return not_modified(tag)  # type: ignore[arg-type]
-                read_only(cur)
-                check_select(cur, sql)
-                timer = deadline(cur, QUERY_TIMEOUT)
-                if arrow:
-                    stream = query_arrow(cur, sql, rows, explain=explain)  # closes the cursor when it has been read
-                    streaming = True
-                    return arrow_response(Finally(stream, give), caching(tag))  # gives the slot back once read
-                out = say_truncated(query_json(cur, sql, rows, raw=True, explain=explain), limit, rows, 0, None)
-                return FastJSON({**out, "projects": chosen}, headers=caching(tag))
+                for attempt in range(2):
+                    cur = None
+                    timer = None
+                    try:
+                        cur, digest = connections.open(workspaces)
+                        tag = tagged(digest)
+                        if matches(if_none_match, tag):
+                            return not_modified(tag)  # type: ignore[arg-type]
+                        read_only(cur)
+                        check_select(cur, sql)
+                        timer = deadline(cur, QUERY_TIMEOUT)
+                        if arrow:
+                            stream = query_arrow(cur, sql, rows, explain=explain)  # closes the cursor when it has been read
+                            streaming = True
+                            return arrow_response(Finally(stream, give), caching(tag))  # gives the slot back once read
+                        out = say_truncated(query_json(cur, sql, rows, raw=True, explain=explain), limit, rows, 0, None)
+                        return FastJSON({**out, "projects": chosen}, headers=caching(tag))
+                    except Exception as e:
+                        if not attempt and is_s3_credential_error(e):
+                            if timer is not None:
+                                timer.cancel()
+                                timer = None
+                            if cur is not None:
+                                cur.close()
+                                cur = None
+                            s3_cfg = s3_query_config()
+                            s3_store = artifact_store()
+                            if s3_store is not None and s3_cfg is not None:
+                                used = (s3_cfg["key_id"], s3_cfg["secret"], s3_cfg.get("session_token"))
+                                s3_store.credentials.refresh(used)
+                            connections.invalidate(workspaces)
+                            continue
+                        raise
             except HTTPException:
                 raise
             except NoOutput as e:

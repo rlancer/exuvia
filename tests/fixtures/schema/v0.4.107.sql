@@ -1,0 +1,375 @@
+-- A project database as exuvia left it, for tests/test_schema_upgrade.py.
+-- Made by tests/fixtures/schema/make_fixture.py (its docstring says how to make the next one):
+--   make_fixture.py --base v0.4.72.sql v0.4.107
+-- seeded by: v0.4.1 v0.4.18 v0.4.51 v0.4.55 v0.4.64 v0.4.65 v0.4.72 v0.4.107
+-- schema versions: agent_mcp=3 store=7
+BEGIN TRANSACTION;
+CREATE TABLE agent_mcp_presets (
+    scope text not null default '',
+    name text not null,          -- the name each person's copy gets
+    url text not null,
+    description text not null default '',
+    headers text not null,       -- a JSON list of the header names each person fills in when they connect
+    created_at double precision not null,
+    updated_at double precision not null,
+    primary key (scope, name)
+);
+INSERT INTO "agent_mcp_presets" VALUES('','p0_4_1','https://mcp.example.com/v0_4_1','made by v0.4.1','["X-Key"]',1.79665335080778193e+09,1.79665335080778193e+09);
+INSERT INTO "agent_mcp_presets" VALUES('','p0_4_18','https://mcp.example.com/v0_4_18','made by v0.4.18','["X-Key"]',1.7966533598489449e+09,1.7966533598489449e+09);
+INSERT INTO "agent_mcp_presets" VALUES('','p0_4_51','https://mcp.example.com/v0_4_51','made by v0.4.51','["X-Key"]',1.79665336001864767e+09,1.79665336001864767e+09);
+INSERT INTO "agent_mcp_presets" VALUES('','p0_4_55','https://mcp.example.com/v0_4_55','made by v0.4.55','["X-Key"]',1.79665336030379366e+09,1.79665336030379366e+09);
+INSERT INTO "agent_mcp_presets" VALUES('','p0_4_64','https://mcp.example.com/v0_4_64','made by v0.4.64','["X-Key"]',1.79665336051753497e+09,1.79665336051753497e+09);
+INSERT INTO "agent_mcp_presets" VALUES('','p0_4_65','https://mcp.example.com/v0_4_65','made by v0.4.65','["X-Key"]',1.79665336068911147e+09,1.79665336068911147e+09);
+INSERT INTO "agent_mcp_presets" VALUES('','p0_4_72','https://mcp.example.com/v0_4_72','made by v0.4.72','["X-Key"]',1.79665336085946083e+09,1.79665336085946083e+09);
+INSERT INTO "agent_mcp_presets" VALUES('','p0_4_107','https://mcp.example.com/v0_4_107','made by v0.4.107','["X-Key"]',1.79743430862961316e+09,1.79743430862961316e+09);
+CREATE TABLE agent_mcp_servers (
+    scope text not null default '',
+    owner text not null,         -- a user id (users.py); '' on a server nobody signs in to
+    name text not null,          -- the tools' prefix: <name>__<tool>
+    url text not null,
+    headers text not null,       -- a JSON object; the values are secrets and never leave the server
+    oauth text,                  -- an OAuth sign-in (JSON: the registered client and the tokens), secret too
+    enabled integer not null default 1,
+    created_at double precision not null,
+    updated_at double precision not null,
+    primary key (scope, owner, name)
+);
+INSERT INTO "agent_mcp_servers" VALUES('','u-ada','m0_4_1','https://mcp.example.com/v0_4_1','{"X-Key": "secret-v0_4_1"}',NULL,1,1.79665335080732655e+09,1.79665335080732655e+09);
+INSERT INTO "agent_mcp_servers" VALUES('','u-ada','m0_4_18','https://mcp.example.com/v0_4_18','{"X-Key": "secret-v0_4_18"}',NULL,1,1.79665335984847545e+09,1.79665335984847545e+09);
+INSERT INTO "agent_mcp_servers" VALUES('','u-ada','m0_4_51','https://mcp.example.com/v0_4_51','{"X-Key": "secret-v0_4_51"}',NULL,1,1.79665336001810789e+09,1.79665336001810789e+09);
+INSERT INTO "agent_mcp_servers" VALUES('','u-ada','m0_4_55','https://mcp.example.com/v0_4_55','{"X-Key": "secret-v0_4_55"}',NULL,1,1.7966533603025918e+09,1.7966533603025918e+09);
+INSERT INTO "agent_mcp_servers" VALUES('','u-ada','m0_4_64','https://mcp.example.com/v0_4_64','{"X-Key": "secret-v0_4_64"}',NULL,1,1.79665336051694321e+09,1.79665336051694321e+09);
+INSERT INTO "agent_mcp_servers" VALUES('','u-ada','m0_4_65','https://mcp.example.com/v0_4_65','{"X-Key": "secret-v0_4_65"}',NULL,1,1.79665336068791627e+09,1.79665336068791627e+09);
+INSERT INTO "agent_mcp_servers" VALUES('','u-ada','m0_4_72','https://mcp.example.com/v0_4_72','{"X-Key": "secret-v0_4_72"}',NULL,1,1.79665336085893177e+09,1.79665336085893177e+09);
+INSERT INTO "agent_mcp_servers" VALUES('','u-ada','m0_4_107','https://mcp.example.com/v0_4_107','{"X-Key": "secret-v0_4_107"}',NULL,1,1.79743430862465333e+09,1.79743430862465333e+09);
+CREATE TABLE agent_sessions (
+    project text not null default '',
+    id text not null,
+    history text not null,     -- json: provider message history
+    events text not null,      -- json: UI transcript
+    updated_at double precision not null,
+    title text,                -- the first thing the person asked, shortened, for the list of conversations
+    created_at double precision,
+    started_by text,           -- the signed-in person who started it, by name (see auth.py); null when nobody was
+    started_by_user text, seen text,      -- the same person's user id (users.py)
+    primary key (project, id)
+);
+INSERT INTO "agent_sessions" VALUES('','s_v0_4_1','[{"role": "user", "content": "hello from v0.4.1"}]','[{"type": "user", "text": "What does n_v0_4_1 do?"}]',1.79665335080557227e+09,'What does n_v0_4_1 do?',1.79665335080557227e+09,'ada','u-ada',NULL);
+INSERT INTO "agent_sessions" VALUES('','s_v0_4_18','[{"role": "user", "content": "hello from v0.4.18"}]','[{"type": "user", "text": "What does n_v0_4_18 do?"}]',1.79665335984631943e+09,'What does n_v0_4_18 do?',1.79665335984631943e+09,'ada','u-ada',NULL);
+INSERT INTO "agent_sessions" VALUES('','s_v0_4_51','[{"role": "user", "content": "hello from v0.4.51"}]','[{"type": "user", "text": "What does n_v0_4_51 do?"}]',1.79665336001581549e+09,'What does n_v0_4_51 do?',1.79665336001581549e+09,'ada','u-ada',NULL);
+INSERT INTO "agent_sessions" VALUES('','s_v0_4_55','[{"role": "user", "content": "hello from v0.4.55"}]','[{"type": "user", "text": "What does n_v0_4_55 do?"}]',1.79665336029834771e+09,'What does n_v0_4_55 do?',1.79665336029834771e+09,'ada','u-ada',NULL);
+INSERT INTO "agent_sessions" VALUES('','s_v0_4_107','[{"role": "user", "content": "hello from v0.4.107"}]','[{"type": "user", "text": "What does n_v0_4_107 do?"}]',1.79743430858730626e+09,'What does n_v0_4_107 do?',1.79743430858730626e+09,'ada','u-ada','[["nodes/n_v0_4_107.py", "h_v0_4_107"]]');
+CREATE TABLE code_blobs (
+    project text not null default '',
+    hash text not null,        -- project._hash(source), the same value runs.code_hash holds
+    source text not null,
+    primary key (project, hash)
+);
+INSERT INTO "code_blobs" VALUES('','h_v0_4_1','def run():
+    return ''v0.4.1''
+');
+INSERT INTO "code_blobs" VALUES('','h_v0_4_18','def run():
+    return ''v0.4.18''
+');
+INSERT INTO "code_blobs" VALUES('','h_v0_4_51','def run():
+    return ''v0.4.51''
+');
+INSERT INTO "code_blobs" VALUES('','h_v0_4_55','def run():
+    return ''v0.4.55''
+');
+INSERT INTO "code_blobs" VALUES('','h_v0_4_64','def run():
+    return ''v0.4.64''
+');
+INSERT INTO "code_blobs" VALUES('','h_v0_4_65','def run():
+    return ''v0.4.65''
+');
+INSERT INTO "code_blobs" VALUES('','h_v0_4_72','def run():
+    return ''v0.4.72''
+');
+INSERT INTO "code_blobs" VALUES('','h_v0_4_107','def run():
+    return ''v0.4.107''
+');
+CREATE TABLE code_revisions (
+    project text not null default '',
+    id text not null,
+    path text not null,        -- relative to the project root: nodes/x.py, views/v/App.tsx, exuvia.json, ...
+    node text,                 -- node name for a node file
+    hash text,                 -- code_blobs.hash; null when the file was deleted
+    origin text not null,      -- who saved it: agent, api, file, load, template, restore, ...
+    saved_at double precision not null,
+    view_name text,            -- view name for a file under views/<name>/
+    author text,               -- the signed-in person who saved it, by name (see auth.py); null when nobody was
+    author_user text,          -- the same person's user id (users.py)
+    primary key (project, id)
+);
+INSERT INTO "code_revisions" VALUES('','18eefeb4174cbcbccc2707e25add4719','nodes/n_v0_4_1.py','n_v0_4_1','h_v0_4_1','api',1.79665335080585908e+09,NULL,'ada','u-ada');
+INSERT INTO "code_revisions" VALUES('','18eefeb6322e88715aee7092eacd4567','nodes/n_v0_4_18.py','n_v0_4_18','h_v0_4_18','api',1.79665335984677433e+09,NULL,'ada','u-ada');
+INSERT INTO "code_revisions" VALUES('','18eefeb63c47f6d417dfe504b9414b92','nodes/n_v0_4_51.py','n_v0_4_51','h_v0_4_51','api',1.79665336001621937e+09,NULL,'ada','u-ada');
+INSERT INTO "code_revisions" VALUES('','18eefeb64d242d72a735e2bbe4a44b6f','nodes/n_v0_4_55.py','n_v0_4_55','h_v0_4_55','api',1.79665336029903459e+09,NULL,'ada','u-ada');
+INSERT INTO "code_revisions" VALUES('','18eefeb65a0354e0d65c358996a54a7a','nodes/n_v0_4_64.py','n_v0_4_64','h_v0_4_64','api',1.79665336051504898e+09,NULL,'ada','u-ada');
+INSERT INTO "code_revisions" VALUES('','18eefeb6640d5c3dcd3a1e36d1a747f3','nodes/n_v0_4_65.py','n_v0_4_65','h_v0_4_65','api',1.79665336068345737e+09,NULL,'ada','u-ada');
+INSERT INTO "code_revisions" VALUES('','18eefeb66e5c1d478a3e927d4a574947','nodes/n_v0_4_72.py','n_v0_4_72','h_v0_4_72','api',1.79665336085640954e+09,NULL,'ada','u-ada');
+INSERT INTO "code_revisions" VALUES('','18f1c4fafeb4c5911269388ceee44c81','nodes/n_v0_4_107.py','n_v0_4_107','h_v0_4_107','api',1.79743430859158611e+09,NULL,'ada','u-ada');
+CREATE TABLE code_tags (
+    project text not null default '',
+    name text not null,        -- v1, q3-review, ...: one per project (see workspace.TAG_NAME)
+    revision text not null,    -- code_revisions.id: the last revision of the save it was made at
+    message text,              -- what it marks, in words
+    author text,               -- the signed-in person who made it, by name (see auth.py)
+    author_user text,          -- the same person's user id (users.py)
+    created_at double precision not null,
+    primary key (project, name)
+);
+INSERT INTO "code_tags" VALUES('','tag_v0_4_1','18eefeb4174cbcbccc2707e25add4719','made by v0.4.1','ada','u-ada',1.7966533508062992e+09);
+INSERT INTO "code_tags" VALUES('','tag_v0_4_18','18eefeb6322e88715aee7092eacd4567','made by v0.4.18','ada','u-ada',1.79665335984736633e+09);
+INSERT INTO "code_tags" VALUES('','tag_v0_4_51','18eefeb63c47f6d417dfe504b9414b92','made by v0.4.51','ada','u-ada',1.79665336001681756e+09);
+INSERT INTO "code_tags" VALUES('','tag_v0_4_55','18eefeb64d242d72a735e2bbe4a44b6f','made by v0.4.55','ada','u-ada',1.79665336030027222e+09);
+INSERT INTO "code_tags" VALUES('','tag_v0_4_64','18eefeb65a0354e0d65c358996a54a7a','made by v0.4.64','ada','u-ada',1.79665336051561212e+09);
+INSERT INTO "code_tags" VALUES('','tag_v0_4_65','18eefeb6640d5c3dcd3a1e36d1a747f3','made by v0.4.65','ada','u-ada',1.79665336068428826e+09);
+INSERT INTO "code_tags" VALUES('','tag_v0_4_72','18eefeb66e5c1d478a3e927d4a574947','made by v0.4.72','ada','u-ada',1.79665336085695075e+09);
+INSERT INTO "code_tags" VALUES('','tag_v0_4_107','18f1c4fafeb4c5911269388ceee44c81','made by v0.4.107','ada','u-ada',1.7974343085965321e+09);
+CREATE TABLE env_vars (
+    project text not null default '',
+    name text not null,        -- an environment variable every node of the project gets (see envvars.py)
+    value text not null,       -- a secret's is encrypted: enc:v1:<key id>:<token> (envvars.Keyring)
+    secret integer not null default 1,   -- 1: never shown again once saved, and hidden in run logs
+    updated_at double precision not null,
+    updated_by text,           -- the signed-in person who last set it, by name (see auth.py)
+    primary key (project, name)
+);
+INSERT INTO "env_vars" VALUES('','K_V0_4_1','value v0.4.1',0,1.79665335080658078e+09,'ada');
+INSERT INTO "env_vars" VALUES('','K_V0_4_18','value v0.4.18',0,1.79665335984773874e+09,'ada');
+INSERT INTO "env_vars" VALUES('','K_V0_4_51','value v0.4.51',0,1.79665336001736474e+09,'ada');
+INSERT INTO "env_vars" VALUES('','K_V0_4_55','value v0.4.55',0,1.79665336030108523e+09,'ada');
+INSERT INTO "env_vars" VALUES('','K_V0_4_64','value v0.4.64',0,1.79665336051595568e+09,'ada');
+INSERT INTO "env_vars" VALUES('','K_V0_4_65','value v0.4.65',0,1.79665336068492746e+09,'ada');
+INSERT INTO "env_vars" VALUES('','K_V0_4_72','value v0.4.72',0,1.7966533608573637e+09,'ada');
+INSERT INTO "env_vars" VALUES('','K_V0_4_107','value v0.4.107',0,1.79743430860114645e+09,'ada');
+CREATE TABLE exuvia_schema (
+    component text primary key,     -- whose tables: store, agent_mcp, ...
+    version integer not null,       -- how many of its migration steps have run
+    updated_at double precision     -- when the last of them ran
+);
+INSERT INTO "exuvia_schema" VALUES('store',7,1.79743430853281426e+09);
+INSERT INTO "exuvia_schema" VALUES('agent_mcp',3,1.79665335080700182e+09);
+CREATE TABLE node_state (
+    project text not null default '',
+    node text not null,
+    data text not null,           -- json object
+    run_id text,                  -- the run that wrote it; null when set through the API
+    updated_at double precision not null,
+    updated_by text,              -- the signed-in person who set it through the API, by name
+    primary key (project, node)
+);
+INSERT INTO "node_state" VALUES('','n_v0_4_65','{"cursor": "v0.4.65"}','9c4eab1a1a38',1.79665336068623352e+09,NULL);
+INSERT INTO "node_state" VALUES('','n_v0_4_72','{"cursor": "v0.4.72"}','246edaf65036',1.79665336085799479e+09,NULL);
+INSERT INTO "node_state" VALUES('','n_v0_4_107','{"cursor": "v0.4.107"}','81125ffb0006',1.79743430861058735e+09,NULL);
+CREATE TABLE output_files (
+    project text not null default '',
+    node text not null,
+    params_key text not null default '',
+    file text not null,        -- a Parquet chunk, relative to the project root (.exuvia/artifacts/<node>/<sha>.parquet)
+    partitions text not null,  -- json: the partition values it holds
+    rows integer not null,
+    since integer not null,
+    until integer,
+    primary key (project, node, params_key, file, since)
+);
+INSERT INTO "output_files" VALUES('','n_v0_4_1_p','','.exuvia/artifacts/n_v0_4_1_p/v0_4_1.parquet','["2024"]',2,1,NULL);
+INSERT INTO "output_files" VALUES('','n_v0_4_18_p','','.exuvia/artifacts/n_v0_4_18_p/v0_4_18.parquet','["2024"]',2,1,NULL);
+INSERT INTO "output_files" VALUES('','n_v0_4_51_p','','.exuvia/artifacts/n_v0_4_51_p/v0_4_51.parquet','["2024"]',2,1,NULL);
+INSERT INTO "output_files" VALUES('','n_v0_4_55_p','','.exuvia/artifacts/n_v0_4_55_p/v0_4_55.parquet','["2024"]',2,1,NULL);
+INSERT INTO "output_files" VALUES('','n_v0_4_64_p','','.exuvia/artifacts/n_v0_4_64_p/v0_4_64.parquet','["2024"]',2,1,NULL);
+INSERT INTO "output_files" VALUES('','n_v0_4_65_p','','.exuvia/artifacts/n_v0_4_65_p/v0_4_65.parquet','["2024"]',2,1,NULL);
+INSERT INTO "output_files" VALUES('','n_v0_4_72_p','','.exuvia/artifacts/n_v0_4_72_p/v0_4_72.parquet','["2024"]',2,1,NULL);
+INSERT INTO "output_files" VALUES('','n_v0_4_107_p','','.exuvia/artifacts/n_v0_4_107_p/v0_4_107.parquet','["2024"]',2,1,NULL);
+CREATE TABLE output_partitions (
+    project text not null default '',
+    node text not null,
+    params_key text not null default '',
+    value text not null,       -- one partition: the partition column's value as text
+    digest text not null,      -- SHA-256 of its rows as text, sorted (partitioned.py)
+    rows integer not null,
+    since integer not null,    -- the version that wrote it
+    until integer,             -- the version that replaced or dropped it; null while current
+    primary key (project, node, params_key, value, since)
+);
+INSERT INTO "output_partitions" VALUES('','n_v0_4_1_p','','2024','d_v0_4_1',2,1,NULL);
+INSERT INTO "output_partitions" VALUES('','n_v0_4_18_p','','2024','d_v0_4_18',2,1,NULL);
+INSERT INTO "output_partitions" VALUES('','n_v0_4_51_p','','2024','d_v0_4_51',2,1,NULL);
+INSERT INTO "output_partitions" VALUES('','n_v0_4_55_p','','2024','d_v0_4_55',2,1,NULL);
+INSERT INTO "output_partitions" VALUES('','n_v0_4_64_p','','2024','d_v0_4_64',2,1,NULL);
+INSERT INTO "output_partitions" VALUES('','n_v0_4_65_p','','2024','d_v0_4_65',2,1,NULL);
+INSERT INTO "output_partitions" VALUES('','n_v0_4_72_p','','2024','d_v0_4_72',2,1,NULL);
+INSERT INTO "output_partitions" VALUES('','n_v0_4_107_p','','2024','d_v0_4_107',2,1,NULL);
+CREATE TABLE posts (
+    project text not null default '',
+    id text not null,
+    run_id text not null,         -- the run that posted it (timeline.py): kept only when that run succeeded
+    node text not null,
+    seq integer not null,         -- its place among the run's posts
+    trigger text not null,        -- the run's: manual and cli are hidden from the timeline unless asked for
+    params text,                  -- json {name: value}: the run's parameters
+    params_key text not null default '',
+    started_by text,
+    created_at double precision not null,
+    body text not null,           -- Markdown
+    view text,                    -- json: the view it shows, pinned (timeline.snapshot_view), or null
+    primary key (project, id)
+);
+INSERT INTO "posts" VALUES('','p_v0_4_18','ee69b16041ef','n_v0_4_18',0,'manual','{"day": "1"}','day=1','ada',1.79665335984803962e+09,'Posted by **v0.4.18**',NULL);
+INSERT INTO "posts" VALUES('','p_v0_4_51','f3a52168a208','n_v0_4_51',0,'manual','{"day": "1"}','day=1','ada',1.79665336001767754e+09,'Posted by **v0.4.51**',NULL);
+INSERT INTO "posts" VALUES('','p_v0_4_55','958db655df8c','n_v0_4_55',0,'manual','{"day": "1"}','day=1','ada',1.79665336030177354e+09,'Posted by **v0.4.55**',NULL);
+INSERT INTO "posts" VALUES('','p_v0_4_64','500c4ddb3d5f','n_v0_4_64',0,'manual','{"day": "1"}','day=1','ada',1.79665336051622676e+09,'Posted by **v0.4.64**',NULL);
+INSERT INTO "posts" VALUES('','p_v0_4_65','9c4eab1a1a38','n_v0_4_65',0,'manual','{"day": "1"}','day=1','ada',1.79665336068546724e+09,'Posted by **v0.4.65**',NULL);
+INSERT INTO "posts" VALUES('','p_v0_4_72','246edaf65036','n_v0_4_72',0,'manual','{"day": "1"}','day=1','ada',1.79665336085764551e+09,'Posted by **v0.4.72**',NULL);
+INSERT INTO "posts" VALUES('','p_v0_4_107','81125ffb0006','n_v0_4_107',0,'manual','{"day": "1"}','day=1','ada',1.79743430860594153e+09,'Posted by **v0.4.107**',NULL);
+CREATE TABLE publish_status (
+    project text not null default '',
+    node text not null,
+    params_key text not null default '',
+    target text not null,
+    run_id text,                  -- the run whose output it was
+    artifact_id text,             -- that output's id
+    attempted_at double precision not null,
+    ok integer not null,
+    error text,                   -- why it failed; null when it worked
+    commit_id text,               -- the destination's id of the last commit that worked
+    published_at double precision,  -- when the output last reached the destination in full
+    primary key (project, node, params_key, target)
+);
+INSERT INTO "publish_status" VALUES('','n_v0_4_65','day=1','wh:t_v0_4_65','9c4eab1a1a38','a_v0_4_65',1.79665336068730568e+09,1,NULL,'c_v0_4_65',1.79665336068730568e+09);
+INSERT INTO "publish_status" VALUES('','n_v0_4_72','day=1','wh:t_v0_4_72','246edaf65036','a_v0_4_72',1.7966533608585906e+09,1,NULL,'c_v0_4_72',1.7966533608585906e+09);
+INSERT INTO "publish_status" VALUES('','n_v0_4_107','day=1','wh:t_v0_4_107','81125ffb0006','a_v0_4_107',1.79743430861969041e+09,1,NULL,'c_v0_4_107',1.79743430861969041e+09);
+CREATE TABLE published (
+    project text not null default '',
+    node text not null,
+    params_key text not null default '',
+    target text not null,         -- <destination>:<table>, as the node's `publish` names it
+    value text not null,          -- the partition, as text; '' for an output that isn't partitioned
+    digest text not null,         -- the partition's digest (partitioned.py), or the output's artifact_id
+    rows integer not null,
+    commit_id text,               -- the destination's own id of the commit that wrote it
+    published_at double precision not null,
+    primary key (project, node, params_key, target, value)
+);
+INSERT INTO "published" VALUES('','n_v0_4_65','day=1','wh:t_v0_4_65','','a_v0_4_65',3,'c_v0_4_65',1.79665336068678975e+09);
+INSERT INTO "published" VALUES('','n_v0_4_72','day=1','wh:t_v0_4_72','','a_v0_4_72',3,'c_v0_4_72',1.79665336085829424e+09);
+INSERT INTO "published" VALUES('','n_v0_4_107','day=1','wh:t_v0_4_107','','a_v0_4_107',3,'c_v0_4_107',1.79743430861502218e+09);
+CREATE TABLE runs (
+    project text not null default '',
+    id text not null,
+    node text not null,
+    batch_id text,
+    trigger text not null,
+    status text not null,
+    queued_at double precision not null,
+    started_at double precision,
+    finished_at double precision,
+    code_hash text,
+    inputs text,            -- json {dep: artifact_id}
+    artifact_id text,
+    artifact_path text,     -- relative to the project root
+    kind text,              -- table | json | multi | none (pickle: written by older versions, never read)
+    rows integer,
+    schema text,            -- json [{name, type}]
+    log text default '',
+    error text,
+    params text,            -- json {name: value}: the parameters this node depends on
+    params_key text not null default '',
+    started_by text,        -- the signed-in person who started it, or whose run cascaded into it, by name (see auth.py)
+    started_by_user text,   -- the same person's user id (users.py)
+    version integer,        -- a partitioned node's output: its manifest version (output_partitions; 0: empty)
+    partition_by text,      -- and the column it is partitioned by
+    unique_key text,        -- json [column]: the key its whole output was checked against (keys.py)
+    logic_hash text, emails text, cascade_from text,        -- code_hash with descriptions taken out (project.logic_text): what freshness compares
+    primary key (project, id)
+);
+INSERT INTO "runs" VALUES('','67370ca51698','n_v0_4_1','b_v0_4_1','manual','success',1.79665335080243968e+09,1.79665335080274295e+09,1.79665335080274319e+09,'h_v0_4_1','{}','a_v0_4_1','.exuvia/artifacts/n_v0_4_1/a_v0_4_1.parquet','table',3,'[{"name": "x", "type": "int64"}]','made by v0.4.1
+',NULL,'{"day": "1"}','day=1','ada','u-ada',NULL,NULL,'["x"]','l_v0_4_1',NULL,NULL);
+INSERT INTO "runs" VALUES('','5f4e9fd96809','n_v0_4_1','b_v0_4_1','schedule','queued',1.7966533508034625e+09,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,'',NULL,'{}','',NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL);
+INSERT INTO "runs" VALUES('','3c430aac62b2','n_v0_4_1_p','b_v0_4_1','schedule','success',1.79665335080375671e+09,NULL,1.7966533508040471e+09,NULL,NULL,NULL,NULL,'table',2,NULL,'',NULL,'{}','',NULL,NULL,1,'year',NULL,NULL,NULL,NULL);
+INSERT INTO "runs" VALUES('','ee69b16041ef','n_v0_4_18','b_v0_4_18','manual','success',1.79665335984228658e+09,1.7966533598427515e+09,1.7966533598427515e+09,'h_v0_4_18','{}','a_v0_4_18','.exuvia/artifacts/n_v0_4_18/a_v0_4_18.parquet','table',3,'[{"name": "x", "type": "int64"}]','made by v0.4.18
+',NULL,'{"day": "1"}','day=1','ada','u-ada',NULL,NULL,'["x"]','l_v0_4_18',NULL,NULL);
+INSERT INTO "runs" VALUES('','1def61cf9e52','n_v0_4_18','b_v0_4_18','schedule','queued',1.79665335984374332e+09,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,'',NULL,'{}','',NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL);
+INSERT INTO "runs" VALUES('','5f67ad9bca73','n_v0_4_18_p','b_v0_4_18','schedule','success',1.79665335984421944e+09,NULL,1.79665335984459519e+09,NULL,NULL,NULL,NULL,'table',2,NULL,'',NULL,'{}','',NULL,NULL,1,'year',NULL,NULL,NULL,NULL);
+INSERT INTO "runs" VALUES('','f3a52168a208','n_v0_4_51','b_v0_4_51','manual','success',1.79665336001132798e+09,1.79665336001187324e+09,1.79665336001187324e+09,'h_v0_4_51','{}','a_v0_4_51','.exuvia/artifacts/n_v0_4_51/a_v0_4_51.parquet','table',3,'[{"name": "x", "type": "int64"}]','made by v0.4.51
+',NULL,'{"day": "1"}','day=1','ada','u-ada',NULL,NULL,'["x"]','l_v0_4_51','[{"subject": "Report v0_4_51", "to": ["a@example.com"], "status": "sent"}]',NULL);
+INSERT INTO "runs" VALUES('','9e9aae77e518','n_v0_4_51','b_v0_4_51','schedule','queued',1.79665336001305866e+09,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,'',NULL,'{}','',NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL);
+INSERT INTO "runs" VALUES('','fe2da13b3f5f','n_v0_4_51_p','b_v0_4_51','schedule','success',1.79665336001346731e+09,NULL,1.79665336001386761e+09,NULL,NULL,NULL,NULL,'table',2,NULL,'',NULL,'{}','',NULL,NULL,1,'year',NULL,NULL,NULL,NULL);
+INSERT INTO "runs" VALUES('','958db655df8c','n_v0_4_55','b_v0_4_55','manual','success',1.79665336029183387e+09,1.79665336029248785e+09,1.79665336029248833e+09,'h_v0_4_55','{}','a_v0_4_55','.exuvia/artifacts/n_v0_4_55/a_v0_4_55.parquet','table',3,'[{"name": "x", "type": "int64"}]','made by v0.4.55
+',NULL,'{"day": "1"}','day=1','ada','u-ada',NULL,NULL,'["x"]','l_v0_4_55','[{"subject": "Report v0_4_55", "to": ["a@example.com"], "status": "sent"}]',NULL);
+INSERT INTO "runs" VALUES('','d0f77123f276','n_v0_4_55','b_v0_4_55','schedule','queued',1.79665336029412627e+09,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,'',NULL,'{}','',NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL);
+INSERT INTO "runs" VALUES('','6bf20c29016d','n_v0_4_55_p','b_v0_4_55','schedule','success',1.79665336029474353e+09,NULL,1.79665336029533505e+09,NULL,NULL,NULL,NULL,'table',2,NULL,'',NULL,'{}','',NULL,NULL,1,'year',NULL,NULL,NULL,NULL);
+INSERT INTO "runs" VALUES('','500c4ddb3d5f','n_v0_4_64','b_v0_4_64','manual','success',1.79665336050917553e+09,1.79665336050960707e+09,1.79665336050960707e+09,'h_v0_4_64','{}','a_v0_4_64','.exuvia/artifacts/n_v0_4_64/a_v0_4_64.parquet','table',3,'[{"name": "x", "type": "int64"}]','made by v0.4.64
+',NULL,'{"day": "1"}','day=1','ada','u-ada',NULL,NULL,'["x"]','l_v0_4_64','[{"subject": "Report v0_4_64", "to": ["a@example.com"], "status": "sent"}]','{"id": "r0", "node": "up_v0_4_64", "trigger": "manual"}');
+INSERT INTO "runs" VALUES('','02c03185deb2','n_v0_4_64','b_v0_4_64','schedule','queued',1.79665336051041793e+09,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,'',NULL,'{}','',NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL);
+INSERT INTO "runs" VALUES('','1f347c586852','n_v0_4_64_p','b_v0_4_64','schedule','success',1.79665336051078534e+09,NULL,1.79665336051338315e+09,NULL,NULL,NULL,NULL,'table',2,NULL,'',NULL,'{}','',NULL,NULL,1,'year',NULL,NULL,NULL,NULL);
+INSERT INTO "runs" VALUES('','9c4eab1a1a38','n_v0_4_65','b_v0_4_65','manual','success',1.79665336067851781e+09,1.79665336067905211e+09,1.79665336067905235e+09,'h_v0_4_65','{}','a_v0_4_65','.exuvia/artifacts/n_v0_4_65/a_v0_4_65.parquet','table',3,'[{"name": "x", "type": "int64"}]','made by v0.4.65
+',NULL,'{"day": "1"}','day=1','ada','u-ada',NULL,NULL,'["x"]','l_v0_4_65','[{"subject": "Report v0_4_65", "to": ["a@example.com"], "status": "sent"}]','{"id": "r0", "node": "up_v0_4_65", "trigger": "manual"}');
+INSERT INTO "runs" VALUES('','3eae62026d7f','n_v0_4_65','b_v0_4_65','schedule','queued',1.79665336068024826e+09,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,'',NULL,'{}','',NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL);
+INSERT INTO "runs" VALUES('','5cfb3e78d505','n_v0_4_65_p','b_v0_4_65','schedule','success',1.79665336068066906e+09,NULL,1.79665336068122267e+09,NULL,NULL,NULL,NULL,'table',2,NULL,'',NULL,'{}','',NULL,NULL,1,'year',NULL,NULL,NULL,NULL);
+INSERT INTO "runs" VALUES('','246edaf65036','n_v0_4_72','b_v0_4_72','manual','success',1796653360.85212,1.7966533608533926e+09,1.79665336085339283e+09,'h_v0_4_72','{}','a_v0_4_72','.exuvia/artifacts/n_v0_4_72/a_v0_4_72.parquet','table',3,'[{"name": "x", "type": "int64"}]','made by v0.4.72
+',NULL,'{"day": "1"}','day=1','ada','u-ada',NULL,NULL,'["x"]','l_v0_4_72','[{"subject": "Report v0_4_72", "to": ["a@example.com"], "status": "sent"}]','{"id": "r0", "node": "up_v0_4_72", "trigger": "manual"}');
+INSERT INTO "runs" VALUES('','23f12a09f055','n_v0_4_72','b_v0_4_72','schedule','queued',1.79665336085416221e+09,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,'',NULL,'{}','',NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL);
+INSERT INTO "runs" VALUES('','7607e58e430c','n_v0_4_72_p','b_v0_4_72','schedule','success',1.79665336085449147e+09,NULL,1.79665336085481476e+09,NULL,NULL,NULL,NULL,'table',2,NULL,'',NULL,'{}','',NULL,NULL,1,'year',NULL,NULL,NULL,NULL);
+INSERT INTO "runs" VALUES('','81125ffb0006','n_v0_4_107','b_v0_4_107','manual','success',1.79743430854219245e+09,1.79743430854673075e+09,1.79743430854673123e+09,'h_v0_4_107','{}','a_v0_4_107','.exuvia/artifacts/n_v0_4_107/a_v0_4_107.parquet','table',3,'[{"name": "x", "type": "int64"}]','made by v0.4.107
+',NULL,'{"day": "1"}','day=1','ada','u-ada',NULL,NULL,'["x"]','l_v0_4_107','[{"subject": "Report v0_4_107", "to": ["a@example.com"], "status": "sent"}]','{"id": "r0", "node": "up_v0_4_107", "trigger": "manual"}');
+INSERT INTO "runs" VALUES('','d49b4feb3061','n_v0_4_107','b_v0_4_107','schedule','queued',1.79743430855658984e+09,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,'',NULL,'{}','',NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL);
+INSERT INTO "runs" VALUES('','4a3438f58bd9','n_v0_4_107_p','b_v0_4_107','schedule','success',1.79743430856152415e+09,NULL,1.79743430856624436e+09,NULL,NULL,NULL,NULL,'table',2,NULL,'',NULL,'{}','',NULL,NULL,1,'year',NULL,NULL,NULL,NULL);
+CREATE TABLE schedule_state (
+    project text not null default '',
+    node text not null,
+    cron text not null,
+    last_fired double precision not null,   -- also "first seen" for a new/changed cron
+    primary key (project, node)
+);
+INSERT INTO "schedule_state" VALUES('','n_v0_4_1','0 * * * *',1700000000.0);
+INSERT INTO "schedule_state" VALUES('','n_v0_4_18','0 * * * *',1700000000.0);
+INSERT INTO "schedule_state" VALUES('','n_v0_4_51','0 * * * *',1700000000.0);
+INSERT INTO "schedule_state" VALUES('','n_v0_4_55','0 * * * *',1700000000.0);
+INSERT INTO "schedule_state" VALUES('','n_v0_4_64','0 * * * *',1700000000.0);
+INSERT INTO "schedule_state" VALUES('','n_v0_4_65','0 * * * *',1700000000.0);
+INSERT INTO "schedule_state" VALUES('','n_v0_4_72','0 * * * *',1700000000.0);
+INSERT INTO "schedule_state" VALUES('','n_v0_4_107','0 * * * *',1700000000.0);
+CREATE TABLE schedules (
+    project text not null default '',
+    node text not null,
+    paused integer not null default 0,
+    primary key (project, node)
+);
+INSERT INTO "schedules" VALUES('','n_v0_4_1',1);
+INSERT INTO "schedules" VALUES('','n_v0_4_18',1);
+INSERT INTO "schedules" VALUES('','n_v0_4_51',1);
+INSERT INTO "schedules" VALUES('','n_v0_4_55',1);
+INSERT INTO "schedules" VALUES('','n_v0_4_64',1);
+INSERT INTO "schedules" VALUES('','n_v0_4_65',1);
+INSERT INTO "schedules" VALUES('','n_v0_4_72',1);
+INSERT INTO "schedules" VALUES('','n_v0_4_107',1);
+CREATE TABLE stored_artifacts (
+    project text not null default '',
+    path text not null,        -- artifact_path of an output that is in the remote artifact store
+    primary key (project, path)
+);
+INSERT INTO "stored_artifacts" VALUES('','.exuvia/artifacts/n_v0_4_1/a_v0_4_1.parquet');
+INSERT INTO "stored_artifacts" VALUES('','.exuvia/artifacts/n_v0_4_18/a_v0_4_18.parquet');
+INSERT INTO "stored_artifacts" VALUES('','.exuvia/artifacts/n_v0_4_51/a_v0_4_51.parquet');
+INSERT INTO "stored_artifacts" VALUES('','.exuvia/artifacts/n_v0_4_55/a_v0_4_55.parquet');
+INSERT INTO "stored_artifacts" VALUES('','.exuvia/artifacts/n_v0_4_64/a_v0_4_64.parquet');
+INSERT INTO "stored_artifacts" VALUES('','.exuvia/artifacts/n_v0_4_65/a_v0_4_65.parquet');
+INSERT INTO "stored_artifacts" VALUES('','.exuvia/artifacts/n_v0_4_72/a_v0_4_72.parquet');
+INSERT INTO "stored_artifacts" VALUES('','.exuvia/artifacts/n_v0_4_107/a_v0_4_107.parquet');
+CREATE INDEX runs_node on runs(project, node, queued_at);
+CREATE INDEX runs_node_key on runs(project, node, params_key, queued_at);
+CREATE INDEX code_revisions_path on code_revisions(project, path, saved_at);
+CREATE INDEX code_revisions_node on code_revisions(project, node, saved_at);
+CREATE INDEX code_revisions_view on code_revisions(project, view_name, saved_at);
+CREATE INDEX output_partitions_version on output_partitions(project, node, params_key, since);
+CREATE INDEX output_files_version on output_files(project, node, params_key, since);
+CREATE INDEX output_files_file on output_files(project, file);
+CREATE INDEX posts_time on posts(project, created_at);
+CREATE INDEX posts_node on posts(project, node, created_at);
+CREATE INDEX runs_recent on runs(project, queued_at);
+CREATE INDEX runs_success on runs(project, node, params_key, status, finished_at);
+CREATE INDEX posts_trigger on posts(project, node, trigger, created_at);
+COMMIT;

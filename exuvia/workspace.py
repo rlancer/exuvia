@@ -271,6 +271,9 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         await asyncio.gather(*tasks, return_exceptions=True)
         self._tasks = []
         self.executor.close()
+        from . import outputs as _outputs
+
+        _outputs.outputs_pool().invalidate_project(self.project.root.name)
 
     @contextmanager
     def editing(self) -> Iterator[None]:

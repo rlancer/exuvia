@@ -338,14 +338,28 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         return ctx.ws.schedule()
 
     @r.get("/storage")
-    def storage(ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        """What the project keeps on disk: its state folder by what is in
-        it, every stored output by node (current and kept), the Parquet
-        files' compression, each partitioned output's files against its
-        compaction limit, and the records database (see storage.py)."""
+    def storage(request: Request, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """What the project keeps on S3 and on disk: durable remote outputs,
+        upload status, local output cache, other local files, in-memory caches,
+        Parquet compression, partitioned compaction and records (storage.py)."""
+        from .sharing import at_least
         from .storage import report
 
-        return report(ctx.ws)
+        hub = getattr(request.app.state, "hub", None)
+        can_verify = True
+        if hub is not None and getattr(hub, "sharing", None) is not None:
+            role = hub.sharing.current_role(ctx.ws.project_id or ctx.ws.project.root.name)
+            can_verify = at_least(role, "editor")
+        return report(ctx.ws, can_verify=can_verify)
+
+    @r.post("/storage/verify")
+    def storage_verify(ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Explicit S3 HEAD metadata verification for recorded uploaded outputs
+        of this project. Never scans the bucket on page load; requires editor
+        role on a hub."""
+        from .storage import verify_s3
+
+        return verify_s3(ctx.ws)
 
     @r.post("/nodes/{name}/schedule")
     def schedule(name: str, body: ScheduleReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:

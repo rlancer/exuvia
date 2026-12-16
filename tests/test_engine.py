@@ -616,20 +616,21 @@ def test_queries_and_previews_close_duckdb_connections(tmp_path, monkeypatch):
             return getattr(self._inner, name)
 
     real_reader = outputs_mod.reader
-    real_outputs_db = ws._outputs_db
+    real_pooled_cursor = ws._pooled_cursor
 
     def tracked_reader():
         nonlocal opened
         opened += 1
         return Tracked(real_reader())
 
-    def tracked_outputs_db(*args, **kwargs):
+    def tracked_pooled_cursor(*args, **kwargs):
         nonlocal opened
         opened += 1
-        return Tracked(real_outputs_db(*args, **kwargs))
+        cur, key, s3_cfg = real_pooled_cursor(*args, **kwargs)
+        return Tracked(cur), key, s3_cfg
 
     monkeypatch.setattr(outputs_mod, "reader", tracked_reader)
-    monkeypatch.setattr(ws, "_outputs_db", tracked_outputs_db)
+    monkeypatch.setattr(ws, "_pooled_cursor", tracked_pooled_cursor)
 
     assert ws.preview("a")["rows"] == [[1], [2]]
     assert ws.query("select count(*) from a")["rows"] == [[2]]

@@ -92,6 +92,9 @@ RUN mkdir -p /etc/uv && printf '%s\n' \
 # /data: a writable home for `exuvia hub /data` (mount a volume over it to keep it).
 RUN useradd --create-home --uid 10001 exuvia && mkdir /data && chown exuvia:exuvia /data
 USER exuvia
+# Pre-install DuckDB's httpfs extension so opt-in direct S3 Parquet reads
+# (EXUVIA_S3_DIRECT_READ=on) work without outbound internet access at runtime.
+RUN python -c "import duckdb; duckdb.connect().execute('INSTALL httpfs')"
 # uv installs the packages a project lists in its pyproject.toml before its
 # nodes run (exuvia/packages.py), and exuvia picks uv's cache: a hub keeps it
 # on its volume (/data/.exuvia/packages/.uv-cache), so installs survive

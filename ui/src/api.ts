@@ -89,12 +89,34 @@ export type StorageNode = {
   exists: boolean;
   partitioned: boolean;
   runs: number;
-  /** Every output file kept, current or from an earlier run. */
+  /** Every local output file on disk, current or from an earlier run. */
   files: number;
   bytes: number;
-  /** The files its latest output (for each parameter set) reads. */
+  /** The local files its latest output (for each parameter set) reads. */
   current_files: number;
   current_bytes: number;
+  local_files: number;
+  local_bytes: number;
+  /** Durable recorded totals across all outputs (survive local cache eviction). */
+  durable_files: number;
+  durable_bytes: number | null;
+  durable_bytes_complete: boolean;
+  unknown_size_files: number;
+  durable_current_files: number;
+  durable_current_bytes: number | null;
+  durable_current_complete: boolean;
+  durable_earlier_files: number;
+  durable_earlier_bytes: number | null;
+  durable_earlier_complete: boolean;
+  uploaded_files: number;
+  pending_files: number;
+  failed_files: number;
+  local_only_files: number;
+  unaccounted_files: number;
+  evictable_files: number;
+  evictable_bytes: number;
+  /** Copyable S3 prefix for this node when permitted, else null. */
+  prefix_uri: string | null;
   parquet_bytes: number;
   /** The Parquet files' column data before compression, and after. */
   uncompressed_bytes: number;
@@ -103,6 +125,35 @@ export type StorageNode = {
   rows: number;
   /** Files by kind: parquet, json, multi (a zip of several), other. */
   kinds: Record<string, number>;
+  objects: StorageObject[];
+  objects_total: number;
+};
+
+export type StorageObject = {
+  path: string;
+  file: string;
+  kind: string;
+  current: boolean;
+  status: "uploaded" | "failed" | "pending" | "local_only" | "unaccounted";
+  bytes: number | null;
+  cached: boolean;
+  cached_bytes: number;
+  evictable: boolean;
+  uri: string | null;
+  parts: { name: string; kind: string; bytes: number | null; uri: string }[] | null;
+  partitions: string[] | null;
+  error: string | null;
+  attempted_at: number | null;
+};
+
+export type StorageAttention = {
+  node: string;
+  exists: boolean;
+  failed: number;
+  pending: number;
+  unaccounted: number;
+  local_only: number;
+  errors: { path: string; file: string; error: string; attempted_at: number; cached: boolean }[];
 };
 
 /** A partitioned output's files against its compaction limit, in `GET /api/storage`. */
@@ -120,14 +171,91 @@ export type StoragePartitioned = {
   limit: number;
   /** Chunks earlier versions read and this one does not: kept, never deleted. */
   superseded_files: number;
+  chunk_files: {
+    file: string;
+    path: string;
+    artifact_id: string;
+    partitions: string[];
+    bytes: number | null;
+    cached: boolean;
+    status: string;
+    uri: string | null;
+  }[];
 };
 
-/** `GET /api/storage`: what the project keeps on disk. */
+export interface StorageVerifyResult {
+  checked_at: number;
+  scope: "metadata";
+  description: string;
+  status: "ok" | "missing" | "mismatch" | "permission_denied" | "unavailable" | "not_configured" | "error";
+  checked: number;
+  total_expected: number;
+  present: number;
+  missing: number;
+  permission_errors: number;
+  unavailable_errors: number;
+  size_mismatches: number;
+  bytes: number;
+  error: string | null;
+  items: {
+    node: string;
+    path: string;
+    file: string;
+    uri: string | null;
+    status: string;
+    expected_bytes: number | null;
+    remote_bytes: number | null;
+    error: string;
+  }[];
+}
+
+/** `GET /api/storage`: durable S3 storage, upload status, local output cache and other local files. */
 export interface StorageState {
   generated_at: number;
+  primary_store: "s3" | "local";
   total_bytes: number;
   code: { bytes: number; files: number };
   state: StoragePart[];
+  other_local: (StoragePart & { rebuildable: boolean })[];
+  local_cache: {
+    files: number;
+    bytes: number;
+    evictable_files: number;
+    evictable_bytes: number;
+    pinned_files: number;
+    pinned_bytes: number;
+    limit_bytes: number | null;
+  };
+  uploads: {
+    uploaded: number;
+    pending: number;
+    failed: number;
+    local_only: number;
+    unaccounted: number;
+    untracked_local: number;
+    attention: StorageAttention[];
+  };
+  memory_cache: {
+    direct_s3: boolean;
+    duckdb: {
+      connections: number;
+      bytes: number;
+      files: number;
+      remote_bytes: number;
+      remote_files: number;
+      local_bytes: number;
+      local_files: number;
+    };
+    objects: {
+      entries: number;
+      bytes: number;
+      budget: number;
+      total_bytes: number;
+      hits: number;
+      misses: number;
+      evictions: number;
+    };
+  };
   outputs: {
     files: number;
     bytes: number;
@@ -148,7 +276,28 @@ export interface StorageState {
   partitioned: StoragePartitioned[];
   compact_after: number;
   /** cache_limit: bytes of outputs kept on local disk (EXUVIA_ARTIFACT_CACHE_MB), null for all of them. */
-  remote: { configured: boolean; cache_limit: number | null; uploaded: number; missing: number };
+  remote: {
+    configured: boolean;
+    cache_limit: number | null;
+    uploaded: number;
+    missing: number;
+    show_uris: boolean;
+    can_verify: boolean;
+    prefix_uri: string | null;
+    direct_read: boolean;
+    durable: {
+      files: number;
+      bytes: number | null;
+      bytes_complete: boolean;
+      unknown_files: number;
+      current_files: number;
+      current_bytes: number | null;
+      current_bytes_complete: boolean;
+      earlier_files: number;
+      earlier_bytes: number | null;
+      earlier_bytes_complete: boolean;
+    };
+  };
   database: { kind: string; in_project: boolean; bytes: number | null; rows: Record<string, number> };
 }
 
@@ -853,6 +1002,7 @@ export const api = {
   cancelBackfill: () => req<{ ok: boolean }>("DELETE", "/api/backfill"),
   schedule: () => req<ScheduleState>("GET", "/api/schedule"),
   storage: () => req<StorageState>("GET", "/api/storage"),
+  verifyStorage: () => req<StorageVerifyResult>("POST", "/api/storage/verify"),
   pause: (name: string, paused: boolean) => req("POST", `/api/nodes/${name}/schedule`, { paused }),
   data: (name: string, limit = 200, part?: string) => nodeData(name, limit, part),
   /** `limit` rows of a table output from row `offset` on, of the run `runId` made (so pages of one output agree). */
