@@ -76,7 +76,7 @@ def test_duckdb_relation_inputs_join_and_stream_without_pandas(tmp_path):
         "events": "success",
         "summary": "success",
     }
-    assert ws.preview("summary")["rows"] == [["free", 1, 5.0], ["pro", 2, 12.75]]
+    assert ws.preview("summary")["rows"] == [["free", 1, "5.00"], ["pro", 2, "12.75"]]
     assert ws.status()["summary"]["schema"] == [
         {"name": "plan", "type": "string"},
         {"name": "n", "type": "int64"},
@@ -297,7 +297,7 @@ def test_multi_output_lazy_dataclass_and_streaming_zip(tmp_path):
     finals = run(ws, ["eval_fit"])
     assert finals["fit"]["status"] == "success"
     assert finals["eval_fit"]["status"] == "success", ws.store.run(finals["eval_fit"]["id"])["error"]
-    assert ws.preview("eval_fit")["rows"] == [[2, 2.0, 0.99]]
+    assert ws.preview("eval_fit")["rows"] == [[2, "2.0", "0.99"]]
 
 
 def test_duckdb_spill_temp_directory_and_memory_limit(tmp_path, monkeypatch):

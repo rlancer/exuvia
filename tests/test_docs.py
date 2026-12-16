@@ -99,6 +99,16 @@ def test_questions_about_recent_features_find_their_section():
         assert ok and best in first, (query, first)
 
 
+def test_oracle_search_includes_the_admin_request_body():
+    ok, match = docs.tool({"query": "Oracle"})
+    topic = "Project grants for secrets and databases"
+    assert ok and topic in match and "POST /api/admin/resources" in match
+    assert '"kind": "oracle"' in match and '"password": "<from secret manager>"' in match
+    ok, section = docs.tool({"topic": topic})
+    assert ok and "GET /api/projects/{project}/resources" in section
+    assert "-- connection: warehouse\nSELECT 1 AS probe FROM dual" in section
+
+
 def test_a_plural_in_ies_finds_its_word_in_y():
     # site/src/lib/search.ts stems and matches the same way, to rank the same.
     stems = {w: docs._stem(w) for w in ("copies", "copied", "copying", "copy", "entries", "series", "dies", "ties")}

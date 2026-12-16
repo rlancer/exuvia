@@ -37,8 +37,10 @@ PINNED = [
     ("'nan'::double", "null"),
     ("'inf'::double", "null"),
     ("'-inf'::float", "null"),
-    ("123.450::decimal(10,3)", "123.45"),
-    ("12345678901234567890123456789.123::decimal(38,3)", "1.2345678901234568e+28"),
+    ("123.450::decimal(10,3)", '"123.450"'),
+    ("0.0000001::decimal(10,7)", '"0.0000001"'),
+    ("12345678901234567890123456789.123::decimal(38,3)", '"12345678901234567890123456789.123"'),
+    ("[9007199254740993::decimal(19,0), null]", '["9007199254740993",null]'),
     ("'héllo ☃ \"q\" \\n'", '"héllo ☃ \\"q\\" \\\\n"'),
     ("chr(1) || chr(10) || chr(127)", '"\\u0001\\n\x7f"'),
     ("'a'::enum('a','b')", '"a"'),
@@ -86,7 +88,7 @@ def con():
 
 
 @pytest.mark.parametrize(("expr", "want"), PINNED, ids=[e for e, _ in PINNED])
-def test_a_value_is_written_as_before(con, expr, want):
+def test_json_value_encoding(con, expr, want):
     raw = query_json(con, f"select {expr} as v", 10, raw=True)
     ready = query_json(con, f"select {expr} as v", 10)
     assert before(ready["rows"]) == f"[[{want}]]".encode()

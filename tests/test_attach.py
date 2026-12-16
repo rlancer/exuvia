@@ -67,7 +67,7 @@ def test_a_sql_node_reads_an_attached_database(tmp_path):
 
     ws.set_env_var("SHOP_DB", db.as_posix(), secret=True)
     ok(ws, ["revenue"])
-    assert ws.preview("revenue")["rows"] == [["ann", 10.0], ["bo", 4.0]]
+    assert ws.preview("revenue")["rows"] == [["ann", "10.0"], ["bo", "4.0"]]
     log = ws.store.run(ws.store.runs_for("revenue")[0]["id"])["log"]
     assert "exuvia: attached shop (duckdb)" in log and db.as_posix() not in log
 
@@ -138,7 +138,7 @@ def test_a_connector_attaches_by_name(tmp_path):
     write(tmp_path, "nodes/total.sql", "-- attach: s = lib.shop_db\nselect sum(amount) as total from s.orders\n")
     ws = Workspace(tmp_path)
     ok(ws, ["total"])
-    assert ws.preview("total")["rows"] == [[14.0]]
+    assert ws.preview("total")["rows"] == [["14.0"]]
 
 
 def test_sqlite_through_duckdbs_own_extension(tmp_path):

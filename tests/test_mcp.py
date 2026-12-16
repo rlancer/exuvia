@@ -108,6 +108,34 @@ def test_local_backend_runs_the_agent_tools(tmp_path):
     assert ws.store.runs_for("total")[0]["trigger"] == "mcp"
 
 
+def test_decimal_previews_keep_every_digit(tmp_path):
+    sql = """select 9007199254740993::decimal(19,0) as typed_id,
+                    1234567890123456.123456::decimal(22,6) as amount"""
+    expected = {"typed_id": "9007199254740993", "amount": "1234567890123456.123456"}
+    root = project(tmp_path)
+    (root / "nodes" / "precision_example.sql").write_text(sql)
+
+    async def preview():
+        backend = LocalBackend(root)
+        await backend.start()
+        try:
+            async with Client(build_server(backend, "")) as client:
+                run = await client.call_tool("run_node", {"name": "precision_example"})
+                query = await client.call_tool("query_data", {"sql": "select * from precision_example"})
+                assert json.loads(text(run))["head"] == [expected]
+                assert json.loads(text(query)) == [expected]
+        finally:
+            await backend.stop()
+
+    asyncio.run(preview())
+    with TestClient(create_app(root)) as client:
+        data = client.get("/api/nodes/precision_example/data?limit=3").json()
+        assert data["columns"] == [{"name": "typed_id", "type": "DECIMAL(19,0)"},
+                                   {"name": "amount", "type": "DECIMAL(22,6)"}]
+        assert data["rows"] == [list(expected.values())]
+        assert client.get("/api/nodes/precision_example/export?format=json").json() == [expected]
+
+
 def test_tools_route(tmp_path):
     with TestClient(create_app(project(tmp_path))) as client:
         guide = client.get("/api/guide").json()

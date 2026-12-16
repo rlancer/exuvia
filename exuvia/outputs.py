@@ -433,7 +433,7 @@ def _lit(value: Any) -> str:
 
 def json_value(v: Any) -> Any:
     """``v`` as a JSON value, the way every JSON data answer writes it:
-    NaN and infinities as null, a Decimal as a number, a date or a
+    NaN and infinities as null, a Decimal as exact fixed-point text, a date or a
     timestamp in ISO 8601 (``isoformat``), lists, tuples and dicts
     (structs, maps) value by value with ``str`` keys, anything else
     (bytes, UUID, an interval, a time) as its ``str``."""
@@ -442,7 +442,7 @@ def json_value(v: Any) -> Any:
     if isinstance(v, float):
         return None if math.isnan(v) or math.isinf(v) else v
     if isinstance(v, Decimal):
-        return float(v)
+        return format(v, "f")
     if isinstance(v, (datetime, date)):
         return v.isoformat()
     if isinstance(v, (list, tuple)):
@@ -486,7 +486,7 @@ def encode_json(content: Any) -> bytes:
 
 def _json_default(v: Any) -> Any:
     """What orjson writes for a value it has no encoding of: ``json_value``'s."""
-    return float(v) if isinstance(v, Decimal) else str(v)
+    return format(v, "f") if isinstance(v, Decimal) else str(v)
 
 
 def _exact_datetime(v: Any) -> Any:

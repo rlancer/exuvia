@@ -232,7 +232,7 @@ def _clean(v: Any) -> Any:
     if isinstance(v, float):
         return None if math.isnan(v) or math.isinf(v) else v
     if isinstance(v, Decimal):
-        return float(v)
+        return format(v, "f")
     if isinstance(v, (datetime, date, time)):
         return v.isoformat()
     if isinstance(v, timedelta):

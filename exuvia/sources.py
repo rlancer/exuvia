@@ -574,22 +574,101 @@ def _postgres(value: str, sql: str, dest: Path) -> dict:
         db.close()
 
 
+def _oracle_projection(sql, columns, driver):
+    """Describe before fetching. The driver's Arrow schema has already lost
+    the distinction between NUMBER and DOUBLE, and between timestamp kinds.
+    Ask Oracle for exact text only for the columns the driver would round.
+    """
+    # A signed year keeps BC dates from being parsed as AD. The leading
+    # space Oracle emits for positive years is not part of an ISO timestamp.
+    timestamp_format = "'SYYYY-MM-DD HH24:MI:SS.FF9', 'NLS_CALENDAR=Gregorian'"
+    select = []
+    conversions = {}
+    for index, col in enumerate(columns):
+        name = '"' + col.name.replace('"', '""') + '"'
+        ref = f"src.{name}"
+        kind = col.type_code
+        precision, scale = col.precision or 0, col.scale or 0
+        if kind == driver.DB_TYPE_NUMBER and not (1 <= precision <= 38 and 0 <= scale <= precision):
+            select.append(f"TO_CHAR({ref}, 'TM9', 'NLS_NUMERIC_CHARACTERS=''.,''') AS {name}")
+            conversions[index] = "number"
+        elif kind in (driver.DB_TYPE_TIMESTAMP_TZ, driver.DB_TYPE_TIMESTAMP_LTZ):
+            if kind == driver.DB_TYPE_TIMESTAMP_LTZ:
+                ref = f"CAST({ref} AS TIMESTAMP(9) WITH TIME ZONE)"
+            select.append(f"LTRIM(TO_CHAR(SYS_EXTRACT_UTC({ref}), {timestamp_format})) AS {name}")
+            conversions[index] = "utc"
+        elif kind == driver.DB_TYPE_TIMESTAMP and scale > 6:
+            select.append(f"LTRIM(TO_CHAR({ref}, {timestamp_format})) AS {name}")
+            conversions[index] = "ns"
+        else:
+            select.append(ref)
+    if conversions:
+        sql = f"SELECT {', '.join(select)} FROM (\n{sql}\n) src"
+    return sql, conversions
+
+
+def _oracle_table(frame, conversions, schema=None):
+    """Keep one Parquet schema across batches. Never rescale with rounding."""
+    from decimal import Decimal, InvalidOperation
+
+    import pyarrow as pa
+
+    table = pa.table(frame)
+    for index, kind in conversions.items():
+        column = table.column(index)
+        if kind == "number":
+            try:
+                values = [None if v is None else Decimal(v) for v in column.to_pylist()]
+                if schema is None:
+                    scale = max((-v.as_tuple().exponent for v in values if v is not None), default=0)
+                    if scale > 38:
+                        raise ValueError("Scale exceeds Parquet precision")
+                    dtype = pa.decimal128(38, max(scale, 0))
+                else:
+                    dtype = schema.field(index).type
+                exact = pa.array(values, type=dtype)
+            except (InvalidOperation, ValueError, OverflowError) as exc:
+                raise SourceError(
+                    f"Oracle NUMBER column {table.column_names[index]} does not fit the decimal "
+                    "precision or scale chosen from the first batch. "
+                    "Cast to an appropriate NUMBER(p,s) or use TO_CHAR in the source query."
+                ) from exc
+        else:
+            try:
+                exact = column.cast(pa.timestamp("ns"))
+                if kind == "utc":
+                    # DuckDB's TIMESTAMPTZ represents instants in microseconds.
+                    exact = exact.cast(pa.timestamp("us", tz="UTC"))
+            except ValueError as exc:
+                raise SourceError(
+                    f"Oracle timestamp column {table.column_names[index]} exceeds the supported "
+                    "nanosecond range or UTC microsecond precision. "
+                    "Use SYS_EXTRACT_UTC for zoned values and TO_CHAR with FF9 for exact text."
+                ) from exc
+        table = table.set_column(index, table.column_names[index], exact)
+    return table
+
+
 def _oracle(value: str, sql: str, dest: Path) -> dict:
     import oracledb
     import pyarrow as pa
 
     from .runner import save_artifact
 
-    with oracledb.connect(**json.loads(value)) as conn:
+    # A cached parse can reuse the default NUMBER conversion even when
+    # fetch_df_batches requests decimals. Each connection runs one query.
+    with oracledb.connect(**json.loads(value), stmtcachesize=0) as conn:
         with conn.cursor() as cursor:
             cursor.execute("SET TRANSACTION READ ONLY")
+            cursor.parse(sql)
+            sql, conversions = _oracle_projection(sql, cursor.description, oracledb)
         frames = conn.fetch_df_batches(statement=sql, size=8192, fetch_decimals=True)
-        first = pa.table(next(frames))
+        first = _oracle_table(next(frames), conversions)
 
         def batches():
             yield from first.to_batches()
             for frame in frames:
-                yield from pa.table(frame).to_batches()
+                yield from _oracle_table(frame, conversions, first.schema).to_batches()
 
         with pa.RecordBatchReader.from_batches(first.schema, batches()) as reader:
             return save_artifact(reader, dest)

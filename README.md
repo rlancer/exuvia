@@ -5594,12 +5594,14 @@ apply. Anyone who can edit the project can write code that reads the
 secret. A remote executor receives it too. Use a database connection
 instead when only the hub should handle the login.
 
-**Databases.** The container image includes both drivers. For a Python
-installation install `exuvia[sources]` on the hub. Enter a PostgreSQL URL
-(`postgresql://user:password@host/database`) or an Oracle data source
-(`host:1521/service`), user and password. Use a dedicated read-only account
-limited to the tables and functions you intend to share. Every editor of
-a granted project can run queries with that account and save the results.
+**Databases.** The container image includes both drivers. If you installed
+exuvia with Python, install `exuvia[sources]` on the hub. The hub reads
+Arrow batches through ADBC for PostgreSQL and directly from the Oracle
+driver. Enter a PostgreSQL URL (`postgresql://user:password@host/database`)
+or an Oracle data source (`host:1521/service`), user and password.
+Use a dedicated read-only account limited to the tables and functions you
+intend to share. Every editor of a granted project can run queries with
+that account and save the results.
 The [execution model](#execution-model) still applies to local executors.
 
 Start a SQL node with the connection name and write the query in the
@@ -5627,10 +5629,9 @@ attempt still checks the grant and runs in a read-only transaction, resets
 with `ROLLBACK` and `DISCARD ALL` before returning to the pool, and
 discards the session on any error, timeout, cancellation, revocation or
 credential rotation. Connection details stay out of node environments.
-PostgreSQL uses Arrow ADBC and Oracle uses the driver's Arrow batches. The
-hub writes those batches straight to the usual Parquet output. Use another
-node for project parameters, joins to other nodes, DuckDB attachments or a
-runner. Set a schedule to refresh data when the source changes.
+The hub writes Arrow batches straight to the usual Parquet output. Use
+another node for project parameters, joins to other nodes, DuckDB attachments
+or a runner. Set a schedule to refresh data when the source changes.
 
 A PostgreSQL `numeric(p,s)` column of up to 38 digits is stored as an
 exact decimal with that precision and scale, never as a binary float, so
@@ -5651,6 +5652,65 @@ for granting (`PUT`) or revoking (`DELETE`). Editors list
 `/api/projects/{project}/resources` and use `PUT` or `DELETE` on
 `/{id}/request` under it to request access or withdraw (and over MCP,
 `list_resources`, `request_resource` and `withdraw_resource_request`).
+
+#### Grant and test an Oracle connection
+
+From an authorized hub admin client, send this JSON to
+`POST /api/admin/resources`. Oracle requires the DSN in `value` and both
+`user` and `password`. Fill in the placeholders only in the admin client.
+Keep credentials out of MCP prompts and node source.
+
+```json
+{
+  "name": "warehouse",
+  "kind": "oracle",
+  "value": "host:1521/service",
+  "user": "<read-only user>",
+  "password": "<from secret manager>"
+}
+```
+
+1. The response lists all resources. Find the entry with
+   `"name": "warehouse"` and `"kind": "oracle"`. Use its `id` for `{id}` below.
+2. For `{project}`, use the ID of one project you can edit.
+   Send `PUT /api/admin/resources/{id}/grants/{project}` with no body.
+3. Call `GET /api/projects/{project}/resources`. Check that the entry with
+   that same `id` has `"status": "granted"`. Project editors can also
+   check this with `list_resources` over MCP.
+
+In that project, create a SQL source node with `write_node`. Use a new name
+such as `warehouse_probe`, set `kind` to `sql` and use these two lines as
+`source`. On the hub's `/mcp` endpoint, pass the project ID as `project` to
+both `write_node` and `run_node`.
+
+```sql
+-- connection: warehouse
+SELECT 1 AS probe FROM dual
+```
+
+Call `run_node` with `name` set to `warehouse_probe`. Expect one row with
+the value `1` (shown as `"1"` in the JSON preview).
+
+For a temporary test, delete the probe node and revoke the grant with
+`DELETE /api/admin/resources/{id}/grants/{project}`. If you created the
+connection just for this test, remove it with
+`DELETE /api/admin/resources/{id}`. This removes all its grants.
+
+#### Exact numbers and timestamps
+
+For an Oracle `NUMBER` expression without a declared precision, the hub
+reads the exact digits and chooses a 38-digit decimal with the scale of
+the first batch (up to 8,192 rows). If a value needs more digits or a
+later batch needs more decimal places, the run fails. Give the column a
+consistent type in the query, for example `CAST(amount AS NUMBER(22,6))`,
+or return text with `TO_CHAR(amount, 'TM9')`.
+
+The hub stores `TIMESTAMP(9)` with all nine fractional digits. It converts
+timestamps with a time zone to UTC instants at microsecond precision.
+If a zoned value needs finer precision or a timestamp falls outside the
+nanosecond range, the run fails. Use `SYS_EXTRACT_UTC(ts)` for a UTC
+timestamp or `TO_CHAR(ts, 'YYYY-MM-DD HH24:MI:SS.FF9 TZH:TZM')` to keep
+both the fraction and the offset as text.
 
 ### Data API: read-only keys for your own apps
 
@@ -5870,6 +5930,12 @@ answer says more rows follow, and `limit` what it was cut to. A client that
 wants the data itself has three other ways to read it: the two below, and
 the downloads (`GET /api/nodes/{name}/export?format=parquet`,
 `POST /api/query/export`; see "Downloads").
+
+JSON previews and exports send `DECIMAL` values as strings, including
+trailing zeros, so a JSON parser cannot round the digits. The preview's
+`columns` still gives the type and scale, for example `DECIMAL(22,6)`.
+MCP's `query_data` and `run_node` use the same strings. The run report
+includes the output schema.
 
 **Arrow stream.** Send `Accept: application/vnd.apache.arrow.stream` to either
 route and the answer is an [Arrow IPC stream](https://arrow.apache.org/docs/format/Columnar.html#ipc-streaming-format):

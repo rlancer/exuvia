@@ -397,3 +397,119 @@ def test_live_postgres_opt_in_session_reuse_isolation_and_invalidation(tmp_path,
         r_revoked, _ = run_in(client, "a", "select 1 as x")
         assert not r_revoked["ok"]
 
+
+def test_oracle_exact_batches(tmp_path, monkeypatch):
+    """Exercise the reader and its Parquet output without a database."""
+    import sys
+    from contextlib import nullcontext
+    from decimal import Decimal
+
+    import pyarrow as pa
+
+    def col(name, kind, precision=0, scale=0):
+        return SimpleNamespace(name=name, type_code=kind, precision=precision, scale=scale)
+
+    columns = [
+        col("computed_id", "number", scale=-127), col("typed_id", "number", 19),
+        col("amount", "number", 22, 6), col("expected_id", "varchar"),
+        col("local_ts", "tz", scale=9), col("utc_ts", "ltz", scale=6),
+        col("exact_ns", "ts", scale=9), col("plain_ts", "ts", scale=6),
+        col("binary_double", "double"),
+    ]
+    sql = _query("select * from sample")
+    parsed = []
+    cursor = SimpleNamespace(description=columns, execute=parsed.append, parse=parsed.append)
+
+    def frames(statement, size, fetch_decimals):
+        assert parsed == ["SET TRANSACTION READ ONLY", sql]
+        assert size == 8192 and fetch_decimals
+        assert sql in statement and 'TO_CHAR(src."computed_id", \'TM9\'' in statement
+        assert 'SYS_EXTRACT_UTC(src."local_ts")' in statement
+        assert 'SYS_EXTRACT_UTC(CAST(src."utc_ts" AS TIMESTAMP(9) WITH TIME ZONE))' in statement
+        assert 'TO_CHAR(src."exact_ns"' in statement and "FF9" in statement
+        assert statement.count("TO_CHAR(") == 4
+        for start in range(0, 10003, size):
+            ids = [2**53 + i + 1 for i in range(start, min(start + size, 10003))]
+            n = len(ids)
+            yield pa.table({
+                "computed_id": [str(i) for i in ids],
+                "typed_id": pa.array(ids, pa.decimal128(19, 0)),
+                "amount": pa.array([Decimal("1234567890123456.123456")] * n, pa.decimal128(22, 6)),
+                "expected_id": [str(i) for i in ids],
+                "local_ts": ["2024-06-01 07:00:00.123456000"] * n,
+                "utc_ts": ["2024-06-01 07:00:00.123456000"] * n,
+                "exact_ns": ["2024-06-01 07:00:00.123456789"] * n,
+                "plain_ts": pa.nulls(n, pa.timestamp("us")),
+                "binary_double": [1.5] * n,
+            })
+
+    conn = SimpleNamespace(cursor=lambda: nullcontext(cursor), fetch_df_batches=frames)
+    driver = SimpleNamespace(connect=lambda **kw: nullcontext(conn), DB_TYPE_NUMBER="number",
+                             DB_TYPE_TIMESTAMP_TZ="tz", DB_TYPE_TIMESTAMP_LTZ="ltz", DB_TYPE_TIMESTAMP="ts")
+    monkeypatch.setitem(sys.modules, "oracledb", driver)
+    result = sources._oracle("{}", sql, tmp_path)
+    assert result["rows"] == 10003
+    data = duckdb.read_parquet(result["artifact_path"])
+    assert data.aggregate("""
+        count(distinct computed_id), bool_and(computed_id::varchar = expected_id and typed_id = computed_id),
+        bool_and(amount::varchar = '1234567890123456.123456'), bool_and(local_ts = utc_ts),
+        bool_and(epoch_ns(exact_ns) % 1000000000 = 123456789)
+    """).fetchall()[0] == (10003, True, True, True, True)
+    assert [str(t) for t in data.types[4:]] == [
+        "TIMESTAMP WITH TIME ZONE", "TIMESTAMP WITH TIME ZONE", "TIMESTAMP_NS", "TIMESTAMP", "DOUBLE"]
+
+
+def test_oracle_conversion_refuses_lossy_values():
+    import pyarrow as pa
+
+    def convert(values, kind="number", schema=None):
+        return sources._oracle_table(pa.table({"x": values}), {0: kind}, schema)
+
+    first = convert([None, "-1.234", "3"])
+    assert first.schema.field(0).type == pa.decimal128(38, 3)
+    assert first[0].null_count == 1
+    for value in ("0.0001", "1E+99", "1E-100"):
+        with pytest.raises(sources.SourceError, match=r"NUMBER\(p,s\).*TO_CHAR"):
+            convert([value], schema=first.schema)
+    with pytest.raises(sources.SourceError, match="TO_CHAR"):
+        convert(["1E-100"])
+    with pytest.raises(sources.SourceError, match="SYS_EXTRACT_UTC.*FF9"):
+        convert(["2024-06-01 07:00:00.123456789"], "utc")
+
+
+@pytest.mark.skipif(not ORACLE, reason="requires EXUVIA_TEST_ORACLE_JSON")
+def test_live_oracle_precision(tmp_path):
+    config = json.loads(ORACLE)
+    config["dsn"] = config.pop("value")
+
+    def read(sql):
+        out = sources._oracle(json.dumps(config), _query(sql), tmp_path)
+        return duckdb.read_parquet(out["artifact_path"])
+
+    ids = read("""
+        select 9007199254740992 + level as computed_id,
+               cast(9007199254740992 + level as number(19,0)) as typed_id,
+               to_char(9007199254740992 + level, 'TM9') as expected_id
+        from dual connect by level <= 10003""")
+    assert ids.aggregate("""
+        count(distinct computed_id), bool_and(computed_id::varchar = expected_id and typed_id = computed_id)
+    """).fetchall() == [(10003, True)]
+
+    # Without a rewritten projection the fetch must still request decimals.
+    amount = read("select cast(1234567890123456.123456 as number(22,6)) as amount from dual")
+    assert amount.project("amount::varchar").fetchall() == [("1234567890123456.123456",)]
+
+    timestamps = read("""
+        with t as (
+          select timestamp '2024-06-01 12:30:00.123456 +05:30' as local_ts,
+                 timestamp '2024-06-01 07:00:00.123456 +00:00' as utc_ts
+          from dual
+        )
+        select local_ts, utc_ts, cast(local_ts as timestamp(6) with local time zone) as session_ts,
+               cast(timestamp '2024-06-01 07:00:00.123456789' as timestamp(9)) as exact_ns
+        from t""")
+    assert timestamps.project("""
+        local_ts = utc_ts and session_ts = utc_ts,
+        utc_ts = timestamptz '2024-06-01 07:00:00.123456+00',
+        epoch_ns(exact_ns) % 1000000000
+    """).fetchall() == [(True, True, 123456789)]
