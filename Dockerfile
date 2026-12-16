@@ -65,14 +65,14 @@ RUN apt-get update \
 # it builds while the ui stage does and stays cached when only code changes
 # (ci.yml keeps the layer cache between runs).
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-install-project --no-editable && rm -rf /root/.cache
+RUN uv sync --frozen --extra sources --no-install-project --no-editable && rm -rf /root/.cache
 COPY README.md LICENSE ./
 COPY exuvia/ ./exuvia/
 COPY --from=ui /src/exuvia/static ./exuvia/static
 # The build context has no .git, so the version comes in as an argument
 # (image.yml passes the release tag's); a plain `docker build` gets 0.0.0.
 ARG EXUVIA_VERSION=0.0.0
-RUN SETUPTOOLS_SCM_PRETEND_VERSION=$EXUVIA_VERSION uv sync --frozen --no-editable && rm -rf /root/.cache
+RUN SETUPTOOLS_SCM_PRETEND_VERSION=$EXUVIA_VERSION uv sync --frozen --extra sources --no-editable && rm -rf /root/.cache
 
 # uv's system-wide settings (uv merges them under a project's own): find the
 # wheels built above, and never build those packages from source. A newer

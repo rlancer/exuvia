@@ -1032,6 +1032,8 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
         from exuvia.project import sql_header
 
         header = sql_header(sql)
+        if header.connection:
+            raise ValueError("Run this SQL source on a hub with access to its connection.")
         if header.attach:
             _project_on_path(root)  # a connector under lib/
         return _run_sql(

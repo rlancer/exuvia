@@ -554,6 +554,46 @@ def test_projects_inherit_hub_variables_under_their_groups_and_their_own(hub, mo
     assert out["shared"] is None
 
 
+def test_restricted_secrets_require_project_grants(hub):
+    admin = "/api/admin/resources"
+    catalog = "/api/projects/a/resources"
+    hub.post("/api/projects", json={"id": "a", "access": "view"}, headers=ALICE)
+    body = {"kind": "secret", "name": "SHARED_TOKEN", "value": "only-by-grant"}
+    assert hub.post(admin, json=body, headers=ALICE).status_code == 403
+    assert hub.get(admin, headers=ALICE).status_code == 403
+    assert hub.get(catalog, headers=BOB).status_code == 403
+    made = hub.post(admin, json=body, headers=ROOT)
+    assert made.status_code == 200 and body["value"] not in made.text
+    rid = made.json()[0]["id"]
+    assert hub.post(admin, json=body, headers=ROOT).status_code == 400
+    assert hub.get(catalog, headers=ALICE).json() == [
+        {"kind": "secret", "name": "SHARED_TOKEN", "id": rid, "status": None}]
+    request = f"{catalog}/{rid}/request"
+    grant = f"{admin}/{rid}/grants/a"
+    assert hub.put(request, headers=BOB).status_code == 403
+    assert hub.put(request, headers=ALICE).json()[0]["status"] == "pending"
+    assert hub.put(grant, headers=ALICE).status_code == 403
+    assert hub.get("/p/a/api/env", headers=ALICE).json()["inherited"] == []
+    assert hub.delete(f"{admin}/{rid}/requests/a", headers=ROOT).json()[0]["access"] == []
+    assert hub.put(request, headers=ALICE).json()[0]["status"] == "pending"
+    assert hub.put(grant, headers=ROOT).json()[0]["access"][0]["status"] == "granted"
+    assert hub.put(request, headers=ALICE).json()[0]["status"] == "granted"
+    assert hub.delete(request, headers=ALICE).json()[0]["status"] == "granted"
+    out, log = run_env_node(hub, "a")
+    assert out["shared"] == body["value"] and body["value"] not in log
+    assert body["value"] not in hub.get("/p/a/api/env", headers=ALICE).text
+    assert hub.post("/api/projects/a/fork", json={"id": "copy"}, headers=ALICE).status_code == 200
+    assert hub.get("/api/projects/copy/resources", headers=ALICE).json()[0]["status"] is None
+    assert hub.get("/p/copy/api/env", headers=ALICE).json()["inherited"] == []
+    assert hub.put(f"{admin}/{rid}", json={**body, "value": "replacement"}, headers=ROOT).status_code == 200
+    assert ws_of(hub, "a")._run_rows()[0][0]["value"] == "replacement"
+    assert hub.delete(grant, headers=ROOT).status_code == 200
+    assert not ws_of(hub, "a")._run_rows()[0]
+    assert hub.put(grant, headers=ROOT).status_code == 200
+    assert hub.delete("/api/projects/a", headers=ALICE).status_code == 200
+    assert not hub.get(admin, headers=ROOT).json()[0]["access"]
+
+
 def test_hub_export_and_import_carry_the_hubs_variables(tmp_path):
     with TestClient(create_hub_app(tmp_path / "hub")) as hub:
         for who in (ALICE, ROOT):

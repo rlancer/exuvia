@@ -275,7 +275,7 @@ export type EnvRequest = { name: string; reason: string; origin: string; at: num
 export type InheritedVar = EnvVar &
   (
     | { source: "group"; group: GroupRef }
-    | { source: "hub" }
+    | { source: "hub"; restricted?: boolean }
   ) & {
     /** A closer layer sets the same name and wins: the project, or for a hub variable the project's group. */
     overridden: boolean;
@@ -1426,6 +1426,26 @@ export const groupApi = {
   /** Put a project in a group (out of any other), or out of its group with `null`. */
   setProjectGroup: (project: string, group: string | null) =>
     json<{ project: string; group: GroupRef | null }>(sendTo("PUT", `/api/projects/${encodeURIComponent(project)}/group`, { group })),
+};
+
+export type ResourceKind = "secret" | "postgres" | "oracle";
+type Resource = { id: string; name: string; kind: ResourceKind };
+type ResourceStatus = "pending" | "granted";
+export type ProjectResource = Resource & { status: ResourceStatus | null };
+export type AdminResource = Resource & { access: { project: string; status: ResourceStatus }[] };
+const adminResources = "/api/admin/resources";
+const projectResources = `/api/projects/${encodeURIComponent(HUB_PROJECT ?? "")}/resources`;
+export const resourceApi = {
+  project: () => json<ProjectResource[]>(sendTo("GET", projectResources)),
+  request: (id: string, withdraw: boolean) =>
+    json<ProjectResource[]>(sendTo(withdraw ? "DELETE" : "PUT", `${projectResources}/${id}/request`)),
+  admin: () => json<AdminResource[]>(sendTo("GET", adminResources)),
+  save: (id: string | undefined, body: { name: string; kind: ResourceKind; value: string; user: string; password: string }) =>
+    json<AdminResource[]>(sendTo(id ? "PUT" : "POST", id ? `${adminResources}/${id}` : adminResources, body)),
+  remove: (id: string) => json<AdminResource[]>(sendTo("DELETE", `${adminResources}/${id}`)),
+  access: (id: string, project: string, action: "grant" | "revoke" | "dismiss") =>
+    json<AdminResource[]>(sendTo(action === "grant" ? "PUT" : "DELETE",
+      `${adminResources}/${id}/${action === "dismiss" ? "requests" : "grants"}/${encodeURIComponent(project)}`)),
 };
 
 /** The hub's own variables (`/api/hub/env`): everyone on the hub reads them, admins change them. */

@@ -146,6 +146,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         # as ``{"group": {id, name}, "rows": [decrypted rows]}``, or None
         # outside a group. Set by Hub.get; read for every run.
         self.inherited_env: Callable[[], dict[str, Any] | None] | None = None
+        self.connection: Callable[[str], tuple[str, str] | None] | None = None
         # On a hub: told when the code or its tags change (backup.py's
         # note_saved; Hub.get sets it). Called from any thread.
         self.code_saved: Callable[[], None] | None = None
@@ -529,13 +530,15 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             return None, []
         group = inherited["group"]
         closer = {r["name"] for r in self.store.env_vars()}
-        group_names = {r["name"] for r in inherited["rows"] if r["source"] == "group"}
         out = []
         for r, v in zip(inherited["rows"], envvars.public(inherited["rows"]), strict=True):
             if r["source"] == "group":
                 out.append({**v, "source": "group", "group": group, "overridden": v["name"] in closer})
             else:
-                out.append({**v, "source": "hub", "overridden": v["name"] in closer or v["name"] in group_names})
+                if r.get("restricted"):
+                    v["restricted"] = True
+                out.append({**v, "source": "hub", "overridden": v["name"] in closer})
+            closer.add(r["name"])
         return group, out
 
     def effective_env(self) -> list[dict[str, Any]]:
@@ -1546,7 +1549,11 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         # Executors block (subprocess pipes / HTTP streams); keep them off the loop.
         try:
             try:
-                if node.runs_on:
+                if node.connection:
+                    from .sources import read_source
+
+                    res = await asyncio.to_thread(read_source, self.connection, node.connection, req)
+                elif node.runs_on:
                     res = await asyncio.to_thread(self._on_runner, node, req, node_log)
                 else:
                     res = await asyncio.to_thread(self.executor.execute, req, node_log)

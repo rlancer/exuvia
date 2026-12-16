@@ -1,0 +1,185 @@
+import { useEffect, useState } from "react";
+import { AlertDialog } from "@astryxdesign/core/AlertDialog";
+import { Button } from "@astryxdesign/core/Button";
+import { Heading } from "@astryxdesign/core/Heading";
+import { HStack } from "@astryxdesign/core/HStack";
+import { List, ListItem } from "@astryxdesign/core/List";
+import { Selector } from "@astryxdesign/core/Selector";
+import { Text } from "@astryxdesign/core/Text";
+import { TextInput } from "@astryxdesign/core/TextInput";
+import { VStack } from "@astryxdesign/core/VStack";
+import {
+  resourceApi, type AdminResource, type HubProject, type InheritedVar, type ProjectResource, type ResourceKind,
+} from "./api";
+import { notifyError } from "./toast";
+import { AppDialog } from "./ui/AppDialog";
+
+const labels = { secret: "Secret", postgres: "PostgreSQL", oracle: "Oracle" };
+
+function useResources<T>(load: () => Promise<T[]>) {
+  const [items, setItems] = useState<T[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function update(action: () => Promise<T[]>, done?: () => void) {
+    setBusy(true);
+    try {
+      setItems(await action());
+      done?.();
+    } catch (e) {
+      notifyError("Could not update hub resources", e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  useEffect(() => { void update(load); }, [load]);
+  return { items, busy, update };
+}
+
+export function ProjectResources({ inherited }: { inherited: InheritedVar[] }) {
+  const { items, busy, update } = useResources<ProjectResource>(resourceApi.project);
+  if (!items?.length) return null;
+  function usage(r: ProjectResource) {
+    if (r.status === "pending") return "Waiting for a hub admin";
+    if (!r.status) return labels[r.kind];
+    if (r.kind !== "secret") return labels[r.kind] + " · Start a SQL node with -- connection: " + r.name;
+    const variable = inherited.find((v) => v.source === "hub" && v.restricted && v.name === r.name);
+    if (variable?.overridden) return "Overridden by the project or its group";
+    if (variable && !variable.readable) return "Ask a hub admin to re-enter this secret";
+    return 'Available as os.environ["' + r.name + '"]';
+  }
+  return (
+    <VStack gap={2}>
+      <Heading level={3}>Hub secrets and databases</Heading>
+      <Text color="secondary" type="supporting">
+        Access applies to this whole project. The hub runs database queries and keeps the credentials.
+      </Text>
+      <List hasDividers>
+        {items.map((r) => (
+          <ListItem key={r.id} label={r.name} description={<Text type="supporting">{usage(r)}</Text>}
+            endContent={r.status === "granted" ? <Text type="supporting">Granted</Text> :
+              <Button size="sm" label={r.status ? "Withdraw" : "Request access"} isDisabled={busy}
+                onClick={() => update(() => resourceApi.request(r.id, r.status === "pending"))} />} />
+        ))}
+      </List>
+    </VStack>
+  );
+}
+
+function ResourceForm({ resource, busy, save, close }: {
+  resource?: AdminResource;
+  busy: boolean;
+  save: (action: () => Promise<AdminResource[]>) => void;
+  close: () => void;
+}) {
+  const [kind, setKind] = useState<ResourceKind>(resource?.kind ?? "secret");
+  const [name, setName] = useState(resource?.name ?? "");
+  const [value, setValue] = useState("");
+  const [user, setUser] = useState("");
+  const [password, setPassword] = useState("");
+  const oracle = kind === "oracle";
+  return (
+    <AppDialog title={resource ? "Replace " + name : "New secret or database"}
+      subtitle={resource ? "All existing grants will use the new value on the next run." : "Only the name and type are visible to project editors."}
+      purpose="form" width={480} onClose={close}
+      footer={<HStack gap={2}>
+        <Button label="Cancel" onClick={close} />
+        <Button variant="primary" label={resource ? "Replace" : "Create"} isDisabled={busy || !name.trim() || !value.trim() || (oracle && (!user.trim() || !password))}
+          onClick={() => save(() => resourceApi.save(resource?.id, { name: name.trim(), kind, value, user, password }))} />
+      </HStack>}>
+      <VStack gap={4}>
+        {!resource && <>
+          <Selector label="Type" value={kind} options={Object.entries(labels).map(([value, label]) => ({ value, label }))}
+            onChange={(v) => {
+              if (v && v !== kind) {
+                setKind(v as ResourceKind);
+                setValue(""); setUser(""); setPassword("");
+              }
+            }} />
+          <TextInput label="Name" value={name} onChange={setName} placeholder={kind === "secret" ? "SERVICE_TOKEN" : "warehouse"} />
+        </>}
+        {kind !== "secret" && <Text color="secondary">Use a read-only account. Editors can query everything it can read.</Text>}
+        {oracle ? <>
+          <TextInput label="Oracle data source" value={value} onChange={setValue} placeholder="host:1521/service" />
+          <TextInput label="User" value={user} onChange={setUser} />
+          <TextInput label="Password" type="password" value={password} onChange={setPassword} />
+        </> : <TextInput label={kind === "secret" ? "Secret value" : "PostgreSQL URL"} type="password" value={value} onChange={setValue}
+          placeholder={kind === "postgres" ? "postgresql://user:password@host/database" : undefined} />}
+      </VStack>
+    </AppDialog>
+  );
+}
+
+type Confirmation = { title: string; description: string; label: string; action: () => Promise<AdminResource[]> };
+
+export function AdminResources({ projects }: { projects: HubProject[] }) {
+  const { items, busy, update } = useResources<AdminResource>(resourceApi.admin);
+  const [editing, setEditing] = useState<AdminResource | "new" | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [project, setProject] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<Confirmation | null>(null);
+  const active = items?.find((r) => r.id === selected);
+  const projectLabel = (p: HubProject) => p.name === p.id ? p.id : p.name + " (" + p.id + ")";
+  const pending = items?.flatMap((r) => r.access.filter((a) => a.status === "pending").map((a) => ({ r, ...a }))) ?? [];
+  const grant = (r: AdminResource, pid: string) => setConfirm({
+    title: "Grant " + r.name + " to " + pid + "?",
+    description: r.kind === "secret" ? "Anyone who can edit this project can read the secret in node code." :
+      "Anyone who can edit this project can query everything the database account can read.",
+    label: "Grant access", action: () => resourceApi.access(r.id, pid, "grant"),
+  });
+  return (
+    <VStack gap={4}>
+      <HStack gap={2} wrap="wrap">
+        <Button label="New secret or database" variant="primary" onClick={() => setEditing("new")} />
+        <Button label="Refresh" isDisabled={busy} onClick={() => update(resourceApi.admin)} />
+      </HStack>
+      {pending.length > 0 && <VStack gap={2}>
+        <Heading level={2}>Access requests</Heading>
+        <List hasDividers>
+          {pending.map(({ r, project: pid }) => (
+            <ListItem key={r.id + pid} label={pid} description={r.name + " · " + labels[r.kind]}
+              endContent={<HStack gap={1} wrap="wrap">
+                <Button size="sm" label="Approve" isDisabled={busy} onClick={() => grant(r, pid)} />
+                <Button size="sm" variant="ghost" label="Dismiss" isDisabled={busy}
+                  onClick={() => update(() => resourceApi.access(r.id, pid, "dismiss"))} />
+              </HStack>} />
+          ))}
+        </List>
+      </VStack>}
+      {items?.length === 0 && <Text color="secondary">Create a secret or database to grant access to a project.</Text>}
+      {!!items?.length && <List hasDividers>
+        {items.map((r) => (
+          <ListItem key={r.id} label={r.name} description={labels[r.kind] + " · " + r.access.filter((a) => a.status === "granted").length + " granted"}
+            endContent={<Button label="Manage" size="sm" onClick={() => { setSelected(r.id); setProject(null); }} />} />
+        ))}
+      </List>}
+      {active && !editing && <AppDialog title={active.name} subtitle={labels[active.kind]} width={520} onClose={() => setSelected(null)}
+        footer={<Button label="Done" onClick={() => setSelected(null)} />}>
+        <VStack gap={4}>
+          <Selector label="Project" hasSearch hasClear value={project} onChange={setProject}
+            options={projects.filter((p) => !active.access.some((a) => a.project === p.id && a.status === "granted"))
+              .map((p) => ({ value: p.id, label: projectLabel(p) }))} />
+          <HStack><Button variant="primary" label="Grant access" isDisabled={!project || busy} onClick={() => project && grant(active, project)} /></HStack>
+          <List hasDividers>
+            {active.access.filter((a) => a.status === "granted").map(({ project: pid }) => (
+              <ListItem key={pid} label={pid} endContent={<Button label="Revoke" size="sm" variant="destructive" isDisabled={busy}
+                onClick={() => setConfirm({ title: "Revoke access for " + pid + "?", description: "Existing outputs and runs in progress are kept.",
+                  label: "Revoke", action: () => resourceApi.access(active.id, pid, "revoke") })} />} />
+            ))}
+          </List>
+          <HStack gap={2} wrap="wrap">
+            <Button label="Replace value" onClick={() => setEditing(active)} />
+            <Button label="Delete" variant="destructive" onClick={() => setConfirm({
+              title: "Delete " + active.name + "?", description: "This removes the saved value, all grants and pending requests.",
+              label: "Delete", action: () => resourceApi.remove(active.id),
+            })} />
+          </HStack>
+        </VStack>
+      </AppDialog>}
+      {editing && <ResourceForm resource={editing === "new" ? undefined : editing} busy={busy}
+        save={(action) => update(action, () => setEditing(null))} close={() => setEditing(null)} />}
+      {confirm && <AlertDialog isOpen title={confirm.title} description={confirm.description} actionLabel={confirm.label}
+        actionVariant={confirm.label === "Grant access" ? "primary" : "destructive"}
+        onOpenChange={(open) => { if (!open) setConfirm(null); }}
+        onAction={() => { setConfirm(null); void update(confirm.action, () => setProject(null)); }} />}
+    </VStack>
+  );
+}

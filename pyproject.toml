@@ -42,6 +42,8 @@ dev = ["pytest>=8"]
 charts = ["vl-convert-python>=1.7"]
 # EXUVIA_DB=postgresql://... (see exuvia/db.py), and Postgres destinations (exuvia/destinations.py)
 postgres = ["psycopg[binary]>=3.2"]
+# Arrow-native readers for hub-managed SQL sources.
+sources = ["adbc-driver-postgresql>=1.11", "oracledb>=3.4"]
 # Iceberg destinations: publish="lake:<namespace>.<table>" (exuvia/destinations.py).
 # sql-sqlite: the SQL catalog, for catalogs kept in a database rather than behind a REST service.
 # pyiceberg-core: writing into a table partitioned by a transform (day,

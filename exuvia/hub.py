@@ -114,6 +114,7 @@ class Hub:
         # Groups of projects and the variables they share (groups.py; set by
         # create_hub_app), and the keyring for those variables' secrets.
         self.groups: Any = None
+        self.resources: Any = None
         # When each person last opened and changed each project (activity.py;
         # set by create_hub_app, in the groups' database).
         self.activity: Any = None
@@ -259,6 +260,8 @@ class Hub:
                 ws.render_access = lambda pid=project_id: self.render_access(pid)
                 if self.groups is not None:
                     ws.inherited_env = lambda pid=project_id: self.inherited_env(pid)
+                if self.resources is not None:
+                    ws.connection = lambda name, pid=project_id: self.resources.connection(pid, name, self.keyring)
                 if self.backup is not None or self.mirrors is not None:
                     ws.code_saved = lambda pid=project_id: self.code_saved(pid)
                 try:
@@ -318,6 +321,8 @@ class Hub:
             self.sharing.init_project(project_id, owner, access)
         if self.groups is not None:  # nor a group membership left under that id
             self.groups.forget_project(project_id)
+        if self.resources is not None:
+            self.resources.forget_project(project_id)
         self._structural += 1
 
     async def fork(
@@ -492,6 +497,8 @@ class Hub:
                         "EXUVIA_SECRETS_KEY to that key (or put the hub's .exuvia/secrets.key back), or enter it again"
                     )
                 rows.append(r)
+        if self.resources is not None:
+            rows.extend(self.resources.secrets(project_id, self.keyring))
         for r in self.hub_env().rows():
             r["source"] = "hub"
             if not r["readable"]:
@@ -509,6 +516,9 @@ class Hub:
         saved with another (rotation), as projects do when they load."""
         if self.groups is None:
             return
+        if self.resources is not None:
+            for name in self.resources.reseal(self.keyring):
+                print(f"exuvia: cannot decrypt hub resource {name}", file=sys.stderr)
         for gid in self.groups.all_env_groups():
             for name in self.group_env(gid).seal_all():
                 print(f"exuvia: group {gid}'s secret {name} cannot be decrypted with this hub's key", file=sys.stderr)
@@ -555,6 +565,8 @@ class Hub:
                 self.sharing.forget(project_id)
             if self.groups is not None:
                 self.groups.forget_project(project_id)
+            if self.resources is not None:
+                self.resources.forget_project(project_id)
             if self.activity is not None:
                 self.activity.forget(project_id)
             if self.data_keys is not None:

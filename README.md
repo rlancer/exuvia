@@ -281,6 +281,7 @@ Every setting, in Python as an argument of `@exuvia.node` and in SQL as a
 | `publish` | after each new output, write it to a table in a lake or warehouse (`"lake:options.ohlc"`) | Publishing |
 | `push` | Python only: the output is uploaded, never computed | Push nodes |
 | `attach` | SQL only: another database to read (`-- attach: name = source`) | Attach |
+| `connection` | SQL only, a PostgreSQL or Oracle query run by the hub (`-- connection: warehouse`) | [Project grants for secrets and databases](#project-grants-for-secrets-and-databases) |
 
 **A chart** (`chart`) shows in the node's Data tab, and in its notebook cell,
 over the output's rows. It draws every row of an output up to 50,000, and a
@@ -5493,6 +5494,72 @@ key in `<hub>/.exuvia/secrets.key`, kept beside the groups (the hub's
 them. The API: `GET /api/hub/env` (anyone on the hub), `PUT` / `DELETE
 /api/hub/env/{name}` `{value, secret}` (admins). `exuvia env ... --url
 <hub> --hub` does the same from a terminal.
+
+### Project grants for secrets and databases
+
+For a key or database that only some projects should use, open **Admin →
+Secrets and databases** and choose **New secret or database**. Give it a
+name such as `SERVICE_TOKEN` or `warehouse`. Choose a name that tells
+editors what to request without putting private information in it.
+Project editors can see the names and types. Only admins see the list of
+projects that have requested or received access.
+
+1. In the project's **Settings → Environment**, choose **Request access**.
+   An editor can withdraw a pending request there.
+2. In **Admin → Secrets and databases**, approve or dismiss the request.
+   To grant access without a request, choose **Manage**, pick the project
+   and choose **Grant access**.
+3. **Manage** also lets you revoke one project's access, replace a value
+   for all its grants, or delete the resource and all its grants. Changes
+   apply from the next run. A copy of a project needs its own grants.
+   Existing outputs and runs in progress are kept.
+
+**Secrets.** A node reads `os.environ["SERVICE_TOKEN"]`. Project and group
+variables take precedence, then granted secrets, then the hub variables
+available to everyone. All the usual rules for [masking and encryption](#environment-variables-and-secrets)
+apply. Anyone who can edit the project can write code that reads the
+secret. A remote executor receives it too. Use a database connection
+instead when only the hub should handle the login.
+
+**Databases.** The container image includes both drivers. For a Python
+installation install `exuvia[sources]` on the hub. Enter a PostgreSQL URL
+(`postgresql://user:password@host/database`) or an Oracle data source
+(`host:1521/service`), user and password. Use a dedicated read-only account
+limited to the tables and functions you intend to share. Every editor of
+a granted project can run queries with that account and save the results.
+The [execution model](#execution-model) still applies to local executors.
+
+Start a SQL node with the connection name and write the query in the
+database's SQL dialect. Filter, aggregate and select just the columns
+you need there so fewer rows and bytes reach the hub. For example, the
+database runs the entire query below and sends one row per region. It
+may still scan many rows on the server. A filter on a downstream DuckDB
+node only acts on the result the hub has already downloaded.
+
+```sql
+-- connection: warehouse
+select region, sum(amount) as revenue
+from sales.orders
+where order_date >= date '2026-01-01'
+group by region
+```
+
+This is a source node. It runs one `SELECT` or `WITH` query (only a final
+semicolon is supported) in a read-only transaction. The hub checks the
+grant each attempt and opens a fresh session, even with a remote executor.
+Connection details stay out of node environments. PostgreSQL uses Arrow
+ADBC and Oracle uses the driver's Arrow batches. The hub writes those
+batches straight to the usual Parquet output. Use another node for
+project parameters, joins to other nodes, DuckDB attachments or a runner.
+Set a schedule to refresh data when the source changes.
+
+The hub keeps the encrypted values and access records alongside its other
+variables, with the same key rotation and hub export rules. The API uses
+`/api/admin/resources` for listing and creating resources, `/{id}` under
+it for replacing a value or deleting it, and `/{id}/grants/{project}`
+for granting (`PUT`) or revoking (`DELETE`). Editors list
+`/api/projects/{project}/resources` and use `PUT` or `DELETE` on
+`/{id}/request` under it to request access or withdraw.
 
 ### Data API: read-only keys for your own apps
 

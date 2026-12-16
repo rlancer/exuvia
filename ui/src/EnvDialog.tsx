@@ -16,7 +16,8 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Link } from "@astryxdesign/core/Link";
-import { api, type EnvRequest, type EnvState, type EnvVar, type GroupRef, type InheritedVar } from "./api";
+import { api, HUB_PROJECT, type EnvRequest, type EnvState, type EnvVar, type GroupRef, type InheritedVar } from "./api";
+import { ProjectResources } from "./Resources";
 import { IconTrash } from "./icons";
 import { AppDialog } from "./ui/AppDialog";
 import { ago } from "./util";
@@ -94,8 +95,11 @@ export function EnvDialog(props: {
           props.onChange?.(s);
         }}
         below={
-          state && (state.group || state.inherited?.length) ? (
-            <Inherited group={state.group ?? null} vars={state.inherited ?? []} own={state.variables} />
+          HUB_PROJECT && state ? (
+            <VStack gap={6}>
+              <ProjectResources inherited={state.inherited ?? []} />
+              <Inherited group={state.group ?? null} vars={state.inherited ?? []} own={state.variables} />
+            </VStack>
           ) : undefined
         }
       />
@@ -107,7 +111,7 @@ export function EnvDialog(props: {
 function Inherited(props: { group: GroupRef | null; vars: InheritedVar[]; own: EnvVar[] }) {
   const { group, vars } = props;
   const own = new Set(props.own.map((v) => v.name));
-  const fromHub = vars.filter((v) => v.source === "hub");
+  const fromHub = vars.filter((v) => v.source === "hub" && !v.restricted);
   return (
     <VStack gap={6}>
       {group && (
@@ -127,7 +131,8 @@ function Inherited(props: { group: GroupRef | null; vars: InheritedVar[]; own: E
           description={`Every project on the hub gets these, unless it${group ? " or its group" : ""} sets the same name. Only hub admins change them.`}
           vars={fromHub}
           empty=""
-          overriddenBy={(v) => (own.has(v.name) ? "Overridden here" : "Overridden by the group")}
+          overriddenBy={(v) => own.has(v.name) ? "Overridden here" :
+            vars.some((r) => r.source === "group" && r.name === v.name) ? "Overridden by the group" : "Overridden by a grant"}
         />
       )}
     </VStack>

@@ -696,6 +696,7 @@ def test_every_hub_store_round_trips_through_one_hub_db(tmp_path):
     from exuvia.datakeys import DataKeyStore
     from exuvia.db import HUB_STORES, HubRecordStore, SQLiteDatabase
     from exuvia.groups import GroupStore
+    from exuvia.resources import ResourceStore
     from exuvia.sharing import SharingStore
     from exuvia.users import UserStore
 
@@ -706,6 +707,7 @@ def test_every_hub_store_round_trips_through_one_hub_db(tmp_path):
             "users": users,
             "sharing": SharingStore(db, scope="h/", users=users),
             "groups": GroupStore(db, scope="h/", users=users),
+            "resources": ResourceStore(db, scope="h/"),
             "data_keys": DataKeyStore(db, scope="h/"),
             "apps": AppStore(db, scope="h/"),
         }
@@ -729,6 +731,8 @@ def test_every_hub_store_round_trips_through_one_hub_db(tmp_path):
     here["groups"].grant(gid, "viewer", user_id=bob.id, by=ann.id)
     here["data_keys"].create(ann.id, "dashboard", ["sales"])
     here["apps"].put("sales", "board", "vol_board", by=ann.id)
+    here["resources"].create("TOKEN", "secret", "sealed", ann.id)
+    here["resources"].access(here["resources"].catalog()[0]["id"], "sales", "granted", ann.id)
     before = rows(here)
     assert all(any(tables.values()) for tables in before.values())  # something of each store to carry
 

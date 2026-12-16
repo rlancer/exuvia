@@ -135,6 +135,7 @@ class Node:
     # What a SQL node attaches before it runs (attach.py), by the name its
     # SQL reads it under: a DuckDB attach target or a connector.
     attach: dict[str, str] = field(default_factory=dict)
+    connection: str | None = None  # SQL source read by the hub
     # "<destination>:<table>": where each new output is published after it
     # is stored (publishing.py, destinations.py).
     publish: str | None = None
@@ -530,7 +531,7 @@ class Project:
         # SQL deps can only be resolved once every node name is known.
         names = set(raw)
         for n in raw.values():
-            if n.kind == "sql" and n.parse_error is None:
+            if n.kind == "sql" and n.parse_error is None and not n.connection:
                 n.deps = sql_deps(sql_texts[n.name], names - {n.name}, set(n.attach))
         graph = Graph(raw)
         for name in graph.cycle_members():
@@ -1381,11 +1382,17 @@ def _parse_sql(node: Node, text: str) -> None:
             node.publish = destinations.check_target(val) if val.strip() else None
         elif key == "runs_on":
             node.runs_on = runs_on_label(val)
+        elif key == "connection":
+            if node.connection or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", val):
+                raise ValueError("Give one hub connection name, e.g. -- connection: warehouse")
+            node.connection = val
         elif key == "attach":
             alias, source = attach.check(val)
             if alias in node.attach:
                 raise ValueError(f"`attach`: {alias} is attached twice; give each database its own name.")
             node.attach[alias] = source
+    if node.connection and (node.attach or node.runs_on or node.params):
+        raise ValueError("A hub connection reads one source query. Use attach, runs_on or params on a separate node.")
     # Markdown, as a Python node's docstring is: its lines and blank lines kept.
     node.description = "\n".join(desc).strip()
     _check_key(node)
@@ -1680,7 +1687,7 @@ def check_stage(name: Any, spec: Any) -> tuple[dict[str, Any], str | None]:
 RUN_OPTIONS = ("retries", "retry_delay", "overlap", "timeout")
 # Header settings a SQL node's leading `--` lines can make, and the ones of
 # them an empty value leaves out (that line is then description).
-_SQL_SETTINGS = {"schedule", "cascade", "params", "live", "partition_by", "key", "merge"}
+_SQL_SETTINGS = {"schedule", "cascade", "params", "live", "partition_by", "key", "merge", "connection"}
 _SQL_SETTINGS_WITH_VALUE = {"chart", "tags", "on_duplicate", "runs_on", "attach", "publish", *RUN_OPTIONS}
 MAX_RETRIES = 10
 MAX_TIMEOUT = 86400
