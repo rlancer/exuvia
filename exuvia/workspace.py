@@ -61,7 +61,7 @@ from typing import Any, Callable, Coroutine, Iterator
 from croniter import croniter
 
 from . import auth, envvars, mail
-from .artifacts import artifact_store, cache_limit
+from .artifacts import artifact_store
 from .agentwork import AgentWork
 from .events import EventBus
 from .presence import Presence
@@ -241,8 +241,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         self.spawn(self._watch_files(self._stop_watching), context=Context())
         if artifact_store() is not None:
             self.spawn(self._sync_artifacts(), context=Context())
-            if cache_limit() is not None:  # a bad EXUVIA_ARTIFACT_CACHE_MB stops the start here
-                self.spawn(self._trim_cache_loop(), context=Context())
+            self.spawn(self._trim_cache_loop(), context=Context())
         if SCHEDULER == "internal":
             self.spawn(self._schedule_loop(), context=Context())
 

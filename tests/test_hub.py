@@ -642,7 +642,6 @@ def test_compose_passes_storage_db_and_secrets_env():
         "EXUVIA_S3_REGION",
         "EXUVIA_S3_ADDRESSING",
         "EXUVIA_S3_SIGNING",
-        "EXUVIA_ARTIFACT_CACHE_MB",
         "AWS_ACCESS_KEY_ID",
         "AWS_SECRET_ACCESS_KEY",
         "AWS_SESSION_TOKEN",

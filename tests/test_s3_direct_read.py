@@ -168,8 +168,6 @@ def live_s3(monkeypatch):
     monkeypatch.setenv("EXUVIA_S3_ENDPOINT", srv.endpoint)
     monkeypatch.setenv("EXUVIA_S3_REGION", "us-east-1")
     monkeypatch.setenv("EXUVIA_S3_ADDRESSING", "path")
-    monkeypatch.setenv("EXUVIA_S3_DIRECT_READ", "on")
-    monkeypatch.setenv("EXUVIA_ARTIFACT_CACHE_MB", "0")
     set_artifact_store(
         S3Store("outputs", "direct-tests", endpoint=srv.endpoint, region="us-east-1", access_key="k", secret_key="s")
     )
@@ -356,7 +354,7 @@ def test_new_output_version_invalidates_reused_duckdb_pool_and_handles_s3_failur
 
 
 def test_bounded_pool_evicts_oldest_connections_under_pressure(tmp_path, live_s3, monkeypatch):
-    monkeypatch.setenv("EXUVIA_DUCKDB_POOL_MAX", "2")
+    monkeypatch.setattr(outputs.outputs_pool(), "max_size", 2)
     proj = tmp_path / "bound"
     proj.mkdir()
     (proj / "exuvia.json").write_text(
@@ -542,12 +540,9 @@ def test_proxy_signing_reads_directly_via_httpfs_and_reuses_cache(tmp_path, monk
         monkeypatch.setenv("EXUVIA_ARTIFACT_STORE", "s3://outputs/prox")
         monkeypatch.setenv("EXUVIA_S3_ENDPOINT", srv.endpoint)
         monkeypatch.setenv("EXUVIA_S3_SIGNING", "proxy")
-        monkeypatch.delenv("EXUVIA_S3_DIRECT_READ", raising=False)
-        monkeypatch.delenv("EXUVIA_ARTIFACT_CACHE_MB", raising=False)
         set_artifact_store(S3Store("outputs", "prox", endpoint=srv.endpoint, credentials=ProxySigning()))
-        # Direct reads default to ON even under EXUVIA_S3_SIGNING=proxy, and local disk cache defaults to 0.
+        # Direct reads are always active under EXUVIA_S3_SIGNING=proxy.
         assert artifacts.direct_read_enabled() is True
-        assert artifacts.cache_limit() == 0
 
         write(proj, "nodes/n.py", '''
             import exuvia
@@ -588,22 +583,10 @@ def test_proxy_signing_reads_directly_via_httpfs_and_reuses_cache(tmp_path, monk
         srv.close()
 
 
-def test_direct_read_defaults_and_object_store_protocol_parity(tmp_path, monkeypatch, live_s3):
+def test_object_store_protocol_parity(tmp_path, live_s3):
     from exuvia.artifacts import LocalStore, ObjectStore
 
-    # Default direct read is on and default local cache limit is 0 when S3 direct read is active.
-    monkeypatch.delenv("EXUVIA_S3_DIRECT_READ", raising=False)
-    monkeypatch.delenv("EXUVIA_ARTIFACT_CACHE_MB", raising=False)
     assert artifacts.direct_read_enabled() is True
-    assert artifacts.cache_limit() == 0
-
-    monkeypatch.setenv("EXUVIA_ARTIFACT_CACHE_MB", "all")
-    assert artifacts.cache_limit() is None
-
-    monkeypatch.setenv("EXUVIA_S3_DIRECT_READ", "off")
-    monkeypatch.delenv("EXUVIA_ARTIFACT_CACHE_MB", raising=False)
-    assert artifacts.direct_read_enabled() is False
-    assert artifacts.cache_limit() is None
 
     # Both LocalStore and S3Store implement the unified ObjectStore protocol identically.
     local = LocalStore(tmp_path / "artifacts", project_id="demo")

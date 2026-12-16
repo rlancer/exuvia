@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import auth, outputs, partitioned
 from .artifacts import (
-    ArtifactStoreError, artifact_key, artifact_store, cache_limit, direct_read_enabled, memory_cache,
+    CACHE_GRACE_S, ArtifactStoreError, artifact_key, artifact_store, direct_read_enabled, memory_cache,
     storage_uri_visibility,
 )
 from .db import SQLiteDatabase
@@ -685,7 +685,7 @@ def report(ws: "Workspace", *, show_uris: bool | None = None, can_verify: bool =
             "evictable_bytes": evictable_bytes,
             "pinned_files": pinned_files,
             "pinned_bytes": pinned_bytes,
-            "limit_bytes": cache_limit(),
+            "grace_seconds": CACHE_GRACE_S if s3_on else None,
         },
         "uploads": {
             "uploaded": up_uploaded,
@@ -717,8 +717,6 @@ def report(ws: "Workspace", *, show_uris: bool | None = None, can_verify: bool =
         "compact_after": partitioned.COMPACT_AFTER,
         "remote": {
             "configured": s3_on,
-            # Bytes of outputs the local folder keeps (EXUVIA_ARTIFACT_CACHE_MB), or None: all of them.
-            "cache_limit": cache_limit(),
             "uploaded": len(stored),
             "missing": len(missing),
             "show_uris": uris_ok,
