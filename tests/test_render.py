@@ -146,8 +146,9 @@ def site():
             self.send_response(401 if self.path.startswith("/locked") else 200)
             self.send_header("Content-Type", "text/html")
             self.send_header("Content-Length", str(len(out)))
-            self.end_headers()
-            self.wfile.write(out)
+            with contextlib.suppress(BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                self.end_headers()
+                self.wfile.write(out)
 
         def log_message(self, *a):
             pass

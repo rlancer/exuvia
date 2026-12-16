@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 
-def setup_cli(*args, env=None, stdin=None, cwd=None, home=None):
+def setup_cli(*args, env=None, stdin="", cwd=None, home=None):
     full = {
         k: v
         for k, v in os.environ.items()

@@ -191,7 +191,11 @@ async def _run(url: str | None, project: str | None, name: str | None, tool_inpu
     if raw:
         print(json.dumps({"ok": res.ok, "text": res.text, **({"pictures": pictures} if pictures else {})}))
     else:
-        print(res.text, file=sys.stdout if res.ok else sys.stderr)
+        stream = sys.stdout if res.ok else sys.stderr
+        try:
+            print(res.text, file=stream)
+        except UnicodeEncodeError:
+            print(res.text.encode(stream.encoding, "backslashreplace").decode(stream.encoding), file=stream)
         for path in pictures:
             print(f"picture: {path}")
     if res.unreachable:

@@ -160,7 +160,9 @@ def test_tools_over_http_behind_a_proxy(served):
     queried = tool("query_data", '{"sql": "select sum(n) as s from nums"}', env={"EXUVIA_URL": url})
     assert json.loads(queried.stdout) == [{"s": 6}]
 
-    assert "How exuvia works" in tool("--url", url, "guide").stdout
+    guide = tool("--url", url, "guide", env={"PYTHONIOENCODING": "ascii"})
+    assert guide.returncode == 0, guide.stderr
+    assert "How exuvia works" in guide.stdout
 
     missing = tool("--url", url, "run_node", "-a", "name=nope")
     assert missing.returncode == 1 and missing.stdout == "" and "no node named nope" in missing.stderr
