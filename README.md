@@ -2980,9 +2980,11 @@ instance metadata (IMDSv2) for an instance profile.
   (1 second) for an answer; `AWS_EC2_METADATA_DISABLED=true` skips it.
 - **Region.** `EXUVIA_S3_REGION`, then `AWS_REGION`, then botocore's
   (`AWS_DEFAULT_REGION`, the profile's `region`), then `us-east-1`.
-- **Other S3-compatible stores** (R2, MinIO, ...) usually take an access
-  key and secret in `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, with
-  `EXUVIA_S3_ENDPOINT` set and, for R2, `EXUVIA_S3_REGION=auto`.
+- **Other S3-compatible stores** (R2, Google Cloud Storage, MinIO, ...) usually
+  take an access key and secret in `AWS_ACCESS_KEY_ID` and
+  `AWS_SECRET_ACCESS_KEY`, with `EXUVIA_S3_ENDPOINT` set (`https://storage.googleapis.com`
+  for GCS with a service account HMAC key) and, for R2 and GCS,
+  `EXUVIA_S3_REGION=auto`.
 - **A signing proxy that holds the credentials.** With
   `EXUVIA_S3_SIGNING=proxy`, `EXUVIA_S3_ENDPOINT` is a proxy of yours that
   keeps the bucket's credentials, limits requests to the prefix and signs
@@ -4433,8 +4435,8 @@ empty file, stops exuvia with an error.
 | `EXUVIA_DB` | per-project SQLite | where run history, schedules, sessions and code revisions live: `sqlite:///<path>` or `postgresql://…` |
 | `EXUVIA_DB_SCOPE` | — | prefix for project scopes in a shared `EXUVIA_DB` (e.g. a user id) |
 | `EXUVIA_ARTIFACT_STORE` | local disk | `s3://bucket/prefix`: keep node outputs in an S3-compatible bucket, keyed `<prefix>/<project>/<node>/<sha>.<ext>` |
-| `EXUVIA_S3_ENDPOINT` | AWS | e.g. `https://<account>.r2.cloudflarestorage.com` or a MinIO URL |
-| `EXUVIA_S3_REGION` | `AWS_REGION`, then botocore's region (`AWS_DEFAULT_REGION`, the profile's), then `us-east-1` | signing region (`auto` for R2) |
+| `EXUVIA_S3_ENDPOINT` | AWS | e.g. `https://<account>.r2.cloudflarestorage.com`, `https://storage.googleapis.com`, or a MinIO URL |
+| `EXUVIA_S3_REGION` | `AWS_REGION`, then botocore's region (`AWS_DEFAULT_REGION`, the profile's), then `us-east-1` | signing region (`auto` for R2 and GCS) |
 | `EXUVIA_S3_ADDRESSING` | `path` | `virtual` puts the bucket in the host name |
 | `EXUVIA_S3_SIGNING` | `hub` | `proxy`: `EXUVIA_S3_ENDPOINT` is a signing proxy that holds the bucket's credentials, and the hub sends its requests unsigned (see [Storage](#storage-every-output-kept-as-parquet)) |
 | `EXUVIA_STORAGE_SHOW_URIS` | `project` | who sees copyable S3 prefixes and object URIs on a project's Storage page: `project` (signed-in project members, never share links), `admin` (hub admins/operator only), or `off` |
@@ -6142,6 +6144,119 @@ link the browser used gone again. `E2E_LOCAL=1` runs the hub from this
 checkout instead of building the image; `E2E_OUT=<folder>` keeps the email
 as `email.eml` to open in a mail app. CI does not run it on its own: start
 the "E2E: email" workflow from the Actions tab when a change needs it.
+
+### Testing object storage against Google Cloud Storage
+
+The unit suite exercises `EXUVIA_ARTIFACT_STORE` against an in-process loopback
+S3 server (`tests/test_s3_direct_read.py`, `tests/test_storage.py`). To check
+changes to uploads, SigV4 signing, direct DuckDB `httpfs` Parquet reads, or
+`POST /api/storage/verify` against a real HTTPS object store, Google Cloud
+Storage's S3-compatible XML API (`https://storage.googleapis.com`) works with a
+disposable regional bucket and a bucket-scoped service account HMAC key (cost is
+negligible, under $0.01 / within the `us-central1` Always Free tier when torn
+down right after).
+
+Prerequisites: a GCP project with billing, `storage.googleapis.com`, and
+`iam.googleapis.com` enabled.
+
+**Create an isolated temporary bucket and HMAC key:**
+
+```bash
+PROJECT_ID="<your-gcp-project>"
+RAND="$(python3 -c 'import secrets; print(secrets.token_hex(4))')"
+BUCKET="exuvia-smoke-${RAND}"
+SA_NAME="exuvia-smoke-${RAND}"
+SA_EMAIL="${SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
+
+gcloud storage buckets create "gs://${BUCKET}" \
+  --project="${PROJECT_ID}" --billing-project="${PROJECT_ID}" \
+  --location=us-central1 --uniform-bucket-level-access \
+  --public-access-prevention --soft-delete-duration=0 --quiet
+
+gcloud iam service-accounts create "${SA_NAME}" \
+  --project="${PROJECT_ID}" --billing-project="${PROJECT_ID}" \
+  --display-name="Temporary Exuvia GCS smoke test" --quiet
+
+# Grant objectAdmin only on the temporary bucket (never project-wide).
+# Retry briefly: newly created service accounts can take 5-15s to propagate.
+gcloud storage buckets add-iam-policy-binding "gs://${BUCKET}" \
+  --project="${PROJECT_ID}" --billing-project="${PROJECT_ID}" \
+  --member="serviceAccount:${SA_EMAIL}" \
+  --role="roles/storage.objectAdmin" --quiet
+
+# Keep the secret in a 0600 temp file or memory only; never print or commit it.
+HMAC_FILE="$(mktemp)" && chmod 600 "$HMAC_FILE"
+gcloud storage hmac create "${SA_EMAIL}" \
+  --project="${PROJECT_ID}" --billing-project="${PROJECT_ID}" \
+  --format=json --quiet > "$HMAC_FILE"
+ACCESS_ID="$(jq -r '.metadata.accessId' "$HMAC_FILE")"
+SECRET_KEY="$(jq -r '.secret' "$HMAC_FILE")"
+rm -f "$HMAC_FILE"
+sleep 10  # allow IAM + HMAC key propagation before sending S3 requests
+```
+
+**Point exuvia at GCS:**
+
+```bash
+EXUVIA_ARTIFACT_STORE="s3://${BUCKET}/exuvia-smoke" \
+EXUVIA_S3_ENDPOINT="https://storage.googleapis.com" \
+EXUVIA_S3_REGION="auto" \
+EXUVIA_S3_ADDRESSING="path" \
+AWS_ACCESS_KEY_ID="${ACCESS_ID}" \
+AWS_SECRET_ACCESS_KEY="${SECRET_KEY}" \
+uv run exuvia serve /tmp/smoke-project
+```
+
+**What to exercise:**
+
+- **Direct DuckDB `httpfs` Parquet reads:** run a table node, delete its local
+  `.parquet` copy, run `POST /api/query` twice (and concurrently), and check
+  that the local file is not re-downloaded and `/api/storage` reports
+  `memory_cache.direct_s3: true` and `memory_cache.duckdb.remote_bytes > 0`.
+- **Single-GET JSON memory cache:** run a JSON node, delete its local `.json`,
+  read `/api/nodes/<name>/data` twice, and verify no local file is staged.
+- **Multi-output manifest + independent parts:** run a dict-returning node,
+  delete its local manifest and `parts/`, query a JSON part and a Parquet part
+  directly, download `/api/artifacts/<node>/<artifact_id>.zip`, and verify
+  `/api/storage` counts the manifest plus all materialized `parts/` files.
+- **Partitioned outputs:** run a `partition_by` node, delete its local chunks,
+  and verify both partition-filtered previews (`?partitions=...`) and SQL
+  queries read directly from GCS.
+- **Downstream download & `trim_cache`:** delete an upstream `.parquet`, run a
+  downstream node to exercise ranged-GET + SHA-256 verification, backdate local
+  mtimes past the 15-minute grace window, and run `trim_cache()`.
+- **Remote verification:** call `POST /api/storage/verify` (expects `missing == 0`),
+  delete one object in GCS, and re-verify (expects `missing == 1`).
+
+**Practical gotchas:**
+
+- Use a random suffix for the service account name; GCP IAM keeps deleted
+  service account names in a soft-delete cooldown so reusing a fixed name right
+  away fails.
+- Pass `--soft-delete-duration=0` on the temporary bucket so deleted test
+  objects do not linger or incur retention charges.
+- If your shell exports `EXUVIA_API_TOKEN` for another hub, unset it (or pass
+  the bearer header) when running local `TestClient` scripts, or requests will
+  return `401 unauthorized`.
+
+**Tear down everything (wrap in `trap cleanup EXIT` when scripting):**
+
+```bash
+gcloud storage rm --recursive "gs://${BUCKET}/" \
+  --project="${PROJECT_ID}" --billing-project="${PROJECT_ID}" --quiet
+
+# GCS requires deactivating an HMAC key before deleting it.
+gcloud storage hmac update "${ACCESS_ID}" --deactivate \
+  --project="${PROJECT_ID}" --billing-project="${PROJECT_ID}" --quiet
+gcloud storage hmac delete "${ACCESS_ID}" \
+  --project="${PROJECT_ID}" --billing-project="${PROJECT_ID}" --quiet
+
+gcloud iam service-accounts delete "${SA_EMAIL}" \
+  --project="${PROJECT_ID}" --billing-project="${PROJECT_ID}" --quiet
+```
+
+Verify nothing remains with `gcloud storage buckets list`, `gcloud storage hmac list`,
+and `gcloud iam service-accounts list`.
 
 ### The website
 
