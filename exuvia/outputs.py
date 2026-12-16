@@ -204,6 +204,28 @@ def no_table(ws: Workspace, name: str, params: dict[str, Any] | None, catalog: s
     return None
 
 
+def json_table(rel: Any, raw: bool, limit: int | None = None, offset: int = 0) -> dict[str, Any]:
+    """Fetch a preview, keeping the original names and types before limit and select.
+    For a paged query, fetch one extra row to tell whether more follow."""
+    columns = [{"name": c, "type": str(t)} for c, t in zip(rel.columns, rel.types, strict=True)]
+    if limit is not None:
+        rel = rel.limit(limit + 1, offset)
+    # fetchall converts timestamps to Python datetimes, losing sub-microsecond
+    # digits. Format TIMESTAMP_NS in DuckDB first. Refer to columns by position
+    # because a query can return the same name more than once.
+    if any(c["type"] == "TIMESTAMP_NS" for c in columns):
+        rel = rel.select(", ".join(
+            f"strftime(#{i}, '%Y-%m-%dT%H:%M:%S.%n')" if c["type"] == "TIMESTAMP_NS" else f"#{i}"
+            for i, c in enumerate(columns, 1)
+        ))
+    rows = rel.fetchall()
+    page = {}
+    if limit is not None:
+        page = {"truncated": len(rows) > limit, "limit": limit}
+        rows = rows[:limit]
+    return {"columns": columns, "rows": rows if raw else jsonable([list(r) for r in rows]), **page}
+
+
 def query_json(
     con: Any, sql: str, limit: int, offset: int = 0, raw: bool = False, explain: Explain | None = None
 ) -> dict[str, Any]:
@@ -214,15 +236,7 @@ def query_json(
     rel = _sql(con, sql, explain)
     if rel is None:
         return {"columns": [], "rows": [], "truncated": False, "limit": limit}
-    rows = rel.limit(limit + 1, offset).fetchall()  # one more than asked: whether more rows follow
-    truncated = len(rows) > limit
-    rows = rows[:limit]
-    return {
-        "columns": [{"name": c, "type": str(t)} for c, t in zip(rel.columns, rel.types, strict=True)],
-        "rows": rows if raw else jsonable([list(r) for r in rows]),
-        "truncated": truncated,
-        "limit": limit,
-    }
+    return json_table(rel, raw, limit, offset)
 
 
 JSON_MAX = 5000  # the most rows a JSON answer of a query or a node's data holds

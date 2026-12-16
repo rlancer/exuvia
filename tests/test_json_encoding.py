@@ -49,7 +49,9 @@ PINNED = [
     ("timestamp '2024-01-02 03:04:05'", '"2024-01-02T03:04:05"'),
     ("timestamp '2024-01-02 03:04:05.123456'", '"2024-01-02T03:04:05.123456"'),
     ("timestamp_ms '2024-01-02 03:04:05.120'", '"2024-01-02T03:04:05.120000"'),
-    ("timestamp_ns '2024-01-02 03:04:05.123456789'", '"2024-01-02T03:04:05.123456"'),
+    ("timestamp_ns '2024-01-02 03:04:05.123456789'", '"2024-01-02T03:04:05.123456789"'),
+    ("timestamp_ns '1969-12-31 23:59:59.999999999'", '"1969-12-31T23:59:59.999999999"'),
+    ("null::timestamp_ns", "null"),
     ("timestamp_s '2024-01-02 03:04:05'", '"2024-01-02T03:04:05"'),
     ("'infinity'::timestamp", '"9999-12-31T23:59:59.999999"'),
     ("timestamptz '2024-07-02 03:04:05.5+00'", '"2024-07-01T23:04:05.500000-04:00"'),
@@ -93,6 +95,19 @@ def test_json_value_encoding(con, expr, want):
     ready = query_json(con, f"select {expr} as v", 10)
     assert before(ready["rows"]) == f"[[{want}]]".encode()
     assert encode_json(raw) == before(ready)
+
+
+def test_timestamp_ns_round_trip(con):
+    # Repeated names must not cause the projection to select the wrong column.
+    sql = """select epoch_ns(ts) as v, ts as v from
+             (values (timestamp_ns '2024-06-01 07:00:00.123456789'),
+                     (timestamp_ns '2024-06-01 07:00:00.123456790')) t(ts) order by ts"""
+    answer = json.loads(encode_json(query_json(con, sql, 2, raw=True)))
+    assert answer["columns"] == [{"name": "v", "type": "BIGINT"}, {"name": "v", "type": "TIMESTAMP_NS"}]
+    first, second = answer["rows"]
+    assert first[0] + 1 == second[0]
+    for ns, stamp in answer["rows"]:
+        assert con.execute("select epoch_ns(?::timestamp_ns)", [stamp]).fetchall() == [(ns,)]
 
 
 def test_an_answer_of_every_type_at_once(con):

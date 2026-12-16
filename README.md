@@ -5937,6 +5937,11 @@ trailing zeros, so a JSON parser cannot round the digits. The preview's
 MCP's `query_data` and `run_node` use the same strings. The run report
 includes the output schema.
 
+JSON previews and MCP tools return `TIMESTAMP_NS` columns as ISO 8601
+strings with nine fractional digits, for example
+`2024-06-01T07:00:00.123456790`. To keep the full precision, parse these
+strings with a type that supports nanoseconds.
+
 **Arrow stream.** Send `Accept: application/vnd.apache.arrow.stream` to either
 route and the answer is an [Arrow IPC stream](https://arrow.apache.org/docs/format/Columnar.html#ipc-streaming-format):
 typed columns, every row unless `limit` is given, written batch by batch.

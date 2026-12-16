@@ -23,7 +23,7 @@ from . import outputs, sqlcatalog, timeline
 from .arrowstream import ArrowStream
 from .artifacts import artifact_key, artifact_store, cache_limit, trim_cache
 from .keys import KeyViolation, enforce_file
-from .outputs import jsonable, output_parts
+from .outputs import output_parts
 from .partitioned import Manifest, PartitionError, Writer, commit, in_range, prune, sort_values
 from .runner import PART_EXT, PART_NAME, finite
 
@@ -342,15 +342,7 @@ class NodeOutputsMixin:
                 if rel is None:
                     return {"kind": "table", "columns": [], "rows": [], "total": total, **meta, **extra}
                 rel = rel.limit(int(limit), int(offset))
-                rows = rel.fetchall()
-                return {
-                    "kind": "table",
-                    "columns": [{"name": c, "type": str(t)} for c, t in zip(rel.columns, rel.types, strict=True)],
-                    "rows": rows if raw else jsonable([list(r) for r in rows]),
-                    "total": total,
-                    **meta,
-                    **extra,
-                }
+                return {"kind": "table", **outputs.json_table(rel, raw), "total": total, **meta, **extra}
             finally:
                 con.close()
         if kind == "multi":
@@ -374,15 +366,7 @@ class NodeOutputsMixin:
             con = outputs.reader()
             try:
                 rel = con.sql(f"select * from read_parquet(?) limit {int(limit)} offset {int(offset)}", params=[path])
-                cols = rel.columns
-                rows = rel.fetchall()
-                return {
-                    "kind": "table",
-                    "columns": [{"name": c, "type": str(t)} for c, t in zip(cols, rel.types, strict=True)],
-                    "rows": rows if raw else jsonable([list(r) for r in rows]),
-                    "total": total,
-                    **meta,
-                }
+                return {"kind": "table", **outputs.json_table(rel, raw), "total": total, **meta}
             finally:
                 con.close()
         if kind == "json":
