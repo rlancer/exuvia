@@ -202,18 +202,40 @@ def build(
                 outputs = dump_records(ws.store, records)
                 zf.write(records, f"{folder}/{RECORDS}")
                 missing: list[str] = []
-                for rel in outputs:
+                written_rels: set[str] = set()
+
+                def add_output(rel: str) -> bytes | None:
+                    if rel in written_rels:
+                        return None
                     path = (project.root / rel).resolve()
                     if path.is_file() and path.is_relative_to(root):
                         zf.write(path, f"{folder}/{rel}")
-                        continue
+                        written_rels.add(rel)
+                        return path.read_bytes() if rel.endswith(".manifest.json") else None
                     got = Path(scratch) / "output"
                     if fetch_output is not None and fetch_output(rel, got):
                         zf.write(got, f"{folder}/{rel}")
+                        written_rels.add(rel)
+                        data = got.read_bytes() if rel.endswith(".manifest.json") else None
                         got.unlink(missing_ok=True)
-                    else:
-                        missing.append(rel)
-                info["outputs"] = len(outputs) - len(missing)
+                        return data
+                    missing.append(rel)
+                    return None
+
+                for rel in outputs:
+                    raw = add_output(rel)
+                    if raw is not None:
+                        try:
+                            m = json.loads(raw)
+                        except ValueError:
+                            m = None
+                        if isinstance(m, dict) and isinstance(m.get("parts"), list):
+                            parent = Path(rel).parent.as_posix()
+                            for entry in m["parts"]:
+                                fname = entry.get("file") if isinstance(entry, dict) else None
+                                if isinstance(fname, str) and fname and "/" not in fname:
+                                    add_output(f"{parent}/parts/{fname}")
+                info["outputs"] = len(outputs) - sum(1 for r in outputs if r in missing)
                 info["missing_outputs"] = missing
                 info["sharing"] = sharing
             zf.writestr(f"{folder}/{MANIFEST}", json.dumps(info, indent=1))

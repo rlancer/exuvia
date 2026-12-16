@@ -2437,18 +2437,16 @@ it at start.
 - **Outputs in object storage (optional).** Set `EXUVIA_ARTIFACT_STORE` to an
   S3 URL and the bucket becomes the durable copy of every output (AWS S3,
   Cloudflare R2, MinIO, anything S3-compatible). Each output is uploaded when
-  its run finishes; the local `.exuvia/artifacts/` folder becomes a cache that
-  a fresh process refills on first read, and hub exports leave uploaded
-  outputs out. Outputs recorded before the store was set (or whose upload
-  failed) are uploaded in the background when the project loads, and stay in
-  exports until they are. Deleting a project deletes its objects.
-  `EXUVIA_ARTIFACT_CACHE_MB` caps how much of each project's outputs that
-  local cache keeps (by default, all of them). Every 10 minutes it drops the
-  files the bucket has that were read longest ago, never one read in the last
-  15 minutes, and a later read downloads them again. Nothing is lost:
-  outputs not yet uploaded are never dropped, and without a bucket the
-  setting does nothing, because the local folder is then the only copy. The
-  Storage page shows the limit.
+  its run finishes; SQL queries and previews stream Parquet directly from S3
+  into DuckDB's in-memory file cache (and small JSON/manifests into a bounded
+  in-memory cache), and hub exports leave uploaded outputs out. Outputs
+  recorded before the store was set (or whose upload failed) are uploaded in
+  the background when the project loads, and stay in exports until they are.
+  Deleting a project deletes its objects. Uploaded local scratch copies under
+  `.exuvia/artifacts/` are swept automatically every 10 minutes once they have
+  been idle for 15 minutes; outputs not yet uploaded are never dropped, and
+  without a bucket nothing is ever swept because the local folder is the only
+  copy.
 - **Freshness is derived, not flagged.** A node is *fresh* when its code
   (descriptions aside) matches its last successful run's and each upstream's
   current artifact is the one that run consumed. Otherwise it is *stale*, and the reason says why.
@@ -2940,9 +2938,9 @@ than an unsorted one, and the sorted file was 30% smaller.
 `EXUVIA_ARTIFACT_STORE=s3://bucket/prefix` and an S3-compatible bucket (AWS
 S3, Cloudflare R2, MinIO, ...) becomes the durable copy: each output is
 uploaded when its run finishes, under
-`<prefix>/<project>/<node>/<digest>.<ext>`, and the local folder becomes a
-cache that a fresh container fills as it reads (`EXUVIA_ARTIFACT_CACHE_MB`
-caps it, the least recently read going first). The bucket can be one you
+`<prefix>/<project>/<node>/<digest>.<ext>`, queries stream Parquet directly
+from the bucket into DuckDB's in-memory cache, and uploaded local scratch
+copies are swept automatically after 15 minutes idle. The bucket can be one you
 already use: [Outputs in an existing bucket](#outputs-in-an-existing-bucket)
 says what exuvia touches in it and how to limit its credentials to its
 prefix, and the [Settings](#settings) table under Deploying
@@ -4439,7 +4437,7 @@ empty file, stops exuvia with an error.
 | `EXUVIA_S3_REGION` | `AWS_REGION`, then botocore's region (`AWS_DEFAULT_REGION`, the profile's), then `us-east-1` | signing region (`auto` for R2) |
 | `EXUVIA_S3_ADDRESSING` | `path` | `virtual` puts the bucket in the host name |
 | `EXUVIA_S3_SIGNING` | `hub` | `proxy`: `EXUVIA_S3_ENDPOINT` is a signing proxy that holds the bucket's credentials, and the hub sends its requests unsigned (see [Storage](#storage-every-output-kept-as-parquet)) |
-| `EXUVIA_ARTIFACT_CACHE_MB` | unset (keep all) | with a bucket, how many megabytes of each project's outputs the local cache keeps, the least recently read going first |
+| `EXUVIA_STORAGE_SHOW_URIS` | `project` | who sees copyable S3 prefixes and object URIs on a project's Storage page: `project` (signed-in project members, never share links), `admin` (hub admins/operator only), or `off` |
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_SESSION_TOKEN`, `AWS_PROFILE`, web identity, the container endpoint, instance metadata | — | bucket credentials, found by botocore's standard chain and refreshed while the hub runs (see [Storage](#storage-every-output-kept-as-parquet)); requests are SigV4-signed |
 
 ### Outputs in an existing bucket

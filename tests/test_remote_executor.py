@@ -189,7 +189,7 @@ def test_remote_multi_output(remote_ws, tmp_path):
     assert {n: r["status"] for n, r in finals.items()} == {"base": "success", "fit": "success", "n": "success"}
     assert remote_ws.preview("n")["rows"] == [[3]]
     art = remote_ws.store.last_success("fit")
-    assert art["kind"] == "multi" and art["artifact_path"].endswith(f"{art['artifact_id']}.zip")
+    assert art["kind"] == "multi" and art["artifact_path"].endswith(f"{art['artifact_id']}.manifest.json")
     assert remote_ws.preview("fit", part="stats")["value"] == {"n": 3}
 
 

@@ -574,7 +574,7 @@ def test_partitioned_chunks_live_in_the_store(tmp_path, s3):
     assert ws.query("select sum(v) from daily")["rows"] == [[3]]
 
 
-# -- EXUVIA_ARTIFACT_CACHE_MB: the local cache's size ----------------------------
+# -- local scratch cleanup ------------------------------------------------------
 
 
 def output(root, rel, size, age_s):
@@ -609,20 +609,7 @@ def test_the_cache_drops_what_the_store_has_and_was_read_longest_ago(tmp_path):
     assert artifacts.trim_cache(tmp_path, stored | {local_only}, 10_000) == (0, 0)
 
 
-def test_the_cache_limit_needs_a_remote_store(monkeypatch, s3):
-    monkeypatch.setenv("EXUVIA_ARTIFACT_CACHE_MB", "1.5")
-    assert artifacts.cache_limit() == 1572864
-    monkeypatch.setenv("EXUVIA_ARTIFACT_CACHE_MB", "lots")
-    with pytest.raises(ValueError, match="EXUVIA_ARTIFACT_CACHE_MB"):
-        artifacts.cache_limit()
-    # The local folder is the only copy without a store: nothing may go.
-    monkeypatch.setenv("EXUVIA_ARTIFACT_CACHE_MB", "0")
-    set_artifact_store(None)
-    monkeypatch.delenv("EXUVIA_ARTIFACT_STORE")
-    assert artifacts.cache_limit() is None
-
-
-def test_a_trimmed_output_is_downloaded_again_when_read(tmp_path, s3, monkeypatch):
+def test_a_trimmed_output_is_downloaded_again_when_read(tmp_path, s3):
     root = tmp_path / "hub"
     with TestClient(create_hub_app(root, template(tmp_path))) as hub:
         hub.post("/api/projects", json={"id": "wf", "template": "dated"})
@@ -634,7 +621,6 @@ def test_a_trimmed_output_is_downloaded_again_when_read(tmp_path, s3, monkeypatc
         assert files
         for f in files:  # read long ago
             os.utime(f, (time.time() - 3600, time.time() - 3600))
-        monkeypatch.setenv("EXUVIA_ARTIFACT_CACHE_MB", "0")
         removed, _ = hub.app.state.hub._ctxs["wf"].ws.trim_cache()
         assert removed == len(files)
         assert not any(f.exists() for f in files)

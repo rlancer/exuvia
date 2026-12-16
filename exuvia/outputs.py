@@ -10,22 +10,40 @@ Workspace keeps thin wrappers (``query``, ``query_arrow``, ``_outputs_db``,
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
 import re
+import sys
 import threading
+import time as _time
+import weakref
+from collections import OrderedDict
 from datetime import date, datetime, time
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Callable
 
 from .arrowstream import ArrowStream
+from .artifacts import ArtifactStoreError, artifact_store, direct_read_enabled
 from .runner import PART_EXT
 
 if TYPE_CHECKING:
     from .workspace import Workspace
 
 HISTORY_VIEW_LIMIT = 400  # parameter sets unioned into a `<node>__runs` view
+POOL_MAX_DEFAULT = 16
+POOL_REVALIDATE_S = 5.0
+
+# DuckDB catalog functions that inspect connection secrets or cross-connection
+# file caches: blocked from user SQL so credentials and other paths stay hidden.
+_FORBIDDEN_FUNCTIONS = frozenset({
+    "duckdb_secrets",
+    "which_secret",
+    "duckdb_secret_types",
+    "duckdb_secret_type_parameters",
+    "duckdb_external_file_cache",
+})
 
 
 def outputs_db(
@@ -34,6 +52,8 @@ def outputs_db(
     only: list[str] | None = None,
     pinned: dict[str, dict[str, Any]] | None = None,
     until: float | None = None,
+    *,
+    s3_cfg: dict[str, Any] | None = None,
 ) -> Any:
     """A DuckDB connection with every table output as a view.
 
@@ -60,9 +80,16 @@ def outputs_db(
     ``until`` ends the ``__runs`` history at that time, so a post's view
     does not see runs that came after it.
     """
-    con = outputs_connection()
-    files = add_output_views(ws, con, params, only=only, pinned=pinned, until=until)
-    lock_outputs(con, files)
+    cfg = s3_query_config() if s3_cfg is None else s3_cfg
+    con = outputs_connection(s3_cfg=cfg)
+    try:
+        files = add_output_views(
+            ws, con, params, only=only, pinned=pinned, until=until, allow_direct_s3=cfg is not None
+        )
+        lock_outputs(con, files)
+    except BaseException:
+        con.close()
+        raise
     return con
 
 
@@ -74,12 +101,15 @@ def add_output_views(
     catalog: str | None = None,
     pinned: dict[str, dict[str, Any]] | None = None,
     until: float | None = None,
+    *,
+    allow_direct_s3: bool = False,
 ) -> list[str]:
     """Create ``outputs_db``'s views on ``con``, in the attached
     in-memory database ``catalog`` when given (the data API puts each
     project in a catalog named after it: ``"<project>".<node>``).
-    Returns the files the views read, for ``lock_outputs``. Blocking:
-    it may download outputs from the remote artifact store."""
+    Returns the files (local paths or authorized ``s3://`` URIs) the views
+    read, for ``lock_outputs``. Blocking: it may download outputs or read
+    remote Parquet footers."""
     import duckdb
 
     resolved = ws.resolve_params(params)
@@ -101,7 +131,21 @@ def add_output_views(
     def table_parts(run: dict[str, Any]) -> list[str]:
         return [p["name"] for p in output_parts(run.get("schema")) if p["kind"] == "table"]
 
+    def table_sources(run: dict[str, Any]) -> list[str]:
+        if allow_direct_s3:
+            return ws.table_sources(run)[0]
+        return ws.table_files(run)
+
+    def single_source(run: dict[str, Any]) -> str | None:
+        if allow_direct_s3:
+            rel = run.get("artifact_path")
+            return ws.parquet_source(rel)[0] if rel else None
+        return ws.artifact_path(run)
+
     def part_path(run: dict[str, Any], part: str) -> str | None:
+        if allow_direct_s3:
+            found_s = ws.part_source(run, part, allow_direct_s3=True)
+            return found_s[0] if found_s else None
         found = ws.part_file(run, part)
         return str(found[0]) if found else None
 
@@ -112,11 +156,11 @@ def add_output_views(
         ls = pinned.get(name) if pinned is not None else successes.get((name, node_keys[name]))
         if ws.is_partitioned(ls):
             # Exactly the manifest's files: no chunk of another version is readable.
-            paths = ws.table_files(ls)  # type: ignore[arg-type]
+            paths = table_sources(ls)  # type: ignore[arg-type]
             if paths:
                 views.append(((None, name), read_all(paths), None))
         elif ls and ls["kind"] == "table":
-            views.append(((None, name), read(ws.artifact_path(ls)), None))
+            views.append(((None, name), read(single_source(ls)), None))
         elif ls and ls["kind"] == "multi":
             # Several outputs: each table is <node>.<part>, in a schema named after the node.
             schemas.add(name)
@@ -128,16 +172,16 @@ def add_output_views(
         history = ws.store.history(name, HISTORY_VIEW_LIMIT, until=until)
         outputs: dict[tuple[str | None, str], list[tuple[str, dict[str, Any]]]] = {}  # view -> [(file, run params)]
         for run in history:
-            params = run.get("params") or {}
+            run_params = run.get("params") or {}
             if run["kind"] == "table":
-                for path in ws.table_files(run):
-                    outputs.setdefault((None, f"{name}__runs"), []).append((path, params))
+                for path in table_sources(run):
+                    outputs.setdefault((None, f"{name}__runs"), []).append((path, run_params))
             elif run["kind"] == "multi":
                 schemas.add(name)
                 for part in table_parts(run):
                     path = part_path(run, part)
                     if path:
-                        outputs.setdefault((name, f"{part}__runs"), []).append((path, params))
+                        outputs.setdefault((name, f"{part}__runs"), []).append((path, run_params))
                         aliases.append((f"{name}.{part}__runs", (name, f"{part}__runs")))
         for view, runs in outputs.items():
             files.extend(path for path, _ in runs)
@@ -292,6 +336,43 @@ _ALL_ROWS = 2**62  # the limit of an offset-only read
 _MISSING_TABLE = re.compile(r'Table with name "?([^"\s!]+)"? does not exist')
 
 
+def check_user_sql(sql: str) -> None:
+    """Refuse DuckDB catalog functions that expose connection secrets or
+    cross-connection file caches. Uses DuckDB's own tokenizer so quoted,
+    case-varied or schema-qualified calls are caught without false positives
+    on string literals or comments."""
+    import duckdb
+
+    try:
+        tokens = duckdb.tokenize(sql)
+    except duckdb.Error:
+        return  # let DuckDB report the syntax error itself
+    ident_kinds = (duckdb.token_type.identifier, duckdb.token_type.keyword)
+    for i, (pos, kind) in enumerate(tokens):
+        if kind not in ident_kinds:
+            continue
+        stop = tokens[i + 1][0] if i + 1 < len(tokens) else len(sql)
+        raw = sql[pos:stop].strip()
+        if len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"':
+            raw = raw[1:-1].replace('""', '"')
+        if raw.lower() in _FORBIDDEN_FUNCTIONS:
+            raise duckdb.PermissionException(f"{raw} is not accessible from queries")
+
+
+def check_read_only_sql(con: Any, sql: str) -> None:
+    """Ensure ``sql`` is at most one SELECT (or EXPLAIN) statement before
+    running on a reused connection cursor."""
+    import duckdb
+
+    statements = con.extract_statements(sql)
+    if len(statements) > 1:
+        raise duckdb.PermissionException("send one SELECT statement per request")
+    if len(statements) == 1:
+        kind = str(statements[0].type).rsplit(".", 1)[-1]
+        if kind not in ("SELECT", "EXPLAIN"):
+            raise duckdb.PermissionException(f"queries are read-only: only SELECT runs here, not {kind}")
+
+
 def _sql(con: Any, sql: str, explain: Explain | None = None) -> Any:
     """``con.sql(sql)`` over an outputs database, where a missing table that
     is a node with several outputs, or one of those outputs named without its
@@ -302,6 +383,7 @@ def _sql(con: Any, sql: str, explain: Explain | None = None) -> Any:
     "does not exist" (the node does) with a hint at a system table."""
     import duckdb
 
+    check_user_sql(sql)
     try:
         return con.sql(sql)
     except duckdb.CatalogException as e:
@@ -378,41 +460,155 @@ def _history_union(runs: list[tuple[str, dict[str, Any]]]) -> str:
     return " union all by name ".join(selects)
 
 
+# -- DuckDB httpfs availability and S3 configuration ---------------------------
+_httpfs_lock = threading.Lock()
+_httpfs_ready: bool | None = None
+_httpfs_warned = False
+
+
+def httpfs_available() -> bool:
+    """Whether DuckDB's native ``httpfs`` extension can be loaded (installing
+    it once on first opt-in if needed). Cached per process."""
+    global _httpfs_ready, _httpfs_warned
+    with _httpfs_lock:
+        if _httpfs_ready is not None:
+            return _httpfs_ready
+        import duckdb
+
+        con = duckdb.connect(config={"autoinstall_known_extensions": False, "autoload_known_extensions": False})
+        try:
+            try:
+                con.execute("load httpfs")
+                _httpfs_ready = True
+                return True
+            except duckdb.Error:
+                pass
+            try:
+                con.execute("install httpfs")
+                con.execute("load httpfs")
+                _httpfs_ready = True
+                return True
+            except duckdb.Error as e:
+                if not _httpfs_warned:
+                    _httpfs_warned = True
+                    print(
+                        f"exuvia: direct S3 reads unavailable (could not load DuckDB httpfs: {e}); "
+                        "falling back to local downloads",
+                        file=sys.stderr,
+                    )
+                _httpfs_ready = False
+                return False
+        finally:
+            con.close()
+
+
+def s3_query_config() -> dict[str, Any] | None:
+    """Current S3 configuration for DuckDB direct reads, or None when direct
+    reads are off, unsupported (proxy signing, missing httpfs) or credentials
+    cannot be resolved."""
+    if not direct_read_enabled() or not httpfs_available():
+        return None
+    store = artifact_store()
+    if store is None:
+        return None
+    try:
+        return store.duckdb_config()
+    except ArtifactStoreError:
+        return None
+
+
+def is_s3_credential_error(err: BaseException) -> bool:
+    """Whether a DuckDB httpfs error indicates expired or rejected S3 credentials."""
+    msg = str(err)
+    return any(
+        tok in msg
+        for tok in ("HTTP 401", "HTTP 403", "ExpiredToken", "InvalidToken", "TokenRefreshRequired", "InvalidAccessKeyId")
+    )
+
+
+def _configure_s3(con: Any, s3_cfg: dict[str, Any]) -> None:
+    """Load httpfs and configure S3 or HTTP proxy reads on ``con`` before
+    ``lock_outputs`` locks it down. Content-addressed exuvia objects are
+    immutable, so metadata and file cache validation are disabled."""
+    con.execute("load httpfs")
+    con.execute("set enable_http_metadata_cache = true")
+    con.execute("set parquet_metadata_cache = true")
+    con.execute("set validate_external_file_cache = 'NO_VALIDATION'")
+    # DuckDB's default 4.0x backoff retries throttled 503s for >500s; 2.0x still
+    # rides out transient bursts while failing fast on a real outage.
+    con.execute("set http_retry_backoff = 2.0")
+    if s3_cfg.get("mode", "s3") != "s3":
+        return
+    parts = [
+        "type s3",
+        f"key_id {_lit(s3_cfg['key_id'])}",
+        f"secret {_lit(s3_cfg['secret'])}",
+        f"region {_lit(s3_cfg['region'])}",
+        f"endpoint {_lit(s3_cfg['endpoint'])}",
+        f"url_style {_lit(s3_cfg['url_style'])}",
+        f"use_ssl {'true' if s3_cfg['use_ssl'] else 'false'}",
+    ]
+    if s3_cfg.get("session_token"):
+        parts.append(f"session_token {_lit(s3_cfg['session_token'])}")
+    con.execute(f"create secret __exuvia_s3 ({', '.join(parts)})")
+
+
 _reader: Any = None
+_s3_reader: tuple[str, Any] | None = None
 _reader_lock = threading.Lock()
 
 
-def reader() -> Any:
-    """A cursor on the one DuckDB database the server keeps for reading
-    output files by paths it chose itself: a node's rows, its Arrow stream,
-    its column summary. Opening a database costs tens of milliseconds and
-    starts a pool of threads; a cursor on an open one costs microseconds.
-    Never for SQL a client sends: that runs in ``outputs_db``'s sandbox."""
-    global _reader
+def reader(s3_cfg: dict[str, Any] | None = None) -> Any:
+    """A cursor on the DuckDB database the server keeps for reading output
+    files by paths it chose itself: a node's rows, its Arrow stream, its
+    column summary. Opening a database costs tens of milliseconds and starts
+    a pool of threads; a cursor on an open one costs microseconds. Never for
+    SQL a client sends: that runs in ``outputs_db``'s sandbox."""
+    global _reader, _s3_reader
     with _reader_lock:
+        if s3_cfg is not None:
+            fp = s3_cfg["fingerprint"]
+            if _s3_reader is None or _s3_reader[0] != fp:
+                _s3_reader = (fp, outputs_connection(s3_cfg=s3_cfg))
+            return _s3_reader[1].cursor()
         if _reader is None:
             _reader = outputs_connection()
         return _reader.cursor()
 
 
-def outputs_connection() -> Any:
+def reset_readers() -> None:
+    """Drop retained internal readers (tests, or after S3 credential refresh)."""
+    global _reader, _s3_reader
+    with _reader_lock:
+        _reader = None
+        _s3_reader = None
+
+
+def outputs_connection(s3_cfg: dict[str, Any] | None = None) -> Any:
     """A DuckDB connection for SQL over outputs: no extension installs or
-    loads itself (see ``outputs_db``)."""
+    loads itself (see ``outputs_db``). When ``s3_cfg`` is given, loads
+    ``httpfs`` and configures the S3 secret before the caller locks it."""
     import duckdb
 
     # async_threads: DuckDB's own pool for I/O it can wait on (remote files),
-    # 16 threads per database unless set. The server keeps many of these
-    # databases open (the data API one per set of projects) and they only
-    # read local files, which these threads don't speed up.
+    # 16 threads per database unless set. Local-only connections need 1;
+    # direct S3 connections use a modest pool for parallel range fetches.
     cfg: dict[str, Any] = {
         "autoinstall_known_extensions": False,
         "autoload_known_extensions": False,
-        "async_threads": 1,
+        "async_threads": 4 if s3_cfg is not None else 1,
     }
     limit = os.environ.get("EXUVIA_DUCKDB_MEMORY_LIMIT", "").strip()
     if limit:
         cfg["memory_limit"] = limit
-    return duckdb.connect(config=cfg)
+    con = duckdb.connect(config=cfg)
+    if s3_cfg is not None:
+        try:
+            _configure_s3(con, s3_cfg)
+        except BaseException:
+            con.close()
+            raise
+    return con
 
 
 def lock_outputs(con: Any, files: list[str]) -> None:
@@ -422,6 +618,335 @@ def lock_outputs(con: Any, files: list[str]) -> None:
     con.execute("set allowed_paths = ?", [sorted({f for f in files if f})])
     con.execute("set enable_external_access = false")
     con.execute("set lock_configuration = true")
+
+
+# -- bounded reusable DuckDB database pool ------------------------------------
+class _PoolEntry:
+    """One pooled DuckDB database with active-cursor refcounting so retiring
+    the entry closes its native DuckDB resources as soon as no cursor is open."""
+
+    __slots__ = ("stamp", "fp", "creds_fp", "checked_at", "con", "digest", "projects", "_lock", "_active", "_retired")
+
+    def __init__(
+        self,
+        stamp: Any,
+        fp: Any,
+        creds_fp: str | None,
+        checked_at: float,
+        con: Any,
+        digest: str,
+        projects: frozenset[str],
+    ) -> None:
+        self.stamp = stamp
+        self.fp = fp
+        self.creds_fp = creds_fp
+        self.checked_at = checked_at
+        self.con = con
+        self.digest = digest
+        self.projects = projects
+        self._lock = threading.Lock()
+        self._active = 0
+        self._retired = False
+
+    def cursor(self) -> "_PoolCursor":
+        with self._lock:
+            self._active += 1
+        try:
+            cur = self.con.cursor()
+        except BaseException:
+            self._release()
+            raise
+        return _PoolCursor(self, cur)
+
+    def _release(self) -> None:
+        close = False
+        with self._lock:
+            self._active -= 1
+            if self._retired and self._active <= 0:
+                close = True
+                self._retired = False
+        if close:
+            try:
+                self.con.close()
+            except Exception:  # noqa: BLE001 - already closed
+                pass
+
+    def retire(self) -> None:
+        close = False
+        with self._lock:
+            if self._active <= 0:
+                close = True
+            else:
+                self._retired = True
+        if close:
+            try:
+                self.con.close()
+            except Exception:  # noqa: BLE001 - already closed
+                pass
+
+
+class _PoolCursor:
+    """Thin proxy around a DuckDB cursor that notifies its ``_PoolEntry`` on close."""
+
+    __slots__ = ("_entry", "_cur", "_closed")
+
+    def __init__(self, entry: _PoolEntry, cur: Any) -> None:
+        self._entry = entry
+        self._cur = cur
+        self._closed = False
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self._cur.close()
+        finally:
+            self._entry._release()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._cur, name)
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:  # noqa: BLE001 - interpreter shutdown
+            pass
+
+
+class OutputsPool:
+    """Bounded LRU pool of locked DuckDB databases, shared across authorized
+    requests that read the exact same projects, view scope, parameters and
+    output versions. Each request gets a fresh read-only cursor.
+
+    When ``ttl`` elapses, the pool rechecks ``fingerprint_fn`` (cheap run
+    metadata) before rebuilding: if outputs and credentials are unchanged,
+    the warm database and its DuckDB external file cache are kept intact."""
+
+    def __init__(self, max_size: int = POOL_MAX_DEFAULT, ttl: float = POOL_REVALIDATE_S) -> None:
+        self.max_size = max(1, max_size)
+        self.ttl = ttl
+        self._lock = threading.Lock()
+        self._cons: "OrderedDict[tuple[Any, ...], _PoolEntry]" = OrderedDict()
+        self._building: dict[tuple[Any, ...], threading.Lock] = {}
+        self.builds = 0
+        self.hits = 0
+
+    def kept(self, key: tuple[Any, ...], stamp: Any, creds_fp: str | None) -> tuple[Any, str] | None:
+        now = _time.monotonic()
+        with self._lock:
+            hit = self._cons.get(key)
+            if hit and hit.stamp == stamp and hit.creds_fp == creds_fp and now - hit.checked_at < self.ttl:
+                self._cons.move_to_end(key)
+                self.hits += 1
+                return hit.cursor(), hit.digest
+        return None
+
+    def open(
+        self,
+        key: tuple[Any, ...],
+        *,
+        stamp: Any,
+        creds_fp: str | None,
+        fingerprint_fn: Callable[[], Any],
+        build_fn: Callable[[], tuple[Any, str]],
+        projects: frozenset[str],
+    ) -> tuple[Any, str]:
+        hit = self.kept(key, stamp, creds_fp)
+        if hit is not None:
+            return hit
+        with self._lock:
+            building = self._building.setdefault(key, threading.Lock())
+        with building:
+            hit = self.kept(key, stamp, creds_fp)
+            if hit is not None:
+                return hit
+            fp = fingerprint_fn()
+            now = _time.monotonic()
+            with self._lock:
+                existing = self._cons.get(key)
+                if existing is not None and existing.fp == fp and existing.creds_fp == creds_fp:
+                    # Outputs and credentials did not change: keep the warm DB and its file cache.
+                    existing.stamp = stamp
+                    existing.checked_at = now
+                    self._cons.move_to_end(key)
+                    self.hits += 1
+                    return existing.cursor(), existing.digest
+            con, digest = build_fn()
+            entry = _PoolEntry(stamp, fp, creds_fp, _time.monotonic(), con, digest, projects)
+            retired: list[_PoolEntry] = []
+            with self._lock:
+                self.builds += 1
+                prev = self._cons.get(key)
+                if prev is not None:
+                    retired.append(prev)
+                self._cons[key] = entry
+                self._cons.move_to_end(key)
+                limit = self.max_size
+                while len(self._cons) > limit:
+                    old_key, old_entry = self._cons.popitem(last=False)
+                    self._building.pop(old_key, None)
+                    retired.append(old_entry)
+                cur = entry.cursor()
+            for r in retired:
+                r.retire()
+            return cur, digest
+
+    def invalidate(self, key: tuple[Any, ...]) -> None:
+        with self._lock:
+            old = self._cons.pop(key, None)
+        if old is not None:
+            old.retire()
+
+    def invalidate_project(self, project_id: str) -> None:
+        retired: list[_PoolEntry] = []
+        with self._lock:
+            for k in [k for k, entry in self._cons.items() if project_id in entry.projects]:
+                old = self._cons.pop(k, None)
+                if old is not None:
+                    retired.append(old)
+                self._building.pop(k, None)
+        for r in retired:
+            r.retire()
+
+    def clear(self) -> None:
+        with self._lock:
+            retired = list(self._cons.values())
+            self._cons.clear()
+            self._building.clear()
+        for r in retired:
+            r.retire()
+
+    def connections_for(self, project_id: str) -> list[Any]:
+        with self._lock:
+            return [entry.con for entry in self._cons.values() if project_id in entry.projects]
+
+    def __del__(self) -> None:
+        try:
+            self.clear()
+        except Exception:  # noqa: BLE001 - interpreter shutdown
+            pass
+
+
+_workspace_pool = OutputsPool()
+_extra_pools: "weakref.WeakSet[OutputsPool]" = weakref.WeakSet()
+_pools_lock = threading.Lock()
+
+
+def outputs_pool() -> OutputsPool:
+    """Process-wide bounded DuckDB pool for workbench, view and post queries."""
+    return _workspace_pool
+
+
+def register_pool(pool: OutputsPool) -> None:
+    with _pools_lock:
+        _extra_pools.add(pool)
+
+
+def _con_cache_entries(con: Any) -> list[tuple[str, int]]:
+    cur = con.cursor()
+    try:
+        rows = cur.execute("select path, nr_bytes from duckdb_external_file_cache()").fetchall()
+        return [(str(p), int(b or 0)) for p, b in rows]
+    except Exception:  # noqa: BLE001 - closed/busy connection or DuckDB version without column
+        return []
+    finally:
+        cur.close()
+
+
+def project_cache_stats(project_id: str, *, project_root: str | None = None, s3_prefix: str | None = None) -> dict[str, Any]:
+    """In-memory DuckDB external file cache bytes currently held for ``project_id``
+    across pooled query connections and the shared preview reader. Only entries
+    matching this project's S3 prefix or local root are counted."""
+    cons: list[Any] = list(_workspace_pool.connections_for(project_id))
+    with _pools_lock:
+        for p in list(_extra_pools):
+            cons.extend(p.connections_for(project_id))
+    with _reader_lock:
+        if _s3_reader is not None:
+            cons.append(_s3_reader[1])
+        if _reader is not None:
+            cons.append(_reader)
+
+    root_norm = (project_root.rstrip("/") + "/") if project_root else None
+    s3_norm = (s3_prefix.rstrip("/") + "/") if s3_prefix else None
+    remote_bytes = local_bytes = 0
+    remote_paths: set[str] = set()
+    local_paths: set[str] = set()
+    active_cons = 0
+    for con in cons:
+        entries = _con_cache_entries(con)
+        matched = False
+        for path, nbytes in entries:
+            if nbytes <= 0:
+                continue
+            if s3_norm and path.startswith(s3_norm):
+                remote_bytes += nbytes
+                remote_paths.add(path)
+                matched = True
+            elif root_norm and path.startswith(root_norm):
+                local_bytes += nbytes
+                local_paths.add(path)
+                matched = True
+        if matched:
+            active_cons += 1
+    return {
+        "connections": active_cons,
+        "bytes": remote_bytes + local_bytes,
+        "files": len(remote_paths) + len(local_paths),
+        "remote_bytes": remote_bytes,
+        "remote_files": len(remote_paths),
+        "local_bytes": local_bytes,
+        "local_files": len(local_paths),
+    }
+
+
+def outputs_fingerprint(
+    ws: Workspace,
+    params: dict[str, Any] | None,
+    only: list[str] | None = None,
+    pinned: dict[str, dict[str, Any]] | None = None,
+    until: float | None = None,
+) -> str:
+    """Cheap digest of the exact output artifact ids and versions that
+    ``add_output_views`` would bind, used to reuse warm DuckDB databases
+    across TTL checks when nothing changed."""
+    resolved = ws.resolve_params(params)
+    names = sorted(n for n in ws.graph.nodes if only is None or n in only)
+    node_keys = {name: ws.node_params(name, resolved)[1] for name in names} if pinned is None else {}
+    successes = ws.store.last_successes(node_keys.items()) if pinned is None else {}
+    direct = direct_read_enabled()
+    stored = ws.store.stored_paths() if direct else set()
+    parts: list[Any] = []
+    for name in names:
+        ls = pinned.get(name) if pinned is not None else successes.get((name, node_keys[name]))
+        if ls is None:
+            parts.append((name, None))
+        else:
+            rel = ls.get("artifact_path")
+            on_disk = None
+            if direct:
+                if ws.is_partitioned(ls):
+                    chunk_files = ws.manifest_files(ls)
+                    on_disk = [(f["file"], f["file"] in stored, (ws.project.root / f["file"]).is_file()) for f in chunk_files]
+                elif rel:
+                    on_disk = (rel in stored, (ws.project.root / rel).is_file())
+            parts.append((
+                name,
+                ls.get("id"),
+                ls.get("artifact_id"),
+                ls.get("version"),
+                ls.get("kind"),
+                on_disk,
+            ))
+        if ws.graph.effective_params(name):
+            hist = ws.store.history(name, HISTORY_VIEW_LIMIT, until=until)
+            parts.append((
+                f"{name}__runs",
+                [(r.get("id"), r.get("artifact_id"), r.get("version")) for r in hist],
+            ))
+    raw = json.dumps(parts, default=str, separators=(",", ":"))
+    return hashlib.blake2b(raw.encode(), digest_size=16).hexdigest()
 
 
 def _allowed_paths(con: Any) -> list[str]:

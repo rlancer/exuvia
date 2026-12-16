@@ -537,7 +537,7 @@ def test_browser_auth_rejects_unknown_modes(tmp_path, monkeypatch):
         create_hub_app(tmp_path / "hub", template(tmp_path))
 
 
-def test_export_carries_a_multi_output_but_not_its_extracted_parts(tmp_path, hub):
+def test_export_carries_a_multi_output_manifest_and_parts(tmp_path, hub):
     hub.post("/api/projects", json={"id": "mo", "name": "Multi"})
     hub.put(
         "/p/mo/api/nodes/fit",
@@ -548,16 +548,18 @@ def test_export_carries_a_multi_output_but_not_its_extracted_parts(tmp_path, hub
         },
     )
     assert hub.post("/p/mo/api/nodes/fit/run", json={"wait": 60}).json()["ok"]
-    assert hub.get("/p/mo/api/nodes/fit/data", params={"part": "preds"}).json()["total"] == 2  # extracts preds
-    assert any((tmp_path / "hub" / "mo" / ".exuvia" / "parts").rglob("preds.parquet"))
+    assert hub.get("/p/mo/api/nodes/fit/data", params={"part": "preds"}).json()["total"] == 2
+    assert not (tmp_path / "hub" / "mo" / ".exuvia" / "parts").exists()
     blob = hub.get("/api/hub/export").content
     with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as tar:
         names = tar.getnames()
-    assert any(n.startswith("mo/.exuvia/artifacts/fit/") and n.endswith(".zip") for n in names)
+    assert any(n.startswith("mo/.exuvia/artifacts/fit/") and n.endswith(".manifest.json") for n in names)
+    assert any(n.startswith("mo/.exuvia/artifacts/fit/parts/") and n.endswith(".parquet") for n in names)
     assert not any("/.exuvia/parts/" in n for n in names)
     with TestClient(create_hub_app(tmp_path / "elsewhere")) as fresh:
         assert fresh.post("/api/hub/import", content=blob).json()["ok"]
         assert fresh.get("/p/mo/api/nodes/fit/data", params={"part": "metrics"}).json()["value"] == {"r2": 0.5}
+        assert fresh.get("/p/mo/api/nodes/fit/data", params={"part": "preds"}).json()["total"] == 2
 
 
 def test_the_admin_page_and_its_settings(tmp_path, monkeypatch):
@@ -640,7 +642,6 @@ def test_compose_passes_storage_db_and_secrets_env():
         "EXUVIA_S3_REGION",
         "EXUVIA_S3_ADDRESSING",
         "EXUVIA_S3_SIGNING",
-        "EXUVIA_ARTIFACT_CACHE_MB",
         "AWS_ACCESS_KEY_ID",
         "AWS_SECRET_ACCESS_KEY",
         "AWS_SESSION_TOKEN",

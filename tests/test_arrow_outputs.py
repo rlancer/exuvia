@@ -4,7 +4,6 @@ has no plain nullable integer, and would have stored an int16 column with a
 null as float64."""
 
 import datetime as dt
-import io
 from decimal import Decimal
 
 import pandas as pd
@@ -72,10 +71,9 @@ def test_the_same_table_through_save_artifact_and_as_a_part(tmp_path):
         "name": "t", "type": "table", "rows": 2,
         "columns": [{"name": "small", "type": "int16"}, {"name": "amount", "type": "decimal128(10, 2)"}],
     }
-    import zipfile
-
-    with zipfile.ZipFile(multi["artifact_path"]) as z:
-        part = pq.read_table(io.BytesIO(z.read("t.parquet")))
+    manifest = runner.read_manifest(multi["artifact_path"])
+    t_entry = next(e for e in manifest["parts"] if e["name"] == "t")
+    part = pq.read_table(runner.manifest_part_path(multi["artifact_path"], t_entry))
     assert part.schema.field("amount").type == pa.decimal128(10, 2) and part.column("small").to_pylist() == [1, None]
 
     # A record batch and a lone array are tables too; the array is column "0", as pandas names it.
