@@ -147,6 +147,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         # outside a group. Set by Hub.get; read for every run.
         self.inherited_env: Callable[[], dict[str, Any] | None] | None = None
         self.connection: Callable[[str], tuple[str, str] | None] | None = None
+        self.resources: Any = None
+        self.source_pool: Any = None
         # On a hub: told when the code or its tags change (backup.py's
         # note_saved; Hub.get sets it). Called from any thread.
         self.code_saved: Callable[[], None] | None = None
@@ -1552,7 +1554,10 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 if node.connection:
                     from .sources import read_source
 
-                    res = await asyncio.to_thread(read_source, self.connection, node.connection, req, node_log)
+                    res = await asyncio.to_thread(
+                        read_source, self.connection, node.connection, req, node_log,
+                        self.source_pool, project=self.project_id,
+                    )
                 elif node.runs_on:
                     res = await asyncio.to_thread(self._on_runner, node, req, node_log)
                 else:

@@ -985,10 +985,12 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "in run logs. `readable: false` marks a secret this server cannot decrypt, which nodes do not get "
             "until a person enters it again. `source` says where each comes from: `project` (the project's own), "
             "`group` (inherited from the hub group the project is in, named in `group`) or `hub` (set by the "
-            "hub's admins for every project on it); a project variable wins over its group's of the same name "
-            "(`overrides_group`), and both over the hub's (`overrides_hub`). People set them in the workbench's "
-            "Settings tab (Environment), on the group's page or (admins) on the hub's page; you cannot set them. Check here "
-            "for the name of an API key or setting before writing a node that reads one."
+            "hub's admins for every project on it, or granted to this project); a project variable wins over its "
+            "group's of the same name (`overrides_group`), and both over the hub's (`overrides_hub`). People set "
+            "them in the workbench's Settings tab (Environment), on the group's page or (admins) on the hub's "
+            "page; you cannot set them. Check here for the name of an API key or setting before writing a node "
+            "that reads one. For hub-managed database connections and restricted secrets (including ones not "
+            "yet granted to this project), call list_resources."
         ),
         "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
@@ -997,12 +999,13 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "read_only": False,
         "handler": "_tool_request_secret",
         "description": (
-            "Ask the user to set an API key, token or other secret a node needs, without it passing through "
+            "Ask the user to set a project API key, token or other secret a node needs, without it passing through "
             "you: give only the variable's name and why. They enter the value themselves (the workbench's "
             "Settings tab, or `exuvia env set` in their own terminal) and it is stored encrypted. The result says "
             "whether it is set, and otherwise how they set it (a link, a command): pass that on. Never ask for the "
             "value, write one into a file or command, or run `exuvia env set` yourself. list_env shows when it "
-            "is set; then run the node."
+            "is set; then run the node. To request access to an existing hub secret or database connection from "
+            "a hub admin instead, check list_resources and call request_resource."
         ),
         "input_schema": {
             "type": "object",
@@ -1011,6 +1014,56 @@ TOOL_SPECS: list[dict[str, Any]] = [
                 "reason": {"type": "string", "description": "one line for the user: what needs it"},
             },
             "required": ["name", "reason"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "list_resources",
+        "read_only": True,
+        "editor_only": True,
+        "handler": "_tool_list_resources",
+        "description": (
+            "The hub's restricted secrets and PostgreSQL/Oracle database connections for this project: each "
+            "resource's `id`, `name`, `kind` (`secret`, `postgres`, `oracle`) and access `status` (`granted`, "
+            "`pending` or null when not yet requested). Never returns secret values, connection strings or "
+            "other projects' requests. Project editors only. Call request_resource to ask a hub admin for "
+            "access to one that is not granted yet."
+        ),
+        "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "request_resource",
+        "read_only": False,
+        "handler": "_tool_request_resource",
+        "description": (
+            "Request access for this project to a hub secret or database connection listed by list_resources. "
+            "A hub admin approves or dismisses the request in Admin → Secrets and databases; editors can view "
+            "pending and granted states in Settings → Environment (the returned `workbench` link). Idempotent "
+            "when a request is already pending or access is already granted. Project editors only."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "the hub resource's name (or id), as list_resources shows it"},
+            },
+            "required": ["name"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "withdraw_resource_request",
+        "read_only": False,
+        "handler": "_tool_withdraw_resource_request",
+        "description": (
+            "Withdraw a pending access request for a hub secret or database connection on this project. "
+            "Never revokes an existing grant (only a hub admin can revoke access). Project editors only."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "the hub resource's name (or id), as list_resources shows it"},
+            },
+            "required": ["name"],
             "additionalProperties": False,
         },
     },
@@ -1135,6 +1188,9 @@ _SPECS = {t["name"]: t for t in TOOL_SPECS}
 # What a model and an MCP client see of each tool.
 TOOLS: list[dict[str, Any]] = [{k: t[k] for k in ("name", "description", "input_schema")} for t in TOOL_SPECS]
 READ_TOOLS = frozenset(t["name"] for t in TOOL_SPECS if t["read_only"])
+# Read-only tools a project viewer may call (excludes editor-only reads like list_resources).
+VIEWER_TOOLS = frozenset(t["name"] for t in TOOL_SPECS if t["read_only"] and not t.get("editor_only"))
+RESOURCE_TOOLS = frozenset({"list_resources", "request_resource", "withdraw_resource_request"})
 # The tools that ask for packages: with EXUVIA_AGENT_PACKAGES=off they can only
 # be refused, so they are not offered (switched_off).
 PACKAGE_REQUEST_TOOLS = frozenset({"request_packages", "add_view_packages"})
@@ -1414,11 +1470,11 @@ SYSTEM = """You are the agent inside exuvia, a DAG workbench for analysts and da
 - Several outputs from one node: when one step yields several results of different shapes (a fit's predictions, coefficients and metrics; an API call that returns two tables), return a dict, dataclass or pydantic model of them, e.g. `return {"preds": preds_df, "coefs": coefs_df, "metrics": {"r2": r2}}`: lowercase identifier names, each table a table output and anything else JSON. SQL reads one as `<node>.<name>` (`select * from fit.coefs`); a Python parameter `fit` gets a dict of them, or the dataclass / pydantic model itself when annotated with it (`def report(fit: FitResult)`, the class in a `lib/` helper; table fields annotated with `duckdb.DuckDBPyRelation` / `pyarrow.dataset.Dataset` / `polars.LazyFrame` stay lazy; a JSON output can be typed the same way). Prefer separate nodes when the results do not come from one expensive step.
 - Decorator keywords (literals only): `schedule="<cron>"` (local time) · `cascade=False` (don't re-run when an upstream output changes; default True) · `chart={...}` (a Vega-Lite spec WITHOUT `data`: the UI supplies the output rows) · `tags=[...]` · `retries=N` (0-10, for flaky sources such as APIs) with `retry_delay=<seconds>` (default 30, doubling) · `overlap="skip"` (drop a scheduled fire while the node is still running; default "queue": run it after) · `timeout=<seconds>` (an attempt that takes longer fails, then retries; default the server's EXUVIA_RUN_TIMEOUT, 1800; set it on nodes reading something that can hang, such as an external database) · `live=True` or `live=<seconds>` (re-run whenever a view reading it opens, or only when its output is older than that; the view shows the last output meanwhile; for data worth fetching whenever someone looks, such as quotes) · `partition_by="<column>"` (for data that grows each run, such as daily prices: a run returns rows for one or many values of the column, they replace those partitions and the rest are kept; `exuvia.partitions()` lists the values stored, [] on a first run or full refresh, so fetch only what is new; downstream reads the whole history; as_of doesn't split its output, but it is stale for an as_of it never ran for, so a past day or a backfill fills those days; rebuild it with run_node full_refresh) · `key=["date", "ticker"]` (the columns that identify a row: a null or a repeated key fails the run and the previous output stays; declare it on every table with a natural key; on a partitioned node it holds across all partitions) · `on_duplicate="last"` (with key: keep the last of a repeated key instead of failing, only for sources known to resend rows) · `merge=True` (partitioned, with key, for sources that send part of a day at a time: rows update or insert by key and stored rows stay; nothing is ever removed, so deletes and re-dated rows need full_refresh) · `push=True` (the output is uploaded from another machine that alone has the data, with `exuvia push`, or `exuvia.push_many` for several related push nodes, then one cascade; no upstream nodes, no schedule, never runs here: run_node refuses it) · `publish="<destination>:<table>"` (after each new output, write it to that table in a lake or warehouse; the destination is set up by name in exuvia.json `destinations` or by the server, with its credentials: never put them in a node; a partitioned node sends only the partitions whose rows changed, any other node replaces the whole table; a node whose output is split by run parameters can't publish unless it is partitioned) · `runs_on="<label>"` (runs on a person's own machine, such as a desktop logged in to a licensed data terminal, through `exuvia runner --label <label>`; no upstream nodes, not live, only the variables its code names; a new or changed one fails with "exuvia runner approve" until that person approves its code there: tell the user).
 - SQL node (`.sql`): DuckDB SQL reading upstream nodes by name as tables — lazy, streaming straight from and to Parquet with no pandas in memory (prefer SQL nodes for joins, filters and aggregations over large tables). The first `--` lines are its description; settings are header lines: `-- schedule: <cron>`, `-- cascade: false`, `-- chart: {json}`, `-- retries: 2`, `-- retry_delay: 60`, `-- overlap: skip`, `-- timeout: 300`, `-- live: true` (or seconds), `-- partition_by: date` (then `$last_partition` is the newest stored value, or NULL), `-- key: date, ticker`, `-- on_duplicate: last`, `-- merge: true`, `-- runs_on: desk`, `-- publish: lake:options.ohlc`. `-- attach: crm = postgres:dbname=crm host=db password=${CRM_PASSWORD}` (repeatable) attaches anything DuckDB can attach, read-only, under that name before the SQL runs: a path or URL (`.duckdb`, `.db`, `s3://...`), `postgres:`, `mysql:`, `sqlite:`, `ducklake:` or `md:` strings, or `'<target>' (TYPE iceberg, ENDPOINT '...')` with ATTACH's options; or a connector by name (`lake = lobster`, or `lib.<module>` defining CONNECTOR). `${NAME}` is a project variable or secret, filled in at run time: never write a password into the node. Read its tables as `<name>.<schema>.<table>`; they are never mistaken for nodes. Use it for data in another database instead of copying it in a Python node.
-- For a PostgreSQL or Oracle connection granted by a hub admin, start a SQL source node with `-- connection: warehouse` (use the granted name). The hub sends one SELECT or WITH query in the database's dialect. Filter and aggregate there before transfer. Use a downstream DuckDB node for joins to other nodes or project parameters. An editor can request access in Settings → Environment. Never ask for the database password.
+- For a PostgreSQL or Oracle connection granted by a hub admin, start a SQL source node with `-- connection: warehouse` (use the granted name). The hub sends one SELECT or WITH query in the database's dialect. Filter and aggregate there before transfer. Use a downstream DuckDB node for joins to other nodes or project parameters. Call list_resources to see hub secrets and databases and their access status (`granted`, `pending` or null); call request_resource (or withdraw_resource_request) to ask a hub admin for access, or direct an editor to Settings → Environment. Never ask for the database password.
 - Run parameters make results reproducible over time. A project declares them (see "Run parameters" below; add one with define_param). A node that reads one must declare it: `@exuvia.node(params=["as_of"])` then `exuvia.param("as_of")` (dates arrive as "YYYY-MM-DD" strings); in SQL, `-- params: as_of` then `$as_of`. A node's output is stored per value of the parameters it or its upstream nodes declare, so each date has its own output and history, and nodes without parameters are computed once and shared. A node that reads `as_of` must compute "as of that date": filter source data to rows known on or before it, and never call "now"/"today" yourself.
 - Outputs are content-hashed. Unchanged output stops a cascade. Each node runs in its own subprocess with the project root as the working directory and on sys.path.
 - Shared helpers: code several nodes need (a formula, a cleaning step) goes in a module under `lib/` (write_file: `lib/stats.py`, or a package such as `lib/vol/surface.py`, no `__init__.py` needed), imported plainly: `from lib.stats import weighted_corr`. Helpers are Python only and are not nodes. A node's code hash covers every helper it imports, directly or through others (not importlib or `__import__`), so editing one makes those nodes stale: re-run the `used_by` that write_file returns.
-- Secrets and settings are environment variables: `os.environ["NAME"]`; never hardcode a credential or copy a key into a file. list_env shows the project's variables. When a node needs one that is missing, read it by a clear name (e.g. `FRED_API_KEY`) and call request_secret: the user enters the value themselves and it never passes through you. Never ask them to paste a secret into the chat.
+- Secrets and settings are environment variables: `os.environ["NAME"]`; never hardcode a credential or copy a key into a file. list_env shows the project's variables and list_resources shows hub-managed secrets and database connections. When a hub secret already exists in list_resources, call request_resource instead of request_secret. When a node needs a new project secret, read it by a clear name (e.g. `FRED_API_KEY`) and call request_secret: the user enters the value themselves and it never passes through you. Never ask them to paste a secret into the chat.
 - A Python node can ask a model for text: `from exuvia import llm`, then `llm.complete(prompt, system=...)`, with `model="..."` to pick the model for that call. The node's own `ANTHROPIC_API_KEY` or `OPENROUTER_API_KEY` (a project, group or hub variable) picks the provider, never the server's; without one it uses the keyless endpoint the host gives nodes, if any (`EXUVIA_NODE_LLM_BASE_URL`, which needs `model=` unless the host also set `EXUVIA_NODE_LLM_MODEL`). It raises `LLMError` without either or on an empty or cut-off answer. A re-run can word it differently, so compute every number in code.
 
 ## Example Python node
@@ -2188,6 +2244,86 @@ class Agent:
                 "call list_env to see when it is set, then run the node."
             )
         return True, json.dumps(res), {}
+
+    @staticmethod
+    def _resource_usage(item: dict[str, Any]) -> str:
+        if item["kind"] == "secret":
+            return f"Nodes read it with os.environ[{item['name']!r}]."
+        return f"Start a SQL source node with `-- connection: {item['name']}`."
+
+    def _resource_row(self, target: str) -> tuple[dict[str, Any] | None, str | None]:
+        ws = self.ws
+        if ws.resources is None or not ws.project_id:
+            return None, "Hub secrets and databases are only available on a hub."
+        needle = target.strip()
+        if not needle:
+            return None, "INVALID_INPUT: `name` is required"
+        rows = ws.resources.catalog(ws.project_id)
+        row = next((r for r in rows if r["name"] == needle), None) or next((r for r in rows if r["id"] == needle), None)
+        if row is None:
+            return None, f"no hub resource named {needle}: list_resources shows them"
+        return {k: row[k] for k in ("id", "name", "kind", "status")}, None
+
+    def _tool_list_resources(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
+        ws = self.ws
+        if ws.resources is None or not ws.project_id:
+            return True, json.dumps({"resources": [], "message": "Hub secrets and databases are only available on a hub."}), {}
+        rows = [{k: r[k] for k in ("id", "name", "kind", "status")} for r in ws.resources.catalog(ws.project_id)]
+        return True, json.dumps({"resources": rows}), {}
+
+    def _tool_request_resource(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
+        from . import auth
+
+        ws = self.ws
+        row, err = self._resource_row(args["name"])
+        if err or row is None:
+            return False, err or "no such hub resource", {}
+        if row["status"] == "granted":
+            msg = f"This project already has access to {row['name']} ({row['kind']}). {self._resource_usage(row)}"
+            return True, json.dumps({**row, "message": msg}), {}
+        if row["status"] == "pending":
+            msg = (
+                f"Access to {row['name']} ({row['kind']}) is already pending approval by a hub admin. "
+                "Track it in Settings → Environment."
+            )
+            return True, json.dumps({**row, "already_pending": True, "message": msg}), {}
+        try:
+            ws.resources.access(row["id"], ws.project_id, "pending", auth.current_id())
+        except ValueError as e:
+            return False, str(e), {}
+        after, err = self._resource_row(row["id"])
+        if err or after is None:
+            return False, err or "no such hub resource", {}
+        if after["status"] == "granted":
+            msg = f"This project already has access to {after['name']} ({after['kind']}). {self._resource_usage(after)}"
+        else:
+            msg = (
+                f"Requested access to {after['name']} ({after['kind']}). A hub admin approves it in "
+                "Admin → Secrets and databases; editors can track it in Settings → Environment."
+            )
+        return True, json.dumps({**after, "message": msg}), {}
+
+    def _tool_withdraw_resource_request(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
+        ws = self.ws
+        row, err = self._resource_row(args["name"])
+        if err or row is None:
+            return False, err or "no such hub resource", {}
+        before = row["status"]
+        ws.resources.remove(row["id"], ws.project_id, "pending")
+        after, err = self._resource_row(row["id"])
+        if err or after is None:
+            return False, err or "no such hub resource", {}
+        if after["status"] == "granted":
+            msg = (
+                f"Access to {after['name']} is already granted; the grant was not changed "
+                "(only a hub admin can revoke access)."
+            )
+            return True, json.dumps({**after, "withdrawn": False, "message": msg}), {}
+        if before == "pending":
+            msg = f"Withdrew the pending access request for {after['name']}."
+            return True, json.dumps({**after, "withdrawn": True, "message": msg}), {}
+        msg = f"There is no pending access request for {after['name']}."
+        return True, json.dumps({**after, "withdrawn": False, "message": msg}), {}
 
     async def _tool_request_packages(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
         ws = self.ws

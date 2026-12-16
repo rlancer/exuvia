@@ -40,7 +40,7 @@ from .apphosts import AppStore, apps_config
 from .backup import Backup, BackupStore
 from .mirrors import Mirrors, enabled as mirrors_enabled
 from .datakeys import DataKeyStore
-from .agent import READ_TOOLS, Agent
+from .agent import VIEWER_TOOLS, Agent
 from .project import NODE_NAME
 from .runners import Broker
 from .routes_agent_mcp import _agent_mcp_routes, _open_agent_mcp
@@ -386,7 +386,7 @@ def _needed_role(request: Request) -> str:
     if _READ_POSTS.match(rest) or _VIEW_REFRESH.match(rest):
         return "viewer"
     tool = _TOOL_POST.match(rest)
-    if tool and tool.group(1) in READ_TOOLS:
+    if tool and tool.group(1) in VIEWER_TOOLS:
         return "viewer"
     return "editor"
 

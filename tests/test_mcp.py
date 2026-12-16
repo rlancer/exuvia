@@ -925,3 +925,134 @@ def test_backends_share_one_tool_call_layer(served):
     assert not missing.ok and missing.unreachable and missing.text.startswith("could not reach exuvia")
     assert isinstance(live, Unreachable)  # toolcli: not this install's list when the server is down
     assert {t["name"] for t in fallback} == {"guide"} | {t["name"] for t in TOOLS}  # the stdio relay still starts
+
+
+# -- hub resources over MCP (#549) --------------------------------------------
+
+
+def test_mcp_editor_lists_requests_and_withdraws_hub_resources(tmp_path, monkeypatch):
+    """Editors discover hub secrets and databases, see pending/granted states
+    with the project settings link, and request or withdraw access without
+    ever seeing values, connection strings or other projects' requests;
+    viewers are denied on every endpoint and approvals stay admin-only."""
+    from exuvia.server import create_hub_app
+
+    monkeypatch.setenv("EXUVIA_AUTH", "headers")
+    monkeypatch.setenv("EXUVIA_ADMINS", "admin")
+    monkeypatch.setenv("EXUVIA_PUBLIC_URL", "https://hub.example.com")
+
+    admin = {"X-Forwarded-User": "admin", "X-Forwarded-Email": "admin@example.com"}
+    editor = {"X-Forwarded-User": "alice", "X-Forwarded-Email": "alice@example.com"}
+    viewer = {"X-Forwarded-User": "bob", "X-Forwarded-Email": "bob@example.com"}
+    other = {"X-Forwarded-User": "carol", "X-Forwarded-Email": "carol@example.com"}
+
+    with TestClient(create_hub_app(tmp_path / "hub")) as hub:
+        # Admin creates a secret and a PostgreSQL connection.
+        r1 = hub.post("/api/admin/resources", json={
+            "name": "SERVICE_TOKEN", "kind": "secret", "value": "super-secret-value",
+        }, headers=admin)
+        assert r1.status_code == 200
+        r2 = hub.post("/api/admin/resources", json={
+            "name": "warehouse", "kind": "postgres", "value": "postgresql://reader:dbpass@db.internal/sales",
+        }, headers=admin)
+        assert r2.status_code == 200
+        by_name = {r["name"]: r["id"] for r in r2.json()}
+
+        # Alice creates project `a` (private, Bob is viewer); Carol creates `b` and requests `warehouse`.
+        assert hub.post("/api/projects", json={"id": "a", "access": "private"}, headers=editor).status_code == 200
+        assert hub.put("/api/projects/a/sharing/people", json={"email": "bob@example.com", "role": "viewer"}, headers=editor).status_code == 200
+        assert hub.post("/api/projects", json={"id": "b", "access": "private"}, headers=other).status_code == 200
+        assert hub.put(f"/api/projects/b/resources/{by_name['warehouse']}/request", headers=other).status_code == 200
+
+        # Editor sees resource tools on /p/a/mcp (readOnlyHint only on list_resources; no admin tools).
+        listed_tools = {t["name"]: t for t in rpc(hub, "/p/a/mcp", "tools/list", {}, headers=editor, token=None)["tools"]}
+        assert {"list_resources", "request_resource", "withdraw_resource_request"} <= set(listed_tools)
+        assert listed_tools["list_resources"]["annotations"]["readOnlyHint"] is True
+        assert listed_tools["request_resource"]["annotations"]["readOnlyHint"] is False
+        assert listed_tools["withdraw_resource_request"]["annotations"]["readOnlyHint"] is False
+        assert not any("grant" in n or "approve" in n for n in listed_tools)
+
+        # Editor lists resources: sees names, kinds, null status, settings link; never secrets/URLs/other projects.
+        raw_list = rpc(hub, "/p/a/mcp", "tools/call", {"name": "list_resources", "arguments": {}}, headers=editor, token=None)
+        assert not raw_list.get("isError"), raw_list
+        list_text = "".join(c["text"] for c in raw_list["content"])
+        for sensitive in ("super-secret-value", "dbpass", "db.internal", "carol", '"b"'):
+            assert sensitive not in list_text
+        catalog = json.loads(list_text)
+        assert catalog["workbench"] == "https://hub.example.com/p/a/#env"
+        assert [(r["name"], r["kind"], r["status"]) for r in catalog["resources"]] == [
+            ("SERVICE_TOKEN", "secret", None),
+            ("warehouse", "postgres", None),
+        ]
+
+        # Editor requests access, then sends a duplicate request (idempotent).
+        req1 = mcp_call(hub, "/p/a/mcp", "request_resource", {"name": "warehouse"}, headers=editor, token=None)
+        assert req1["status"] == "pending" and req1["workbench"] == "https://hub.example.com/p/a/#env"
+        assert "https://hub.example.com/p/a/#env" in req1["message"]
+        req2 = mcp_call(hub, "/p/a/mcp", "request_resource", {"name": "warehouse"}, headers=editor, token=None)
+        assert req2["status"] == "pending" and req2.get("already_pending") is True
+
+        # list_resources shows pending state.
+        after_req = mcp_call(hub, "/p/a/mcp", "list_resources", {}, headers=editor, token=None)
+        assert {r["name"]: r["status"] for r in after_req["resources"]} == {"SERVICE_TOKEN": None, "warehouse": "pending"}
+
+        # Editor withdraws pending request, then withdraws again (no-op).
+        wd1 = mcp_call(hub, "/p/a/mcp", "withdraw_resource_request", {"name": "warehouse"}, headers=editor, token=None)
+        assert wd1["status"] is None and wd1["withdrawn"] is True and wd1["workbench"] == "https://hub.example.com/p/a/#env"
+        wd2 = mcp_call(hub, "/p/a/mcp", "withdraw_resource_request", {"name": "warehouse"}, headers=editor, token=None)
+        assert wd2["status"] is None and wd2["withdrawn"] is False
+
+        # Re-request via hub /mcp (list_resources needs no confirm_project; request_resource does).
+        hub_list = mcp_call(hub, "/mcp", "list_resources", {"project": "a"}, headers=editor, token=None)
+        assert hub_list["workbench"] == "https://hub.example.com/p/a/#env"
+        unconf = rpc(hub, "/mcp", "tools/call", {"name": "request_resource", "arguments": {"project": "a", "name": "warehouse"}}, headers=editor, token=None)
+        assert unconf.get("isError") and "CONFIRM_PROJECT" in unconf["content"][0]["text"]
+        mcp_call(hub, "/mcp", "confirm_project", {"project": "a"}, headers=editor, token=None)
+        hub_req = mcp_call(hub, "/mcp", "request_resource", {"project": "a", "name": "warehouse"}, headers=editor, token=None)
+        assert hub_req["status"] == "pending" and hub_req["workbench"] == "https://hub.example.com/p/a/#env"
+
+        # Non-admin editor cannot approve via admin API; admin approves the grant.
+        assert hub.put(f"/api/admin/resources/{by_name['warehouse']}/grants/a", headers=editor).status_code == 403
+        assert hub.put(f"/api/admin/resources/{by_name['warehouse']}/grants/a", headers=admin).status_code == 200
+
+        # Editor sees granted state; duplicate request and withdrawal after grant never demote or revoke it.
+        granted_list = mcp_call(hub, "/p/a/mcp", "list_resources", {}, headers=editor, token=None)
+        assert {r["name"]: r["status"] for r in granted_list["resources"]} == {"SERVICE_TOKEN": None, "warehouse": "granted"}
+        dup_after = mcp_call(hub, "/p/a/mcp", "request_resource", {"name": "warehouse"}, headers=editor, token=None)
+        assert dup_after["status"] == "granted" and "-- connection: warehouse" in dup_after["message"]
+        wd_after = mcp_call(hub, "/p/a/mcp", "withdraw_resource_request", {"name": "warehouse"}, headers=editor, token=None)
+        assert wd_after["status"] == "granted" and wd_after["withdrawn"] is False
+        assert "admin" in wd_after["message"]
+
+        # Unknown resource returns an actionable tool error.
+        missing = rpc(hub, "/p/a/mcp", "tools/call", {"name": "request_resource", "arguments": {"name": "nope"}}, headers=editor, token=None)
+        assert missing.get("isError") and "list_resources" in missing["content"][0]["text"]
+
+        # Viewer is denied: tools hidden on /p/a/mcp, and direct calls refused on /p/a/mcp, /mcp, and HTTP tool API.
+        viewer_tools = {t["name"] for t in rpc(hub, "/p/a/mcp", "tools/list", {}, headers=viewer, token=None)["tools"]}
+        assert not ({"list_resources", "request_resource", "withdraw_resource_request"} & viewer_tools)
+        for tool, args in [
+            ("list_resources", {}),
+            ("request_resource", {"name": "warehouse"}),
+            ("withdraw_resource_request", {"name": "warehouse"}),
+        ]:
+            r_proj = rpc(hub, "/p/a/mcp", "tools/call", {"name": tool, "arguments": args}, headers=viewer, token=None)
+            assert r_proj.get("isError") and "PERMISSION" in r_proj["content"][0]["text"], tool
+            r_hub = rpc(hub, "/mcp", "tools/call", {"name": tool, "arguments": {"project": "a", **args}}, headers=viewer, token=None)
+            assert r_hub.get("isError") and "PERMISSION" in r_hub["content"][0]["text"], tool
+            assert hub.post(f"/p/a/api/tools/{tool}", json=args, headers=viewer).status_code == 403, tool
+
+
+def test_mcp_resource_tools_on_standalone_project(tmp_path):
+    """Outside a hub, list_resources returns an empty list and request/withdraw say hub-only."""
+    from exuvia.mcp_server import resource_links
+
+    with TestClient(create_app(project(tmp_path))) as client:
+        listed = mcp_call(client, "/mcp", "list_resources", {}, token=None)
+        assert listed["resources"] == []
+        req = rpc(client, "/mcp", "tools/call", {"name": "request_resource", "arguments": {"name": "warehouse"}}, token=None)
+        assert req.get("isError") and "hub" in req["content"][0]["text"].lower()
+    enriched = json.loads(resource_links(json.dumps({"resources": [], "message": "Done."}), "https://hub.example/p/a/"))
+    assert enriched["workbench"] == "https://hub.example/p/a/#env"
+    assert "https://hub.example/p/a/#env" in enriched["message"]
+

@@ -219,3 +219,181 @@ def test_live_arrow_source(tmp_path, kind):
         assert ws.store.last_success("report", "")["rows"] == 0
         assert client.delete(grant).status_code == 200
         assert not run(client, sql)["ok"]
+
+
+def test_source_pool_warms_cancels_and_closes(tmp_path):
+    import time
+
+    pool = sources.SourcePool(size=1)
+    try:
+        pool.start()
+        deadline = time.monotonic() + 10
+        while pool.idle() < 1 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert pool.idle() == 1
+        (tmp_path / "orders.sql").write_text("-- connection: sales\nselect 1")
+        req = ExecRequest("test", "orders", "sql", "orders.sql", tmp_path, tmp_path / "out", timeout=0.00001)
+        res = sources.read_source(lambda _n: ("postgres", "postgresql://unused.invalid"), "sales", req, pool=pool)
+        assert not res.ok and "timed out" in res.error
+        req.cancelled = lambda: True
+        assert sources.read_source(lambda _n: ("postgres", "postgresql://unused.invalid"), "sales", req, pool=pool).error == "cancelled"
+        assert not list(req.out_dir.iterdir())
+    finally:
+        pool.close()
+    assert pool.idle() == 0 and pool.session_count() == 0
+
+
+@pytest.mark.skipif(not PG, reason="needs EXUVIA_TEST_POSTGRES_URL")
+def test_live_postgres_warm_fresh_sessions_and_zero_copy(tmp_path, monkeypatch):
+    import time
+    import pyarrow.parquet as pq
+
+    monkeypatch.delenv("EXUVIA_SOURCE_REUSE_SESSIONS", raising=False)
+    pool = sources.SourcePool(size=1)
+    try:
+        pool.start()
+        deadline = time.monotonic() + 10
+        while pool.idle() < 1 and time.monotonic() < deadline:
+            time.sleep(0.05)
+
+        (tmp_path / "pid.sql").write_text(
+            "-- connection: warehouse\nselect pg_backend_pid() as pid, current_setting('transaction_read_only') as ro"
+        )
+        req = ExecRequest("test", "pid", "sql", "pid.sql", tmp_path, tmp_path / "out")
+        r1 = sources.read_source(lambda _n: ("postgres", PG), "warehouse", req, pool=pool, project="a")
+        r2 = sources.read_source(lambda _n: ("postgres", PG), "warehouse", req, pool=pool, project="a")
+        assert r1.ok and r2.ok, (r1.error, r2.error)
+        t1 = pq.read_table(r1.artifact_path)
+        t2 = pq.read_table(r2.artifact_path)
+        assert t1["ro"][0].as_py() == "on" and t2["ro"][0].as_py() == "on"
+        # Default mode: every attempt gets a fresh PostgreSQL session.
+        assert t1["pid"][0].as_py() != t2["pid"][0].as_py()
+        assert pool.session_count() == 0
+    finally:
+        pool.close()
+
+    # Zero-copy Arrow streaming: driver batch buffers reach ParquetWriter.write_batch untouched.
+    import adbc_driver_manager
+    import adbc_driver_postgresql
+    import pyarrow as pa
+    from exuvia.runner import save_artifact
+
+    orig_write_batch = pq.ParquetWriter.write_batch
+    writer_bufs, driver_bufs = [], []
+
+    def spy_write_batch(self, batch, *a, **kw):
+        for col in batch.columns:
+            for buf in col.buffers():
+                if buf is not None and buf.size > 0:
+                    writer_bufs.append((buf.address, buf.size))
+        return orig_write_batch(self, batch, *a, **kw)
+
+    monkeypatch.setattr(pq.ParquetWriter, "write_batch", spy_write_batch)
+    db = adbc_driver_postgresql.connect(PG)
+    conn = adbc_driver_manager.AdbcConnection(db)
+    try:
+        sources._pg_exec(conn, "BEGIN TRANSACTION READ ONLY")
+        with adbc_driver_manager.AdbcStatement(conn) as stmt:
+            stmt.set_sql_query("SELECT i, i::text AS s FROM generate_series(1, 65537) AS g(i)")
+            stream, _ = stmt.execute_query()
+            with pa.RecordBatchReader._import_from_c(stream.address) as raw:
+                def tap():
+                    for b in raw:
+                        for col in b.columns:
+                            for buf in col.buffers():
+                                if buf is not None and buf.size > 0:
+                                    driver_bufs.append((buf.address, buf.size))
+                        yield b
+                tapped = pa.RecordBatchReader.from_batches(raw.schema, tap())
+                saved = save_artifact(sources._typed(tapped, []), tmp_path / "zc")
+        assert saved["rows"] == 65537 and driver_bufs and driver_bufs == writer_bufs
+    finally:
+        conn.close()
+        db.close()
+
+
+@pytest.mark.skipif(not PG, reason="needs EXUVIA_TEST_POSTGRES_URL")
+def test_live_postgres_opt_in_session_reuse_isolation_and_invalidation(tmp_path, monkeypatch):
+    import time
+    import pyarrow.parquet as pq
+
+    monkeypatch.setenv("EXUVIA_SOURCE_REUSE_SESSIONS", "1")
+    monkeypatch.setenv("EXUVIA_SOURCE_WARM_READERS", "1")
+
+    def run_in(client, project_id, sql, timeout=None):
+        header = "-- connection: warehouse\n" + (f"-- timeout: {timeout}\n" if timeout else "")
+        saved = client.put(f"/p/{project_id}/api/nodes/report", json={"kind": "sql", "source": header + sql})
+        assert saved.status_code == 200, saved.text
+        res = client.post(f"/p/{project_id}/api/nodes/report/run", json={"force": True, "wait": 60}).json()
+        if not res["ok"]:
+            return res, None
+        ws = client.app.state.hub._ctxs[project_id].ws
+        last = ws.store.last_success("report", "")
+        return res, pq.read_table(ws.project.root / last["artifact_path"]).to_pydict()
+
+    def wait_sessions(hub, count):
+        deadline = time.monotonic() + 5
+        while hub.source_pool.session_count() < count and time.monotonic() < deadline:
+            time.sleep(0.02)
+
+    with TestClient(create_hub_app(tmp_path)) as client:
+        hub = client.app.state.hub
+        client.post("/api/projects", json={"id": "a"})
+        client.post("/api/projects", json={"id": "b"})
+        rid = create(client, dict(kind="postgres", value=PG))
+        assert client.put(f"{ADMIN}/{rid}/grants/a").status_code == 200
+        assert client.put(f"{ADMIN}/{rid}/grants/b").status_code == 200
+
+        # Run 1 in project a mutates session-level GUC; run 2 reuses the same session after ROLLBACK + DISCARD ALL.
+        r1, d1 = run_in(client, "a", (
+            "select pg_backend_pid() as pid, current_setting('transaction_read_only') as ro, "
+            "set_config('application_name', 'leaked', false) as leaked"
+        ))
+        assert r1["ok"] and d1["ro"] == ["on"]
+        wait_sessions(hub, 1)
+        assert hub.source_pool.session_count() == 1
+
+        r2, d2 = run_in(client, "a", (
+            "select pg_backend_pid() as pid, current_setting('transaction_read_only') as ro, "
+            "current_setting('application_name') as app"
+        ))
+        assert r2["ok"] and d2["ro"] == ["on"]
+        assert d2["pid"] == d1["pid"]  # session reused
+        assert d2["app"] == [""]       # DISCARD ALL cleared session state
+
+        # Project b never shares project a's session.
+        wait_sessions(hub, 1)
+        rb, db_rows = run_in(client, "b", "select pg_backend_pid() as pid")
+        assert rb["ok"] and db_rows["pid"] != d1["pid"]
+        wait_sessions(hub, 2)
+
+        # Query error discards project a's session; next run gets a fresh backend pid.
+        r_err, _ = run_in(client, "a", "select 1 / 0 as x")
+        assert not r_err["ok"]
+        r3, d3 = run_in(client, "a", "select pg_backend_pid() as pid")
+        assert r3["ok"] and d3["pid"] != d1["pid"]
+        wait_sessions(hub, 2)
+
+        # Credential rotation invalidates all pooled sessions; next run opens a fresh session.
+        sep = "&" if "?" in PG else "?"
+        rotated = f"{PG}{sep}connect_timeout=15"
+        assert client.put(f"{ADMIN}/{rid}", json={"kind": "postgres", "value": rotated}).status_code == 200
+        assert hub.source_pool.session_count() == 0
+        r4, d4 = run_in(client, "a", "select pg_backend_pid() as pid")
+        assert r4["ok"] and d4["pid"] != d3["pid"]
+        wait_sessions(hub, 1)
+
+        # Timeout discards the session cleanly.
+        r_to, _ = run_in(client, "a", "select pg_sleep(10) as z", timeout=1)
+        assert not r_to["ok"] and "timed out" in r_to["error"]
+        assert hub.source_pool.session_count() == 0
+
+        # Re-establish a pooled session, then revoke project a's grant: session is dropped and next run fails.
+        r5, _ = run_in(client, "a", "select 1 as x")
+        assert r5["ok"]
+        wait_sessions(hub, 1)
+        assert client.delete(f"{ADMIN}/{rid}/grants/a").status_code == 200
+        assert hub.source_pool.session_count() == 0
+        r_revoked, _ = run_in(client, "a", "select 1 as x")
+        assert not r_revoked["ok"]
+

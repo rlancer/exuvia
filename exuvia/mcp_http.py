@@ -48,6 +48,7 @@ from .mcp_server import (
     made_project,
     needs_confirm,
     project_free,
+    resource_links,
     secret_request_links,
     tool_result,
     unconfirmed,
@@ -66,11 +67,11 @@ _role: contextvars.ContextVar[str | None] = contextvars.ContextVar("exuvia_mcp_r
 
 
 def _may(role: str | None, tool: str) -> bool:
-    """Whether ``role`` may call ``tool``: viewers only the read-only ones."""
-    from .agent import READ_TOOLS
+    """Whether ``role`` may call ``tool``: viewers only the viewer-allowed read-only ones."""
+    from .agent import VIEWER_TOOLS
     from .sharing import at_least
 
-    return tool in READ_TOOLS if not at_least(role, "editor") else True
+    return tool in VIEWER_TOOLS if not at_least(role, "editor") else True
 
 
 def _view_only(project: str | None) -> str:
@@ -107,12 +108,16 @@ class ProjectBackend(Backend):
     async def call_tool(self, name: str, args: dict[str, Any]) -> tuple[bool, str]:
         if not _may(_role.get(), name):
             return False, _view_only(None)
+        from .agent import RESOURCE_TOOLS
+
         ok, text, extra = await _ctx.get().agent.call_tool(name, args, ORIGIN)
         if extra.get("images"):
             return tool_result(ok, text, extra)
         if ok and name == "request_secret":
             base = _workbench.get()
             text = secret_request_links(text, base, f"--url {base}")
+        elif ok and name in RESOURCE_TOOLS:
+            text = resource_links(text, _workbench.get())
         return ok, text
 
 
@@ -228,12 +233,16 @@ class HubLocalBackend(Backend):
             if refused:
                 return False, refused
             self.confirmed.confirm(who, project)  # still working in it: it stays confirmed
+        from .agent import RESOURCE_TOOLS
+
         ok, text, extra = await ctx.agent.call_tool(name, args, ORIGIN)
         if extra.get("images"):
             return tool_result(ok, text, extra)
         if ok and name == "request_secret":
             base = f"{_base_url.get()}/p/{project}"
             text = secret_request_links(text, base, f"--url {base}")
+        elif ok and name in RESOURCE_TOOLS:
+            text = resource_links(text, f"{_base_url.get()}/p/{project}")
         return ok, text
 
 

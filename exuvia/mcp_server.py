@@ -723,6 +723,25 @@ def secret_request_links(text: str, workbench: str | None, terminal: str) -> str
     return json.dumps(res)
 
 
+def resource_links(text: str, workbench: str | None) -> str:
+    """Attach the project's Settings → Environment link (``workbench``) to a
+    ``list_resources``, ``request_resource`` or ``withdraw_resource_request``
+    answer when the workbench address is known."""
+    if not workbench:
+        return text
+    try:
+        res = json.loads(text)
+    except ValueError:
+        return text
+    if not isinstance(res, dict):
+        return text
+    link = f"{workbench.rstrip('/')}/#env"
+    res["workbench"] = link
+    if isinstance(res.get("message"), str) and link not in res["message"]:
+        res["message"] = f"{res['message']} Project settings: {link}"
+    return json.dumps(res)
+
+
 def url_elicitation(text: str) -> tuple[str, str] | None:
     """(message, url) for a ``request_secret`` answer that has a workbench
     link, to ask the user through the client (MCP URL-mode elicitation)."""
@@ -978,10 +997,14 @@ class RemoteBackend(_Relay):
         res = await self._post(name, args)
         if not res.ok or res.images:
             return res
+        from .agent import RESOURCE_TOOLS
+
         ok, text = res
         if ok and name == "request_secret":
             base = self.api.removesuffix("/api")
             text = secret_request_links(text, base, f"--url {base}")
+        elif ok and name in RESOURCE_TOOLS:
+            text = resource_links(text, self.api.removesuffix("/api"))
         return ok, text
 
     async def _post(self, name: str, args: dict[str, Any]) -> ToolResult:
@@ -1164,9 +1187,13 @@ class HubBackend(_Relay):
         ok, text = bool(body.get("ok")), str(body.get("text", ""))
         if body.get("images"):
             return ToolResult(ok, text, images=_images(body["images"]))
+        from .agent import RESOURCE_TOOLS
+
         if ok and name == "request_secret":
             base = f"{self.url}/p/{project}"
             text = secret_request_links(text, base, f"--url {base}")
+        elif ok and name in RESOURCE_TOOLS:
+            text = resource_links(text, f"{self.url}/p/{project}")
         return ok, text
 
 

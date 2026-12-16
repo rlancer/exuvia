@@ -52,6 +52,8 @@ def resource_routes(app: FastAPI, hub: Any, require: Callable, require_admin: Ca
             store.create(name, body.kind, body.sealed(hub.keyring), auth.current_id())
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
+        if body.kind != "secret":
+            hub.source_pool.start()
         return store.catalog()
 
     @app.put(admin + "/{rid}")

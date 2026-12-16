@@ -4395,6 +4395,8 @@ empty file, stops exuvia with an error.
 | `EXUVIA_APPS_DOMAIN` | off | on a hub: the domain whose subdomains open views as apps (`apps.example.com` gives `https://<name>.apps.example.com/`); needs `EXUVIA_PUBLIC_URL` (see "Apps at addresses of their own" under [Hub](#hub-many-projects-from-one-process)) |
 | `EXUVIA_MAX_PARALLEL` | 4 | concurrent node runs (control plane and executor) |
 | `EXUVIA_HUB_WARM_RUNNERS` | `EXUVIA_MAX_PARALLEL` | on a hub: runners kept warm for all its projects together (about 55 MB each; see "Architecture: control plane + executors") |
+| `EXUVIA_SOURCE_WARM_READERS` | 2 | on a hub with database connections: pre-warmed, single-use SQL source reader processes kept ready (`0` disables) |
+| `EXUVIA_SOURCE_REUSE_SESSIONS` | off | set `1` to opt into per-project, credential-keyed PostgreSQL session reuse across source runs (resets with `ROLLBACK` and `DISCARD ALL`, discards on any error, timeout, cancel, revocation or rotation; see [Project grants for secrets and databases](#project-grants-for-secrets-and-databases)) |
 | `EXUVIA_RUN_TIMEOUT` | 1800 | seconds before a node run is killed |
 | `EXUVIA_DUCKDB_MEMORY_LIMIT` | DuckDB default | per-connection DuckDB `memory_limit` (e.g. `2GB`) for node runs, `key=`/`partition_by` commits, and hub queries; runs and commits spill to a temporary directory past this |
 | `EXUVIA_MAX_LOG_KB` | 1024 | log kept per run attempt: the first ¾ as it streams, the last ¼ when the attempt ends, the middle dropped (`0` = no cap); exuvia's own lines are kept whole |
@@ -4497,8 +4499,11 @@ values, see "Run parameters and replays"), `query_data` (DuckDB over every node'
 `list_packages`, `request_packages` and `add_view_packages` (see "Packages"), `list_env` and
 `request_secret` (the project's environment variables by name, and asking
 you to set one: the agent never sees a secret's value; see "Environment
-variables and secrets"), `docs`, `version` and
-`report_issue` (see "MCP"). It looks at real column names before writing, runs
+variables and secrets"), `list_resources`, `request_resource` and
+`withdraw_resource_request` (hub-managed secrets and database connections:
+discovering names, types and access status and requesting or withdrawing
+access as a project editor; see [Project grants for secrets and databases](#project-grants-for-secrets-and-databases)),
+`docs`, `version` and `report_issue` (see "MCP"). It looks at real column names before writing, runs
 what it writes, reads the traceback when something fails, and fixes it. Every
 tool call shows up in the chat, and nodes it touches flash on the canvas.
 
@@ -5570,8 +5575,10 @@ editors what to request without putting private information in it.
 Project editors can see the names and types. Only admins see the list of
 projects that have requested or received access.
 
-1. In the project's **Settings → Environment**, choose **Request access**.
-   An editor can withdraw a pending request there.
+1. In the project's **Settings → Environment**, choose **Request access**
+   (or over MCP, use `list_resources`, `request_resource` and
+   `withdraw_resource_request` as a project editor). An editor can withdraw
+   a pending request there.
 2. In **Admin → Secrets and databases**, approve or dismiss the request.
    To grant access without a request, choose **Manage**, pick the project
    and choose **Grant access**.
@@ -5612,12 +5619,18 @@ group by region
 
 This is a source node. It runs one `SELECT` or `WITH` query (only a final
 semicolon is supported) in a read-only transaction. The hub checks the
-grant each attempt and opens a fresh session, even with a remote executor.
-Connection details stay out of node environments. PostgreSQL uses Arrow
-ADBC and Oracle uses the driver's Arrow batches. The hub writes those
-batches straight to the usual Parquet output. Use another node for
-project parameters, joins to other nodes, DuckDB attachments or a runner.
-Set a schedule to refresh data when the source changes.
+grant each attempt and opens a fresh session in a pre-warmed, single-use
+reader process (`EXUVIA_SOURCE_WARM_READERS`, default 2), even with a
+remote executor. Set `EXUVIA_SOURCE_REUSE_SESSIONS=1` to opt into
+per-project, credential-keyed PostgreSQL session reuse across runs: each
+attempt still checks the grant and runs in a read-only transaction, resets
+with `ROLLBACK` and `DISCARD ALL` before returning to the pool, and
+discards the session on any error, timeout, cancellation, revocation or
+credential rotation. Connection details stay out of node environments.
+PostgreSQL uses Arrow ADBC and Oracle uses the driver's Arrow batches. The
+hub writes those batches straight to the usual Parquet output. Use another
+node for project parameters, joins to other nodes, DuckDB attachments or a
+runner. Set a schedule to refresh data when the source changes.
 
 A PostgreSQL `numeric(p,s)` column of up to 38 digits is stored as an
 exact decimal with that precision and scale, never as a binary float, so
@@ -5636,7 +5649,8 @@ variables, with the same key rotation and hub export rules. The API uses
 it for replacing a value or deleting it, and `/{id}/grants/{project}`
 for granting (`PUT`) or revoking (`DELETE`). Editors list
 `/api/projects/{project}/resources` and use `PUT` or `DELETE` on
-`/{id}/request` under it to request access or withdraw.
+`/{id}/request` under it to request access or withdraw (and over MCP,
+`list_resources`, `request_resource` and `withdraw_resource_request`).
 
 ### Data API: read-only keys for your own apps
 

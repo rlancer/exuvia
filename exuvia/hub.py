@@ -36,6 +36,7 @@ from . import envvars, filestamp, locks
 from .artifacts import artifact_store
 from .db import HUB_STORES, database_url, shared_database
 from .pool import WarmPool
+from .sources import SourcePool
 from .project import VIEW_DIR, Project, clean_name, is_link
 from .store import Store, project_scope, stored_paths_at
 
@@ -148,6 +149,7 @@ class Hub:
         self.pool: WarmPool | None = (
             None if os.environ.get("EXUVIA_EXECUTOR_URL") else WarmPool(self.root / HUB_RUNNERS, warm_runners())
         )
+        self.source_pool = SourcePool()
         self._pool_started = False
         # Whether each project not loaded has a schedule, by the stamp of the
         # files that say (_has_schedule): loaded only when it does.
@@ -159,6 +161,8 @@ class Hub:
         if self.pool is not None and not self._pool_started:
             self._pool_started = True
             self.pool.start()
+        if self.resources is not None and any(r["kind"] != "secret" for r in self.resources.catalog()):
+            self.source_pool.start()
 
     # -- projects ------------------------------------------------------------
     def exists(self, project_id: str) -> bool:
@@ -262,6 +266,8 @@ class Hub:
                     ws.inherited_env = lambda pid=project_id: self.inherited_env(pid)
                 if self.resources is not None:
                     ws.connection = lambda name, pid=project_id: self.resources.connection(pid, name, self.keyring)
+                    ws.resources = self.resources
+                    ws.source_pool = self.source_pool
                 if self.backup is not None or self.mirrors is not None:
                     ws.code_saved = lambda pid=project_id: self.code_saved(pid)
                 try:
@@ -323,6 +329,7 @@ class Hub:
             self.groups.forget_project(project_id)
         if self.resources is not None:
             self.resources.forget_project(project_id)
+        self.source_pool.invalidate([project_id])
         self._structural += 1
 
     async def fork(
@@ -661,6 +668,7 @@ class Hub:
         """Tell the loaded projects among ``projects`` (None: all of them)
         that their variables changed (their workbench's Environment panel
         reloads)."""
+        self.source_pool.invalidate(projects)
         for pid in list(self._ctxs) if projects is None else projects:
             ctx = self._ctxs.get(pid)
             if ctx is not None:
@@ -699,6 +707,7 @@ class Hub:
                 self.groups.forget_project(project_id)
             if self.resources is not None:
                 self.resources.forget_project(project_id)
+            self.source_pool.invalidate([project_id])
             if self.activity is not None:
                 self.activity.forget(project_id)
             if self.data_keys is not None:
@@ -733,6 +742,7 @@ class Hub:
                     await self._unload(pid)
         if self.pool is not None:
             self.pool.close()
+        self.source_pool.close()
         if self.data_keys is not None:
             self.data_keys.close()  # writes the usage still counted in memory, before the database closes
         if self.sharing is not None:
