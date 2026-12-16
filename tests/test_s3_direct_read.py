@@ -448,16 +448,20 @@ def test_small_json_single_get_memory_cache_and_multi_output_independent_parts(t
         assert q["rows"] == [[100, 99]]
         assert not list((proj / ".exuvia" / "artifacts" / "fit").glob("*.zip"))
 
-        # 4) Downloading the whole .zip reconstructs the exact byte-for-byte deterministic zip!
+        # 4) Downloading the whole .zip builds the deterministic zip on demand without storing .zip in artifacts/.
+        import io
+
         aid = next(n["artifact_id"] for n in client.get("/api/project").json()["nodes"] if n["name"] == "fit")
         zres = client.get(f"/api/artifacts/fit/{aid}.zip")
         assert zres.status_code == 200
-        assert hashlib.sha256(zres.content).hexdigest()[:16] == aid
-        with zipfile.ZipFile(proj / ".exuvia" / "artifacts" / "fit" / f"{aid}.zip") as zf:
+        assert not list((proj / ".exuvia" / "artifacts" / "fit").glob("*.zip"))
+        with zipfile.ZipFile(io.BytesIO(zres.content)) as zf:
             assert zf.namelist() == ["preds.parquet", "metrics.json"]
 
 
 def test_legacy_zip_multi_output_remains_readable_from_s3(tmp_path, live_s3):
+    from exuvia.runner import pack_manifest_zip
+
     proj = tmp_path / "legacy"
     proj.mkdir()
     write(proj, "nodes/fit.py", '''
@@ -470,21 +474,26 @@ def test_legacy_zip_multi_output_remains_readable_from_s3(tmp_path, live_s3):
     ''')
     with TestClient(create_app(proj)) as client:
         assert client.post("/api/nodes/fit/run", json={"wait": 60}).json()["ok"]
-        zip_file = next((proj / ".exuvia" / "artifacts" / "fit").glob("*.zip"))
-        zip_bytes = zip_file.read_bytes()
-        rel = f".exuvia/artifacts/fit/{zip_file.name}"
+        mfile = next((proj / ".exuvia" / "artifacts" / "fit").glob("*.manifest.json"))
+        zip_tmp = tmp_path / "legacy.zip"
+        pack_manifest_zip(mfile, zip_tmp)
+        zip_bytes = zip_tmp.read_bytes()
+        legacy_aid = hashlib.sha256(zip_bytes).hexdigest()[:16]
+        legacy_rel = f".exuvia/artifacts/fit/{legacy_aid}.zip"
 
-        # Replace S3 objects with ONLY a legacy monolithic .zip (no manifest, no part objects).
+        # Rewrite S3 and run record to simulate a pre-manifest legacy monolithic .zip run.
         live_s3.objects.clear()
-        live_s3.objects[f"direct-tests/legacy/fit/{zip_file.name}"] = zip_bytes
+        live_s3.objects[f"direct-tests/legacy/fit/{legacy_aid}.zip"] = zip_bytes
         ws = client.app.state.ws
-        ws.store._q("update stored_artifacts set manifest = null where path = ?", (rel,))
+        ws.store._q("update runs set artifact_id = ?, artifact_path = ? where node = 'fit'", (legacy_aid, legacy_rel))
+        ws.store._q("delete from stored_artifacts")
+        ws.store.mark_stored(legacy_rel, size=len(zip_bytes))
         memory_cache().clear()
-        zip_file.unlink()
-        if (proj / ".exuvia" / "parts").exists():
-            for p in (proj / ".exuvia" / "parts").rglob("*"):
-                if p.is_file():
-                    p.unlink()
+        for folder in (proj / ".exuvia" / "artifacts", proj / ".exuvia" / "parts"):
+            if folder.exists():
+                for p in folder.rglob("*"):
+                    if p.is_file():
+                        p.unlink()
         outputs.outputs_pool().clear()
 
         assert client.get("/api/nodes/fit/data", params={"part": "meta"}).json()["value"] == {"ok": True}
@@ -523,7 +532,7 @@ def test_partitioned_direct_s3_reads_prune_unrelated_chunks(tmp_path, live_s3):
         assert list((proj / ".exuvia" / "artifacts" / "daily").glob("*.parquet")) == []
 
 
-def test_proxy_signing_falls_back_to_local_downloads_gracefully(tmp_path, monkeypatch):
+def test_proxy_signing_reads_directly_via_httpfs_and_reuses_cache(tmp_path, monkeypatch):
     from exuvia.artifacts import ProxySigning
 
     proj = tmp_path / "prox"
@@ -533,9 +542,12 @@ def test_proxy_signing_falls_back_to_local_downloads_gracefully(tmp_path, monkey
         monkeypatch.setenv("EXUVIA_ARTIFACT_STORE", "s3://outputs/prox")
         monkeypatch.setenv("EXUVIA_S3_ENDPOINT", srv.endpoint)
         monkeypatch.setenv("EXUVIA_S3_SIGNING", "proxy")
-        monkeypatch.setenv("EXUVIA_S3_DIRECT_READ", "on")
+        monkeypatch.delenv("EXUVIA_S3_DIRECT_READ", raising=False)
+        monkeypatch.delenv("EXUVIA_ARTIFACT_CACHE_MB", raising=False)
         set_artifact_store(S3Store("outputs", "prox", endpoint=srv.endpoint, credentials=ProxySigning()))
-        assert artifacts.direct_read_enabled() is False
+        # Direct reads default to ON even under EXUVIA_S3_SIGNING=proxy, and local disk cache defaults to 0.
+        assert artifacts.direct_read_enabled() is True
+        assert artifacts.cache_limit() == 0
 
         write(proj, "nodes/n.py", '''
             import exuvia
@@ -549,14 +561,68 @@ def test_proxy_signing_falls_back_to_local_downloads_gracefully(tmp_path, monkey
             assert client.post("/api/nodes/n/run", json={"wait": 60}).json()["ok"]
             f = next((proj / ".exuvia" / "artifacts" / "n").glob("*.parquet"))
             f.unlink()
+            srv.clear_calls()
+
+            # First query reads directly from the signing proxy via httpfs with 0 local disk download!
             assert client.post("/api/query", json={"sql": "select sum(x) from n"}).json()["rows"] == [[30]]
-            assert f.is_file()  # fell back to local download
+            assert not f.exists()
+            assert len(srv.snapshot_calls()) > 0
+
+            # Second query hits the warm DuckDB external file cache: 0 HTTP calls to the proxy!
+            srv.clear_calls()
+            assert client.post("/api/query", json={"sql": "select count(*) from n"}).json()["rows"] == [[2]]
+            assert srv.snapshot_calls() == []
+
+            # Storage attributes the proxy HTTP cached bytes to DuckDB's in-memory remote cache.
+            st = client.get("/api/storage").json()
+            assert st["memory_cache"]["duckdb"]["remote_bytes"] > 0
+
+            # Other URLs on the same proxy remain blocked by allowed_paths + enable_external_access=false.
+            other_url = f"{srv.endpoint}/outputs/prox/other/secret.parquet"
+            assert client.post("/api/query", json={"sql": f"select * from read_parquet('{other_url}')"}).status_code == 400
     finally:
         outputs.outputs_pool().clear()
         outputs.reset_readers()
         set_artifact_store(None)
         artifacts._configured = None
         srv.close()
+
+
+def test_direct_read_defaults_and_object_store_protocol_parity(tmp_path, monkeypatch, live_s3):
+    from exuvia.artifacts import LocalStore, ObjectStore
+
+    # Default direct read is on and default local cache limit is 0 when S3 direct read is active.
+    monkeypatch.delenv("EXUVIA_S3_DIRECT_READ", raising=False)
+    monkeypatch.delenv("EXUVIA_ARTIFACT_CACHE_MB", raising=False)
+    assert artifacts.direct_read_enabled() is True
+    assert artifacts.cache_limit() == 0
+
+    monkeypatch.setenv("EXUVIA_ARTIFACT_CACHE_MB", "all")
+    assert artifacts.cache_limit() is None
+
+    monkeypatch.setenv("EXUVIA_S3_DIRECT_READ", "off")
+    monkeypatch.delenv("EXUVIA_ARTIFACT_CACHE_MB", raising=False)
+    assert artifacts.direct_read_enabled() is False
+    assert artifacts.cache_limit() is None
+
+    # Both LocalStore and S3Store implement the unified ObjectStore protocol identically.
+    local = LocalStore(tmp_path / "artifacts", project_id="demo")
+    remote = artifacts.artifact_store()
+    assert isinstance(local, ObjectStore) and isinstance(remote, ObjectStore)
+    assert local.is_remote is False and remote.is_remote is True
+
+    payload = b'{"hello":"world"}'
+    sha = hashlib.sha256(payload).hexdigest()[:16]
+    key = f"demo/n/{sha}.json"
+    for store in (local, remote):
+        store.put_bytes(key, payload)
+        assert store.head(key)["bytes"] == len(payload)
+        assert store.get_bytes(key, verify_hash=True) == payload
+        fetched = tmp_path / f"fetched-{store.is_remote}.json"
+        assert store.fetch(key, fetched) is True
+        assert fetched.read_bytes() == payload
+        store.delete(key)
+        assert store.head(key) is None
 
 
 def test_corrupted_json_get_fails_digest_check_and_never_caches_bad_bytes(tmp_path, live_s3):

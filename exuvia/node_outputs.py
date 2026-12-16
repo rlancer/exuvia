@@ -23,12 +23,16 @@ from typing import Any
 from . import outputs, sqlcatalog, timeline
 from .arrowstream import ArrowStream
 from .artifacts import (
-    MEMORY_CACHE_ENTRY_MAX, artifact_key, artifact_store, cache_limit, direct_read_enabled, memory_cache, trim_cache,
+    MEMORY_CACHE_ENTRY_MAX, LocalStore, ObjectStore, artifact_key, artifact_store, cache_limit,
+    direct_read_enabled, memory_cache, trim_cache,
 )
 from .keys import KeyViolation, enforce_file
 from .outputs import output_parts
 from .partitioned import Manifest, PartitionError, Writer, commit, in_range, prune, sort_values
-from .runner import PART_EXT, PART_NAME, _ZIP_EPOCH, _member_part, finite
+from .runner import (
+    PART_EXT, PART_NAME, _ZIP_EPOCH, _member_part, finite, is_manifest, manifest_part_path, pack_manifest_zip,
+    read_manifest,
+)
 
 _ALL_ROWS = 2**62  # the limit of an offset-only read
 # How often the local copies of outputs are trimmed to EXUVIA_ARTIFACT_CACHE_MB.
@@ -41,6 +45,14 @@ class NodeOutputsMixin:
     both made by ``Workspace.__init__``). Uses the workspace's ``project``,
     ``store``, ``graph`` and ``bus``, and its ``resolve_params()`` and
     ``node_params()``."""
+
+    def output_store(self) -> ObjectStore:
+        """Unified ``ObjectStore`` for this project: the configured remote
+        store (S3) when present, or a ``LocalStore`` over ``.exuvia/artifacts``."""
+        remote = artifact_store()
+        if remote is not None:
+            return remote
+        return LocalStore(self.project.state_dir / "artifacts", self.project.root.name)
 
     def _rel(self, path: str | None) -> str | None:
         """Artifact paths are stored relative to the project root so a project
@@ -61,10 +73,17 @@ class NodeOutputsMixin:
 
     def _local_file(self, rel: str) -> str:
         """Local path of an output file recorded at ``rel``, downloaded from
-        the remote artifact store first when this process lacks it. Blocking."""
+        the remote artifact store first when this process lacks it. For a
+        manifest-backed multi-output, ensures its part files are present too.
+        Blocking."""
         local = Path(rel) if Path(rel).is_absolute() else self.project.root / rel
         if not local.exists():
             self._download(rel, local)
+        elif is_manifest(rel):
+            self._ensure_manifest_parts(rel, local)
+            if cache_limit() is not None:
+                with suppress(OSError):
+                    os.utime(local)
         elif cache_limit() is not None:
             # Read now: the cache keeps what was read most recently (trim_cache).
             with suppress(OSError):
@@ -91,10 +110,10 @@ class NodeOutputsMixin:
         return [p] if p else []
 
     def parquet_source(self, rel: str) -> tuple[str, bool]:
-        """Local path or authorized ``s3://`` URI for a Parquet output file
-        (``(source, is_remote)``). Prefers an already-cached local copy; when
-        absent and ``EXUVIA_S3_DIRECT_READ`` is on, returns the S3 URI if the
-        object is recorded in the remote store. Otherwise downloads it locally."""
+        """Local path or authorized remote URI (``s3://`` or proxy ``http(s)://``)
+        for a Parquet output file (``(source, is_remote)``). Prefers an
+        already-cached local copy; when absent and direct reads are on, returns
+        the remote URI if recorded in the remote store. Otherwise downloads it."""
         local = Path(rel) if Path(rel).is_absolute() else self.project.root / rel
         if local.is_file():
             if cache_limit() is not None:
@@ -105,14 +124,14 @@ class NodeOutputsMixin:
         if store is not None and direct_read_enabled() and outputs.httpfs_available():
             key = artifact_key(self.project.root.name, rel)
             if key is not None and rel in self.store.stored_paths():
-                return store.s3_uri(key), True
+                return store.duckdb_read_uri(key), True
         return self._local_file(rel), False
 
     def table_sources(
         self, run: dict[str, Any], lo: str | None = None, hi: str | None = None
     ) -> tuple[list[str], bool]:
         """Like ``table_files``, but returns ``(sources, any_remote)`` using
-        direct S3 URIs when enabled and not locally cached."""
+        direct S3/HTTP URIs when enabled and not locally cached."""
         if self.is_partitioned(run):
             files = self.manifest_files(run, lo, hi)
             if not files:
@@ -211,16 +230,42 @@ class NodeOutputsMixin:
 
     def _manifest_s3_key(self, rel: str) -> str | None:
         key = artifact_key(self.project.root.name, rel)
-        if key is None or not key.endswith(".zip"):
+        if key is None:
             return None
-        return key[:-4] + ".manifest.json"
+        if key.endswith(".manifest.json"):
+            return key
+        if key.endswith(".zip"):
+            return key[:-4] + ".manifest.json"
+        return None
+
+    def _part_key(self, node: str, entry: dict[str, Any]) -> str | None:
+        if isinstance(entry.get("key"), str) and entry["key"]:
+            return entry["key"]
+        fname = entry.get("file")
+        if isinstance(fname, str) and fname and "/" not in fname:
+            return f"{self.project.root.name}/{node}/parts/{fname}"
+        return None
+
+    def _part_local_path(self, node: str, entry: dict[str, Any]) -> Path | None:
+        fname = entry.get("file")
+        if not isinstance(fname, str) or not fname or "/" in fname or "\\" in fname or fname in (".", ".."):
+            return None
+        return self.project.state_dir / "artifacts" / node / "parts" / fname
 
     def _multi_manifest(self, rel: str | None) -> dict[str, Any] | None:
-        """Manifest of independently stored parts for a multi-output ``.zip``,
-        from the memory cache, local store records, or S3. None for legacy
-        single-ZIP outputs."""
-        if not rel or not rel.endswith(".zip"):
+        """Manifest of independently stored parts for a multi-output run
+        (native ``.manifest.json`` or uploaded ``.zip``), from local disk,
+        the memory cache, local store records, or S3. None for legacy
+        single-ZIP outputs without a manifest."""
+        if not rel or not (is_manifest(rel) or rel.endswith(".zip")):
             return None
+        if is_manifest(rel):
+            local = Path(rel) if Path(rel).is_absolute() else self.project.root / rel
+            if local.is_file():
+                try:
+                    return read_manifest(local)
+                except (OSError, ValueError):
+                    pass
         pid = self.project.root.name
         cache_key = f"manifest:{rel}"
         cached = memory_cache().get(pid, cache_key)
@@ -240,7 +285,7 @@ class NodeOutputsMixin:
         if store is None or mkey is None:
             return None
         try:
-            raw = store.get_bytes(mkey, max_bytes=MEMORY_CACHE_ENTRY_MAX, verify_hash=False)
+            raw = store.get_bytes(mkey, max_bytes=MEMORY_CACHE_ENTRY_MAX, verify_hash=is_manifest(rel))
         except Exception:  # noqa: BLE001 - fall back to legacy zip download
             return None
         if raw is None:
@@ -263,32 +308,78 @@ class NodeOutputsMixin:
                 return entry
         return None
 
+    def _ensure_manifest_parts(self, rel: str, local_manifest: Path) -> bool:
+        """Ensure every part referenced by ``local_manifest`` exists under
+        ``.exuvia/artifacts/<node>/parts/``, downloading any missing ones from S3."""
+        try:
+            manifest = read_manifest(local_manifest)
+        except (OSError, ValueError):
+            return False
+        store = artifact_store()
+        node = local_manifest.parent.name
+        ok = True
+        for entry in manifest["parts"]:
+            dest = manifest_part_path(local_manifest, entry)
+            if dest.is_file():
+                if cache_limit() is not None:
+                    with suppress(OSError):
+                        os.utime(dest)
+                continue
+            pkey = self._part_key(node, entry)
+            if store is None or pkey is None or not store.fetch(pkey, dest):
+                ok = False
+        return ok
+
     def part_file(self, run: dict[str, Any], part: str) -> tuple[Path, str] | None:
         """The local file of one part of a run with several outputs, and its
         kind (``table`` or ``json``); None when the run has no such part.
 
-        DuckDB cannot read inside a zip, so a part is extracted once under
-        ``.exuvia/parts/<node>/<artifact_id>/`` (a cache: hub exports leave
-        it out, and it is rebuilt from the artifact when missing). When the
-        remote store holds a part manifest, only the requested part is fetched
-        instead of the entire archive. Blocking."""
+        Native manifest multi-outputs read parts directly from
+        ``.exuvia/artifacts/<node>/parts/<sha>.<ext>`` (fetching only that part
+        from S3 when absent locally). Legacy ``.zip`` runs extract the part
+        into ``.exuvia/parts/<node>/<artifact_id>/``. Blocking."""
         if run.get("kind") != "multi" or not PART_NAME.match(part or ""):
             return None
         kind = dict((p["name"], p["kind"]) for p in output_parts(run.get("schema"))).get(part)
         if kind is None:
             return None
+        rel = run.get("artifact_path")
+        node = run["node"]
+        if rel and is_manifest(rel):
+            entry = self._manifest_part(self._multi_manifest(rel), part)
+            if entry is None:
+                return None
+            local_part = self._part_local_path(node, entry)
+            if local_part is None:
+                return None
+            if local_part.is_file():
+                if cache_limit() is not None:
+                    with suppress(OSError):
+                        os.utime(local_part)
+                return local_part, kind
+            store = artifact_store()
+            pkey = self._part_key(node, entry)
+            if store is not None and pkey is not None:
+                try:
+                    if store.fetch(pkey, local_part):
+                        return local_part, kind
+                except Exception as e:  # noqa: BLE001 - caller reports missing part
+                    print(f"exuvia: could not download part {part} of {rel}: {e}", file=sys.stderr)
+            return None
+
+        # Legacy .zip multi-output fallback.
         member = f"{part}.{PART_EXT[kind]}"
-        local = self.project.state_dir / "parts" / run["node"] / run["artifact_id"] / member
+        local = self.project.state_dir / "parts" / node / run["artifact_id"] / member
         if local.is_file():
             return local, kind
-        rel = run.get("artifact_path")
         local_zip = (Path(rel) if Path(rel).is_absolute() else self.project.root / rel) if rel else None
         if local_zip is None or not local_zip.is_file():
             store = artifact_store()
             entry = self._manifest_part(self._multi_manifest(rel), part) if store is not None else None
-            if store is not None and entry is not None and isinstance(entry.get("key"), str):
+            pkey = self._part_key(node, entry) if entry is not None else None
+            if store is not None and pkey is not None:
                 try:
-                    if store.fetch(entry["key"], local):
+                    if store.fetch(pkey, local):
                         return local, kind
                 except Exception as e:  # noqa: BLE001 - fall back to zip download if part fetch failed
                     print(f"exuvia: could not download part {part} of {rel}: {e}", file=sys.stderr)
@@ -312,24 +403,45 @@ class NodeOutputsMixin:
     def part_source(
         self, run: dict[str, Any], part: str, *, allow_direct_s3: bool = False
     ) -> tuple[str, str, bool] | None:
-        """``(path_or_s3_uri, kind, is_remote)`` for one part of a multi-output
-        run. Uses a direct ``s3://`` URI for table parts when ``allow_direct_s3``
-        is on, the part is not cached locally, and a part manifest exists."""
+        """``(path_or_remote_uri, kind, is_remote)`` for one part of a
+        multi-output run. Uses a direct remote URI for table parts when
+        ``allow_direct_s3`` is on, the part is not cached locally, and a part
+        manifest exists."""
         if run.get("kind") != "multi" or not PART_NAME.match(part or ""):
             return None
         kind = dict((p["name"], p["kind"]) for p in output_parts(run.get("schema"))).get(part)
         if kind is None:
             return None
+        rel = run.get("artifact_path")
+        node = run["node"]
+        if rel and is_manifest(rel):
+            entry = self._manifest_part(self._multi_manifest(rel), part)
+            if entry is None:
+                return None
+            local_part = self._part_local_path(node, entry)
+            if local_part is not None and local_part.is_file():
+                if cache_limit() is not None:
+                    with suppress(OSError):
+                        os.utime(local_part)
+                return str(local_part), kind, False
+            if allow_direct_s3 and kind == "table":
+                store = artifact_store()
+                pkey = self._part_key(node, entry)
+                if store is not None and pkey is not None and rel in self.store.stored_paths():
+                    return store.duckdb_read_uri(pkey), kind, True
+            found = self.part_file(run, part)
+            return (str(found[0]), found[1], False) if found else None
+
         member = f"{part}.{PART_EXT[kind]}"
-        local = self.project.state_dir / "parts" / run["node"] / run["artifact_id"] / member
+        local = self.project.state_dir / "parts" / node / run["artifact_id"] / member
         if local.is_file():
             return str(local), kind, False
         if allow_direct_s3 and kind == "table":
             store = artifact_store()
-            rel = run.get("artifact_path")
             entry = self._manifest_part(self._multi_manifest(rel), part) if store is not None else None
-            if store is not None and entry is not None and isinstance(entry.get("key"), str):
-                return store.s3_uri(entry["key"]), kind, True
+            pkey = self._part_key(node, entry) if entry is not None else None
+            if store is not None and pkey is not None:
+                return store.duckdb_read_uri(pkey), kind, True
         found = self.part_file(run, part)
         return (str(found[0]), found[1], False) if found else None
 
@@ -339,8 +451,35 @@ class NodeOutputsMixin:
         GET without staging to local disk."""
         pid = self.project.root.name
         if part is not None and run is not None:
+            node = run["node"]
+            if is_manifest(rel):
+                entry = self._manifest_part(self._multi_manifest(rel), part)
+                if entry is None:
+                    return None
+                local_part = self._part_local_path(node, entry)
+                if local_part is not None and local_part.is_file():
+                    if cache_limit() is not None:
+                        with suppress(OSError):
+                            os.utime(local_part)
+                    return local_part.read_bytes()
+                store = artifact_store()
+                pkey = self._part_key(node, entry)
+                if store is not None and pkey is not None:
+                    cached = memory_cache().get(pid, pkey)
+                    if cached is not None:
+                        return cached
+                    try:
+                        data = store.get_bytes(pkey, max_bytes=MEMORY_CACHE_ENTRY_MAX, verify_hash=True)
+                    except Exception:  # noqa: BLE001 - fall back to full part download
+                        data = None
+                    if data is not None:
+                        memory_cache().put(pid, pkey, data)
+                        return data
+                found = self.part_file(run, part)
+                return found[0].read_bytes() if found else None
+
             member = f"{part}.json"
-            local_part = self.project.state_dir / "parts" / run["node"] / run["artifact_id"] / member
+            local_part = self.project.state_dir / "parts" / node / run["artifact_id"] / member
             if local_part.is_file():
                 return local_part.read_bytes()
             local_zip = Path(rel) if Path(rel).is_absolute() else self.project.root / rel
@@ -349,17 +488,17 @@ class NodeOutputsMixin:
                 return found[0].read_bytes() if found else None
             store = artifact_store()
             entry = self._manifest_part(self._multi_manifest(rel), part) if store is not None else None
-            if store is not None and entry is not None and isinstance(entry.get("key"), str):
-                cache_key = entry["key"]
-                cached = memory_cache().get(pid, cache_key)
+            pkey = self._part_key(node, entry) if entry is not None else None
+            if store is not None and pkey is not None:
+                cached = memory_cache().get(pid, pkey)
                 if cached is not None:
                     return cached
                 try:
-                    data = store.get_bytes(entry["key"], max_bytes=MEMORY_CACHE_ENTRY_MAX, verify_hash=True)
+                    data = store.get_bytes(pkey, max_bytes=MEMORY_CACHE_ENTRY_MAX, verify_hash=True)
                 except Exception:  # noqa: BLE001 - fall back to full part download
                     data = None
                 if data is not None:
-                    memory_cache().put(pid, cache_key, data)
+                    memory_cache().put(pid, pkey, data)
                     return data
             found = self.part_file(run, part)
             return found[0].read_bytes() if found else None
@@ -393,6 +532,12 @@ class NodeOutputsMixin:
         if store is None or key is None:
             return
         try:
+            if is_manifest(rel):
+                if not store.fetch(key, local):
+                    print(f"exuvia: output {rel} is not in {store.describe()}", file=sys.stderr)
+                    return
+                self._ensure_manifest_parts(rel, local)
+                return
             if rel.endswith(".zip"):
                 manifest = self._multi_manifest(rel)
                 if manifest is not None and self._download_multi_zip(rel, manifest, local, store):
@@ -403,18 +548,19 @@ class NodeOutputsMixin:
             print(f"exuvia: could not download {rel} from {store.describe()}: {e}", file=sys.stderr)
 
     def _download_multi_zip(self, rel: str, manifest: dict[str, Any], dest: Path, store: Any) -> bool:
-        """Reconstruct a multi-output ``.zip`` locally from its content-addressed
-        parts in S3, verifying each part's hash and the assembled zip's digest."""
+        """Reconstruct a legacy multi-output ``.zip`` locally from its parts in S3."""
         parts = manifest.get("parts") or []
         if not parts:
             return False
+        node = dest.parent.name
         dest.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="exuvia-reassemble-", dir=dest.parent) as tmp_dir:
             tmp_root = Path(tmp_dir)
             tmp_zip = tmp_root / "out.zip"
             with zipfile.ZipFile(tmp_zip, "w", zipfile.ZIP_STORED) as z:
                 for entry in parts:
-                    name, kind, pkey = entry.get("name"), entry.get("kind"), entry.get("key")
+                    name, kind = entry.get("name"), entry.get("kind")
+                    pkey = self._part_key(node, entry)
                     if not name or kind not in PART_EXT or not pkey:
                         return False
                     part_tmp = tmp_root / f"{name}.{PART_EXT[kind]}"
@@ -433,10 +579,34 @@ class NodeOutputsMixin:
             os.replace(tmp_zip, dest)
         return True
 
-    def _upload_multi(self, rel: str, local: Path, store: Any) -> tuple[int, dict[str, Any]]:
-        """Upload each member of a multi-output ``.zip`` as an independent
-        content-addressed object plus a small manifest JSON, so parts can be
-        fetched or queried via direct S3 without downloading the whole zip."""
+    def _upload_manifest(self, rel: str, local: Path, store: Any) -> tuple[int, dict[str, Any]]:
+        """Upload each content-addressed part of a manifest multi-output plus
+        the manifest JSON itself (no zip packing or unpacking)."""
+        pid = self.project.root.name
+        node = local.parent.name
+        raw = local.read_bytes()
+        manifest = read_manifest(local)
+        parts_out: list[dict[str, Any]] = []
+        total_bytes = len(raw)
+        uploaded_files: set[str] = set()
+        for entry in manifest["parts"]:
+            src = manifest_part_path(local, entry)
+            fname = str(entry["file"])
+            pkey = f"{pid}/{node}/parts/{fname}"
+            size = src.stat().st_size
+            if fname not in uploaded_files:
+                store.put(pkey, src)
+                uploaded_files.add(fname)
+                total_bytes += size
+            parts_out.append({**entry, "key": pkey, "bytes": size})
+        mkey = artifact_key(pid, rel)
+        assert mkey is not None
+        store.put_bytes(mkey, raw)
+        memory_cache().put(pid, f"manifest:{rel}", raw)
+        return total_bytes, {"version": manifest.get("version", 1), "parts": parts_out}
+
+    def _upload_legacy_zip(self, rel: str, local: Path, store: Any) -> tuple[int, dict[str, Any]]:
+        """Upload a legacy ``.zip`` multi-output as independent parts + manifest."""
         pid = self.project.root.name
         node = local.parent.name
         aid = local.stem
@@ -489,8 +659,11 @@ class NodeOutputsMixin:
         if key is None or not local.is_file():
             return False
         try:
-            if rel.endswith(".zip"):
-                size, manifest = self._upload_multi(rel, local, store)
+            if is_manifest(rel):
+                size, manifest = self._upload_manifest(rel, local, store)
+                self.store.mark_stored(rel, size=size, manifest=manifest)
+            elif rel.endswith(".zip"):
+                size, manifest = self._upload_legacy_zip(rel, local, store)
                 self.store.mark_stored(rel, size=size, manifest=manifest)
             else:
                 size = local.stat().st_size
@@ -513,6 +686,22 @@ class NodeOutputsMixin:
             # Nothing a client needs to hear, but the next export is smaller.
             self.bus.touch()
 
+    def _evictable_stored_paths(self) -> set[str]:
+        """Every project-relative artifact path safely stored in S3, including
+        individual part files referenced by stored multi-output manifests."""
+        recs = self.store.stored_records()
+        paths = set(recs)
+        for rel, rec in recs.items():
+            manifest = rec.get("manifest")
+            if not (isinstance(manifest, dict) and isinstance(manifest.get("parts"), list)):
+                continue
+            parent = Path(rel).parent.as_posix()
+            for entry in manifest["parts"]:
+                fname = entry.get("file") if isinstance(entry, dict) else None
+                if isinstance(fname, str) and fname and "/" not in fname:
+                    paths.add(f"{parent}/parts/{fname}")
+        return paths
+
     def trim_cache(self) -> tuple[int, int]:
         """Keep the local copies of outputs within EXUVIA_ARTIFACT_CACHE_MB,
         dropping what the remote store has and was read longest ago
@@ -520,7 +709,7 @@ class NodeOutputsMixin:
         limit = cache_limit()
         if limit is None:
             return 0, 0
-        deleted, freed = trim_cache(self.project.root, self.store.stored_paths(), limit)
+        deleted, freed = trim_cache(self.project.root, self._evictable_stored_paths(), limit)
         if deleted:
             outputs.outputs_pool().invalidate_project(self.project.root.name)
         return deleted, freed
@@ -807,6 +996,11 @@ class NodeOutputsMixin:
         path = self.artifact_path(run)
         if not path or not Path(path).is_file():
             return None
+        if run["kind"] == "multi" and is_manifest(path):
+            zip_dest = self.project.state_dir / "staging" / "zips" / f"{node}-{artifact_id}.zip"
+            if not zip_dest.is_file():
+                pack_manifest_zip(path, zip_dest)
+            return zip_dest, "multi"
         return Path(path), run["kind"]
 
     def partitions_of(self, name: str, params: dict[str, Any] | None = None, run_id: str | None = None) -> dict[str, Any] | None:

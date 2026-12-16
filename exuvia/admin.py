@@ -196,7 +196,7 @@ def _storage() -> list[dict[str, Any]]:
             direct = f"misconfigured: {e}"
         bucket.append(_item(
             "Direct S3 Parquet reads", "EXUVIA_S3_DIRECT_READ", direct,
-            note="Opt-in DuckDB httpfs reads directly from S3 (falls back to local downloads under proxy signing).",
+            note="DuckDB httpfs reads directly from S3 or the signing proxy (default on; set off to force local downloads).",
         ))
         try:
             vis = storage_uri_visibility()

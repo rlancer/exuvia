@@ -530,11 +530,28 @@ class RemoteExecutor:
                             f"/v1/runs/{req.run_id}/inputs/{dep}", content=f, headers={"Content-Length": str(size)}
                         ).raise_for_status()
                 elif inp.get("path"):
-                    with open(inp["path"], "rb") as f:
-                        size = os.fstat(f.fileno()).st_size
-                        self.http.put(
-                            f"/v1/runs/{req.run_id}/inputs/{dep}", content=f, headers={"Content-Length": str(size)}
-                        ).raise_for_status()
+                    src_path = Path(inp["path"])
+                    from .runner import is_manifest, pack_manifest_zip
+
+                    if inp.get("kind") == "multi" and is_manifest(src_path):
+                        fd, ztmp = tempfile.mkstemp(prefix="exuvia-remote-in-", suffix=".zip")
+                        os.close(fd)
+                        try:
+                            pack_manifest_zip(src_path, Path(ztmp))
+                            with open(ztmp, "rb") as f:
+                                size = os.fstat(f.fileno()).st_size
+                                self.http.put(
+                                    f"/v1/runs/{req.run_id}/inputs/{dep}", content=f, headers={"Content-Length": str(size)}
+                                ).raise_for_status()
+                        finally:
+                            if os.path.exists(ztmp):
+                                os.unlink(ztmp)
+                    else:
+                        with open(src_path, "rb") as f:
+                            size = os.fstat(f.fileno()).st_size
+                            self.http.put(
+                                f"/v1/runs/{req.run_id}/inputs/{dep}", content=f, headers={"Content-Length": str(size)}
+                            ).raise_for_status()
             spec = {
                 "bundle": digest,
                 "node": req.node,
@@ -586,24 +603,81 @@ class RemoteExecutor:
                 pass
 
     def _download(self, req: ExecRequest, res: ExecResult) -> str:
-        ext = {"table": "parquet", "json": "json", "multi": "zip"}[res.kind or ""]
         req.out_dir.mkdir(parents=True, exist_ok=True)
+        if res.kind == "multi":
+            existing_manifest = req.out_dir / f"{res.artifact_id}.manifest.json"
+            if existing_manifest.is_file():
+                from .runner import manifest_part_path, read_manifest
+
+                if all(manifest_part_path(existing_manifest, e).is_file() for e in read_manifest(existing_manifest)["parts"]):
+                    return str(existing_manifest)
+        ext = {"table": "parquet", "json": "json", "multi": "zip"}[res.kind or ""]
         final = req.out_dir / f"{res.artifact_id}.{ext}"
-        if final.exists():
+        if res.kind != "multi" and final.exists():
             return str(final)
         fd, tmp = tempfile.mkstemp(dir=req.out_dir, suffix=".part")
         os.close(fd)
         h = hashlib.sha256()
-        with self.http.stream("GET", f"/v1/runs/{req.run_id}/output") as resp, open(tmp, "wb") as f:
-            resp.raise_for_status()
-            for chunk in resp.iter_bytes():
-                h.update(chunk)
-                f.write(chunk)
-        if h.hexdigest()[:16] != res.artifact_id:
-            os.unlink(tmp)
-            raise RuntimeError("artifact hash mismatch after download")
-        os.replace(tmp, final)
-        return str(final)
+        is_bundle = False
+        try:
+            with self.http.stream("GET", f"/v1/runs/{req.run_id}/output") as resp, open(tmp, "wb") as f:
+                resp.raise_for_status()
+                is_bundle = resp.headers.get("x-exuvia-format") == "manifest-bundle"
+                for chunk in resp.iter_bytes():
+                    if not is_bundle:
+                        h.update(chunk)
+                    f.write(chunk)
+            if is_bundle:
+                return self._unpack_manifest_bundle(Path(tmp), req.out_dir, res.artifact_id or "")
+            if h.hexdigest()[:16] != res.artifact_id:
+                raise RuntimeError("artifact hash mismatch after download")
+            os.replace(tmp, final)
+            return str(final)
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+
+    @staticmethod
+    def _unpack_manifest_bundle(bundle_path: Path, out_dir: Path, artifact_id: str) -> str:
+        mname = f"{artifact_id}.manifest.json"
+        parts_dir = out_dir / "parts"
+        parts_dir.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(bundle_path) as z:
+            raw_manifest = z.read(mname)
+            if hashlib.sha256(raw_manifest).hexdigest()[:16] != artifact_id:
+                raise RuntimeError("manifest hash mismatch after download")
+            manifest = json.loads(raw_manifest)
+            for entry in manifest.get("parts") or ():
+                fname = str(entry["file"])
+                sha = str(entry.get("sha256") or fname.split(".", 1)[0])
+                dest = parts_dir / fname
+                if dest.is_file():
+                    continue
+                fd, ptmp = tempfile.mkstemp(dir=parts_dir, suffix=".part")
+                os.close(fd)
+                ph = hashlib.sha256()
+                try:
+                    with z.open(f"parts/{fname}") as src, open(ptmp, "wb") as dst:
+                        while chunk := src.read(1024 * 1024):
+                            ph.update(chunk)
+                            dst.write(chunk)
+                    if ph.hexdigest()[:16] != sha:
+                        raise RuntimeError(f"part hash mismatch for {fname}")
+                    os.replace(ptmp, dest)
+                finally:
+                    if os.path.exists(ptmp):
+                        os.unlink(ptmp)
+        mfinal = out_dir / mname
+        if not mfinal.is_file():
+            fd, mtmp = tempfile.mkstemp(dir=out_dir, suffix=".manifest.tmp")
+            os.close(fd)
+            try:
+                Path(mtmp).write_bytes(raw_manifest)
+                os.replace(mtmp, mfinal)
+            finally:
+                if os.path.exists(mtmp):
+                    os.unlink(mtmp)
+        return str(mfinal)
 
     def cancel(self, run_id: str) -> bool:
         try:

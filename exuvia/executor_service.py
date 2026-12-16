@@ -322,10 +322,31 @@ def create_executor_app() -> FastAPI:
 
     @app.get("/v1/runs/{run_id}/output", dependencies=[Depends(auth)])
     def output(run_id: str) -> FileResponse:
-        run_dir(run_id)
+        rd = run_dir(run_id)
         path = (results.get(run_id) or {}).get("path")
         if not path or not Path(path).is_file():
             raise HTTPException(404, "no output for this run")
+        from .runner import is_manifest, manifest_part_path, read_manifest
+
+        if is_manifest(path):
+            mpath = Path(path)
+            bundle = rd / "output.bundle.zip"
+            if not bundle.is_file():
+                manifest = read_manifest(mpath)
+                with zipfile.ZipFile(bundle, "w", zipfile.ZIP_STORED) as z:
+                    z.write(mpath, mpath.name)
+                    seen_files: set[str] = set()
+                    for entry in manifest["parts"]:
+                        fname = str(entry["file"])
+                        if fname in seen_files:
+                            continue
+                        seen_files.add(fname)
+                        z.write(manifest_part_path(mpath, entry), f"parts/{fname}")
+            return FileResponse(
+                bundle,
+                media_type="application/octet-stream",
+                headers={"X-Exuvia-Format": "manifest-bundle"},
+            )
         return FileResponse(path, media_type="application/octet-stream")
 
     @app.post("/v1/runs/{run_id}/cancel", dependencies=[Depends(auth)])
