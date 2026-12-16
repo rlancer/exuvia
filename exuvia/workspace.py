@@ -1552,7 +1552,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 if node.connection:
                     from .sources import read_source
 
-                    res = await asyncio.to_thread(read_source, self.connection, node.connection, req)
+                    res = await asyncio.to_thread(read_source, self.connection, node.connection, req, node_log)
                 elif node.runs_on:
                     res = await asyncio.to_thread(self._on_runner, node, req, node_log)
                 else:

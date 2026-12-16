@@ -5619,6 +5619,17 @@ batches straight to the usual Parquet output. Use another node for
 project parameters, joins to other nodes, DuckDB attachments or a runner.
 Set a schedule to refresh data when the source changes.
 
+A PostgreSQL `numeric(p,s)` column of up to 38 digits is stored as an
+exact decimal with that precision and scale, never as a binary float, so
+`sum` and sorting work downstream. A `numeric` without a declared
+precision, which is what arithmetic and `sum` in PostgreSQL usually
+return, has no bound to choose a decimal from, and DuckDB has no decimal
+wider than 38 digits: such a column is stored as text, and the run log
+names it. Cast it in the query to store a decimal, for example
+`sum(amount)::numeric(18,2)`. A `NaN` in a `numeric(p,s)` column fails
+the run, since a decimal cannot hold it: filter it out or cast that
+column to `float8` or `text`.
+
 The hub keeps the encrypted values and access records alongside its other
 variables, with the same key rotation and hub export rules. The API uses
 `/api/admin/resources` for listing and creating resources, `/{id}` under

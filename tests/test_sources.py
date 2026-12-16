@@ -5,6 +5,7 @@ import json
 import os
 from types import SimpleNamespace
 
+import duckdb
 import pytest
 from fastapi.testclient import TestClient
 
@@ -61,6 +62,81 @@ def test_source_timeout_and_cancel_clean_up(tmp_path):
     req.cancelled = lambda: True
     assert sources.read_source(connection, "sales", req).error == "cancelled"
     assert not list(req.out_dir.iterdir())
+
+
+def typmod(precision, scale=0):
+    return ((precision << 16) | (scale & 0x7FF)) + 4
+
+
+def test_numeric_typmod_becomes_an_exact_decimal():
+    import pyarrow as pa
+
+    assert sources._decimal(typmod(28, 6)) == pa.decimal128(28, 6)
+    assert sources._decimal(typmod(12)) == pa.decimal128(12, 0)
+    assert sources._decimal(typmod(38, 10)) == pa.decimal128(38, 10)
+    assert sources._decimal(typmod(5, -2)) == pa.decimal128(7, 0)  # rounds to hundreds
+    assert sources._decimal(typmod(3, 5)) == pa.decimal128(5, 5)  # 0.00123 at most
+    assert sources._decimal(-1) is None  # unconstrained: any precision
+    assert sources._decimal(typmod(39)) is None  # DuckDB would read it as a double
+
+
+def numeric_reader(mod, values):
+    import pyarrow as pa
+
+    kind = pa.opaque(pa.string(), "numeric", "PostgreSQL")
+    meta = {"POSTGRESQL:type": "numeric", "POSTGRESQL:typmod": str(mod)}
+    schema = pa.schema([pa.field("amount", kind, metadata=meta), pa.field("n", pa.int64())])
+    column = pa.ExtensionArray.from_storage(kind, pa.array(values, pa.string()))
+    batch = pa.RecordBatch.from_arrays([column, pa.array(range(len(values)))], schema=schema)
+    return pa.RecordBatchReader.from_batches(schema, [batch])
+
+
+def test_numeric_columns_keep_their_values(tmp_path):
+    import pyarrow as pa
+
+    from exuvia.runner import save_artifact
+
+    notes = []
+    big = "1234567890123456789012.123456"  # all 28 digits, more than a double holds
+    saved = save_artifact(sources._typed(numeric_reader(typmod(28, 6), ["1.123456", None, big]), notes), tmp_path)
+    assert not notes and saved["schema"][0]["type"] == "decimal128(28, 6)"
+    con = duckdb.connect()
+    path = saved["artifact_path"]
+    assert con.execute(f"select sum(amount)::varchar, max(amount)::varchar from '{path}'").fetchone() == (
+        "1234567890123456789013.246912", big)
+
+    text = sources._typed(numeric_reader(-1, ["1.5", "NaN"]), notes).read_all()
+    assert text.schema.field("amount").type == pa.string() and text["amount"].to_pylist() == ["1.5", "NaN"]
+    assert "amount" in notes[0] and "numeric(18,2)" in notes[0]
+
+    with pytest.raises(sources.SourceError, match="amount.*NaN"):
+        sources._typed(numeric_reader(typmod(10, 2), ["1.50", "NaN"]), []).read_all()
+
+
+@pytest.mark.skipif(not PG, reason="needs EXUVIA_TEST_POSTGRES_URL")
+def test_live_postgres_numeric(tmp_path):
+    # The query from issue #548, with columns PostgreSQL gives no precision
+    # and more digits than a DuckDB decimal: both stay exact, as text.
+    (tmp_path / "numeric_example.sql").write_text(
+        "-- connection: warehouse\n"
+        "SELECT CAST(n * 1.123456 AS numeric(28,6)) AS amount, n * 1.5 AS loose,\n"
+        "  CAST(n * 1e40 AS numeric(60,2)) AS wide\n"
+        "FROM generate_series(1,3) AS s(n)")
+    req = ExecRequest("test", "numeric_example", "sql", "numeric_example.sql", tmp_path, tmp_path / "out")
+    log = []
+    result = sources.read_source(lambda name: ("postgres", PG), "warehouse", req, log.append)
+    assert result.ok, result.error
+    types = {c["name"]: c["type"] for c in result.schema}
+    assert types == {"amount": "decimal128(28, 6)", "loose": "string", "wide": "string"}
+    assert [n.split()[2] for n in log] == ["loose", "wide"]
+    path = result.artifact_path
+    assert duckdb.connect().execute(f"select sum(amount)::varchar, max(wide) from '{path}'").fetchone() == (
+        "6.740736", "30000000000000000000000000000000000000000.00")
+
+    (tmp_path / "numeric_example.sql").write_text(
+        "-- connection: warehouse\nselect 'NaN'::numeric(10,2) as amount")
+    result = sources.read_source(lambda name: ("postgres", PG), "warehouse", req)
+    assert not result.ok and "amount" in result.error and "NaN" in result.error
 
 
 def create(client, body):
