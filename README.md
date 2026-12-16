@@ -4439,8 +4439,8 @@ empty file, stops exuvia with an error.
 | `EXUVIA_S3_REGION` | `AWS_REGION`, then botocore's region (`AWS_DEFAULT_REGION`, the profile's), then `us-east-1` | signing region (`auto` for R2) |
 | `EXUVIA_S3_ADDRESSING` | `path` | `virtual` puts the bucket in the host name |
 | `EXUVIA_S3_SIGNING` | `hub` | `proxy`: `EXUVIA_S3_ENDPOINT` is a signing proxy that holds the bucket's credentials, and the hub sends its requests unsigned (see [Storage](#storage-every-output-kept-as-parquet)) |
-| `EXUVIA_ARTIFACT_CACHE_MB` | unset (keep all) | with a bucket, how many megabytes of each project's outputs the local cache keeps, the least recently read going first (`0`: drop uploaded copies past the grace window) |
-| `EXUVIA_S3_DIRECT_READ` | `off` | `on`: opt-in path for DuckDB to read authorized, immutable S3 Parquet outputs directly via `httpfs` and reuse its in-memory file cache across authorized queries (falls back to local downloads under `EXUVIA_S3_SIGNING=proxy`) |
+| `EXUVIA_ARTIFACT_CACHE_MB` | `0` with direct S3 reads; unset (keep all) otherwise | with a bucket, how many megabytes of each project's outputs the local cache keeps, the least recently read going first (`0`: drop uploaded copies past the grace window; `all`: keep every copy locally) |
+| `EXUVIA_S3_DIRECT_READ` | `on` | DuckDB reads authorized, immutable S3 Parquet outputs directly via `httpfs` (works with both `hub` and `proxy` signing) and reuses its in-memory file cache across authorized queries (`off`: force local downloads) |
 | `EXUVIA_DUCKDB_POOL_MAX` | 16 | maximum number of locked DuckDB databases kept open across workbench, view and timeline queries |
 | `EXUVIA_MEMORY_CACHE_MB` | 16 | MiB of small immutable remote objects (JSON outputs and multi-output manifests) kept in memory (`0`: off) |
 | `EXUVIA_STORAGE_SHOW_URIS` | `project` | who sees copyable S3 prefixes and object URIs on a project's Storage page: `project` (signed-in project members, never share links), `admin` (hub admins/operator only), or `off` |

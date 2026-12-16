@@ -527,7 +527,7 @@ def is_s3_credential_error(err: BaseException) -> bool:
 
 
 def _configure_s3(con: Any, s3_cfg: dict[str, Any]) -> None:
-    """Load httpfs and configure an in-memory S3 secret on ``con`` before
+    """Load httpfs and configure S3 or HTTP proxy reads on ``con`` before
     ``lock_outputs`` locks it down. Content-addressed exuvia objects are
     immutable, so metadata and file cache validation are disabled."""
     con.execute("load httpfs")
@@ -537,6 +537,8 @@ def _configure_s3(con: Any, s3_cfg: dict[str, Any]) -> None:
     # DuckDB's default 4.0x backoff retries throttled 503s for >500s; 2.0x still
     # rides out transient bursts while failing fast on a real outage.
     con.execute("set http_retry_backoff = 2.0")
+    if s3_cfg.get("mode", "s3") != "s3":
+        return
     parts = [
         "type s3",
         f"key_id {_lit(s3_cfg['key_id'])}",

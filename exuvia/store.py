@@ -1520,12 +1520,31 @@ def _post(r: dict[str, Any]) -> dict[str, Any]:
 
 def stored_paths_at(db: Path) -> set[str]:
     """``Store.stored_paths`` for a per-project database file that is not
-    open (an unloaded project, or a copy of one)."""
+    open (an unloaded project, or a copy of one), including individual part
+    files referenced by stored multi-output manifests."""
     import sqlite3
 
     con = sqlite3.connect(db)
     try:
-        return {r[0] for r in con.execute("select path from stored_artifacts")}
+        out: set[str] = set()
+        try:
+            rows = con.execute("select path, manifest from stored_artifacts").fetchall()
+        except sqlite3.OperationalError:
+            rows = [(r[0], None) for r in con.execute("select path from stored_artifacts").fetchall()]
+        for rel, raw_m in rows:
+            out.add(rel)
+            if raw_m:
+                try:
+                    m = json.loads(raw_m)
+                except ValueError:
+                    continue
+                if isinstance(m, dict) and isinstance(m.get("parts"), list):
+                    parent = Path(rel).parent.as_posix()
+                    for entry in m["parts"]:
+                        fname = entry.get("file") if isinstance(entry, dict) else None
+                        if isinstance(fname, str) and fname and "/" not in fname:
+                            out.add(f"{parent}/parts/{fname}")
+        return out
     except sqlite3.OperationalError:
         return set()  # created before the remote store existed
     finally:

@@ -52,14 +52,14 @@ def fit_project(root: Path) -> Path:
     return root
 
 
-def test_save_artifact_writes_a_deterministic_zip(tmp_path):
+def test_save_artifact_writes_a_deterministic_manifest_and_parts(tmp_path):
     import pandas as pd
 
     def save():
         return runner.save_artifact({"t": pd.DataFrame({"a": [1, 2]}), "meta": {"n": 2}}, tmp_path)
 
     a, b = save(), save()
-    assert a["kind"] == "multi" and a["artifact_path"].endswith(".zip")
+    assert a["kind"] == "multi" and a["artifact_path"].endswith(".manifest.json")
     # same outputs -> same bytes -> same id, so an unchanged run stops a cascade
     assert a["artifact_id"] == b["artifact_id"]
     assert [p["name"] for p in a["schema"]] == ["t", "meta"]
@@ -67,6 +67,12 @@ def test_save_artifact_writes_a_deterministic_zip(tmp_path):
     assert runner.part_members(a["artifact_path"]) == [("t", "table"), ("meta", "json")]
     parts = runner.load_artifact(a["artifact_path"], "multi")
     assert parts["t"]["a"].tolist() == [1, 2] and parts["meta"] == {"n": 2}
+    # Legacy .zip format remains readable through the same helpers.
+    legacy = tmp_path / "legacy.zip"
+    runner.pack_manifest_zip(a["artifact_path"], legacy)
+    assert runner.part_members(legacy) == [("t", "table"), ("meta", "json")]
+    legacy_parts = runner.load_artifact(str(legacy), "multi")
+    assert legacy_parts["t"]["a"].tolist() == [1, 2] and legacy_parts["meta"] == {"n": 2}
 
 
 def test_a_dict_without_tables_is_still_json(tmp_path):
@@ -326,14 +332,15 @@ def test_routes_serve_parts(tmp_path):
         assert report["parts"]["metrics"]["value"] == {"r2": 0.9}
 
 
-def test_parts_cache_is_rebuilt_and_left_out_of_exports(tmp_path):
+def test_parts_are_stored_directly_and_packed_as_zip_on_demand(tmp_path):
     fit_project(tmp_path)
     ws = Workspace(tmp_path)
     run(ws, ["fit"])
     ls = ws.store.last_success("fit")
     path, kind = ws.part_file(ls, "coefs")
-    assert kind == "table" and ".exuvia/parts/fit/" in path.as_posix()
-    path.unlink()
-    assert ws.part_file(ls, "coefs")[0].is_file()
-    with zipfile.ZipFile(ws.artifact_path(ls)) as z:
+    assert kind == "table" and ".exuvia/artifacts/fit/parts/" in path.as_posix()
+    assert not (tmp_path / ".exuvia" / "parts").exists()
+    zip_path, zip_kind = ws.artifact_file("fit", ls["artifact_id"])
+    assert zip_kind == "multi"
+    with zipfile.ZipFile(zip_path) as z:
         assert z.namelist() == ["preds.parquet", "coefs.parquet", "metrics.json"]

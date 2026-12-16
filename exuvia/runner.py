@@ -275,18 +275,61 @@ class UnsupportedOutput(TypeError):
 
 # A node that returns several named outputs (a dict whose values include a
 # DataFrame, or a dataclass / pydantic model with a DataFrame field) stores
-# them as one zip of ``<part>.parquet`` / ``<part>.json`` members, kind
-# ``multi``. One file per run keeps everything that moves outputs around
-# (the remote executor, the artifact store, hub exports) unchanged. Members
-# are stored uncompressed (Parquet is already compressed) with a fixed
-# timestamp, so the same outputs make the same bytes and the same digest.
+# content-addressed parts under ``<node>/parts/<sha>.<ext>`` plus a canonical
+# ``<aid>.manifest.json`` listing them, kind ``multi``. Legacy ``.zip`` runs
+# remain readable through the same helpers.
 PART_NAME = re.compile(r"^[a-z_][a-z0-9_]*$")
 PART_EXT = {"table": "parquet", "json": "json"}
 _ZIP_EPOCH = (1980, 1, 1, 0, 0, 0)
 
 
+def is_manifest(path: str | Path) -> bool:
+    return str(path).endswith(".manifest.json")
+
+
+def read_manifest(path: str | Path) -> dict[str, Any]:
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("parts"), list):
+        raise ValueError(f"invalid multi-output manifest: {path}")
+    return data
+
+
+def manifest_part_path(manifest_path: str | Path, entry: dict[str, Any]) -> Path:
+    file_name = str(entry.get("file") or "")
+    if not file_name or "/" in file_name or "\\" in file_name or file_name in (".", ".."):
+        raise ValueError(f"invalid part file {file_name!r} in manifest")
+    return Path(manifest_path).parent / "parts" / file_name
+
+
+def pack_manifest_zip(manifest_path: str | Path, dest: Path) -> None:
+    """Build a deterministic ``<part>.parquet`` / ``<part>.json`` zip from a
+    manifest and its local part files (used for HTTP ``.zip`` downloads and
+    legacy remote-executor inputs)."""
+    mpath = Path(manifest_path)
+    manifest = read_manifest(mpath)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=dest.parent, suffix=".zip.tmp")
+    os.close(fd)
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as z:
+            for entry in manifest["parts"]:
+                part, kind = entry["name"], entry["kind"]
+                src_file = manifest_part_path(mpath, entry)
+                info = zipfile.ZipInfo(f"{part}.{PART_EXT[kind]}", date_time=_ZIP_EPOCH)
+                info.compress_type = zipfile.ZIP_STORED
+                info.external_attr = 0o644 << 16
+                with open(src_file, "rb") as src, z.open(info, "w") as dst:
+                    shutil.copyfileobj(src, dst)
+        os.replace(tmp, dest)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
 def part_members(path: str | Path) -> list[tuple[str, str]]:
-    """``(part, kind)`` for each member of a multi-output zip, in order."""
+    """``(part, kind)`` for each member of a multi-output artifact, in order."""
+    if is_manifest(path):
+        return [(str(e["name"]), str(e["kind"])) for e in read_manifest(path)["parts"]]
     with zipfile.ZipFile(path) as z:
         return [_member_part(m) for m in z.namelist()]
 
@@ -308,9 +351,21 @@ def read_parts(
 ) -> dict[str, Any]:
     """A multi-output artifact as ``{part: table | JSON value}``. Table parts
     default to pandas DataFrames; when ``hints`` names a lazy/Arrow/Polars
-    type for a part, that member is extracted to ``scratch`` and opened
-    directly without loading into pandas."""
+    type for a part, manifest parts are opened directly from disk (legacy zip
+    members are extracted to ``scratch`` first)."""
     out: dict[str, Any] = {}
+    if is_manifest(path):
+        manifest = read_manifest(path)
+        for entry in manifest["parts"]:
+            part, kind = str(entry["name"]), str(entry["kind"])
+            part_path = manifest_part_path(path, entry)
+            if kind == "table":
+                target = _table_target((hints or {}).get(part))
+                part_label = f"{dep}.{part}" if dep else part
+                out[part] = _load_table(str(part_path), None, target, dep=part_label)
+            else:
+                out[part] = json.loads(part_path.read_text(encoding="utf-8"))
+        return out
     with zipfile.ZipFile(path) as z:
         for member in z.namelist():
             part, kind = _member_part(member)
@@ -697,60 +752,88 @@ def _write_table(value: Any, dest: Path) -> tuple[int, list[dict[str, str]]] | N
     return int(len(df)), _table_schema(df)
 
 
-def _write_parts(parts: dict[str, Any], path: Path) -> list[dict[str, Any]]:
-    """Write a multi-output zip; returns one schema entry per part. Table parts
-    stream through a temporary file on disk instead of buffering in memory."""
+def _write_parts(parts: dict[str, Any], out_dir: Path) -> tuple[str, str, list[dict[str, Any]]]:
+    """Write each part as a content-addressed file under ``out_dir/parts/``
+    plus a canonical ``<aid>.manifest.json`` listing them. Returns
+    ``(artifact_id, manifest_path, schema)``."""
+    parts_dir = out_dir / "parts"
+    parts_dir.mkdir(parents=True, exist_ok=True)
     schema: list[dict[str, Any]] = []
-    with tempfile.TemporaryDirectory(prefix="exuvia-parts-", dir=path.parent) as tmp_dir:
+    entries: list[dict[str, Any]] = []
+    with tempfile.TemporaryDirectory(prefix="exuvia-parts-", dir=out_dir) as tmp_dir:
         tmp_root = Path(tmp_dir)
-        with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as z:
-            for name, value in parts.items():
-                part_tmp = tmp_root / f"{name}.parquet"
-                written = _write_table(value, part_tmp)
-                if written is not None:
-                    rows, cols = written
-                    info = zipfile.ZipInfo(f"{name}.parquet", date_time=_ZIP_EPOCH)
-                    info.compress_type = zipfile.ZIP_STORED
-                    info.external_attr = 0o644 << 16
-                    with open(part_tmp, "rb") as src, z.open(info, "w") as dst:
-                        shutil.copyfileobj(src, dst)
+        for name, value in parts.items():
+            part_tmp = tmp_root / f"{name}.parquet"
+            written = _write_table(value, part_tmp)
+            if written is not None:
+                rows, cols = written
+                kind, ext = "table", "parquet"
+                with open(part_tmp, "rb") as f:
+                    sha = hashlib.file_digest(f, "sha256").hexdigest()[:16]
+                size = part_tmp.stat().st_size
+                dest = parts_dir / f"{sha}.{ext}"
+                if dest.exists():
                     part_tmp.unlink(missing_ok=True)
-                    schema.append({"name": name, "type": "table", "rows": rows, "columns": cols})
                 else:
-                    data = _to_json(value).encode("utf-8")
-                    info = zipfile.ZipInfo(f"{name}.json", date_time=_ZIP_EPOCH)
-                    info.compress_type = zipfile.ZIP_STORED
-                    info.external_attr = 0o644 << 16
-                    z.writestr(info, data)
-                    schema.append({"name": name, "type": "json", "rows": None, "columns": None})
-    return schema
+                    part_tmp.replace(dest)
+                schema.append({"name": name, "type": "table", "rows": rows, "columns": cols})
+            else:
+                data = _to_json(value).encode("utf-8")
+                kind, ext = "json", "json"
+                sha = hashlib.sha256(data).hexdigest()[:16]
+                size = len(data)
+                dest = parts_dir / f"{sha}.{ext}"
+                if not dest.exists():
+                    part_json = tmp_root / f"{name}.json"
+                    part_json.write_bytes(data)
+                    part_json.replace(dest)
+                schema.append({"name": name, "type": "json", "rows": None, "columns": None})
+            entries.append({
+                "name": name,
+                "kind": kind,
+                "file": f"{sha}.{ext}",
+                "sha256": sha,
+                "bytes": size,
+            })
+    manifest = {"version": 1, "parts": entries}
+    raw = json.dumps(manifest, separators=(",", ":")).encode("utf-8")
+    aid = hashlib.sha256(raw).hexdigest()[:16]
+    final = out_dir / f"{aid}.manifest.json"
+    if not final.exists():
+        fd, m_tmp = tempfile.mkstemp(dir=out_dir, suffix=".manifest.tmp")
+        os.close(fd)
+        try:
+            Path(m_tmp).write_bytes(raw)
+            os.replace(m_tmp, final)
+        finally:
+            if os.path.exists(m_tmp):
+                os.unlink(m_tmp)
+    return aid, str(final), schema
 
 
 def save_artifact(value: Any, out_dir: Path) -> dict[str, Any]:
     """Serialize a node's return value; artifact id = content hash."""
     out_dir.mkdir(parents=True, exist_ok=True)
+    meta: dict[str, Any] = {"rows": None, "schema": None}
+    if value is None:
+        return {"kind": "none", "artifact_id": "none", "artifact_path": None, **meta}
+    parts = _parts_of(value)
+    if parts is not None:
+        aid, mpath, schema = _write_parts(parts, out_dir)
+        return {"kind": "multi", "artifact_id": aid, "artifact_path": mpath, "rows": None, "schema": schema}
     fd, tmp = tempfile.mkstemp(dir=out_dir, suffix=".tmp")
     os.close(fd)
     tmp_path = Path(tmp)
-    meta: dict[str, Any] = {"rows": None, "schema": None}
     try:
-        if value is None:
-            tmp_path.unlink()
-            return {"kind": "none", "artifact_id": "none", "artifact_path": None, **meta}
-        parts = _parts_of(value)
-        if parts is not None:
-            meta["schema"] = _write_parts(parts, tmp_path)
-            kind, ext = "multi", "zip"
+        written = _write_table(value, tmp_path)
+        if written is not None:
+            rows, cols = written
+            kind, ext = "table", "parquet"
+            meta = {"rows": rows, "schema": cols}
         else:
-            written = _write_table(value, tmp_path)
-            if written is not None:
-                rows, cols = written
-                kind, ext = "table", "parquet"
-                meta = {"rows": rows, "schema": cols}
-            else:
-                tmp_path.write_text(_to_json(value), encoding="utf-8")
-                kind, ext = "json", "json"
-                meta["schema"] = [{"name": "value", "type": type(value).__name__}]
+            tmp_path.write_text(_to_json(value), encoding="utf-8")
+            kind, ext = "json", "json"
+            meta["schema"] = [{"name": "value", "type": type(value).__name__}]
         return {"kind": kind, **_keep(tmp_path, out_dir, ext), **meta}
     finally:
         if tmp_path.exists():
@@ -798,24 +881,35 @@ def _sql_inputs(con: Any, inputs: dict[str, Any], scratch: Path) -> None:
         elif kind == "table":
             con.execute(f"create view {name} as select * from read_parquet({_sql_literal(i['path'])})")
         elif kind == "multi":
-            # DuckDB cannot read inside a zip: each table part is extracted
-            # next to the run, then is <dep>.<part>.
             con.execute(f"create schema if not exists {name}")
-            with zipfile.ZipFile(i["path"]) as z:
-                for member in z.namelist():
-                    part, part_kind = _member_part(member)
-                    if part_kind != "table":
+            if is_manifest(i["path"]):
+                for entry in read_manifest(i["path"])["parts"]:
+                    if entry.get("kind") != "table":
                         continue
-                    local = scratch / dep / member
-                    local.parent.mkdir(parents=True, exist_ok=True)
-                    with z.open(member) as src, open(local, "wb") as dst:
-                        shutil.copyfileobj(src, dst)
+                    part = str(entry["name"])
+                    local = manifest_part_path(i["path"], entry)
                     con.execute(
                         f'create view {name}."{part}" as select * from read_parquet({_sql_literal(local.as_posix())})'
                     )
-                    # and as one quoted name, "<dep>.<part>", as views write it
                     alias = '"' + f"{dep}.{part}".replace('"', '""') + '"'
                     con.execute(f'create view {alias} as select * from {name}."{part}"')
+            else:
+                # Legacy .zip: DuckDB cannot read inside a zip, so extract each table part first.
+                with zipfile.ZipFile(i["path"]) as z:
+                    for member in z.namelist():
+                        part, part_kind = _member_part(member)
+                        if part_kind != "table":
+                            continue
+                        local = scratch / dep / member
+                        local.parent.mkdir(parents=True, exist_ok=True)
+                        with z.open(member) as src, open(local, "wb") as dst:
+                            shutil.copyfileobj(src, dst)
+                        con.execute(
+                            f'create view {name}."{part}" as select * from read_parquet({_sql_literal(local.as_posix())})'
+                        )
+                        # and as one quoted name, "<dep>.<part>", as views write it
+                        alias = '"' + f"{dep}.{part}".replace('"', '""') + '"'
+                        con.execute(f'create view {alias} as select * from {name}."{part}"')
 
 
 def _without_trailing_terminators(sql: str) -> str:

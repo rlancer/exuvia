@@ -72,6 +72,7 @@ import hashlib
 import hmac
 import os
 import re
+import shutil
 import tempfile
 import threading
 import time
@@ -79,7 +80,7 @@ import xml.etree.ElementTree as ET
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, BinaryIO, Iterator
+from typing import Any, BinaryIO, Iterator, Protocol, runtime_checkable
 from urllib.parse import parse_qsl, quote, urlsplit
 
 import httpx
@@ -94,8 +95,9 @@ PARALLEL_PARTS = 4
 # (S3's 503 "slow down" among them), and the first wait before that, doubling.
 PART_RETRIES = 2
 PART_RETRY_DELAY = 0.25
-# An output's file name: the first 16 hex digits of its SHA-256, then the extension.
-CONTENT_NAME = re.compile(r"^([0-9a-f]{16})\.[A-Za-z0-9]+$")
+# An output's file name: the first 16 hex digits of its SHA-256, then the extension
+# (including compound extensions like ``.manifest.json``).
+CONTENT_NAME = re.compile(r"^([0-9a-f]{16})\.[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*$")
 # Small objects kept in the in-memory cache (JSON outputs and multi-output manifests).
 MEMORY_CACHE_DEFAULT_MB = 16.0
 MEMORY_CACHE_ENTRY_MAX = 2 * 1024 * 1024
@@ -373,8 +375,155 @@ def _error_code(res: httpx.Response) -> str | None:
 
 
 # -- store --------------------------------------------------------------------
+@runtime_checkable
+class ObjectStore(Protocol):
+    """Uniform object-storage contract shared by ``LocalStore`` and ``S3Store``
+    (and any future backend such as GCS or Azure)."""
+
+    is_remote: bool
+
+    def describe(self) -> str: ...
+    def uri(self, key: str) -> str: ...
+    def prefix_uri(self, project_id: str, node: str | None = None) -> str: ...
+    def duckdb_read_uri(self, key: str) -> str: ...
+    def project_read_prefix(self, project_id: str) -> str: ...
+    def supports_direct_read(self) -> bool: ...
+    def duckdb_config(self) -> dict[str, Any] | None: ...
+    def put(self, key: str, src: Path) -> None: ...
+    def put_bytes(self, key: str, data: bytes) -> None: ...
+    def get_bytes(self, key: str, *, max_bytes: int | None = None, verify_hash: bool = True) -> bytes | None: ...
+    def fetch(self, key: str, dest: Path) -> bool: ...
+    def head(self, key: str) -> dict[str, Any] | None: ...
+    def delete(self, key: str) -> None: ...
+    def delete_under(self, under: str) -> int: ...
+
+
+class LocalStore:
+    """Project-local filesystem implementation of ``ObjectStore`` rooted at
+    ``<project>/.exuvia/artifacts``."""
+
+    is_remote: bool = False
+
+    def __init__(self, artifacts_dir: Path, project_id: str = ""):
+        self.root = artifacts_dir.resolve()
+        self.project_id = project_id.strip("/")
+
+    def _path(self, key: str) -> Path:
+        parts = [p for p in key.strip("/").split("/") if p]
+        if self.project_id and parts and parts[0] == self.project_id:
+            parts = parts[1:]
+        if not parts or any(p in (".", "..") for p in parts):
+            raise ValueError(f"invalid object key {key!r}")
+        p = (self.root.joinpath(*parts)).resolve()
+        if not p.is_relative_to(self.root):
+            raise ValueError(f"object key escapes store root: {key!r}")
+        return p
+
+    def describe(self) -> str:
+        return str(self.root)
+
+    def uri(self, key: str) -> str:
+        return self._path(key).as_posix()
+
+    def prefix_uri(self, project_id: str, node: str | None = None) -> str:
+        base = self.root / node if node else self.root
+        return base.as_posix().rstrip("/") + "/"
+
+    def duckdb_read_uri(self, key: str) -> str:
+        return self._path(key).as_posix()
+
+    def project_read_prefix(self, project_id: str) -> str:
+        return self.root.as_posix().rstrip("/") + "/"
+
+    def supports_direct_read(self) -> bool:
+        return True
+
+    def duckdb_config(self) -> dict[str, Any] | None:
+        return None
+
+    def put(self, key: str, src: Path) -> None:
+        dest = self._path(key)
+        if src.resolve() == dest:
+            return
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=dest.parent, suffix=".part")
+        os.close(fd)
+        try:
+            shutil.copyfile(src, tmp)
+            os.replace(tmp, dest)
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+
+    def put_bytes(self, key: str, data: bytes) -> None:
+        dest = self._path(key)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=dest.parent, suffix=".part")
+        os.close(fd)
+        try:
+            Path(tmp).write_bytes(data)
+            os.replace(tmp, dest)
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+
+    def get_bytes(self, key: str, *, max_bytes: int | None = None, verify_hash: bool = True) -> bytes | None:
+        path = self._path(key)
+        if not path.is_file():
+            return None
+        size = path.stat().st_size
+        if max_bytes is not None and size > max_bytes:
+            return None
+        data = path.read_bytes()
+        if verify_hash:
+            m = CONTENT_NAME.match(path.name)
+            if m and hashlib.sha256(data).hexdigest()[:16] != m.group(1):
+                raise ArtifactStoreError(f"hash mismatch reading {path}")
+        return data
+
+    def fetch(self, key: str, dest: Path) -> bool:
+        src = self._path(key)
+        if not src.is_file():
+            return False
+        if src == dest.resolve():
+            return True
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=dest.parent, suffix=".part")
+        os.close(fd)
+        try:
+            shutil.copyfile(src, tmp)
+            os.replace(tmp, dest)
+            return True
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+
+    def head(self, key: str) -> dict[str, Any] | None:
+        path = self._path(key)
+        if not path.is_file():
+            return None
+        st = path.stat()
+        return {"bytes": st.st_size, "etag": None}
+
+    def delete(self, key: str) -> None:
+        self._path(key).unlink(missing_ok=True)
+
+    def delete_under(self, under: str) -> int:
+        target = self._path(under) if under.strip("/") else self.root
+        if not target.exists():
+            return 0
+        if target.is_file():
+            target.unlink(missing_ok=True)
+            return 1
+        count = sum(1 for p in target.rglob("*") if p.is_file())
+        shutil.rmtree(target, ignore_errors=True)
+        return count
+
+
 class S3Store:
     """An S3-compatible bucket (or a prefix of one) holding node outputs."""
+
+    is_remote: bool = True
 
     def __init__(
         self,
@@ -403,6 +552,7 @@ class S3Store:
         self.virtual_host = virtual_host
         self.part_bytes = part_bytes
         self.parallel_parts = max(1, parallel_parts)
+        self._has_custom_transport = transport is not None
         self.http = httpx.Client(transport=transport, timeout=httpx.Timeout(30.0, read=300.0))
 
     def describe(self) -> str:
@@ -412,16 +562,47 @@ class S3Store:
         """Full ``s3://bucket/prefix/key`` URI for an object under this store."""
         return f"s3://{self.bucket}/{self.prefix}{key.lstrip('/')}"
 
+    def uri(self, key: str) -> str:
+        return self.s3_uri(key)
+
     def project_uri(self, project_id: str) -> str:
         """Copyable ``s3://bucket/prefix/<project>/`` prefix for one project."""
         return f"s3://{self.bucket}/{self.prefix}{project_id.strip('/')}/"
 
+    def prefix_uri(self, project_id: str, node: str | None = None) -> str:
+        base = self.project_uri(project_id)
+        return f"{base}{node.strip('/')}/" if node else base
+
     def supports_direct_read(self) -> bool:
-        """Whether DuckDB httpfs can sign requests directly (hub/static credentials, not proxy signing)."""
-        return not isinstance(self.credentials, ProxySigning)
+        """Whether DuckDB httpfs can read objects directly over the network.
+        True for both SigV4 hub signing (``s3://``) and signing proxies
+        (``http(s)://``); False only when an in-process custom httpx transport
+        is attached (unit-test mocks)."""
+        return not self._has_custom_transport
+
+    def duckdb_read_uri(self, key: str) -> str:
+        """URI DuckDB httpfs reads for ``key``: ``s3://...`` with hub signing,
+        or the signing proxy's ``http(s)://...`` URL with ``EXUVIA_S3_SIGNING=proxy``."""
+        if isinstance(self.credentials, ProxySigning):
+            return self._url(key)
+        return self.s3_uri(key)
+
+    def project_read_prefix(self, project_id: str) -> str:
+        """Prefix matching ``duckdb_external_file_cache()`` entries for ``project_id``."""
+        pid = project_id.strip("/")
+        if isinstance(self.credentials, ProxySigning):
+            return f"{self._bucket_url()}/{quote(self.prefix + pid + '/', safe='/-_.~')}"
+        return self.project_uri(pid)
 
     def duckdb_config(self) -> dict[str, Any] | None:
-        """Parameters for a DuckDB S3 secret, or None when requests go through a signing proxy."""
+        """Parameters for DuckDB httpfs direct reads: SigV4 S3 secret config
+        (``mode='s3'``) or unsigned proxy HTTP config (``mode='http'``), or
+        None when direct reads are not possible."""
+        if not self.supports_direct_read():
+            return None
+        if isinstance(self.credentials, ProxySigning):
+            fp = hashlib.blake2b(f"proxy\0{self.endpoint}\0{self.bucket}\0{self.virtual_host}".encode(), digest_size=16).hexdigest()
+            return {"mode": "http", "endpoint": self.endpoint, "fingerprint": fp}
         keys = self.credentials.keys()
         if keys is None:
             return None
@@ -435,6 +616,7 @@ class S3Store:
             digest_size=16,
         ).hexdigest()
         return {
+            "mode": "s3",
             "key_id": access_key,
             "secret": secret_key,
             "session_token": session_token,
@@ -889,11 +1071,20 @@ CACHE_GRACE_S = 15 * 60
 
 def cache_limit() -> int | None:
     """``EXUVIA_ARTIFACT_CACHE_MB`` in bytes: how much of a project's outputs
-    its local folder keeps when a remote store holds the durable copy. None
-    when unset (keep everything) or when there is no remote store, where the
-    local folder is the only copy and nothing may go."""
+    its local folder keeps when a remote store holds the durable copy.
+
+    When unset and direct S3 reads are active, defaults to ``0`` (drop uploaded
+    local copies past ``CACHE_GRACE_S`` instead of keeping a permanent second
+    copy on disk). Pass ``all``/``unlimited`` (or disable direct reads) to keep
+    every copy locally, or a number of megabytes to cap the local disk cache.
+    Always None when there is no remote store."""
+    store = artifact_store()
+    if store is None:
+        return None
     raw = os.environ.get("EXUVIA_ARTIFACT_CACHE_MB", "").strip()
-    if not raw or artifact_store() is None:
+    if not raw:
+        return 0 if direct_read_enabled() else None
+    if raw.lower() in ("all", "unlimited", "none"):
         return None
     try:
         mb = float(raw)
@@ -942,18 +1133,18 @@ def trim_cache(root: Path, stored: set[str], limit: int, *, now: float | None = 
 
 # -- direct S3 reads, visibility and in-memory object cache --------------------
 _TRUE = {"1", "on", "true", "yes"}
-_FALSE = {"", "0", "off", "false", "no"}
+_FALSE = {"0", "off", "false", "no"}
 URI_VISIBILITY_MODES = ("project", "admin", "off")
 
 
 def direct_read_enabled() -> bool:
-    """``EXUVIA_S3_DIRECT_READ``: opt-in direct S3 Parquet reads by DuckDB
-    (default off). Returns False when no S3 store is configured or when
-    ``EXUVIA_S3_SIGNING=proxy`` (which keeps credentials out of the hub)."""
+    """``EXUVIA_S3_DIRECT_READ``: direct S3/HTTP Parquet reads by DuckDB
+    (default ``on`` whenever a remote store supports direct reads, including
+    ``EXUVIA_S3_SIGNING=proxy``; set ``off`` to force local downloads)."""
     raw = os.environ.get("EXUVIA_S3_DIRECT_READ", "").strip().lower()
     if raw in _FALSE:
         return False
-    if raw not in _TRUE:
+    if raw and raw not in _TRUE:
         raise ValueError(f"EXUVIA_S3_DIRECT_READ must be on or off, got {raw!r}")
     store = artifact_store()
     return store is not None and store.supports_direct_read()
