@@ -12,6 +12,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { api, type EnvState, type GraphNode, type PackagesState, type StorageState } from "./api";
 import { asker, requestTitle } from "./EnvDialog";
+import { ProjectIntegrationsSection } from "./Integrations";
 import { STATUS } from "./PackagesDialog";
 import { places } from "./Storage";
 import { IconClock, IconDisk, IconKey, IconPackage } from "./icons";
@@ -24,7 +25,7 @@ const SHOWN = 6;
 
 /**
  * The side panel's Settings tab: how the project runs and what it keeps. Its
- * packages, environment, schedule and storage, one section each. What the
+ * packages, integrations, environment, schedule and storage, one section each. What the
  * agent asks for (a package, a secret) is answered here, beside the chat that
  * asked; the whole of a section is its dialog (Packages, Environment) or its
  * page in the main area (Schedule, Storage). A viewer, who changes nothing,
@@ -51,6 +52,7 @@ export function ProjectSettings(props: {
   return (
     <div {...stylex.props(styles.scroll)}>
       {canEdit && <PackagesSection pkgs={props.pkgs} onPkgs={props.onPkgs} onManage={props.onPackages} />}
+      {canEdit && <ProjectIntegrationsSection onChanged={() => void api.env().then(props.onEnv).catch(() => {})} />}
       {canEdit && <EnvSection env={props.env} onEnv={props.onEnv} onManage={props.onEnvironment} />}
       <ScheduleSection nodes={props.nodes} onOpen={props.onSchedule} />
       <StorageSection onOpen={props.onStorage} />

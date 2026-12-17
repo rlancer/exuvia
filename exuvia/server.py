@@ -51,7 +51,9 @@ from .routes_auth import _browser_open, _install_common, _operator_or_admin, _to
 from .routes_base import Ctx, _origin
 from .routes_data import data_routes, query_routes
 from .routes_hub import _hub_routes
+from .integrations import IntegrationStore
 from .resources import ResourceStore
+from .routes_integrations import integration_routes
 from .routes_resources import resource_routes
 from .routes_project import project_routes
 from .routes_runners import _runner_routes
@@ -414,6 +416,7 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
     if hub.sharing is not None:
         hub.sharing.groups = hub.groups
     hub.resources = ResourceStore(hub.groups.db, scope=hub.groups.scope)
+    hub.integrations = IntegrationStore(hub.groups.db, scope=hub.groups.scope)
     hub.seal_group_env()
     hub.activity = ActivityStore(hub.groups.db, scope=hub.groups.scope)
     hub.data_keys = DataKeyStore(hub.groups.db, scope=hub.groups.scope)
@@ -566,6 +569,7 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
 
     _hub_routes(app, hub, require, note_use, is_admin, require_admin)
     resource_routes(app, hub, require, require_admin)
+    integration_routes(app, hub, require, require_admin)
     _sharing_routes(app, hub, require, sharing_store)
     _group_routes(app, hub, require, role_on)
     _app_routes(app, hub, require, apps_cfg, require_admin)

@@ -147,6 +147,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         # as ``{"group": {id, name}, "rows": [decrypted rows]}``, or None
         # outside a group. Set by Hub.get; read for every run.
         self.inherited_env: Callable[[], dict[str, Any] | None] | None = None
+        self.refresh_integrations: Callable[[], None] | None = None
         self.connection: Callable[[str], tuple[str, str] | None] | None = None
         self.resources: Any = None
         self.source_pool: Any = None
@@ -515,9 +516,11 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         (and all of them over the server's environment, which the executor
         starts from). Every secret is masked, one a closer layer overrides
         too."""
+        if self.refresh_integrations is not None:
+            self.refresh_integrations()
         own = self._env_rows()
         inherited = self._inherited()
-        above = inherited["rows"] if inherited else []  # the group's, then the hub's
+        above = inherited["rows"] if inherited else []  # integrations, the group's, then the hub's
         seen = {r["name"] for r in own}
         run = list(own)
         for r in above:
@@ -548,6 +551,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             else:
                 if r.get("restricted"):
                     v["restricted"] = True
+                if r.get("integration"):
+                    v["integration"] = r["integration"]
                 out.append({**v, "source": "hub", "overridden": v["name"] in closer})
             closer.add(r["name"])
         return group, out

@@ -4342,6 +4342,34 @@ stop refreshing (`ui/src/awake.ts`). Clicking, typing or scrolling in a
 view counts as input. Any input, or the tab coming back into view,
 reconnects and catches up. This is on for every hub.
 
+### Admin-configured integrations (OAuth and custom login flows)
+
+Hub admins can configure external providers under **Admin → Integrations**
+(`/api/admin/integrations`, `exuvia/integrations.py`) so project editors can
+connect an account directly from **Project Settings → Integrations** (beside
+Packages and Environment) and let project nodes fetch data on their behalf:
+
+- **Two modes per integration.**
+  - **OAuth 2.0 (`mode: "oauth"`):** Configure Authorize URL, Token URL, Client
+    ID, optional Client Secret (encrypted with the hub keyring), Scopes, PKCE
+    (S256), and an optional Account info URL. Clicking **Connect** opens the
+    provider's login page in a popup; Exuvia exchanges the authorization code
+    server-side at `/api/integrations/{id}/callback`, stores the access and
+    refresh tokens encrypted per project, and transparently refreshes expiring
+    tokens before node runs.
+  - **Custom JS (`mode: "custom"`):** For providers that do not use standard
+    OAuth, admins supply an async JavaScript connect script executed when an
+    editor clicks **Connect**. Exuvia passes a helper SDK (`exuvia.openPopup`,
+    `exuvia.awaitCallback`, `exuvia.saveToken`, `exuvia.callbackUrl`,
+    `exuvia.state`, `exuvia.status`), and `/api/integrations/{id}/callback`
+    relays query and hash parameters back to the opener window via same-origin
+    `postMessage`.
+- **Encrypted per-project secrets.** Stored tokens are sealed with the hub
+  keyring, exposed to the project's nodes and schedules as `os.environ[<env_var>]`
+  (plus any `extra_env` saved by a custom flow), automatically redacted as `***`
+  in logs and errors, excluded from project exports and forks, and removed when
+  disconnected or when the project is deleted.
+
 ### Connecting external services: delegated schedules and run identity
 
 When a node needs to call a private external API on a user's behalf (an OAuth

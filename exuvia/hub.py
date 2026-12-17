@@ -118,6 +118,7 @@ class Hub:
         # create_hub_app), and the keyring for those variables' secrets.
         self.groups: Any = None
         self.resources: Any = None
+        self.integrations: Any = None
         # When each person last opened and changed each project (activity.py;
         # set by create_hub_app, in the groups' database).
         self.activity: Any = None
@@ -273,6 +274,8 @@ class Hub:
                     ws.connection = lambda name, pid=project_id: self.resources.connection(pid, name, self.keyring)
                     ws.resources = self.resources
                     ws.source_pool = self.source_pool
+                if self.integrations is not None:
+                    ws.refresh_integrations = lambda pid=project_id: self.integrations.refresh_expiring(pid, self.keyring)
                 if self.users is not None:
                     ws.user_lookup = self.users.get
                     ws.user_role = lambda user, pid=project_id: delegation.fresh_user_role(self, pid, user)
@@ -339,6 +342,8 @@ class Hub:
             self.groups.forget_project(project_id)
         if self.resources is not None:
             self.resources.forget_project(project_id)
+        if self.integrations is not None:
+            self.integrations.forget_project(project_id)
         self.source_pool.invalidate([project_id])
         self._structural += 1
 
@@ -637,6 +642,8 @@ class Hub:
         another replica reaches the next run."""
         group = self.groups.group_of(project_id, fresh=True)
         rows: list[dict[str, Any]] = []
+        if self.integrations is not None:
+            rows.extend(self.integrations.secrets(project_id, self.keyring))
         if group is not None:
             for r in self.group_env(group["id"]).rows():
                 r["source"] = "group"
@@ -668,6 +675,9 @@ class Hub:
         if self.resources is not None:
             for name in self.resources.reseal(self.keyring):
                 print(f"exuvia: cannot decrypt hub resource {name}", file=sys.stderr)
+        if self.integrations is not None:
+            for name in self.integrations.reseal(self.keyring):
+                print(f"exuvia: cannot decrypt hub integration {name}", file=sys.stderr)
         for gid in self.groups.all_env_groups():
             for name in self.group_env(gid).seal_all():
                 print(f"exuvia: group {gid}'s secret {name} cannot be decrypted with this hub's key", file=sys.stderr)
@@ -717,6 +727,8 @@ class Hub:
                 self.groups.forget_project(project_id)
             if self.resources is not None:
                 self.resources.forget_project(project_id)
+            if self.integrations is not None:
+                self.integrations.forget_project(project_id)
             self.source_pool.invalidate([project_id])
             if self.activity is not None:
                 self.activity.forget(project_id)
