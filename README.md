@@ -5131,10 +5131,15 @@ a project (writing, deleting or running anything in it, or its group or
 sharing) is refused with `CONFIRM_PROJECT` and the project's name, id and
 workbench link. Nothing changes. The agent tells you that project and asks
 whether it is the one you mean, and once you say yes it calls
-`confirm_project` with it. That tool is not marked read-only, so a client
-that asks before such calls asks you too. The confirmation lasts while the
-agent keeps working in the project and lapses after 30 minutes without a
-call there. A project the agent made itself (`create_project`,
+`confirm_project` with it. To work across a specific set of projects in one
+step (for example, rerunning checks after an upgrade), the agent shows each
+project's name, id and link together, lets you narrow the list, and calls
+`confirm_projects` with only the explicit ids you approved (no wildcards or
+implicit selection of every project). Neither tool is marked read-only, so a
+client that asks before such calls asks you too. Each confirmed project keeps
+its own 30-minute inactivity timer—activity in one does not extend another—and
+normal permission checks still apply on every call. A project the agent made
+itself (`create_project`,
 `fork_project`) needs none. The local relay keeps confirmations for its one
 session. The hub's `/mcp` is stateless, so it keeps one list per person, in
 the process. An endpoint bound to one project (`<hub>/p/<project>/mcp`,

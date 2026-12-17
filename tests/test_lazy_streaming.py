@@ -11,6 +11,11 @@ materializing the full table in Python memory.
 
 from __future__ import annotations
 
+import io
+import json
+import signal
+import subprocess
+import sys
 import textwrap
 from decimal import Decimal
 from pathlib import Path
@@ -432,6 +437,7 @@ def test_large_pandas_load_warns_only_for_untyped_pandas_inputs(tmp_path, monkey
     assert "loading m.t" in capsys.readouterr().out
 
 
+@pytest.mark.skipif(not hasattr(signal, "SIGKILL"), reason="SIGKILL is POSIX-only")
 def test_sigkill_logs_actionable_oom_hint(tmp_path):
     write(tmp_path, "nodes/oom.py", """
         import os
@@ -451,9 +457,76 @@ def test_sigkill_logs_actionable_oom_hint(tmp_path):
     assert "EXUVIA_DUCKDB_MEMORY_LIMIT" in (stored["log"] or "")
 
 
+@pytest.mark.parametrize("kind", ["python", "sql"])
+def test_exit_code_neg9_logs_actionable_oom_hint(tmp_path, kind):
+    """Cross-platform check for LocalExecutor's SIGKILL (-9) OOM hint logging."""
+    from exuvia.executor import ExecRequest, LocalExecutor
+
+    class FakeProc:
+        def __init__(self):
+            self.stdin = io.BytesIO()
+            self.stdout = io.BytesIO(b"")
+
+        def wait(self):
+            return -9
+
+    class FakePool:
+        def take(self):
+            return FakeProc()
+
+    ex = LocalExecutor(tmp_path, 1, pool=FakePool())
+    logs: list[str] = []
+    req = ExecRequest(
+        run_id="r-oom",
+        root=tmp_path,
+        node="big",
+        kind=kind,
+        path=f"nodes/big.{'py' if kind == 'python' else 'sql'}",
+        inputs={},
+        params={},
+        env={},
+        out_dir=tmp_path / "out",
+        timeout=30.0,
+    )
+    res = ex.execute(req, on_log=logs.append)
+    assert not res.ok
+    assert "SIGKILL" in (res.error or "") and "out of memory" in (res.error or "")
+    joined = "".join(logs)
+    assert "EXUVIA_DUCKDB_MEMORY_LIMIT" in joined
+    if kind == "python":
+        assert "duckdb.DuckDBPyRelation" in joined
+
+
 def test_peak_rss_mb_helper():
     peak = runner._peak_rss_mb()
     assert peak is None or (isinstance(peak, int) and peak > 0)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux /proc/self/status VmHWM check")
+def test_peak_rss_mb_uses_linux_vmhwm_not_parent_fork_rss():
+    """On Linux, _peak_rss_mb() reads VmHWM so a runner spawned from a large hub
+    or pytest worker does not inherit the parent's high-water ru_maxrss (#534)."""
+    probe = textwrap.dedent("""
+        import json, resource, subprocess, sys
+        buf = bytearray(128 * 1024 * 1024)
+        for i in range(0, len(buf), 4096):
+            buf[i] = 1
+        parent_ru_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024
+        child_out = subprocess.check_output([
+            sys.executable, "-c",
+            "import json, resource; from exuvia import runner; "
+            "print(json.dumps({'peak': runner._peak_rss_mb(), "
+            "'ru': resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024}))",
+        ], text=True)
+        child = json.loads(child_out)
+        print(json.dumps({"parent_ru": parent_ru_mb, **child}))
+    """)
+    out = subprocess.check_output([sys.executable, "-c", probe], text=True)
+    data = json.loads(out)
+    assert data["parent_ru"] >= 120
+    assert data["peak"] is not None
+    # Child's VmHWM stays at the child's own footprint, far below the parent's 128 MB buffer.
+    assert data["peak"] < data["parent_ru"] - 60, data
 
 
 def test_save_pushed_streams_parquet_without_read_table(tmp_path, monkeypatch):
