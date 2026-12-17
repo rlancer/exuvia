@@ -1641,6 +1641,76 @@ export const resourceApi = {
       `${adminResources}/${id}/${action === "dismiss" ? "requests" : "grants"}/${encodeURIComponent(project)}`)),
 };
 
+export type IntegrationMode = "oauth" | "custom";
+export interface AdminIntegration {
+  id: string;
+  name: string;
+  description: string;
+  mode: IntegrationMode;
+  env_var: string;
+  config: Record<string, unknown>;
+  has_client_secret: boolean;
+  callback_url: string;
+  connected_projects: number;
+  connections: { project: string; account: string | null; expires_at: number | null; connected_at: number; connected_by: string | null }[];
+}
+export interface ProjectIntegration {
+  id: string;
+  name: string;
+  description: string;
+  mode: IntegrationMode;
+  env_var: string;
+  callback_url: string;
+  connected: boolean;
+  account: string | null;
+  expires_at: number | null;
+  expired: boolean;
+  has_refresh_token: boolean;
+  connected_at: number | null;
+  connected_by: string | null;
+  script?: string;
+}
+interface IntegrationSaveBody {
+  id?: string;
+  name: string;
+  description: string;
+  mode: IntegrationMode;
+  env_var: string;
+  config: Record<string, unknown>;
+  client_secret?: string;
+  clear_client_secret?: boolean;
+}
+interface IntegrationStartResult {
+  mode: IntegrationMode;
+  state: string;
+  callback_url: string;
+  url?: string;
+  script?: string;
+}
+const adminIntegrations = "/api/admin/integrations";
+const projectIntegrations = `/api/projects/${encodeURIComponent(HUB_PROJECT ?? "")}/integrations`;
+export const integrationApi = {
+  admin: () => json<AdminIntegration[]>(sendTo("GET", adminIntegrations)),
+  save: (id: string | undefined, body: IntegrationSaveBody) =>
+    json<AdminIntegration[]>(sendTo(id ? "PUT" : "POST", id ? `${adminIntegrations}/${encodeURIComponent(id)}` : adminIntegrations, body)),
+  remove: (id: string) => json<AdminIntegration[]>(sendTo("DELETE", `${adminIntegrations}/${encodeURIComponent(id)}`)),
+  project: () => json<ProjectIntegration[]>(sendTo("GET", projectIntegrations)),
+  start: (id: string) =>
+    json<IntegrationStartResult>(sendTo("POST", `${projectIntegrations}/${encodeURIComponent(id)}/start`, { origin: location.origin })),
+  saveToken: (
+    id: string,
+    body: {
+      access_token: string;
+      refresh_token?: string;
+      expires_in?: number;
+      expires_at?: number;
+      account?: string;
+      extra_env?: Record<string, string>;
+    },
+  ) => json<ProjectIntegration[]>(sendTo("POST", `${projectIntegrations}/${encodeURIComponent(id)}/token`, body)),
+  disconnect: (id: string) => json<ProjectIntegration[]>(sendTo("DELETE", `${projectIntegrations}/${encodeURIComponent(id)}`)),
+};
+
 /** The hub's own variables (`/api/hub/env`): everyone on the hub reads them, admins change them. */
 export const hubEnvApi = {
   env: () => json<EnvState & { can_edit: boolean }>(sendTo("GET", "/api/hub/env")),

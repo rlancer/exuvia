@@ -34,6 +34,7 @@ import {
 import { AppAddressesPanel } from "./AdminApps";
 import { GitBackupPanel } from "./AdminBackup";
 import { ApiKeysPanel } from "./AdminKeys";
+import { AdminIntegrations } from "./Integrations";
 import { AdminResources } from "./Resources";
 import { HubStoragePanel } from "./AdminStorage";
 import { McpPresetsPanel } from "./AgentMcp";
@@ -72,7 +73,7 @@ import {
 import { NarrowSection, useNarrowSection, WIDE_SECTION } from "./narrowSection";
 
 /** The admin page's sections, in the order the admin panel's nav lists them. */
-export type AdminSection = "overview" | "users" | "projects" | "storage" | "keys" | "apps" | "variables" | "resources" | "mcp" | "git" | "backup" | "server";
+export type AdminSection = "overview" | "users" | "projects" | "storage" | "keys" | "apps" | "variables" | "resources" | "integrations" | "mcp" | "git" | "backup" | "server";
 
 const SECTIONS: Record<AdminSection, { title: string; about: string; icon: ReactNode }> = {
   overview: { title: "Overview", about: "This hub at a glance: its version, and what is on it.", icon: <IconSpark /> },
@@ -96,6 +97,11 @@ const SECTIONS: Record<AdminSection, { title: string; about: string; icon: React
   resources: {
     title: "Secrets and databases",
     about: "Project editors can see names and request access. Only projects you approve can use these resources.",
+    icon: <IconPlug />,
+  },
+  integrations: {
+    title: "Integrations",
+    about: "External providers (OAuth 2.0 or custom admin JS flows) that project editors connect under Project Settings to store tokens for their nodes.",
     icon: <IconPlug />,
   },
   variables: {
@@ -177,6 +183,7 @@ export default function AdminPage() {
     "apps",
     ...(listing?.hub_env ? (["variables"] as const) : []),
     "resources",
+    "integrations",
     ...(listing?.agent_mcp?.can_edit ? (["mcp"] as const) : []),
     "git",
     "backup",
@@ -255,6 +262,7 @@ export default function AdminPage() {
             {shown === "apps" && <AppAddressesPanel people={people} self={who?.user?.uid ?? null} />}
             {shown === "variables" && <HubVariablesPanel canEdit />}
             {shown === "resources" && <AdminResources projects={listing.projects} />}
+            {shown === "integrations" && <AdminIntegrations />}
             {shown === "mcp" && <McpPresetsPanel />}
             {shown === "git" && <GitBackupPanel />}
             {shown === "backup" && <Backup onRestored={load} />}
