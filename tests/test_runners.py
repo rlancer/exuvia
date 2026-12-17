@@ -2,7 +2,13 @@
 licensed data terminal, say), which takes them from the hub over HTTPS, runs
 only code its owner approved there, and sends the output back."""
 
+import errno
+import hashlib
+import json
+import os
+import shutil
 import socket
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -294,3 +300,171 @@ def test_on_a_hub_a_runner_takes_only_its_owners_projects(tmp_path, monkeypatch)
             assert c.get("/api/runners", headers=bob).json()["runs"] == []
     finally:
         close_shared()
+
+
+def _separate_mount_dir(anchor: Path) -> tuple[Path, bool]:
+    """Return a writable directory on a different filesystem from ``anchor``
+    when one exists (such as ``/dev/shm`` on Linux), and whether ``st_dev``
+    genuinely differs."""
+    anchor_dev = os.stat(anchor).st_dev
+    for base in (Path("/dev/shm"), Path("/tmp")):
+        if base.is_dir() and os.access(base, os.W_OK):
+            try:
+                if os.stat(base).st_dev != anchor_dev:
+                    return Path(tempfile.mkdtemp(prefix="exuvia-xdev-", dir=base)), True
+            except OSError:
+                continue
+    fallback = anchor / "_separate_tmp"
+    fallback.mkdir()
+    return fallback, False
+
+
+def test_runner_output_upload_across_filesystems_and_cleanup(tmp_path, monkeypatch):
+    import exuvia.routes_runners as routes_runners
+
+    root = tmp_path / "proj"
+    write(
+        root,
+        "sample.py",
+        'import exuvia\n\n\n@exuvia.node(runs_on="demo")\ndef sample():\n    return {"count": 1}\n',
+    )
+    other_tmp, real_xdev = _separate_mount_dir(tmp_path)
+    try:
+        if real_xdev:
+            assert os.stat(other_tmp).st_dev != os.stat(root).st_dev
+        else:
+            real_replace = os.replace
+
+            def guarded_replace(src, dst):
+                if Path(src).resolve().is_relative_to(other_tmp.resolve()):
+                    raise OSError(errno.EXDEV, "Invalid cross-device link")
+                return real_replace(src, dst)
+
+            monkeypatch.setattr(os, "replace", guarded_replace)
+
+        monkeypatch.setenv("TMPDIR", str(other_tmp))
+        monkeypatch.setattr(tempfile, "tempdir", None)
+        assert Path(tempfile.gettempdir()).resolve() == other_tmp.resolve()
+
+        out_dir = root / ".exuvia" / "artifacts" / "sample"
+        payload = json.dumps({"count": 1}).encode("utf-8")
+        aid = hashlib.sha256(payload).hexdigest()[:16]
+        box = {"X-Exuvia-Runner": "desk-box"}
+
+        with TestClient(create_app(root)) as c:
+            assert c.post("/api/nodes/sample/run", json={}).json()["ok"]
+            job = c.post("/api/runners/claim", json={"labels": ["demo"], "name": "desk-box", "wait": 2}).json()["job"]
+            assert job is not None and job["node"] == "sample"
+            jid, tok = job["id"], job["token"]
+
+            # Wrong claim token or invalid kind fails before staging any file.
+            r_bad_tok = c.put(
+                f"/api/runners/jobs/{jid}/output",
+                params={"token": "wrong", "kind": "json", "artifact_id": aid},
+                content=payload,
+                headers=box,
+            )
+            assert r_bad_tok.status_code == 403
+            r_bad_kind = c.put(
+                f"/api/runners/jobs/{jid}/output",
+                params={"token": tok, "kind": "bogus", "artifact_id": aid},
+                content=payload,
+                headers=box,
+            )
+            assert r_bad_kind.status_code == 400
+            assert not out_dir.exists() or list(out_dir.iterdir()) == []
+            assert list(other_tmp.iterdir()) == []
+
+            # Invalid hash returns 422 and leaves neither a published output nor any temp file.
+            r_bad_hash = c.put(
+                f"/api/runners/jobs/{jid}/output",
+                params={"token": tok, "kind": "json", "artifact_id": "0" * 16},
+                content=payload,
+                headers=box,
+            )
+            assert r_bad_hash.status_code == 422
+            assert list(out_dir.iterdir()) == []
+            assert list(other_tmp.iterdir()) == []
+
+            # Oversized body returns 413 and cleans up its staged temp file.
+            with monkeypatch.context() as mp:
+                mp.setattr(routes_runners, "max_bytes", lambda: 4)
+                r_big = c.put(
+                    f"/api/runners/jobs/{jid}/output",
+                    params={"token": tok, "kind": "json", "artifact_id": aid},
+                    content=payload,
+                    headers=box,
+                )
+            assert r_big.status_code == 413
+            assert list(out_dir.iterdir()) == []
+            assert list(other_tmp.iterdir()) == []
+
+            # Valid upload succeeds across filesystems and leaves only the published output.
+            r_ok = c.put(
+                f"/api/runners/jobs/{jid}/output",
+                params={"token": tok, "kind": "json", "artifact_id": aid},
+                content=payload,
+                headers=box,
+            )
+            assert r_ok.status_code == 200, r_ok.text
+            assert r_ok.json() == {"ok": True, "bytes": len(payload)}
+            assert list(other_tmp.iterdir()) == []
+            assert [p.name for p in out_dir.iterdir()] == [f"{aid}.json"]
+
+            done = {"token": tok, "result": {"ok": True, "kind": "json", "artifact_id": aid}}
+            assert c.post(f"/api/runners/jobs/{jid}/result", json=done, headers=box).status_code == 200
+
+            deadline = time.monotonic() + 10
+            run_row = None
+            while time.monotonic() < deadline:
+                run_row = c.get(f"/api/runs/{jid}").json()
+                if run_row["status"] in ("success", "failed"):
+                    break
+                time.sleep(0.05)
+            assert run_row is not None and run_row["status"] == "success", run_row
+            saved = json.loads((root / run_row["artifact_path"]).read_text(encoding="utf-8"))
+            assert saved == {"count": 1}
+    finally:
+        shutil.rmtree(other_tmp, ignore_errors=True)
+
+
+def test_broker_output_handles_cross_device_source(tmp_path, monkeypatch):
+    broker = Broker()
+    out_dir = tmp_path / "out"
+    req = ExecRequest(run_id="r-xdev", node="sample", kind="python", path="nodes/sample.py", root=tmp_path, out_dir=out_dir)
+    got: dict = {}
+    t = threading.Thread(target=lambda: got.update(res=broker.execute("p", "demo", req, {"nodes/sample.py": "x"}, lambda _: None)))
+    t.start()
+    me = broker.heard("ada", "u1", "laptop", ["demo"])
+    deadline = time.monotonic() + 5
+    job = None
+    while job is None and time.monotonic() < deadline:
+        job = broker.try_claim(me, lambda p: p == "p")
+    assert job is not None
+
+    other_tmp, real_xdev = _separate_mount_dir(tmp_path)
+    try:
+        src = other_tmp / "staged.part"
+        data = b'{"count": 1}'
+        src.write_bytes(data)
+        aid = hashlib.sha256(data).hexdigest()[:16]
+        if not real_xdev:
+            real_replace = os.replace
+
+            def xdev_replace(a, b):
+                if Path(a).resolve().parent != Path(b).resolve().parent:
+                    raise OSError(errno.EXDEV, "Invalid cross-device link")
+                return real_replace(a, b)
+
+            monkeypatch.setattr(os, "replace", xdev_replace)
+
+        broker.output(job["id"], job["token"], me.key, "json", aid, src)
+        assert not src.exists()
+        assert [p.name for p in out_dir.iterdir()] == [f"{aid}.json"]
+        broker.finish(job["id"], job["token"], me.key, {"ok": True, "kind": "json", "artifact_id": aid})
+        t.join(5)
+        assert got["res"].ok
+        assert json.loads(Path(got["res"].artifact_path).read_text(encoding="utf-8")) == {"count": 1}
+    finally:
+        shutil.rmtree(other_tmp, ignore_errors=True)
+
