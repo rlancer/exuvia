@@ -60,7 +60,7 @@ from typing import Any, Callable, Coroutine, Iterator
 
 from croniter import croniter
 
-from . import auth, envvars, mail
+from . import auth, delegation, envvars, mail, run_identity
 from .artifacts import artifact_store
 from .agentwork import AgentWork
 from .events import EventBus
@@ -81,6 +81,7 @@ from .project import (
     Graph, Node, Project, _hash, _validate_cron, check_stage, clean_name,
     doc_links, doc_name, doc_path, doc_title, same_code,
 )
+from .sharing import at_least
 from . import timeline
 from .outputs import lock_outputs, outputs_connection  # noqa: F401 - lock_outputs, outputs_connection: re-exported
 from .revisions import _ORIGIN, RevisionsMixin, acting_as
@@ -149,6 +150,12 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         self.connection: Callable[[str], tuple[str, str] | None] | None = None
         self.resources: Any = None
         self.source_pool: Any = None
+        # Per-user hooks wired by create_app / Hub.get for delegated schedules
+        # (#576) and external-service run identity verification (#577).
+        self.user_lookup: Callable[[str], Any] | None = None
+        self.user_role: Callable[[Any], str | None] | None = None
+        self.visibility_info: Callable[[str | None], dict[str, Any]] | None = None
+        self.run_identity: run_identity.RunIdentityIssuer | None = None
         # On a hub: told when the code or its tags change (backup.py's
         # note_saved; Hub.get sets it). Called from any thread.
         self.code_saved: Callable[[], None] | None = None
@@ -684,6 +691,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             order = sorted(g.nodes)
         paused = self.store.paused()
         sched_state = self.store.schedule_states()
+        sched_auths = self.store.schedule_authorizations()
         node_keys = {name: self.node_params(name, params) for name in order}
         if len(order) > 1:
             pairs = [(name, node_keys[name][1]) for name in order]
@@ -754,11 +762,20 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 nxt = None
                 if name not in paused and st and st["cron"] == node.schedule:
                     nxt = self._next_fire(node.schedule, st["last_fired"])
+                auth_summary = None
+                if name in sched_auths:
+                    ev = delegation.evaluate(self, name, record=sched_auths[name])
+                    auth_summary = {
+                        "status": ev["status"],
+                        "reason": ev["reason"],
+                        "authorized_by": ev["authorized_by"],
+                    }
                 sched = {
                     "cron": node.schedule,
                     "paused": name in paused,
                     "next": nxt,
                     "source": node.schedule_source,
+                    "authorization": auth_summary,
                 }
             out[name] = {
                 "state": state,
@@ -952,6 +969,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         full_refresh: set[str] | None = None,
         on_queued: Callable[[dict[str, str]], None] | None = None,
         cascade_of: dict[str, dict[str, Any]] | None = None,
+        authorized_for: dict[str, tuple[str, str]] | None = None,
     ) -> dict[str, Any]:
         """Run targets (and stale ancestors) for one parameter set.
         ``recheck`` are targets to queue even while they are fresh, and to
@@ -963,6 +981,9 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         queued, before any of them starts (not at all when nothing runs).
         ``cascade_of``: for a cascade, {node: the run that set it off,
         ``{node, id, trigger}``}, recorded with each node's run.
+        ``authorized_for``: for delegated scheduled runs (#576),
+        {node: (user_name, user_id)} — applied only to the named scheduled
+        node, never inherited by pulled upstream or cascaded downstream nodes.
         Returns {node: final run row}."""
         self.graph = self.project.load()
         g = self.graph
@@ -1002,8 +1023,11 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         for n in plan:
             keys[n] = self.node_params(n, params)[1]
             own = self.partitioned_params(n, params)
+            auth_pair = (authorized_for or {}).get(n)
             run_ids[n] = self.store.create_run(
-                n, batch, trigger, own, keys[n], started_by, started_by_user, (cascade_of or {}).get(n)
+                n, batch, trigger, own, keys[n], started_by, started_by_user, (cascade_of or {}).get(n),
+                authorized_by=auth_pair[0] if auth_pair else None,
+                authorized_by_user=auth_pair[1] if auth_pair else None,
             )
             self._in_flight(n, keys[n], run_ids[n])
             self._emit_run(run_ids[n])
@@ -1507,7 +1531,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         except Exception as e:  # noqa: BLE001 - the hub's database, for the group's: the run must not stay "running"
             error = f"could not read the project's variables: {type(e).__name__}: {e}"
             return self._finish(run_id, name, key, status="failed", error=error)
-        redact = envvars.Redactor(secret_rows)
+        identity_payload, identity_secrets, identity_notes = self._attempt_run_identity(run_id, node, attempt)
+        redact = envvars.Redactor([*secret_rows, *identity_secrets])
 
         def emit(text: str) -> None:
             self.store.append_log(run_id, text)
@@ -1528,6 +1553,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         for r in env_rows:
             if not r["readable"]:
                 on_log(f"exuvia: the secret {r['name']} is not set for this run: {r['problem']}.\n")
+        for note in identity_notes:
+            on_log(note)
 
         req = ExecRequest(
             run_id=run_id,
@@ -1545,6 +1572,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             partitions=have,
             # What it kept from its last runs (exuvia.state()); a full refresh starts from nothing.
             state={} if full_refresh else (self.store.node_state(name) or {}).get("data") or {},
+            run_identity=identity_payload,
             timeout=node.timeout,
             cancelled=lambda: run_id in self._cancelled,
         )
@@ -1617,6 +1645,106 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         await self._publish_after(run_id, name, key)
         await self._published(run_id, res, params)
         return status
+
+    def _attempt_run_identity(
+        self, run_id: str, node: Node, attempt: int
+    ) -> tuple[dict[str, Any] | None, list[dict[str, Any]], list[str]]:
+        """Derive trusted per-attempt run identity strictly from hub state
+        (#576, #577). Returns ``(payload_for_spec, redaction_rows, log_notes)``.
+
+        * Manual / backfill runs use the signed-in caller, re-verified live
+          (not disabled, still has edit access).
+        * Scheduled runs require an active, live-verified schedule
+          authorization for this exact node (never inherited from upstream
+          or another node). When a delegated authorization is paused, the
+          cron still runs without an identity proof so any protected service
+          call fails cleanly without falling back to a shared account.
+        * Cascades, live view refreshes, pushes, and runs_on desktop runners
+          never receive hub run-identity assertions.
+        """
+        run = self.store.run(run_id)
+        trigger = run["trigger"] if run else "manual"
+        actor: Any = None
+        delegated = False
+        reason: str | None = None
+        notes: list[str] = []
+
+        if trigger == "schedule":
+            auth_uid = run.get("authorized_by_user") if run else None
+            ev = delegation.evaluate(self, node.name)
+            if auth_uid and ev["status"] == "active" and ev["_user"] is not None and ev["_user"].id == auth_uid:
+                actor = ev["_user"]
+                delegated = True
+            elif ev["status"] == "paused":
+                reason = ev["message"]
+                notes.append(f"exuvia: {ev['message']} Running without delegated identity.\n")
+            elif auth_uid:
+                # Authorization was cleared or changed to a different user between queue and attempt.
+                reason = f"delegated schedule authorization for {node.name!r} is no longer valid"
+                notes.append(f"exuvia: {reason}. Running without delegated identity.\n")
+            else:
+                reason = (
+                    f"scheduled node {node.name!r} is not authorized to run with a user's identity: "
+                    "authorize it in Settings → Schedule"
+                )
+        elif trigger in ("manual", "backfill"):
+            uid = run.get("started_by_user") if run else None
+            if uid and self.user_lookup is not None:
+                user = self.user_lookup(uid)
+                if user is None or user.disabled:
+                    reason = "the user who started this run is disabled or no longer exists"
+                elif self.user_role is not None and not at_least(self.user_role(user), "editor"):
+                    reason = "the user who started this run no longer has edit access to this project"
+                else:
+                    actor = user
+            else:
+                reason = "this run has no signed-in user identity (sign in with EXUVIA_AUTH=headers or oidc)"
+        else:
+            reason = f"runs triggered by {trigger!r} do not carry a user's identity"
+
+        if self.run_identity is None:
+            return None, [], notes
+        audiences = list(self.run_identity.audiences)
+        if node.runs_on:
+            return (
+                {
+                    "enabled": True,
+                    "audiences": audiences,
+                    "tokens": {},
+                    "reason": "desktop runner (runs_on) nodes do not receive hub run-identity assertions",
+                },
+                [],
+                notes,
+            )
+        if actor is None:
+            return (
+                {"enabled": True, "audiences": audiences, "tokens": {}, "reason": reason},
+                [],
+                notes,
+            )
+        project_id = self.project_id or self.project.root.name
+        tokens = {
+            aud: self.run_identity.mint(
+                user=actor,
+                project=project_id,
+                node=node.name,
+                run_id=run_id,
+                attempt=attempt,
+                trigger=trigger,
+                delegated=delegated,
+                audience=aud,
+            )
+            for aud in audiences
+        }
+        redaction_rows = [
+            {"name": f"__run_identity_{i}", "secret": True, "readable": True, "value": tok}
+            for i, tok in enumerate(tokens.values())
+        ]
+        return (
+            {"enabled": True, "audiences": audiences, "tokens": tokens},
+            redaction_rows,
+            notes,
+        )
 
     def _save_state(self, run_id: str, name: str, res: ExecResult, full_refresh: bool) -> None:
         """Keep what a successful run left in exuvia.state() for the node's
@@ -1865,9 +1993,18 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 continue
             due.append(node.name)
             slot = max(nxt, self._prev_fire(node.schedule, now))
+            ev = delegation.evaluate(self, node.name)
+            auth_for = (
+                {node.name: (ev["_user"].name, ev["_user"].id)}
+                if ev["status"] == "active" and ev["_user"] is not None
+                else None
+            )
             # The clock started it, not whoever called /api/schedule/tick.
             self.spawn(
-                self.run([node.name], params=self._slot_params(slot), force={node.name}, trigger="schedule"),
+                self.run(
+                    [node.name], params=self._slot_params(slot), force={node.name}, trigger="schedule",
+                    authorized_for=auth_for,
+                ),
                 context=Context(),
             )
         if clock_moved:
@@ -1877,14 +2014,16 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
     def schedule(self, upcoming: int = 5, now: float | None = None) -> dict[str, Any]:
         """The project's schedule at a glance: every node with a cron, soonest
         first, with its next ``upcoming`` fire times (none while paused or
-        broken), its last scheduled run, and the nodes a new output from it
-        cascades to; and the live nodes, which run when a view that depends
-        on them is opened rather than on a clock. Times are Unix seconds;
-        ``timezone`` is the clock the crons are read on (null: the host's)."""
+        broken), its last scheduled run, its optional delegated identity
+        authorization, and the nodes a new output from it cascades to; and the
+        live nodes, which run when a view that depends on them is opened rather
+        than on a clock. Times are Unix seconds; ``timezone`` is the clock the
+        crons are read on (null: the host's)."""
         now = time.time() if now is None else now
         g = self.graph
         paused = self.store.paused()
         states = self.store.schedule_states()
+        auths = self.store.schedule_authorizations()
         status = self.status()
         scheduled_names = [node.name for node in g.nodes.values() if node.schedule]
         live_names = [node.name for node in g.nodes.values() if node.live is not None]
@@ -1902,6 +2041,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 for _ in range(upcoming):
                     times.append(t)
                     t = self._next_fire(node.schedule, t)
+            auth_info = delegation.public(delegation.evaluate(self, node.name, record=auths.get(node.name)))
             nodes.append({
                 "name": node.name,
                 "cron": node.schedule,
@@ -1914,6 +2054,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 "cascades": sorted(self._cascade_set([node.name])),
                 "state": status.get(node.name, {}).get("state"),
                 "parse_error": node.parse_error,
+                "authorization": auth_info,
             })
         nodes.sort(key=lambda n: (n["next"] is None, n["next"] or 0, n["name"]))
         live = []
@@ -1931,9 +2072,76 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         return {
             "timezone": self.project.config.get("timezone"),
             "scheduler": SCHEDULER,
+            "can_authorize": self.user_lookup is not None,
+            "run_identity_enabled": self.run_identity is not None,
             "nodes": nodes,
             "live": sorted(live, key=lambda n: n["name"]),
         }
+
+    def schedule_authorization(self, name: str) -> dict[str, Any]:
+        """Delegated schedule authorization status for ``name``, including
+        covered files, who authorized it, any pause reason and who can see the
+        project's saved outputs."""
+        self.graph = self.project.load()
+        if name not in self.graph.nodes:
+            raise KeyError(f"no node named {name}")
+        return delegation.public(delegation.evaluate(self, name))
+
+    def authorize_schedule(self, name: str, *, code_hash: str | None = None) -> dict[str, Any]:
+        """Authorize scheduled node ``name`` to run with the signed-in editor's
+        identity for its current code and dependencies (#576)."""
+        self.graph = self.project.load()
+        node = self.graph.nodes.get(name)
+        if node is None:
+            raise KeyError(f"no node named {name}")
+        if node.push:
+            raise ValueError(f"{name} is a push node and does not run on a schedule")
+        if not node.schedule:
+            raise ValueError(f"{name} has no schedule: give it a cron schedule before authorizing it")
+        if node.parse_error:
+            raise ValueError(f"{name} has a syntax or configuration error: {node.parse_error}")
+        if self.user_lookup is None:
+            raise ValueError(
+                "delegated schedules require per-user sign-in (EXUVIA_AUTH=headers or oidc)"
+            )
+        ident = auth.current()
+        if ident is None or not ident.uid:
+            raise PermissionError("sign in as a user to authorize a schedule to run with your identity")
+        user = self.user_lookup(ident.uid)
+        if user is None or user.disabled:
+            raise PermissionError("your account is disabled or unknown")
+        if self.user_role is not None and not at_least(self.user_role(user), "editor"):
+            raise PermissionError("you need edit access to this project to authorize a schedule")
+        files = delegation.covered_files(self.project.root, self.graph, name)
+        cur_hash = delegation.code_hash(files)
+        if code_hash is not None and code_hash != cur_hash:
+            raise RuntimeError(
+                "the node's code or dependencies changed since you opened this view: review the updated files and try again"
+            )
+        self.store.set_schedule_authorization(
+            name,
+            user_id=user.id,
+            user_name=user.name,
+            code_hash=cur_hash,
+            covered_files=delegation.file_hashes(files),
+        )
+        self.bus.publish({"type": "graph"})
+        return delegation.public(delegation.evaluate(self, name))
+
+    def revoke_schedule_authorization(self, name: str, *, clear: bool = False) -> dict[str, Any]:
+        """Revoke delegated schedule authorization for ``name``. By default
+        keeps a paused record (``revoked``) so the UI and logs explain how to
+        reauthorize; ``clear=True`` removes the record and returns to an
+        ordinary schedule."""
+        self.graph = self.project.load()
+        if name not in self.graph.nodes:
+            raise KeyError(f"no node named {name}")
+        if clear:
+            self.store.delete_schedule_authorization(name)
+        else:
+            self.store.revoke_schedule_authorization(name, revoked_by=auth.current_id() or auth.current_uid())
+        self.bus.publish({"type": "graph"})
+        return delegation.public(delegation.evaluate(self, name))
 
     def next_fire_at(self, now: float | None = None) -> float | None:
         """When the next ``tick`` has work to do (None: nothing is scheduled).

@@ -697,6 +697,7 @@ function RunsTab({ node, logs, posted }: { node: GraphNode; logs: Record<string,
                   <Text color="secondary">
                     · {r.trigger}
                     {r.started_by ? ` · ${r.started_by}` : ""}
+                    {r.authorized_by ? ` · as ${r.authorized_by}` : ""}
                     {!r.error && r.rows != null ? ` · ${fmtNum(r.rows)} rows` : ""}
                   </Text>
                 </Text>

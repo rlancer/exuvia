@@ -137,6 +137,7 @@ export function Overview(props: { nodes: GraphNode[]; onSelect: (n: string) => v
                       <Text color="secondary">
                         · {r.status} · {r.trigger}
                         {r.started_by ? ` · ${r.started_by}` : ""}
+                        {r.authorized_by ? ` · as ${r.authorized_by}` : ""}
                       </Text>
                     </Text>
                   }

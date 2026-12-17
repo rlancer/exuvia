@@ -98,6 +98,10 @@ class ScheduleReq(BaseModel):
     cron: str | None = None  # "" turns the schedule off; null drops the override
 
 
+class ScheduleAuthReq(BaseModel):
+    code_hash: str | None = None  # optional optimistic check against the code hash reviewed by the user
+
+
 def _node(ctx: Ctx, name: str) -> Any:
     _need(ctx.ws, name)
     node = ctx.ws.graph.nodes.get(name)
@@ -374,6 +378,44 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         if body.paused is not None:
             ws.set_paused(name, body.paused)
         return {"ok": True, "schedule": ws.status().get(name, {}).get("schedule")}
+
+    @r.get("/nodes/{name}/schedule/authorization")
+    def schedule_authorization_get(name: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Delegated schedule authorization status for ``name`` (#576): who
+        authorized it, covered files, any pause reason and who can see saved
+        outputs (with a warning when shared)."""
+        try:
+            return ctx.ws.schedule_authorization(name)
+        except KeyError as e:
+            raise HTTPException(404, str(e.args[0])) from e
+
+    @r.post("/nodes/{name}/schedule/authorization")
+    def schedule_authorization_set(
+        name: str, body: ScheduleAuthReq | None = None, ctx: Ctx = Depends(get_ctx)
+    ) -> dict[str, Any]:
+        """Explicitly authorize scheduled node ``name`` to run with the
+        signed-in editor's identity for its current code and dependencies."""
+        req = body or ScheduleAuthReq()
+        try:
+            return ctx.ws.authorize_schedule(name, code_hash=req.code_hash)
+        except KeyError as e:
+            raise HTTPException(404, str(e.args[0])) from e
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        except PermissionError as e:
+            raise HTTPException(403, str(e)) from e
+        except RuntimeError as e:
+            raise HTTPException(409, str(e)) from e
+
+    @r.delete("/nodes/{name}/schedule/authorization")
+    def schedule_authorization_revoke(name: str, clear: bool = False, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Revoke delegated schedule authorization for ``name``. Keeps a paused
+        record by default so the UI and logs explain how to reauthorize; pass
+        ``?clear=true`` to remove delegation and return to an ordinary schedule."""
+        try:
+            return ctx.ws.revoke_schedule_authorization(name, clear=clear)
+        except KeyError as e:
+            raise HTTPException(404, str(e.args[0])) from e
 
 
 def history_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:

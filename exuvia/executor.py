@@ -154,6 +154,9 @@ class ExecRequest:
     partitions: list[str] = field(default_factory=list)
     # What the node kept from its last runs (exuvia.state()).
     state: dict[str, Any] = field(default_factory=dict)
+    # Short-lived per-attempt run identity assertions (run_identity.py), kept
+    # out of env/os.environ and read inside the node via exuvia.identity_token().
+    run_identity: dict[str, Any] | None = None
     # Seconds the attempt may take (the node's ``timeout``); None: RUN_TIMEOUT_S.
     timeout: float | None = None
     # Whether the run was cancelled before its process started (the control
@@ -287,6 +290,7 @@ class LocalExecutor:
                 "partition_by": req.partition_by,
                 "partitions": req.partitions,
                 "state": req.state,
+                "run_identity": req.run_identity,
                 "duckdb_memory_limit": os.environ.get("EXUVIA_DUCKDB_MEMORY_LIMIT", "").strip() or None,
                 "out_dir": str(req.out_dir),
                 "result_path": str(result_path),
@@ -568,6 +572,7 @@ class RemoteExecutor:
                 "partition_by": req.partition_by,
                 "partitions": req.partitions,
                 "state": req.state,
+                "run_identity": req.run_identity,
                 "timeout": req.timeout,
             }
             result: dict[str, Any] | None = None

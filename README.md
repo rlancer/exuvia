@@ -4342,6 +4342,73 @@ stop refreshing (`ui/src/awake.ts`). Clicking, typing or scrolling in a
 view counts as input. Any input, or the tab coming back into view,
 reconnects and catches up. This is on for every hub.
 
+### Connecting external services: delegated schedules and run identity
+
+When a node needs to call a private external API on a user's behalf (an OAuth
+provider, an internal gateway, a brokerage), storing a personal API token in a
+project secret would expose it to every editor of the project. Instead, a host
+can keep provider credentials in its own gateway (linked from Exuvia's top bar
+with `EXUVIA_ACTIONS`, where the user finishes OAuth or any custom web sign-in
+flow) and verify each running node attempt with short-lived hub-signed
+assertions (`exuvia/run_identity.py`, `exuvia/delegation.py`):
+
+- **Enable run identity (opt-in).** Set `EXUVIA_RUN_IDENTITY_AUDIENCES` to a
+  comma-separated list of service audiences (for example
+  `https://gateway.example.com`). Optional: `EXUVIA_RUN_IDENTITY_ISSUER`
+  (defaults to `EXUVIA_PUBLIC_URL` or `exuvia`), `EXUVIA_RUN_IDENTITY_TTL`
+  (seconds, default `300`, 1–3600), and `EXUVIA_RUN_IDENTITY_KEY` /
+  `EXUVIA_RUN_IDENTITY_KEY_FILE` (one or more ECDSA P-256 PEM private keys;
+  when unset, a mode-0600 keypair is created once in `.exuvia/run-identity.pem`).
+- **Node API.** Inside a Python node, call
+  `token = exuvia.identity_token("https://gateway.example.com")` and send it to
+  the gateway (`Authorization: Bearer <token>`). The hub mints a fresh ES256
+  JWT per attempt carrying trusted hub state (`sub`, `user`, `project`, `node`,
+  `run_id`, `attempt`, `trigger`, `delegated`, `authorized_by_user`, `iss`,
+  `aud`, `iat`, `nbf`, `exp`, `jti`). Manual runs use the signed-in caller;
+  each retry mints a new proof with an incremented `attempt` and `jti`; tokens
+  are kept out of `os.environ`, project files, run history and exports, and are
+  redacted from run logs and errors. When authorization is missing,
+  `exuvia.identity_token()` raises `exuvia.RunIdentityError` instead of falling
+  back to a shared account.
+- **Verifying proofs on the host.** External services verify tokens offline
+  using the hub's public JWKS (`GET /.well-known/jwks.json` or
+  `GET /api/identity/jwks`, or `exuvia.run_identity.verify_token(token, jwks,
+  audience=..., issuer=...)`), or online via `POST /api/identity/verify`
+  (`{"token", "audience"}`), which also checks that the user has not been
+  disabled. Reject expired, altered or wrong-audience tokens, and derive the
+  user strictly from the verified `sub` claim — never from node parameters or
+  environment variables.
+- **Delegated schedules.** Ordinary cron schedules run with no signed-in
+  caller. In **Settings → Schedule** (or
+  `POST /api/nodes/{name}/schedule/authorization`), a signed-in editor can
+  explicitly authorize one scheduled node to run with their identity. Exuvia
+  shows who authorized it, which code and dependency files are covered (the
+  node, imported `lib/` helpers, upstream ancestors and their helpers,
+  `pyproject.toml`, `uv.lock` and `exuvia.json`), and who can see the saved
+  outputs (warning whenever the project is shared). Run history records
+  `trigger="schedule"` and `authorized_by` / `authorized_by_user` separately.
+  Approvals live outside editable project files and are never inherited by
+  copied projects, project exports, another editor's manual runs, pulled
+  upstream nodes, or downstream cascaded nodes. If approval is revoked, the
+  user is disabled or loses edit access, or any covered file changes, delegated
+  identity pauses and the cron runs without an identity proof so protected
+  calls fail until reauthorized.
+- **Executor isolation requirements.** Run-identity signing keys never leave
+  the hub control plane and are never sent to executors. However, each attempt
+  receives a short-lived assertion for the running user:
+  - With the default local executor (`LocalExecutor`), node code runs as the
+    hub's OS user (see [Execution model](#execution-model)); do not run
+    untrusted multi-tenant code on a shared local executor if another user's
+    concurrent process could inspect `/proc`, shared temp directories, or the
+    hub's `.exuvia/run-identity.pem`.
+  - For untrusted or multi-user hubs, run nodes on an isolated remote executor
+    (`EXUVIA_EXECUTOR_URL`, with `EXUVIA_EXECUTOR_TOKEN` over TLS) in separate
+    containers/sandboxes with no filesystem access to the hub's `.exuvia/`
+    directory and no shared process namespace between concurrent runs.
+  - Desktop runners (`runs_on`) never receive hub run-identity assertions.
+  - See `examples/run_identity/` for a complete two-user example with a mock
+    external gateway and web connection page.
+
 #### Secrets from files
 
 Each setting that holds a secret can come from a file
@@ -4349,7 +4416,7 @@ instead: set `<NAME>_FILE` to its path, such as
 `EXUVIA_API_TOKEN_FILE=/run/secrets/exuvia_api_token` for a Docker or Swarm
 secret, or a file in a Kubernetes secret volume. Surrounding whitespace is
 dropped. This works for `EXUVIA_API_TOKEN`, `EXUVIA_EXECUTOR_TOKEN`,
-`EXUVIA_DB`, `EXUVIA_FAILURE_WEBHOOK`, `EXUVIA_SMTP_URL`, `EXUVIA_SMTP_USERNAME`, `EXUVIA_SMTP_PASSWORD`, `EXUVIA_SECRETS_KEY`, `EXUVIA_OIDC_CLIENT_SECRET`, `ANTHROPIC_API_KEY`,
+`EXUVIA_DB`, `EXUVIA_FAILURE_WEBHOOK`, `EXUVIA_SMTP_URL`, `EXUVIA_SMTP_USERNAME`, `EXUVIA_SMTP_PASSWORD`, `EXUVIA_SECRETS_KEY`, `EXUVIA_OIDC_CLIENT_SECRET`, `EXUVIA_RUN_IDENTITY_KEY`, `ANTHROPIC_API_KEY`,
 `ANTHROPIC_AUTH_TOKEN`, `OPENROUTER_API_KEY`, `PORTKEY_API_KEY`, `OPENAI_API_KEY`, the
 `AWS_*` keys, and the package index credentials `UV_INDEX_<NAME>_USERNAME`
 and `UV_INDEX_<NAME>_PASSWORD` (see "Packages"). Setting both forms to different values, or naming a missing or
@@ -4371,6 +4438,9 @@ empty file, stops exuvia with an error.
 | `EXUVIA_TOKENS` | `on` | `off` = nobody makes agent tokens or data API keys, and those made before stop working |
 | `EXUVIA_HOME_URL` / `EXUVIA_HOME_LABEL` | — | a link back to the app hosting exuvia, in every page's top bar |
 | `EXUVIA_ACTIONS` | — | JSON list of the hosting app's links on each project (`label`, `url` with `{project}` and `{params}`, `description`) |
+| `EXUVIA_RUN_IDENTITY_AUDIENCES` | off | comma-separated audiences for opt-in ES256-signed per-attempt run identity assertions (`exuvia.identity_token(audience)`); see "Connecting external services" above |
+| `EXUVIA_RUN_IDENTITY_ISSUER` / `EXUVIA_RUN_IDENTITY_TTL` | `EXUVIA_PUBLIC_URL` or `exuvia` / `300` | JWT `iss` claim and lifetime in seconds (1–3600) for run identity assertions |
+| `EXUVIA_RUN_IDENTITY_KEY` / `EXUVIA_RUN_IDENTITY_KEY_FILE` | `.exuvia/run-identity.pem` | ECDSA P-256 PEM private key(s) used to sign run identity assertions (first signs, all public keys published in `/.well-known/jwks.json`) |
 | `EXUVIA_LOCKED_PROJECTS` | — | JSON of project id to where its code comes from (or `{source, run_confirm}`): those projects' code and settings can't be changed on the hub, only run (see "Hosting exuvia in another app" above) |
 | `EXUVIA_IMPORT_MAX_MB` / `EXUVIA_IMPORT_FULL_MAX_MB` | 100 / 4096 | the largest code export and full export a hub makes a project from (see "To another hub: export and import") |
 | `EXUVIA_IMPORT_PRIVATE` | off | `1`: `from_export` may name a private address on a hub that needs a sign-in |

@@ -1104,7 +1104,11 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
     # module is imported, so module-level code reads them too.
     os.environ.update(spec.get("env") or {})
     params = spec.get("params") or {}
-    exuvia._runtime = {"node": spec["node"], "params": params}  # what exuvia.param() reads
+    exuvia._runtime = {
+        "node": spec["node"],
+        "params": params,
+        "run_identity": spec.get("run_identity"),
+    }  # what exuvia.param() and exuvia.identity_token() read
     # What the node kept from its last runs (exuvia.state()); saved by the
     # control plane only if this run succeeds.
     exuvia._runtime["state"] = exuvia.State(spec.get("state") if isinstance(spec.get("state"), dict) else None)

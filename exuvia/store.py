@@ -66,6 +66,8 @@ TABLES = {
     logic_hash text,        -- code_hash with descriptions taken out (project.logic_text): what freshness compares
     emails text,            -- json [{subject, to, status, error, refused, left_out}]: what became of each exuvia.email (mail.Outcomes)
     cascade_from text,      -- a cascade's: json {node, id, trigger} of the run that set it off (trigger as timeline.as_trigger resolves it)
+    authorized_by text,     -- delegated schedule: the user who authorized it, by name (delegation.py)
+    authorized_by_user text, -- delegated schedule: the authorizing user's stable hub id (users.py)
     primary key (project, id)
 )""",
     "schedules": """create table if not exists schedules (
@@ -79,6 +81,18 @@ TABLES = {
     node text not null,
     cron text not null,
     last_fired double precision not null,   -- also "first seen" for a new/changed cron
+    primary key (project, node)
+)""",
+    "schedule_authorizations": """create table if not exists schedule_authorizations (
+    project text not null default '',
+    node text not null,
+    user_id text not null,                  -- authorizing user's stable hub id (users.py)
+    user_name text not null,                -- their display name when they authorized it
+    code_hash text not null,                -- files_hash of approved node, helpers, ancestors and dependencies
+    covered_files text not null,            -- json {rel_path: sha256}
+    authorized_at double precision not null,
+    revoked_at double precision,            -- null while active; set when revoked so delegation stays paused
+    revoked_by text,                        -- who revoked it (user id or name)
     primary key (project, node)
 )""",
     "agent_sessions": """create table if not exists agent_sessions (
@@ -280,7 +294,8 @@ TITLE_CHARS = 80
 
 RUN_COLS = (
     "id,node,batch_id,trigger,status,queued_at,started_at,finished_at,"
-    "artifact_id,kind,rows,error,params,params_key,started_by,started_by_user,version,partition_by,unique_key,emails,cascade_from"
+    "artifact_id,kind,rows,error,params,params_key,started_by,started_by_user,"
+    "authorized_by,authorized_by_user,version,partition_by,unique_key,emails,cascade_from"
 )
 
 # Every runs column except ``project`` and ``log``: for status, output views and
@@ -288,11 +303,14 @@ RUN_COLS = (
 RUN_NO_LOG_COLS = (
     "id,node,batch_id,trigger,status,queued_at,started_at,finished_at,"
     "code_hash,inputs,artifact_id,artifact_path,kind,rows,schema,error,"
-    "params,params_key,started_by,started_by_user,version,partition_by,"
-    "unique_key,logic_hash,emails,cascade_from"
+    "params,params_key,started_by,started_by_user,authorized_by,authorized_by_user,"
+    "version,partition_by,unique_key,logic_hash,emails,cascade_from"
 )
 
-_LAST_RUN_COLS = "id,status,trigger,queued_at,started_at,finished_at,error,rows,params,params_key"
+_LAST_RUN_COLS = (
+    "id,status,trigger,queued_at,started_at,finished_at,error,rows,params,params_key,"
+    "started_by,started_by_user,authorized_by,authorized_by_user"
+)
 _LAST_ATTEMPT_WHERE = (
     "status in ('success','failed') and not (status='failed' and error='cancelled' and started_at is null)"
 )
@@ -497,9 +515,19 @@ def _stored_artifacts_metadata(db: Database) -> None:
     db.query(TABLES["artifact_upload_failures"])
 
 
+def _add_schedule_authorizations(db: Database) -> None:
+    """Step 9: delegated schedule identity authorizations (#576) and separate
+    authorizing-user columns on runs."""
+    cols = db.columns("runs")
+    for col in ("authorized_by", "authorized_by_user"):
+        if cols and col not in cols:
+            db.query(f"alter table runs add column {col} text")
+    db.query(TABLES["schedule_authorizations"])
+
+
 STEPS: tuple[Migration, ...] = (
     _baseline, _add_posts, _runs_add_emails, _add_indexes, _runs_add_cascade_from, _add_state_and_publishing,
-    _agent_sessions_add_seen, _stored_artifacts_metadata,
+    _agent_sessions_add_seen, _stored_artifacts_metadata, _add_schedule_authorizations,
 )
 
 
@@ -561,17 +589,23 @@ class Store:
         started_by: str | None = None,
         started_by_user: str | None = None,
         cascade_from: dict[str, Any] | None = None,
+        authorized_by: str | None = None,
+        authorized_by_user: str | None = None,
     ) -> str:
         """A queued run. ``cascade_from``: for a cascade, the run that set it
-        off, ``{node, id, trigger}``."""
+        off, ``{node, id, trigger}``. ``authorized_by`` / ``authorized_by_user``:
+        for a delegated scheduled run, the user who authorized it (separate
+        from ``trigger`` and ``started_by``)."""
         run_id = uuid.uuid4().hex[:12]
         self._q(
             "insert into runs (project, id, node, batch_id, trigger, status, queued_at, params, params_key, "
-            "started_by, started_by_user, cascade_from) values (?,?,?,?,?,?,?,?,?,?,?,?)",
+            "started_by, started_by_user, cascade_from, authorized_by, authorized_by_user) "
+            "values (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 self.scope, run_id, node, batch_id, trigger, "queued", time.time(),
                 json.dumps(params or {}, sort_keys=True), params_key, started_by, started_by_user,
                 json.dumps(cascade_from, sort_keys=True) if cascade_from else None,
+                authorized_by, authorized_by_user,
             ),
         )
         return run_id
@@ -1117,6 +1151,75 @@ class Store:
             "on conflict(project, node) do update set cron=excluded.cron, last_fired=excluded.last_fired",
             (self.scope, node, cron, last_fired),
         )
+
+    # -- schedule identity authorizations (delegation.py) -------------------
+    def schedule_authorization(self, node: str) -> dict[str, Any] | None:
+        rows = self._q(
+            "select node, user_id, user_name, code_hash, covered_files, authorized_at, revoked_at, revoked_by "
+            "from schedule_authorizations where project=? and node=?",
+            (self.scope, node),
+        )
+        if not rows:
+            return None
+        r = dict(rows[0])
+        r["covered_files"] = json.loads(r["covered_files"]) if r.get("covered_files") else {}
+        return r
+
+    def schedule_authorizations(self) -> dict[str, dict[str, Any]]:
+        rows = self._q(
+            "select node, user_id, user_name, code_hash, covered_files, authorized_at, revoked_at, revoked_by "
+            "from schedule_authorizations where project=?",
+            (self.scope,),
+        )
+        out: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            r = dict(row)
+            r["covered_files"] = json.loads(r["covered_files"]) if r.get("covered_files") else {}
+            out[r["node"]] = r
+        return out
+
+    def set_schedule_authorization(
+        self,
+        node: str,
+        *,
+        user_id: str,
+        user_name: str,
+        code_hash: str,
+        covered_files: dict[str, str],
+        authorized_at: float | None = None,
+    ) -> dict[str, Any]:
+        when = time.time() if authorized_at is None else authorized_at
+        self._q(
+            "insert into schedule_authorizations("
+            "project, node, user_id, user_name, code_hash, covered_files, authorized_at, revoked_at, revoked_by"
+            ") values(?,?,?,?,?,?,?,null,null) "
+            "on conflict(project, node) do update set "
+            "user_id=excluded.user_id, user_name=excluded.user_name, code_hash=excluded.code_hash, "
+            "covered_files=excluded.covered_files, authorized_at=excluded.authorized_at, "
+            "revoked_at=null, revoked_by=null",
+            (self.scope, node, user_id, user_name, code_hash, json.dumps(covered_files, sort_keys=True), when),
+        )
+        row = self.schedule_authorization(node)
+        assert row is not None
+        return row
+
+    def revoke_schedule_authorization(
+        self, node: str, *, revoked_by: str | None = None, revoked_at: float | None = None
+    ) -> dict[str, Any] | None:
+        when = time.time() if revoked_at is None else revoked_at
+        self._q(
+            "update schedule_authorizations set revoked_at=?, revoked_by=? "
+            "where project=? and node=? and revoked_at is null",
+            (when, revoked_by, self.scope, node),
+        )
+        return self.schedule_authorization(node)
+
+    def delete_schedule_authorization(self, node: str) -> bool:
+        had = bool(
+            self._q("select 1 from schedule_authorizations where project=? and node=?", (self.scope, node))
+        )
+        self._q("delete from schedule_authorizations where project=? and node=?", (self.scope, node))
+        return had
 
     # -- node state (exuvia.state()) ---------------------------------------
     def node_state(self, node: str) -> dict[str, Any] | None:
