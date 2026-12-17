@@ -329,10 +329,108 @@ def _mirrors() -> list[dict[str, Any]]:
     ]
 
 
-def settings(auth_method: str) -> list[dict[str, Any]]:
+_UNSET = object()
+
+
+def _shown_issuer(value: str) -> str:
+    """Strip any URL credentials/query from an issuer that looks like a URL."""
+    return shown_url(value) if "://" in value else value
+
+
+def _key_source_label(source: str) -> tuple[str, bool]:
+    from . import run_identity
+
+    if source == run_identity.KEY_ENV:
+        return f"from {run_identity.KEY_ENV}", True
+    if source == run_identity.KEY_FILE_ENV:
+        return f"from {run_identity.KEY_FILE_ENV}", True
+    if source == "generated":
+        return f"generated on disk (.exuvia/{run_identity.KEY_FILENAME})", False
+    return source, True
+
+
+def _run_identity(issuer: Any = _UNSET) -> list[dict[str, Any]]:
+    from . import run_identity
+
+    key_note = (
+        f"ECDSA P-256 PEM private key via {run_identity.KEY_ENV} or {run_identity.KEY_FILE_ENV} "
+        f"(generated in .exuvia/{run_identity.KEY_FILENAME} when unset). Private key material is never shown."
+    )
+    if issuer is not _UNSET and issuer is not None:
+        audiences = issuer.audiences
+        enabled = True
+        eff_iss = _shown_issuer(issuer.issuer)
+        ttl_text = f"{issuer.ttl} s"
+        key_val, key_set = _key_source_label(getattr(issuer, "key_source", "configured"))
+        kids = tuple(getattr(issuer, "key_ids", ()))
+    else:
+        try:
+            env_auds = run_identity.configured_audiences() if issuer is _UNSET else ()
+            aud_err: str | None = None
+        except SystemExit as e:
+            env_auds, aud_err = (), str(e)
+        audiences = env_auds
+        enabled = bool(audiences) and aud_err is None
+        eff_iss = _shown_issuer(run_identity.configured_issuer())
+        try:
+            ttl_text = f"{run_identity.configured_ttl()} s"
+        except SystemExit as e:
+            ttl_text = f"misconfigured: {e}"
+        try:
+            key_source, kids = run_identity.public_key_ids_from_env()
+            key_val, key_set = _key_source_label(key_source)
+        except SystemExit as e:
+            kids = ()
+            key_val, key_set = f"misconfigured: {e}", True
+        if aud_err:
+            audiences = ()
+
+    aud_value = (
+        ", ".join(audiences)
+        if enabled
+        else (f"misconfigured: {aud_err}" if issuer is _UNSET and aud_err else "off: no run-identity assertions are issued")
+    )
+    aud_set = enabled if issuer is not _UNSET else bool(_env(run_identity.AUDIENCES_ENV))
+    rows = [
+        _item(
+            "Run-identity assertions", None, "enabled" if enabled else "off", is_set=enabled,
+            note="Short-lived ES256 JWTs for nodes calling verified external services via exuvia.identity_token(audience).",
+        ),
+        _item(
+            "Audiences", run_identity.AUDIENCES_ENV, aud_value, is_set=aud_set,
+            note="Comma-separated external service audiences this hub signs assertions for.",
+        ),
+        _item(
+            "Issuer (iss)", run_identity.ISSUER_ENV, eff_iss, is_set=bool(_env(run_identity.ISSUER_ENV)),
+            note="The iss claim in signed assertions (defaults to EXUVIA_PUBLIC_URL, or exuvia).",
+        ),
+        _item(
+            "Assertion lifetime", run_identity.TTL_ENV, ttl_text, is_set=bool(_env(run_identity.TTL_ENV)),
+            note=f"How long each per-attempt assertion stays valid ({run_identity.MIN_TTL} to {run_identity.MAX_TTL} s; default {run_identity.DEFAULT_TTL} s).",
+        ),
+        _item("Signing key", run_identity.KEY_ENV, key_val, is_set=key_set, note=key_note),
+        _item(
+            "JWKS endpoint", None, run_identity.JWKS_WELL_KNOWN_PATH if enabled else "off", is_set=enabled,
+            note=f"Public JWK Set for offline verification (also {run_identity.JWKS_API_PATH}; online check at POST {run_identity.VERIFY_PATH}).",
+        ),
+    ]
+    if enabled:
+        if kids:
+            kids_val = f"{kids[0]} (signing)" + (f", {', '.join(kids[1:])}" if len(kids) > 1 else "")
+        else:
+            kids_val = "generated at startup"
+        rows.append(_item(
+            "Active signing key IDs", None, kids_val, is_set=bool(kids),
+            note="Public JWK kid values published in JWKS; the first signs new assertions and any others stay published for key rotation.",
+        ))
+    return rows
+
+
+def settings(auth_method: str, *, run_identity_issuer: Any = _UNSET) -> list[dict[str, Any]]:
     """The server's setup, in groups of rows (see the module doc)."""
     return [
         {"title": "Sign-in", "items": _sign_in(auth_method)},
+        {"title": "Run identity", "items": _run_identity(run_identity_issuer)},
         {"title": "Runs", "items": _runs()},
         {"title": "Storage", "items": _storage()},
         {"title": "The agent", "items": _agent(auth_method)},

@@ -147,6 +147,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         # as ``{"group": {id, name}, "rows": [decrypted rows]}``, or None
         # outside a group. Set by Hub.get; read for every run.
         self.inherited_env: Callable[[], dict[str, Any] | None] | None = None
+        self.integrations: Any = None
         self.refresh_integrations: Callable[[], None] | None = None
         self.connection: Callable[[str], tuple[str, str] | None] | None = None
         self.resources: Any = None

@@ -423,7 +423,7 @@ def _hub_routes(
         require_admin()
         from .admin import settings
 
-        return {"groups": settings(_auth_method())}
+        return {"groups": settings(_auth_method(), run_identity_issuer=hub.run_identity)}
 
     @app.get("/api/admin/storage")
     async def admin_storage() -> dict[str, Any]:

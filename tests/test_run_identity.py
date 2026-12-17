@@ -457,3 +457,281 @@ def test_run_identity_works_with_remote_executor(monkeypatch, tmp_path):
             assert not list((tmp_path / "exec").rglob("*run-identity*"))
     finally:
         exec_srv.should_exit = True
+
+
+def _pem_body_lines(pem: str) -> list[str]:
+    return [line.strip() for line in pem.splitlines() if line.strip() and not line.startswith("-----")]
+
+
+def test_admin_settings_reports_run_identity_disabled(monkeypatch, tmp_path):
+    """#579: /api/admin/settings reports run identity as off when disabled."""
+    monkeypatch.setenv("EXUVIA_AUTH", "headers")
+    monkeypatch.setenv("EXUVIA_ADMINS", "alice")
+    for var in (
+        "EXUVIA_RUN_IDENTITY_AUDIENCES",
+        "EXUVIA_RUN_IDENTITY_ISSUER",
+        "EXUVIA_RUN_IDENTITY_TTL",
+        "EXUVIA_RUN_IDENTITY_KEY",
+        "EXUVIA_RUN_IDENTITY_KEY_FILE",
+        "EXUVIA_PUBLIC_URL",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    app = create_hub_app(tmp_path / "hub")
+    alice_h = _user_headers("alice")
+    with TestClient(app) as client:
+        r = client.get("/api/admin/settings", headers=alice_h)
+        assert r.status_code == 200
+        group = next(g for g in r.json()["groups"] if g["title"] == "Run identity")
+        # Every row must have a unique id (env ?? label) for AdminPage.tsx.
+        row_ids = [item["env"] or item["label"] for item in group["items"]]
+        assert len(row_ids) == len(set(row_ids))
+        by_label = {item["label"]: item for item in group["items"]}
+        by_env = {item["env"]: item for item in group["items"] if item["env"]}
+
+        assert by_label["Run-identity assertions"]["value"] == "off"
+        assert by_label["Run-identity assertions"]["set"] is False
+        assert by_env["EXUVIA_RUN_IDENTITY_AUDIENCES"]["value"].startswith("off")
+        assert by_env["EXUVIA_RUN_IDENTITY_AUDIENCES"]["set"] is False
+        assert by_env["EXUVIA_RUN_IDENTITY_ISSUER"]["value"] == "exuvia"
+        assert by_env["EXUVIA_RUN_IDENTITY_ISSUER"]["set"] is False
+        assert by_env["EXUVIA_RUN_IDENTITY_TTL"]["value"] == "300 s"
+        assert by_env["EXUVIA_RUN_IDENTITY_TTL"]["set"] is False
+        assert "generated on disk" in by_env["EXUVIA_RUN_IDENTITY_KEY"]["value"]
+        assert by_env["EXUVIA_RUN_IDENTITY_KEY"]["set"] is False
+        assert by_label["JWKS endpoint"]["value"] == "off"
+        assert "Active signing key IDs" not in by_label
+
+
+def test_admin_settings_reports_run_identity_enabled_and_never_leaks_private_keys(monkeypatch, tmp_path):
+    """#579: /api/admin/settings surfaces EXUVIA_RUN_IDENTITY_*, JWKS path, and
+    active public kids across env PEM, key file, and generated keys without
+    leaking any private key material."""
+    from exuvia import admin
+
+    pem_new = run_identity.generate_signing_key_pem()
+    pem_old = run_identity.generate_signing_key_pem()
+    monkeypatch.setenv("EXUVIA_AUTH", "headers")
+    monkeypatch.setenv("EXUVIA_ADMINS", "alice")
+    monkeypatch.setenv("EXUVIA_RUN_IDENTITY_AUDIENCES", f"{AUD_A}, {AUD_B}")
+    monkeypatch.setenv("EXUVIA_RUN_IDENTITY_ISSUER", "https://hub.example.com")
+    monkeypatch.setenv("EXUVIA_RUN_IDENTITY_TTL", "180")
+    monkeypatch.setenv("EXUVIA_RUN_IDENTITY_KEY", pem_new + "\n" + pem_old)
+    monkeypatch.delenv("EXUVIA_RUN_IDENTITY_KEY_FILE", raising=False)
+
+    alice_h = _user_headers("alice")
+    with TestClient(create_hub_app(tmp_path / "hub_env")) as client:
+        jwks = client.get("/.well-known/jwks.json").json()
+        kids = [k["kid"] for k in jwks["keys"]]
+        assert len(kids) == 2
+
+        r = client.get("/api/admin/settings", headers=alice_h)
+        assert r.status_code == 200
+        assert "PRIVATE KEY" not in r.text
+        for secret_line in _pem_body_lines(pem_new) + _pem_body_lines(pem_old):
+            assert secret_line not in r.text
+
+        group = next(g for g in r.json()["groups"] if g["title"] == "Run identity")
+        by_label = {item["label"]: item for item in group["items"]}
+        by_env = {item["env"]: item for item in group["items"] if item["env"]}
+
+        assert by_label["Run-identity assertions"] == {
+            "label": "Run-identity assertions",
+            "env": None,
+            "value": "enabled",
+            "set": True,
+            "note": by_label["Run-identity assertions"]["note"],
+        }
+        assert by_env["EXUVIA_RUN_IDENTITY_AUDIENCES"]["value"] == f"{AUD_A}, {AUD_B}"
+        assert by_env["EXUVIA_RUN_IDENTITY_AUDIENCES"]["set"] is True
+        assert by_env["EXUVIA_RUN_IDENTITY_ISSUER"]["value"] == "https://hub.example.com"
+        assert by_env["EXUVIA_RUN_IDENTITY_ISSUER"]["set"] is True
+        assert by_env["EXUVIA_RUN_IDENTITY_TTL"]["value"] == "180 s"
+        assert by_env["EXUVIA_RUN_IDENTITY_TTL"]["set"] is True
+        assert by_env["EXUVIA_RUN_IDENTITY_KEY"]["value"] == "from EXUVIA_RUN_IDENTITY_KEY"
+        assert by_env["EXUVIA_RUN_IDENTITY_KEY"]["set"] is True
+        assert by_label["JWKS endpoint"]["value"] == "/.well-known/jwks.json"
+        assert by_label["Active signing key IDs"]["value"] == f"{kids[0]} (signing), {kids[1]}"
+
+    # Key from EXUVIA_RUN_IDENTITY_KEY_FILE: reports source and kid, never PEM content.
+    key_file = tmp_path / "signing.pem"
+    key_file.write_text(pem_old, encoding="utf-8")
+    monkeypatch.delenv("EXUVIA_RUN_IDENTITY_KEY", raising=False)
+    monkeypatch.setenv("EXUVIA_RUN_IDENTITY_KEY_FILE", str(key_file))
+    with TestClient(create_hub_app(tmp_path / "hub_file")) as client:
+        jwks_file = client.get("/.well-known/jwks.json").json()
+        file_kid = jwks_file["keys"][0]["kid"]
+        r = client.get("/api/admin/settings", headers=alice_h)
+        assert r.status_code == 200 and "PRIVATE KEY" not in r.text
+        for secret_line in _pem_body_lines(pem_old):
+            assert secret_line not in r.text
+        group = next(g for g in r.json()["groups"] if g["title"] == "Run identity")
+        by_label = {item["label"]: item for item in group["items"]}
+        by_env = {item["env"]: item for item in group["items"] if item["env"]}
+        assert by_env["EXUVIA_RUN_IDENTITY_KEY"]["value"] == "from EXUVIA_RUN_IDENTITY_KEY_FILE"
+        assert by_env["EXUVIA_RUN_IDENTITY_KEY"]["set"] is True
+        assert by_label["Active signing key IDs"]["value"] == f"{file_kid} (signing)"
+
+    # Generated on-disk key: reports generated source and matches live JWKS kid.
+    monkeypatch.delenv("EXUVIA_RUN_IDENTITY_KEY_FILE", raising=False)
+    with TestClient(create_hub_app(tmp_path / "hub_gen")) as client:
+        jwks_gen = client.get("/.well-known/jwks.json").json()
+        gen_kid = jwks_gen["keys"][0]["kid"]
+        r = client.get("/api/admin/settings", headers=alice_h)
+        assert r.status_code == 200 and "PRIVATE KEY" not in r.text
+        group = next(g for g in r.json()["groups"] if g["title"] == "Run identity")
+        by_label = {item["label"]: item for item in group["items"]}
+        by_env = {item["env"]: item for item in group["items"] if item["env"]}
+        assert "generated on disk" in by_env["EXUVIA_RUN_IDENTITY_KEY"]["value"]
+        assert by_env["EXUVIA_RUN_IDENTITY_KEY"]["set"] is False
+        assert by_label["Active signing key IDs"]["value"] == f"{gen_kid} (signing)"
+
+    # Direct admin.settings() strips credentials from issuer URLs and handles invalid TTL gracefully.
+    monkeypatch.setenv("EXUVIA_RUN_IDENTITY_ISSUER", "https://u:pw-secret@hub.example.com?token=tok-secret")
+    monkeypatch.setenv("EXUVIA_RUN_IDENTITY_TTL", "not-a-number")
+    direct = admin.settings("headers")
+    assert "pw-secret" not in json.dumps(direct) and "tok-secret" not in json.dumps(direct)
+    direct_group = next(g for g in direct if g["title"] == "Run identity")
+    by_env = {item["env"]: item for item in direct_group["items"] if item["env"]}
+    assert by_env["EXUVIA_RUN_IDENTITY_ISSUER"]["value"] == "https://hub.example.com"
+    assert by_env["EXUVIA_RUN_IDENTITY_TTL"]["value"].startswith("misconfigured:")
+
+
+def test_agent_guide_and_list_env_surface_run_identity_and_integrations(monkeypatch, tmp_path):
+    """#580: Agent instructions (/api/guide), list_env, and request_secret
+    surface configured run-identity audiences (plus delegated schedule guidance)
+    and hub-configured integrations when enabled, and omit them when disabled."""
+    alice_h = _user_headers("alice")
+
+    # 1. Both disabled / unconfigured: neither section nor extra list_env keys appear.
+    monkeypatch.setenv("EXUVIA_AUTH", "headers")
+    monkeypatch.setenv("EXUVIA_ADMINS", "alice")
+    monkeypatch.delenv("EXUVIA_RUN_IDENTITY_AUDIENCES", raising=False)
+    with TestClient(create_hub_app(tmp_path / "hub_off")) as client:
+        assert client.post("/api/projects", json={"id": "p", "name": "P"}, headers=alice_h).status_code == 200
+        guide_off = client.get("/p/p/api/guide", headers=alice_h).json()["instructions"]
+        assert "## Verified external service identity" not in guide_off
+        assert "## Hub integrations" not in guide_off
+        env_off = json.loads(client.post("/p/p/api/tools/list_env", json={}, headers=alice_h).json()["text"])
+        assert "run_identity_audiences" not in env_off
+        assert "integrations" not in env_off
+
+    # 2. Both enabled: guide and list_env surface configured audiences and integrations without leaking secrets.
+    monkeypatch.setenv("EXUVIA_RUN_IDENTITY_AUDIENCES", f"{AUD_A},{AUD_B}")
+    monkeypatch.setenv("EXUVIA_RUN_IDENTITY_ISSUER", "https://hub.agent-test")
+    monkeypatch.setenv("EXUVIA_RUN_IDENTITY_TTL", "120")
+    with TestClient(create_hub_app(tmp_path / "hub_on")) as client:
+        assert client.post("/api/projects", json={"id": "p", "name": "P"}, headers=alice_h).status_code == 200
+
+        # Seed one OAuth 2.0 integration and one custom integration via Admin Integrations API.
+        r1 = client.post(
+            "/api/admin/integrations",
+            json={
+                "id": "acme-oauth",
+                "name": "Acme OAuth",
+                "description": "Connect Acme Vault via OAuth 2.0",
+                "mode": "oauth",
+                "env_var": "ACME_OAUTH_TOKEN",
+                "config": {
+                    "authorize_url": "https://idp.example/authorize",
+                    "token_url": "https://idp.example/token",
+                    "client_id": "exuvia-client",
+                    "scopes": "read",
+                },
+                "client_secret": "super-secret-oauth-client-secret",
+            },
+            headers=alice_h,
+        )
+        assert r1.status_code == 200, r1.text
+        r2 = client.post(
+            "/api/admin/integrations",
+            json={
+                "id": "acme-custom",
+                "name": "Acme Custom",
+                "description": "Custom web connect flow",
+                "mode": "custom",
+                "env_var": "ACME_CUSTOM_TOKEN",
+                "config": {"script": "return { token: 'custom-script-body' };"},
+            },
+            headers=alice_h,
+        )
+        assert r2.status_code == 200, r2.text
+
+        # Before connecting integrations: guide lists audiences + unconnected integrations, no secret leakage.
+        guide = client.get("/p/p/api/guide", headers=alice_h).json()["instructions"]
+        assert "## Verified external service identity" in guide
+        assert f"`{AUD_A}`" in guide and f"`{AUD_B}`" in guide
+        assert "exuvia.identity_token(audience)" in guide
+        assert "Settings → Schedule" in guide
+        assert "/.well-known/jwks.json" in guide
+        assert "https://hub.agent-test" in guide and "120 s" in guide
+
+        assert "## Hub integrations" in guide
+        assert "`acme-oauth`" in guide and "ACME_OAUTH_TOKEN" in guide
+        assert "`acme-custom`" in guide and "ACME_CUSTOM_TOKEN" in guide
+        assert "not connected" in guide
+        assert "Settings → Integrations" in guide
+        assert "super-secret-oauth-client-secret" not in guide
+        assert "custom-script-body" not in guide
+
+        env_before = json.loads(client.post("/p/p/api/tools/list_env", json={}, headers=alice_h).json()["text"])
+        assert env_before["run_identity_audiences"] == [AUD_A, AUD_B]
+        by_id = {it["id"]: it for it in env_before["integrations"]}
+        assert by_id["acme-oauth"]["env_var"] == "ACME_OAUTH_TOKEN" and by_id["acme-oauth"]["connected"] is False
+        assert by_id["acme-custom"]["env_var"] == "ACME_CUSTOM_TOKEN" and by_id["acme-custom"]["connected"] is False
+        assert "script" not in by_id["acme-custom"]
+
+        # request_secret for a variable matching an unconnected hub integration points to Settings -> Integrations.
+        req_res = json.loads(
+            client.post(
+                "/p/p/api/tools/request_secret",
+                json={"name": "ACME_OAUTH_TOKEN", "reason": "fetch Acme data"},
+                headers=alice_h,
+            ).json()["text"]
+        )
+        assert req_res["integration"] == "acme-oauth"
+        assert "Settings → Integrations" in req_res["message"]
+
+        # Connect acme-oauth (with refresh token) and acme-custom (expired token) directly via hub.integrations.
+        hub = client.app.state.hub
+        hub.integrations.save_connection(
+            "acme-oauth",
+            "p",
+            hub.keyring,
+            access_token="secret-oauth-access-token",
+            refresh_token="secret-oauth-refresh-token",
+            expires_at=time.time() + 3600,
+            account="alice@example.com",
+            by="alice",
+        )
+        hub.integrations.save_connection(
+            "acme-custom",
+            "p",
+            hub.keyring,
+            access_token="secret-custom-expired-token",
+            expires_at=time.time() - 60,
+            account="alice-custom",
+            by="alice",
+        )
+
+        guide_after = client.get("/p/p/api/guide", headers=alice_h).json()["instructions"]
+        assert "connected as alice@example.com, auto-refreshes" in guide_after
+        assert "expired" in guide_after
+        assert "secret-oauth-access-token" not in guide_after
+        assert "secret-oauth-refresh-token" not in guide_after
+        assert "secret-custom-expired-token" not in guide_after
+
+        env_after_raw = client.post("/p/p/api/tools/list_env", json={}, headers=alice_h).json()["text"]
+        assert "secret-oauth-access-token" not in env_after_raw
+        assert "secret-oauth-refresh-token" not in env_after_raw
+        assert "secret-custom-expired-token" not in env_after_raw
+        env_after = json.loads(env_after_raw)
+        vars_by_name = {v["name"]: v for v in env_after["variables"]}
+        assert vars_by_name["ACME_OAUTH_TOKEN"]["integration"] == "acme-oauth"
+        assert vars_by_name["ACME_OAUTH_TOKEN"]["value"] is None
+        integs_after = {it["id"]: it for it in env_after["integrations"]}
+        assert integs_after["acme-oauth"]["connected"] is True
+        assert integs_after["acme-oauth"]["account"] == "alice@example.com"
+        assert integs_after["acme-custom"]["connected"] is True
+        assert integs_after["acme-custom"]["expired"] is True
+

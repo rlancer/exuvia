@@ -275,6 +275,7 @@ class Hub:
                     ws.resources = self.resources
                     ws.source_pool = self.source_pool
                 if self.integrations is not None:
+                    ws.integrations = self.integrations
                     ws.refresh_integrations = lambda pid=project_id: self.integrations.refresh_expiring(pid, self.keyring)
                 if self.users is not None:
                     ws.user_lookup = self.users.get
