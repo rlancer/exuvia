@@ -25,6 +25,10 @@
 #     instance profile grants nothing, or that have the hop limit of 1:
 #       docker node update --label-add exuvia-executor=true <node>
 #     and uncomment the executor's placement constraint below, or
+#   - give the hub a refreshable AWS role via IAM Roles Anywhere
+#     (`aws_signing_helper credential-process` with hub-only cert/key Swarm
+#     secrets) and set the hop limit to 1 on every node (README, "Hub-only
+#     IAM Roles Anywhere on shared Swarm hosts"), or
 #   - keep the credentials out of the swarm with a signing proxy
 #     (EXUVIA_S3_SIGNING=proxy, README "Storage").
 #

@@ -3069,9 +3069,10 @@ credentials is a boundary they don't cross:
 - **On Docker Swarm**, deploy `deploy/swarm-executor.yaml` beside
   `swarm.yaml` ([Compose, Swarm and Kubernetes](#compose-swarm-and-kubernetes)):
   nodes run in an `executor` service, and a Swarm secret reaches only the
-  services that list it, so give the bucket's keys to the hub alone. On
-  EC2, the instance profile is the one credential a secret can't fence
-  off; the file's comments say where to keep it.
+  services that list it, so give the bucket's keys (or an IAM Roles Anywhere
+  workload certificate and private key) to the hub alone. On EC2, the instance
+  profile is the one credential a secret can't fence off; the file's comments
+  and the Swarm section below cover both the hop limit and IAM Roles Anywhere.
 - **On EC2 with nodes in containers**, set the same hop limit of 1, so
   only processes on the host itself, not in a container, reach the
   instance profile.
@@ -3283,6 +3284,102 @@ The executor keeps each run's state in memory, so it runs as one task;
 comments cover the bucket's keys as hub-only secrets and the instance
 role. CI deploys the two files together and runs a node that checks it sees
 none of the hub's secrets or data.
+
+**Hub-only IAM Roles Anywhere on shared Swarm hosts.** On a shared EC2 Swarm
+host where you do not want to grant bucket access through the host's instance
+profile—and have set IMDSv2 `HttpPutResponseHopLimit=1` so no container reads
+instance metadata—you can give the hub a dedicated, refreshable AWS role via
+[AWS IAM Roles Anywhere](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/credential-helper.html)
+using exuvia's built-in botocore `credential_process` chain, with no changes to
+the executor:
+
+1. **Add `aws_signing_helper` to a hub image** (keep the stock image for
+   `executor` so only the hub carries the helper). Download the binary matching
+   your architecture from AWS's Roles Anywhere releases and pin its SHA-256:
+
+   ```dockerfile
+   FROM ghcr.io/rlancer/exuvia:latest
+   USER root
+   COPY --chmod=0755 aws_signing_helper /usr/local/bin/aws_signing_helper
+   USER exuvia
+   ```
+
+2. **Create hub-only Swarm secrets** for the workload certificate, private key,
+   and an AWS config file that invokes `aws_signing_helper credential-process`:
+
+   ```ini
+   # aws-config (stored as the exuvia_aws_config Swarm secret)
+   [profile exuvia-hub]
+   region = us-east-1
+   credential_process = /usr/local/bin/aws_signing_helper credential-process --certificate /run/secrets/exuvia_aws_cert --private-key /run/secrets/exuvia_aws_key --trust-anchor-arn arn:aws:rolesanywhere:us-east-1:123456789012:trust-anchor/<trust-anchor-id> --profile-arn arn:aws:rolesanywhere:us-east-1:123456789012:profile/<profile-id> --role-arn arn:aws:iam::123456789012:role/<hub-s3-role>
+   ```
+
+   ```bash
+   docker secret create exuvia_aws_cert_v1 hub-cert.pem
+   docker secret create exuvia_aws_key_v1  hub-key.pem
+   docker secret create exuvia_aws_config  aws-config
+   ```
+
+3. **Deploy an overlay beside `swarm.yaml` and `swarm-executor.yaml`** that
+   mounts those secrets on `hub` alone (`uid: "10001"`, `mode: 0400`) and leaves
+   `executor` with only its `exuvia_executor_token`:
+
+   ```yaml
+   # swarm-roles-anywhere.yaml
+   services:
+     hub:
+       image: ${EXUVIA_HUB_IMAGE}
+       environment:
+         EXUVIA_ARTIFACT_STORE: s3://bucket/exuvia-prod
+         AWS_REGION: us-east-1
+         AWS_PROFILE: exuvia-hub
+         AWS_CONFIG_FILE: /run/secrets/exuvia_aws_config
+         AWS_EC2_METADATA_DISABLED: "true"
+       secrets:
+         - source: exuvia_aws_cert_v1
+           target: exuvia_aws_cert
+           uid: "10001"
+           gid: "10001"
+           mode: 0400
+         - source: exuvia_aws_key_v1
+           target: exuvia_aws_key
+           uid: "10001"
+           gid: "10001"
+           mode: 0400
+         - source: exuvia_aws_config
+           target: exuvia_aws_config
+           uid: "10001"
+           gid: "10001"
+           mode: 0400
+   secrets:
+     exuvia_aws_cert_v1: { external: true }
+     exuvia_aws_key_v1:  { external: true }
+     exuvia_aws_config:  { external: true }
+   ```
+
+   ```bash
+   EXUVIA_HUB_IMAGE=your-registry/exuvia-hub:latest \
+     docker stack deploy -c swarm.yaml -c swarm-executor.yaml -c swarm-roles-anywhere.yaml --detach=false exuvia
+   ```
+
+4. **Verify S3 round-trip and credential refresh.** Open the hub's **Admin →
+   Storage** view and confirm the credential source reports `custom-process`.
+   Run a node in a project, confirm its Parquet output uploads to the bucket
+   and passes **Storage → Verify** (`POST /p/<project>/api/storage/verify`),
+   and check that a node on `executor` cannot see `/run/secrets/exuvia_aws_key`
+   or instance metadata. To verify automatic refresh end to end, temporarily
+   pass `--session-duration 900` (15 minutes, the Roles Anywhere minimum) in
+   `credential_process`, wait past the session expiry, and run another node:
+   botocore refreshes the session automatically (and retries once on
+   `ExpiredToken`) without restarting the hub.
+
+5. **Rotate the certificate and Swarm secrets.** Swarm secrets are immutable,
+   so create `exuvia_aws_cert_v2` and `exuvia_aws_key_v2`, point the overlay's
+   `source:` lines at `_v2` while keeping `target: exuvia_aws_cert` and
+   `target: exuvia_aws_key` (so `aws-config` does not need to change), and
+   re-run `docker stack deploy`. Because `swarm.yaml` uses `order: stop-first`,
+   the hub restarts cleanly onto the new certificate; remove the `_v1` secrets
+   after confirming a fresh upload.
 
 ### Hand it to an agent
 
