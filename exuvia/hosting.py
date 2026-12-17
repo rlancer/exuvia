@@ -31,7 +31,7 @@ import json
 import os
 import re
 import secrets
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -81,11 +81,33 @@ def _web_url(name: str, url: str) -> str:
     return url
 
 
+def _origin_of(url: str) -> str:
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    host = (parts.hostname or "").lower()
+    port = parts.port
+    default_port = 443 if scheme == "https" else 80
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    netloc = f"{host}:{port}" if port is not None and port != default_port else host
+    return f"{scheme}://{netloc}"
+
+
+@dataclass(frozen=True)
+class HandoffConfig:
+    origin: str
+    callback: str
+    audience: str
+    action: str = "connect"
+    ttl: float = 120.0
+
+
 @dataclass(frozen=True)
 class Link:
     label: str
     url: str
     description: str | None = None
+    handoff: HandoffConfig | None = None
 
 
 def home() -> Link | None:
@@ -98,11 +120,60 @@ def home() -> Link | None:
     return Link(label=label[:MAX_LABEL], url=url)
 
 
+def _parse_handoff(idx: int, action_url: str, raw: Any) -> HandoffConfig:
+    if not isinstance(raw, dict):
+        raise SystemExit(f"EXUVIA_ACTIONS[{idx}].handoff must be an object")
+    if any(p in action_url for p in PLACEHOLDERS):
+        # Ensure placeholders cannot alter the destination origin.
+        raw_parts = urlsplit(action_url)
+        if any(p in (raw_parts.scheme + "://" + raw_parts.netloc) for p in PLACEHOLDERS):
+            raise SystemExit(f"EXUVIA_ACTIONS[{idx}]: handoff action url must have a fixed destination origin")
+    callback = raw.get("callback")
+    if not isinstance(callback, str) or not callback.strip():
+        raise SystemExit(f"EXUVIA_ACTIONS[{idx}].handoff.callback must be a non-empty http(s) URL")
+    callback = callback.strip()
+    if any(ord(c) < 33 or ord(c) == 127 for c in callback) or any(p in callback for p in PLACEHOLDERS):
+        raise SystemExit(f"EXUVIA_ACTIONS[{idx}].handoff.callback must be a fixed http(s) URL without placeholders")
+    _web_url(f"EXUVIA_ACTIONS[{idx}].handoff.callback", callback)
+    cb_parts = urlsplit(callback)
+    if cb_parts.fragment:
+        raise SystemExit(f"EXUVIA_ACTIONS[{idx}].handoff.callback must not contain a URL fragment")
+    url_origin = _origin_of(action_url.replace("{project}", "p").replace("{params}", "%7B%7D"))
+    cb_origin = _origin_of(callback)
+    if raw.get("origin") is not None:
+        if not isinstance(raw["origin"], str) or not raw["origin"].strip():
+            raise SystemExit(f"EXUVIA_ACTIONS[{idx}].handoff.origin must be a non-empty http(s) origin")
+        _web_url(f"EXUVIA_ACTIONS[{idx}].handoff.origin", raw["origin"].strip())
+        declared_origin = _origin_of(raw["origin"].strip())
+        if declared_origin != url_origin or declared_origin != cb_origin:
+            raise SystemExit(f"EXUVIA_ACTIONS[{idx}].handoff: url, callback, and origin must share the same origin")
+    if cb_origin != url_origin:
+        raise SystemExit(f"EXUVIA_ACTIONS[{idx}].handoff.callback must match the action url's origin ({url_origin})")
+    audience = raw.get("audience")
+    if not isinstance(audience, str) or not audience.strip() or len(audience.strip()) > 256:
+        raise SystemExit(f"EXUVIA_ACTIONS[{idx}].handoff.audience must be a non-empty string (at most 256 chars)")
+    action_name = raw.get("action", "connect")
+    if not isinstance(action_name, str) or not action_name.strip() or len(action_name.strip()) > 64:
+        raise SystemExit(f"EXUVIA_ACTIONS[{idx}].handoff.action must be a non-empty string (at most 64 chars)")
+    ttl_raw = raw.get("ttl", 120.0)
+    if isinstance(ttl_raw, bool) or not isinstance(ttl_raw, (int, float)) or ttl_raw < 5 or ttl_raw > 300:
+        raise SystemExit(f"EXUVIA_ACTIONS[{idx}].handoff.ttl must be between 5 and 300 seconds")
+    return HandoffConfig(
+        origin=cb_origin,
+        callback=callback,
+        audience=audience.strip(),
+        action=action_name.strip(),
+        ttl=float(ttl_raw),
+    )
+
+
 def actions() -> list[Link]:
-    """``EXUVIA_ACTIONS``: a JSON list of ``{"label", "url", "description"?}``.
+    """``EXUVIA_ACTIONS``: a JSON list of ``{"label", "url", "description"?, "handoff"?}``.
     ``url`` is an http(s) URL in which ``{project}`` stands for the project's
     id and ``{params}`` for the run parameters in view (a JSON object), each
-    URL-encoded when the link is followed."""
+    URL-encoded when the link is followed. An optional ``handoff`` object
+    (``{"callback", "audience", "action"?, "origin"?, "ttl"?}``) registers a
+    user-confirmed project identity handoff (#587) to that fixed origin."""
     raw = _env("EXUVIA_ACTIONS")
     if not raw:
         return []
@@ -113,6 +184,7 @@ def actions() -> list[Link]:
     if not isinstance(items, list) or len(items) > MAX_ACTIONS:
         raise SystemExit(f"EXUVIA_ACTIONS must be a list of at most {MAX_ACTIONS} actions")
     out: list[Link] = []
+    seen_labels: set[str] = set()
     for i, item in enumerate(items):
         if not isinstance(item, dict) or not isinstance(item.get("label"), str) or not isinstance(item.get("url"), str):
             raise SystemExit(f"EXUVIA_ACTIONS[{i}] needs a label and a url (strings)")
@@ -124,17 +196,46 @@ def actions() -> list[Link]:
         description = item.get("description")
         if description is not None and not isinstance(description, str):
             raise SystemExit(f"EXUVIA_ACTIONS[{i}]: the description must be a string")
-        out.append(Link(label=label, url=item["url"], description=(description or "").strip() or None))
+        handoff: HandoffConfig | None = None
+        if item.get("handoff") is not None:
+            if label in seen_labels:
+                raise SystemExit(f"EXUVIA_ACTIONS[{i}]: duplicate action label {label!r}")
+            handoff = _parse_handoff(i, item["url"], item["handoff"])
+        seen_labels.add(label)
+        out.append(Link(label=label, url=item["url"], description=(description or "").strip() or None, handoff=handoff))
     return out
+
+
+def handoff_action(label: str) -> Link | None:
+    """Return the registered handoff action matching ``label``, or None."""
+    for a in actions():
+        if a.label == label and a.handoff is not None:
+            return a
+    return None
 
 
 def check() -> None:
     """Read every setting once, so a bad one stops the server as it starts."""
+    from . import delegation
+
     sharing_enabled()
     tokens_enabled()
     generated_ids()
     home()
     actions()
+    delegation.check()
+
+
+def _link_dict(link: Link) -> dict[str, Any]:
+    out: dict[str, Any] = {"label": link.label, "url": link.url, "description": link.description}
+    if link.handoff is not None:
+        out["handoff"] = {
+            "origin": link.handoff.origin,
+            "callback": link.handoff.callback,
+            "audience": link.handoff.audience,
+            "action": link.handoff.action,
+        }
+    return out
 
 
 def described() -> dict[str, Any]:
@@ -142,8 +243,8 @@ def described() -> dict[str, Any]:
     and ``project_ids`` (``chosen`` or ``generated``)."""
     link = home()
     return {
-        "home": asdict(link) if link else None,
-        "actions": [asdict(a) for a in actions()],
+        "home": _link_dict(link) if link else None,
+        "actions": [_link_dict(a) for a in actions()],
         "project_ids": "generated" if generated_ids() else "chosen",
     }
 

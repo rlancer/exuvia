@@ -17,7 +17,7 @@ from typing import Any, Callable
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from . import auth
+from . import auth, delegation
 from .exports import code_archive, zip_response
 from .http_util import resolve_params
 from .pushing import format_of, max_bytes
@@ -165,6 +165,10 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         here) and when."""
         _need(ctx.ws, name)
         st = ctx.ws.store.node_state(name) or {"data": {}, "run_id": None, "updated_at": None, "updated_by": None}
+        if st.get("run_id"):
+            r_row = ctx.ws.store.run(st["run_id"])
+            if r_row is not None and not delegation.can_view_run(r_row):
+                raise HTTPException(403, delegation.RESTRICTED_OUTPUT_MESSAGE)
         return {"node": name, "state": st["data"], "run_id": st["run_id"], "updated_at": st["updated_at"],
                 "updated_by": st["updated_by"]}
 
@@ -422,7 +426,10 @@ def history_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
     """Add the routes for past runs and the code's history to ``r``."""
     @r.get("/nodes/{name}/runs")
     def runs(name: str, ctx: Ctx = Depends(get_ctx)) -> list[dict[str, Any]]:
-        return ctx.ws.store.runs_for(name)
+        return [
+            r if delegation.can_view_run(r) else delegation.redact_run(r)
+            for r in ctx.ws.store.runs_for(name)
+        ]
 
     @r.get("/nodes/{name}/history")
     def history(name: str, ctx: Ctx = Depends(get_ctx)) -> list[dict[str, Any]]:
@@ -544,13 +551,18 @@ def history_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
 
     @r.get("/runs")
     def recent_runs(ctx: Ctx = Depends(get_ctx)) -> list[dict[str, Any]]:
-        return ctx.ws.store.recent_runs()
+        return [
+            r if delegation.can_view_run(r) else delegation.redact_run(r)
+            for r in ctx.ws.store.recent_runs()
+        ]
 
     @r.get("/runs/{run_id}")
     def run_detail(run_id: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         row = ctx.ws.store.run(run_id)
         if row is None:
             raise HTTPException(404, "no such run")
+        if not delegation.can_view_run(row):
+            raise HTTPException(403, delegation.RESTRICTED_OUTPUT_MESSAGE)
         return row
 
     @r.post("/runs/{run_id}/cancel")

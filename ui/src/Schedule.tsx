@@ -31,6 +31,7 @@ const PAUSE_REASONS: Record<string, string> = {
   user_disabled: "user disabled",
   access_lost: "edit access lost",
   code_changed: "code or dependencies changed",
+  policy_violation: "output visibility policy",
 };
 
 /**
@@ -422,6 +423,9 @@ function ScheduleAuthDialog(props: { node: string; meName: string; onChanged: ()
   };
 
   const primaryLabel = info?.status === "paused" ? `Reauthorize as ${props.meName}` : `Authorize as ${props.meName}`;
+  const blockedByPolicy = Boolean(
+    info && info.visibility.policy === "private" && (info.visibility.enforceable === false || info.visibility.shared),
+  );
 
   return (
     <AppDialog
@@ -453,7 +457,7 @@ function ScheduleAuthDialog(props: { node: string; meName: string; onChanged: ()
             <Button
               variant="primary"
               label={primaryLabel}
-              isDisabled={busy}
+              isDisabled={busy || blockedByPolicy}
               isLoading={busy}
               onClick={() => act(() => api.authorizeSchedule(props.node, info.current_code_hash))}
             />
@@ -483,7 +487,13 @@ function ScheduleAuthDialog(props: { node: string; meName: string; onChanged: ()
                 }
               />
             )}
-            {info.visibility.warning ? (
+            {blockedByPolicy && info.visibility.policy_error ? (
+              <Banner
+                status="error"
+                title="Private delegated output policy prevents approval"
+                description={info.visibility.policy_error}
+              />
+            ) : info.visibility.warning ? (
               <Banner status="warning" title="Saved results are shared" description={info.visibility.warning} />
             ) : (
               <VStack gap={1}>
@@ -493,6 +503,11 @@ function ScheduleAuthDialog(props: { node: string; meName: string; onChanged: ()
                 <Text type="supporting" color="secondary">
                   {info.visibility.summary}
                 </Text>
+                {info.visibility.policy === "private" && (
+                  <Text type="supporting" color="secondary">
+                    Enforced by EXUVIA_DELEGATED_OUTPUT_POLICY=private: saved outputs stay restricted to you (and hub admins) even if the project is shared later.
+                  </Text>
+                )}
               </VStack>
             )}
             {info.changed_files.length > 0 && (

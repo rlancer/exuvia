@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -63,7 +64,8 @@ MAX_AUDIENCE_LEN = 256
 JWKS_WELL_KNOWN_PATH = "/.well-known/jwks.json"
 JWKS_API_PATH = "/api/identity/jwks"
 VERIFY_PATH = "/api/identity/verify"
-PUBLIC_PATHS = frozenset({JWKS_WELL_KNOWN_PATH, JWKS_API_PATH, VERIFY_PATH})
+HANDOFF_REDEEM_PATH = "/api/identity/handoff/redeem"
+PUBLIC_PATHS = frozenset({JWKS_WELL_KNOWN_PATH, JWKS_API_PATH, VERIFY_PATH, HANDOFF_REDEEM_PATH})
 
 _PEM_BLOCK = re.compile(
     rb"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----",
@@ -250,6 +252,8 @@ class RunIdentityIssuer:
         trigger: str,
         delegated: bool,
         audience: str,
+        project_instance: str | None = None,
+        jti: str | None = None,
         now: float | None = None,
     ) -> str:
         """Mint one short-lived ES256 JWT scoped to ``audience`` for this run attempt."""
@@ -269,7 +273,7 @@ class RunIdentityIssuer:
             "iat": iat,
             "nbf": iat,
             "exp": iat + self.ttl,
-            "jti": secrets.token_hex(16),
+            "jti": jti or secrets.token_hex(16),
             "user": {"id": user.id, "name": user.name, "email": user.email},
             "project": project,
             "node": node,
@@ -279,6 +283,8 @@ class RunIdentityIssuer:
             "delegated": bool(delegated),
             "authorized_by_user": user.id if delegated else None,
         }
+        if project_instance:
+            payload["project_instance"] = project_instance
         signing_input = (
             _b64u(json.dumps(header, separators=(",", ":"), sort_keys=True).encode("utf-8"))
             + "."
@@ -458,3 +464,214 @@ def verify_token(
         raise TokenVerificationError("invalid attempt claim")
 
     return payload
+
+
+# -- Stable project instance IDs (#585) --------------------------------------
+class ProjectInstanceStore:
+    """Opaque, hub-managed ID per project instance (#585).
+
+    Kept in the hub database (SQLite or Postgres), outside editable project
+    files and archives, so deleting and recreating a project under the same
+    route ID (or forking/importing/restoring an archive) always yields a fresh
+    ``project_instance`` while restarts, evictions, and renames keep it stable.
+    """
+
+    def __init__(self, db: Any, scope: str = "") -> None:
+        self.db = db
+        self.scope = scope
+        self._q(
+            """create table if not exists hub_project_instances (
+                scope text not null,
+                project text not null,
+                instance_id text not null,
+                created_at double precision not null,
+                primary key (scope, project),
+                unique (scope, instance_id)
+            )"""
+        )
+
+    def _q(self, sql: str, params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
+        return self.db.query(sql, params)
+
+    def get(self, project: str) -> str | None:
+        rows = self._q(
+            "select instance_id from hub_project_instances where scope=? and project=?",
+            (self.scope, project),
+        )
+        return rows[0]["instance_id"] if rows else None
+
+    def ensure(self, project: str) -> str:
+        """Return the project's instance ID, assigning one once if absent."""
+        existing = self.get(project)
+        if existing is not None:
+            return existing
+        new_id = secrets.token_hex(16)
+        rows = self._q(
+            "insert into hub_project_instances (scope, project, instance_id, created_at) "
+            "values (?,?,?,?) on conflict (scope, project) do nothing returning instance_id",
+            (self.scope, project, new_id, time.time()),
+        )
+        if rows:
+            return rows[0]["instance_id"]
+        # Another replica assigned it concurrently.
+        return self.get(project) or new_id
+
+    def rotate(self, project: str) -> str:
+        """Assign a brand-new instance ID (on create, fork, import, or restore)."""
+        new_id = secrets.token_hex(16)
+        self._q(
+            "insert into hub_project_instances (scope, project, instance_id, created_at) "
+            "values (?,?,?,?) on conflict (scope, project) do update set "
+            "instance_id=excluded.instance_id, created_at=excluded.created_at",
+            (self.scope, project, new_id, time.time()),
+        )
+        return new_id
+
+    def forget(self, project: str) -> None:
+        self._q(
+            "delete from hub_project_instances where scope=? and project=?",
+            (self.scope, project),
+        )
+
+
+# -- User-confirmed project identity handoffs (#587) -------------------------
+HANDOFF_TTL = 120.0
+MAX_HANDOFF_TTL = 300.0
+
+
+def _hash_code(code: str) -> str:
+    return hashlib.sha256(code.encode("utf-8")).hexdigest()
+
+
+class HandoffStore:
+    """Short-lived, single-use handoff codes linking a confirmed browser user
+    and project instance to a registered host connection page (#587).
+
+    Only the SHA-256 hash of each handoff code is stored. Codes are never
+    reusable and expire quickly (default 120s).
+    """
+
+    def __init__(self, db: Any, scope: str = "") -> None:
+        self.db = db
+        self.scope = scope
+        self._q(
+            """create table if not exists hub_identity_handoffs (
+                scope text not null,
+                code_hash text not null,
+                tx text not null,
+                audience text not null,
+                destination_origin text not null,
+                callback_url text not null,
+                action text not null,
+                sub text not null,
+                user_name text not null,
+                user_email text,
+                project text not null,
+                project_instance text not null,
+                confirmed_at double precision not null,
+                expires_at double precision not null,
+                used_at double precision,
+                primary key (scope, code_hash)
+            )"""
+        )
+        self._q("create index if not exists hub_handoffs_exp on hub_identity_handoffs(scope, expires_at)")
+
+    def _q(self, sql: str, params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
+        return self.db.query(sql, params)
+
+    def _prune(self, now: float) -> None:
+        # Keep recently-used / recently-expired rows briefly so replay vs unknown is distinguishable,
+        # and sweep rows older than 1 hour.
+        self._q("delete from hub_identity_handoffs where scope=? and expires_at < ?", (self.scope, now - 3600.0))
+
+    def create(
+        self,
+        *,
+        audience: str,
+        destination_origin: str,
+        callback_url: str,
+        action: str,
+        sub: str,
+        user_name: str,
+        user_email: str | None,
+        project: str,
+        project_instance: str,
+        tx: str | None = None,
+        ttl: float = HANDOFF_TTL,
+        now: float | None = None,
+    ) -> tuple[str, str, float]:
+        """Mint one single-use handoff code and transaction nonce.
+
+        Returns ``(code, tx, expires_at)``.
+        """
+        ts = time.time() if now is None else now
+        self._prune(ts)
+        code = "hd_" + secrets.token_urlsafe(32)
+        tx_val = (tx or "").strip() or secrets.token_urlsafe(24)
+        exp = ts + max(5.0, min(float(ttl), MAX_HANDOFF_TTL))
+        self._q(
+            "insert into hub_identity_handoffs "
+            "(scope, code_hash, tx, audience, destination_origin, callback_url, action, "
+            "sub, user_name, user_email, project, project_instance, confirmed_at, expires_at, used_at) "
+            "values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,null)",
+            (
+                self.scope, _hash_code(code), tx_val, audience, destination_origin, callback_url,
+                action, sub, user_name, user_email, project, project_instance, ts, exp,
+            ),
+        )
+        return code, tx_val, exp
+
+    def consume(
+        self,
+        *,
+        code: str,
+        audience: str,
+        callback_url: str | None = None,
+        destination_origin: str | None = None,
+        tx: str | None = None,
+        project: str | None = None,
+        project_instance: str | None = None,
+        now: float | None = None,
+    ) -> tuple[dict[str, Any] | None, str]:
+        """Atomically validate and consume a handoff code.
+
+        Returns ``(record, "ok")`` on success, or ``(None, reason_code)``.
+        """
+        if not isinstance(code, str) or not code.strip():
+            return None, "missing_code"
+        ts = time.time() if now is None else now
+        ch = _hash_code(code.strip())
+        with self.db.transaction():
+            rows = self._q(
+                "select code_hash, tx, audience, destination_origin, callback_url, action, "
+                "sub, user_name, user_email, project, project_instance, confirmed_at, expires_at, used_at "
+                "from hub_identity_handoffs where scope=? and code_hash=?",
+                (self.scope, ch),
+            )
+            if not rows:
+                return None, "unknown_handoff"
+            rec = rows[0]
+            if rec["used_at"] is not None:
+                return None, "handoff_replayed"
+            if ts >= rec["expires_at"]:
+                return None, "handoff_expired"
+            if rec["audience"] != audience:
+                return None, "audience_mismatch"
+            if callback_url is not None and rec["callback_url"] != callback_url:
+                return None, "destination_mismatch"
+            if destination_origin is not None and rec["destination_origin"] != destination_origin:
+                return None, "destination_mismatch"
+            if not tx or not hmac.compare_digest(rec["tx"], tx):
+                return None, "transaction_mismatch"
+            if project is not None and rec["project"] != project:
+                return None, "project_mismatch"
+            if project_instance is not None and rec["project_instance"] != project_instance:
+                return None, "project_mismatch"
+            updated = self._q(
+                "update hub_identity_handoffs set used_at=? where scope=? and code_hash=? and used_at is null returning code_hash",
+                (ts, self.scope, ch),
+            )
+            if not updated:
+                return None, "handoff_replayed"
+        return rec, "ok"
+

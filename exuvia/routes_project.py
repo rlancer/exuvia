@@ -170,9 +170,16 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         ok, text, extra = await ctx.agent.call_tool(name, {} if args is None else args, origin)
         return {"ok": ok, "text": text, **extra}
 
+    def _with_project_instance(ws: Workspace, snap: dict[str, Any]) -> dict[str, Any]:
+        ident = auth.current()
+        if ident is not None and ident.method == "link":
+            return snap
+        return {**snap, "project_instance": ws.project_instance()}
+
     @r.get("/project")
     def project(params: str | None = None, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        return ctx.ws.shared_snapshot(resolve_params(ctx.ws, query_params(params)))
+        snap = ctx.ws.shared_snapshot(resolve_params(ctx.ws, query_params(params)))
+        return _with_project_instance(ctx.ws, snap)
 
     @r.patch("/project")
     def settings(body: SettingsReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
@@ -180,7 +187,7 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
             ctx.ws.set_settings(name=body.name, timezone=body.timezone)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
-        return ctx.ws.snapshot()
+        return _with_project_instance(ctx.ws, ctx.ws.snapshot())
 
     # -- parameters ----------------------------------------------------------
     @r.get("/params")

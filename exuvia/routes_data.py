@@ -84,16 +84,21 @@ def _export_output(
     ``partitions`` keeps a range of a partitioned output's partitions."""
     fmt = _export_format(fmt, allow_zip=True)
     need_partitioned(ws, name, partitions, run_id)
-    stream = (
-        None if fmt == "zip"
-        else ws.preview_arrow(name, params=params, run_id=run_id, part=part, partitions=partitions)
-    )
+    try:
+        stream = (
+            None if fmt == "zip"
+            else ws.preview_arrow(name, params=params, run_id=run_id, part=part, partitions=partitions)
+        )
+    except PermissionError as e:
+        raise HTTPException(403, str(e)) from e
     if stream is not None:
         return _table_export(stream, fmt, filename or file_stem(name, part, _stream_meta(stream).get("run_params")))
     try:
         out = ws.preview(name, limit=0, params=params, run_id=run_id, part=part, partitions=partitions)
     except KeyError as e:
         raise HTTPException(404, str(e.args[0])) from e
+    except PermissionError as e:
+        raise HTTPException(403, str(e)) from e
     kind = out.get("kind")
     if kind == "table" and out.get("partition_by") and fmt != "zip":
         raise HTTPException(404, f"{name}'s output has no rows{' in those partitions' if partitions else ''} yet")
@@ -104,7 +109,10 @@ def _export_output(
         return json_response(out.get("value"), stem)
     if kind == "multi":
         run = ws.store.run(out["run_id"]) if out.get("run_id") else None
-        found = ws.artifact_file(name, run["artifact_id"]) if run and run.get("artifact_id") else None
+        try:
+            found = ws.artifact_file(name, run["artifact_id"]) if run and run.get("artifact_id") else None
+        except PermissionError as e:
+            raise HTTPException(403, str(e)) from e
         if fmt == "zip" and found is not None:
             return file_response(found[0], ARTIFACT_MEDIA_TYPES["multi"], f"{slug(stem)}.zip")
         names = ", ".join(p["name"] for p in out.get("parts") or [])
@@ -151,9 +159,12 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
             return _export_output(ctx.ws, name, format, resolved, run_id, part, None, rng)
         need_partitioned(ctx.ws, name, rng, run_id)
         if wants_arrow(request.headers.get("accept")):
-            stream = ctx.ws.preview_arrow(
-                name, limit=limit, offset=offset, params=resolved, run_id=run_id, part=part, partitions=rng
-            )
+            try:
+                stream = ctx.ws.preview_arrow(
+                    name, limit=limit, offset=offset, params=resolved, run_id=run_id, part=part, partitions=rng
+                )
+            except PermissionError as e:
+                raise HTTPException(403, str(e)) from e
             if stream is not None:
                 return arrow_response(stream)
         rows = json_limit(limit, 200)
@@ -163,6 +174,8 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
             )
         except KeyError as e:
             raise HTTPException(404, str(e.args[0])) from e
+        except PermissionError as e:
+            raise HTTPException(403, str(e)) from e
         return FastJSON(say_truncated(res, limit, rows, offset, _export_route(request.url.path)))
 
     def _export_route(data_path: str) -> str | None:
@@ -189,7 +202,10 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
         ``bytes``. A figure the writer did not record is null. ``part`` picks
         one output of a node with several. 404 when it is not a table."""
         _need(ctx.ws, name)
-        out = ctx.ws.table_stats(name, resolve_params(ctx.ws, query_params(params)), run_id, part)
+        try:
+            out = ctx.ws.table_stats(name, resolve_params(ctx.ws, query_params(params)), run_id, part)
+        except PermissionError as e:
+            raise HTTPException(403, str(e)) from e
         if out is None:
             raise HTTPException(404, f"{name} has no table output{f' {part!r}' if part else ''} for these parameters")
         return out
@@ -205,7 +221,10 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
         output's id, which changes only when its data does. 404 for an
         output that isn't partitioned."""
         _need(ctx.ws, name)
-        out = ctx.ws.partitions_of(name, resolve_params(ctx.ws, query_params(params)), run_id)
+        try:
+            out = ctx.ws.partitions_of(name, resolve_params(ctx.ws, query_params(params)), run_id)
+        except PermissionError as e:
+            raise HTTPException(403, str(e)) from e
         if out is None:
             raise HTTPException(404, f"{name} has no partitioned output for these parameters")
         return out
@@ -248,7 +267,10 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
         Parquet file."""
         artifact_id, _, ext = filename.rpartition(".")
         kind = ARTIFACT_KINDS.get(ext)
-        found = ctx.ws.artifact_file(node, artifact_id) if kind and artifact_id else None
+        try:
+            found = ctx.ws.artifact_file(node, artifact_id) if kind and artifact_id else None
+        except PermissionError as e:
+            raise HTTPException(403, str(e)) from e
         if found is None or found[1] != kind:
             raise HTTPException(404, f"no output {filename} of {node}")
         return FileResponse(
@@ -265,7 +287,10 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
         the whole artifact, since the id names the content of every part."""
         part, _, ext = filename.rpartition(".")
         kind = ARTIFACT_KINDS.get(ext)
-        found = ctx.ws.artifact_file(node, artifact_id, part=part) if kind in ("table", "json") and part else None
+        try:
+            found = ctx.ws.artifact_file(node, artifact_id, part=part) if kind in ("table", "json") and part else None
+        except PermissionError as e:
+            raise HTTPException(403, str(e)) from e
         if found is None or found[1] != kind:
             raise HTTPException(404, f"no output {artifact_id}/{filename} of {node}")
         return FileResponse(
@@ -296,6 +321,8 @@ def query_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
             rows = json_limit(body.limit, 500)
             res = ctx.ws.query(body.sql, limit=rows, params=body.params, offset=body.offset, raw=True)
             return FastJSON(say_truncated(res, body.limit, rows, body.offset, "POST /api/query/export"))
+        except PermissionError as e:
+            raise HTTPException(403, str(e)) from e
         except Exception as e:
             raise HTTPException(400, f"{type(e).__name__}: {e}") from e
 
@@ -323,6 +350,8 @@ def query_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         fmt = _export_format(body.format)
         try:
             stream = ctx.ws.query_arrow(body.sql, params=body.params)
+        except PermissionError as e:
+            raise HTTPException(403, str(e)) from e
         except Exception as e:
             raise HTTPException(400, f"{type(e).__name__}: {e}") from e
         return _table_export(stream, fmt, body.filename or "query")
@@ -346,6 +375,8 @@ def query_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
             raise HTTPException(422, "say which rows to keep")
         try:
             where = rowfilter.condition(ctx.ws, name, body.prompt, body.part, body.params)
+        except PermissionError as e:
+            raise HTTPException(403, str(e)) from e
         except rowfilter.FilterError as e:
             raise HTTPException(422, str(e)) from e
         except llm.LLMError as e:

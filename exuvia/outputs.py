@@ -24,6 +24,7 @@ from datetime import date, datetime, time
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Callable
 
+from . import delegation
 from .arrowstream import ArrowStream
 from .artifacts import ArtifactStoreError, artifact_store, direct_read_enabled
 from .runner import PART_EXT
@@ -154,6 +155,8 @@ def add_output_views(
     successes = ws.store.last_successes(node_keys.items()) if pinned is None else {}
     for name in names:
         ls = pinned.get(name) if pinned is not None else successes.get((name, node_keys[name]))
+        if ls is not None and not delegation.can_view_run(ls):
+            ls = None
         if ws.is_partitioned(ls):
             # Exactly the manifest's files: no chunk of another version is readable.
             paths = table_sources(ls)  # type: ignore[arg-type]
@@ -169,7 +172,7 @@ def add_output_views(
                 aliases.append((f"{name}.{part}", (name, part)))
         if not ws.graph.effective_params(name):
             continue
-        history = ws.store.history(name, HISTORY_VIEW_LIMIT, until=until)
+        history = [r for r in ws.store.history(name, HISTORY_VIEW_LIMIT, until=until) if delegation.can_view_run(r)]
         outputs: dict[tuple[str | None, str], list[tuple[str, dict[str, Any]]]] = {}  # view -> [(file, run params)]
         for run in history:
             run_params = run.get("params") or {}
@@ -237,6 +240,8 @@ def no_table(ws: Workspace, name: str, params: dict[str, Any] | None, catalog: s
         return None
     shown = f"{_ident(catalog)}.{name}" if catalog else name
     ls = ws.store.last_success(name, ws.node_params(name, ws.resolve_params(params))[1], include_log=False)
+    if ls is not None and not delegation.can_view_run(ls):
+        return f"{shown}: {delegation.RESTRICTED_OUTPUT_MESSAGE}"
     if ls is None:
         if ws.graph.effective_params(name) and ws.store.history(name, 1):
             return f"{shown} has not run with these parameters yet, so it has no output for them: run it with them first"
@@ -920,6 +925,8 @@ def outputs_fingerprint(
     parts: list[Any] = []
     for name in names:
         ls = pinned.get(name) if pinned is not None else successes.get((name, node_keys[name]))
+        if ls is not None and not delegation.can_view_run(ls):
+            ls = None
         if ls is None:
             parts.append((name, None))
         else:
@@ -940,7 +947,7 @@ def outputs_fingerprint(
                 on_disk,
             ))
         if ws.graph.effective_params(name):
-            hist = ws.store.history(name, HISTORY_VIEW_LIMIT, until=until)
+            hist = [r for r in ws.store.history(name, HISTORY_VIEW_LIMIT, until=until) if delegation.can_view_run(r)]
             parts.append((
                 f"{name}__runs",
                 [(r.get("id"), r.get("artifact_id"), r.get("version")) for r in hist],

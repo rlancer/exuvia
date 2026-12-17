@@ -20,7 +20,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
-from . import outputs, sqlcatalog, timeline
+from . import delegation, outputs, sqlcatalog, timeline
 from .arrowstream import ArrowStream
 from .artifacts import (
     MEMORY_CACHE_ENTRY_MAX, LocalStore, ObjectStore, artifact_key, artifact_store, direct_read_enabled,
@@ -727,12 +727,16 @@ class NodeOutputsMixin:
         parameter set, or the run ``run_id`` when it is a success of ``name``."""
         if run_id:
             ls = self.store.run(run_id)
-            return ls if ls is not None and ls["node"] == name and ls["status"] == "success" else None
-        if name in self.graph.nodes:
-            return self.store.last_success(
+            ls = ls if ls is not None and ls["node"] == name and ls["status"] == "success" else None
+        elif name in self.graph.nodes:
+            ls = self.store.last_success(
                 name, self.node_params(name, self.resolve_params(params))[1], include_log=False
             )
-        return None
+        else:
+            ls = None
+        if ls is not None and not delegation.can_view_run(ls):
+            raise PermissionError(delegation.RESTRICTED_OUTPUT_MESSAGE)
+        return ls
 
     def _partitioned_read(
         self, ls: dict[str, Any], partitions: tuple[str | None, str | None] | None
@@ -980,6 +984,8 @@ class NodeOutputsMixin:
         output with several (kind ``table`` or ``json``). None when no
         successful run produced it. Blocking: call it off the event loop."""
         run = self.store.run_with_artifact(node, artifact_id)
+        if run is not None and not delegation.can_view_run(run):
+            raise PermissionError(delegation.RESTRICTED_OUTPUT_MESSAGE)
         if run is not None and part is not None:
             return self.part_file(run, part)
         if run is None or self.is_partitioned(run):
@@ -988,6 +994,9 @@ class NodeOutputsMixin:
             rel = self.store.chunk(node, f"{artifact_id}.parquet") if part is None else None
             if rel is None:
                 return None
+            for owner in self.store.chunk_restricted_owners(node, rel):
+                if not delegation.can_view_owner(owner):
+                    raise PermissionError(delegation.RESTRICTED_OUTPUT_MESSAGE)
             local = Path(self._local_file(rel))
             return (local, "table") if local.is_file() else None
         if run["kind"] not in ("table", "json", "multi"):
@@ -1044,12 +1053,16 @@ class NodeOutputsMixin:
                 "code_current": bool(node and r["code_hash"] == node.code_hash),
             }
             for r in self.store.history(name)
+            if delegation.can_view_run(r)
         ]
 
     def _outputs_db(self, params: dict[str, Any] | None, only: list[str] | None = None) -> Any:
         """outputs.outputs_db for this project: a standalone locked DuckDB
         sandbox with every table output (or only ``only``'s) as a view."""
         return outputs.outputs_db(self, params, only)
+
+    def _viewer_cache_key(self) -> tuple[str, str]:
+        return delegation.viewer_scope() if self.store.has_restricted_outputs() else ("*", "")
 
     def _pooled_cursor(
         self,
@@ -1068,8 +1081,9 @@ class NodeOutputsMixin:
         pid = self.project.root.name
         only_key = tuple(sorted(only)) if only is not None else None
         params_key = json.dumps(resolved, sort_keys=True, default=str)
-        pool_key = ("ws", pid, id(self), scope, only_key, params_key, post_id, s3_cfg is not None)
-        stamp = (id(self), self.bus.version, direct_read_enabled())
+        vscope = self._viewer_cache_key()
+        pool_key = ("ws", pid, id(self), scope, only_key, params_key, post_id, s3_cfg is not None, vscope)
+        stamp = (id(self), self.bus.version, direct_read_enabled(), vscope)
         creds_fp = s3_cfg["fingerprint"] if s3_cfg is not None else None
 
         def build() -> tuple[Any, str]:
@@ -1161,7 +1175,8 @@ class NodeOutputsMixin:
         ``params``: what the SQL editors complete. Kept until the next
         change the event bus counts (a run, an edit), as the editors ask
         again each time they start completing."""
-        key = (self.bus.version, json.dumps(self.resolve_params(params), sort_keys=True, default=str))
+        vscope = self._viewer_cache_key()
+        key = (self.bus.version, json.dumps(self.resolve_params(params), sort_keys=True, default=str), vscope)
         with self._sql_tables_lock:
             if self._sql_tables is not None and self._sql_tables[0] == key:
                 return self._sql_tables[1]

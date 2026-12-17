@@ -53,6 +53,10 @@ export type ScheduleVisibility = {
   members: { principal: string; id: string | null; name: string; email: string | null; role: string }[];
   active_links: number;
   group: { id: string; name: string; shared: boolean } | null;
+  policy?: "off" | "private";
+  enforceable?: boolean;
+  policy_error?: string | null;
+  admin_access?: string;
   summary: string;
   warning: string | null;
 };
@@ -61,7 +65,7 @@ export type ScheduleVisibility = {
 export type ScheduleAuthorization = {
   node: string;
   status: "none" | "active" | "paused";
-  reason: "revoked" | "user_disabled" | "access_lost" | "code_changed" | null;
+  reason: "revoked" | "user_disabled" | "access_lost" | "code_changed" | "policy_violation" | null;
   message: string | null;
   reauthorize_hint: string | null;
   authorized_by: { id: string; name: string; email: string | null } | null;
@@ -115,6 +119,8 @@ export interface ScheduleState {
   can_authorize?: boolean;
   /** True when external-service run identity assertions are enabled on the hub. */
   run_identity_enabled?: boolean;
+  /** Delegated output visibility policy (`off` or `private`). */
+  output_policy?: "off" | "private";
   nodes: ScheduleRow[];
   live: LiveRow[];
 }
@@ -1152,6 +1158,13 @@ export interface HostLink {
   /** For an action, a template: `{project}` and `{params}` are filled in (hostActionUrl). */
   url: string;
   description: string | null;
+  /** When set, clicking asks for explicit user confirmation and mints a single-use handoff (#587). */
+  handoff?: {
+    origin: string;
+    callback: string;
+    audience: string;
+    action: string;
+  };
 }
 
 /** `GET /api/me`'s `host`: set by the server's EXUVIA_HOME_URL, EXUVIA_ACTIONS and EXUVIA_PROJECT_IDS. */
@@ -1163,6 +1176,26 @@ export interface HostInfo {
 }
 
 export const me = async () => (await sendTo("GET", "/api/me")).json() as Promise<Me>;
+
+/** Confirm and start a short-lived single-use project identity handoff (#587). */
+export async function hostActionHandoff(project: string, label: string, tx?: string): Promise<{
+  redirect_url: string;
+  tx: string;
+  expires_at: number;
+  destination_origin: string;
+  callback: string;
+  audience: string;
+  action: string;
+  project: string;
+  project_instance: string;
+}> {
+  const res = await sendTo("POST", `/api/projects/${encodeURIComponent(project)}/actions/handoff`, {
+    label,
+    tx,
+    confirmed: true,
+  });
+  return res.json();
+}
 
 /** One of the signed-in person's agent tokens: never the token itself. */
 export interface AgentToken {
@@ -1476,6 +1509,8 @@ export interface Access {
   group?: (GroupRef & { access: Role | null }) | null;
   /** Its code is managed outside the hub (exuvia/locks.py): it can be run here, not changed. */
   locked?: ProjectLock | null;
+  /** Opaque hub-managed project instance ID (#585; omitted for share-link-only callers). */
+  project_instance?: string;
 }
 
 /** Where a locked project's code comes from, and what to confirm before each run (null: nothing). */
@@ -1666,6 +1701,9 @@ export interface ProjectIntegration {
   expires_at: number | null;
   expired: boolean;
   has_refresh_token: boolean;
+  refresh_error?: string | null;
+  refresh_failed_at?: number | null;
+  needs_reconnect?: boolean;
   connected_at: number | null;
   connected_by: string | null;
   script?: string;
