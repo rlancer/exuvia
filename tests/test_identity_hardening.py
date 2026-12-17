@@ -89,7 +89,7 @@ def _wait_file(path: Path, timeout: float = 20.0) -> str:
 
 
 def _wait_run_done(client: TestClient, project: str, node: str, headers: dict[str, str], min_count: int = 1) -> list[dict[str, Any]]:
-    deadline = time.time() + 25.0
+    deadline = time.time() + 60.0
     while time.time() < deadline:
         runs = client.get(f"/p/{project}/api/nodes/{node}/runs", headers=headers).json()
         if len(runs) >= min_count and runs[0]["status"] in ("success", "failed", "cached", "skipped", "cancelled"):
@@ -941,11 +941,11 @@ def ordinary_feed():
                 assert client.get("/api/data/projects/priv/nodes/secret_feed", headers={"Authorization": f"Bearer {alice_dk}"}).status_code == 200
             if is_editor:
                 # Downstream reuse by Bob fails cleanly instead of reading Alice's restricted upstream!
-                r_down = client.post("/p/priv/api/nodes/derived/run", json={"force": True, "wait": 15}, headers=headers).json()
-                assert not r_down["ok"]
+                r_down = client.post("/p/priv/api/nodes/derived/run", json={"force": True, "wait": 60}, headers=headers).json()
+                assert r_down.get("running") is False and not r_down["ok"]
                 # Cached reuse of secret_feed by Bob does NOT return Alice's cached output.
-                r_cache = client.post("/p/priv/api/nodes/secret_feed/run", json={"force": False, "wait": 15}, headers=headers).json()
-                assert r_cache["ok"] is True
+                r_cache = client.post("/p/priv/api/nodes/secret_feed/run", json={"force": False, "wait": 60}, headers=headers).json()
+                assert r_cache["ok"] is True and r_cache.get("running") is False
                 assert "alice-confidential-123" not in json.dumps(r_cache)
                 runs_after = client.get("/p/priv/api/nodes/secret_feed/runs", headers=headers).json()
                 assert runs_after[0]["status"] == "success"

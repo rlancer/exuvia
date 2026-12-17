@@ -511,3 +511,74 @@ def test_mcp_shows_a_viewer_only_what_they_may_do(tmp_path):
     finally:
         server.should_exit = True
         thread.join(timeout=10)
+
+
+def test_confirm_projects_preserves_permissions_and_revocation(tmp_path):
+    """Confirm A and B together, run authorized nodes in both without another prompt,
+    leave C unconfirmed, report forbidden/missing projects, and enforce revocation on B."""
+    import httpx
+
+    from tests.test_mcp import _serve, http_client, text
+
+    url, server, thread = _serve(create_hub_app(tmp_path / "hub"))
+    try:
+        with httpx.Client(base_url=url, timeout=60.0) as http:
+            for who in (ALICE, BOB):
+                http.get("/api/me", headers=who)
+            bob_uid = http.get("/api/me", headers=BOB).json()["user"]["uid"]
+            for pid in ("a", "b", "c", "secret"):
+                assert http.post("/api/projects", json={"id": pid, "access": "private"}, headers=ALICE).status_code == 200
+                assert http.put(f"/p/{pid}/api/nodes/nums", json={"source": "select 1 as n\n", "kind": "sql"}, headers=ALICE).status_code == 200
+            for pid in ("a", "b", "c"):
+                assert http.put(f"/api/projects/{pid}/sharing/people", json={"user": bob_uid, "role": "editor"}, headers=ALICE).status_code == 200
+            bob_token = http.post("/api/me/tokens", json={"name": "regression"}, headers=BOB).json()["token"]
+
+            async def call(client, name, args):
+                r = await client.call_tool(name, args)
+                return r.is_error, text(r)
+
+            async def first_pass():
+                async with http_client(f"{url}/mcp", bob_token) as client:
+                    batch = await call(client, "confirm_projects", {"projects": ["a", "b", "secret", "missing"]})
+                    run_a = await call(client, "run_node", {"project": "a", "name": "nums"})
+                    run_b = await call(client, "run_node", {"project": "b", "name": "nums"})
+                    run_c = await call(client, "run_node", {"project": "c", "name": "nums"})
+                    return batch, run_a, run_b, run_c
+
+            batch, run_a, run_b, run_c = asyncio.run(first_pass())
+            assert not batch[0], batch[1]
+            ans = json.loads(batch[1])
+            assert ans["confirmed"] == ["a", "b"]
+            assert ans["needs_attention"] == ["secret", "missing"]
+            statuses = {p["id"]: p["status"] for p in ans["projects"]}
+            assert statuses == {"a": "confirmed", "b": "confirmed", "secret": "forbidden", "missing": "missing"}
+            assert not run_a[0], run_a
+            assert not run_b[0], run_b
+            assert run_c[0] and run_c[1].startswith("CONFIRM_PROJECT:")
+
+            # Downgrade Bob on b to viewer while confirmation is still current: next run in b is denied.
+            assert http.put("/api/projects/b/sharing/people", json={"user": bob_uid, "role": "viewer"}, headers=ALICE).status_code == 200
+
+            async def after_downgrade():
+                async with http_client(f"{url}/mcp", bob_token) as client:
+                    run_b_view = await call(client, "run_node", {"project": "b", "name": "nums"})
+                    run_a_still = await call(client, "run_node", {"project": "a", "name": "nums"})
+                    return run_b_view, run_a_still
+
+            run_b_view, run_a_still = asyncio.run(after_downgrade())
+            assert run_b_view[0] and "PERMISSION" in run_b_view[1]
+            assert not run_a_still[0], run_a_still
+
+            # Remove Bob from b completely: next run in b is denied with no access.
+            assert http.delete(f"/api/projects/b/sharing/people/user:{bob_uid}", headers=ALICE).status_code == 200
+
+            async def after_removal():
+                async with http_client(f"{url}/mcp", bob_token) as client:
+                    return await call(client, "run_node", {"project": "b", "name": "nums"})
+
+            run_b_none = asyncio.run(after_removal())
+            assert run_b_none[0] and "don't have access" in run_b_none[1]
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+

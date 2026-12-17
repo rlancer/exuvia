@@ -199,7 +199,7 @@ class DataProjects(BaseModel):
 
 class QueryAnswer(BaseModel):
     columns: list[Column]
-    rows: list[list[Any]] = Field(description="Values as JSON: decimals as numbers, dates and times as ISO 8601 text, NaN as null.")
+    rows: list[list[Any]] = Field(description="Values as JSON: decimals as fixed-point strings, dates and times as ISO 8601 text, NaN as null.")
     projects: list[str] = Field(description="The projects that were attached.")
     truncated: bool = Field(description="Whether more rows follow than `rows` holds.")
     limit: int = Field(description="The rows the answer was cut to: `limit` as asked, 500 unless given, 5000 at most.")
