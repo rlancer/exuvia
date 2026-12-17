@@ -39,7 +39,7 @@ from urllib.parse import quote, urlencode, urlsplit
 import httpx
 
 from . import envvars
-from .db import HubRecordStore
+from .db import SCHEMA_LOCK_KEY, HubRecordStore
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
 MODES = frozenset({"oauth", "custom"})
@@ -232,11 +232,15 @@ class IntegrationStore(HubRecordStore):
     def __init__(self, db: Any, scope: str = "") -> None:
         super().__init__(db, scope=scope)
         cols = self.db.columns("project_integrations")
-        if cols:
-            if "refresh_error" not in cols:
-                self._q("alter table project_integrations add column refresh_error text")
-            if "refresh_failed_at" not in cols:
-                self._q("alter table project_integrations add column refresh_failed_at double precision")
+        if cols and ("refresh_error" not in cols or "refresh_failed_at" not in cols):
+            with self.db.transaction():
+                if self.db.dialect == "postgres":
+                    self.db.query(f"select pg_advisory_xact_lock({SCHEMA_LOCK_KEY})")
+                cols = self.db.columns("project_integrations")
+                if "refresh_error" not in cols:
+                    self._q("alter table project_integrations add column refresh_error text")
+                if "refresh_failed_at" not in cols:
+                    self._q("alter table project_integrations add column refresh_failed_at double precision")
         self._flows_lock = threading.Lock()
         self._flows: dict[str, _PendingFlow] = {}
         self._refresh_locks_guard = threading.Lock()

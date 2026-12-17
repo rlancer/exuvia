@@ -50,6 +50,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
+from .db import HubRecordStore
+
 AUDIENCES_ENV = "EXUVIA_RUN_IDENTITY_AUDIENCES"
 ISSUER_ENV = "EXUVIA_RUN_IDENTITY_ISSUER"
 TTL_ENV = "EXUVIA_RUN_IDENTITY_TTL"
@@ -467,7 +469,7 @@ def verify_token(
 
 
 # -- Stable project instance IDs (#585) --------------------------------------
-class ProjectInstanceStore:
+class ProjectInstanceStore(HubRecordStore):
     """Opaque, hub-managed ID per project instance (#585).
 
     Kept in the hub database (SQLite or Postgres), outside editable project
@@ -476,22 +478,16 @@ class ProjectInstanceStore:
     ``project_instance`` while restarts, evictions, and renames keep it stable.
     """
 
-    def __init__(self, db: Any, scope: str = "") -> None:
-        self.db = db
-        self.scope = scope
-        self._q(
-            """create table if not exists hub_project_instances (
-                scope text not null,
-                project text not null,
-                instance_id text not null,
-                created_at double precision not null,
-                primary key (scope, project),
-                unique (scope, instance_id)
-            )"""
-        )
-
-    def _q(self, sql: str, params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
-        return self.db.query(sql, params)
+    TABLES = {
+        "hub_project_instances": """create table if not exists hub_project_instances (
+            scope text not null,
+            project text not null,
+            instance_id text not null,
+            created_at double precision not null,
+            primary key (scope, project),
+            unique (scope, instance_id)
+        )""",
+    }
 
     def get(self, project: str) -> str | None:
         rows = self._q(
@@ -543,7 +539,7 @@ def _hash_code(code: str) -> str:
     return hashlib.sha256(code.encode("utf-8")).hexdigest()
 
 
-class HandoffStore:
+class HandoffStore(HubRecordStore):
     """Short-lived, single-use handoff codes linking a confirmed browser user
     and project instance to a registered host connection page (#587).
 
@@ -551,33 +547,29 @@ class HandoffStore:
     reusable and expire quickly (default 120s).
     """
 
-    def __init__(self, db: Any, scope: str = "") -> None:
-        self.db = db
-        self.scope = scope
-        self._q(
-            """create table if not exists hub_identity_handoffs (
-                scope text not null,
-                code_hash text not null,
-                tx text not null,
-                audience text not null,
-                destination_origin text not null,
-                callback_url text not null,
-                action text not null,
-                sub text not null,
-                user_name text not null,
-                user_email text,
-                project text not null,
-                project_instance text not null,
-                confirmed_at double precision not null,
-                expires_at double precision not null,
-                used_at double precision,
-                primary key (scope, code_hash)
-            )"""
-        )
-        self._q("create index if not exists hub_handoffs_exp on hub_identity_handoffs(scope, expires_at)")
-
-    def _q(self, sql: str, params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
-        return self.db.query(sql, params)
+    TABLES = {
+        "hub_identity_handoffs": """create table if not exists hub_identity_handoffs (
+            scope text not null,
+            code_hash text not null,
+            tx text not null,
+            audience text not null,
+            destination_origin text not null,
+            callback_url text not null,
+            action text not null,
+            sub text not null,
+            user_name text not null,
+            user_email text,
+            project text not null,
+            project_instance text not null,
+            confirmed_at double precision not null,
+            expires_at double precision not null,
+            used_at double precision,
+            primary key (scope, code_hash)
+        )""",
+    }
+    INDEXES = (
+        "create index if not exists hub_handoffs_exp on hub_identity_handoffs(scope, expires_at)",
+    )
 
     def _prune(self, now: float) -> None:
         # Keep recently-used / recently-expired rows briefly so replay vs unknown is distinguishable,
