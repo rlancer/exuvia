@@ -39,7 +39,7 @@ from urllib.parse import quote, urlencode, urlsplit
 import httpx
 
 from . import envvars
-from .db import HubRecordStore
+from .db import SCHEMA_LOCK_KEY, HubRecordStore
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
 MODES = frozenset({"oauth", "custom"})
@@ -220,6 +220,8 @@ class IntegrationStore(HubRecordStore):
             meta text,
             connected_at double precision not null,
             connected_by text,
+            refresh_error text,
+            refresh_failed_at double precision,
             primary key (scope, integration, project)
         )""",
     }
@@ -229,6 +231,16 @@ class IntegrationStore(HubRecordStore):
 
     def __init__(self, db: Any, scope: str = "") -> None:
         super().__init__(db, scope=scope)
+        cols = self.db.columns("project_integrations")
+        if cols and ("refresh_error" not in cols or "refresh_failed_at" not in cols):
+            with self.db.transaction():
+                if self.db.dialect == "postgres":
+                    self.db.query(f"select pg_advisory_xact_lock({SCHEMA_LOCK_KEY})")
+                cols = self.db.columns("project_integrations")
+                if "refresh_error" not in cols:
+                    self._q("alter table project_integrations add column refresh_error text")
+                if "refresh_failed_at" not in cols:
+                    self._q("alter table project_integrations add column refresh_failed_at double precision")
         self._flows_lock = threading.Lock()
         self._flows: dict[str, _PendingFlow] = {}
         self._refresh_locks_guard = threading.Lock()
@@ -372,23 +384,26 @@ class IntegrationStore(HubRecordStore):
             self._q("delete from project_integrations where scope=? and integration=?", (self.scope, iid))
 
     # -- Project connections -------------------------------------------------
-    def project_list(self, project: str, origin: str = "") -> list[dict[str, Any]]:
+    def project_list(self, project: str, origin: str = "", *, now: float | None = None) -> list[dict[str, Any]]:
         rows = self._q(
             "select i.id, i.name, i.description, i.mode, i.env_var, i.config, "
-            "p.account, p.expires_at, p.connected_at, p.connected_by, p.refresh_token, p.extra_env "
+            "p.account, p.expires_at, p.connected_at, p.connected_by, p.refresh_token, "
+            "p.extra_env, p.refresh_error, p.refresh_failed_at "
             "from hub_integrations i "
             "left join project_integrations p on p.scope=i.scope and p.integration=i.id and p.project=? "
             "where i.scope=? order by i.name, i.id",
             (project, self.scope),
         )
-        now = time.time()
+        ts = time.time() if now is None else now
         out: list[dict[str, Any]] = []
         for r in rows:
             cfg = json.loads(r["config"]) if isinstance(r["config"], str) else (r["config"] or {})
             connected = r["connected_at"] is not None
             exp = r["expires_at"]
             has_refresh = bool(r["refresh_token"])
-            expired = bool(connected and exp is not None and exp <= now and not has_refresh)
+            refresh_error = r.get("refresh_error")
+            refresh_failed_at = r.get("refresh_failed_at")
+            expired = bool(connected and exp is not None and exp <= ts and (not has_refresh or refresh_error is not None))
             item: dict[str, Any] = {
                 "id": r["id"],
                 "name": r["name"],
@@ -401,6 +416,9 @@ class IntegrationStore(HubRecordStore):
                 "expires_at": exp,
                 "expired": expired,
                 "has_refresh_token": has_refresh,
+                "refresh_error": refresh_error,
+                "refresh_failed_at": refresh_failed_at,
+                "needs_reconnect": bool(connected and (expired or refresh_error)),
                 "connected_at": r["connected_at"],
                 "connected_by": r["connected_by"],
             }
@@ -422,6 +440,7 @@ class IntegrationStore(HubRecordStore):
         extra_env: dict[str, Any] | None = None,
         meta: dict[str, Any] | None = None,
         by: str | None = None,
+        now: float | None = None,
     ) -> None:
         tok = envvars.normalize(envvars.check_value(access_token))
         if not tok:
@@ -438,20 +457,22 @@ class IntegrationStore(HubRecordStore):
         sealed_extra = keyring.seal(json.dumps(clean_extra)) if clean_extra else None
         acct = (account or "").strip()[:256] or None
         meta_json = json.dumps(meta) if meta else None
-        now = time.time()
+        ts = time.time() if now is None else now
         with self.db.transaction():
             if not self._q("select id from hub_integrations where scope=? and id=?", (self.scope, iid)):
                 raise KeyError(f"No integration {iid!r}.")
             self._q(
                 "insert into project_integrations "
-                "(scope, integration, project, access_token, refresh_token, extra_env, expires_at, account, meta, connected_at, connected_by) "
-                "values (?,?,?,?,?,?,?,?,?,?,?) "
+                "(scope, integration, project, access_token, refresh_token, extra_env, expires_at, account, meta, "
+                "connected_at, connected_by, refresh_error, refresh_failed_at) "
+                "values (?,?,?,?,?,?,?,?,?,?,?,null,null) "
                 "on conflict (scope, integration, project) do update set "
                 "access_token=excluded.access_token, refresh_token=excluded.refresh_token, "
                 "extra_env=excluded.extra_env, expires_at=excluded.expires_at, "
                 "account=excluded.account, meta=excluded.meta, "
-                "connected_at=excluded.connected_at, connected_by=excluded.connected_by",
-                (self.scope, iid, project, sealed_access, sealed_refresh, sealed_extra, expires_at, acct, meta_json, now, by),
+                "connected_at=excluded.connected_at, connected_by=excluded.connected_by, "
+                "refresh_error=null, refresh_failed_at=null",
+                (self.scope, iid, project, sealed_access, sealed_refresh, sealed_extra, expires_at, acct, meta_json, ts, by),
             )
 
     def disconnect(self, iid: str, project: str) -> None:
@@ -464,17 +485,72 @@ class IntegrationStore(HubRecordStore):
         self._q("delete from project_integrations where scope=? and project=?", (self.scope, project))
 
     # -- Runtime env injection & OAuth token refresh -------------------------
-    def secrets(self, project: str, keyring: envvars.Keyring) -> list[dict[str, Any]]:
+    def secrets(self, project: str, keyring: envvars.Keyring, *, now: float | None = None) -> list[dict[str, Any]]:
         rows = self._q(
             "select i.id, i.name as integration_name, i.env_var, p.access_token, p.extra_env, "
-            "p.expires_at, p.refresh_token, p.connected_at, p.connected_by "
+            "p.expires_at, p.refresh_token, p.connected_at, p.connected_by, p.refresh_error "
             "from project_integrations p "
             "join hub_integrations i on i.scope=p.scope and i.id=p.integration "
             "where p.scope=? and p.project=? order by i.env_var",
             (self.scope, project),
         )
+        ts = time.time() if now is None else now
         out: list[dict[str, Any]] = []
         for r in rows:
+            exp = r["expires_at"]
+            is_expired = exp is not None and exp <= ts
+            if is_expired:
+                if r.get("refresh_error"):
+                    problem = (
+                        f"integration {r['integration_name']!r} credential has expired and automatic refresh failed "
+                        f"({r['refresh_error']}); reconnect it in Settings → Integrations"
+                    )
+                else:
+                    problem = (
+                        f"integration {r['integration_name']!r} credential has expired; "
+                        "reconnect it in Settings → Integrations"
+                    )
+                out.append(
+                    {
+                        "name": r["env_var"],
+                        "value": None,
+                        "secret": True,
+                        "readable": False,
+                        "expired": True,
+                        "source": "hub",
+                        "restricted": True,
+                        "integration": r["id"],
+                        "updated_at": r["connected_at"],
+                        "updated_by": r["connected_by"],
+                        "problem": problem,
+                    }
+                )
+                # Reserve every associated extra_env variable name without injecting expired values
+                # so lower-priority group or hub variables cannot silently substitute another account.
+                if r["extra_env"]:
+                    try:
+                        extra = json.loads(keyring.open(r["extra_env"]))
+                    except (envvars.SecretsKeyError, ValueError):
+                        extra = {}
+                    if isinstance(extra, dict):
+                        for k in extra:
+                            out.append(
+                                {
+                                    "name": str(k),
+                                    "value": None,
+                                    "secret": True,
+                                    "readable": False,
+                                    "expired": True,
+                                    "source": "hub",
+                                    "restricted": True,
+                                    "integration": r["id"],
+                                    "updated_at": r["connected_at"],
+                                    "updated_by": r["connected_by"],
+                                    "problem": problem,
+                                }
+                            )
+                continue
+
             entry: dict[str, Any] = {
                 "name": r["env_var"],
                 "secret": True,
@@ -512,7 +588,14 @@ class IntegrationStore(HubRecordStore):
                         )
         return out
 
-    def refresh_expiring(self, project: str, keyring: envvars.Keyring) -> None:
+    def _record_refresh_failure(self, iid: str, project: str, reason: str, when: float) -> None:
+        self._q(
+            "update project_integrations set refresh_error=?, refresh_failed_at=? "
+            "where scope=? and integration=? and project=?",
+            (reason[:240], when, self.scope, iid, project),
+        )
+
+    def refresh_expiring(self, project: str, keyring: envvars.Keyring, *, now: float | None = None) -> None:
         """Refresh any connected OAuth integration on ``project`` that expires
         within ``REFRESH_SKEW`` seconds and has a ``refresh_token``."""
         rows = self._q(
@@ -522,13 +605,14 @@ class IntegrationStore(HubRecordStore):
             "where p.scope=? and p.project=? and i.mode='oauth' and p.refresh_token is not null",
             (self.scope, project),
         )
-        now = time.time()
+        ts = time.time() if now is None else now
         for r in rows:
             exp = r["expires_at"]
-            if exp is None or exp - now > REFRESH_SKEW:
+            if exp is None or exp - ts > REFRESH_SKEW:
                 continue
             iid = r["id"]
             with self._refresh_lock(project, iid):
+                check_ts = time.time() if now is None else now
                 # Re-check inside lock in case another concurrent run already refreshed it.
                 cur_rows = self._q(
                     "select refresh_token, expires_at from project_integrations "
@@ -538,11 +622,12 @@ class IntegrationStore(HubRecordStore):
                 if not cur_rows:
                     continue
                 cur = cur_rows[0]
-                if cur["expires_at"] is None or cur["expires_at"] - time.time() > REFRESH_SKEW or not cur["refresh_token"]:
+                if cur["expires_at"] is None or cur["expires_at"] - check_ts > REFRESH_SKEW or not cur["refresh_token"]:
                     continue
                 try:
                     refresh_tok = keyring.open(cur["refresh_token"])
                 except envvars.SecretsKeyError:
+                    self._record_refresh_failure(iid, project, "stored refresh token could not be decrypted", check_ts)
                     continue
                 cfg = json.loads(r["config"]) if isinstance(r["config"], str) else (r["config"] or {})
                 client_secret: str | None = None
@@ -550,17 +635,20 @@ class IntegrationStore(HubRecordStore):
                     try:
                         client_secret = keyring.open(r["secret"])
                     except envvars.SecretsKeyError:
+                        self._record_refresh_failure(iid, project, "integration client secret could not be decrypted", check_ts)
                         continue
-                refreshed = _exchange_refresh_token(cfg, client_secret, refresh_tok)
+                refreshed, fail_reason = _exchange_refresh_token_with_reason(cfg, client_secret, refresh_tok, now=now)
                 if refreshed is None:
+                    self._record_refresh_failure(iid, project, fail_reason or "OAuth token refresh failed", check_ts)
                     continue
                 new_access, new_refresh, new_expires = refreshed
                 sealed_access = keyring.seal(new_access)
                 sealed_refresh = keyring.seal(new_refresh) if new_refresh else cur["refresh_token"]
                 self._q(
-                    "update project_integrations set access_token=?, refresh_token=?, expires_at=?, connected_at=? "
+                    "update project_integrations set access_token=?, refresh_token=?, expires_at=?, "
+                    "connected_at=?, refresh_error=null, refresh_failed_at=null "
                     "where scope=? and integration=? and project=?",
-                    (sealed_access, sealed_refresh, new_expires, time.time(), self.scope, iid, project),
+                    (sealed_access, sealed_refresh, new_expires, check_ts, self.scope, iid, project),
                 )
 
     def reseal(self, keyring: envvars.Keyring) -> list[str]:
@@ -820,33 +908,48 @@ async def _exchange_auth_code(
     return payload
 
 
-def _exchange_refresh_token(
-    cfg: dict[str, Any], client_secret: str | None, refresh_token: str
-) -> tuple[str, str | None, float | None] | None:
+def _exchange_refresh_token_with_reason(
+    cfg: dict[str, Any], client_secret: str | None, refresh_token: str, *, now: float | None = None
+) -> tuple[tuple[str, str | None, float | None] | None, str | None]:
     form = {"grant_type": "refresh_token", "refresh_token": refresh_token}
     headers, data = _token_request_parts(cfg, client_secret, form)
     url = cfg["token_url"]
     try:
         with httpx.Client(timeout=HTTP_TIMEOUT, follow_redirects=False, **_client_opts(url)) as client:
             r = client.post(url, data=data, headers=headers)
-    except httpx.HTTPError:
-        return None
+    except httpx.HTTPError as e:
+        return None, f"could not reach token endpoint ({type(e).__name__})"
     if r.status_code != 200:
-        return None
+        err_code = ""
+        try:
+            body = r.json()
+            if isinstance(body, dict) and isinstance(body.get("error"), str):
+                err_code = body["error"].strip()[:64]
+        except ValueError:
+            pass
+        return None, f"token endpoint returned HTTP {r.status_code}" + (f" ({err_code})" if err_code else "")
     try:
         payload = r.json()
     except ValueError:
-        return None
+        return None, "token endpoint did not return JSON"
     if not isinstance(payload, dict):
-        return None
+        return None, "token endpoint returned a non-object payload"
     token_field = cfg.get("token_field") or "access_token"
     access = _extract_path(payload, token_field)
     if not isinstance(access, str) or not access.strip():
-        return None
+        return None, f"token response missing {token_field!r}"
     new_refresh = payload.get("refresh_token") if isinstance(payload.get("refresh_token"), str) else None
     raw_exp = payload.get("expires_in")
-    new_exp = time.time() + float(raw_exp) if isinstance(raw_exp, (int, float)) and raw_exp > 0 else None
-    return access.strip(), new_refresh, new_exp
+    ts = time.time() if now is None else now
+    new_exp = ts + float(raw_exp) if isinstance(raw_exp, (int, float)) and raw_exp > 0 else None
+    return (access.strip(), new_refresh, new_exp), None
+
+
+def _exchange_refresh_token(
+    cfg: dict[str, Any], client_secret: str | None, refresh_token: str, *, now: float | None = None
+) -> tuple[str, str | None, float | None] | None:
+    res, _ = _exchange_refresh_token_with_reason(cfg, client_secret, refresh_token, now=now)
+    return res
 
 
 async def _fetch_account_label(url: str, field: str, access_token: str) -> str | None:

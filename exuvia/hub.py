@@ -48,6 +48,8 @@ PACKAGES_REL = ".exuvia/packages/"
 SECRETS_KEY_REL = f".exuvia/{envvars.KEY_FILE}"
 # A project's run-identity signing key (run_identity.py): never exported.
 RUN_IDENTITY_KEY_REL = f".exuvia/{run_identity.KEY_FILENAME}"
+# A standalone project's instance ID file (#585): never exported or accepted from archives.
+PROJECT_INSTANCE_REL = ".exuvia/project-instance"
 # Parts extracted from multi-output artifacts (node_outputs.part_file): a cache.
 PARTS_REL = ".exuvia/parts/"
 # Rows a partitioned node's run returned, until they are committed (node_outputs._staging).
@@ -136,6 +138,10 @@ class Hub:
         # Short-lived ES256 run-identity assertion issuer (run_identity.py; set
         # by create_hub_app when EXUVIA_RUN_IDENTITY_AUDIENCES is configured).
         self.run_identity: Any = None
+        # Opaque, hub-managed project instance IDs (#585) and user-confirmed
+        # identity handoffs (#587), stored in the hub DB outside project archives.
+        self.project_instances: Any = None
+        self.handoffs: Any = None
         self.keyring = envvars.Keyring(self.root / ".exuvia")
         # Projects whose code is managed outside the hub (locks.py).
         self.locks = locks.from_env()
@@ -240,6 +246,111 @@ class Hub:
         if self.mirrors is not None:
             self.mirrors.note_saved(project_id)
 
+    def project_instance(self, project_id: str) -> str | None:
+        """Opaque hub-managed instance ID for ``project_id`` (#585)."""
+        if self.project_instances is None or not self.exists(project_id):
+            return None
+        return self.project_instances.ensure(project_id)
+
+    def redeem_handoff(
+        self,
+        *,
+        code: str,
+        audience: str,
+        callback_url: str | None = None,
+        destination_origin: str | None = None,
+        tx: str | None = None,
+        project: str | None = None,
+        project_instance: str | None = None,
+        now: float | None = None,
+    ) -> tuple[dict[str, Any] | None, str]:
+        """Atomically redeem a user-confirmed project identity handoff (#587)
+        and recheck live user status, project instance, and editor access."""
+        if self.handoffs is None:
+            return None, "handoff_unavailable"
+        rec, reason = self.handoffs.consume(
+            code=code,
+            audience=audience,
+            callback_url=callback_url,
+            destination_origin=destination_origin,
+            tx=tx,
+            project=project,
+            project_instance=project_instance,
+            now=now,
+        )
+        if rec is None:
+            return None, reason
+
+        pid = rec["project"]
+        if not PROJECT_ID.match(pid) or not self.exists(pid):
+            return None, "project_not_found"
+        cur_instance = self.project_instance(pid)
+        if cur_instance != rec["project_instance"]:
+            return None, "project_mismatch"
+
+        user_info: dict[str, Any] = {
+            "id": rec["sub"],
+            "name": rec["user_name"],
+            "email": rec["user_email"],
+        }
+        if self.users is not None:
+            user = self.users.get(rec["sub"])
+            if user is None or user.disabled:
+                return None, "user_disabled"
+            role = delegation.fresh_user_role(self, pid, user)
+            from .sharing import at_least
+
+            if not at_least(role, "editor"):
+                return None, "access_lost"
+            user_info = {"id": user.id, "name": user.name, "email": user.email}
+
+        issuer = (
+            self.run_identity.issuer
+            if self.run_identity is not None
+            else (
+                os.environ.get(run_identity.ISSUER_ENV, "").strip()
+                or os.environ.get("EXUVIA_PUBLIC_URL", "").strip().rstrip("/")
+                or "exuvia"
+            )
+        )
+        return (
+            {
+                "valid": True,
+                "iss": issuer,
+                "aud": rec["audience"],
+                "sub": rec["sub"],
+                "user": user_info,
+                "project": pid,
+                "project_instance": rec["project_instance"],
+                "action": rec["action"],
+                "confirmed_at": rec["confirmed_at"],
+                "tx": rec["tx"],
+            },
+            "ok",
+        )
+
+    def verify_live_attempt(self, claims: dict[str, Any]) -> tuple[bool, str]:
+        """Fail-closed live check for ``POST /api/identity/verify`` with
+        ``check_active=True`` (#584)."""
+        sub = claims.get("sub")
+        project = claims.get("project")
+        claimed_instance = claims.get("project_instance")
+        if not isinstance(sub, str) or not isinstance(project, str):
+            return False, "state_unavailable"
+        if self.users is not None:
+            user = self.users.get(sub)
+            if user is None or user.disabled:
+                return False, "user_disabled"
+        if not PROJECT_ID.match(project) or not self.exists(project):
+            return False, "project_not_found"
+        cur_instance = self.project_instance(project)
+        if cur_instance is not None and claimed_instance != cur_instance:
+            return False, "project_mismatch"
+        ctx = self._ctxs.get(project)
+        if ctx is None:
+            return False, "attempt_not_running"
+        return ctx.ws.verify_live_attempt(claims)
+
     async def get(self, project_id: str) -> Any:
         """The loaded project (workspace + agent), starting it on first use.
         A loaded project is returned at once; loading one waits only for
@@ -266,6 +377,8 @@ class Hub:
                 )
                 ws.api_prefix = f"/p/{project_id}/api"
                 ws.runners, ws.project_id = self.runners, project_id
+                if self.project_instances is not None:
+                    ws.project_instance_id = self.project_instances.ensure(project_id)
                 ws.lock = self.locks.get(project_id)
                 ws.render_access = lambda pid=project_id: self.render_access(pid)
                 if self.groups is not None:
@@ -337,6 +450,8 @@ class Hub:
 
     def _init_access(self, project_id: str, owner: str | None, access: str | None) -> None:
         """A new project's sharing, and nothing left under its id from one deleted before."""
+        if self.project_instances is not None:
+            self.project_instances.rotate(project_id)
         if self.sharing is not None:
             self.sharing.init_project(project_id, owner, access)
         if self.groups is not None:  # nor a group membership left under that id
@@ -730,6 +845,8 @@ class Hub:
                 self.resources.forget_project(project_id)
             if self.integrations is not None:
                 self.integrations.forget_project(project_id)
+            if self.project_instances is not None:
+                self.project_instances.forget(project_id)
             self.source_pool.invalidate([project_id])
             if self.activity is not None:
                 self.activity.forget(project_id)
@@ -933,6 +1050,8 @@ class Hub:
                         continue  # the server's EXUVIA_SECRETS_KEY encrypts: the archive holds no key
                     if posix == RUN_IDENTITY_KEY_REL:
                         continue  # signing keys never leave the hub or enter exports
+                    if posix == PROJECT_INSTANCE_REL:
+                        continue  # project instance IDs are hub-managed and never taken from archives
                     if rel.name.endswith((".tmp", ".part")):
                         continue  # half-written artifacts
                     if posix in stored:
@@ -1001,6 +1120,9 @@ class Hub:
                             # survived would put the project inside it, at pid/pid.
                             await _remove_tree(self.root / pid)
                             shutil.move(str(Path(scratch) / pid), str(self.root / pid))
+                            (self.root / pid / PROJECT_INSTANCE_REL).unlink(missing_ok=True)
+                            if self.project_instances is not None:
+                                self.project_instances.rotate(pid)
                             self._load_origin[pid] = "import"
                 finally:
                     self._structural += 1

@@ -73,7 +73,7 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import __version__, auth, hosting
+from . import __version__, auth, delegation, hosting
 from .arrowstream import wants_arrow
 from fastapi.responses import FileResponse
 
@@ -328,8 +328,14 @@ class QueryConnections:
         return tuple(out)
 
     @staticmethod
+    def _viewer_scope(workspaces: dict[str, Workspace]) -> tuple[str, str]:
+        if any(hasattr(ws, "store") and ws.store.has_restricted_outputs() for ws in workspaces.values()):
+            return delegation.viewer_scope()
+        return ("*", "")
+
+    @staticmethod
     def _pool_key(workspaces: dict[str, Workspace], direct: bool) -> tuple[Any, ...]:
-        return ("data", tuple(sorted(workspaces)), direct)
+        return ("data", tuple(sorted(workspaces)), direct, QueryConnections._viewer_scope(workspaces))
 
     def cursor(self, workspaces: dict[str, Workspace]) -> Any:
         """A cursor on a connection with each project's outputs in a catalog
@@ -640,6 +646,8 @@ def describe(ws: Workspace, pid: str) -> list[dict[str, Any]]:
     out = []
     for name, node in ws.graph.nodes.items():
         ls = successes.get((name, node_keys[name]))
+        if ls is not None and not delegation.can_view_run(ls):
+            ls = None
         kind = ls["kind"] if ls else None
         item: dict[str, Any] = {
             "name": name,
@@ -680,52 +688,52 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
         """``asyncio.to_thread`` on the data API's own threads."""
         ctx = contextvars.copy_context()
         return asyncio.get_running_loop().run_in_executor(pool, functools.partial(ctx.run, fn, *args))
-    # project -> ((workspace, its version), built at, describe()): a listing
+    # (project, viewer_scope) -> ((workspace, its version), built at, describe()): a listing
     # reads every node's last run, so it is kept until the project changes
     # (or CACHE_TTL passes: a default parameter like "today" moves on its own).
-    described: dict[str, tuple[tuple[int, int], float, list[dict[str, Any]]]] = {}
-    # project -> the lock held while its listing is built: requests that find
-    # it stale together wait for one describe() instead of each running their
-    # own (every listing expires CACHE_TTL after it was built, so 32 clients
-    # listing 40 projects ran up to 32 x 40 of them, each through the
-    # database connection, which a shared database has one of per process).
-    describing: dict[str, threading.Lock] = {}
+    described: dict[tuple[str, tuple[str, str]], tuple[tuple[int, int], float, list[dict[str, Any]]]] = {}
+    describing: dict[tuple[str, tuple[str, str]], threading.Lock] = {}
     describing_lock = threading.Lock()
 
     def nodes_of(pid: str, ws: Workspace) -> list[dict[str, Any]]:
+        vscope = ws._viewer_cache_key()
+        dkey = (pid, vscope)
         stamp = (id(ws), ws.bus.version)
 
         def fresh() -> list[dict[str, Any]] | None:
-            hit = described.get(pid)
+            hit = described.get(dkey)
             return hit[2] if hit and hit[0] == stamp and time.monotonic() - hit[1] < CACHE_TTL else None
 
         out = fresh()
         if out is not None:
             return out
         with describing_lock:
-            lock = describing.setdefault(pid, threading.Lock())
+            lock = describing.setdefault(dkey, threading.Lock())
         with lock:
             out = fresh()  # built while this request waited
             if out is None:
                 now = time.monotonic()
                 out = describe(ws, pid)
-                described[pid] = (stamp, now, out)
+                described[dkey] = (stamp, now, out)
             return out
     access_cache: dict[str, tuple[tuple[str, ...], float]] = {}
     access_lock = threading.Lock()
-    # (project, node, parameters) -> ((workspace, its version), looked up at,
+    # (project, node, parameters, viewer_scope) -> ((workspace, its version), looked up at,
     # what a node read's ETag is made of): kept like a listing, so a node
     # read's tag costs no lookup in the run records.
-    output_runs: dict[tuple[str, str, str], tuple[tuple[int, int], float, Any]] = {}
+    output_runs: dict[tuple[str, str, str, tuple[str, str]], tuple[tuple[int, int], float, Any]] = {}
 
     def output_run(pid: str, ws: Workspace, node: str, resolved: dict[str, Any]) -> Any:
-        key = (pid, node, json.dumps(resolved, sort_keys=True, default=str))
+        vscope = ws._viewer_cache_key()
+        key = (pid, node, json.dumps(resolved, sort_keys=True, default=str), vscope)
         stamp = (id(ws), ws.bus.version)
         hit = output_runs.get(key)
         if hit and hit[0] == stamp and time.monotonic() - hit[1] < CACHE_TTL:
             return hit[2]
         now = time.monotonic()
         ls = ws.store.last_success(node, ws.node_params(node, resolved)[1], include_log=False)
+        if ls is not None and not delegation.can_view_run(ls):
+            ls = None
         out = ls and [ls.get("id"), ls.get("artifact_id"), ls.get("version")]
         if len(output_runs) > 4096:
             output_runs.clear()
@@ -888,6 +896,17 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
             except Exception as e:  # noqa: BLE001 - a count not written must not fail the request; it is kept for next time
                 print(f"exuvia: could not write data key usage: {e}", file=sys.stderr)
 
+    def key_identity(key: DataKey) -> auth.Identity | None:
+        if not key.owner_id:
+            return None
+        user = hub.users.get(key.owner_id) if hub.users is not None else None
+        if hub.users is not None and (user is None or user.disabled):
+            raise HTTPException(403, "the person who made this data key can no longer sign in: it reads nothing")
+        return auth.Identity(
+            user=user.name if user else None, email=user.email if user else None, method="data_key",
+            uid=key.owner_id, role=user.role if user else None,
+        )
+
     async def key_projects(
         request: Request,
         creds: HTTPAuthorizationCredentials | None = Security(bearer),
@@ -905,7 +924,10 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
         # The request counts once it is answered: a failure in it (here or in the route) counts as an error.
         ok = False
         try:
-            yield key, await blocking(readable, key)
+            projects = await blocking(readable, key)
+            ident = await blocking(key_identity, key)
+            with auth.signed_in(ident):
+                yield key, projects
             ok = True
         finally:
             await count(key.id, query, ok)
@@ -995,7 +1017,10 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
             give = slots.take(access[0].id)
             try:
                 if arrow:
-                    stream = ws.preview_arrow(node, limit=limit, offset=offset, params=resolved, part=part, partitions=rng)
+                    try:
+                        stream = ws.preview_arrow(node, limit=limit, offset=offset, params=resolved, part=part, partitions=rng)
+                    except PermissionError as e:
+                        raise HTTPException(403, str(e)) from e
                     if stream is not None:
                         answer = arrow_response(Finally(stream, give), caching(tag))  # gives the slot back once read
                         give = None
@@ -1005,6 +1030,8 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
                     out = ws.preview(node, limit=rows, offset=offset, params=resolved, part=part, partitions=rng, raw=True)
                 except KeyError as e:
                     raise HTTPException(404, str(e.args[0])) from e
+                except PermissionError as e:
+                    raise HTTPException(403, str(e)) from e
                 if out.get("kind") is None:
                     # No output: not an empty table, which an app could not tell from one with no rows.
                     raise HTTPException(409, no_table(ws, node, resolved, catalog=project) or f"{node} has no output yet")
@@ -1050,7 +1077,10 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
             raise HTTPException(404, f"no node {node} in project {project}")
         artifact_id, _, ext = filename.rpartition(".")
         kind = ARTIFACT_KINDS.get(ext)
-        found = await blocking(ws.artifact_file, node, artifact_id) if kind and artifact_id else None
+        try:
+            found = await blocking(ws.artifact_file, node, artifact_id) if kind and artifact_id else None
+        except PermissionError as e:
+            raise HTTPException(403, str(e)) from e
         return artifact_answer(found, kind, f'"{artifact_id}"', if_none_match, f"{filename} of {node}")
 
     @app.get(part_path, responses=artifact_doc, tags=["data"], response_model=None)
@@ -1066,7 +1096,10 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
             raise HTTPException(404, f"no node {node} in project {project}")
         part, _, ext = filename.rpartition(".")
         kind = ARTIFACT_KINDS.get(ext)
-        found = await blocking(ws.artifact_file, node, artifact_id, part) if kind in ("table", "json") and part else None
+        try:
+            found = await blocking(ws.artifact_file, node, artifact_id, part) if kind in ("table", "json") and part else None
+        except PermissionError as e:
+            raise HTTPException(403, str(e)) from e
         return artifact_answer(found, kind, f'"{artifact_id}/{part}"', if_none_match, f"{artifact_id}/{filename} of {node}")
 
     # HEAD too (a client checking a file's size before ranged reads), left out of the spec.
@@ -1179,7 +1212,7 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
             waits for it."""
             if arrow or not cacheable or results.budget <= 0:
                 return execute()
-            key = (QueryConnections._stamp(workspaces), sql, rows, tuple(chosen))
+            key = (QueryConnections._stamp(workspaces), QueryConnections._viewer_scope(workspaces), sql, rows, tuple(chosen))
             kept = results.get(key)
             if kept is not None:
                 return from_memory(kept)

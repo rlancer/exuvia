@@ -13,6 +13,7 @@ import asyncio
 from datetime import datetime, timezone
 from typing import Any
 
+from . import delegation
 from .packages import missing_package
 from .workspace import OK, Workspace
 
@@ -73,12 +74,29 @@ async def node_report(
                 "ask for it with request_packages, then re-run this node once it is installed."
             )
         return False, out
+    if not delegation.can_view_run(run):
+        return False, {
+            "runs": summary,
+            "run_id": run.get("id"),
+            "error": delegation.RESTRICTED_OUTPUT_MESSAGE,
+            "restricted": True,
+        }
     # Off the loop: reading an output may download it first.
-    preview = await asyncio.to_thread(ws.preview, target, limit=head, params=params)
+    try:
+        preview = await asyncio.to_thread(ws.preview, target, limit=head, params=params)
+    except PermissionError as e:
+        return False, {"runs": summary, "run_id": run.get("id"), "error": str(e), "restricted": True}
     # A cached run made nothing: the output's shape is the run that made it.
     made = run
     if run.get("status") == "cached":
         made = ws.store.last_success(target, ws.node_params(target, params)[1]) or run
+        if not delegation.can_view_run(made):
+            return False, {
+                "runs": summary,
+                "run_id": run.get("id"),
+                "error": delegation.RESTRICTED_OUTPUT_MESSAGE,
+                "restricted": True,
+            }
     out: dict[str, Any] = {"runs": summary, "run_id": run.get("id"), "rows": made.get("rows"), "schema": made.get("schema")}
     if run.get("params"):
         out["run_params"] = run["params"]

@@ -68,6 +68,7 @@ TABLES = {
     cascade_from text,      -- a cascade's: json {node, id, trigger} of the run that set it off (trigger as timeline.as_trigger resolves it)
     authorized_by text,     -- delegated schedule: the user who authorized it, by name (delegation.py)
     authorized_by_user text, -- delegated schedule: the authorizing user's stable hub id (users.py)
+    restricted_to_user text, -- private delegated output policy (#588): stable hub id of the only non-admin user who may view this run's output
     primary key (project, id)
 )""",
     "schedules": """create table if not exists schedules (
@@ -295,7 +296,7 @@ TITLE_CHARS = 80
 RUN_COLS = (
     "id,node,batch_id,trigger,status,queued_at,started_at,finished_at,"
     "artifact_id,kind,rows,error,params,params_key,started_by,started_by_user,"
-    "authorized_by,authorized_by_user,version,partition_by,unique_key,emails,cascade_from"
+    "authorized_by,authorized_by_user,restricted_to_user,version,partition_by,unique_key,emails,cascade_from"
 )
 
 # Every runs column except ``project`` and ``log``: for status, output views and
@@ -304,12 +305,12 @@ RUN_NO_LOG_COLS = (
     "id,node,batch_id,trigger,status,queued_at,started_at,finished_at,"
     "code_hash,inputs,artifact_id,artifact_path,kind,rows,schema,error,"
     "params,params_key,started_by,started_by_user,authorized_by,authorized_by_user,"
-    "version,partition_by,unique_key,logic_hash,emails,cascade_from"
+    "restricted_to_user,version,partition_by,unique_key,logic_hash,emails,cascade_from"
 )
 
 _LAST_RUN_COLS = (
     "id,status,trigger,queued_at,started_at,finished_at,error,rows,params,params_key,"
-    "started_by,started_by_user,authorized_by,authorized_by_user"
+    "started_by,started_by_user,authorized_by,authorized_by_user,restricted_to_user"
 )
 _LAST_ATTEMPT_WHERE = (
     "status in ('success','failed') and not (status='failed' and error='cancelled' and started_at is null)"
@@ -525,9 +526,16 @@ def _add_schedule_authorizations(db: Database) -> None:
     db.query(TABLES["schedule_authorizations"])
 
 
+def _runs_add_restricted_to_user(db: Database) -> None:
+    """Step 10: private delegated output policy (#588)."""
+    cols = db.columns("runs")
+    if cols and "restricted_to_user" not in cols:
+        db.query("alter table runs add column restricted_to_user text")
+
+
 STEPS: tuple[Migration, ...] = (
     _baseline, _add_posts, _runs_add_emails, _add_indexes, _runs_add_cascade_from, _add_state_and_publishing,
-    _agent_sessions_add_seen, _stored_artifacts_metadata, _add_schedule_authorizations,
+    _agent_sessions_add_seen, _stored_artifacts_metadata, _add_schedule_authorizations, _runs_add_restricted_to_user,
 )
 
 
@@ -591,6 +599,7 @@ class Store:
         cascade_from: dict[str, Any] | None = None,
         authorized_by: str | None = None,
         authorized_by_user: str | None = None,
+        restricted_to_user: str | None = None,
     ) -> str:
         """A queued run. ``cascade_from``: for a cascade, the run that set it
         off, ``{node, id, trigger}``. ``authorized_by`` / ``authorized_by_user``:
@@ -599,13 +608,13 @@ class Store:
         run_id = uuid.uuid4().hex[:12]
         self._q(
             "insert into runs (project, id, node, batch_id, trigger, status, queued_at, params, params_key, "
-            "started_by, started_by_user, cascade_from, authorized_by, authorized_by_user) "
-            "values (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "started_by, started_by_user, cascade_from, authorized_by, authorized_by_user, restricted_to_user) "
+            "values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 self.scope, run_id, node, batch_id, trigger, "queued", time.time(),
                 json.dumps(params or {}, sort_keys=True), params_key, started_by, started_by_user,
                 json.dumps(cascade_from, sort_keys=True) if cascade_from else None,
-                authorized_by, authorized_by_user,
+                authorized_by, authorized_by_user, restricted_to_user,
             ),
         )
         return run_id
@@ -1130,6 +1139,24 @@ class Store:
                 return r["file"]
         return None
 
+    def has_restricted_outputs(self) -> bool:
+        """Whether any run in this project has a ``restricted_to_user`` owner (#588)."""
+        return bool(
+            self._q("select 1 from runs where project=? and restricted_to_user is not null limit 1", (self.scope,))
+        )
+
+    def chunk_restricted_owners(self, node: str, file_path: str) -> set[str]:
+        """Any ``restricted_to_user`` owners of partitioned runs that reference ``file_path``."""
+        rows = self._q(
+            "select distinct r.restricted_to_user "
+            "from runs r join output_files f "
+            "on f.project=r.project and f.node=r.node and f.params_key=r.params_key "
+            "and r.version is not null and r.version >= f.since and (f.until is null or r.version < f.until) "
+            "where f.project=? and f.node=? and f.file=? and r.restricted_to_user is not null",
+            (self.scope, node, file_path),
+        )
+        return {r["restricted_to_user"] for r in rows if r.get("restricted_to_user")}
+
     # -- schedules ---------------------------------------------------------
     def paused(self) -> set[str]:
         return {r["node"] for r in self._q("select node from schedules where project=? and paused=1", (self.scope,))}
@@ -1188,7 +1215,10 @@ class Store:
         covered_files: dict[str, str],
         authorized_at: float | None = None,
     ) -> dict[str, Any]:
+        prev = self.schedule_authorization(node) if authorized_at is None else None
         when = time.time() if authorized_at is None else authorized_at
+        if prev is not None and when <= prev["authorized_at"]:
+            when = prev["authorized_at"] + 1e-6
         self._q(
             "insert into schedule_authorizations("
             "project, node, user_id, user_name, code_hash, covered_files, authorized_at, revoked_at, revoked_by"

@@ -378,7 +378,8 @@ export function ProjectIntegrationsSection({ onChanged }: { onChanged?: () => vo
 
   if (!HUB_PROJECT || !items || items.length === 0) return null;
 
-  const connectedCount = items.filter((i) => i.connected && !i.expired).length;
+  const needsReconnect = (it: ProjectIntegration) => Boolean(it.connected && (it.expired || it.refresh_error || it.needs_reconnect));
+  const connectedCount = items.filter((i) => i.connected && !needsReconnect(i)).length;
 
   const connect = async (item: ProjectIntegration) => {
     setConnecting(item.id);
@@ -412,7 +413,15 @@ export function ProjectIntegrationsSection({ onChanged }: { onChanged?: () => vo
 
   const rowDesc = (it: ProjectIntegration) => {
     if (connecting === it.id && statusMsg) return statusMsg;
-    if (it.connected && it.expired) return `Token expired · reconnect to refresh os.environ["${it.env_var}"]`;
+    if (it.connected && it.expired && it.refresh_error) {
+      return `Expired · automatic refresh failed (${it.refresh_error}) · reconnect to restore os.environ["${it.env_var}"]`;
+    }
+    if (it.connected && it.expired) {
+      return `Token expired · withheld from runs · reconnect to restore os.environ["${it.env_var}"]`;
+    }
+    if (it.connected && it.refresh_error) {
+      return `Automatic refresh failed (${it.refresh_error}) · reconnect to renew os.environ["${it.env_var}"]`;
+    }
     if (it.connected) {
       return `${it.account ? `Connected as ${it.account} · ` : "Connected · "}os.environ["${it.env_var}"]`;
     }
@@ -434,35 +443,46 @@ export function ProjectIntegrationsSection({ onChanged }: { onChanged?: () => vo
       >
         <VStack gap={3} xstyle={styles.body}>
           <List density="compact" hasDividers>
-            {items.slice(0, SHOWN).map((it) => (
-              <ListItem
-                key={it.id}
-                label={
-                  <HStack gap={2} vAlign="center">
-                    <StateDot
-                      state={it.connected ? (it.expired ? "failed" : "ready") : "none"}
-                      label={it.connected ? (it.expired ? "Expired" : "Connected") : "Not connected"}
+            {items.slice(0, SHOWN).map((it) => {
+              const broken = needsReconnect(it);
+              return (
+                <ListItem
+                  key={it.id}
+                  label={
+                    <HStack gap={2} vAlign="center">
+                      <StateDot
+                        state={it.connected ? (broken ? "failed" : "ready") : "none"}
+                        label={
+                          it.connected
+                            ? it.expired
+                              ? "Expired"
+                              : it.refresh_error
+                                ? "Refresh failed"
+                                : "Connected"
+                            : "Not connected"
+                        }
+                      />
+                      <Text>{it.name}</Text>
+                    </HStack>
+                  }
+                  description={
+                    <Text type="supporting" color="secondary">
+                      {rowDesc(it)}
+                    </Text>
+                  }
+                  endContent={
+                    <Button
+                      size="sm"
+                      variant={it.connected && !broken ? "ghost" : "secondary"}
+                      label={it.connected ? "Reconnect" : "Connect"}
+                      isDisabled={connecting !== null}
+                      isLoading={connecting === it.id}
+                      onClick={() => void connect(it)}
                     />
-                    <Text>{it.name}</Text>
-                  </HStack>
-                }
-                description={
-                  <Text type="supporting" color="secondary">
-                    {rowDesc(it)}
-                  </Text>
-                }
-                endContent={
-                  <Button
-                    size="sm"
-                    variant={it.connected && !it.expired ? "ghost" : "secondary"}
-                    label={it.connected ? (it.expired ? "Reconnect" : "Reconnect") : "Connect"}
-                    isDisabled={connecting !== null}
-                    isLoading={connecting === it.id}
-                    onClick={() => void connect(it)}
-                  />
-                }
-              />
-            ))}
+                  }
+                />
+              );
+            })}
           </List>
           <HStack gap={2} vAlign="center">
             <Button size="sm" label="Manage integrations" onClick={() => setOpenDialog(true)} />
@@ -487,50 +507,61 @@ export function ProjectIntegrationsSection({ onChanged }: { onChanged?: () => vo
             <Banner
               status="info"
               title="Project-level credentials"
-              description="Tokens saved here are encrypted at rest, redacted from logs, and available to every node and schedule in this project."
+              description="Tokens saved here are encrypted at rest, redacted from logs, and available to every node and schedule in this project. Expired credentials are withheld from runs until reconnected."
             />
             <List hasDividers>
-              {items.map((it) => (
-                <ListItem
-                  key={it.id}
-                  label={
-                    <HStack gap={2} vAlign="center">
-                      <StateDot
-                        state={it.connected ? (it.expired ? "failed" : "ready") : "none"}
-                        label={it.connected ? (it.expired ? "Expired" : "Connected") : "Not connected"}
-                      />
-                      <Text weight="medium">{it.name}</Text>
-                      <Code>{it.env_var}</Code>
-                    </HStack>
-                  }
-                  description={
-                    <Text type="supporting" color="secondary">
-                      {rowDesc(it)}
-                    </Text>
-                  }
-                  endContent={
-                    <HStack gap={1}>
-                      <Button
-                        size="sm"
-                        variant={it.connected && !it.expired ? "secondary" : "primary"}
-                        label={it.connected ? "Reconnect" : `Connect ${it.name}`}
-                        isDisabled={connecting !== null}
-                        isLoading={connecting === it.id}
-                        onClick={() => void connect(it)}
-                      />
-                      {it.connected && (
+              {items.map((it) => {
+                const broken = needsReconnect(it);
+                return (
+                  <ListItem
+                    key={it.id}
+                    label={
+                      <HStack gap={2} vAlign="center">
+                        <StateDot
+                          state={it.connected ? (broken ? "failed" : "ready") : "none"}
+                          label={
+                            it.connected
+                              ? it.expired
+                                ? "Expired"
+                                : it.refresh_error
+                                  ? "Refresh failed"
+                                  : "Connected"
+                              : "Not connected"
+                          }
+                        />
+                        <Text weight="medium">{it.name}</Text>
+                        <Code>{it.env_var}</Code>
+                      </HStack>
+                    }
+                    description={
+                      <Text type="supporting" color="secondary">
+                        {rowDesc(it)}
+                      </Text>
+                    }
+                    endContent={
+                      <HStack gap={1}>
                         <Button
                           size="sm"
-                          variant="destructive"
-                          label="Disconnect"
+                          variant={it.connected && !broken ? "secondary" : "primary"}
+                          label={it.connected ? "Reconnect" : `Connect ${it.name}`}
                           isDisabled={connecting !== null}
-                          onClick={() => setConfirmDisconnect(it)}
+                          isLoading={connecting === it.id}
+                          onClick={() => void connect(it)}
                         />
-                      )}
-                    </HStack>
-                  }
-                />
-              ))}
+                        {it.connected && (
+                          <Button
+                            size="sm"
+                            variant="destructive"
+                            label="Disconnect"
+                            isDisabled={connecting !== null}
+                            onClick={() => setConfirmDisconnect(it)}
+                          />
+                        )}
+                      </HStack>
+                    }
+                  />
+                );
+              })}
             </List>
           </VStack>
         </AppDialog>

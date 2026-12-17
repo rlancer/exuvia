@@ -423,6 +423,19 @@ def _run_identity(issuer: Any = _UNSET) -> list[dict[str, Any]]:
             "Active signing key IDs", None, kids_val, is_set=bool(kids),
             note="Public JWK kid values published in JWKS; the first signs new assertions and any others stay published for key rotation.",
         ))
+    from . import delegation
+
+    try:
+        pol = delegation.output_policy()
+        pol_val = "private: delegated outputs stay private to the authorizing user (and hub admins)" if pol == "private" else "off: advisory visibility warnings only"
+    except SystemExit as e:
+        pol = "misconfigured"
+        pol_val = f"misconfigured: {e}"
+    rows.append(_item(
+        "Delegated output policy", delegation.OUTPUT_POLICY_ENV, pol_val,
+        is_set=bool(_env(delegation.OUTPUT_POLICY_ENV)),
+        note="Set to 'private' to require private projects for delegated schedules and enforce owner/admin access on saved outputs.",
+    ))
     return rows
 
 

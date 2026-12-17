@@ -50,6 +50,17 @@ class LinkReq(BaseModel):
 class VerifyIdentityReq(BaseModel):
     token: str
     audience: str
+    check_active: bool = False
+
+
+class RedeemHandoffReq(BaseModel):
+    code: str
+    audience: str
+    callback_url: str | None = None
+    destination_origin: str | None = None
+    tx: str | None = None
+    project: str | None = None
+    project_instance: str | None = None
 
 
 # A hub project's API; its workbench page (/p/<id>/) is not API.
@@ -176,7 +187,9 @@ def _render_scope(request: Request) -> bool:
 
 def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve", sharing: Any = None,
                     render_passes: auth.RenderPasses | None = None,
-                    run_identity_issuer: Any = None) -> None:
+                    run_identity_issuer: Any = None,
+                    live_attempt_check: Callable[[dict[str, Any]], tuple[bool, str]] | None = None,
+                    handoff_redeemer: Callable[..., tuple[dict[str, Any] | None, str]] | None = None) -> None:
     """CORS, who is signed in (EXUVIA_AUTH) and the optional shared-secret
     auth, for both app shapes. ``users`` is the user list each sign-in is
     recorded in (None when nobody signs in: EXUVIA_AUTH=token). ``command``
@@ -236,18 +249,65 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
     @app.post(run_identity.VERIFY_PATH)
     def identity_verify(body: VerifyIdentityReq) -> dict[str, Any]:
         """Verify a signed run-identity assertion for ``audience`` and check
-        that the named user is still enabled."""
+        that the named user is still enabled. When ``check_active=True`` (#584),
+        also verify live that the same attempt is currently running and its
+        subject and (for schedules) original approval remain valid."""
         if run_identity_issuer is None:
             raise HTTPException(404, "run identity assertions are not enabled on this server")
         try:
             claims = run_identity_issuer.verify(body.token, audience=body.audience)
         except run_identity.TokenVerificationError as e:
             raise HTTPException(401, str(e)) from None
-        if users is not None:
-            u = users.get(claims["sub"])
-            if u is None or u.disabled:
-                raise HTTPException(401, "user is disabled or no longer exists")
-        return {"valid": True, "claims": claims}
+        if not body.check_active:
+            if users is not None:
+                u = users.get(claims["sub"])
+                if u is None or u.disabled:
+                    raise HTTPException(401, "user is disabled or no longer exists")
+            return {"valid": True, "claims": claims}
+        if live_attempt_check is None:
+            return {"valid": False, "active": False, "reason": "state_unavailable"}
+        try:
+            ok, reason = live_attempt_check(claims)
+        except Exception:  # noqa: BLE001 - fail closed without leaking assertions or internal state
+            return {"valid": False, "active": False, "reason": "state_unavailable"}
+        if not ok:
+            return {"valid": False, "active": False, "reason": reason}
+        return {"valid": True, "active": True, "reason": "active", "claims": claims}
+
+    @app.post(run_identity.HANDOFF_REDEEM_PATH)
+    def identity_handoff_redeem(body: RedeemHandoffReq) -> JSONResponse:
+        """Atomically redeem a short-lived, single-use user-confirmed project
+        identity handoff code (#587). Never echoes codes or credentials."""
+        if handoff_redeemer is None:
+            return JSONResponse(
+                {"valid": False, "reason": "handoff_unavailable"},
+                status_code=404,
+                headers={"Cache-Control": "no-store"},
+            )
+        try:
+            res, reason = handoff_redeemer(
+                code=body.code,
+                audience=body.audience,
+                callback_url=body.callback_url,
+                destination_origin=body.destination_origin,
+                tx=body.tx,
+                project=body.project,
+                project_instance=body.project_instance,
+            )
+        except Exception:  # noqa: BLE001 - fail closed without leaking handoff codes
+            return JSONResponse(
+                {"valid": False, "reason": "state_unavailable"},
+                status_code=503,
+                headers={"Cache-Control": "no-store"},
+            )
+        if res is None:
+            status = 403 if reason in ("access_lost", "user_disabled") else 401
+            return JSONResponse(
+                {"valid": False, "reason": reason},
+                status_code=status,
+                headers={"Cache-Control": "no-store"},
+            )
+        return JSONResponse(res, headers={"Cache-Control": "no-store"})
 
     def token_owner() -> tuple[UserStore, str]:
         """The user list and the signed-in person's id, for managing their own
