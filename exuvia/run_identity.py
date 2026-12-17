@@ -205,6 +205,7 @@ class RunIdentityIssuer:
         issuer: str,
         ttl: int,
         keys: list[SigningKey],
+        key_source: str = "configured",
     ):
         if not audiences:
             raise ValueError("at least one audience is required")
@@ -214,10 +215,16 @@ class RunIdentityIssuer:
         self.issuer = issuer
         self.ttl = ttl
         self._keys = tuple(keys)
+        self.key_source = key_source
 
     @property
     def active_key(self) -> SigningKey:
         return self._keys[0]
+
+    @property
+    def key_ids(self) -> tuple[str, ...]:
+        """Public JWK ``kid`` values in JWKS order (first signs new assertions)."""
+        return tuple(k.kid for k in self._keys)
 
     def jwks(self) -> dict[str, Any]:
         """Public JWK Set (never contains private key material)."""
@@ -309,6 +316,29 @@ def _ensure_key_file(path: Path) -> bytes:
     return pem
 
 
+def public_key_ids_from_env(environ: Mapping[str, str] | None = None) -> tuple[str, tuple[str, ...]]:
+    """Return ``(key_source, kids)`` from env without exposing private keys.
+
+    ``key_source`` is ``EXUVIA_RUN_IDENTITY_KEY``, ``EXUVIA_RUN_IDENTITY_KEY_FILE``,
+    or ``"generated"``. Raises :class:`SystemExit` if an explicitly configured key
+    is unreadable or invalid.
+    """
+    env = os.environ if environ is None else environ
+    raw_pem = (env.get(KEY_ENV) or "").strip()
+    key_file = (env.get(KEY_FILE_ENV) or "").strip()
+    if raw_pem:
+        pem_bytes = raw_pem.replace("\\n", "\n").encode("utf-8")
+        priv_keys = _load_pem_keys(pem_bytes, KEY_ENV)
+        return KEY_ENV, tuple(_public_jwk(pk)["kid"] for pk in priv_keys)
+    if key_file:
+        p = Path(key_file)
+        if not p.is_file():
+            raise SystemExit(f"{KEY_FILE_ENV}: file not found")
+        priv_keys = _load_pem_keys(p.read_bytes(), KEY_FILE_ENV)
+        return KEY_FILE_ENV, tuple(_public_jwk(pk)["kid"] for pk in priv_keys)
+    return "generated", ()
+
+
 def from_env(state_dir: Path, environ: Mapping[str, str] | None = None) -> RunIdentityIssuer | None:
     """Construct a :class:`RunIdentityIssuer` when ``EXUVIA_RUN_IDENTITY_AUDIENCES``
     is configured, else ``None`` (opt-in disabled)."""
@@ -325,17 +355,20 @@ def from_env(state_dir: Path, environ: Mapping[str, str] | None = None) -> RunId
         # Support literal "\n" escapes when passed via single-line env vars.
         pem_bytes = raw_pem.replace("\\n", "\n").encode("utf-8")
         priv_keys = _load_pem_keys(pem_bytes, KEY_ENV)
+        key_source = KEY_ENV
     elif key_file:
         p = Path(key_file)
         if not p.is_file():
             raise SystemExit(f"{KEY_FILE_ENV}: file not found: {key_file}")
         priv_keys = _load_pem_keys(p.read_bytes(), KEY_FILE_ENV)
+        key_source = KEY_FILE_ENV
     else:
         key_path = Path(state_dir) / KEY_FILENAME
         priv_keys = _load_pem_keys(_ensure_key_file(key_path), str(key_path))
+        key_source = "generated"
 
     signing_keys = [SigningKey(kid=jwk["kid"], private_key=pk, jwk=jwk) for pk in priv_keys for jwk in (_public_jwk(pk),)]
-    return RunIdentityIssuer(audiences=audiences, issuer=issuer, ttl=ttl, keys=signing_keys)
+    return RunIdentityIssuer(audiences=audiences, issuer=issuer, ttl=ttl, keys=signing_keys, key_source=key_source)
 
 
 def verify_token(
