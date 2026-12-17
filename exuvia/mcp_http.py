@@ -40,13 +40,17 @@ from .mcp_server import (
     ORIGIN,
     PROJECT_FREE,
     SHARING_TOOLS,
+    _confirm_entry,
     build_server,
     confirm_answer,
+    confirm_projects_answer,
     hub_api_call,
     hub_instructions,
     hub_tool_list,
+    invalid_project_reason,
     made_project,
     needs_confirm,
+    parse_confirm_projects,
     project_free,
     resource_links,
     secret_request_links,
@@ -209,6 +213,35 @@ class HubLocalBackend(Backend):
                 return False, problem
             self.confirmed.confirm(who, args["project"])
             return True, confirm_answer(self._entry(args["project"]), f"{_base_url.get()}/p/{args['project']}/")
+        if name == "confirm_projects":
+            requested, err = parse_confirm_projects(args.get("projects"))
+            if err is not None or requested is None:
+                return False, err or "projects must be a non-empty list"
+            visible = {p["id"]: p for p in self.hub.visible() if isinstance(p.get("id"), str)}
+            base = _base_url.get()
+            results: list[dict[str, Any]] = []
+            for pid in requested:
+                reason = invalid_project_reason(pid)
+                if reason is not None:
+                    results.append({"id": pid, "status": "invalid", "error": reason})
+                    continue
+                if not self.hub.exists(pid):
+                    results.append({
+                        "id": pid,
+                        "status": "missing",
+                        "error": f"no project {pid} on this hub: list_projects shows them",
+                    })
+                    continue
+                if self.role_of(pid) is None:
+                    results.append({
+                        "id": pid,
+                        "status": "forbidden",
+                        "error": f"PERMISSION: you don't have access to project {pid}; ask its owner to share it with you",
+                    })
+                    continue
+                self.confirmed.confirm(who, pid)
+                results.append({"status": "confirmed", **_confirm_entry(visible.get(pid, {"id": pid}), f"{base}/p/{pid}/")})
+            return confirm_projects_answer(results)
         if name in PROJECT_FREE:
             return await project_free(name, args, "hub")
         if name in HUB_API_TOOLS:

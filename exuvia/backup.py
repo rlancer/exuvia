@@ -785,6 +785,10 @@ class Scheduler:
     async def _run_forever(self) -> None:
         assert self._wake is not None
         while True:
+            # Clear before reading due targets so a poke() that arrives while
+            # ``due()`` runs in a worker thread wakes wait_for() immediately
+            # instead of being lost until IDLE_CHECK_S.
+            self._wake.clear()
             items = await asyncio.to_thread(self.due)
             now = time.time()
             ready = [t for t, at in items if at <= now]
@@ -799,7 +803,6 @@ class Scheduler:
                 continue
             nxt = min((at for _, at in items), default=None)
             wait = IDLE_CHECK_S if nxt is None else min(IDLE_CHECK_S, max(0.0, nxt - now))
-            self._wake.clear()
             try:
                 await asyncio.wait_for(self._wake.wait(), timeout=wait)
             except asyncio.TimeoutError:

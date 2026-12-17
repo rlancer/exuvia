@@ -104,7 +104,7 @@ def hub_with_a_project(tmp_path, monkeypatch):
     url, server, thread = _serve(create_hub_app(tmp_path / "hub"))
     import httpx
 
-    with httpx.Client(base_url=url, headers={"Authorization": "Bearer s3cret"}) as http:
+    with httpx.Client(base_url=url, headers={"Authorization": "Bearer s3cret"}, timeout=60.0) as http:
         assert http.post("/api/projects", json={"id": "books", "name": "Books"}).status_code == 200
         r = http.post("/p/books/api/tools/write_node", json={"name": "nums", "kind": "python", "source": SRC})
         assert r.json()["ok"]
@@ -207,3 +207,101 @@ def test_exuvia_tool_on_a_hub_asks_nothing(hub_with_a_project):
 
     res = asyncio.run(go())
     assert res.ok, res.text
+
+
+@pytest.fixture
+def hub_with_three_projects(tmp_path, monkeypatch):
+    """A hub with three projects (`alpha`, `beta`, `gamma`), each with a runnable node."""
+    monkeypatch.setenv("EXUVIA_API_TOKEN", "s3cret")
+    url, server, thread = _serve(create_hub_app(tmp_path / "hub"))
+    import httpx
+
+    with httpx.Client(base_url=url, headers={"Authorization": "Bearer s3cret"}, timeout=60.0) as http:
+        for pid, title in (("alpha", "Alpha"), ("beta", "Beta"), ("gamma", "Gamma")):
+            assert http.post("/api/projects", json={"id": pid, "name": title}).status_code == 200
+            r = http.post(f"/p/{pid}/api/tools/write_node", json={"name": "nums", "kind": "sql", "source": "select 1 as n"})
+            assert r.json()["ok"], r.json()
+    yield url
+    server.should_exit = True
+    thread.join(timeout=10)
+
+
+async def confirm_projects_flow(client) -> dict:
+    async def call(name, args):
+        r = await client.call_tool(name, args)
+        return r.is_error, text(r)
+
+    empty = await call("confirm_projects", {"projects": []})
+    wildcard_only = await call("confirm_projects", {"projects": ["*"]})
+    batch = await call("confirm_projects", {"projects": ["alpha", "beta", "nope", "alpha", "g*"]})
+    run_alpha = await call("run_node", {"project": "alpha", "name": "nums"})
+    run_beta = await call("run_node", {"project": "beta", "name": "nums"})
+    run_gamma = await call("run_node", {"project": "gamma", "name": "nums"})
+    return locals()
+
+
+def check_confirm_projects_flow(seen: dict, url: str) -> None:
+    assert seen["empty"][0]
+    err_wc, body_wc = seen["wildcard_only"]
+    assert err_wc
+    wc = json.loads(body_wc)
+    assert wc["confirmed"] == [] and wc["needs_attention"] == ["*"]
+    assert wc["projects"][0]["status"] == "invalid" and "wildcard" in wc["projects"][0]["error"]
+
+    err_batch, body_batch = seen["batch"]
+    assert not err_batch, body_batch
+    ans = json.loads(body_batch)
+    assert ans["confirmed"] == ["alpha", "beta"]
+    assert ans["needs_attention"] == ["nope", "g*"]
+    by_id = {p["id"]: p for p in ans["projects"]}
+    assert [p["id"] for p in ans["projects"]] == ["alpha", "beta", "nope", "g*"]  # deduplicated, order kept
+    assert by_id["alpha"]["status"] == "confirmed" and by_id["alpha"]["workbench"] == f"{url}/p/alpha/"
+    assert by_id["beta"]["status"] == "confirmed" and by_id["beta"]["workbench"] == f"{url}/p/beta/"
+    assert by_id["nope"]["status"] == "missing" and "no project nope" in by_id["nope"]["error"]
+    assert by_id["g*"]["status"] == "invalid" and "wildcard" in by_id["g*"]["error"]
+
+    assert not seen["run_alpha"][0], seen["run_alpha"]
+    assert not seen["run_beta"][0], seen["run_beta"]
+    err_gamma, msg_gamma = seen["run_gamma"]
+    assert err_gamma and msg_gamma.startswith('CONFIRM_PROJECT: run_node would change project "Gamma" (gamma)')
+
+
+def test_confirm_projects_over_relay(hub_with_three_projects):
+    async def go():
+        backend = await remote_backend(hub_with_three_projects, "s3cret")
+        await backend.start()
+        try:
+            async with Client(build_server(backend, "")) as client:
+                hints = {t.name: t.annotations.read_only_hint for t in (await client.list_tools()).tools}
+                return {**await confirm_projects_flow(client), "hints": hints}
+        finally:
+            await backend.stop()
+
+    seen = asyncio.run(go())
+    assert seen["hints"]["confirm_projects"] is False
+    check_confirm_projects_flow(seen, hub_with_three_projects)
+
+
+def test_confirm_projects_over_hub_http(hub_with_three_projects):
+    async def go():
+        async with http_client(f"{hub_with_three_projects}/mcp", "s3cret") as client:
+            hints = {t.name: t.annotations.read_only_hint for t in (await client.list_tools()).tools}
+            return {**await confirm_projects_flow(client), "hints": hints}
+
+    seen = asyncio.run(go())
+    assert seen["hints"]["confirm_projects"] is False
+    check_confirm_projects_flow(seen, hub_with_three_projects)
+
+
+def test_activity_in_one_confirmed_project_does_not_extend_another(monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr("time.monotonic", lambda: now[0])
+    kept = mcp_server.Confirmed()
+    kept.confirm("alice", "alpha")
+    kept.confirm("alice", "beta")
+    now[0] += mcp_server.CONFIRM_IDLE_S - 10
+    kept.confirm("alice", "alpha")  # work in alpha only
+    now[0] += 20
+    assert kept.ok("alice", "alpha")
+    assert not kept.ok("alice", "beta")
+

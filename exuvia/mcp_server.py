@@ -342,7 +342,35 @@ CONFIRM_TOOL: dict[str, Any] = {
         "additionalProperties": False,
     },
 }
+CONFIRM_PROJECTS_TOOL: dict[str, Any] = {
+    "name": "confirm_projects",
+    "description": (
+        "Confirm a specific set of projects you are about to change in one step, once the user has reviewed "
+        "and approved that exact list (for example, rerunning checks across several projects). Before you call "
+        "it, show each project's name, id and workbench link together (list_projects gives them), let the user "
+        "narrow the list, and confirm only the projects they approved; never call it on their behalf without "
+        "asking, and never pass wildcards or try to select every project implicitly. Keep using confirm_project "
+        "for a single project. Each approved project keeps its own "
+        f"{int(CONFIRM_IDLE_S // 60)}-minute inactivity timer (activity in one does not extend another), and "
+        "normal permission checks still apply on every call. Returns a status for each requested project so you "
+        "can report which ones are confirmed and which still need attention."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "projects": {
+                "type": "array",
+                "items": {"type": "string"},
+                "minItems": 1,
+                "description": "Explicit project ids on this hub, as list_projects shows them (no wildcards).",
+            },
+        },
+        "required": ["projects"],
+        "additionalProperties": False,
+    },
+}
 HUB_TOOLS.insert(1, CONFIRM_TOOL)
+HUB_TOOLS.insert(2, CONFIRM_PROJECTS_TOOL)
 HUB_TOOL_NAMES = frozenset(t["name"] for t in HUB_TOOLS)
 # The hub tools that change a project (its group or who can open it): confirmed first, as project tools are.
 HUB_PROJECT_CHANGES = {"set_project_group", "set_project_member", "set_project_access"}
@@ -359,11 +387,12 @@ def needs_confirm(name: str) -> bool:
 
 
 class Confirmed:
-    """The projects an agent has confirmed (confirm_project), by who it signs
-    in as (``who``: a person's name, "" for the API token or nobody), each
-    with when it was last confirmed or worked in. A relay (``exuvia mcp
-    --url``) is one agent's session and keeps its own; the hub's ``/mcp``
-    serves every client statelessly and keeps one per person, in the process."""
+    """The projects an agent has confirmed (confirm_project / confirm_projects),
+    by who it signs in as (``who``: a person's name, "" for the API token or
+    nobody), each with when it was last confirmed or worked in. A relay
+    (``exuvia mcp --url``) is one agent's session and keeps its own; the hub's
+    ``/mcp`` serves every client statelessly and keeps one per person, in the
+    process."""
 
     def __init__(self) -> None:
         self._at: dict[tuple[str, str], float] = {}
@@ -397,19 +426,75 @@ def unconfirmed(project: str, name: str, workbench: str, title: str | None = Non
     )
 
 
-def confirm_answer(entry: dict[str, Any], workbench: str) -> str:
-    """confirm_project's answer: the project, from the hub's listing."""
+def _confirm_entry(entry: dict[str, Any], workbench: str) -> dict[str, Any]:
     out = {k: entry.get(k) for k in ("id", "name", "description", "nodes") if entry.get(k) not in (None, "")}
     owner = entry.get("owner")
     if isinstance(owner, dict) and owner.get("name"):
         out["owner"] = owner["name"]
     out["workbench"] = workbench
+    return out
+
+
+def confirm_answer(entry: dict[str, Any], workbench: str) -> str:
+    """confirm_project's answer: the project, from the hub's listing."""
+    out = _confirm_entry(entry, workbench)
     out["message"] = (
         f"Confirmed: you may change {entry.get('name') or entry['id']} ({entry['id']}) while you keep working in it "
         f"(it lapses after {int(CONFIRM_IDLE_S // 60)} minutes without a call there). Tell the user you are starting "
         "in it, with its link: its workbench lights up while you work."
     )
     return json.dumps(out, indent=1)
+
+
+def parse_confirm_projects(raw: Any) -> tuple[list[Any] | None, str | None]:
+    """Validate and deduplicate ``confirm_projects``'s ``projects`` argument."""
+    if not isinstance(raw, list) or not raw:
+        return None, "projects must be a non-empty list of explicit project ids on this hub (no wildcards): list_projects shows them"
+    seen: set[str] = set()
+    ordered: list[Any] = []
+    for item in raw:
+        if isinstance(item, str):
+            if item in seen:
+                continue
+            seen.add(item)
+        ordered.append(item)
+    return ordered, None
+
+
+def invalid_project_reason(project: Any) -> str | None:
+    """Why ``project`` is not a valid explicit project id for confirm_projects, or None."""
+    from .hub import PROJECT_ID
+
+    if isinstance(project, str) and any(c in project for c in "*?"):
+        return f"wildcards like {project!r} are not allowed: pass explicit project ids as list_projects shows them"
+    if not isinstance(project, str) or not PROJECT_ID.match(project):
+        return f"invalid project id {project!r}: pass explicit project ids as list_projects shows them"
+    return None
+
+
+def confirm_projects_answer(results: list[dict[str, Any]]) -> tuple[bool, str]:
+    """``confirm_projects``'s structured per-project answer."""
+    confirmed = [r["id"] for r in results if r["status"] == "confirmed"]
+    attention = [r["id"] for r in results if r["status"] != "confirmed"]
+    mins = int(CONFIRM_IDLE_S // 60)
+    if confirmed and not attention:
+        msg = (
+            f"Confirmed {len(confirmed)} project(s): {', '.join(confirmed)} (each lapses after {mins} minutes "
+            "without a call in that project; activity in one does not extend another). Tell the user which projects "
+            "you are starting in, with their links."
+        )
+    elif confirmed:
+        msg = (
+            f"Confirmed {len(confirmed)} project(s) ({', '.join(confirmed)}); {len(attention)} still need attention "
+            f"({', '.join(str(x) for x in attention)}). Each confirmed project keeps its own {mins}-minute inactivity "
+            "timer."
+        )
+    else:
+        msg = f"No projects were confirmed; {len(attention)} need attention ({', '.join(str(x) for x in attention)})."
+    return bool(confirmed), json.dumps(
+        {"confirmed": confirmed, "needs_attention": attention, "projects": results, "message": msg},
+        indent=1,
+    )
 
 
 def made_project(name: str, ok: bool, text: str) -> str | None:
@@ -670,7 +755,9 @@ def hub_instructions(url: str, projects: list[dict[str, Any]] | str) -> str:
         "never the first one listed just because it is first. With exactly one project, use it. "
         "Then confirm it: before your first change to a project (writing, deleting or running anything in it), "
         "tell the user its name, id and workbench link, ask whether that is the project they mean, and once they "
-        "say yes call `confirm_project` with it. Until then every change there is refused with CONFIRM_PROJECT, "
+        "say yes call `confirm_project` with it (or, when the user wants to work across a specific set of projects, "
+        "show all of their names, ids and links together, let them narrow the list, and call `confirm_projects` "
+        "with only the explicit ids they approved). Until then every change there is refused with CONFIRM_PROJECT, "
         "and reading is not. "
         "When the user asks, create_project makes a project and fork_project copies one's code into a new one; "
         "export_project gives a link to a project's export, for create_project's from_export on another hub or a "
@@ -1152,6 +1239,31 @@ class HubBackend(_Relay):
                     return entry
                 self.confirmed.confirm("", entry["id"])
                 return True, confirm_answer(entry, f"{self.url}/p/{entry['id']}/")
+            if name == "confirm_projects":
+                requested, err = parse_confirm_projects(args.get("projects"))
+                if err is not None or requested is None:
+                    return False, err or "projects must be a non-empty list"
+                listing = await self._projects()
+                if isinstance(listing, ToolResult):
+                    return listing
+                by_id = {p["id"]: p for p in listing.get("projects", []) if isinstance(p.get("id"), str)}
+                results: list[dict[str, Any]] = []
+                for pid in requested:
+                    reason = invalid_project_reason(pid)
+                    if reason is not None:
+                        results.append({"id": pid, "status": "invalid", "error": reason})
+                        continue
+                    entry = by_id.get(pid)
+                    if entry is None:
+                        results.append({
+                            "id": pid,
+                            "status": "missing",
+                            "error": f"no project {pid} on this hub: list_projects shows them",
+                        })
+                        continue
+                    self.confirmed.confirm("", pid)
+                    results.append({"status": "confirmed", **_confirm_entry(entry, f"{self.url}/p/{pid}/")})
+                return confirm_projects_answer(results)
             if name == "version":  # the hub's and this machine's
                 return await relay_version(await self._hub_about(), self.url, args)
             if name in PROJECT_FREE:  # the docs of this install, which may be a different version than the hub
