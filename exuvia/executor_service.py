@@ -268,6 +268,9 @@ def create_executor_app() -> FastAPI:
             env = {envvars.check_name(str(k)): envvars.check_value(v) for k, v in env.items()}
         except EnvError as e:
             raise HTTPException(400, f"bad env: {e}") from e
+        run_identity = spec.get("run_identity")
+        if run_identity is not None and not isinstance(run_identity, dict):
+            raise HTTPException(400, "bad run_identity")
         rd.mkdir(parents=True, exist_ok=True)
         req = ExecRequest(
             run_id=run_id,
@@ -282,6 +285,7 @@ def create_executor_app() -> FastAPI:
             partition_by=spec.get("partition_by") if isinstance(spec.get("partition_by"), str) else None,
             partitions=[str(v) for v in spec.get("partitions") or []],
             state=spec.get("state") if isinstance(spec.get("state"), dict) else {},
+            run_identity=run_identity,
             timeout=_timeout(spec.get("timeout")),
         )
         loop = asyncio.get_running_loop()

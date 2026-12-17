@@ -32,7 +32,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from . import envvars, filestamp, locks
+from . import delegation, envvars, filestamp, locks, run_identity
 from .artifacts import artifact_store
 from .db import HUB_STORES, database_url, shared_database
 from .pool import WarmPool
@@ -46,6 +46,8 @@ DB_REL = ".exuvia/exuvia.db"
 PACKAGES_REL = ".exuvia/packages/"
 # A project's own secrets key (envvars.Keyring), when the server has none.
 SECRETS_KEY_REL = f".exuvia/{envvars.KEY_FILE}"
+# A project's run-identity signing key (run_identity.py): never exported.
+RUN_IDENTITY_KEY_REL = f".exuvia/{run_identity.KEY_FILENAME}"
 # Parts extracted from multi-output artifacts (node_outputs.part_file): a cache.
 PARTS_REL = ".exuvia/parts/"
 # Rows a partitioned node's run returned, until they are committed (node_outputs._staging).
@@ -130,6 +132,9 @@ class Hub:
         # Each person's own mirror of the projects they pick (mirrors.py; set
         # by create_hub_app unless EXUVIA_MIRRORS=off).
         self.mirrors: Any = None
+        # Short-lived ES256 run-identity assertion issuer (run_identity.py; set
+        # by create_hub_app when EXUVIA_RUN_IDENTITY_AUDIENCES is configured).
+        self.run_identity: Any = None
         self.keyring = envvars.Keyring(self.root / ".exuvia")
         # Projects whose code is managed outside the hub (locks.py).
         self.locks = locks.from_env()
@@ -268,6 +273,11 @@ class Hub:
                     ws.connection = lambda name, pid=project_id: self.resources.connection(pid, name, self.keyring)
                     ws.resources = self.resources
                     ws.source_pool = self.source_pool
+                if self.users is not None:
+                    ws.user_lookup = self.users.get
+                    ws.user_role = lambda user, pid=project_id: delegation.fresh_user_role(self, pid, user)
+                ws.visibility_info = lambda uid=None, pid=project_id: delegation.hub_visibility(self, pid, uid)
+                ws.run_identity = self.run_identity
                 if self.backup is not None or self.mirrors is not None:
                     ws.code_saved = lambda pid=project_id: self.code_saved(pid)
                 try:
@@ -908,6 +918,8 @@ class Hub:
                         continue  # a run in progress: its rows are committed, or dropped, when it ends
                     if posix == SECRETS_KEY_REL and own_key_stays:
                         continue  # the server's EXUVIA_SECRETS_KEY encrypts: the archive holds no key
+                    if posix == RUN_IDENTITY_KEY_REL:
+                        continue  # signing keys never leave the hub or enter exports
                     if rel.name.endswith((".tmp", ".part")):
                         continue  # half-written artifacts
                     if posix in stored:

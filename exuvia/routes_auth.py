@@ -25,7 +25,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
-from . import about as about_mod, auth, dataapi, hosting, oidc, transfer
+from . import about as about_mod, auth, dataapi, hosting, oidc, run_identity, transfer
 from .apphosts import NAME as APP_NAME, apps_config
 from .mirrors import enabled as mirrors_enabled
 from .routes_apps import APP_SCOPE
@@ -45,6 +45,11 @@ class TokenReq(BaseModel):
 class LinkReq(BaseModel):
     claim: str  # an OIDC claim: preferred_username, windows_username, ...
     value: str  # the value it will have on the person's first OIDC sign-in
+
+
+class VerifyIdentityReq(BaseModel):
+    token: str
+    audience: str
 
 
 # A hub project's API; its workbench page (/p/<id>/) is not API.
@@ -170,7 +175,8 @@ def _render_scope(request: Request) -> bool:
 
 
 def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve", sharing: Any = None,
-                    render_passes: auth.RenderPasses | None = None) -> None:
+                    render_passes: auth.RenderPasses | None = None,
+                    run_identity_issuer: Any = None) -> None:
     """CORS, who is signed in (EXUVIA_AUTH) and the optional shared-secret
     auth, for both app shapes. ``users`` is the user list each sign-in is
     recorded in (None when nobody signs in: EXUVIA_AUTH=token). ``command``
@@ -209,8 +215,39 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
         this server adds (hosting.py): a ``home`` link, project ``actions``
         and whether ``project_ids`` are ``chosen`` or ``generated``."""
         ident = auth.current()
-        return {"auth": method, "user": ident.as_dict() if ident else None, "tokens": tokens, "mirrors": mirrors,
-                "host": hosting.described()}
+        return {
+            "auth": method,
+            "user": ident.as_dict() if ident else None,
+            "tokens": tokens,
+            "mirrors": mirrors,
+            "host": hosting.described(),
+            "run_identity": run_identity_issuer.describe() if run_identity_issuer is not None else {"enabled": False},
+        }
+
+    @app.get(run_identity.JWKS_WELL_KNOWN_PATH)
+    @app.get(run_identity.JWKS_API_PATH)
+    def identity_jwks() -> dict[str, Any]:
+        """Public JWK Set for external services verifying signed run-identity
+        assertions (run_identity.py). Never exposes private keys."""
+        if run_identity_issuer is None:
+            raise HTTPException(404, "run identity assertions are not enabled on this server")
+        return run_identity_issuer.jwks()
+
+    @app.post(run_identity.VERIFY_PATH)
+    def identity_verify(body: VerifyIdentityReq) -> dict[str, Any]:
+        """Verify a signed run-identity assertion for ``audience`` and check
+        that the named user is still enabled."""
+        if run_identity_issuer is None:
+            raise HTTPException(404, "run identity assertions are not enabled on this server")
+        try:
+            claims = run_identity_issuer.verify(body.token, audience=body.audience)
+        except run_identity.TokenVerificationError as e:
+            raise HTTPException(401, str(e)) from None
+        if users is not None:
+            u = users.get(claims["sub"])
+            if u is None or u.disabled:
+                raise HTTPException(401, "user is disabled or no longer exists")
+        return {"valid": True, "claims": claims}
 
     def token_owner() -> tuple[UserStore, str]:
         """The user list and the signed-in person's id, for managing their own
@@ -452,6 +489,8 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
     async def require_auth(request: Request, call_next: Callable[[Request], Awaitable[Any]]):
         path = request.url.path
         if path == "/healthz":  # liveness: no auth
+            return await call_next(request)
+        if path in run_identity.PUBLIC_PATHS:  # public JWKS and signed-assertion verify (run_identity.py)
             return await call_next(request)
         if oidc_cfg is not None and path in oidc.PATHS:  # the sign-in itself (_oidc_routes)
             return await call_next(request)

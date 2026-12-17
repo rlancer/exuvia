@@ -34,7 +34,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import _STARTED, __version__, auth, dataapi, hosting, locks, mcp_http, presence, serving
+from . import _STARTED, __version__, auth, dataapi, delegation, hosting, locks, mcp_http, presence, run_identity, serving
 from .activity import ActivityStore
 from .apphosts import AppStore, apps_config
 from .backup import Backup, BackupStore
@@ -321,6 +321,11 @@ def create_app(root: str | Path) -> FastAPI:
     app = FastAPI(title="exuvia", lifespan=lifespan)
     # One project: the user list lives in its database (or the shared one).
     users = open_users(ws.store.db) if auth.identifies_people() else None
+    issuer = run_identity.from_env(ws.project.state_dir)
+    if users is not None:
+        ws.user_lookup = users.get
+    ws.visibility_info = lambda _uid=None: delegation.default_visibility(identifies_people=users is not None)
+    ws.run_identity = issuer
     # With any auth on (a sign-in proxy, OIDC, an API token), the headless
     # browser drawing a view (render.py) gets a pass of its own per picture
     # (auth.RenderPasses, mail.render_access): the view's page and its reads,
@@ -329,7 +334,7 @@ def create_app(root: str | Path) -> FastAPI:
     passes = auth.RenderPasses() if auth.identifies_people() or os.environ.get("EXUVIA_API_TOKEN") else None
     if passes is not None:
         ws.render_access = passes.issue
-    _install_common(app, users, render_passes=passes)
+    _install_common(app, users, render_passes=passes, run_identity_issuer=issuer)
     ws.runners = Broker()
     # Whoever gets in can change this one project, and so take its runs.
     _runner_routes(app, ws.runners, lambda _project: True, _operator_or_admin)
@@ -502,8 +507,9 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
             yield
         await hub.close()
 
+    hub.run_identity = run_identity.from_env(hub.root / ".exuvia")
     app = FastAPI(title="exuvia hub", lifespan=lifespan)
-    _install_common(app, hub.users, "hub", hub.sharing)
+    _install_common(app, hub.users, "hub", hub.sharing, run_identity_issuer=hub.run_identity)
     app.state.hub = hub
     hub.app = app  # the hub's MCP calls its API in process (mcp_http.HubLocalBackend)
     hub.mcp =_open_agent_mcp(hub.root / HUB_USERS_DB, hub.users)

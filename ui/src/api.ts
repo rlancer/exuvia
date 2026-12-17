@@ -39,7 +39,41 @@ export interface RunRow {
   artifact_id?: string | null;
   /** The signed-in person who started it, or whose run cascaded into it. */
   started_by?: string | null;
+  /** Delegated schedule: the person who authorized the scheduled run (separate from trigger). */
+  authorized_by?: string | null;
+  /** Delegated schedule: the authorizing user's stable hub ID. */
+  authorized_by_user?: string | null;
 }
+
+/** Who can view a project's saved outputs, for delegated schedule warnings (#576). */
+export type ScheduleVisibility = {
+  shared: boolean;
+  general: string;
+  owner: { id: string; name: string; email: string | null } | null;
+  members: { principal: string; id: string | null; name: string; email: string | null; role: string }[];
+  active_links: number;
+  group: { id: string; name: string; shared: boolean } | null;
+  summary: string;
+  warning: string | null;
+};
+
+/** Optional delegated schedule authorization for one scheduled node (#576). */
+export type ScheduleAuthorization = {
+  node: string;
+  status: "none" | "active" | "paused";
+  reason: "revoked" | "user_disabled" | "access_lost" | "code_changed" | null;
+  message: string | null;
+  reauthorize_hint: string | null;
+  authorized_by: { id: string; name: string; email: string | null } | null;
+  authorized_at: number | null;
+  revoked_at: number | null;
+  revoked_by: string | null;
+  approved_code_hash: string | null;
+  current_code_hash: string;
+  covered_files: string[];
+  changed_files: string[];
+  visibility: ScheduleVisibility;
+};
 
 /** One scheduled node in `GET /api/schedule`; times are Unix seconds. */
 export type ScheduleRow = {
@@ -58,6 +92,8 @@ export type ScheduleRow = {
   cascades: string[];
   state: State | null;
   parse_error: string | null;
+  /** Optional delegated identity authorization for this scheduled node. */
+  authorization?: ScheduleAuthorization;
 };
 
 /** A live node in `GET /api/schedule`: it runs when a view that depends on it opens. */
@@ -75,6 +111,10 @@ export interface ScheduleState {
   /** The clock crons are read on; null is the server's local time. */
   timezone: string | null;
   scheduler: "internal" | "external";
+  /** True when the server identifies signed-in users and supports delegated schedules. */
+  can_authorize?: boolean;
+  /** True when external-service run identity assertions are enabled on the hub. */
+  run_identity_enabled?: boolean;
   nodes: ScheduleRow[];
   live: LiveRow[];
 }
@@ -1002,6 +1042,11 @@ export const api = {
   storage: () => req<StorageState>("GET", "/api/storage"),
   verifyStorage: () => req<StorageVerifyResult>("POST", "/api/storage/verify"),
   pause: (name: string, paused: boolean) => req("POST", `/api/nodes/${name}/schedule`, { paused }),
+  scheduleAuth: (name: string) => req<ScheduleAuthorization>("GET", `/api/nodes/${encodeURIComponent(name)}/schedule/authorization`),
+  authorizeSchedule: (name: string, codeHash?: string) =>
+    req<ScheduleAuthorization>("POST", `/api/nodes/${encodeURIComponent(name)}/schedule/authorization`, codeHash ? { code_hash: codeHash } : {}),
+  revokeScheduleAuth: (name: string, clear = false) =>
+    req<ScheduleAuthorization>("DELETE", `/api/nodes/${encodeURIComponent(name)}/schedule/authorization${clear ? "?clear=true" : ""}`),
   data: (name: string, limit = 200, part?: string) => nodeData(name, limit, part),
   /** `limit` rows of a table output from row `offset` on, of the run `runId` made (so pages of one output agree). */
   rows: async (name: string, o: { offset: number; limit: number; part?: string; runId?: string }) =>
