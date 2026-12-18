@@ -145,10 +145,32 @@ def test_a_project_stopping_leaves_the_shared_runners_and_the_hub_closing_ends_t
         assert not hub.pool._closed
         await hub.close()
         assert hub.pool._closed
-        for p in warm:
-            p.wait(10)  # killed
+        assert all(p.returncode is not None for p in warm)
 
     asyncio.run(go())
+
+
+def test_closing_a_pool_waits_for_a_runner_still_starting(tmp_path, monkeypatch):
+    pool = pool_mod.WarmPool(tmp_path, 0)
+    pool.size = 1
+    starting = threading.Event()
+    runners = []
+
+    def spawn():
+        starting.set()
+        wait_for(lambda: pool._closed)
+        runners.append(subprocess.Popen(
+            [sys.executable, "-c", "import sys; sys.stdin.read()"], cwd=tmp_path,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True,
+        ))
+        return runners[0]
+
+    monkeypatch.setattr(pool, "_spawn", spawn)
+    pool.start()
+    assert starting.wait(10)
+    pool.close()
+    assert len(runners) == 1 and runners[0].returncode is not None
+    assert runners[0].stdin.closed and runners[0].stdout.closed
 
 
 def test_a_burst_of_takes_refills_the_pool_to_its_size_not_beyond(tmp_path, monkeypatch):

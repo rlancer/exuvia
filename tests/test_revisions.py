@@ -52,6 +52,23 @@ def backend(request, tmp_path, monkeypatch):
     close_shared()
 
 
+def test_project_app_releases_only_its_own_database(backend, tmp_path):
+    root = tmp_path / "p"
+    app = create_app(root)
+    db = app.state.ws.store.db
+    for _ in range(2):  # the same app can start another lifespan
+        with TestClient(app) as client:
+            assert client.get("/api/project").status_code == 200
+            assert db.query("select 1 as n") == [{"n": 1}]
+        if backend == "sqlite-project":
+            with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+                db.query("select 1")
+        else:
+            assert db.query("select 1 as n") == [{"n": 1}]
+    if backend == "sqlite-project":
+        (root / ".exuvia" / "exuvia.db").unlink()  # an open handle prevents this on Windows
+
+
 def write(ws: Workspace, name: str, source: str, origin: str = "api") -> None:
     with acting_as(origin):
         ws.project.write_node(name, source, "python")

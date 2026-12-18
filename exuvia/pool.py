@@ -106,7 +106,7 @@ class WarmPool:
         # One thread refills at a time: with one per take(), a burst of
         # takes from many projects each saw the pool short and each started
         # a runner, leaving far more than ``size`` idle afterwards.
-        self._refilling = False
+        self._refilling: threading.Thread | None = None
 
     def _spawn(self) -> subprocess.Popen[bytes]:
         env = {**node_environ(), "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}
@@ -132,26 +132,22 @@ class WarmPool:
                 with self._lock:
                     self._idle = [p for p in self._idle if p.poll() is None]
                     if self._closed or len(self._idle) >= self.size:
-                        self._refilling = False
+                        self._refilling = None
                         return
                 proc = self._spawn()
                 with self._lock:
-                    if self._closed:
-                        kill(proc)
-                        self._refilling = False
-                        return
                     self._idle.append(proc)
         except BaseException:
             with self._lock:
-                self._refilling = False
+                self._refilling = None
             raise
 
     def _start_refill(self) -> None:
         with self._lock:
             if self._refilling or self._closed or not self.size:
                 return
-            self._refilling = True
-        threading.Thread(target=self._refill, daemon=True).start()
+            self._refilling = threading.Thread(target=self._refill, daemon=True)
+            self._refilling.start()
 
     def start(self) -> None:
         self._start_refill()
@@ -176,6 +172,16 @@ class WarmPool:
     def close(self) -> None:
         with self._lock:
             self._closed = True
+            refill = self._refilling
+        # Let a refill finish adding the runner it may already be starting.
+        if refill is not None:
+            refill.join()
+        with self._lock:
             idle, self._idle = self._idle, []
         for p in idle:
             kill(p)
+        # On Windows wait() can return when the venv launcher exits but
+        # Python still holds the project directory. Close stdin and wait
+        # for the runner's end of the output pipe to close too.
+        for p in idle:
+            p.communicate()
