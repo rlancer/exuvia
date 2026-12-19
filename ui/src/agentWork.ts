@@ -61,6 +61,7 @@ function verb(tool: string): string {
     screenshot_view: "Looking at",
     interact_view: "Trying out",
     request_secret: "Asking for the secret",
+    request_env: "Proposing a change to a variable",
     restore_revision: "Restoring",
     docs: "Reading the docs",
     version: "Checking the version",

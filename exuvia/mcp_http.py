@@ -52,8 +52,7 @@ from .mcp_server import (
     needs_confirm,
     parse_confirm_projects,
     project_free,
-    resource_links,
-    secret_request_links,
+    request_links,
     tool_result,
     unconfirmed,
 )
@@ -110,7 +109,7 @@ class ProjectBackend(Backend):
         return [t for t in _tool_defs() if _may(role, t["name"]) and agent.may_call(t["name"])]
 
     async def call_tool(self, name: str, args: dict[str, Any]) -> tuple[bool, str]:
-        from .agent import _SPECS, RESOURCE_TOOLS
+        from .agent import _SPECS
 
         if name not in _SPECS:
             return False, f"unknown tool: {name}"
@@ -120,11 +119,9 @@ class ProjectBackend(Backend):
         ok, text, extra = await _ctx.get().agent.call_tool(name, args, ORIGIN)
         if extra.get("images"):
             return tool_result(ok, text, extra)
-        if ok and name == "request_secret":
+        if ok:
             base = _workbench.get()
-            text = secret_request_links(text, base, f"--url {base}")
-        elif ok and name in RESOURCE_TOOLS:
-            text = resource_links(text, _workbench.get())
+            text = request_links(name, text, base, f"--url {base}")
         return ok, text
 
 
@@ -219,7 +216,7 @@ class HubLocalBackend(Backend):
 
     async def call_tool(self, name: str, args: dict[str, Any]) -> tuple[bool, str]:
         from . import auth
-        from .agent import _SPECS, RESOURCE_TOOLS
+        from .agent import _SPECS
 
         who = auth.current_id() or ""
         if name == "list_projects":
@@ -306,11 +303,9 @@ class HubLocalBackend(Backend):
         ok, text, extra = await ctx.agent.call_tool(name, args, ORIGIN)
         if extra.get("images"):
             return tool_result(ok, text, extra)
-        if ok and name == "request_secret":
+        if ok:
             base = f"{_base_url.get()}/p/{project}"
-            text = secret_request_links(text, base, f"--url {base}")
-        elif ok and name in RESOURCE_TOOLS:
-            text = resource_links(text, f"{_base_url.get()}/p/{project}")
+            text = request_links(name, text, base, f"--url {base}")
         return ok, text
 
 

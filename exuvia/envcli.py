@@ -274,3 +274,7 @@ def print_state(state: dict[str, Any], where: str) -> None:
     for r in state.get("requests", []):
         why = f": {r['reason']}" if r.get("reason") else ""
         print(f"waiting to be set: {r['name']}{why}  (exuvia env set {r['name']} ...)")
+    for c in state.get("changes", []):
+        why = f": {c['reason']}" if c.get("reason") else ""
+        was = "unset" if c.get("current") is None else repr(c["current"])
+        print(f"waiting for approval: {c['name']} {was} -> {c['value']!r}{why}  (approve it in the workbench)")

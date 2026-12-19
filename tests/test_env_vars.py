@@ -189,7 +189,7 @@ def test_redactor():
 
 def test_the_api_never_sends_a_secret_back(tmp_path):
     with TestClient(create_app(tmp_path)) as c:
-        assert c.get("/api/env").json() == {"variables": [], "requests": [], "group": None, "inherited": []}
+        assert c.get("/api/env").json() == {"variables": [], "requests": [], "changes": [], "group": None, "inherited": []}
         r = c.put("/api/env/FRED_API_KEY", json={"value": "fred-secret-123", "secret": True})
         assert r.status_code == 200 and "fred-secret-123" not in r.text
         c.put("/api/env/REGION", json={"value": "eu", "secret": False})
@@ -441,3 +441,90 @@ def test_the_agent_asks_for_a_secret_by_name_only(tmp_path):
     ws.env.set("THIRD", "set-elsewhere-1", True)  # as `exuvia env set <dir>` does
     assert ws.env_state()["requests"] == []
     assert "request_secret" not in READ_TOOLS  # a viewer cannot ask
+
+
+# -- request_env: the agent proposes a plain value, the person approves it ---------------
+
+def test_the_agent_proposes_a_plain_change_and_nothing_changes_until_approved(tmp_path):
+    """#607: request_env is request_secret's twin for a plain setting: the
+    proposal shows the value now and the one proposed, and only a person's
+    approval sets it; the agent learns the answer by asking again."""
+    ws = Workspace(tmp_path)
+    agent = Agent(ws)
+    ws.set_env_var("AUTO_PUBLISH_ENABLED", "false", secret=False)
+
+    def call(name, args):
+        async def go():
+            ws.bus.bind(asyncio.get_running_loop())
+            return await agent.call_tool(name, args)
+
+        return asyncio.run(go())
+
+    def ask(value="true", reason="publish the daily video"):
+        ok, text, _ = call("request_env", {"name": "AUTO_PUBLISH_ENABLED", "value": value, "reason": reason})
+        assert ok, text
+        return json.loads(text)
+
+    res = ask()
+    assert (res["status"], res["current"], res["value"]) == ("pending", "false", "true")
+    assert "Nothing changes until the user approves" in res["message"]
+    [change] = ws.env_state()["changes"]
+    assert {k: change[k] for k in ("name", "value", "current", "reason", "origin")} == {
+        "name": "AUTO_PUBLISH_ENABLED", "value": "true", "current": "false",
+        "reason": "publish the daily video", "origin": "agent",
+    }
+    assert ws.effective_env()[0]["value"] == "false"  # not changed by asking
+    assert ask()["status"] == "pending" and len(ws.env_state()["changes"]) == 1
+    # Approving the value shown sets it, plain; a stale value is refused.
+    with pytest.raises(EnvError, match="changed"):
+        ws.approve_env_change("AUTO_PUBLISH_ENABLED", "yes")
+    ws.approve_env_change("AUTO_PUBLISH_ENABLED", "true")
+    [var] = ws.env_vars()
+    assert (var["value"], var["secret"]) == ("true", False) and ws.env_state()["changes"] == []
+    res = ask()
+    assert res["status"] == "approved" and "approved" in res["message"]
+    assert ask()["status"] == "set"  # the answer is reported once
+    with pytest.raises(KeyError):
+        ws.approve_env_change("AUTO_PUBLISH_ENABLED", "true")
+    # Declined: reported to the next ask of the same value, which proposes nothing.
+    assert ask("false", "pause it")["status"] == "pending"
+    ws.decline_env_change("AUTO_PUBLISH_ENABLED")
+    res = ask("false", "pause it")
+    assert res["status"] == "declined" and "Don't ask again" in res["message"]
+    assert ws.env_state()["changes"] == [] and ws.env_vars()[0]["value"] == "true"
+    # A variable that is not set yet can be proposed; setting it by hand answers it.
+    ok, text, _ = call("request_env", {"name": "REGION", "value": "eu-west-1", "reason": "x"})
+    assert ok and json.loads(text)["current"] is None
+    ws.set_env_var("REGION", "eu-west-1", secret=False)
+    assert ws.env_state()["changes"] == []
+    # A secret is refused (its value would show), as are an empty value and exuvia's own names.
+    ws.set_env_var("FRED_API_KEY", "fred-secret-123", secret=True)
+    ok, text, _ = call("request_env", {"name": "FRED_API_KEY", "value": "x", "reason": "x"})
+    assert not ok and "request_secret" in text and "fred-secret" not in text
+    ok, text, _ = call("request_env", {"name": "REGION", "value": "  ", "reason": "x"})
+    assert not ok
+    ok, text, _ = call("request_env", {"name": "EXUVIA_API_TOKEN", "value": "x", "reason": "x"})
+    assert not ok and "exuvia's own" in text
+    # A proposal whose variable becomes a secret meanwhile no longer waits.
+    ask("maybe")
+    ws.set_env_var("AUTO_PUBLISH_ENABLED", "hidden-1", secret=True)
+    assert ws.env_state()["changes"] == []
+    assert "request_env" not in READ_TOOLS  # a viewer cannot propose
+
+
+def test_a_proposed_change_is_approved_or_declined_over_the_api(tmp_path):
+    with TestClient(create_app(tmp_path)) as c:
+        c.put("/api/env/AUTO_PUBLISH_ENABLED", json={"value": "false", "secret": False})
+        asked = c.post("/api/tools/request_env", json={"name": "AUTO_PUBLISH_ENABLED", "value": "true", "reason": "go"}).json()
+        assert asked["ok"] and json.loads(asked["text"])["status"] == "pending"
+        [change] = c.get("/api/env").json()["changes"]
+        assert (change["current"], change["value"]) == ("false", "true")
+        assert c.post("/api/env/changes/AUTO_PUBLISH_ENABLED", json={"value": "other"}).status_code == 409
+        assert c.post("/api/env/changes/NOPE", json={"value": "x"}).status_code == 404
+        state = c.post("/api/env/changes/AUTO_PUBLISH_ENABLED", json={"value": "true"}).json()
+        assert state["changes"] == [] and state["variables"][0]["value"] == "true"
+        c.post("/api/tools/request_env", json={"name": "AUTO_PUBLISH_ENABLED", "value": "false", "reason": "stop"})
+        state = c.delete("/api/env/changes/AUTO_PUBLISH_ENABLED").json()
+        assert state["changes"] == [] and state["variables"][0]["value"] == "true"
+        asked = c.post("/api/tools/request_env", json={"name": "AUTO_PUBLISH_ENABLED", "value": "false", "reason": "stop"}).json()
+        assert json.loads(asked["text"])["status"] == "declined"

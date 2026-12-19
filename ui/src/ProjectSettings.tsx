@@ -11,7 +11,7 @@ import { List, ListItem } from "@astryxdesign/core/List";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { api, type EnvState, type GraphNode, type PackagesState, type StorageState } from "./api";
-import { asker, requestTitle } from "./EnvDialog";
+import { asker, EnvChangeBanner, requestTitle } from "./EnvDialog";
 import { ProjectIntegrationsSection } from "./Integrations";
 import { STATUS } from "./PackagesDialog";
 import { places } from "./Storage";
@@ -170,11 +170,17 @@ function EnvSection({ env, onEnv, onManage }: { env: EnvState | null; onEnv: (s:
       .then(onEnv, failed("Couldn't dismiss the request"))
       .finally(() => setBusy(null));
   };
+  const answer = (key: string, call: () => Promise<EnvState>) => {
+    setBusy(key);
+    call()
+      .then(onEnv, failed("Couldn't answer the proposed change"))
+      .finally(() => setBusy(null));
+  };
   const vars = env?.variables ?? [];
   const inherited = (env?.inherited ?? []).filter(
     (v) => !v.overridden && !(v.source === "hub" && v.integration),
   ).length;
-  const waiting = env?.requests.length ?? 0;
+  const waiting = (env?.requests.length ?? 0) + (env?.changes?.length ?? 0);
   return (
     <Collapsible
       xstyle={styles.section}
@@ -193,6 +199,15 @@ function EnvSection({ env, onEnv, onManage }: { env: EnvState | null; onEnv: (s:
                 <Button size="sm" variant="ghost" label="Dismiss" isDisabled={busy !== null} isLoading={busy === r.name} onClick={() => dismiss(r.name)} />
               </HStack>
             }
+          />
+        ))}
+        {env?.changes?.map((c) => (
+          <EnvChangeBanner
+            key={c.name}
+            change={c}
+            busy={busy}
+            onApprove={() => answer(`approve${c.name}`, () => api.approveEnvChange(c.name, c.value))}
+            onDecline={() => answer(`decline${c.name}`, () => api.declineEnvChange(c.name))}
           />
         ))}
         {vars.length > 0 ? (

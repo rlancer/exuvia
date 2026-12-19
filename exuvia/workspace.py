@@ -146,6 +146,11 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         self.env = envvars.Env(self.store, self.keyring)
         # Variables someone asked a person to set (request_secret), by name.
         self._env_requests: dict[str, dict[str, Any]] = {}
+        # Changes to a plain variable someone proposed for a person to
+        # approve (request_env), by name, and the person's last answer to
+        # each, for the next request_env of the same value to report.
+        self._env_changes: dict[str, dict[str, Any]] = {}
+        self._env_answers: dict[str, dict[str, Any]] = {}
         # On a hub: the variables the project's group gives it (groups.py),
         # as ``{"group": {id, name}, "rows": [decrypted rows]}``, or None
         # outside a group. Set by Hub.get; read for every run.
@@ -605,8 +610,28 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             self._env_requests.pop(name, None)
         return {
             "variables": variables, "requests": list(self._env_requests.values()),
+            "changes": self._pending_env_changes(),
             "group": group, "inherited": inherited,
         }
+
+    def _pending_env_changes(self) -> list[dict[str, Any]]:
+        """The proposed changes still waiting (request_env), each with the
+        variable's value now (``current``, None when it is not set, and
+        ``source`` when it comes from the group or the hub). One whose
+        variable got the proposed value meanwhile, or became a secret, no
+        longer waits."""
+        have = {v["name"]: v for v in self.effective_env()}
+        out = []
+        for name, c in list(self._env_changes.items()):
+            now = have.get(name)
+            if now is not None and (now["secret"] or now["value"] == c["value"]):
+                self._env_changes.pop(name, None)
+                continue
+            row = {**c, "current": now["value"] if now is not None else None}
+            if now is not None and now["source"] != "project":
+                row["source"] = now["source"]
+            out.append(row)
+        return out
 
     def set_env_var(self, name: str, value: str | None, secret: bool) -> list[dict[str, Any]]:
         """Add or change a variable (``envvars.Env.set``)."""
@@ -643,6 +668,78 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
 
     def dismiss_env_request(self, name: str) -> None:
         if self._env_requests.pop(name, None) is not None:
+            self.bus.publish({"type": "env"})
+
+    def propose_env_change(self, name: str, value: str, reason: str, origin: str) -> dict[str, Any]:
+        """Someone (the agent, an MCP client) proposes a new value for a
+        plain variable, for a person to approve in the workbench: nothing
+        changes until they do (approve_env_change). Answers with ``status``:
+        ``set`` (it already has that value), ``approved`` or ``declined``
+        (the person's answer to this same value, reported once), or
+        ``pending`` (it waits, with the value now as ``current``). Waits in
+        memory, like a request to set a secret. A secret, or a variable
+        that becomes one, is refused: its value would show."""
+        envvars.check_name(name)
+        value = envvars.normalize(envvars.check_value(value))
+        if not value:
+            raise envvars.EnvError("Give the value to propose; removing a variable is the user's to do.")
+        reason = " ".join((reason or "").split())[:300]
+        have = next((v for v in self.effective_env() if v["name"] == name), None)
+        if have is not None and have["secret"]:
+            raise envvars.EnvError(
+                f"{name} is a secret: request_env is for plain settings, whose value is shown. "
+                "For a secret, call request_secret."
+            )
+        current = have["value"] if have is not None else None
+        out: dict[str, Any] = {"name": name, "value": value, "current": current}
+        if have is not None and have["source"] != "project":
+            out["source"] = have["source"]
+        answer = self._env_answers.get(name)
+        if answer is not None and answer["value"] == value:
+            self._env_answers.pop(name, None)
+            if answer["status"] == "declined" or current == value:
+                self._env_changes.pop(name, None)
+                return {**out, "status": answer["status"], **({"by": answer["by"]} if answer.get("by") else {})}
+        if current == value:
+            self._env_changes.pop(name, None)
+            return {**out, "status": "set"}
+        waiting = self._env_changes.get(name)
+        if waiting is None and len(self._env_changes) >= envvars.MAX_VARIABLES:
+            raise envvars.EnvError("Too many variable changes are already waiting for the user.")
+        if waiting is None or waiting["value"] != value or waiting["reason"] != reason:
+            self._env_changes[name] = {"name": name, "value": value, "reason": reason, "origin": origin, "at": time.time()}
+            self._env_answers.pop(name, None)
+            self.bus.publish({"type": "env"})
+        return {**out, "status": "pending", "reason": reason}
+
+    def approve_env_change(self, name: str, value: str) -> None:
+        """A person approves the proposed change to ``name``: it is set,
+        plain, to the proposed value. ``value`` is the one they were shown;
+        if the proposal changed since, nothing is set (KeyError when there
+        is none, EnvError when it differs)."""
+        waiting = self._env_changes.get(name)
+        if waiting is None:
+            raise KeyError(name)
+        if waiting["value"] != value:
+            raise envvars.EnvError(f"The proposed value for {name} changed: look at it again before you approve.")
+        have = next((v for v in self.effective_env() if v["name"] == name), None)
+        if have is not None and have["secret"]:
+            self._env_changes.pop(name, None)
+            raise envvars.EnvError(f"{name} is a secret now: change it in the list instead.")
+        self.env.set(name, value, False, auth.current_id())
+        self._env_changes.pop(name, None)
+        self._env_requests.pop(name, None)
+        self._env_answers[name] = {"status": "approved", "value": value, "by": auth.current_id(), "at": time.time()}
+        self.bus.publish({"type": "env"})
+
+    def decline_env_change(self, name: str) -> None:
+        """A person turns down the proposed change to ``name``: the next
+        request_env of the same value is told so."""
+        waiting = self._env_changes.pop(name, None)
+        if waiting is not None:
+            self._env_answers[name] = {
+                "status": "declined", "value": waiting["value"], "by": auth.current_id(), "at": time.time(),
+            }
             self.bus.publish({"type": "env"})
 
     def set_settings(self, *, name: str | None = None, timezone: str | None = None) -> None:
