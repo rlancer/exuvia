@@ -4457,6 +4457,15 @@ Packages and Environment) and let project nodes fetch data on their behalf:
   provider logins, keep credentials in a host gateway linked via
   `EXUVIA_ACTIONS` and verify runs with hub-signed run identity assertions
   below.
+- **Host-provided integrations (`EXUVIA_INTEGRATIONS`):** A host app running
+  Exuvia hubs for its users can also declare OAuth 2.0 integrations in the
+  `EXUVIA_INTEGRATIONS` environment variable as a JSON array of
+  `{"id", "name", "env_var", "config", "description"?, "client_secret"?}`
+  objects (with optional `${EXUVIA_*}` expansion in `client_secret` and
+  optional `config.refresh_skew` in seconds). Host-provided integrations appear
+  in every project's **Settings → Integrations** panel (marked read-only in
+  Admin) so project editors connect their own accounts per project without
+  manual Admin setup per hub.
 - **Encrypted per-project secrets and expiry handling.** Stored tokens are
   sealed with the hub keyring, exposed to the project's nodes and schedules as
   `os.environ[<env_var>]`, automatically redacted as `***` in logs and errors,
@@ -4597,6 +4606,7 @@ empty file, stops exuvia with an error.
 | `EXUVIA_TOKENS` | `on` | `off` = nobody makes agent tokens or data API keys, and those made before stop working |
 | `EXUVIA_HOME_URL` / `EXUVIA_HOME_LABEL` | — | a link back to the app hosting exuvia, in every page's top bar |
 | `EXUVIA_ACTIONS` | — | JSON list of the hosting app's links on each project (`label`, `url` with `{project}` and `{params}`, `description`, optional `handoff` for user-confirmed project identity handoffs in hub mode) |
+| `EXUVIA_INTEGRATIONS` | — | JSON list of host-provided OAuth 2.0 integrations (`id`, `name`, `env_var`, `config`, optional `description`, `client_secret` with `${EXUVIA_*}` expansion) available in every project's Settings → Integrations |
 | `EXUVIA_RUN_IDENTITY_AUDIENCES` | off | comma-separated audiences for opt-in ES256-signed per-attempt run identity assertions (`exuvia.identity_token(audience)`); see "Connecting external services" above |
 | `EXUVIA_RUN_IDENTITY_ISSUER` / `EXUVIA_RUN_IDENTITY_TTL` | `EXUVIA_PUBLIC_URL` or `exuvia` / `300` | JWT `iss` claim and lifetime in seconds (1–3600) for run identity assertions |
 | `EXUVIA_RUN_IDENTITY_KEY` / `EXUVIA_RUN_IDENTITY_KEY_FILE` | `.exuvia/run-identity.pem` | ECDSA P-256 PEM private key(s) used to sign run identity assertions (first signs, all public keys published in `/.well-known/jwks.json`) |

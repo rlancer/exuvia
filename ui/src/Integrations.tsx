@@ -122,6 +122,9 @@ function IntegrationForm({
     if (cfg.extra_auth_params && typeof cfg.extra_auth_params === "object") {
       config.extra_auth_params = cfg.extra_auth_params;
     }
+    if (typeof cfg.refresh_skew === "number" && Number.isFinite(cfg.refresh_skew)) {
+      config.refresh_skew = cfg.refresh_skew;
+    }
     onSave(() =>
       integrationApi.save(existing?.id, {
         id: existing ? existing.id : id.trim().toLowerCase(),
@@ -279,7 +282,7 @@ export function AdminIntegrations() {
                   <Text weight="medium">{it.name}</Text>
                   <Code>{it.env_var}</Code>
                   <Text type="supporting" color="secondary">
-                    OAuth 2.0
+                    {it.managed ? "OAuth 2.0 · Managed by host" : "OAuth 2.0"}
                   </Text>
                 </HStack>
               }
@@ -293,8 +296,12 @@ export function AdminIntegrations() {
               endContent={
                 <HStack gap={1}>
                   <Button size="sm" label="Copy callback" variant="ghost" onClick={() => copyCallback(it.callback_url)} />
-                  <Button size="sm" label="Edit" isDisabled={busy} onClick={() => setEditing(it)} />
-                  <Button size="sm" label="Delete" variant="destructive" isDisabled={busy} onClick={() => setConfirmDelete(it)} />
+                  {!it.managed && (
+                    <>
+                      <Button size="sm" label="Edit" isDisabled={busy} onClick={() => setEditing(it)} />
+                      <Button size="sm" label="Delete" variant="destructive" isDisabled={busy} onClick={() => setConfirmDelete(it)} />
+                    </>
+                  )}
                 </HStack>
               }
             />

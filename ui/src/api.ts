@@ -1694,6 +1694,7 @@ export interface AdminIntegration {
   env_var: string;
   config: Record<string, unknown>;
   has_client_secret: boolean;
+  managed?: boolean;
   callback_url: string;
   connected_projects: number;
   connections: { project: string; account: string | null; expires_at: number | null; connected_at: number; connected_by: string | null }[];

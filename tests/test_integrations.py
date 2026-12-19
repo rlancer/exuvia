@@ -399,3 +399,236 @@ def test_oauth_db_flows_midflow_guards_fork_reseal_and_backup(tmp_path: Path, mo
         assert disc.status_code == 200
         assert disc.json()[0]["connected"] is False
         assert hub.integrations.secrets("p1", hub.keyring) == []
+
+
+def test_token_request_parts_rfc6749_auth_methods() -> None:
+    # Basic auth with client_secret: credentials ONLY in Basic header (no duplicate client_id in body)
+    headers, data = integrations._token_request_parts(
+        {"client_id": "my-client", "token_auth_method": "basic"},
+        "my-secret",
+        {"grant_type": "authorization_code", "code": "abc"},
+    )
+    assert headers["Authorization"] == "Basic " + base64.b64encode(b"my-client:my-secret").decode("ascii")
+    assert "client_id" not in data
+    assert "client_secret" not in data
+    assert data["grant_type"] == "authorization_code"
+
+    # POST body auth with client_secret: both client_id and client_secret in body, no Basic header
+    headers_post, data_post = integrations._token_request_parts(
+        {"client_id": "my-client", "token_auth_method": "post"},
+        "my-secret",
+        {"grant_type": "refresh_token", "refresh_token": "rt1"},
+    )
+    assert "Authorization" not in headers_post
+    assert data_post["client_id"] == "my-client"
+    assert data_post["client_secret"] == "my-secret"
+
+    # Public client (no client_secret): client_id in body, no Basic header
+    headers_pub, data_pub = integrations._token_request_parts(
+        {"client_id": "pub-client", "token_auth_method": "basic"},
+        None,
+        {"grant_type": "authorization_code", "code": "abc"},
+    )
+    assert "Authorization" not in headers_pub
+    assert data_pub["client_id"] == "pub-client"
+    assert "client_secret" not in data_pub
+
+
+def test_env_integrations_validation() -> None:
+    base = {
+        "id": "host-svc",
+        "name": "Host Service",
+        "env_var": "HOST_SVC_TOKEN",
+        "config": {
+            "authorize_url": "https://host.example.test/oauth/authorize",
+            "token_url": "https://host.example.test/oauth/token",
+            "client_id": "host-client",
+            "refresh_skew": 300,
+        },
+        "client_secret": "${EXUVIA_HOST_SVC_SECRET}",
+    }
+    parsed = integrations.env_integrations(
+        {
+            "EXUVIA_INTEGRATIONS": json.dumps([base]),
+            "EXUVIA_HOST_SVC_SECRET": "expanded-secret-val",
+        }
+    )
+    assert "host-svc" in parsed
+    assert parsed["host-svc"]["managed"] is True
+    assert parsed["host-svc"]["secret"] == "expanded-secret-val"
+    assert parsed["host-svc"]["config"]["refresh_skew"] == 300.0
+
+    # Non-EXUVIA_* variable reference rejected
+    with pytest.raises(SystemExit, match="EXUVIA_\\*"):
+        integrations.env_integrations(
+            {"EXUVIA_INTEGRATIONS": json.dumps([{**base, "client_secret": "${HOME}"}]), "HOME": "/tmp"}
+        )
+
+    # Unset EXUVIA_* variable rejected
+    with pytest.raises(SystemExit, match="is not set"):
+        integrations.env_integrations({"EXUVIA_INTEGRATIONS": json.dumps([base])})
+
+    # Duplicate ID rejected
+    with pytest.raises(SystemExit, match="duplicate"):
+        integrations.env_integrations(
+            {
+                "EXUVIA_INTEGRATIONS": json.dumps([base, base]),
+                "EXUVIA_HOST_SVC_SECRET": "s",
+            }
+        )
+
+    # Invalid refresh_skew rejected
+    bad_skew = {**base, "config": {**base["config"], "refresh_skew": 99999}}
+    with pytest.raises(SystemExit, match="refresh_skew"):
+        integrations.env_integrations(
+            {"EXUVIA_INTEGRATIONS": json.dumps([bad_skew]), "EXUVIA_HOST_SVC_SECRET": "s"}
+        )
+
+
+def test_host_provided_integration_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("EXUVIA_HOST_SVC_SECRET", "host-oauth-secret-xyz")
+    monkeypatch.setenv(
+        "EXUVIA_INTEGRATIONS",
+        json.dumps(
+            [
+                {
+                    "id": "broker",
+                    "name": "Host Brokerage",
+                    "description": "Read-only brokerage data via host OAuth.",
+                    "env_var": "BROKER_READ_TOKEN",
+                    "config": {
+                        "authorize_url": "https://broker.example.test/oauth/authorize",
+                        "token_url": "https://broker.example.test/oauth/token",
+                        "client_id": "broker-client",
+                        "scopes": "read",
+                        "pkce": True,
+                        "token_auth_method": "basic",
+                        "account_url": "https://broker.example.test/oauth/account",
+                        "account_field": "label",
+                        "refresh_skew": 300,
+                    },
+                    "client_secret": "${EXUVIA_HOST_SVC_SECRET}",
+                }
+            ]
+        ),
+    )
+
+    seen_calls: list[dict[str, Any]] = []
+    refresh_state = {"fail_wrapped": False}
+
+    def fake_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/oauth/token":
+            body = parse_qs(request.content.decode("utf-8"))
+            seen_calls.append({"headers": dict(request.headers), "body": body})
+            grant = body.get("grant_type", [""])[0]
+            if grant == "authorization_code":
+                return httpx.Response(
+                    200,
+                    json={
+                        "access_token": "broker_tok_v1_secret",
+                        "refresh_token": "broker_rt_v1",
+                        "expires_in": 1800,
+                    },
+                )
+            if grant == "refresh_token":
+                if refresh_state["fail_wrapped"]:
+                    return httpx.Response(
+                        400,
+                        json={
+                            "error": "unsupported_token_type",
+                            "error_description": '400 Bad Request: {"error":"invalid_grant","error_description":"expired"}',
+                        },
+                    )
+                return httpx.Response(
+                    200,
+                    json={
+                        "access_token": "broker_tok_v2_refreshed",
+                        "refresh_token": "broker_rt_v2",
+                        "expires_in": 1800,
+                    },
+                )
+        if request.url.path == "/oauth/account":
+            assert request.headers.get("authorization") == "Bearer broker_tok_v1_secret"
+            return httpx.Response(200, json={"label": "alice@broker.test"})
+        return httpx.Response(404)
+
+    mock_transport = httpx.MockTransport(fake_handler)
+    real_async_client = httpx.AsyncClient
+    real_sync_client = httpx.Client
+    monkeypatch.setattr(integrations.httpx, "AsyncClient", lambda *a, **kw: real_async_client(transport=mock_transport))
+    monkeypatch.setattr(integrations.httpx, "Client", lambda *a, **kw: real_sync_client(transport=mock_transport))
+
+    hub, client = _make_hub(tmp_path, monkeypatch)
+    with client:
+        assert client.get("/api/me", headers=ALICE).status_code == 200
+        assert client.get("/api/me", headers=BOB).status_code == 200
+
+        # Admin sees the host-managed integration without secret leakage, and cannot edit/delete/overwrite it
+        admin_items = client.get("/api/admin/integrations", headers=ALICE).json()
+        assert len(admin_items) == 1
+        assert admin_items[0]["id"] == "broker"
+        assert admin_items[0]["managed"] is True
+        assert admin_items[0]["has_client_secret"] is True
+        assert "host-oauth-secret-xyz" not in json.dumps(admin_items)
+
+        assert client.post("/api/admin/integrations", headers=ALICE, json=_oauth_payload("broker", env_var="X")).status_code == 409
+        assert client.put("/api/admin/integrations/broker", headers=ALICE, json=_oauth_payload("broker", env_var="X")).status_code == 409
+        assert client.delete("/api/admin/integrations/broker", headers=ALICE).status_code == 409
+
+        # Every project sees it; editor connects their own account
+        assert client.post("/api/projects", headers=ALICE, json={"id": "p1", "name": "P1"}).status_code == 200
+        src = (
+            "import os, exuvia\n"
+            "@exuvia.node\n"
+            "def check_broker():\n"
+            "    tok = os.environ.get('BROKER_READ_TOKEN', '')\n"
+            "    return {'prefix': tok[:14], 'has_token': bool(tok)}\n"
+        )
+        assert client.post("/p/p1/api/nodes", headers=ALICE, json={"name": "check_broker", "kind": "python", "source": src}).status_code == 200
+
+        started = client.post("/api/projects/p1/integrations/broker/start", headers=ALICE).json()
+        cb = client.get(f"/api/integrations/broker/callback?code=host-code-1&state={started['state']}", headers=ALICE)
+        assert cb.status_code == 200 and "Connected Host Brokerage as alice@broker.test" in cb.text
+
+        # Basic auth sent without duplicate client_id in body
+        assert len(seen_calls) == 1
+        assert seen_calls[0]["headers"]["authorization"] == "Basic " + base64.b64encode(b"broker-client:host-oauth-secret-xyz").decode("ascii")
+        assert "client_id" not in seen_calls[0]["body"]
+
+        # Node run receives token
+        assert client.post("/p/p1/api/nodes/check_broker/run", headers=ALICE, json={}).status_code == 200
+        r1 = _wait_run(client, "p1", "check_broker", ALICE)
+        assert r1["status"] == "success", r1
+        val1 = client.get("/p/p1/api/nodes/check_broker/data", headers=ALICE, params={"run_id": r1["id"]}).json()["value"]
+        assert val1 == {"prefix": "broker_tok_v1_", "has_token": True}
+
+        # Custom refresh_skew=300 triggers proactive refresh when 200s remain (> default 60s!)
+        hub.integrations._q(
+            "update project_integrations set expires_at=? where scope=? and integration='broker' and project='p1'",
+            (time.time() + 200, hub.integrations.scope),
+        )
+        assert client.post("/p/p1/api/nodes/check_broker/run", headers=ALICE, json={"force": True}).status_code == 200
+        r2 = _wait_run(client, "p1", "check_broker", ALICE, prev=r1["id"])
+        assert r2["status"] == "success", r2
+        val2 = client.get("/p/p1/api/nodes/check_broker/data", headers=ALICE, params={"run_id": r2["id"]}).json()["value"]
+        assert val2 == {"prefix": "broker_tok_v2_", "has_token": True}
+        assert len(seen_calls) == 2
+
+        # Hub export + restore preserves per-project connection for host-managed integration
+        exported = client.get("/api/hub/export", headers=ALICE).content
+        assert client.delete("/api/projects/p1/integrations/broker", headers=ALICE).status_code == 200
+        assert client.get("/api/projects/p1/integrations", headers=ALICE).json()[0]["connected"] is False
+        assert client.post("/api/hub/import", content=exported, headers=ALICE).status_code == 200
+        assert client.get("/api/projects/p1/integrations", headers=ALICE).json()[0]["connected"] is True
+
+        # Wrapped invalid_grant refresh failure surfaces invalid_grant cleanly
+        refresh_state["fail_wrapped"] = True
+        hub.integrations._q(
+            "update project_integrations set expires_at=? where scope=? and integration='broker' and project='p1'",
+            (time.time() - 5, hub.integrations.scope),
+        )
+        hub.integrations.refresh_expiring("p1", hub.keyring)
+        plist = client.get("/api/projects/p1/integrations", headers=ALICE).json()
+        assert plist[0]["needs_reconnect"] is True
+        assert "invalid_grant" in (plist[0]["refresh_error"] or "")
+

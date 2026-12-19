@@ -216,7 +216,7 @@ def handoff_action(label: str) -> Link | None:
 
 def check() -> None:
     """Read every setting once, so a bad one stops the server as it starts."""
-    from . import delegation
+    from . import delegation, integrations
 
     sharing_enabled()
     tokens_enabled()
@@ -224,6 +224,7 @@ def check() -> None:
     home()
     actions()
     delegation.check()
+    integrations.env_integrations()
 
 
 def _link_dict(link: Link, *, hub_mode: bool = True) -> dict[str, Any]:
