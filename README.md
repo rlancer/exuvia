@@ -4464,7 +4464,8 @@ Packages and Environment) and let project nodes fetch data on their behalf:
   objects (with optional `${EXUVIA_*}` expansion in `client_secret`, optional
   `config.refresh_skew` in seconds, and optional `config.spec` inline OpenAPI /
   JSON descriptor or `config.spec_url` fetched on demand by the read-only
-  `describe_integration` agent/MCP tool and `GET /api/projects/{project}/integrations/{id}/spec`).
+  `describe_integration` agent/MCP tool (`project` optional on a hub) and
+  `GET /api/integrations/{id}/spec` or `GET /api/projects/{project}/integrations/{id}/spec`).
   Host-provided integrations appear in every project's **Settings → Integrations**
   panel (marked read-only in Admin) so project editors connect their own accounts
   per project without manual Admin setup per hub.

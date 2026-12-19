@@ -843,8 +843,95 @@ def test_describe_integration_inline_and_url_over_http_agent_and_mcp(
                 headers=mcp_headers,
             )
             assert tools_res.status_code == 200
-            tool_names = [t["name"] for t in _mcp_json(tools_res)["result"]["tools"]]
-            assert "describe_integration" in tool_names
+            mcp_tools = _mcp_json(tools_res)["result"]["tools"]
+            tool_by_name = {t["name"]: t for t in mcp_tools}
+            assert "describe_integration" in tool_by_name
+            # On a hub, describe_integration takes `project` optionally so agents can inspect specs hub-wide.
+            desc_schema = tool_by_name["describe_integration"]["inputSchema"]
+            assert "project" in desc_schema["properties"]
+            assert "project" not in desc_schema["required"]
+            assert "id" in desc_schema["required"]
+
+            # Hub initialize instructions and list_projects surface the configured integration catalog
+            init_res = client.post(
+                "/mcp",
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 10,
+                    "method": "initialize",
+                    "params": {
+                        "protocolVersion": "2025-06-18",
+                        "capabilities": {},
+                        "clientInfo": {"name": "test", "version": "1.0"},
+                    },
+                },
+                headers=mcp_headers,
+            )
+            assert init_res.status_code == 200
+            init_instructions = _mcp_json(init_res)["result"]["instructions"]
+            assert "Hub integrations" in init_instructions
+            assert "describe_integration(id='broker')" in init_instructions
+            assert "describe_integration(id='crm')" in init_instructions
+
+            lp_res = client.post(
+                "/mcp",
+                json={"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": {"name": "list_projects", "arguments": {}}},
+                headers=mcp_headers,
+            )
+            assert lp_res.status_code == 200
+            lp_payload = json.loads(_mcp_json(lp_res)["result"]["content"][0]["text"])
+            assert [it["id"] for it in lp_payload["integrations"]] == ["broker", "crm", "plain"]
+            assert lp_payload["integrations"][0]["has_spec"] is True
+            assert "has_spec" not in lp_payload["integrations"][2]
+
+            # HTTP GET /api/projects also includes the hub integration catalog
+            proj_http = client.get("/api/projects", headers=ALICE).json()
+            assert [it["id"] for it in proj_http["integrations"]] == ["broker", "crm", "plain"]
+
+            # Hub-level HTTP spec endpoint works without a project
+            hub_spec_res = client.get("/api/integrations/broker/spec", headers=ALICE)
+            assert hub_spec_res.status_code == 200
+            hub_spec = hub_spec_res.json()
+            assert hub_spec["id"] == "broker"
+            assert hub_spec["spec"] == live_openapi
+            assert "connected" not in hub_spec
+            assert "secret-tok-123" not in json.dumps(hub_spec)
+
+            # MCP describe_integration without `project` returns the hub-level spec (no project selection needed)
+            hub_call_res = client.post(
+                "/mcp",
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 12,
+                    "method": "tools/call",
+                    "params": {"name": "describe_integration", "arguments": {"id": "broker"}},
+                },
+                headers=mcp_headers,
+            )
+            assert hub_call_res.status_code == 200
+            hub_call_payload = _mcp_json(hub_call_res)["result"]
+            assert hub_call_payload.get("isError") is not True
+            hub_spec_from_mcp = json.loads(hub_call_payload["content"][0]["text"])
+            assert hub_spec_from_mcp["spec"] == live_openapi
+            assert "connected" not in hub_spec_from_mcp
+
+            # Unknown MCP tool name returns unknown tool (never CONFIRM_PROJECT)
+            unknown_res = client.post(
+                "/mcp",
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 13,
+                    "method": "tools/call",
+                    "params": {"name": "nonexistent_tool", "arguments": {"project": "p1"}},
+                },
+                headers=mcp_headers,
+            )
+            assert unknown_res.status_code == 200
+            unknown_payload = _mcp_json(unknown_res)["result"]
+            assert unknown_payload["isError"] is True
+            unknown_text = unknown_payload["content"][0]["text"]
+            assert "unknown tool: nonexistent_tool" in unknown_text
+            assert "CONFIRM_PROJECT" not in unknown_text
 
             call_res = client.post(
                 "/mcp",

@@ -122,6 +122,12 @@ def _hub_routes(
                 "presets": len(hub.mcp.presets()),
                 "can_edit": is_admin() and not (ident is not None and ident.method == "token"),
             }
+        if hub.integrations is not None:
+            ident = auth.current()
+            if ident is None or ident.method != "link":
+                catalog = hub.integrations.catalog_summary()
+                if catalog:
+                    out["integrations"] = catalog
         if hub.sharing is not None:
             from .sharing import new_project_general
 
