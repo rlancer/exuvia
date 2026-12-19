@@ -32,6 +32,8 @@ Python or SQL file in a graph, in the folder you work in.
    as `claude mcp add`, `codex mcp add` or `grok mcp add`.
    For Antigravity, run `uvx exuvia setup antigravity --url <address>`
    (or add `--cloud` in a repo for Antigravity Remote Agents).
+   For Claude Code on the web (claude.ai/code), run
+   `uvx exuvia@latest setup claude --cloud --url <address>` in the repo.
    The server's command:
    `uvx exuvia mcp --url <address>`
    It relays to the workbench, so tell me that the workbench

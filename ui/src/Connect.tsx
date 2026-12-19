@@ -18,7 +18,7 @@ import { tokensApi, type AgentToken } from "./api";
 import { Code } from "./Code";
 import { AppDialog } from "./ui/AppDialog";
 import { useCopy } from "./ui/useCopy";
-import { CONNECT_CLIENTS, mcpSetup, type AntigravitySetup, type ConnectClient } from "./mcp";
+import { CONNECT_CLIENTS, mcpSetup, type AntigravitySetup, type ClaudeCloudSetup, type ConnectClient } from "./mcp";
 import { useMe } from "./useMe";
 import { ago } from "./util";
 
@@ -127,6 +127,51 @@ function AntigravityPanel(props: { setup: AntigravitySetup; hasToken: boolean; p
 }
 
 /**
+ * Claude Code (cloud) tab: claude.ai/code reads a project's committed
+ * `.mcp.json`, never a user-scope server from someone's own machine, so the
+ * token goes in the cloud environment's variables, not the file.
+ */
+function ClaudeCloudPanel(props: { setup: ClaudeCloudSetup; hasToken: boolean; personal: boolean }) {
+  const { setup } = props;
+  return (
+    <VStack gap={2}>
+      <Note>
+        Cloud sessions don&apos;t see servers added with <InlineCode>claude mcp add</InlineCode> on your computer. Commit this as{" "}
+        <InlineCode>.mcp.json</InlineCode> at the top of the repo:
+      </Note>
+      <Code text={setup.mcpJson} />
+      <Note>Or run this in the repo to write or merge it:</Note>
+      <Code text={setup.command} />
+      {setup.envVar && (
+        <>
+          <Note>
+            In claude.ai/code, open the environment menu, choose{" "}
+            <Text type="inherit" weight="semibold" color="primary">
+              Edit
+            </Text>
+            , and add this environment variable:
+          </Note>
+          <List hasDividers edge="flush">
+            <SecretField label="Name" value={setup.envVar.name} />
+            <SecretField label="Value" value={setup.envVar.value} copyable={props.hasToken} />
+          </List>
+          <Note>
+            {props.personal
+              ? "Anyone who uses the environment, and commands run in its sessions, can read it: best with a token just for cloud sessions (name it e.g. Claude Code cloud), so you can revoke it on its own."
+              : "Anyone who uses the environment, and commands run in its sessions, can read it."}
+          </Note>
+        </>
+      )}
+      <Note>
+        To use it without being asked, add this to <InlineCode>.claude/settings.json</InlineCode> and commit that too:
+      </Note>
+      <Code text={setup.settings} />
+      <Note>Then start a new session: Claude Code reads MCP servers when a session starts.</Note>
+    </VStack>
+  );
+}
+
+/**
  * The MCP setup for the hub. Someone signed in through the sign-in proxy
  * makes an agent token of their own, and every command has it in place, so
  * they copy one and paste it with nothing else to do. Otherwise the hub's
@@ -188,6 +233,8 @@ export function ConnectDialog(props: { auth?: boolean; onClose: () => void }) {
             <VStack gap={2} id={panel} role="tabpanel" aria-label={current.label}>
               {client === "antigravity" ? (
                 <AntigravityPanel setup={setup.antigravity} hasToken={!!made} personal={personal} />
+              ) : client === "claudeCloud" ? (
+                <ClaudeCloudPanel setup={setup.claudeCloud} hasToken={!!made} personal={personal} />
               ) : (
                 <>
                   {client === "codex" && setup.codexToken && (

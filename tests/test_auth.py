@@ -551,3 +551,37 @@ def test_rejected_bearer_401_with_api_token_mode(tmp_path, monkeypatch):
         assert "Authorization: Bearer" in detail and "rejected" in detail
         assert bad_exv not in detail
 
+
+
+def test_empty_or_unexpanded_bearer_says_no_token_was_sent(headers_mode, tmp_path, monkeypatch):
+    """A client whose config fills the token from an unset environment variable
+    (e.g. a committed .mcp.json with ``Bearer ${EXUVIA_API_TOKEN:-}``) sends an
+    empty or literal ``${...}`` Bearer: the 401 says no token was sent, rather
+    than that a wrong one was."""
+    monkeypatch.setenv("EXUVIA_PUBLIC_URL", "https://exuvia.dunderquest.com")
+    with TestClient(create_hub_app(tmp_path / "hub")) as hub:
+        for sent, var in (("", "EXUVIA_API_TOKEN"), ("${EXUVIA_API_TOKEN:-}", "EXUVIA_API_TOKEN"),
+                          ("${MY_TOKEN}", "MY_TOKEN"), ("$OTHER_TOKEN", "OTHER_TOKEN")):
+            for path in ("/api/projects", "/mcp", "/p/wf/mcp"):
+                r = hub.get(path, headers={"Authorization": f"Bearer {sent}"})
+                assert r.status_code == 401, (sent, path)
+                detail = r.json()["detail"]
+                assert detail.startswith("No token was sent (Authorization: Bearer was "), detail
+                assert f"Is {var} set in this environment?" in detail
+                assert "non-exv_" not in detail and "not signed in" not in detail
+
+
+def test_empty_bearer_with_api_token_mode(tmp_path, monkeypatch):
+    for name in ("EXUVIA_AUTH", "EXUVIA_PUBLIC_URL", "EXUVIA_DB"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("EXUVIA_API_TOKEN", "real-hub-secret")
+    with TestClient(create_app(tmp_path / "p")) as client:
+        r = client.get("/api/project", headers={"Authorization": "Bearer "})
+        assert r.status_code == 401
+        assert r.json()["detail"].startswith("No token was sent (Authorization: Bearer was empty).")
+        r = client.get("/api/project", headers={"Authorization": "Bearer ${EXUVIA_API_TOKEN:-}"})
+        assert r.status_code == 401
+        assert "unexpanded $EXUVIA_API_TOKEN" in r.json()["detail"]
+        # The right token still gets in.
+        assert client.get("/api/project", headers={"Authorization": "Bearer real-hub-secret"}).status_code == 200
+        assert "it must hold the server's API token." in r.json()["detail"]
