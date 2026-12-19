@@ -849,6 +849,48 @@ def secret_request_links(text: str, workbench: str | None, terminal: str) -> str
     return json.dumps(res)
 
 
+def env_change_links(text: str, workbench: str | None, terminal: str) -> str:
+    """A ``request_env`` answer that waits for the user, with where they
+    approve it: the workbench's Environment dialog opened on the variable
+    (``workbench``: the project's address, when known), or else, for a
+    project folder no workbench serves, the command that sets it in their
+    own terminal (``terminal``: ``exuvia env set``'s arguments after the
+    name)."""
+    try:
+        res = json.loads(text)
+    except ValueError:
+        return text
+    if not isinstance(res, dict) or res.get("status") != "pending":
+        return text
+    name = res["name"]
+    if workbench:
+        res["workbench"] = f"{workbench.rstrip('/')}/#env={name}"
+        where = f"at {res['workbench']} (the workbench's Environment dialog), where they approve or decline it"
+    else:
+        res["terminal"] = f"exuvia env set {name} --plain{(' ' + terminal) if terminal else ''}"
+        where = f"in their own terminal with `{res['terminal']}`, typing {res['value']!r} when it asks"
+    res["message"] = (
+        f"{res['message']} They answer it {where}. Never run that yourself; call request_env again with the same "
+        "value to see whether they approved it."
+    )
+    return json.dumps(res)
+
+
+def request_links(name: str, text: str, workbench: str | None, terminal: str) -> str:
+    """A tool's answer with the links its tool gives the user: where to
+    set a secret (request_secret), approve a change (request_env) or see
+    the project's resources."""
+    from .agent import RESOURCE_TOOLS
+
+    if name == "request_secret":
+        return secret_request_links(text, workbench, terminal)
+    if name == "request_env":
+        return env_change_links(text, workbench, terminal)
+    if name in RESOURCE_TOOLS:
+        return resource_links(text, workbench)
+    return text
+
+
 def resource_links(text: str, workbench: str | None) -> str:
     """Attach the project's Settings → Environment link (``workbench``) to a
     ``list_resources``, ``request_resource`` or ``withdraw_resource_request``
@@ -869,17 +911,25 @@ def resource_links(text: str, workbench: str | None) -> str:
 
 
 def url_elicitation(text: str) -> tuple[str, str] | None:
-    """(message, url) for a ``request_secret`` answer that has a workbench
-    link, to ask the user through the client (MCP URL-mode elicitation)."""
+    """(message, url) for a ``request_secret`` or ``request_env`` answer
+    that has a workbench link, to ask the user through the client (MCP
+    URL-mode elicitation)."""
     import json
 
     try:
         res = json.loads(text)
     except ValueError:
         return None
-    if not isinstance(res, dict) or res.get("status") != "requested" or not res.get("workbench"):
+    if not isinstance(res, dict) or res.get("status") not in ("requested", "pending") or not res.get("workbench"):
         return None
     why = f": {res['reason']}" if res.get("reason") else ""
+    if res["status"] == "pending":
+        was = "unset" if res.get("current") is None else repr(res["current"])
+        return (
+            f"Approve changing {res['name']} from {was} to {res['value']!r} in exuvia{why}. You approve or decline it "
+            "in exuvia.",
+            res["workbench"],
+        )
     return f"Set the secret {res['name']} in exuvia{why}. You enter it in exuvia, not here.", res["workbench"]
 
 
@@ -984,8 +1034,8 @@ class LocalBackend(Backend):
         ok, text, extra = await self.agent.call_tool(name, args, ORIGIN)
         if extra.get("images"):
             return tool_result(ok, text, extra)
-        if ok and name == "request_secret":
-            text = secret_request_links(text, None, shell_quote(str(self.ws.project.root)))
+        if ok:
+            text = request_links(name, text, None, shell_quote(str(self.ws.project.root)))
         return ok, text
 
 
@@ -1123,14 +1173,10 @@ class RemoteBackend(_Relay):
         res = await self._post(name, args)
         if not res.ok or res.images:
             return res
-        from .agent import RESOURCE_TOOLS
-
         ok, text = res
-        if ok and name == "request_secret":
+        if ok:
             base = self.api.removesuffix("/api")
-            text = secret_request_links(text, base, f"--url {base}")
-        elif ok and name in RESOURCE_TOOLS:
-            text = resource_links(text, self.api.removesuffix("/api"))
+            text = request_links(name, text, base, f"--url {base}")
         return ok, text
 
     async def _post(self, name: str, args: dict[str, Any]) -> ToolResult:
@@ -1364,13 +1410,9 @@ class HubBackend(_Relay):
         ok, text = bool(body.get("ok")), str(body.get("text", ""))
         if body.get("images"):
             return ToolResult(ok, text, images=_images(body["images"]))
-        from .agent import RESOURCE_TOOLS
-
-        if ok and name == "request_secret":
+        if ok:
             base = f"{self.url}/p/{project}"
-            text = secret_request_links(text, base, f"--url {base}")
-        elif ok and name in RESOURCE_TOOLS:
-            text = resource_links(text, f"{self.url}/p/{project}")
+            text = request_links(name, text, base, f"--url {base}")
         return ok, text
 
 
@@ -1393,14 +1435,18 @@ async def remote_backend(url: str, token: str | None) -> RemoteBackend | HubBack
 
 
 ELICIT_KEY = "open_workbench"
+ELICITING_TOOLS = ("request_secret", "request_env")
 USER_ANSWER = {"accept": "opened the link to set it", "decline": "declined to open the link"}
+# For request_env, opening the link is not an answer: they approve or decline it there.
+USER_ANSWER_CHANGE = {"accept": "opened the link to answer it", "decline": "declined to open the link"}
 
 
 def _with_answer(text: str, action: str) -> str:
     import json
 
     res = json.loads(text)
-    res["user"] = USER_ANSWER.get(action, "dismissed the prompt")
+    answers = USER_ANSWER_CHANGE if res.get("status") == "pending" else USER_ANSWER
+    res["user"] = answers.get(action, "dismissed the prompt")
     return json.dumps(res)
 
 
@@ -1428,7 +1474,7 @@ async def _elicit_secret(ctx: Any, params: Any, text: str) -> Any:
     if not session.can_send_request:
         return types.InputRequiredResult(
             input_requests={ELICIT_KEY: types.ElicitRequest(params=types.ElicitRequestURLParams(message=message, url=url))},
-            request_state="request_secret",
+            request_state=params.name,
         )
     try:
         answer = await session.elicit_url(
@@ -1510,7 +1556,7 @@ def build_server(backend: Backend, instructions: str | Callable[[], str], *, eli
             res = await _with_heartbeat(ctx, backend.call(params.name, params.arguments or {}))
             ok, text = res
             images = getattr(res, "images", ())
-            if ok and params.name == "request_secret" and elicit:
+            if ok and params.name in ELICITING_TOOLS and elicit:
                 asked = await _elicit_secret(ctx, params, text)
                 if not isinstance(asked, str):
                     return asked  # the client asks the user, then calls again

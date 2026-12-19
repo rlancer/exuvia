@@ -62,7 +62,8 @@ import type { Posted } from "./Inspector";
 import { publishPageEvent } from "./pageEvents";
 
 /** `#env` opens the Environment dialog; `#env=<NAME>` on that variable (the
- * link request_secret gives, so a person sets a secret the agent asked for). */
+ * link request_secret gives, so a person sets a secret the agent asked for, and
+ * request_env's, so they approve a change the agent proposed). */
 function envOf(hash: string): { name?: string } | null {
   const r = parse(hash);
   return r.page === "env" ? (r.name ? { name: r.name } : {}) : null;
@@ -417,7 +418,7 @@ export function Workbench() {
   }, [nodes]);
   const staleCount = (counts.stale ?? 0) + (counts.new ?? 0) + (counts.failed ?? 0);
   // What waits for an editor in the Settings tab: the agent's requests for packages and secrets, a failed install.
-  const asked = canEdit ? (pkgs?.requests.length ?? 0) + (env?.requests.length ?? 0) : 0;
+  const asked = canEdit ? (pkgs?.requests.length ?? 0) + (env?.requests.length ?? 0) + (env?.changes?.length ?? 0) : 0;
   const pkgsFailed = canEdit && pkgs?.status === "failed";
   const settingsWaiting = asked ? `${asked} ${asked === 1 ? "request waits" : "requests wait"} for you` : pkgsFailed ? "packages failed to install" : undefined;
 

@@ -471,6 +471,21 @@ export type EnvVar = {
 /** A request to set a secret, from the agent or an MCP client (`request_secret`): its name and why, never a value. */
 export type EnvRequest = { name: string; reason: string; origin: string; at: number };
 
+/** A proposed new value for a plain variable, from the agent or an MCP client (`request_env`),
+ * waiting for a person to approve it: nothing changes until they do. */
+export type EnvChange = {
+  name: string;
+  /** The proposed value. */
+  value: string;
+  /** Its value now; null when it is not set. */
+  current: string | null;
+  /** Where the value now comes from, when not the project's own: approving sets the project's, which replaces it. */
+  source?: "group" | "hub";
+  reason: string;
+  origin: string;
+  at: number;
+};
+
 /** A variable a hub project gets from its group or from the hub itself (exuvia/groups.py), read-only here. */
 export type InheritedVar = EnvVar &
   (
@@ -489,6 +504,8 @@ export type GroupRef = { id: string; name: string };
 export type EnvState = {
   variables: EnvVar[];
   requests: EnvRequest[];
+  /** Proposed changes to plain variables waiting for approval (a project's only). */
+  changes?: EnvChange[];
   group?: GroupRef | null;
   inherited?: InheritedVar[];
 };
@@ -1137,6 +1154,11 @@ export const api = {
   removeEnv: (name: string) => req<EnvState>("DELETE", `/api/env/${encodeURIComponent(name)}`),
   /** Turn down a request to set a secret (the agent's request_secret). */
   dismissEnvRequest: (name: string) => req<EnvState>("DELETE", `/api/env/requests/${encodeURIComponent(name)}`),
+  /** Approve a proposed change (the agent's request_env); `value` is the one shown, so a proposal changed since is refused. */
+  approveEnvChange: (name: string, value: string) =>
+    req<EnvState>("POST", `/api/env/changes/${encodeURIComponent(name)}`, { value }),
+  /** Turn down a proposed change (the agent's request_env). */
+  declineEnvChange: (name: string) => req<EnvState>("DELETE", `/api/env/changes/${encodeURIComponent(name)}`),
 };
 
 /** Who this page is signed in as (`GET /api/me`, on the server itself, not under a project). */

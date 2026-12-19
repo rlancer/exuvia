@@ -988,7 +988,8 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "hub's admins for every project on it, or granted to this project); a project variable wins over its "
             "group's of the same name (`overrides_group`), and both over the hub's (`overrides_hub`). People set "
             "them in the workbench's Settings tab (Environment), on the group's page or (admins) on the hub's "
-            "page; you cannot set them. Check here for the name of an API key or setting before writing a node "
+            "page; you cannot set them (request_secret asks for a secret, request_env proposes a new value for a "
+            "plain one). Check here for the name of an API key or setting before writing a node "
             "that reads one. When configured on the hub, also includes `integrations` (each with `id`, `name`, "
             "`description`, `mode`, `env_var`, `connected`, `has_spec` when an API descriptor is available, and when "
             "connected: `account`, `auto_refreshes`, `expired`, `refresh_error`, `needs_reconnect`; connected ones "
@@ -1042,6 +1043,32 @@ TOOL_SPECS: list[dict[str, Any]] = [
                 "reason": {"type": "string", "description": "one line for the user: what needs it"},
             },
             "required": ["name", "reason"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "request_env",
+        "read_only": False,
+        "handler": "_tool_request_env",
+        "description": (
+            "Propose a new value for a plain (non-secret) project variable, such as a feature flag or setting a "
+            "node reads (`AUTO_PUBLISH_ENABLED` from `false` to `true`), for the user to approve: nothing changes "
+            "until they do, in the workbench's Settings tab (Environment). Such variables are often safety "
+            "gates, so never get around this by writing the value elsewhere. Give the name, the new value and "
+            "why. The result's `status`: `pending` (waiting for the user, with the value now as `current`: pass "
+            "on the link or command the result gives), `approved` or `set` (it has the value: run the node), or "
+            "`declined` (the user turned it down: don't ask again unless they tell you to). Call it again with "
+            "the same value to see where it stands. For a secret (an API key, a token) call request_secret "
+            "instead: a value given here is shown to the user and kept in the clear."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "the variable's name, e.g. AUTO_PUBLISH_ENABLED"},
+                "value": {"type": "string", "description": "the new value to propose, e.g. true"},
+                "reason": {"type": "string", "description": "one line for the user: why it should change"},
+            },
+            "required": ["name", "value", "reason"],
             "additionalProperties": False,
         },
     },
@@ -1502,7 +1529,7 @@ SYSTEM = """You are the agent inside exuvia, a DAG workbench for analysts and da
 - Run parameters make results reproducible over time. A project declares them (see "Run parameters" below; add one with define_param). A node that reads one must declare it: `@exuvia.node(params=["as_of"])` then `exuvia.param("as_of")` (dates arrive as "YYYY-MM-DD" strings); in SQL, `-- params: as_of` then `$as_of`. A node's output is stored per value of the parameters it or its upstream nodes declare, so each date has its own output and history, and nodes without parameters are computed once and shared. A node that reads `as_of` must compute "as of that date": filter source data to rows known on or before it, and never call "now"/"today" yourself.
 - Outputs are content-hashed. Unchanged output stops a cascade. Each node runs in its own subprocess with the project root as the working directory and on sys.path.
 - Shared helpers: code several nodes need (a formula, a cleaning step) goes in a module under `lib/` (write_file: `lib/stats.py`, or a package such as `lib/vol/surface.py`, no `__init__.py` needed), imported plainly: `from lib.stats import weighted_corr`. Helpers are Python only and are not nodes. A node's code hash covers every helper it imports, directly or through others (not importlib or `__import__`), so editing one makes those nodes stale: re-run the `used_by` that write_file returns.
-- Secrets and settings are environment variables: `os.environ["NAME"]`; never hardcode a credential or copy a key into a file. list_env shows the project's variables (plus any hub integrations and run-identity audiences) and list_resources shows hub-managed secrets and database connections. If this hub offers a matching run-identity audience (`exuvia.identity_token(audience)`) or an admin-configured integration (Settings → Integrations), prefer that over request_secret. When a hub secret already exists in list_resources, call request_resource instead of request_secret. When a node needs a new project secret, read it by a clear name (e.g. `FRED_API_KEY`) and call request_secret: the user enters the value themselves and it never passes through you. Never ask them to paste a secret into the chat.
+- Secrets and settings are environment variables: `os.environ["NAME"]`; never hardcode a credential or copy a key into a file. list_env shows the project's variables (plus any hub integrations and run-identity audiences) and list_resources shows hub-managed secrets and database connections. If this hub offers a matching run-identity audience (`exuvia.identity_token(audience)`) or an admin-configured integration (Settings → Integrations), prefer that over request_secret. When a hub secret already exists in list_resources, call request_resource instead of request_secret. When a node needs a new project secret, read it by a clear name (e.g. `FRED_API_KEY`) and call request_secret: the user enters the value themselves and it never passes through you. Never ask them to paste a secret into the chat. To change a plain variable's value (a setting or an on/off flag), call request_env with the new value: the user approves it, and you never set one any other way.
 - A Python node can ask a model for text: `from exuvia import llm`, then `llm.complete(prompt, system=...)`, with `model="..."` to pick the model for that call. The node's own `ANTHROPIC_API_KEY` or `OPENROUTER_API_KEY` (a project, group or hub variable) picks the provider, never the server's; without one it uses the keyless endpoint the host gives nodes, if any (`EXUVIA_NODE_LLM_BASE_URL`, which needs `model=` unless the host also set `EXUVIA_NODE_LLM_MODEL`). It raises `LLMError` without either or on an empty or cut-off answer. A re-run can word it differently, so compute every number in code.
 
 ## Example Python node
@@ -2321,6 +2348,33 @@ class Agent:
                         f" Note: hub integration `{match['id']}` ({match['name']}) populates `{res['name']}` — "
                         "a project editor can connect it in Settings → Integrations instead of pasting a raw token."
                     )
+        return True, json.dumps(res), {}
+
+    def _tool_request_env(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
+        ws = self.ws
+        try:
+            res = ws.propose_env_change(args["name"], str(args.get("value") or ""), args.get("reason") or "", origin)
+        except EnvError as e:
+            return False, str(e), {}
+        var, was = res["name"], res["current"]
+        shown = "not set" if was is None else repr(was)
+        if res.get("source") in ("group", "hub"):
+            shown += f", from the {res['source']}; the project's own value would replace it"
+        if res["status"] == "set":
+            res["message"] = f"{var} is already {res['value']!r}: nodes read it with os.environ[{var!r}]."
+        elif res["status"] == "approved":
+            res["message"] = f"The user approved it: {var} is now {res['value']!r}. Runs started from now on get it."
+        elif res["status"] == "declined":
+            res["message"] = (
+                f"The user declined changing {var} to {res['value']!r}; it stays {shown}. "
+                "Don't ask again unless they tell you to."
+            )
+        else:
+            res["message"] = (
+                f"Proposed changing {var} ({shown}) to {res['value']!r}. Nothing changes until the user approves "
+                "it in the workbench's Settings tab, under Environment. Tell them; call request_env again with "
+                "the same value to see whether they approved it, then run the node."
+            )
         return True, json.dumps(res), {}
 
     @staticmethod

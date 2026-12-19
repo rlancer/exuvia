@@ -796,6 +796,80 @@ def test_request_secret_on_a_local_project_points_at_the_terminal(tmp_path):
     assert ok and "workbench" not in res and res["terminal"] == f"exuvia env set FRED_API_KEY {shell_quote(str(root))}"
 
 
+# -- request_env: a plain variable changes only when the user approves -------------------
+
+def test_request_env_asks_the_client_to_open_the_workbench_to_approve(served):
+    """#607: the proposal goes to the workbench for the user to approve;
+    the agent gets the link (and a client with URL elicitation asks the
+    user to open it), and nothing changes until it is approved."""
+    import httpx
+    import mcp_types as types
+
+    url, _root = served
+    httpx.put(f"{url}/api/env/AUTO_PUBLISH_ENABLED", json={"value": "false", "secret": False})
+    asked = []
+
+    async def on_elicit(_ctx, params):
+        asked.append(params)
+        return types.ElicitResult(action="accept")
+
+    params = StdioServerParameters(command=sys.executable, args=["-m", "exuvia.cli", "mcp", "--url", url])
+    change = {"name": "AUTO_PUBLISH_ENABLED", "value": "true", "reason": "publish the daily video"}
+
+    async def go():
+        async with Client(params, elicitation_callback=on_elicit) as client:
+            eliciting = await client.call_tool("request_env", change)
+        async with Client(params) as plain:
+            linked = await plain.call_tool("request_env", change)
+            httpx.post(f"{url}/api/env/changes/AUTO_PUBLISH_ENABLED", json={"value": "true"})
+            approved = await plain.call_tool("request_env", change)
+        return eliciting, linked, approved
+
+    try:
+        eliciting, linked, approved = asyncio.run(go())
+        [params] = asked
+        assert params.mode == "url" and params.url == f"{url}/#env=AUTO_PUBLISH_ENABLED"
+        assert "'false'" in params.message and "'true'" in params.message and "daily video" in params.message
+        res = json.loads(text(eliciting))
+        assert res["status"] == "pending" and res["user"] == "opened the link to answer it"
+        res = json.loads(text(linked))
+        assert res["status"] == "pending" and "user" not in res
+        assert res["workbench"] == f"{url}/#env=AUTO_PUBLISH_ENABLED" and res["workbench"] in res["message"]
+        assert json.loads(text(approved))["status"] == "approved"
+    finally:
+        httpx.delete(f"{url}/api/env/AUTO_PUBLISH_ENABLED")
+
+
+def test_request_env_on_a_local_project_points_at_the_terminal(tmp_path):
+    from exuvia.mcp_server import LocalBackend
+
+    root = project(tmp_path / "local")
+
+    async def go():
+        backend = LocalBackend(root)
+        await backend.start()
+        try:
+            return await backend.call("request_env", {"name": "REGION", "value": "eu-west-1", "reason": "x"})
+        finally:
+            await backend.stop()
+
+    ok, out = asyncio.run(go())
+    res = json.loads(out)
+    assert ok and "workbench" not in res and res["terminal"] == f"exuvia env set REGION --plain {shell_quote(str(root))}"
+    assert "'eu-west-1'" in res["message"]
+
+
+def test_request_env_on_a_hub_links_the_projects_workbench(a_hub, monkeypatch):
+    monkeypatch.setenv("EXUVIA_PUBLIC_URL", "https://exuvia.example.com")
+    with TestClient(a_hub) as hub:
+        mcp_call(hub, "/mcp", "create_project", {"id": "books", "name": "Books"})
+        mcp_call(hub, "/mcp", "confirm_project", {"project": "books"})
+        asked = mcp_call(hub, "/mcp", "request_env", {"project": "books", "name": "REGION", "value": "eu", "reason": "x"})
+        assert asked["status"] == "pending" and asked["workbench"] == "https://exuvia.example.com/p/books/#env=REGION"
+        asked = mcp_call(hub, "/p/books/mcp", "request_env", {"name": "MODE", "value": "fast", "reason": "x"})
+        assert asked["workbench"] == "https://exuvia.example.com/p/books/#env=MODE"
+
+
 @pytest.mark.parametrize("name", ["plain", "two words", "it's", "a & b", "a;b", "100%", "a$HOME", "a`b", ""])
 def test_a_shell_takes_a_quoted_path_as_one_word(name, tmp_path):
     """Pasted into sh, or on Windows into PowerShell or cmd. ``""`` is the

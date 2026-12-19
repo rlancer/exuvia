@@ -2386,6 +2386,35 @@ the value yourself:
 Setting the variable, from anywhere, answers the request. A request lives
 in the server's memory: a restart drops it, and the agent asks again.
 
+### When the agent wants a setting changed
+
+A plain variable is often a switch a node reads, and a switch is often a
+safety gate (`AUTO_PUBLISH_ENABLED`, say, that lets a node publish
+publicly). The agent can read it with `list_env` but never sets it: it
+calls `request_env` with the name, the new value and why, and you approve
+or decline it:
+
+- **In the workbench.** The proposal waits under **Environment** in the
+  side panel's **Settings** tab, and in the Environment dialog, with the
+  value now, the value proposed and the reason, and **Approve** and
+  **Decline**. Nothing changes until you approve. The agent passes on the
+  link to it (`<project>/#env=AUTO_PUBLISH_ENABLED`), and over
+  `exuvia mcp --url` a client with URL elicitation asks you whether to open
+  it, as for a secret. Approving sets the project's own plain variable to
+  the value you were shown: if the agent proposed another one in between,
+  nothing is set and you look again. A value the project gets from its
+  group or the hub is replaced by the project's own.
+- **On a project folder** (`exuvia mcp` with no workbench), the agent
+  gives you the command, `exuvia env set NAME --plain`, and the value to
+  type.
+
+The agent calls `request_env` again with the same value to learn the
+answer: `pending`, `approved` (or `set`, when it already has the value) or
+`declined`, which it is told not to ask again unless you tell it to. A
+secret is refused (a value proposed here is shown and kept in the clear;
+`request_secret` is for those). A proposal, like a request, lives in the
+server's memory.
+
 ### From a terminal: `exuvia env`
 
 ```bash
@@ -4745,7 +4774,8 @@ values, see "Run parameters and replays"), `query_data` (DuckDB over every node'
 `describe_integration` (inspecting a hub integration's API descriptor / OpenAPI spec and project connection status without exposing secrets) and
 `request_secret` (the project's environment variables by name, and asking
 you to set one: the agent never sees a secret's value; see "Environment
-variables and secrets"), `list_resources`, `request_resource` and
+variables and secrets"), `request_env` (proposing a new value for a plain
+variable, which changes only when you approve it; see [When the agent wants a setting changed](#when-the-agent-wants-a-setting-changed)), `list_resources`, `request_resource` and
 `withdraw_resource_request` (hub-managed secrets and database connections:
 discovering names, types and access status and requesting or withdrawing
 access as a project editor; see [Project grants for secrets and databases](#project-grants-for-secrets-and-databases)),
@@ -5099,9 +5129,9 @@ Codex reads the token from an environment variable, so set
 `/p/<project>/mcp` through without signing in (see "Agent tokens" under
 [auth](#schedules-auth-and-settings)). The endpoint is stateless: every
 request stands alone, so any replica can answer it. It can't ask the client
-anything back, so when the agent asks for a secret (`request_secret`), the
-link to set it comes in the tool's answer rather than as a prompt in the
-client (see [When the agent needs a key](#when-the-agent-needs-a-key)). The links the endpoint
+anything back, so when the agent asks for a secret (`request_secret`) or
+proposes a change to a variable (`request_env`), the link to set or approve
+it comes in the tool's answer rather than as a prompt in the client (see [When the agent needs a key](#when-the-agent-needs-a-key)). The links the endpoint
 gives the agent (the hub's address, a project's workbench, where to set a
 secret) start at `EXUVIA_PUBLIC_URL` when it is set; otherwise at the
 address the client used, as a TLS proxy names it in `X-Forwarded-Proto` and
@@ -6135,8 +6165,9 @@ headlessly or iframe the UI:
 | `GET /api/config` | `{ai_enabled, model, project, executor, scheduler, version}`: whether the agent has a model and which, the project's name, the executor's kind and the scheduler (`internal` or `external`) |
 | `PATCH /api/project` | rename (`name`: one line, at most 100 characters; empty goes back to the id), set the timezone |
 | `GET /api/params`, `PUT/DELETE /api/params/{name}` | run parameters and the values that have run |
-| `GET /api/env` | the project's environment variables and the requests to set one (`{variables: [{name, secret, value, readable, updated_at, updated_by}], requests: [{name, reason, origin, at}]}`); a secret's `value` is always `null`, and `readable` is false for one the server cannot decrypt |
+| `GET /api/env` | the project's environment variables, the requests to set one and the proposed changes waiting for approval (`{variables: [{name, secret, value, readable, updated_at, updated_by}], requests: [{name, reason, origin, at}], changes: [{name, value, current, source?, reason, origin, at}]}`); a secret's `value` is always `null`, and `readable` is false for one the server cannot decrypt |
 | `DELETE /api/env/requests/{name}` | dismiss a request to set `name` (the agent's `request_secret`); `GET /api/env` lists them under `requests` |
+| `POST /api/env/changes/{name}`, `DELETE /api/env/changes/{name}` | approve (`{value}`: the proposed value you were shown; 409 when the proposal changed since, 404 when none waits) / decline a proposed change to a plain variable (the agent's `request_env`); `GET /api/env` lists them under `changes` |
 | `PUT /api/env/{name}`, `DELETE /api/env/{name}` | set one (`{value, secret}`; secret by default) / remove one. The value is saved with `\n` line endings and no surrounding whitespace (one final newline when it has several lines), and a secret encrypted. Without `value` the saved one is kept, which makes a plain variable secret; a secret becomes plain only with a new value |
 | `GET /api/packages` | the project's packages (from its `pyproject.toml`), what is installed, the install status and log, and agent requests waiting for approval |
 | `POST /api/packages` | `{"add": [...], "remove": [...]}`: edit the list; a change that does not resolve is a 400 with uv's explanation and changes nothing. The install runs in the background (`packages` events) |

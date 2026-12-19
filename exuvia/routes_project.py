@@ -18,7 +18,7 @@ from .http_util import query_params, resolve_params
 from .npm import NpmError
 from .packages import PackagesError
 from .project import NODE_NAME, PARAM_TYPES, _hash as project_hash, coerce_param
-from .routes_base import Ctx, EnvVarReq, FileWrite, _need
+from .routes_base import Ctx, EnvChangeApprove, EnvVarReq, FileWrite, _need
 from .store import clean_origin
 from .workspace import SCHEDULER, Workspace
 
@@ -263,6 +263,25 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
     def env_dismiss(name: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         """Turn down a request to set ``name`` (request_secret)."""
         ctx.ws.dismiss_env_request(name)
+        return ctx.ws.env_state()
+
+    @r.post("/env/changes/{name}")
+    def env_change_approve(name: str, body: EnvChangeApprove, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Approve the proposed change to ``name`` (request_env): it is set,
+        plain, to the proposed value. ``value`` is the one the person was
+        shown: a 409 when the proposal changed since, a 404 when there is none."""
+        try:
+            ctx.ws.approve_env_change(name, body.value)
+        except KeyError as e:
+            raise HTTPException(404, f"no change to {name} waits for approval") from e
+        except EnvError as e:
+            raise HTTPException(409, str(e)) from e
+        return ctx.ws.env_state()
+
+    @r.delete("/env/changes/{name}")
+    def env_change_decline(name: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Turn down the proposed change to ``name`` (request_env)."""
+        ctx.ws.decline_env_change(name)
         return ctx.ws.env_state()
 
     # -- packages (the project's pyproject.toml; see packages.py) -------------------

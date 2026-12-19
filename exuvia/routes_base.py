@@ -43,3 +43,8 @@ class EnvVarReq(BaseModel):
     # None keeps the saved value (making a plain variable secret).
     value: str | None = None
     secret: bool = True
+
+
+class EnvChangeApprove(BaseModel):
+    # The proposed value the person was shown (request_env).
+    value: str
