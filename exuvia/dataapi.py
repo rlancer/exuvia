@@ -73,7 +73,7 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import __version__, auth, delegation, hosting
+from . import __version__, auth, hosting
 from .arrowstream import wants_arrow
 from fastapi.responses import FileResponse
 
@@ -81,12 +81,12 @@ from .http_util import (
     ARTIFACT_EXTENSIONS, ARTIFACT_KINDS, ARTIFACT_MEDIA_TYPES, FastJSON, arrow_response, need_partitioned,
     partition_range, query_params, resolve_params,
 )
-from .artifacts import artifact_store
 from .datakeys import MAX_PROJECTS, TURNED_AWAY, DataKey, DataKeyStore, clean_projects, looks_like_key
 from .sharing import at_least
 from .outputs import (
-    NoOutput, OutputsPool, is_s3_credential_error, json_limit, lock_outputs, no_table, output_parts,
-    outputs_connection, outputs_fingerprint, query_arrow, query_json, register_pool, s3_query_config, say_truncated,
+    NoOutput, OutputsPool, check_read_only_sql, json_limit, lock_outputs, no_table, output_parts,
+    outputs_connection, outputs_fingerprint, query_arrow, query_json, refresh_s3_credentials, register_pool,
+    s3_query_config, say_truncated,
 )
 from .workspace import Workspace
 
@@ -266,14 +266,11 @@ def check_select(cur: Any, sql: str) -> None:
     import duckdb
 
     try:
-        statements = cur.extract_statements(sql)
+        check_read_only_sql(cur, sql, allow_empty=False)
+    except duckdb.PermissionException as e:
+        raise ValueError(str(e).replace("queries are", "the data API is")) from e
     except duckdb.Error as e:
         raise ValueError(f"{type(e).__name__}: {e}") from e
-    if len(statements) != 1:
-        raise ValueError("send one SELECT statement per request")
-    kind = str(statements[0].type).rsplit(".", 1)[-1]
-    if kind not in ("SELECT", "EXPLAIN"):
-        raise ValueError(f"the data API is read-only: only SELECT runs here, not {kind}")
 
 
 def named_in(sql: str, projects: tuple[str, ...] | list[str]) -> list[str]:
@@ -328,14 +325,8 @@ class QueryConnections:
         return tuple(out)
 
     @staticmethod
-    def _viewer_scope(workspaces: dict[str, Workspace]) -> tuple[str, str]:
-        if any(hasattr(ws, "store") and ws.store.has_restricted_outputs() for ws in workspaces.values()):
-            return delegation.viewer_scope()
-        return ("*", "")
-
-    @staticmethod
     def _pool_key(workspaces: dict[str, Workspace], direct: bool) -> tuple[Any, ...]:
-        return ("data", tuple(sorted(workspaces)), direct, QueryConnections._viewer_scope(workspaces))
+        return ("data", tuple(sorted(workspaces)), direct)
 
     def cursor(self, workspaces: dict[str, Workspace]) -> Any:
         """A cursor on a connection with each project's outputs in a catalog
@@ -646,8 +637,6 @@ def describe(ws: Workspace, pid: str) -> list[dict[str, Any]]:
     out = []
     for name, node in ws.graph.nodes.items():
         ls = successes.get((name, node_keys[name]))
-        if ls is not None and not delegation.can_view_run(ls):
-            ls = None
         kind = ls["kind"] if ls else None
         item: dict[str, Any] = {
             "name": name,
@@ -688,52 +677,47 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
         """``asyncio.to_thread`` on the data API's own threads."""
         ctx = contextvars.copy_context()
         return asyncio.get_running_loop().run_in_executor(pool, functools.partial(ctx.run, fn, *args))
-    # (project, viewer_scope) -> ((workspace, its version), built at, describe()): a listing
+    # project -> ((workspace, its version), built at, describe()): a listing
     # reads every node's last run, so it is kept until the project changes
     # (or CACHE_TTL passes: a default parameter like "today" moves on its own).
-    described: dict[tuple[str, tuple[str, str]], tuple[tuple[int, int], float, list[dict[str, Any]]]] = {}
-    describing: dict[tuple[str, tuple[str, str]], threading.Lock] = {}
+    described: dict[str, tuple[tuple[int, int], float, list[dict[str, Any]]]] = {}
+    describing: dict[str, threading.Lock] = {}
     describing_lock = threading.Lock()
 
     def nodes_of(pid: str, ws: Workspace) -> list[dict[str, Any]]:
-        vscope = ws._viewer_cache_key()
-        dkey = (pid, vscope)
         stamp = (id(ws), ws.bus.version)
 
         def fresh() -> list[dict[str, Any]] | None:
-            hit = described.get(dkey)
+            hit = described.get(pid)
             return hit[2] if hit and hit[0] == stamp and time.monotonic() - hit[1] < CACHE_TTL else None
 
         out = fresh()
         if out is not None:
             return out
         with describing_lock:
-            lock = describing.setdefault(dkey, threading.Lock())
+            lock = describing.setdefault(pid, threading.Lock())
         with lock:
             out = fresh()  # built while this request waited
             if out is None:
                 now = time.monotonic()
                 out = describe(ws, pid)
-                described[dkey] = (stamp, now, out)
+                described[pid] = (stamp, now, out)
             return out
     access_cache: dict[str, tuple[tuple[str, ...], float]] = {}
     access_lock = threading.Lock()
-    # (project, node, parameters, viewer_scope) -> ((workspace, its version), looked up at,
+    # (project, node, parameters) -> ((workspace, its version), looked up at,
     # what a node read's ETag is made of): kept like a listing, so a node
     # read's tag costs no lookup in the run records.
-    output_runs: dict[tuple[str, str, str, tuple[str, str]], tuple[tuple[int, int], float, Any]] = {}
+    output_runs: dict[tuple[str, str, str], tuple[tuple[int, int], float, Any]] = {}
 
     def output_run(pid: str, ws: Workspace, node: str, resolved: dict[str, Any]) -> Any:
-        vscope = ws._viewer_cache_key()
-        key = (pid, node, json.dumps(resolved, sort_keys=True, default=str), vscope)
+        key = (pid, node, json.dumps(resolved, sort_keys=True, default=str))
         stamp = (id(ws), ws.bus.version)
         hit = output_runs.get(key)
         if hit and hit[0] == stamp and time.monotonic() - hit[1] < CACHE_TTL:
             return hit[2]
         now = time.monotonic()
         ls = ws.store.last_success(node, ws.node_params(node, resolved)[1], include_log=False)
-        if ls is not None and not delegation.can_view_run(ls):
-            ls = None
         out = ls and [ls.get("id"), ls.get("artifact_id"), ls.get("version")]
         if len(output_runs) > 4096:
             output_runs.clear()
@@ -1166,18 +1150,13 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
                         out = say_truncated(query_json(cur, sql, rows, raw=True, explain=explain), limit, rows, 0, None)
                         return FastJSON({**out, "projects": chosen}, headers=caching(tag))
                     except Exception as e:
-                        if not attempt and is_s3_credential_error(e):
+                        if not attempt and refresh_s3_credentials(e, s3_query_config()):
                             if timer is not None:
                                 timer.cancel()
                                 timer = None
                             if cur is not None:
                                 cur.close()
                                 cur = None
-                            s3_cfg = s3_query_config()
-                            s3_store = artifact_store()
-                            if s3_store is not None and s3_cfg is not None:
-                                used = (s3_cfg["key_id"], s3_cfg["secret"], s3_cfg.get("session_token"))
-                                s3_store.credentials.refresh(used)
                             connections.invalidate(workspaces)
                             continue
                         raise
@@ -1212,7 +1191,7 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
             waits for it."""
             if arrow or not cacheable or results.budget <= 0:
                 return execute()
-            key = (QueryConnections._stamp(workspaces), QueryConnections._viewer_scope(workspaces), sql, rows, tuple(chosen))
+            key = (QueryConnections._stamp(workspaces), sql, rows, tuple(chosen))
             kept = results.get(key)
             if kept is not None:
                 return from_memory(kept)

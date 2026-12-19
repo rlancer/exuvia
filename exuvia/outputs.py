@@ -24,7 +24,6 @@ from datetime import date, datetime, time
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Callable
 
-from . import delegation
 from .arrowstream import ArrowStream
 from .artifacts import ArtifactStoreError, artifact_store, direct_read_enabled
 from .runner import PART_EXT
@@ -155,8 +154,6 @@ def add_output_views(
     successes = ws.store.last_successes(node_keys.items()) if pinned is None else {}
     for name in names:
         ls = pinned.get(name) if pinned is not None else successes.get((name, node_keys[name]))
-        if ls is not None and not delegation.can_view_run(ls):
-            ls = None
         if ws.is_partitioned(ls):
             # Exactly the manifest's files: no chunk of another version is readable.
             paths = table_sources(ls)  # type: ignore[arg-type]
@@ -172,7 +169,7 @@ def add_output_views(
                 aliases.append((f"{name}.{part}", (name, part)))
         if not ws.graph.effective_params(name):
             continue
-        history = [r for r in ws.store.history(name, HISTORY_VIEW_LIMIT, until=until) if delegation.can_view_run(r)]
+        history = ws.store.history(name, HISTORY_VIEW_LIMIT, until=until)
         outputs: dict[tuple[str | None, str], list[tuple[str, dict[str, Any]]]] = {}  # view -> [(file, run params)]
         for run in history:
             run_params = run.get("params") or {}
@@ -240,8 +237,6 @@ def no_table(ws: Workspace, name: str, params: dict[str, Any] | None, catalog: s
         return None
     shown = f"{_ident(catalog)}.{name}" if catalog else name
     ls = ws.store.last_success(name, ws.node_params(name, ws.resolve_params(params))[1], include_log=False)
-    if ls is not None and not delegation.can_view_run(ls):
-        return f"{shown}: {delegation.RESTRICTED_OUTPUT_MESSAGE}"
     if ls is None:
         if ws.graph.effective_params(name) and ws.store.history(name, 1):
             return f"{shown} has not run with these parameters yet, so it has no output for them: run it with them first"
@@ -364,18 +359,21 @@ def check_user_sql(sql: str) -> None:
             raise duckdb.PermissionException(f"{raw} is not accessible from queries")
 
 
-def check_read_only_sql(con: Any, sql: str) -> None:
-    """Ensure ``sql`` is at most one SELECT (or EXPLAIN) statement before
-    running on a reused connection cursor."""
+def check_read_only_sql(con: Any, sql: str, *, allow_empty: bool = True) -> None:
+    """Ensure ``sql`` is a single SELECT (or EXPLAIN) statement before running
+    on a reused connection cursor."""
     import duckdb
 
     statements = con.extract_statements(sql)
+    if not statements:
+        if not allow_empty:
+            raise ValueError("sql must be a SELECT statement")
+        return
     if len(statements) > 1:
         raise duckdb.PermissionException("send one SELECT statement per request")
-    if len(statements) == 1:
-        kind = str(statements[0].type).rsplit(".", 1)[-1]
-        if kind not in ("SELECT", "EXPLAIN"):
-            raise duckdb.PermissionException(f"queries are read-only: only SELECT runs here, not {kind}")
+    kind = str(statements[0].type).rsplit(".", 1)[-1]
+    if kind not in ("SELECT", "EXPLAIN"):
+        raise duckdb.PermissionException(f"queries are read-only: only SELECT runs here, not {kind}")
 
 
 def _sql(con: Any, sql: str, explain: Explain | None = None) -> Any:
@@ -473,7 +471,7 @@ _httpfs_warned = False
 
 def httpfs_available() -> bool:
     """Whether DuckDB's native ``httpfs`` extension can be loaded (installing
-    it once on first opt-in if needed). Cached per process."""
+    it once on first use if needed). Cached per process."""
     global _httpfs_ready, _httpfs_warned
     with _httpfs_lock:
         if _httpfs_ready is not None:
@@ -509,8 +507,7 @@ def httpfs_available() -> bool:
 
 def s3_query_config() -> dict[str, Any] | None:
     """Current S3 configuration for DuckDB direct reads, or None when direct
-    reads are off, unsupported (proxy signing, missing httpfs) or credentials
-    cannot be resolved."""
+    reads are off, httpfs is unavailable, or credentials cannot be resolved."""
     if not direct_read_enabled() or not httpfs_available():
         return None
     store = artifact_store()
@@ -529,6 +526,19 @@ def is_s3_credential_error(err: BaseException) -> bool:
         tok in msg
         for tok in ("HTTP 401", "HTTP 403", "ExpiredToken", "InvalidToken", "TokenRefreshRequired", "InvalidAccessKeyId")
     )
+
+
+def refresh_s3_credentials(err: BaseException, s3_cfg: dict[str, Any] | None) -> bool:
+    """If ``err`` looks like an expired S3 credential error for a SigV4 ``s3_cfg``,
+    refresh credentials and return True when the retry should run. Safe on
+    proxy-signed (``mode == 'http'``) configs, which have no SigV4 keys."""
+    if s3_cfg is None or s3_cfg.get("mode", "s3") != "s3" or not is_s3_credential_error(err):
+        return False
+    store = artifact_store()
+    if store is None:
+        return False
+    used = (s3_cfg["key_id"], s3_cfg["secret"], s3_cfg.get("session_token"))
+    return bool(store.credentials.refresh(used))
 
 
 def _configure_s3(con: Any, s3_cfg: dict[str, Any]) -> None:
@@ -564,29 +574,44 @@ _reader_lock = threading.Lock()
 
 
 def reader(s3_cfg: dict[str, Any] | None = None) -> Any:
-    """A cursor on the DuckDB database the server keeps for reading output
-    files by paths it chose itself: a node's rows, its Arrow stream, its
-    column summary. Opening a database costs tens of milliseconds and starts
-    a pool of threads; a cursor on an open one costs microseconds. Never for
-    SQL a client sends: that runs in ``outputs_db``'s sandbox."""
+    """A refcounted cursor on the DuckDB database the server keeps for reading
+    output files by paths it chose itself: a node's rows, its Arrow stream, its
+    column summary. Opening a database costs tens of milliseconds and starts a
+    pool of threads; a cursor on an open one costs microseconds. Never for SQL
+    a client sends: that runs in ``outputs_db``'s sandbox."""
     global _reader, _s3_reader
+    retired: Any = None
     with _reader_lock:
         if s3_cfg is not None:
             fp = s3_cfg["fingerprint"]
             if _s3_reader is None or _s3_reader[0] != fp:
-                _s3_reader = (fp, outputs_connection(s3_cfg=s3_cfg))
-            return _s3_reader[1].cursor()
-        if _reader is None:
-            _reader = outputs_connection()
-        return _reader.cursor()
+                if _s3_reader is not None:
+                    retired = _s3_reader[1]
+                entry = _PoolEntry((), "", fp, _time.monotonic(), outputs_connection(s3_cfg=s3_cfg), "", frozenset())
+                _s3_reader = (fp, entry)
+            cur = _s3_reader[1].cursor()
+        else:
+            if _reader is None:
+                _reader = _PoolEntry((), "", None, _time.monotonic(), outputs_connection(), "", frozenset())
+            cur = _reader.cursor()
+    if retired is not None:
+        retired.retire()
+    return cur
 
 
 def reset_readers() -> None:
     """Drop retained internal readers (tests, or after S3 credential refresh)."""
     global _reader, _s3_reader
+    retired: list[Any] = []
     with _reader_lock:
-        _reader = None
-        _s3_reader = None
+        if _reader is not None:
+            retired.append(_reader)
+            _reader = None
+        if _s3_reader is not None:
+            retired.append(_s3_reader[1])
+            _s3_reader = None
+    for entry in retired:
+        entry.retire()
 
 
 def outputs_connection(s3_cfg: dict[str, Any] | None = None) -> Any:
@@ -762,44 +787,51 @@ class OutputsPool:
             return hit
         with self._lock:
             building = self._building.setdefault(key, threading.Lock())
-        with building:
-            hit = self.kept(key, stamp, creds_fp)
-            if hit is not None:
-                return hit
-            fp = fingerprint_fn()
-            now = _time.monotonic()
-            with self._lock:
-                existing = self._cons.get(key)
-                if existing is not None and existing.fp == fp and existing.creds_fp == creds_fp:
-                    # Outputs and credentials did not change: keep the warm DB and its file cache.
-                    existing.stamp = stamp
-                    existing.checked_at = now
+        try:
+            with building:
+                hit = self.kept(key, stamp, creds_fp)
+                if hit is not None:
+                    return hit
+                fp = fingerprint_fn()
+                now = _time.monotonic()
+                with self._lock:
+                    existing = self._cons.get(key)
+                    if existing is not None and existing.fp == fp and existing.creds_fp == creds_fp:
+                        # Outputs and credentials did not change: keep the warm DB and its file cache.
+                        existing.stamp = stamp
+                        existing.checked_at = now
+                        self._cons.move_to_end(key)
+                        self.hits += 1
+                        return existing.cursor(), existing.digest
+                con, digest = build_fn()
+                entry = _PoolEntry(stamp, fp, creds_fp, _time.monotonic(), con, digest, projects)
+                retired: list[_PoolEntry] = []
+                with self._lock:
+                    self.builds += 1
+                    prev = self._cons.get(key)
+                    if prev is not None:
+                        retired.append(prev)
+                    self._cons[key] = entry
                     self._cons.move_to_end(key)
-                    self.hits += 1
-                    return existing.cursor(), existing.digest
-            con, digest = build_fn()
-            entry = _PoolEntry(stamp, fp, creds_fp, _time.monotonic(), con, digest, projects)
-            retired: list[_PoolEntry] = []
+                    limit = self.max_size
+                    while len(self._cons) > limit:
+                        old_key, old_entry = self._cons.popitem(last=False)
+                        self._building.pop(old_key, None)
+                        retired.append(old_entry)
+                    cur = entry.cursor()
+                for r in retired:
+                    r.retire()
+                return cur, digest
+        except Exception:
             with self._lock:
-                self.builds += 1
-                prev = self._cons.get(key)
-                if prev is not None:
-                    retired.append(prev)
-                self._cons[key] = entry
-                self._cons.move_to_end(key)
-                limit = self.max_size
-                while len(self._cons) > limit:
-                    old_key, old_entry = self._cons.popitem(last=False)
-                    self._building.pop(old_key, None)
-                    retired.append(old_entry)
-                cur = entry.cursor()
-            for r in retired:
-                r.retire()
-            return cur, digest
+                if key not in self._cons and self._building.get(key) is building:
+                    self._building.pop(key, None)
+            raise
 
     def invalidate(self, key: tuple[Any, ...]) -> None:
         with self._lock:
             old = self._cons.pop(key, None)
+            self._building.pop(key, None)
         if old is not None:
             old.retire()
 
@@ -822,9 +854,9 @@ class OutputsPool:
         for r in retired:
             r.retire()
 
-    def connections_for(self, project_id: str) -> list[Any]:
+    def cursors_for(self, project_id: str) -> list[Any]:
         with self._lock:
-            return [entry.con for entry in self._cons.values() if project_id in entry.projects]
+            return [entry.cursor() for entry in self._cons.values() if project_id in entry.projects]
 
     def __del__(self) -> None:
         try:
@@ -848,8 +880,17 @@ def register_pool(pool: OutputsPool) -> None:
         _extra_pools.add(pool)
 
 
-def _con_cache_entries(con: Any) -> list[tuple[str, int]]:
-    cur = con.cursor()
+def invalidate_project(project_id: str) -> None:
+    """Invalidate pooled DuckDB connections for ``project_id`` across the
+    workspace pool and every registered extra pool (including Data API)."""
+    _workspace_pool.invalidate_project(project_id)
+    with _pools_lock:
+        extra = list(_extra_pools)
+    for pool in extra:
+        pool.invalidate_project(project_id)
+
+
+def _cursor_cache_entries(cur: Any) -> list[tuple[str, int]]:
     try:
         rows = cur.execute("select path, nr_bytes from duckdb_external_file_cache()").fetchall()
         return [(str(p), int(b or 0)) for p, b in rows]
@@ -863,15 +904,15 @@ def project_cache_stats(project_id: str, *, project_root: str | None = None, s3_
     """In-memory DuckDB external file cache bytes currently held for ``project_id``
     across pooled query connections and the shared preview reader. Only entries
     matching this project's S3 prefix or local root are counted."""
-    cons: list[Any] = list(_workspace_pool.connections_for(project_id))
+    cursors: list[Any] = list(_workspace_pool.cursors_for(project_id))
     with _pools_lock:
         for p in list(_extra_pools):
-            cons.extend(p.connections_for(project_id))
+            cursors.extend(p.cursors_for(project_id))
     with _reader_lock:
         if _s3_reader is not None:
-            cons.append(_s3_reader[1])
+            cursors.append(_s3_reader[1].cursor())
         if _reader is not None:
-            cons.append(_reader)
+            cursors.append(_reader.cursor())
 
     root_norm = (project_root.rstrip("/") + "/") if project_root else None
     s3_norm = (s3_prefix.rstrip("/") + "/") if s3_prefix else None
@@ -879,8 +920,8 @@ def project_cache_stats(project_id: str, *, project_root: str | None = None, s3_
     remote_paths: set[str] = set()
     local_paths: set[str] = set()
     active_cons = 0
-    for con in cons:
-        entries = _con_cache_entries(con)
+    for cur in cursors:
+        entries = _cursor_cache_entries(cur)
         matched = False
         for path, nbytes in entries:
             if nbytes <= 0:
@@ -925,8 +966,6 @@ def outputs_fingerprint(
     parts: list[Any] = []
     for name in names:
         ls = pinned.get(name) if pinned is not None else successes.get((name, node_keys[name]))
-        if ls is not None and not delegation.can_view_run(ls):
-            ls = None
         if ls is None:
             parts.append((name, None))
         else:
@@ -947,7 +986,7 @@ def outputs_fingerprint(
                 on_disk,
             ))
         if ws.graph.effective_params(name):
-            hist = [r for r in ws.store.history(name, HISTORY_VIEW_LIMIT, until=until) if delegation.can_view_run(r)]
+            hist = ws.store.history(name, HISTORY_VIEW_LIMIT, until=until)
             parts.append((
                 f"{name}__runs",
                 [(r.get("id"), r.get("artifact_id"), r.get("version")) for r in hist],

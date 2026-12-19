@@ -312,10 +312,38 @@ class Broker:
         job.out_dir.mkdir(parents=True, exist_ok=True)
         return job.out_dir
 
-    def output(self, job_id: str, token: str, runner_key: str, kind: str, artifact_id: str, src: Path) -> None:
+    def output(
+        self,
+        job_id: str,
+        token: str,
+        runner_key: str,
+        kind: str,
+        artifact_id: str,
+        src: Path,
+        *,
+        fmt: str | None = None,
+    ) -> None:
         """Keep the output file the runner sent, at ``src``, once its bytes
-        hash to ``artifact_id`` (moved into the run's output folder)."""
+        hash to ``artifact_id`` (moved into the run's output folder). For a
+        manifest-backed multi-output (``fmt == 'manifest-bundle'``), verifies
+        and unpacks the manifest and every part file."""
+        import zipfile
+
+        from .executor import unpack_manifest_bundle
+
         job = self._check_output(job_id, token, runner_key, kind, artifact_id)
+        if kind == "multi" and fmt == "manifest-bundle":
+            job.out_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                final_str = unpack_manifest_bundle(src, job.out_dir, artifact_id)
+            except (zipfile.BadZipFile, KeyError, ValueError, RuntimeError) as e:
+                raise RunnerError(422, f"invalid multi-output bundle: {e}") from None
+            with suppress(FileNotFoundError):
+                os.unlink(src)
+            with self._lock:
+                self._held(job_id, token, runner_key)
+                job.output = (kind, artifact_id, final_str)
+            return
         h = hashlib.sha256()
         with open(src, "rb") as f:
             for chunk in iter(lambda: f.read(1 << 20), b""):

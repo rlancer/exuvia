@@ -4439,41 +4439,35 @@ stop refreshing (`ui/src/awake.ts`). Clicking, typing or scrolling in a
 view counts as input. Any input, or the tab coming back into view,
 reconnects and catches up. This is on for every hub.
 
-### Admin-configured integrations (OAuth and custom login flows)
+### Admin-configured integrations (OAuth 2.0)
 
-Hub admins can configure external providers under **Admin → Integrations**
+Hub admins can configure OAuth 2.0 providers under **Admin → Integrations**
 (`/api/admin/integrations`, `exuvia/integrations.py`) so project editors can
 connect an account directly from **Project Settings → Integrations** (beside
 Packages and Environment) and let project nodes fetch data on their behalf:
 
-- **Two modes per integration.**
-  - **OAuth 2.0 (`mode: "oauth"`):** Configure Authorize URL, Token URL, Client
-    ID, optional Client Secret (encrypted with the hub keyring), Scopes, PKCE
-    (S256), and an optional Account info URL. Clicking **Connect** opens the
-    provider's login page in a popup; Exuvia exchanges the authorization code
-    server-side at `/api/integrations/{id}/callback`, stores the access and
-    refresh tokens encrypted per project, and transparently refreshes expiring
-    tokens before node runs.
-  - **Custom JS (`mode: "custom"`):** For providers that do not use standard
-    OAuth, admins supply an async JavaScript connect script executed when an
-    editor clicks **Connect**. Exuvia passes a helper SDK (`exuvia.openPopup`,
-    `exuvia.awaitCallback`, `exuvia.saveToken`, `exuvia.callbackUrl`,
-    `exuvia.state`, `exuvia.status`), and `/api/integrations/{id}/callback`
-    relays query and hash parameters back to the opener window via same-origin
-    `postMessage`.
+- **OAuth 2.0 (`mode: "oauth"`):** Configure Authorize URL, Token URL, Client
+  ID, optional Client Secret (encrypted with the hub keyring), Scopes, PKCE
+  (S256), and an optional Account info URL. Clicking **Connect** opens the
+  provider's login page in a popup; Exuvia exchanges the authorization code
+  server-side at `/api/integrations/{id}/callback`, stores the access and
+  refresh tokens encrypted per project, and transparently refreshes expiring
+  tokens before node runs. Pending OAuth states are stored in the hub database
+  so multi-replica hubs handle callbacks cleanly. For non-OAuth or custom
+  provider logins, keep credentials in a host gateway linked via
+  `EXUVIA_ACTIONS` and verify runs with hub-signed run identity assertions
+  below.
 - **Encrypted per-project secrets and expiry handling.** Stored tokens are
   sealed with the hub keyring, exposed to the project's nodes and schedules as
-  `os.environ[<env_var>]` (plus any `extra_env` saved by a custom flow),
-  automatically redacted as `***` in logs and errors, excluded from project
-  exports and forks, and removed when disconnected or when the project is
-  deleted. Before manual and scheduled runs, Exuvia attempts to refresh
-  expiring OAuth connections and records any refresh error in the connection
-  status. If a credential is expired and cannot be renewed, both the access
-  variable and any associated `extra_env` variables are withheld from the run
-  environment while keeping their names reserved so lower-priority group or hub
-  variables cannot silently substitute another account; unrelated nodes
-  continue to run and editors see a **Reconnect** action in **Project Settings →
-  Integrations**.
+  `os.environ[<env_var>]`, automatically redacted as `***` in logs and errors,
+  excluded from project exports and forks, and removed when disconnected or
+  when the project is deleted. Before manual and scheduled runs, Exuvia
+  attempts to refresh expiring OAuth connections and records any refresh error
+  in the connection status. If a credential is expired and cannot be renewed,
+  its variable is withheld from the run environment while keeping its name
+  reserved so lower-priority group or hub variables cannot silently substitute
+  another account; unrelated nodes continue to run and editors see a
+  **Reconnect** action in **Project Settings → Integrations**.
 
 ### Connecting external services: delegated schedules and run identity
 
@@ -4513,48 +4507,50 @@ assertions (`exuvia/run_identity.py`, `exuvia/delegation.py`):
   verify tokens offline using the hub's public JWKS (`GET /.well-known/jwks.json`
   or `GET /api/identity/jwks`, or `exuvia.run_identity.verify_token`), or online
   via `POST /api/identity/verify` (`{"token", "audience"}`). Passing
-  `"check_active": true` performs a fail-closed live hub check confirming the
-  same run attempt is currently running, has not completed, been cancelled, or
-  been superseded by a retry, and that the subject still has edit access (and,
-  for schedules, that the original approval and covered code/dependencies remain
+  `"check_active": true` performs a fail-closed live hub check backed by the
+  shared hub database (`EXUVIA_DB`) so multi-replica hubs verify attempts even
+  on a replica that has not loaded the project in memory. It confirms the same
+  run attempt is currently running, has not completed, been cancelled, or been
+  superseded by a retry, and that the subject still has edit access (and, for
+  schedules, that the original approval and covered code/dependencies/env remain
   active — revoking and re-granting approval does not revive an earlier
   attempt). Reject expired, altered, inactive, or wrong-audience tokens, and
   derive the user and project strictly from verified claims.
-- **User-confirmed project identity handoff (`EXUVIA_ACTIONS`).** Alongside
-  ordinary link actions, an admin can register a handoff action in
+- **User-confirmed project identity handoff (`EXUVIA_ACTIONS`, hub mode).**
+  Alongside ordinary link actions, a hub admin can register a handoff action in
   `EXUVIA_ACTIONS` with a `handoff` object (`{"callback", "audience",
   "action"?, "origin"?, "ttl"?}` where `callback` shares the action URL's fixed
-  origin). Clicking the action opens a confirmation dialog showing the
-  destination, signed-in user, project (`project` and `project_instance`), and
-  requested action. Only after explicit confirmation (`POST
-  /api/projects/{project}/actions/handoff` with `confirmed: true`) does Exuvia
-  mint a short-lived, single-use handoff code bound to the audience, fixed
-  destination origin/callback, browser transaction nonce (`tx`), stable hub
-  `sub`, and `project_instance`. The external service redeems it
-  server-to-server at `POST /api/identity/handoff/redeem`, which atomically
-  consumes the code and rechecks live user status, project instance, and edit
-  access, returning `(iss, aud, sub, user, project, project_instance, action,
-  tx)` so grants correlate with signed run identities while keeping hub session
-  cookies and provider tokens strictly isolated per origin.
+  origin). Handoff is available in hub mode (`exuvia hub`) only. Clicking the
+  action opens a confirmation dialog showing the destination, signed-in user,
+  project (`project` and `project_instance`), and requested action. Only after
+  explicit confirmation (`POST /api/projects/{project}/actions/handoff` with
+  `confirmed: true`) does Exuvia mint a short-lived, single-use handoff code
+  bound to the audience, fixed destination origin/callback, browser transaction
+  nonce (`tx`), stable hub `sub`, and `project_instance`. The external service
+  redeems it server-to-server at `POST /api/identity/handoff/redeem`, which
+  atomically consumes the code and rechecks live user status, project instance,
+  and edit access, returning `(iss, aud, sub, user, project, project_instance,
+  action, tx)` so grants correlate with signed run identities while keeping hub
+  session cookies and provider tokens strictly isolated per origin.
 - **Delegated schedules and output visibility policy.** Ordinary cron schedules
   run with no signed-in caller. In **Settings → Schedule** (or
   `POST /api/nodes/{name}/schedule/authorization`), a signed-in editor can
   explicitly authorize one scheduled node to run with their identity. Exuvia
-  shows who authorized it, which code and dependency files are covered, and who
-  can see saved outputs (including hub admin access, warning whenever shared).
-  Set `EXUVIA_DELEGATED_OUTPUT_POLICY=private` (default `off`) to enforce
-  private-only delegated outputs: Exuvia refuses schedule authorization when
-  the project is shared or sharing is disabled, rechecks visibility before
-  executing and before saving/publishing a result (pausing with
-  `policy_violation` and discarding unpublished in-flight output if access
-  broadens mid-run), and restricts saved delegated results (and derived
-  downstream outputs) to the authorizing user and hub admins across previews,
-  history, downloads, artifacts, SQL queries/exports, the data API, cached
-  reuse, and downstream runs. **Sharing a project later:** revoking a schedule
-  or sharing the project later does not erase previously saved restricted
-  outputs; they remain hidden from other users (and share links) until
-  overwritten by a new non-restricted run or deleted with the project, while
-  ordinary non-delegated schedules continue to work normally.
+  shows who authorized it, which code, dependency, and environment settings are
+  covered, and who can see saved outputs (including hub admin access, warning
+  whenever shared). Set `EXUVIA_DELEGATED_OUTPUT_POLICY=private` (default
+  `off`) to enforce a strict project-sharing boundary for delegated schedules:
+  Exuvia refuses schedule authorization when the project is shared or sharing
+  is disabled, rechecks visibility before executing and before saving/publishing
+  a result (pausing with `policy_violation` and discarding unpublished
+  in-flight output if access broadens), and **blocks wider sharing** (direct
+  members, general access, ownership transfer, access request approvals, share
+  links, moving to a shared group, or adding members/changing owner on a group
+  holding the project) while a delegated run is active or while restricted
+  delegated results or derived downstream state/posts exist — even after the
+  schedule is revoked. To share the project later, revoke any active delegated
+  schedules and clear the restricted results and derived state via **Settings →
+  Schedule** (or `POST /api/delegation/clear-outputs`).
 - **Executor isolation requirements.** Run-identity signing keys never leave
   the hub control plane and are never sent to executors. However, each attempt
   receives a short-lived assertion for the running user:
@@ -4600,11 +4596,11 @@ empty file, stops exuvia with an error.
 | `EXUVIA_SHARING` | `on` | `off` = no sharing on a hub where people sign in: every project is everyone's (see "Hosting exuvia in another app" above) |
 | `EXUVIA_TOKENS` | `on` | `off` = nobody makes agent tokens or data API keys, and those made before stop working |
 | `EXUVIA_HOME_URL` / `EXUVIA_HOME_LABEL` | — | a link back to the app hosting exuvia, in every page's top bar |
-| `EXUVIA_ACTIONS` | — | JSON list of the hosting app's links on each project (`label`, `url` with `{project}` and `{params}`, `description`, optional `handoff` for user-confirmed project identity handoffs) |
+| `EXUVIA_ACTIONS` | — | JSON list of the hosting app's links on each project (`label`, `url` with `{project}` and `{params}`, `description`, optional `handoff` for user-confirmed project identity handoffs in hub mode) |
 | `EXUVIA_RUN_IDENTITY_AUDIENCES` | off | comma-separated audiences for opt-in ES256-signed per-attempt run identity assertions (`exuvia.identity_token(audience)`); see "Connecting external services" above |
 | `EXUVIA_RUN_IDENTITY_ISSUER` / `EXUVIA_RUN_IDENTITY_TTL` | `EXUVIA_PUBLIC_URL` or `exuvia` / `300` | JWT `iss` claim and lifetime in seconds (1–3600) for run identity assertions |
 | `EXUVIA_RUN_IDENTITY_KEY` / `EXUVIA_RUN_IDENTITY_KEY_FILE` | `.exuvia/run-identity.pem` | ECDSA P-256 PEM private key(s) used to sign run identity assertions (first signs, all public keys published in `/.well-known/jwks.json`) |
-| `EXUVIA_DELEGATED_OUTPUT_POLICY` | `off` | `private` = require private projects for delegated schedules, pause if access broadens, and restrict saved delegated outputs to the authorizing user and hub admins |
+| `EXUVIA_DELEGATED_OUTPUT_POLICY` | `off` | `private` = require private projects for delegated schedules and block wider sharing until restricted delegated results and derived state are cleared |
 | `EXUVIA_LOCKED_PROJECTS` | — | JSON of project id to where its code comes from (or `{source, run_confirm}`): those projects' code and settings can't be changed on the hub, only run (see "Hosting exuvia in another app" above) |
 | `EXUVIA_IMPORT_MAX_MB` / `EXUVIA_IMPORT_FULL_MAX_MB` | 100 / 4096 | the largest code export and full export a hub makes a project from (see "To another hub: export and import") |
 | `EXUVIA_IMPORT_PRIVATE` | off | `1`: `from_export` may name a private address on a hub that needs a sign-in |

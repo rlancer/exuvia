@@ -33,6 +33,7 @@ from .artifacts import (
 )
 from .db import SQLiteDatabase
 from .project import is_link
+from .runner import manifest_part_rels
 
 if TYPE_CHECKING:
     from .workspace import Workspace
@@ -406,16 +407,11 @@ def report(ws: "Workspace", *, show_uris: bool | None = None, can_verify: bool =
                 manifest = json.loads(local_files[rel][2].read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 manifest = None
-        if not (isinstance(manifest, dict) and isinstance(manifest.get("parts"), list)):
+        part_rels = manifest_part_rels(rel, manifest)
+        if not part_rels:
             continue
-        parent = Path(rel).parent.as_posix()
-        part_rels: list[str] = []
-        for entry in manifest["parts"]:
-            fname = entry.get("file") if isinstance(entry, dict) else None
-            if isinstance(fname, str) and fname and "/" not in fname:
-                prel = f"{parent}/parts/{fname}"
-                part_rels.append(prel)
-                part_owners.setdefault(prel, []).append(rel)
+        for prel in part_rels:
+            part_owners.setdefault(prel, []).append(rel)
         manifest_parts_local[rel] = part_rels
 
     # Measure files present locally on disk.
@@ -785,8 +781,15 @@ def verify_s3(ws: "Workspace", *, show_uris: bool | None = None) -> dict[str, An
     uris_ok = can_show_uris() if show_uris is None else show_uris
     stored_recs = ws.store.stored_records()
 
-    # Build the exact list of expected remote objects for this project only.
+    # Build the exact list of unique expected remote objects for this project only.
     expected: list[tuple[str, str, str, int | None, bool]] = []  # (rel, node, s3_key, expected_bytes, is_manifest_part)
+    seen_keys: set[str] = set()
+
+    def _add_expected(rel: str, node: str, s3_key: str, exp_bytes: int | None, is_part: bool) -> None:
+        if s3_key not in seen_keys:
+            seen_keys.add(s3_key)
+            expected.append((rel, node, s3_key, exp_bytes, is_part))
+
     for rel, rec in sorted(stored_recs.items()):
         key = artifact_key(project_id, rel)
         if key is None:
@@ -795,15 +798,15 @@ def verify_s3(ws: "Workspace", *, show_uris: bool | None = None) -> dict[str, An
         manifest = rec.get("manifest")
         if manifest and isinstance(manifest.get("parts"), list) and (key.endswith(".manifest.json") or key.endswith(".zip")):
             mkey = key[:-4] + ".manifest.json" if key.endswith(".zip") else key
-            expected.append((rel, node, mkey, None, True))
+            _add_expected(rel, node, mkey, None, True)
             for part in manifest["parts"]:
                 if not isinstance(part, dict):
                     continue
                 pkey = part.get("key") or (f"{project_id}/{node}/parts/{part['file']}" if part.get("file") else None)
                 if isinstance(pkey, str) and pkey.startswith(f"{project_id}/"):
-                    expected.append((rel, node, pkey, part.get("bytes"), True))
+                    _add_expected(rel, node, pkey, part.get("bytes"), True)
         else:
-            expected.append((rel, node, key, rec.get("bytes"), False))
+            _add_expected(rel, node, key, rec.get("bytes"), False)
 
     present = missing = perm_err = unavail_err = mismatches = 0
     verified_bytes = 0
@@ -873,7 +876,7 @@ def verify_s3(ws: "Workspace", *, show_uris: bool | None = None) -> dict[str, An
 
     # Backfill missing byte counts on older pre-migration stored_artifacts rows.
     for rel, sz in backfill_sizes.items():
-        ws.store.mark_stored(rel, size=sz)
+        ws.store.set_stored_bytes(rel, sz)
 
     if unavail_err:
         overall = "unavailable"
@@ -993,8 +996,6 @@ def hub_report(hub_root: Path, projects: list[dict[str, Any]]) -> dict[str, Any]
 
 
 def _json_list(text: str | None) -> list[str]:
-    import json
-
     try:
         out = json.loads(text or "[]")
     except ValueError:

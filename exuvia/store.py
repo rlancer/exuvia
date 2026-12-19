@@ -559,9 +559,19 @@ class Store:
         self._owns_db = owns_db
         prepare(db)
 
-    def fail_interrupted(self) -> None:
+    def fail_interrupted(self, exclude_run_ids: set[str] | None = None) -> None:
         """Runs left queued or running by a process that died never finish;
-        mark them failed. Only the process now serving the project calls this."""
+        mark them failed, leaving any run currently active on another replica
+        (``exclude_run_ids``) untouched."""
+        skip = sorted(exclude_run_ids or ())
+        if skip:
+            ph = ",".join("?" for _ in skip)
+            self._q(
+                f"update runs set status='failed', error='interrupted (server restarted)', finished_at=? "
+                f"where project=? and status in ('queued','running') and id not in ({ph})",
+                (time.time(), self.scope, *skip),
+            )
+            return
         self._q(
             "update runs set status='failed', error='interrupted (server restarted)', finished_at=? "
             "where project=? and status in ('queued','running')",
@@ -939,6 +949,13 @@ class Store:
         )
         self._q("delete from artifact_upload_failures where project=? and path=?", (self.scope, path))
 
+    def set_stored_bytes(self, path: str, size: int) -> None:
+        """Backfill durable byte size on an already-recorded remote artifact without overwriting ``uploaded_at``."""
+        self._q(
+            "update stored_artifacts set bytes=? where project=? and path=? and bytes is null",
+            (int(size), self.scope, path),
+        )
+
     def record_upload_failure(self, path: str, error: str, *, attempted_at: float | None = None) -> None:
         when = time.time() if attempted_at is None else attempted_at
         self._q(
@@ -947,9 +964,6 @@ class Store:
             (self.scope, path, str(error)[:1000], when),
         )
 
-    def clear_upload_failure(self, path: str) -> None:
-        self._q("delete from artifact_upload_failures where project=? and path=?", (self.scope, path))
-
     def upload_failures(self) -> dict[str, dict[str, Any]]:
         rows = self._q(
             "select path, error, attempted_at from artifact_upload_failures where project=?",
@@ -957,8 +971,16 @@ class Store:
         )
         return {r["path"]: {"error": r["error"], "attempted_at": r["attempted_at"]} for r in rows}
 
-    def stored_paths(self) -> set[str]:
-        return {r["path"] for r in self._q("select path from stored_artifacts where project=?", (self.scope,))}
+    def stored_paths(self, *, include_parts: bool = False) -> set[str]:
+        if not include_parts:
+            return {r["path"] for r in self._q("select path from stored_artifacts where project=?", (self.scope,))}
+        from .runner import manifest_part_rels
+
+        recs = self.stored_records()
+        paths = set(recs)
+        for rel, rec in recs.items():
+            paths.update(manifest_part_rels(rel, rec.get("manifest")))
+        return paths
 
     def stored_records(self) -> dict[str, dict[str, Any]]:
         """Every output recorded in the remote store: path -> {bytes, uploaded_at, manifest}."""
@@ -1139,23 +1161,168 @@ class Store:
                 return r["file"]
         return None
 
+    def restricted_summary(self) -> dict[str, Any]:
+        """Summary of private delegated runs, outputs, derived state, and posts
+        recorded in this project (#588)."""
+        rows = self._q(
+            "select id, node, status, restricted_to_user from runs "
+            "where project=? and restricted_to_user is not null",
+            (self.scope,),
+        )
+        if not rows:
+            return {
+                "has_data": False,
+                "owners": [],
+                "runs": 0,
+                "in_flight": 0,
+                "nodes": [],
+                "state_nodes": [],
+                "posts": 0,
+            }
+        run_ids = [r["id"] for r in rows]
+        owners = sorted({r["restricted_to_user"] for r in rows if r.get("restricted_to_user")})
+        nodes = sorted({r["node"] for r in rows if r.get("node")})
+        in_flight = sum(1 for r in rows if r.get("status") in ("queued", "running"))
+        state_nodes = sorted(
+            {
+                r["node"]
+                for r in self._q(
+                    "select node, run_id from node_state where project=? and run_id is not null",
+                    (self.scope,),
+                )
+                if r["run_id"] in run_ids
+            }
+        )
+        posts_count = sum(
+            1
+            for r in self._q("select run_id from posts where project=?", (self.scope,))
+            if r["run_id"] in run_ids
+        )
+        return {
+            "has_data": True,
+            "owners": owners,
+            "runs": len(rows),
+            "in_flight": in_flight,
+            "nodes": nodes,
+            "state_nodes": state_nodes,
+            "posts": posts_count,
+        }
+
     def has_restricted_outputs(self) -> bool:
-        """Whether any run in this project has a ``restricted_to_user`` owner (#588)."""
+        """Whether any private delegated run/output/state exists in this project (#588)."""
         return bool(
             self._q("select 1 from runs where project=? and restricted_to_user is not null limit 1", (self.scope,))
         )
 
-    def chunk_restricted_owners(self, node: str, file_path: str) -> set[str]:
-        """Any ``restricted_to_user`` owners of partitioned runs that reference ``file_path``."""
-        rows = self._q(
-            "select distinct r.restricted_to_user "
-            "from runs r join output_files f "
-            "on f.project=r.project and f.node=r.node and f.params_key=r.params_key "
-            "and r.version is not null and r.version >= f.since and (f.until is null or r.version < f.until) "
-            "where f.project=? and f.node=? and f.file=? and r.restricted_to_user is not null",
-            (self.scope, node, file_path),
-        )
-        return {r["restricted_to_user"] for r in rows if r.get("restricted_to_user")}
+    def clear_restricted_data(self) -> dict[str, Any]:
+        """Delete all private delegated runs, their derived state, posts,
+        partitioned versions, and publish records (#588).
+
+        Refuses with ``RuntimeError`` while any restricted run is still queued
+        or running. Returns counts plus project-relative artifact paths that are
+        no longer referenced by any remaining run (so the caller can unlink them
+        locally and from S3).
+        """
+        from .runner import manifest_part_rels
+
+        with self.db.transaction():
+            rows = self._q(
+                "select id, node, params_key, status, artifact_path, version "
+                "from runs where project=? and restricted_to_user is not null",
+                (self.scope,),
+            )
+            if not rows:
+                return {"runs": 0, "state_nodes": 0, "posts": 0, "unreferenced_paths": []}
+            if any(r.get("status") in ("queued", "running") for r in rows):
+                raise RuntimeError(
+                    "A private delegated run is still in progress: wait for it to finish or cancel it before clearing restricted outputs."
+                )
+            rids = {r["id"] for r in rows}
+            candidate_paths: set[str] = set()
+            part_keys: set[tuple[str, str]] = set()
+            for r in rows:
+                if r.get("artifact_path"):
+                    candidate_paths.add(r["artifact_path"])
+                if r.get("version") is not None:
+                    part_keys.add((r["node"], r.get("params_key") or ""))
+
+            # Gather part files referenced by stored manifests of candidate paths.
+            stored_recs = self.stored_records()
+            for rel in list(candidate_paths):
+                rec = stored_recs.get(rel)
+                if rec:
+                    candidate_paths.update(manifest_part_rels(rel, rec.get("manifest")))
+
+            # Delete derived state, posts, publish records, and partitioned manifests for affected nodes.
+            state_rows = self._q(
+                "select node, run_id from node_state where project=? and run_id is not null",
+                (self.scope,),
+            )
+            cleared_states = 0
+            for sr in state_rows:
+                if sr["run_id"] in rids:
+                    self._q("delete from node_state where project=? and node=?", (self.scope, sr["node"]))
+                    cleared_states += 1
+
+            post_rows = self._q("select id, run_id from posts where project=?", (self.scope,))
+            cleared_posts = 0
+            for pr in post_rows:
+                if pr["run_id"] in rids:
+                    self._q("delete from posts where project=? and id=?", (self.scope, pr["id"]))
+                    cleared_posts += 1
+
+            for rid in rids:
+                self._q("delete from publish_status where project=? and run_id=?", (self.scope, rid))
+
+            for node, pkey in part_keys:
+                for fr in self._q(
+                    "select distinct file from output_files where project=? and node=? and params_key=?",
+                    (self.scope, node, pkey),
+                ):
+                    candidate_paths.add(fr["file"])
+                self._q(
+                    "delete from output_partitions where project=? and node=? and params_key=?",
+                    (self.scope, node, pkey),
+                )
+                self._q(
+                    "delete from output_files where project=? and node=? and params_key=?",
+                    (self.scope, node, pkey),
+                )
+                self._q(
+                    "delete from published where project=? and node=? and params_key=?",
+                    (self.scope, node, pkey),
+                )
+
+            self._q("delete from runs where project=? and restricted_to_user is not null", (self.scope,))
+
+            # Keep any artifact path still referenced by a remaining non-restricted run or chunk.
+            still_used: set[str] = {
+                r["artifact_path"]
+                for r in self._q(
+                    "select distinct artifact_path from runs where project=? and artifact_path is not null",
+                    (self.scope,),
+                )
+            }
+            still_used.update(
+                r["file"]
+                for r in self._q("select distinct file from output_files where project=?", (self.scope,))
+            )
+            for rel in list(still_used):
+                rec = stored_recs.get(rel)
+                if rec:
+                    still_used.update(manifest_part_rels(rel, rec.get("manifest")))
+
+            unreferenced = sorted(candidate_paths - still_used)
+            for rel in unreferenced:
+                self._q("delete from stored_artifacts where project=? and path=?", (self.scope, rel))
+                self._q("delete from artifact_upload_failures where project=? and path=?", (self.scope, rel))
+
+        return {
+            "runs": len(rows),
+            "state_nodes": cleared_states,
+            "posts": cleared_posts,
+            "unreferenced_paths": unreferenced,
+        }
 
     # -- schedules ---------------------------------------------------------
     def paused(self) -> set[str]:
@@ -1657,6 +1824,8 @@ def stored_paths_at(db: Path) -> set[str]:
     files referenced by stored multi-output manifests."""
     import sqlite3
 
+    from .runner import manifest_part_rels
+
     con = sqlite3.connect(db)
     try:
         out: set[str] = set()
@@ -1671,12 +1840,7 @@ def stored_paths_at(db: Path) -> set[str]:
                     m = json.loads(raw_m)
                 except ValueError:
                     continue
-                if isinstance(m, dict) and isinstance(m.get("parts"), list):
-                    parent = Path(rel).parent.as_posix()
-                    for entry in m["parts"]:
-                        fname = entry.get("file") if isinstance(entry, dict) else None
-                        if isinstance(fname, str) and fname and "/" not in fname:
-                            out.add(f"{parent}/parts/{fname}")
+                out.update(manifest_part_rels(rel, m))
         return out
     except sqlite3.OperationalError:
         return set()  # created before the remote store existed

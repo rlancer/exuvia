@@ -623,7 +623,7 @@ def test_agent_guide_and_list_env_surface_run_identity_and_integrations(monkeypa
     with TestClient(create_hub_app(tmp_path / "hub_on")) as client:
         assert client.post("/api/projects", json={"id": "p", "name": "P"}, headers=alice_h).status_code == 200
 
-        # Seed one OAuth 2.0 integration and one custom integration via Admin Integrations API.
+        # Seed two OAuth 2.0 integrations (one auto-refreshing, one short-lived) via Admin Integrations API.
         r1 = client.post(
             "/api/admin/integrations",
             json={
@@ -646,12 +646,16 @@ def test_agent_guide_and_list_env_surface_run_identity_and_integrations(monkeypa
         r2 = client.post(
             "/api/admin/integrations",
             json={
-                "id": "acme-custom",
-                "name": "Acme Custom",
-                "description": "Custom web connect flow",
-                "mode": "custom",
-                "env_var": "ACME_CUSTOM_TOKEN",
-                "config": {"script": "return { token: 'custom-script-body' };"},
+                "id": "acme-short",
+                "name": "Acme Short",
+                "description": "Short-lived OAuth connection",
+                "mode": "oauth",
+                "env_var": "ACME_SHORT_TOKEN",
+                "config": {
+                    "authorize_url": "https://idp2.example/authorize",
+                    "token_url": "https://idp2.example/token",
+                    "client_id": "exuvia-client-2",
+                },
             },
             headers=alice_h,
         )
@@ -668,18 +672,16 @@ def test_agent_guide_and_list_env_surface_run_identity_and_integrations(monkeypa
 
         assert "## Hub integrations" in guide
         assert "`acme-oauth`" in guide and "ACME_OAUTH_TOKEN" in guide
-        assert "`acme-custom`" in guide and "ACME_CUSTOM_TOKEN" in guide
+        assert "`acme-short`" in guide and "ACME_SHORT_TOKEN" in guide
         assert "not connected" in guide
         assert "Settings → Integrations" in guide
         assert "super-secret-oauth-client-secret" not in guide
-        assert "custom-script-body" not in guide
 
         env_before = json.loads(client.post("/p/p/api/tools/list_env", json={}, headers=alice_h).json()["text"])
         assert env_before["run_identity_audiences"] == [AUD_A, AUD_B]
         by_id = {it["id"]: it for it in env_before["integrations"]}
         assert by_id["acme-oauth"]["env_var"] == "ACME_OAUTH_TOKEN" and by_id["acme-oauth"]["connected"] is False
-        assert by_id["acme-custom"]["env_var"] == "ACME_CUSTOM_TOKEN" and by_id["acme-custom"]["connected"] is False
-        assert "script" not in by_id["acme-custom"]
+        assert by_id["acme-short"]["env_var"] == "ACME_SHORT_TOKEN" and by_id["acme-short"]["connected"] is False
 
         # request_secret for a variable matching an unconnected hub integration points to Settings -> Integrations.
         req_res = json.loads(
@@ -692,7 +694,7 @@ def test_agent_guide_and_list_env_surface_run_identity_and_integrations(monkeypa
         assert req_res["integration"] == "acme-oauth"
         assert "Settings → Integrations" in req_res["message"]
 
-        # Connect acme-oauth (with refresh token) and acme-custom (expired token) directly via hub.integrations.
+        # Connect acme-oauth (with refresh token) and acme-short (expired token) directly via hub.integrations.
         hub = client.app.state.hub
         hub.integrations.save_connection(
             "acme-oauth",
@@ -705,12 +707,12 @@ def test_agent_guide_and_list_env_surface_run_identity_and_integrations(monkeypa
             by="alice",
         )
         hub.integrations.save_connection(
-            "acme-custom",
+            "acme-short",
             "p",
             hub.keyring,
-            access_token="secret-custom-expired-token",
+            access_token="secret-short-expired-token",
             expires_at=time.time() - 60,
-            account="alice-custom",
+            account="alice-short",
             by="alice",
         )
 
@@ -719,12 +721,12 @@ def test_agent_guide_and_list_env_surface_run_identity_and_integrations(monkeypa
         assert "expired" in guide_after
         assert "secret-oauth-access-token" not in guide_after
         assert "secret-oauth-refresh-token" not in guide_after
-        assert "secret-custom-expired-token" not in guide_after
+        assert "secret-short-expired-token" not in guide_after
 
         env_after_raw = client.post("/p/p/api/tools/list_env", json={}, headers=alice_h).json()["text"]
         assert "secret-oauth-access-token" not in env_after_raw
         assert "secret-oauth-refresh-token" not in env_after_raw
-        assert "secret-custom-expired-token" not in env_after_raw
+        assert "secret-short-expired-token" not in env_after_raw
         env_after = json.loads(env_after_raw)
         vars_by_name = {v["name"]: v for v in env_after["variables"]}
         assert vars_by_name["ACME_OAUTH_TOKEN"]["integration"] == "acme-oauth"
@@ -732,6 +734,6 @@ def test_agent_guide_and_list_env_surface_run_identity_and_integrations(monkeypa
         integs_after = {it["id"]: it for it in env_after["integrations"]}
         assert integs_after["acme-oauth"]["connected"] is True
         assert integs_after["acme-oauth"]["account"] == "alice@example.com"
-        assert integs_after["acme-custom"]["connected"] is True
-        assert integs_after["acme-custom"]["expired"] is True
+        assert integs_after["acme-short"]["connected"] is True
+        assert integs_after["acme-short"]["expired"] is True
 

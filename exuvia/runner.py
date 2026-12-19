@@ -301,6 +301,19 @@ def manifest_part_path(manifest_path: str | Path, entry: dict[str, Any]) -> Path
     return Path(manifest_path).parent / "parts" / file_name
 
 
+def manifest_part_rels(rel: str, manifest: Any) -> list[str]:
+    """Project-relative ``<parent>/parts/<file>`` paths referenced by ``manifest``."""
+    if not (isinstance(manifest, dict) and isinstance(manifest.get("parts"), list)):
+        return []
+    parent = Path(rel).parent.as_posix()
+    out: list[str] = []
+    for entry in manifest["parts"]:
+        fname = entry.get("file") if isinstance(entry, dict) else None
+        if isinstance(fname, str) and fname and "/" not in fname and "\\" not in fname and fname not in (".", ".."):
+            out.append(f"{parent}/parts/{fname}")
+    return out
+
+
 def pack_manifest_zip(manifest_path: str | Path, dest: Path) -> None:
     """Build a deterministic ``<part>.parquet`` / ``<part>.json`` zip from a
     manifest and its local part files (used for HTTP ``.zip`` downloads and

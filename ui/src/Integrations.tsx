@@ -12,40 +12,57 @@ import { List, ListItem } from "@astryxdesign/core/List";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Switch } from "@astryxdesign/core/Switch";
 import { Text } from "@astryxdesign/core/Text";
-import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { useToast } from "@astryxdesign/core/Toast";
 import { VStack } from "@astryxdesign/core/VStack";
-import {
-  HUB_PROJECT,
-  integrationApi,
-  type AdminIntegration,
-  type IntegrationMode,
-  type ProjectIntegration,
-} from "./api";
+import { HUB_PROJECT, integrationApi, type AdminIntegration, type ProjectIntegration } from "./api";
 import { IconPlug } from "./icons";
-import { CUSTOM_SCRIPT_EXAMPLE, runIntegrationConnect } from "./integrationRunner";
+import { runIntegrationConnect } from "./integrationRunner";
 import { failed } from "./toast";
 import { AppDialog } from "./ui/AppDialog";
 import { StateDot } from "./ui/state";
 
 const SHOWN = 6;
 
-const MODE_LABELS: Record<IntegrationMode, string> = {
-  oauth: "OAuth 2.0",
-  custom: "Custom JS",
-};
-
 const styles = stylex.create({
   section: { paddingInline: spacingVars["--spacing-3"] },
   body: { paddingBottom: spacingVars["--spacing-3"] },
   trigger: { width: "100%" },
-  grow: { flex: 1 },
-  mono: { fontFamily: "var(--exuvia-font-mono, monospace)" },
 });
 
+function useCopyCallback() {
+  const showToast = useToast();
+  return (url: string) => {
+    void navigator.clipboard
+      ?.writeText(url)
+      .then(() => {
+        void showToast({ body: "Callback URL copied", type: "info", isAutoHide: true, autoHideDuration: 3000 });
+      })
+      .catch(() => {
+        void showToast({ body: "Could not copy callback URL", type: "error", isAutoHide: true, autoHideDuration: 3000 });
+      });
+  };
+}
+
+function IntegrationStateDot({ item, broken }: { item: ProjectIntegration; broken: boolean }) {
+  return (
+    <StateDot
+      state={item.connected ? (broken ? "failed" : "ready") : "none"}
+      label={
+        item.connected
+          ? item.expired
+            ? "Expired"
+            : item.refresh_error
+              ? "Refresh failed"
+              : "Connected"
+          : "Not connected"
+      }
+    />
+  );
+}
+
 // ---------------------------------------------------------------------------
-// Admin Panel: configure hub integrations (OAuth 2.0 or custom admin JS)
+// Admin Panel: configure hub OAuth 2.0 integrations
 // ---------------------------------------------------------------------------
 function IntegrationForm({
   existing,
@@ -58,19 +75,12 @@ function IntegrationForm({
   onSave: (action: () => Promise<AdminIntegration[]>) => void;
   onClose: () => void;
 }) {
-  const showToast = useToast();
-  const copyCallback = (url: string) => {
-    void navigator.clipboard?.writeText(url).then(() => {
-      void showToast({ body: "Callback URL copied", type: "info", isAutoHide: true, autoHideDuration: 3000 });
-    });
-  };
+  const copyCallback = useCopyCallback();
   const cfg = existing?.config ?? {};
   const [id, setId] = useState(existing?.id ?? "");
   const [name, setName] = useState(existing?.name ?? "");
   const [description, setDescription] = useState(existing?.description ?? "");
-  const [mode, setMode] = useState<IntegrationMode>(existing?.mode ?? "oauth");
   const [envVar, setEnvVar] = useState(existing?.env_var ?? "");
-  // OAuth fields
   const [authorizeUrl, setAuthorizeUrl] = useState(String(cfg.authorize_url ?? ""));
   const [tokenUrl, setTokenUrl] = useState(String(cfg.token_url ?? ""));
   const [clientId, setClientId] = useState(String(cfg.client_id ?? ""));
@@ -81,48 +91,55 @@ function IntegrationForm({
   const [tokenAuthMethod, setTokenAuthMethod] = useState(String(cfg.token_auth_method ?? "basic"));
   const [accountUrl, setAccountUrl] = useState(String(cfg.account_url ?? ""));
   const [accountField, setAccountField] = useState(String(cfg.account_field ?? "email"));
-  // Custom JS field
-  const [script, setScript] = useState(String(cfg.script ?? ""));
 
   const slug = (existing?.id ?? id.trim().toLowerCase()) || "<id>";
-  const callbackUrl = `${location.origin}/api/integrations/${slug}/callback`;
+  const callbackUrl = existing?.callback_url || `${location.origin}/api/integrations/${slug}/callback`;
 
-  const valid =
-    Boolean((existing ? existing.id : id.trim()) && name.trim() && envVar.trim()) &&
-    (mode === "oauth" ? Boolean(authorizeUrl.trim() && tokenUrl.trim() && clientId.trim()) : Boolean(script.trim()));
+  const valid = Boolean(
+    (existing ? existing.id : id.trim()) &&
+      name.trim() &&
+      envVar.trim() &&
+      authorizeUrl.trim() &&
+      tokenUrl.trim() &&
+      clientId.trim(),
+  );
 
   const submit = () => {
-    const config: Record<string, unknown> =
-      mode === "oauth"
-        ? {
-            authorize_url: authorizeUrl.trim(),
-            token_url: tokenUrl.trim(),
-            client_id: clientId.trim(),
-            scopes: scopes.trim(),
-            pkce,
-            token_auth_method: tokenAuthMethod,
-            account_url: accountUrl.trim(),
-            account_field: accountField.trim() || "email",
-          }
-        : { script };
+    const config: Record<string, unknown> = {
+      authorize_url: authorizeUrl.trim(),
+      token_url: tokenUrl.trim(),
+      client_id: clientId.trim(),
+      scopes: scopes.trim(),
+      pkce,
+      token_auth_method: tokenAuthMethod,
+      account_url: accountUrl.trim(),
+      account_field: accountField.trim() || "email",
+    };
+    // Preserve API-configured advanced OAuth fields when editing in the UI.
+    if (typeof cfg.token_field === "string" && cfg.token_field.trim()) {
+      config.token_field = cfg.token_field;
+    }
+    if (cfg.extra_auth_params && typeof cfg.extra_auth_params === "object") {
+      config.extra_auth_params = cfg.extra_auth_params;
+    }
     onSave(() =>
       integrationApi.save(existing?.id, {
         id: existing ? existing.id : id.trim().toLowerCase(),
         name: name.trim(),
         description: description.trim(),
-        mode,
+        mode: "oauth",
         env_var: envVar.trim(),
         config,
-        client_secret: mode === "oauth" && clientSecret.trim() ? clientSecret.trim() : undefined,
-        clear_client_secret: mode === "oauth" && clearSecret,
+        client_secret: clientSecret.trim() ? clientSecret.trim() : undefined,
+        clear_client_secret: clearSecret,
       }),
     );
   };
 
   return (
     <AppDialog
-      title={existing ? `Edit ${existing.name}` : "New integration"}
-      subtitle="Project editors connect on the provider's web page; Exuvia stores the token encrypted per project."
+      title={existing ? `Edit ${existing.name}` : "New OAuth integration"}
+      subtitle="Project editors connect on the OAuth 2.0 provider's web page; Exuvia stores the token encrypted per project."
       purpose="form"
       width={620}
       onClose={onClose}
@@ -134,18 +151,7 @@ function IntegrationForm({
       }
     >
       <VStack gap={4}>
-        <Selector
-          label="Connection flow"
-          value={mode}
-          options={[
-            { value: "oauth", label: "OAuth 2.0 (Authorization Code + PKCE, auto-refresh)" },
-            { value: "custom", label: "Custom JS (admin script triggered on Connect)" },
-          ]}
-          onChange={(v) => {
-            if (v === "oauth" || v === "custom") setMode(v);
-          }}
-        />
-        <HStack gap={3}>
+        <HStack gap={3} wrap="wrap">
           {!existing && (
             <TextInput
               label="Integration ID"
@@ -177,90 +183,63 @@ function IntegrationForm({
           description={<Code>{callbackUrl}</Code>}
           endContent={<Button size="sm" label="Copy" onClick={() => copyCallback(callbackUrl)} />}
         />
-        {mode === "oauth" ? (
-          <VStack gap={3}>
-            <TextInput label="Authorize URL" value={authorizeUrl} onChange={setAuthorizeUrl} placeholder="https://provider.example.com/oauth/authorize" />
-            <TextInput label="Token URL" value={tokenUrl} onChange={setTokenUrl} placeholder="https://provider.example.com/oauth/token" />
-            <HStack gap={3}>
-              <TextInput label="Client ID" value={clientId} onChange={setClientId} />
-              <TextInput
-                label={existing?.has_client_secret ? "Client secret (saved — enter to replace)" : "Client secret"}
-                type="password"
-                value={clientSecret}
-                onChange={(v) => {
-                  setClientSecret(v);
-                  if (v) setClearSecret(false);
-                }}
-                isOptional
-              />
-            </HStack>
-            {existing?.has_client_secret && (
-              <Switch label="Remove saved client secret (use public PKCE client)" value={clearSecret} onChange={setClearSecret} />
-            )}
-            <HStack gap={3}>
-              <TextInput label="Scopes" value={scopes} onChange={setScopes} placeholder="read:user repo" isOptional />
-              <Selector
-                label="Token endpoint auth"
-                value={tokenAuthMethod}
-                options={[
-                  { value: "basic", label: "HTTP Basic header" },
-                  { value: "post", label: "Form body (client_secret)" },
-                ]}
-                onChange={(v) => {
-                  if (v) setTokenAuthMethod(v);
-                }}
-              />
-            </HStack>
-            <Switch label="Use PKCE (S256)" value={pkce} onChange={setPkce} />
-            <HStack gap={3}>
-              <TextInput
-                label="Account info URL"
-                value={accountUrl}
-                onChange={setAccountUrl}
-                placeholder="https://provider.example.com/oauth/userinfo"
-                description="Optional GET endpoint called with Bearer token to display who connected."
-                isOptional
-              />
-              <TextInput label="Account field" value={accountField} onChange={setAccountField} placeholder="email" isOptional />
-            </HStack>
-          </VStack>
-        ) : (
-          <VStack gap={2}>
-            <HStack gap={2} vAlign="center">
-              <Text type="supporting" color="secondary">
-                Async JS body receiving <Code>exuvia</Code> (<Code>openPopup</Code>, <Code>awaitCallback</Code>, <Code>saveToken</Code>,{" "}
-                <Code>callbackUrl</Code>, <Code>state</Code>).
-              </Text>
-              <Button size="sm" variant="ghost" label="Insert example" onClick={() => setScript(CUSTOM_SCRIPT_EXAMPLE)} />
-            </HStack>
-            <TextArea
-              label="Connect script (JavaScript)"
-              value={script}
-              onChange={setScript}
-              rows={12}
-              hasSpellCheck={false}
-              controlXstyle={styles.mono}
-              placeholder={CUSTOM_SCRIPT_EXAMPLE}
+        <VStack gap={3}>
+          <TextInput label="Authorize URL" value={authorizeUrl} onChange={setAuthorizeUrl} placeholder="https://provider.example.com/oauth/authorize" />
+          <TextInput label="Token URL" value={tokenUrl} onChange={setTokenUrl} placeholder="https://provider.example.com/oauth/token" />
+          <HStack gap={3} wrap="wrap">
+            <TextInput label="Client ID" value={clientId} onChange={setClientId} />
+            <TextInput
+              label={existing?.has_client_secret ? "Client secret (saved — enter to replace)" : "Client secret"}
+              type="password"
+              value={clientSecret}
+              onChange={(v) => {
+                setClientSecret(v);
+                if (v) setClearSecret(false);
+              }}
+              isOptional
             />
-          </VStack>
-        )}
+          </HStack>
+          {existing?.has_client_secret && (
+            <Switch label="Remove saved client secret (use public PKCE client)" value={clearSecret} onChange={setClearSecret} />
+          )}
+          <HStack gap={3} wrap="wrap">
+            <TextInput label="Scopes" value={scopes} onChange={setScopes} placeholder="read:user repo" isOptional />
+            <Selector
+              label="Token endpoint auth"
+              value={tokenAuthMethod}
+              options={[
+                { value: "basic", label: "HTTP Basic header" },
+                { value: "post", label: "Form body (client_secret)" },
+              ]}
+              onChange={(v) => {
+                if (v) setTokenAuthMethod(v);
+              }}
+            />
+          </HStack>
+          <Switch label="Use PKCE (S256)" value={pkce} onChange={setPkce} />
+          <HStack gap={3} wrap="wrap">
+            <TextInput
+              label="Account info URL"
+              value={accountUrl}
+              onChange={setAccountUrl}
+              placeholder="https://provider.example.com/oauth/userinfo"
+              description="Optional GET endpoint called with Bearer token to display who connected."
+              isOptional
+            />
+            <TextInput label="Account field" value={accountField} onChange={setAccountField} placeholder="email" isOptional />
+          </HStack>
+        </VStack>
       </VStack>
     </AppDialog>
   );
 }
 
 export function AdminIntegrations() {
-  const showToast = useToast();
+  const copyCallback = useCopyCallback();
   const [items, setItems] = useState<AdminIntegration[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<AdminIntegration | "new" | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<AdminIntegration | null>(null);
-
-  const copyCallback = (url: string) => {
-    void navigator.clipboard?.writeText(url).then(() => {
-      void showToast({ body: "Callback URL copied", type: "info", isAutoHide: true, autoHideDuration: 3000 });
-    });
-  };
 
   const run = async (action: () => Promise<AdminIntegration[]>, done?: () => void) => {
     setBusy(true);
@@ -286,8 +265,8 @@ export function AdminIntegrations() {
       </HStack>
       {items?.length === 0 && (
         <Text color="secondary">
-          No integrations yet. Add an OAuth 2.0 provider or custom JS login flow so project editors can connect external accounts under Project
-          Settings.
+          No integrations yet. Add an OAuth 2.0 provider so project editors can connect external accounts under Project Settings. For
+          non-OAuth host flows, use <Code>EXUVIA_ACTIONS</Code> with run identity.
         </Text>
       )}
       {!!items?.length && (
@@ -299,7 +278,9 @@ export function AdminIntegrations() {
                 <HStack gap={2} vAlign="center">
                   <Text weight="medium">{it.name}</Text>
                   <Code>{it.env_var}</Code>
-                  <Badge variant="neutral" label={MODE_LABELS[it.mode]} />
+                  <Text type="supporting" color="secondary">
+                    OAuth 2.0
+                  </Text>
                 </HStack>
               }
               description={
@@ -352,7 +333,7 @@ export function AdminIntegrations() {
 // ---------------------------------------------------------------------------
 // Project Settings Sidebar: Connect / Disconnect integrations for this project
 // ---------------------------------------------------------------------------
-export function ProjectIntegrationsSection({ onChanged }: { onChanged?: () => void }) {
+export function ProjectIntegrationsSection({ refreshKey, onChanged }: { refreshKey?: unknown; onChanged?: () => void }) {
   const showToast = useToast();
   const [items, setItems] = useState<ProjectIntegration[] | null>(null);
   const [connecting, setConnecting] = useState<string | null>(null);
@@ -374,12 +355,13 @@ export function ProjectIntegrationsSection({ onChanged }: { onChanged?: () => vo
     return () => {
       alive = false;
     };
-  }, []);
+  }, [refreshKey]);
 
   if (!HUB_PROJECT || !items || items.length === 0) return null;
 
-  const needsReconnect = (it: ProjectIntegration) => Boolean(it.connected && (it.expired || it.refresh_error || it.needs_reconnect));
-  const connectedCount = items.filter((i) => i.connected && !needsReconnect(i)).length;
+  const isBroken = (it: ProjectIntegration) => Boolean(it.needs_reconnect ?? (it.connected && (it.expired || it.refresh_error)));
+  const brokenCount = items.filter((i) => isBroken(i)).length;
+  const connectedCount = items.filter((i) => i.connected && !isBroken(i)).length;
 
   const connect = async (item: ProjectIntegration) => {
     setConnecting(item.id);
@@ -433,35 +415,29 @@ export function ProjectIntegrationsSection({ onChanged }: { onChanged?: () => vo
       <Collapsible
         xstyle={styles.section}
         trigger={
-          <HStack gap={2} vAlign="center" xstyle={styles.trigger}>
-            <IconPlug />
-            <Text weight="medium">Integrations</Text>
-            <span {...stylex.props(styles.grow)} />
-            {connectedCount > 0 && <Badge variant="success" label={connectedCount} />}
+          <HStack gap={2} vAlign="center" hAlign="between" xstyle={styles.trigger}>
+            <HStack gap={2} vAlign="center">
+              <IconPlug />
+              <Text weight="medium">Integrations</Text>
+            </HStack>
+            {brokenCount > 0 ? (
+              <Badge variant="error" label={brokenCount} />
+            ) : connectedCount > 0 ? (
+              <Badge variant="success" label={connectedCount} />
+            ) : undefined}
           </HStack>
         }
       >
         <VStack gap={3} xstyle={styles.body}>
           <List density="compact" hasDividers>
             {items.slice(0, SHOWN).map((it) => {
-              const broken = needsReconnect(it);
+              const broken = isBroken(it);
               return (
                 <ListItem
                   key={it.id}
                   label={
                     <HStack gap={2} vAlign="center">
-                      <StateDot
-                        state={it.connected ? (broken ? "failed" : "ready") : "none"}
-                        label={
-                          it.connected
-                            ? it.expired
-                              ? "Expired"
-                              : it.refresh_error
-                                ? "Refresh failed"
-                                : "Connected"
-                            : "Not connected"
-                        }
-                      />
+                      <IntegrationStateDot item={it} broken={broken} />
                       <Text>{it.name}</Text>
                     </HStack>
                   }
@@ -498,7 +474,7 @@ export function ProjectIntegrationsSection({ onChanged }: { onChanged?: () => vo
       {openDialog && (
         <AppDialog
           title="Integrations"
-          subtitle="Connect external services configured by your hub admin. Tokens are stored encrypted for this project and exposed to its nodes in os.environ."
+          subtitle="Connect external OAuth 2.0 services configured by your hub admin. Tokens are stored encrypted for this project and exposed to its nodes in os.environ."
           width={580}
           onClose={() => setOpenDialog(false)}
           footer={<Button label="Done" onClick={() => setOpenDialog(false)} />}
@@ -506,29 +482,18 @@ export function ProjectIntegrationsSection({ onChanged }: { onChanged?: () => vo
           <VStack gap={4}>
             <Banner
               status="info"
-              title="Project-level credentials"
-              description="Tokens saved here are encrypted at rest, redacted from logs, and available to every node and schedule in this project. Expired credentials are withheld from runs until reconnected."
+              title="Shared with all editors of this project"
+              description="Tokens saved here are encrypted at rest, redacted from logs, and available to every editor, node, and schedule in this project. Expired credentials are withheld from runs until reconnected. For per-user credentials without storing tokens in the project, use Run Identity."
             />
             <List hasDividers>
               {items.map((it) => {
-                const broken = needsReconnect(it);
+                const broken = isBroken(it);
                 return (
                   <ListItem
                     key={it.id}
                     label={
                       <HStack gap={2} vAlign="center">
-                        <StateDot
-                          state={it.connected ? (broken ? "failed" : "ready") : "none"}
-                          label={
-                            it.connected
-                              ? it.expired
-                                ? "Expired"
-                                : it.refresh_error
-                                  ? "Refresh failed"
-                                  : "Connected"
-                              : "Not connected"
-                          }
-                        />
+                        <IntegrationStateDot item={it} broken={broken} />
                         <Text weight="medium">{it.name}</Text>
                         <Code>{it.env_var}</Code>
                       </HStack>
@@ -542,7 +507,7 @@ export function ProjectIntegrationsSection({ onChanged }: { onChanged?: () => vo
                       <HStack gap={1}>
                         <Button
                           size="sm"
-                          variant={it.connected && !broken ? "secondary" : "primary"}
+                          variant="secondary"
                           label={it.connected ? "Reconnect" : `Connect ${it.name}`}
                           isDisabled={connecting !== null}
                           isLoading={connecting === it.id}

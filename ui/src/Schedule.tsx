@@ -328,6 +328,32 @@ export function Schedule(props: {
             description="EXUVIA_SCHEDULER=external: the times below are when it is due to call /api/schedule/tick."
           />
         )}
+        {sched?.output_policy === "private" && sched.restricted_outputs?.has_data && (
+          <Banner
+            status="warning"
+            title="Project sharing is locked while private delegated results exist"
+            description={
+              `This project holds ${sched.restricted_outputs.runs} restricted run(s)` +
+              (sched.restricted_outputs.state_nodes.length ? `, ${sched.restricted_outputs.state_nodes.length} node state(s)` : "") +
+              (sched.restricted_outputs.posts ? `, and ${sched.restricted_outputs.posts} post(s)` : "") +
+              " produced under EXUVIA_DELEGATED_OUTPUT_POLICY=private. Clear them before sharing the project with others."
+            }
+            endContent={
+              canEdit ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  label="Clear restricted outputs"
+                  clickAction={() =>
+                    api
+                      .clearDelegatedOutputs()
+                      .then(reload, failed("Couldn't clear restricted delegated outputs"))
+                  }
+                />
+              ) : undefined
+            }
+          />
+        )}
         {nothing ? (
           <EmptyState
             icon={<IconClock size={32} />}
@@ -505,7 +531,7 @@ function ScheduleAuthDialog(props: { node: string; meName: string; onChanged: ()
                 </Text>
                 {info.visibility.policy === "private" && (
                   <Text type="supporting" color="secondary">
-                    Enforced by EXUVIA_DELEGATED_OUTPUT_POLICY=private: saved outputs stay restricted to you (and hub admins) even if the project is shared later.
+                    Enforced by EXUVIA_DELEGATED_OUTPUT_POLICY=private: wider sharing of this project is blocked while private delegated runs or results exist, until you clear them.
                   </Text>
                 )}
               </VStack>

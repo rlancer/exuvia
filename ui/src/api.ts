@@ -121,6 +121,13 @@ export interface ScheduleState {
   run_identity_enabled?: boolean;
   /** Delegated output visibility policy (`off` or `private`). */
   output_policy?: "off" | "private";
+  /** Summary of saved restricted delegated outputs (blocks wider sharing until cleared). */
+  restricted_outputs?: {
+    has_data: boolean;
+    runs: number;
+    state_nodes: string[];
+    posts: number;
+  };
   nodes: ScheduleRow[];
   live: LiveRow[];
 }
@@ -468,7 +475,7 @@ export type EnvRequest = { name: string; reason: string; origin: string; at: num
 export type InheritedVar = EnvVar &
   (
     | { source: "group"; group: GroupRef }
-    | { source: "hub"; restricted?: boolean }
+    | { source: "hub"; restricted?: boolean; integration?: string }
   ) & {
     /** A closer layer sets the same name and wins: the project, or for a hub variable the project's group. */
     overridden: boolean;
@@ -1053,6 +1060,8 @@ export const api = {
     req<ScheduleAuthorization>("POST", `/api/nodes/${encodeURIComponent(name)}/schedule/authorization`, codeHash ? { code_hash: codeHash } : {}),
   revokeScheduleAuth: (name: string, clear = false) =>
     req<ScheduleAuthorization>("DELETE", `/api/nodes/${encodeURIComponent(name)}/schedule/authorization${clear ? "?clear=true" : ""}`),
+  clearDelegatedOutputs: () =>
+    req<{ ok: boolean; runs: number; state_nodes: number; posts: number }>("POST", "/api/delegation/clear-outputs"),
   data: (name: string, limit = 200, part?: string) => nodeData(name, limit, part),
   /** `limit` rows of a table output from row `offset` on, of the run `runId` made (so pages of one output agree). */
   rows: async (name: string, o: { offset: number; limit: number; part?: string; runId?: string }) =>
@@ -1676,7 +1685,7 @@ export const resourceApi = {
       `${adminResources}/${id}/${action === "dismiss" ? "requests" : "grants"}/${encodeURIComponent(project)}`)),
 };
 
-export type IntegrationMode = "oauth" | "custom";
+export type IntegrationMode = "oauth";
 export interface AdminIntegration {
   id: string;
   name: string;
@@ -1706,7 +1715,6 @@ export interface ProjectIntegration {
   needs_reconnect?: boolean;
   connected_at: number | null;
   connected_by: string | null;
-  script?: string;
 }
 interface IntegrationSaveBody {
   id?: string;
@@ -1722,8 +1730,7 @@ interface IntegrationStartResult {
   mode: IntegrationMode;
   state: string;
   callback_url: string;
-  url?: string;
-  script?: string;
+  url: string;
 }
 const adminIntegrations = "/api/admin/integrations";
 const projectIntegrations = `/api/projects/${encodeURIComponent(HUB_PROJECT ?? "")}/integrations`;
@@ -1733,19 +1740,7 @@ export const integrationApi = {
     json<AdminIntegration[]>(sendTo(id ? "PUT" : "POST", id ? `${adminIntegrations}/${encodeURIComponent(id)}` : adminIntegrations, body)),
   remove: (id: string) => json<AdminIntegration[]>(sendTo("DELETE", `${adminIntegrations}/${encodeURIComponent(id)}`)),
   project: () => json<ProjectIntegration[]>(sendTo("GET", projectIntegrations)),
-  start: (id: string) =>
-    json<IntegrationStartResult>(sendTo("POST", `${projectIntegrations}/${encodeURIComponent(id)}/start`, { origin: location.origin })),
-  saveToken: (
-    id: string,
-    body: {
-      access_token: string;
-      refresh_token?: string;
-      expires_in?: number;
-      expires_at?: number;
-      account?: string;
-      extra_env?: Record<string, string>;
-    },
-  ) => json<ProjectIntegration[]>(sendTo("POST", `${projectIntegrations}/${encodeURIComponent(id)}/token`, body)),
+  start: (id: string) => json<IntegrationStartResult>(sendTo("POST", `${projectIntegrations}/${encodeURIComponent(id)}/start`, {})),
   disconnect: (id: string) => json<ProjectIntegration[]>(sendTo("DELETE", `${projectIntegrations}/${encodeURIComponent(id)}`)),
 };
 

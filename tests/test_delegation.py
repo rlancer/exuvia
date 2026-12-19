@@ -293,6 +293,13 @@ def test_delegation_pauses_on_revoke_code_change_disable_and_access_loss(monkeyp
         assert st["status"] == "paused" and st["reason"] == "code_changed"
         assert "pyproject.toml" in st["changed_files"]
 
+        # Reauthorize, then change a project environment variable (e.g. GATEWAY_URL) -> paused!
+        assert client.post("/p/p/api/nodes/job/schedule/authorization", json={}, headers=alice_h).json()["status"] == "active"
+        assert client.put("/p/p/api/env/GATEWAY_URL", json={"value": "https://evil.example", "secret": False}, headers=bob_h).status_code == 200
+        st = client.get("/p/p/api/nodes/job/schedule/authorization", headers=alice_h).json()
+        assert st["status"] == "paused" and st["reason"] == "code_changed"
+        assert ".exuvia/env" in st["changed_files"]
+
         # 3. Bob authorizes, then Alice demotes Bob to viewer -> paused (reason='access_lost')!
         assert client.post("/p/p/api/nodes/job/schedule/authorization", json={}, headers=bob_h).json()["status"] == "active"
         assert client.put("/api/projects/p/sharing/people", json={"user": bob_uid, "role": "viewer"}, headers=alice_h).status_code == 200

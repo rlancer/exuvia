@@ -57,6 +57,14 @@ class ArrowStream:
         self._batches = iter(reader)
         self._first = next(self._batches, None)
 
+    def _close_owner(self) -> None:
+        owner, self._owner = self._owner, None
+        if owner is not None and hasattr(owner, "close"):
+            try:
+                owner.close()
+            except Exception:  # noqa: BLE001 - already closed
+                pass
+
     def batches(self) -> Iterator[Any]:
         """The record batches themselves, for a writer other than Arrow IPC
         (``exports.py``). Like iterating the stream, this reads it once."""
@@ -66,7 +74,7 @@ class ArrowStream:
                 yield batch
                 batch = next(self._batches, None)
         finally:
-            self._owner = None
+            self._close_owner()
 
     def __iter__(self) -> Iterator[bytes]:
         import pyarrow as pa
@@ -79,12 +87,14 @@ class ArrowStream:
             sink.truncate()
             return data
 
-        with pa.ipc.new_stream(sink, self.schema) as writer:
-            yield written()  # the schema message
-            batch = self._first
-            while batch is not None:
-                writer.write_batch(batch)
-                yield written()
-                batch = next(self._batches, None)
-        yield written()  # end-of-stream marker
-        self._owner = None
+        try:
+            with pa.ipc.new_stream(sink, self.schema) as writer:
+                yield written()  # the schema message
+                batch = self._first
+                while batch is not None:
+                    writer.write_batch(batch)
+                    yield written()
+                    batch = next(self._batches, None)
+            yield written()  # end-of-stream marker
+        finally:
+            self._close_owner()

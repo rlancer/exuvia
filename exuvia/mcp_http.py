@@ -197,9 +197,10 @@ class HubLocalBackend(Backend):
         """The refusal of ``name``'s change to ``project`` when the caller has not confirmed it."""
         from . import auth
 
-        if self.confirmed.ok(auth.current_id() or "", project):
+        pid = project.strip()
+        if self.confirmed.ok(auth.current_id() or "", pid):
             return None
-        return unconfirmed(project, name, f"{_base_url.get()}/p/{project}/", self._entry(project).get("name"))
+        return unconfirmed(pid, name, f"{_base_url.get()}/p/{pid}/", self._entry(pid).get("name"))
 
     async def call_tool(self, name: str, args: dict[str, Any]) -> tuple[bool, str]:
         from . import auth

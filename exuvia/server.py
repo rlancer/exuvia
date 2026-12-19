@@ -328,6 +328,7 @@ def create_app(root: str | Path) -> FastAPI:
         ws.user_lookup = users.get
     ws.visibility_info = lambda _uid=None: delegation.default_visibility(identifies_people=users is not None)
     ws.run_identity = issuer
+    ws.active_attempts = run_identity.ActiveAttemptStore(ws.store.db, scope=ws.store.scope)
     # With any auth on (a sign-in proxy, OIDC, an API token), the headless
     # browser drawing a view (render.py) gets a pass of its own per picture
     # (auth.RenderPasses, mail.render_access): the view's page and its reads,
@@ -422,6 +423,7 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
     hub.integrations = IntegrationStore(hub.groups.db, scope=hub.groups.scope)
     hub.project_instances = run_identity.ProjectInstanceStore(hub.groups.db, scope=hub.groups.scope)
     hub.handoffs = run_identity.HandoffStore(hub.groups.db, scope=hub.groups.scope)
+    hub.active_attempts = run_identity.ActiveAttemptStore(hub.groups.db, scope=hub.groups.scope)
     for pid in hub.ids():
         hub.project_instances.ensure(pid)
     hub.seal_group_env()

@@ -33,7 +33,8 @@ External services verify proofs either offline using the hub's public JWKS
 (``GET /.well-known/jwks.json`` / ``GET /api/identity/jwks``) via
 :func:`verify_token` (or any standard JWT library), or online via
 ``POST /api/identity/verify`` (which also checks whether the user has been
-disabled since the proof was minted).
+disabled since the proof was minted, and with ``check_active=True`` checks
+live attempt state in the shared hub database).
 """
 
 from __future__ import annotations
@@ -42,10 +43,13 @@ import base64
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import secrets
+import tempfile
 import time
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
@@ -62,6 +66,7 @@ DEFAULT_TTL = 300
 MIN_TTL = 1
 MAX_TTL = 3600
 MAX_AUDIENCE_LEN = 256
+LIVE_VERIFY_LEEWAY = 5.0
 
 JWKS_WELL_KNOWN_PATH = "/.well-known/jwks.json"
 JWKS_API_PATH = "/api/identity/jwks"
@@ -102,6 +107,10 @@ def _b64u_to_int(text: Any) -> int:
     if not isinstance(text, str) or not text:
         raise TokenVerificationError("invalid JWK coordinate")
     return int.from_bytes(_unb64u(text), "big")
+
+
+def _is_finite_number(val: Any) -> bool:
+    return not isinstance(val, bool) and isinstance(val, (int, float)) and math.isfinite(val)
 
 
 def generate_signing_key_pem() -> str:
@@ -310,18 +319,64 @@ class RunIdentityIssuer:
 
 
 def _ensure_key_file(path: Path) -> bytes:
-    """Read or atomically create a mode-0600 P-256 signing key file."""
+    """Read or atomically create a mode-0600 P-256 signing key file.
+
+    Writes the complete PEM to a mode-0600 temp file in the same directory
+    first, then links it into place so a concurrent process never observes a
+    half-written or empty key file.
+    """
     if path.is_file():
         return path.read_bytes()
     path.parent.mkdir(parents=True, exist_ok=True)
     pem = generate_signing_key_pem().encode("ascii")
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=".run-identity-", suffix=".tmp")
+    tmp = Path(tmp_name)
     try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except FileExistsError:
-        return path.read_bytes()
-    with os.fdopen(fd, "wb") as f:
-        f.write(pem)
-    return pem
+        with suppress(OSError):
+            os.chmod(tmp, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(pem)
+            f.flush()
+        try:
+            os.link(tmp, path)
+            return pem
+        except FileExistsError:
+            return path.read_bytes()
+        except OSError:
+            # Filesystems without hard links: atomic rename (still mode 0600 and complete).
+            os.replace(tmp, path)
+            return path.read_bytes()
+    finally:
+        with suppress(OSError):
+            tmp.unlink(missing_ok=True)
+
+
+def _load_env_keys(environ: Mapping[str, str] | None = None) -> tuple[str, list[Any] | None]:
+    """Load explicitly configured PEM private keys from env, or ``("generated", None)``."""
+    env = os.environ if environ is None else environ
+    raw_pem = (env.get(KEY_ENV) or "").strip()
+    key_file = (env.get(KEY_FILE_ENV) or "").strip()
+    if raw_pem:
+        # Support literal "\n" escapes when passed via single-line env vars.
+        pem_bytes = raw_pem.replace("\\n", "\n").encode("utf-8")
+        return KEY_ENV, _load_pem_keys(pem_bytes, KEY_ENV)
+    if key_file:
+        p = Path(key_file)
+        if not p.is_file():
+            raise SystemExit(f"{KEY_FILE_ENV}: file not found")
+        return KEY_FILE_ENV, _load_pem_keys(p.read_bytes(), KEY_FILE_ENV)
+    return "generated", None
+
+
+def _dedup_signing_keys(priv_keys: list[Any]) -> list[SigningKey]:
+    out: list[SigningKey] = []
+    seen: set[str] = set()
+    for pk in priv_keys:
+        jwk = _public_jwk(pk)
+        if jwk["kid"] not in seen:
+            seen.add(jwk["kid"])
+            out.append(SigningKey(kid=jwk["kid"], private_key=pk, jwk=jwk))
+    return out
 
 
 def public_key_ids_from_env(environ: Mapping[str, str] | None = None) -> tuple[str, tuple[str, ...]]:
@@ -331,20 +386,10 @@ def public_key_ids_from_env(environ: Mapping[str, str] | None = None) -> tuple[s
     or ``"generated"``. Raises :class:`SystemExit` if an explicitly configured key
     is unreadable or invalid.
     """
-    env = os.environ if environ is None else environ
-    raw_pem = (env.get(KEY_ENV) or "").strip()
-    key_file = (env.get(KEY_FILE_ENV) or "").strip()
-    if raw_pem:
-        pem_bytes = raw_pem.replace("\\n", "\n").encode("utf-8")
-        priv_keys = _load_pem_keys(pem_bytes, KEY_ENV)
-        return KEY_ENV, tuple(_public_jwk(pk)["kid"] for pk in priv_keys)
-    if key_file:
-        p = Path(key_file)
-        if not p.is_file():
-            raise SystemExit(f"{KEY_FILE_ENV}: file not found")
-        priv_keys = _load_pem_keys(p.read_bytes(), KEY_FILE_ENV)
-        return KEY_FILE_ENV, tuple(_public_jwk(pk)["kid"] for pk in priv_keys)
-    return "generated", ()
+    key_source, priv_keys = _load_env_keys(environ)
+    if priv_keys is None:
+        return key_source, ()
+    return key_source, tuple(k.kid for k in _dedup_signing_keys(priv_keys))
 
 
 def from_env(state_dir: Path, environ: Mapping[str, str] | None = None) -> RunIdentityIssuer | None:
@@ -357,26 +402,18 @@ def from_env(state_dir: Path, environ: Mapping[str, str] | None = None) -> RunId
     issuer = configured_issuer(env)
     ttl = configured_ttl(env)
 
-    raw_pem = (env.get(KEY_ENV) or "").strip()
-    key_file = (env.get(KEY_FILE_ENV) or "").strip()
-    if raw_pem:
-        # Support literal "\n" escapes when passed via single-line env vars.
-        pem_bytes = raw_pem.replace("\\n", "\n").encode("utf-8")
-        priv_keys = _load_pem_keys(pem_bytes, KEY_ENV)
-        key_source = KEY_ENV
-    elif key_file:
-        p = Path(key_file)
-        if not p.is_file():
-            raise SystemExit(f"{KEY_FILE_ENV}: file not found: {key_file}")
-        priv_keys = _load_pem_keys(p.read_bytes(), KEY_FILE_ENV)
-        key_source = KEY_FILE_ENV
-    else:
+    key_source, priv_keys = _load_env_keys(env)
+    if priv_keys is None:
         key_path = Path(state_dir) / KEY_FILENAME
         priv_keys = _load_pem_keys(_ensure_key_file(key_path), str(key_path))
-        key_source = "generated"
 
-    signing_keys = [SigningKey(kid=jwk["kid"], private_key=pk, jwk=jwk) for pk in priv_keys for jwk in (_public_jwk(pk),)]
-    return RunIdentityIssuer(audiences=audiences, issuer=issuer, ttl=ttl, keys=signing_keys, key_source=key_source)
+    return RunIdentityIssuer(
+        audiences=audiences,
+        issuer=issuer,
+        ttl=ttl,
+        keys=_dedup_signing_keys(priv_keys),
+        key_source=key_source,
+    )
 
 
 def verify_token(
@@ -456,13 +493,14 @@ def verify_token(
     ts = time.time() if now is None else now
     exp = payload["exp"]
     nbf = payload.get("nbf", payload["iat"])
-    if not isinstance(exp, (int, float)) or not isinstance(nbf, (int, float)):
+    if not _is_finite_number(exp) or not _is_finite_number(nbf):
         raise TokenVerificationError("invalid timestamp claims")
     if ts >= exp + leeway:
         raise TokenVerificationError("token has expired")
     if ts + leeway < nbf:
         raise TokenVerificationError("token is not yet valid")
-    if not isinstance(payload["attempt"], int) or payload["attempt"] < 1:
+    attempt = payload["attempt"]
+    if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 1:
         raise TokenVerificationError("invalid attempt claim")
 
     return payload
@@ -509,7 +547,6 @@ class ProjectInstanceStore(HubRecordStore):
         )
         if rows:
             return rows[0]["instance_id"]
-        # Another replica assigned it concurrently.
         return self.get(project) or new_id
 
     def rotate(self, project: str) -> str:
@@ -530,6 +567,120 @@ class ProjectInstanceStore(HubRecordStore):
         )
 
 
+# -- Live attempt tracking in shared DB (#584) -------------------------------
+class ActiveAttemptStore(HubRecordStore):
+    """Currently executing node run attempts with minted run-identity assertions
+    (#584). Backed by the hub database (SQLite or Postgres) so ``check_active=True``
+    verification works across hub replicas even when the verifying replica did not
+    start the run or load the project into memory."""
+
+    ARCHIVE_TABLES = ()
+    TABLES = {
+        "hub_active_attempts": """create table if not exists hub_active_attempts (
+            scope text not null,
+            project text not null,
+            run_id text not null,
+            node text not null,
+            attempt integer not null,
+            trigger text not null,
+            sub text not null,
+            project_instance text not null,
+            jtis text not null,
+            approval_authorized_at double precision,
+            approval_code_hash text,
+            started_at double precision not null,
+            expires_at double precision not null,
+            primary key (scope, project, run_id)
+        )""",
+    }
+    INDEXES = (
+        "create index if not exists hub_active_attempts_exp on hub_active_attempts(scope, expires_at)",
+    )
+
+    def _prune(self, now: float) -> None:
+        self._q("delete from hub_active_attempts where scope=? and expires_at <= ?", (self.scope, now))
+
+    def register(self, project: str, meta: dict[str, Any], *, ttl: float, now: float | None = None) -> None:
+        ts = time.time() if now is None else now
+        self._prune(ts)
+        exp = ts + max(float(ttl), 60.0) + 60.0
+        self._q(
+            "insert into hub_active_attempts "
+            "(scope, project, run_id, node, attempt, trigger, sub, project_instance, jtis, "
+            "approval_authorized_at, approval_code_hash, started_at, expires_at) "
+            "values (?,?,?,?,?,?,?,?,?,?,?,?,?) "
+            "on conflict (scope, project, run_id) do update set "
+            "node=excluded.node, attempt=excluded.attempt, trigger=excluded.trigger, sub=excluded.sub, "
+            "project_instance=excluded.project_instance, jtis=excluded.jtis, "
+            "approval_authorized_at=excluded.approval_authorized_at, "
+            "approval_code_hash=excluded.approval_code_hash, "
+            "started_at=excluded.started_at, expires_at=excluded.expires_at",
+            (
+                self.scope,
+                project,
+                meta["run_id"],
+                meta["node"],
+                int(meta["attempt"]),
+                meta["trigger"],
+                meta["sub"],
+                meta["project_instance"],
+                json.dumps(meta["jtis_by_aud"], sort_keys=True),
+                meta.get("approval_authorized_at"),
+                meta.get("approval_code_hash"),
+                ts,
+                exp,
+            ),
+        )
+
+    def clear(self, project: str, run_id: str, *, attempt: int | None = None) -> None:
+        if attempt is None:
+            self._q(
+                "delete from hub_active_attempts where scope=? and project=? and run_id=?",
+                (self.scope, project, run_id),
+            )
+        else:
+            self._q(
+                "delete from hub_active_attempts where scope=? and project=? and run_id=? and attempt=?",
+                (self.scope, project, run_id, int(attempt)),
+            )
+
+    def get(self, project: str, run_id: str, *, now: float | None = None) -> dict[str, Any] | None:
+        ts = time.time() if now is None else now
+        rows = self._q(
+            "select run_id, node, attempt, trigger, sub, project_instance, jtis, "
+            "approval_authorized_at, approval_code_hash, started_at, expires_at "
+            "from hub_active_attempts where scope=? and project=? and run_id=? and expires_at > ?",
+            (self.scope, project, run_id, ts),
+        )
+        if not rows:
+            return None
+        r = rows[0]
+        return {
+            "run_id": r["run_id"],
+            "node": r["node"],
+            "attempt": int(r["attempt"]),
+            "trigger": r["trigger"],
+            "sub": r["sub"],
+            "project_instance": r["project_instance"],
+            "jtis_by_aud": json.loads(r["jtis"]) if isinstance(r["jtis"], str) else (r["jtis"] or {}),
+            "approval_authorized_at": r["approval_authorized_at"],
+            "approval_code_hash": r["approval_code_hash"],
+            "started_at": r["started_at"],
+            "expires_at": r["expires_at"],
+        }
+
+    def active_run_ids(self, project: str, *, now: float | None = None) -> set[str]:
+        ts = time.time() if now is None else now
+        rows = self._q(
+            "select run_id from hub_active_attempts where scope=? and project=? and expires_at > ?",
+            (self.scope, project, ts),
+        )
+        return {str(r["run_id"]) for r in rows if r.get("run_id")}
+
+    def forget_project(self, project: str) -> None:
+        self._q("delete from hub_active_attempts where scope=? and project=?", (self.scope, project))
+
+
 # -- User-confirmed project identity handoffs (#587) -------------------------
 HANDOFF_TTL = 120.0
 MAX_HANDOFF_TTL = 300.0
@@ -547,6 +698,7 @@ class HandoffStore(HubRecordStore):
     reusable and expire quickly (default 120s).
     """
 
+    ARCHIVE_TABLES = ()
     TABLES = {
         "hub_identity_handoffs": """create table if not exists hub_identity_handoffs (
             scope text not null,
@@ -666,4 +818,3 @@ class HandoffStore(HubRecordStore):
             if not updated:
                 return None, "handoff_replayed"
         return rec, "ok"
-

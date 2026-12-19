@@ -293,11 +293,27 @@ class DesktopRunner:
             return {"ok": False, "error": "cancelled"}
         output = result.pop("_output", None)
         if output is not None:
-            with open(output, "rb") as f:
-                r = self._call(
-                    "PUT", f"/api/runners/jobs/{jid}/output",
-                    params={"token": token, "kind": result["kind"], "artifact_id": result["artifact_id"]}, content=f,
-                )
+            from .executor import pack_manifest_bundle
+            from .runner import is_manifest
+
+            upload_path = Path(output)
+            headers: dict[str, str] = {}
+            bundle_tmp: Path | None = None
+            try:
+                if result.get("kind") == "multi" and is_manifest(output):
+                    bundle_tmp = upload_path.parent / f".runner-{jid}.bundle.zip"
+                    upload_path = pack_manifest_bundle(upload_path, bundle_tmp)
+                    headers["X-Exuvia-Format"] = "manifest-bundle"
+                with open(upload_path, "rb") as f:
+                    r = self._call(
+                        "PUT", f"/api/runners/jobs/{jid}/output",
+                        params={"token": token, "kind": result["kind"], "artifact_id": result["artifact_id"]},
+                        headers=headers or None,
+                        content=f,
+                    )
+            finally:
+                if bundle_tmp is not None:
+                    bundle_tmp.unlink(missing_ok=True)
             if r.status_code >= 400:
                 result = {"ok": False, "error": f"the hub did not keep the output: {r.text[:300]}"}
         r = self._call("POST", f"/api/runners/jobs/{jid}/result", json={"token": token, "result": result})

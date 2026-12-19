@@ -644,51 +644,100 @@ class RemoteExecutor:
 
     @staticmethod
     def _unpack_manifest_bundle(bundle_path: Path, out_dir: Path, artifact_id: str) -> str:
-        mname = f"{artifact_id}.manifest.json"
-        parts_dir = out_dir / "parts"
-        parts_dir.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(bundle_path) as z:
-            raw_manifest = z.read(mname)
-            if hashlib.sha256(raw_manifest).hexdigest()[:16] != artifact_id:
-                raise RuntimeError("manifest hash mismatch after download")
-            manifest = json.loads(raw_manifest)
-            for entry in manifest.get("parts") or ():
-                fname = str(entry["file"])
-                sha = str(entry.get("sha256") or fname.split(".", 1)[0])
-                dest = parts_dir / fname
-                if dest.is_file():
-                    continue
-                fd, ptmp = tempfile.mkstemp(dir=parts_dir, suffix=".part")
-                os.close(fd)
-                ph = hashlib.sha256()
-                try:
-                    with z.open(f"parts/{fname}") as src, open(ptmp, "wb") as dst:
-                        while chunk := src.read(1024 * 1024):
-                            ph.update(chunk)
-                            dst.write(chunk)
-                    if ph.hexdigest()[:16] != sha:
-                        raise RuntimeError(f"part hash mismatch for {fname}")
-                    os.replace(ptmp, dest)
-                finally:
-                    if os.path.exists(ptmp):
-                        os.unlink(ptmp)
-        mfinal = out_dir / mname
-        if not mfinal.is_file():
-            fd, mtmp = tempfile.mkstemp(dir=out_dir, suffix=".manifest.tmp")
-            os.close(fd)
-            try:
-                Path(mtmp).write_bytes(raw_manifest)
-                os.replace(mtmp, mfinal)
-            finally:
-                if os.path.exists(mtmp):
-                    os.unlink(mtmp)
-        return str(mfinal)
+        return unpack_manifest_bundle(bundle_path, out_dir, artifact_id)
 
     def cancel(self, run_id: str) -> bool:
         try:
             return self.http.post(f"/v1/runs/{run_id}/cancel").json().get("ok", False)
         except Exception:  # noqa: BLE001 - best effort: an executor that can't be reached has nothing to stop
             return False
+
+
+_SAFE_PART_FILE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_HEX16 = re.compile(r"^[0-9a-f]{16}$")
+
+
+def pack_manifest_bundle(manifest_path: Path, dest: Path) -> Path:
+    """Atomically bundle a manifest-backed multi-output (the manifest plus its
+    referenced part files) into a ``ZIP_STORED`` archive at ``dest``."""
+    from .runner import manifest_part_path, read_manifest
+
+    mpath = manifest_path.resolve()
+    manifest = read_manifest(mpath)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=dest.parent, prefix=".bundle-", suffix=".zip")
+    os.close(fd)
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as z:
+            z.write(mpath, mpath.name)
+            seen_files: set[str] = set()
+            for entry in manifest["parts"]:
+                fname = str(entry["file"])
+                if fname in seen_files:
+                    continue
+                seen_files.add(fname)
+                z.write(manifest_part_path(mpath, entry), f"parts/{fname}")
+        os.replace(tmp, dest)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    return dest
+
+
+def unpack_manifest_bundle(bundle_path: Path, out_dir: Path, artifact_id: str) -> str:
+    """Verify and atomically unpack a manifest-bundle zip into ``out_dir``,
+    returning the path to ``<artifact_id>.manifest.json``."""
+    if not _HEX16.fullmatch(artifact_id):
+        raise RuntimeError(f"invalid manifest artifact_id: {artifact_id!r}")
+    mname = f"{artifact_id}.manifest.json"
+    parts_dir = (out_dir / "parts").resolve()
+    parts_dir.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(bundle_path) as z:
+        raw_manifest = z.read(mname)
+        if hashlib.sha256(raw_manifest).hexdigest()[:16] != artifact_id:
+            raise RuntimeError("manifest hash mismatch after download")
+        manifest = json.loads(raw_manifest)
+        if not isinstance(manifest, dict) or not isinstance(manifest.get("parts"), list):
+            raise RuntimeError("malformed manifest in bundle")
+        for entry in manifest["parts"]:
+            if not isinstance(entry, dict):
+                raise RuntimeError("malformed manifest part entry")
+            fname = entry.get("file")
+            if not isinstance(fname, str) or not _SAFE_PART_FILE.fullmatch(fname) or ".." in fname:
+                raise RuntimeError(f"unsafe part filename in manifest: {fname!r}")
+            sha = str(entry.get("sha256") or fname.split(".", 1)[0])
+            if not _HEX16.fullmatch(sha) or fname.split(".", 1)[0] != sha:
+                raise RuntimeError(f"invalid part hash for {fname!r}")
+            dest = (parts_dir / fname).resolve()
+            if not dest.is_relative_to(parts_dir):
+                raise RuntimeError(f"unsafe part path in manifest: {fname!r}")
+            if dest.is_file():
+                continue
+            fd, ptmp = tempfile.mkstemp(dir=parts_dir, suffix=".part")
+            os.close(fd)
+            ph = hashlib.sha256()
+            try:
+                with z.open(f"parts/{fname}") as src, open(ptmp, "wb") as dst:
+                    while chunk := src.read(1024 * 1024):
+                        ph.update(chunk)
+                        dst.write(chunk)
+                if ph.hexdigest()[:16] != sha:
+                    raise RuntimeError(f"part hash mismatch for {fname}")
+                os.replace(ptmp, dest)
+            finally:
+                if os.path.exists(ptmp):
+                    os.unlink(ptmp)
+    mfinal = out_dir / mname
+    if not mfinal.is_file():
+        fd, mtmp = tempfile.mkstemp(dir=out_dir, suffix=".manifest.tmp")
+        os.close(fd)
+        try:
+            Path(mtmp).write_bytes(raw_manifest)
+            os.replace(mtmp, mfinal)
+        finally:
+            if os.path.exists(mtmp):
+                os.unlink(mtmp)
+    return str(mfinal)
 
 
 CHUNK_ID = re.compile(r"^[0-9a-f]{16}$")

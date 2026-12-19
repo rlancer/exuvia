@@ -583,29 +583,86 @@ def test_proxy_signing_reads_directly_via_httpfs_and_reuses_cache(tmp_path, monk
         srv.close()
 
 
-def test_object_store_protocol_parity(tmp_path, live_s3):
-    from exuvia.artifacts import LocalStore, ObjectStore
-
+def test_s3_store_operations_and_proxy_refresh_safety(tmp_path, live_s3):
     assert artifacts.direct_read_enabled() is True
-
-    # Both LocalStore and S3Store implement the unified ObjectStore protocol identically.
-    local = LocalStore(tmp_path / "artifacts", project_id="demo")
     remote = artifacts.artifact_store()
-    assert isinstance(local, ObjectStore) and isinstance(remote, ObjectStore)
-    assert local.is_remote is False and remote.is_remote is True
+    assert remote is not None and remote.is_remote is True
 
     payload = b'{"hello":"world"}'
     sha = hashlib.sha256(payload).hexdigest()[:16]
     key = f"demo/n/{sha}.json"
-    for store in (local, remote):
-        store.put_bytes(key, payload)
-        assert store.head(key)["bytes"] == len(payload)
-        assert store.get_bytes(key, verify_hash=True) == payload
-        fetched = tmp_path / f"fetched-{store.is_remote}.json"
-        assert store.fetch(key, fetched) is True
-        assert fetched.read_bytes() == payload
-        store.delete(key)
-        assert store.head(key) is None
+    remote.put_bytes(key, payload)
+    assert remote.head(key)["bytes"] == len(payload)
+    assert remote.get_bytes(key, verify_hash=True) == payload
+    fetched = tmp_path / "fetched.json"
+    assert remote.fetch(key, fetched) is True
+    assert fetched.read_bytes() == payload
+    remote.delete(key)
+    assert remote.head(key) is None
+
+    # Proxy-mode S3 config has no key_id/secret; refresh_s3_credentials must return False cleanly (never KeyError).
+    assert outputs.refresh_s3_credentials(RuntimeError("HTTP 403 Forbidden"), {"mode": "http", "endpoint": "http://127.0.0.1"}) is False
+
+
+def test_evictable_stored_paths_protects_shared_unstored_manifest_part_and_invalidates_extra_pools(tmp_path, live_s3):
+    proj = tmp_path / "sharedparts"
+    proj.mkdir()
+    write(proj, "nodes/m.py", '''
+        import pandas as pd, exuvia
+
+        @exuvia.node()
+        def m():
+            return {"a": pd.DataFrame({"x": [1, 2]}), "b": {"ok": True}}
+    ''')
+    extra_pool = outputs.OutputsPool()
+    outputs.register_pool(extra_pool)
+    try:
+        with TestClient(create_app(proj)) as client:
+            assert client.post("/api/nodes/m/run", json={"wait": 60}).json()["ok"]
+            ws = client.app.state.ws
+            art_dir = proj / ".exuvia" / "artifacts" / "m"
+            manifest_path = next(art_dir.glob("*.manifest.json"))
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            part_file = manifest["parts"][0]["file"]
+            part_rel = f".exuvia/artifacts/m/parts/{part_file}"
+            assert part_rel in ws._evictable_stored_paths()
+
+            # Register a second local-only (unstored) manifest that shares the exact same part file.
+            fake_manifest_rel = ".exuvia/artifacts/m/0123456789abcdef.manifest.json"
+            (proj / fake_manifest_rel).write_text(json.dumps(manifest), encoding="utf-8")
+            rid = ws.store.create_run("m", "", "manual", {})
+            ws.store.update_run(
+                rid,
+                status="success",
+                artifact_id="0123456789abcdef",
+                artifact_path=fake_manifest_rel,
+                kind="multi",
+            )
+            # The shared part is still needed by the unstored manifest -> must NOT be evictable!
+            assert part_rel not in ws._evictable_stored_paths()
+
+            # Extra pool (e.g. Data API) is invalidated when trim_cache deletes an old uploaded file.
+            con = outputs.outputs_connection()
+            cur, _ = extra_pool.open(
+                ("extra", "sharedparts"),
+                stamp=1,
+                creds_fp=None,
+                fingerprint_fn=lambda: "fp",
+                build_fn=lambda: (con, ""),
+                projects=frozenset({"sharedparts"}),
+            )
+            cur.close()
+            assert extra_pool.cursors_for("sharedparts")
+            import os
+            import time
+
+            old = time.time() - artifacts.CACHE_GRACE_S - 60
+            os.utime(manifest_path, (old, old))
+            deleted, _ = ws.trim_cache()
+            assert deleted >= 1
+            assert extra_pool.cursors_for("sharedparts") == []
+    finally:
+        extra_pool.clear()
 
 
 def test_corrupted_json_get_fails_digest_check_and_never_caches_bad_bytes(tmp_path, live_s3):

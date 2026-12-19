@@ -273,6 +273,74 @@ def flaky():
         assert v_a2_done == {"valid": False, "active": False, "reason": "run_completed"}
 
 
+def test_live_attempt_verification_multi_replica_shared_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Acceptance test (#584): issue on Replica A, verify live on Replica B (where the project
+    is not loaded in memory), then revoke and reapprove — original attempt must stay invalid."""
+    shared_db = f"sqlite:///{tmp_path / 'shared.db'}"
+    hub_dir = tmp_path / "hub"
+    monkeypatch.setenv("EXUVIA_DB", shared_db)
+    monkeypatch.setenv("EXUVIA_RUN_IDENTITY_AUDIENCES", AUD_A)
+    monkeypatch.setenv("EXUVIA_RUN_IDENTITY_ISSUER", "https://hub.test")
+    monkeypatch.setenv("EXUVIA_RUN_IDENTITY_TTL", "300")
+    monkeypatch.setenv("EXUVIA_ADMINS", "hubadmin")
+
+    app_a = create_hub_app(hub_dir)
+    app_b = create_hub_app(hub_dir)
+    with TestClient(app_a) as client_a, TestClient(app_b) as client_b:
+        assert client_a.get("/api/me", headers=ALICE).status_code == 200
+        assert client_a.post("/api/projects", json={"id": "rep", "name": "Rep", "access": "private"}, headers=ALICE).status_code == 200
+
+        tok_file = tmp_path / "tok_rep.txt"
+        rel_file = tmp_path / "rel_rep.txt"
+        src = f"""
+import time
+from pathlib import Path
+import exuvia
+
+@exuvia.node(schedule="* * * * *")
+def sync():
+    tok = exuvia.identity_token({AUD_A!r})
+    Path({str(tok_file)!r}).write_text(tok, encoding="utf-8")
+    deadline = time.time() + 15.0
+    while not Path({str(rel_file)!r}).exists() and time.time() < deadline:
+        time.sleep(0.05)
+    return {{"ok": True}}
+"""
+        assert client_a.put("/p/rep/api/nodes/sync", json={"source": src}, headers=ALICE).status_code == 200
+        assert client_a.post("/p/rep/api/nodes/sync/schedule/authorization", json={}, headers=ALICE).status_code == 200
+        # Confirm Replica B has NOT loaded project "rep" into memory.
+        assert "rep" not in app_b.state.hub._ctxs
+
+        ws_a = app_a.state.hub._ctxs["rep"].ws
+        ws_a.store.set_schedule_state("sync", "* * * * *", time.time() - 120)
+        tick_thread = threading.Thread(target=lambda: client_a.post("/api/schedule/tick", headers=ADMIN), daemon=True)
+        tick_thread.start()
+
+        tok = _wait_file(tok_file)
+        # 1. Verify on Replica B WITHOUT loading "rep" into Replica B's memory!
+        assert "rep" not in app_b.state.hub._ctxs
+        v_ok = client_b.post("/api/identity/verify", json={"token": tok, "audience": AUD_A, "check_active": True}).json()
+        assert v_ok["valid"] is True and v_ok["active"] is True and v_ok["reason"] == "active"
+        assert "rep" not in app_b.state.hub._ctxs
+
+        # 2. Revoke on Replica B -> immediately rejected on Replica B.
+        assert client_b.delete("/p/rep/api/nodes/sync/schedule/authorization", headers=ALICE).status_code == 200
+        v_rev = client_b.post("/api/identity/verify", json={"token": tok, "audience": AUD_A, "check_active": True}).json()
+        assert v_rev == {"valid": False, "active": False, "reason": "delegation_revoked"}
+
+        # 3. Reapprove on Replica B -> original attempt MUST remain invalid!
+        assert client_b.post("/p/rep/api/nodes/sync/schedule/authorization", json={}, headers=ALICE).status_code == 200
+        v_reauth = client_b.post("/api/identity/verify", json={"token": tok, "audience": AUD_A, "check_active": True}).json()
+        assert v_reauth == {"valid": False, "active": False, "reason": "delegation_reauthorized"}
+
+        # Release run on Replica A -> completed attempt stays rejected on Replica B.
+        rel_file.write_text("go", encoding="utf-8")
+        tick_thread.join(timeout=15)
+        _wait_run_done(client_a, "rep", "sync", ALICE, min_count=1)
+        v_done = client_b.post("/api/identity/verify", json={"token": tok, "audience": AUD_A, "check_active": True}).json()
+        assert v_done == {"valid": False, "active": False, "reason": "run_completed"}
+
+
 # ============================================================================
 # #585: Stable project instance ID across reloads, fresh on recreate/fork/restore
 # ============================================================================
@@ -401,49 +469,42 @@ def test_integration_credential_expiry_clock_controlled(tmp_path: Path, monkeypa
         assert client.get("/api/me", headers=ALICE).status_code == 200
         assert client.post("/api/projects", json={"id": "exp", "name": "Exp"}, headers=ALICE).status_code == 200
 
-        # Lower-priority hub variables with the SAME names as integration + extra_env.
+        # Lower-priority hub variables with the SAME names as the integrations.
         assert client.put("/api/hub/env/EXT_ACCESS", json={"value": "hub-fallback-access", "secret": True}, headers=ALICE).status_code == 200
-        assert client.put("/api/hub/env/EXT_EXTRA", json={"value": "hub-fallback-extra", "secret": True}, headers=ALICE).status_code == 200
         assert client.put("/api/hub/env/OAUTH_TOKEN", json={"value": "hub-fallback-oauth", "secret": True}, headers=ALICE).status_code == 200
 
-        # Create: (1) custom expiring integration, (2) non-expiring custom integration, (3) OAuth integration.
-        assert client.post(
-            "/api/admin/integrations",
-            headers=ALICE,
-            json={"id": "custom-exp", "name": "Custom Exp", "mode": "custom", "env_var": "EXT_ACCESS", "config": {"script": "return;"}},
-        ).status_code == 200
-        assert client.post(
-            "/api/admin/integrations",
-            headers=ALICE,
-            json={"id": "custom-perm", "name": "Custom Perm", "mode": "custom", "env_var": "PERM_ACCESS", "config": {"script": "return;"}},
-        ).status_code == 200
-        assert client.post(
-            "/api/admin/integrations",
-            headers=ALICE,
-            json={
-                "id": "oauth-svc",
-                "name": "OAuth Svc",
-                "mode": "oauth",
-                "env_var": "OAUTH_TOKEN",
-                "config": {
-                    "authorize_url": "https://oauth.test/auth",
-                    "token_url": "https://oauth.test/token",
-                    "client_id": "cid",
+        # Create: (1) expiring OAuth without refresh, (2) non-expiring OAuth, (3) expiring OAuth with refresh.
+        for iid, env_var, name in (
+            ("oauth-exp", "EXT_ACCESS", "OAuth Exp"),
+            ("oauth-perm", "PERM_ACCESS", "OAuth Perm"),
+            ("oauth-svc", "OAUTH_TOKEN", "OAuth Svc"),
+        ):
+            assert client.post(
+                "/api/admin/integrations",
+                headers=ALICE,
+                json={
+                    "id": iid,
+                    "name": name,
+                    "mode": "oauth",
+                    "env_var": env_var,
+                    "config": {
+                        "authorize_url": f"https://{iid}.test/auth",
+                        "token_url": f"https://{iid}.test/token",
+                        "client_id": "cid",
+                    },
                 },
-            },
-        ).status_code == 200
+            ).status_code == 200
 
         hub = app.state.hub
         hub.integrations.save_connection(
-            "custom-exp", "exp", hub.keyring,
+            "oauth-exp", "exp", hub.keyring,
             access_token="exp-access-v1",
-            extra_env={"EXT_EXTRA": "exp-extra-v1"},
             expires_at=now_box["t"] + 100.0,
             account="alice@ext",
             now=now_box["t"],
         )
         hub.integrations.save_connection(
-            "custom-perm", "exp", hub.keyring,
+            "oauth-perm", "exp", hub.keyring,
             access_token="perm-access-v1",
             expires_at=None,
             account="perm@ext",
@@ -469,11 +530,9 @@ def check_env():
         return None if v is None else hashlib.sha256(v.encode()).hexdigest()[:12]
     return {
         "has_access": "EXT_ACCESS" in os.environ,
-        "has_extra": "EXT_EXTRA" in os.environ,
         "has_perm": "PERM_ACCESS" in os.environ,
         "has_oauth": "OAUTH_TOKEN" in os.environ,
         "access_h": digest("EXT_ACCESS"),
-        "extra_h": digest("EXT_EXTRA"),
         "oauth_h": digest("OAUTH_TOKEN"),
     }
 """
@@ -489,13 +548,12 @@ def unrelated():
 
         # 1. Current (t < expires_at): status not expired, values selected.
         listed_cur = {i["id"]: i for i in client.get("/api/projects/exp/integrations", headers=ALICE).json()}
-        assert listed_cur["custom-exp"]["expired"] is False
-        assert listed_cur["custom-exp"]["needs_reconnect"] is False
+        assert listed_cur["oauth-exp"]["expired"] is False
+        assert listed_cur["oauth-exp"]["needs_reconnect"] is False
 
         assert client.post("/p/exp/api/nodes/check_env/run", json={"wait": 15}, headers=ALICE).json()["ok"]
         cur_val = client.get("/p/exp/api/nodes/check_env/data", headers=ALICE).json()["value"]
         assert cur_val["has_access"] is True
-        assert cur_val["has_extra"] is True
         assert cur_val["has_perm"] is True
         assert cur_val["has_oauth"] is True
 
@@ -511,18 +569,17 @@ def unrelated():
 
         monkeypatch.setattr(integrations, "_exchange_refresh_token_with_reason", fake_refresh)
 
-        # Manual run at expiry boundary: expired custom + failed OAuth withheld, hub fallbacks blocked, perm intact!
+        # Manual run at expiry boundary: expired without refresh + failed OAuth withheld, hub fallbacks blocked, perm intact!
         assert client.post("/p/exp/api/nodes/check_env/run", json={"force": True, "wait": 15}, headers=ALICE).json()["ok"]
         exp_val = client.get("/p/exp/api/nodes/check_env/data", headers=ALICE).json()["value"]
         assert exp_val["has_access"] is False
-        assert exp_val["has_extra"] is False
         assert exp_val["has_oauth"] is False
         assert exp_val["has_perm"] is True
 
         # Verify connection status distinguishes refresh failure & needs_reconnect.
         listed_exp = {i["id"]: i for i in client.get("/api/projects/exp/integrations", headers=ALICE).json()}
-        assert listed_exp["custom-exp"]["expired"] is True
-        assert listed_exp["custom-exp"]["needs_reconnect"] is True
+        assert listed_exp["oauth-exp"]["expired"] is True
+        assert listed_exp["oauth-exp"]["needs_reconnect"] is True
         assert listed_exp["oauth-svc"]["expired"] is True
         assert listed_exp["oauth-svc"]["needs_reconnect"] is True
         assert listed_exp["oauth-svc"]["refresh_error"] and "invalid_grant" in listed_exp["oauth-svc"]["refresh_error"]
@@ -535,19 +592,17 @@ def unrelated():
         _wait_run_done(client, "exp", "check_env", ALICE, min_count=3)
         sched_val = client.get("/p/exp/api/nodes/check_env/data", headers=ALICE).json()["value"]
         assert sched_val["has_access"] is False
-        assert sched_val["has_extra"] is False
         assert sched_val["has_oauth"] is False
         assert sched_val["has_perm"] is True
 
         # Unrelated node is NOT blocked by expired integrations!
         assert client.post("/p/exp/api/nodes/unrelated/run", json={"wait": 15}, headers=ALICE).json()["ok"]
 
-        # 3. Successful OAuth refresh clears refresh_error and rotates token; reconnecting custom restores access & extra.
+        # 3. Successful OAuth refresh clears refresh_error and rotates token; reconnecting oauth-exp restores access.
         refresh_mode["fail"] = False
         hub.integrations.save_connection(
-            "custom-exp", "exp", hub.keyring,
+            "oauth-exp", "exp", hub.keyring,
             access_token="exp-access-v2",
-            extra_env={"EXT_EXTRA": "exp-extra-v2"},
             expires_at=now_box["t"] + 600.0,
             account="alice@ext",
             now=now_box["t"],
@@ -555,24 +610,24 @@ def unrelated():
         assert client.post("/p/exp/api/nodes/check_env/run", json={"force": True, "wait": 15}, headers=ALICE).json()["ok"]
         rec_val = client.get("/p/exp/api/nodes/check_env/data", headers=ALICE).json()["value"]
         assert rec_val["has_access"] is True
-        assert rec_val["has_extra"] is True
         assert rec_val["has_oauth"] is True
         assert rec_val["access_h"] != cur_val["access_h"]
-        assert rec_val["extra_h"] != cur_val["extra_h"]
         assert rec_val["oauth_h"] != cur_val["oauth_h"]
 
         listed_rec = {i["id"]: i for i in client.get("/api/projects/exp/integrations", headers=ALICE).json()}
-        assert listed_rec["custom-exp"]["expired"] is False
-        assert listed_rec["custom-exp"]["needs_reconnect"] is False
+        assert listed_rec["oauth-exp"]["expired"] is False
+        assert listed_rec["oauth-exp"]["needs_reconnect"] is False
         assert listed_rec["oauth-svc"]["expired"] is False
         assert listed_rec["oauth-svc"]["refresh_error"] is None
         assert listed_rec["oauth-svc"]["refresh_failed_at"] is None
 
 
 # ============================================================================
-# #587: User-confirmed project identity handoff to a second origin
+# #587: User-confirmed project identity handoff to a second origin (hub mode only)
 # ============================================================================
 def test_confirmed_project_identity_handoff_two_editors_and_second_origin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from exuvia.server import create_app
+
     monkeypatch.setenv("EXUVIA_RUN_IDENTITY_AUDIENCES", AUD_A)
     monkeypatch.setenv("EXUVIA_RUN_IDENTITY_ISSUER", "https://hub.test")
     monkeypatch.setenv("EXUVIA_ADMINS", "hubadmin")
@@ -591,6 +646,13 @@ def test_confirmed_project_identity_handoff_two_editors_and_second_origin(tmp_pa
         },
     ]
     monkeypatch.setenv("EXUVIA_ACTIONS", json.dumps(actions_cfg))
+
+    # Standalone `exuvia serve` never advertises handoff on host actions (hub-mode only).
+    solo_dir = tmp_path / "solo"
+    solo_dir.mkdir()
+    with TestClient(create_app(solo_dir)) as solo_client:
+        solo_actions = solo_client.get("/api/me", headers=ALICE).json()["host"]["actions"]
+        assert all("handoff" not in a for a in solo_actions)
 
     app = create_hub_app(tmp_path / "hub")
     with TestClient(app) as client:
@@ -630,7 +692,7 @@ def test_confirmed_project_identity_handoff_two_editors_and_second_origin(tmp_pa
         gw_alice = TestClient(gw)
         gw_bob = TestClient(gw)
 
-        # Unconfirmed POST (cancellation / link alone) refused; viewer refused.
+        # Unconfirmed POST (cancellation / link alone) refused; viewer refused; cross-site CSRF rejected.
         assert client.post(
             "/api/projects/handoff/actions/handoff",
             json={"label": "Connect Gateway", "confirmed": False},
@@ -640,6 +702,16 @@ def test_confirmed_project_identity_handoff_two_editors_and_second_origin(tmp_pa
             "/api/projects/handoff/actions/handoff",
             json={"label": "Connect Gateway", "confirmed": True},
             headers=CAROL,
+        ).status_code == 403
+        assert client.post(
+            "/api/projects/handoff/actions/handoff",
+            json={"label": "Connect Gateway", "confirmed": True},
+            headers={**ALICE, "Sec-Fetch-Site": "cross-site"},
+        ).status_code == 403
+        assert client.post(
+            "/api/projects/handoff/actions/handoff",
+            json={"label": "Connect Gateway", "confirmed": True},
+            headers={**ALICE, "Origin": "https://evil.example"},
         ).status_code == 403
         assert len(gw.state.project_grants) == 0
 
@@ -702,6 +774,13 @@ def test_confirmed_project_identity_handoff_two_editors_and_second_origin(tmp_pa
         )
         assert replay.status_code == 401 and replay.json() == {"valid": False, "reason": "handoff_replayed"}
         assert code_a not in replay.text
+
+        # Cross-origin POST on gateway grant endpoint rejected.
+        assert gw_alice.post(
+            "/handoff/grant",
+            json={"action": "connect", "items": [{"acct": "evil"}]},
+            headers={"Origin": "https://evil.example"},
+        ).status_code == 403
 
         # Explicit POST on gateway creates Alice's grant; provider token stays strictly on gateway.
         g_a = gw_alice.post("/handoff/grant", json={"action": "connect", "items": [{"acct": "alice-1"}]})
@@ -792,9 +871,12 @@ def test_bad_handoff_action_config_stops_server(tmp_path: Path, monkeypatch: pyt
 
 
 # ============================================================================
-# #588: Enforce private-only delegated output visibility policy
+# #588: Project-sharing boundary for EXUVIA_DELEGATED_OUTPUT_POLICY=private
 # ============================================================================
 def test_delegated_output_visibility_policy_private_enforcement(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Under EXUVIA_DELEGATED_OUTPUT_POLICY=private, wider project sharing is blocked
+    during an active delegated run AND after the schedule is revoked, until restricted
+    results and derived state/posts are cleared."""
     monkeypatch.setenv("EXUVIA_DELEGATED_OUTPUT_POLICY", "private")
     monkeypatch.setenv("EXUVIA_ADMINS", "hubadmin")
     monkeypatch.setenv("EXUVIA_RUN_IDENTITY_AUDIENCES", AUD_A)
@@ -831,16 +913,17 @@ def test_delegated_output_visibility_policy_private_enforcement(tmp_path: Path, 
         hold_file = tmp_path / "midrun_started.txt"
         rel_file = tmp_path / "midrun_release.txt"
         secret_src = f"""
-import base64, json, time
+import time
 from pathlib import Path
 import pandas as pd
 import exuvia
 
 @exuvia.node(schedule="* * * * *")
 def secret_feed():
-    tok = exuvia.identity_token({AUD_A!r})
-    payload = json.loads(base64.urlsafe_b64decode(tok.split(".")[1] + "=="))
-    sub = payload["sub"]
+    exuvia.identity_token({AUD_A!r})
+    st = exuvia.state()
+    st["seen"] = st.get("seen", 0) + 1
+    exuvia.post("private delegated summary")
     marker = Path({str(hold_file)!r})
     rel = Path({str(rel_file)!r})
     if rel.exists() and rel.read_text(encoding="utf-8").strip() == "hold":
@@ -848,10 +931,7 @@ def secret_feed():
         deadline = time.time() + 15.0
         while rel.read_text(encoding="utf-8").strip() == "hold" and time.time() < deadline:
             time.sleep(0.05)
-        return pd.DataFrame([{{"secret_val": "inflight-confidential-999"}}])
-    if sub == {alice_uid!r}:
-        return pd.DataFrame([{{"secret_val": "alice-confidential-123"}}])
-    return pd.DataFrame([{{"secret_val": f"other-{{sub}}"}}])
+    return pd.DataFrame([{{"secret_val": "alice-confidential-123"}}])
 """
         downstream_src = """
 import pandas as pd
@@ -879,143 +959,101 @@ def ordinary_feed():
         assert auth_view["visibility"]["shared"] is False
         assert "admin" in auth_view["visibility"]["admin_access"].lower()
 
-        # Authorize secret_feed while private and fire schedule.
+        # Prepare a shared group and a private group (owned by Alice) for group tests.
+        r_shared_grp = client.post("/api/groups", json={"name": "SharedTeam"}, headers=ALICE)
+        assert r_shared_grp.status_code == 201
+        shared_gid = r_shared_grp.json()["id"]
+        assert client.put(f"/api/groups/{shared_gid}/people", json={"user": bob_uid, "role": "viewer"}, headers=ALICE).status_code == 200
+
+        r_priv_grp = client.post("/api/groups", json={"name": "SoloTeam"}, headers=ALICE)
+        assert r_priv_grp.status_code == 201
+        priv_gid = r_priv_grp.json()["id"]
+
+        # Bob submits an access request so we can test approval blocking too.
+        r_req = client.post("/api/projects/priv/sharing/requests", json={"role": "viewer", "message": "please"}, headers=BOB)
+        assert r_req.status_code in (200, 201), r_req.text
+
+        def assert_wider_sharing_blocked():
+            # 1. Direct member grant
+            r1 = client.put("/api/projects/priv/sharing/people", json={"user": bob_uid, "role": "viewer"}, headers=ALICE)
+            assert r1.status_code == 409, r1.text
+            # 2. General access broadening
+            r2 = client.patch("/api/projects/priv/sharing", json={"general": "view"}, headers=ALICE)
+            assert r2.status_code == 409, r2.text
+            # 3. Ownership transfer
+            r3 = client.patch("/api/projects/priv/sharing", json={"owner": bob_uid}, headers=ALICE)
+            assert r3.status_code == 409, r3.text
+            # 4. Share link creation
+            r4 = client.post("/api/projects/priv/sharing/links", json={"name": "ext-link"}, headers=ALICE)
+            assert r4.status_code == 409, r4.text
+            # 5. Access request approval
+            r5 = client.post(f"/api/projects/priv/sharing/requests/{bob_uid}/approve", json={"role": "viewer"}, headers=ALICE)
+            assert r5.status_code == 409, r5.text
+            # 6. Moving to a shared group
+            r6 = client.put("/api/projects/priv/group", json={"group": shared_gid}, headers=ALICE)
+            assert r6.status_code == 409, r6.text
+
+        # Authorize secret_feed while private.
         assert client.post("/p/priv/api/nodes/secret_feed/schedule/authorization", json={}, headers=ALICE).status_code == 200
         ws = app.state.hub._ctxs["priv"].ws
-        ws.store.set_schedule_state("secret_feed", "* * * * *", time.time() - 120)
-        ws.store.set_schedule_state("ordinary_feed", "* * * * *", time.time() - 120)
-        assert client.post("/api/schedule/tick", headers=ADMIN).status_code == 200
-        runs_s = _wait_run_done(client, "priv", "secret_feed", ALICE, min_count=1)
-        _wait_run_done(client, "priv", "derived", ALICE, min_count=1)
-        _wait_run_done(client, "priv", "ordinary_feed", ALICE, min_count=1)
-        assert runs_s[0]["status"] == "success"
-        secret_run_id = runs_s[0]["id"]
-        secret_art_id = runs_s[0]["artifact_id"]
 
-        # Alice and Admin CAN read the restricted delegated output and derived downstream output.
-        for hdr in (ALICE, ADMIN):
-            d = client.get("/p/priv/api/nodes/secret_feed/data", headers=hdr)
-            assert d.status_code == 200 and d.json()["rows"] == [["alice-confidential-123"]]
-            dd = client.get("/p/priv/api/nodes/derived/data", headers=hdr)
-            assert dd.status_code == 200 and dd.json()["rows"] == [["alice-confidential-123-derived"]]
-
-        # Create Alice's data key before sharing.
-        alice_dk = client.post("/api/data-keys", json={"name": "alice-k", "projects": ["priv"]}, headers=ALICE).json()["key"]
-
-        # Helper asserting Bob (or share link) cannot read secret_feed or derived on ANY path.
-        def assert_blocked_for(headers: dict[str, str], *, is_editor: bool = False, data_key: str | None = None):
-            assert client.get("/p/priv/api/nodes/secret_feed/data", headers=headers).status_code == 403
-            assert client.get(
-                "/p/priv/api/nodes/secret_feed/data",
-                headers={**headers, "Accept": "application/vnd.apache.arrow.stream"},
-            ).status_code == 403
-            assert client.get("/p/priv/api/nodes/derived/data", headers=headers).status_code == 403
-            assert client.get("/p/priv/api/nodes/secret_feed/export?format=csv", headers=headers).status_code == 403
-            assert client.get("/p/priv/api/nodes/secret_feed/stats", headers=headers).status_code == 403
-            assert client.get(f"/p/priv/api/artifacts/secret_feed/{secret_art_id}.parquet", headers=headers).status_code == 403
-            assert client.get(f"/p/priv/api/runs/{secret_run_id}", headers=headers).status_code == 403
-            assert client.get("/p/priv/api/nodes/secret_feed/history", headers=headers).json() == []
-            run_list = client.get("/p/priv/api/nodes/secret_feed/runs", headers=headers).json()
-            assert run_list[0]["restricted"] is True and run_list[0]["artifact_id"] is None and run_list[0]["rows"] is None
-            # SQL query, SQL export, and SQL table catalog all exclude restricted outputs!
-            tables = {t["name"] for t in client.get("/p/priv/api/sql/tables", headers=headers).json()["tables"]}
-            assert "secret_feed" not in tables and "derived" not in tables and "ordinary_feed" in tables
-            q = client.post("/p/priv/api/query", json={"sql": "select * from secret_feed"}, headers=headers)
-            assert q.status_code in (400, 403) and "alice-confidential-123" not in q.text
-            qe = client.post("/p/priv/api/query/export", json={"sql": "select * from secret_feed", "format": "csv"}, headers=headers)
-            assert qe.status_code in (400, 403) and "alice-confidential-123" not in qe.text
-            # Ordinary schedule output remains readable!
-            ord_d = client.get("/p/priv/api/nodes/ordinary_feed/data", headers=headers)
-            assert ord_d.status_code == 200 and ord_d.json()["rows"] == [["ok-ordinary"]]
-            if data_key:
-                dk_h = {"Authorization": f"Bearer {data_key}"}
-                dk_proj = client.get("/api/data/projects/priv", headers=dk_h).json()
-                nodes_by = {n["name"]: n for n in dk_proj["nodes"]}
-                assert nodes_by["secret_feed"]["artifact_id"] is None
-                assert nodes_by["ordinary_feed"]["artifact_id"] is not None
-                assert client.get("/api/data/projects/priv/nodes/secret_feed", headers=dk_h).status_code == 403
-                assert client.get(f"/api/data/projects/priv/nodes/secret_feed/artifacts/{secret_art_id}.parquet", headers=dk_h).status_code == 403
-                dk_q = client.post("/api/data/query", json={"sql": 'select * from "priv".secret_feed'}, headers=dk_h)
-                assert dk_q.status_code in (400, 403, 409) and "alice-confidential-123" not in dk_q.text
-                # Alice's own data key still sees her restricted data!
-                assert client.get("/api/data/projects/priv/nodes/secret_feed", headers={"Authorization": f"Bearer {alice_dk}"}).status_code == 200
-            if is_editor:
-                # Downstream reuse by Bob fails cleanly instead of reading Alice's restricted upstream!
-                r_down = client.post("/p/priv/api/nodes/derived/run", json={"force": True, "wait": 60}, headers=headers).json()
-                assert r_down.get("running") is False and not r_down["ok"]
-                # Cached reuse of secret_feed by Bob does NOT return Alice's cached output.
-                r_cache = client.post("/p/priv/api/nodes/secret_feed/run", json={"force": False, "wait": 60}, headers=headers).json()
-                assert r_cache["ok"] is True and r_cache.get("running") is False
-                assert "alice-confidential-123" not in json.dumps(r_cache)
-                runs_after = client.get("/p/priv/api/nodes/secret_feed/runs", headers=headers).json()
-                assert runs_after[0]["status"] == "success"
-                assert runs_after[0]["id"] != secret_run_id
-
-        # --- Case 1: Direct membership (Bob added as editor) ---
-        assert client.put("/api/projects/priv/sharing/people", json={"user": bob_uid, "role": "editor"}, headers=ALICE).status_code == 200
-        bob_dk = client.post("/api/data-keys", json={"name": "bob-k", "projects": ["priv"]}, headers=BOB).json()["key"]
-        ev_direct = client.get("/p/priv/api/nodes/secret_feed/schedule/authorization", headers=ALICE).json()
-        assert ev_direct["status"] == "paused" and ev_direct["reason"] == "policy_violation"
-        assert "remove other project members" in (ev_direct["message"] or "").lower()
-        assert client.post("/p/priv/api/nodes/secret_feed/schedule/authorization", json={}, headers=ALICE).status_code == 403
-        assert_blocked_for(BOB, is_editor=True, data_key=bob_dk)
-        # Re-seed Alice's restricted run (since Bob's non-cached manual run above replaced latest) for Cases 2, 3, and mid-run!
-        assert client.delete(f"/api/projects/priv/sharing/people/user:{bob_uid}", headers=ALICE).status_code == 200
-        prev_s = len(client.get("/p/priv/api/nodes/secret_feed/runs", headers=ALICE).json())
-        prev_d = len(client.get("/p/priv/api/nodes/derived/runs", headers=ALICE).json())
-        ws.store.set_schedule_state("secret_feed", "* * * * *", time.time() - 120)
-        assert client.post("/api/schedule/tick", headers=ADMIN).status_code == 200
-        runs_s2 = _wait_run_done(client, "priv", "secret_feed", ALICE, min_count=prev_s + 1)
-        _wait_run_done(client, "priv", "derived", ALICE, min_count=prev_d + 1)
-        secret_run_id = runs_s2[0]["id"]
-        secret_art_id = runs_s2[0]["artifact_id"]
-
-        # --- Case 2: Group membership ---
-        r_grp = client.post("/api/groups", json={"name": "SharedTeam"}, headers=ALICE)
-        assert r_grp.status_code == 201
-        gid = r_grp.json()["id"]
-        assert client.put(f"/api/groups/{gid}/people", json={"user": bob_uid, "role": "viewer"}, headers=ALICE).status_code == 200
-        assert client.put("/api/projects/priv/group", json={"group": gid}, headers=ALICE).status_code == 200
-        ev_grp = client.get("/p/priv/api/nodes/secret_feed/schedule/authorization", headers=ALICE).json()
-        assert ev_grp["status"] == "paused" and ev_grp["reason"] == "policy_violation"
-        assert_blocked_for(BOB)
-        assert client.put("/api/projects/priv/group", json={"group": None}, headers=ALICE).status_code == 200
-
-        # --- Case 3: Share link ---
-        r_lk2 = client.post("/api/projects/priv/sharing/links", json={"name": "ext-link"}, headers=ALICE)
-        assert r_lk2.status_code == 201
-        lk = r_lk2.json()
-        ev_lk = client.get("/p/priv/api/nodes/secret_feed/schedule/authorization", headers=ALICE).json()
-        assert ev_lk["status"] == "paused" and ev_lk["reason"] == "policy_violation"
-        assert_blocked_for({"X-Exuvia-Link": lk["token"]})
-        assert client.delete(f"/api/projects/priv/sharing/links/{lk['id']}", headers=ALICE).status_code == 200
-
-        # --- Case 4: Sharing broadened DURING an active delegated run! ---
-        # Project is private again -> authorization is active.
-        assert client.get("/p/priv/api/nodes/secret_feed/schedule/authorization", headers=ALICE).json()["status"] == "active"
+        # --- Test A: Sharing change DURING an active delegated run is blocked (409) ---
         rel_file.write_text("hold", encoding="utf-8")
         hold_file.unlink(missing_ok=True)
-        prev_count = len(client.get("/p/priv/api/nodes/secret_feed/runs", headers=ALICE).json())
         ws.store.set_schedule_state("secret_feed", "* * * * *", time.time() - 120)
+        ws.store.set_schedule_state("ordinary_feed", "* * * * *", time.time() - 120)
         tick_t = threading.Thread(target=lambda: client.post("/api/schedule/tick", headers=ADMIN), daemon=True)
         tick_t.start()
         _wait_file(hold_file)
 
-        # Mid-run: share with Bob!
-        assert client.put("/api/projects/priv/sharing/people", json={"user": bob_uid, "role": "viewer"}, headers=ALICE).status_code == 200
+        assert_wider_sharing_blocked()
+
         rel_file.write_text("go", encoding="utf-8")
         tick_t.join(timeout=15)
+        runs_s = _wait_run_done(client, "priv", "secret_feed", ALICE, min_count=1)
+        _wait_run_done(client, "priv", "derived", ALICE, min_count=1)
+        _wait_run_done(client, "priv", "ordinary_feed", ALICE, min_count=1)
+        assert runs_s[0]["status"] == "success"
 
-        runs_mid = _wait_run_done(client, "priv", "secret_feed", ALICE, min_count=prev_count + 1)
-        assert runs_mid[0]["status"] == "failed"
-        assert runs_mid[0]["artifact_id"] is None
-        assert "EXUVIA_DELEGATED_OUTPUT_POLICY=private" in (runs_mid[0]["error"] or "")
+        # --- Test B: Revoke schedule authorization — sharing STILL blocked until outputs/state/posts are cleared ---
+        assert client.delete("/p/priv/api/nodes/secret_feed/schedule/authorization?clear=true", headers=ALICE).status_code == 200
+        sched_info = client.get("/p/priv/api/schedule", headers=ALICE).json()
+        assert sched_info["restricted_outputs"]["has_data"] is True
+        assert sched_info["restricted_outputs"]["runs"] >= 2  # secret_feed + derived
+        assert len(sched_info["restricted_outputs"]["state_nodes"]) >= 1
+        assert sched_info["restricted_outputs"]["posts"] >= 1
 
-        # Neither earlier NOR in-flight confidential output is readable by Bob,
-        # and ordinary schedules still execute and publish cleanly while shared!
-        assert_blocked_for(BOB)
+        assert_wider_sharing_blocked()
+
+        # Moving into a private group (only Alice) IS allowed, but broadening that group is blocked (409)!
+        assert client.put("/api/projects/priv/group", json={"group": priv_gid}, headers=ALICE).status_code == 200
+        assert client.put(f"/api/groups/{priv_gid}/people", json={"user": bob_uid, "role": "viewer"}, headers=ALICE).status_code == 409
+        assert client.patch(f"/api/groups/{priv_gid}", json={"owner": bob_uid}, headers=ALICE).status_code == 409
+        assert client.put("/api/projects/priv/group", json={"group": None}, headers=ALICE).status_code == 200
+
+        # --- Test C: Clearing restricted results and derived state unlocks sharing ---
+        cleared = client.post("/p/priv/api/delegation/clear-outputs", headers=ALICE)
+        assert cleared.status_code == 200, cleared.text
+        c_body = cleared.json()
+        assert c_body["ok"] is True and c_body["runs"] >= 2 and c_body["state_nodes"] >= 1 and c_body["posts"] >= 1
+        assert client.get("/p/priv/api/schedule", headers=ALICE).json()["restricted_outputs"]["has_data"] is False
+
+        # Restricted data & posts are gone, while ordinary_feed's non-restricted output remains intact!
+        assert client.get("/p/priv/api/nodes/secret_feed/data", headers=ALICE).json()["kind"] is None
+        assert client.get("/p/priv/api/nodes/derived/data", headers=ALICE).json()["kind"] is None
+        assert client.get("/p/priv/api/nodes/ordinary_feed/data", headers=ALICE).json()["rows"] == [["ok-ordinary"]]
+
+        # Wider sharing now succeeds cleanly!
+        assert client.put("/api/projects/priv/sharing/people", json={"user": bob_uid, "role": "viewer"}, headers=ALICE).status_code == 200
+        assert client.get("/p/priv/api/nodes/ordinary_feed/data", headers=BOB).json()["rows"] == [["ok-ordinary"]]
+        # And while shared, authorizing a delegated schedule is still refused (403).
+        assert client.post("/p/priv/api/nodes/secret_feed/schedule/authorization", json={}, headers=ALICE).status_code == 403
+        # Ordinary schedules continue running normally while shared.
         ord_prev = len(client.get("/p/priv/api/nodes/ordinary_feed/runs", headers=ALICE).json())
         ws.store.set_schedule_state("ordinary_feed", "* * * * *", time.time() - 120)
         assert client.post("/api/schedule/tick", headers=ADMIN).status_code == 200
         ord_runs = _wait_run_done(client, "priv", "ordinary_feed", ALICE, min_count=ord_prev + 1)
         assert ord_runs[0]["status"] == "success"
+
+        # Verify Alice's uid wasn't unused (for lint)
+        assert alice_uid

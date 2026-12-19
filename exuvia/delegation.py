@@ -1,4 +1,4 @@
-"""Delegated schedule identity authorization (#576).
+"""Delegated schedule identity authorization (#576, #588).
 
 An ordinary cron schedule runs with no signed-in caller. When a scheduled node
 needs to call an external service on behalf of a specific person (for example a
@@ -9,25 +9,27 @@ Approvals live in the project's record store (``schedule_authorizations`` in
 ``store.py``), never in editable project files, and are never carried by project
 copies (``Hub.fork``) or project exports (``transfer.py``). They cover the
 node's file, every ``lib/`` helper it imports, every upstream ancestor node and
-its helpers, and the project's ``pyproject.toml``, ``uv.lock`` and
-``exuvia.json`` — following the desktop runner's code approval model
-(``runners.py`` / ``desktop.py``).
+its helpers, the project's ``pyproject.toml``, ``uv.lock`` and ``exuvia.json``,
+and a digest of the project's own environment variables so another editor cannot
+redirect outbound requests without invalidating approval.
 
 Delegated execution is evaluated live before every scheduled attempt: if the
 approval was revoked, the authorizing user is disabled or loses edit access, or
-any covered code or dependency changes, delegated identity is paused. The cron
-still runs without an identity proof so any protected external-service call
-fails cleanly rather than falling back to another account, and the schedule
-status explains why and how to reauthorize.
+any covered code, dependency, or project env variable changes, delegated
+identity is paused. Under ``EXUVIA_DELEGATED_OUTPUT_POLICY=private``, delegated
+schedules may only run on a private project and widening project access (direct
+members, general access, ownership transfer, share links, or shared groups) is
+blocked until all restricted delegated outputs and derived state are cleared.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from . import auth
 from .project import Graph
@@ -35,19 +37,23 @@ from .runners import PROJECT_FILES, files_hash
 from .sharing import at_least
 
 _UNSET: Any = object()
-_CURRENT: Any = object()
 
 OUTPUT_POLICY_ENV = "EXUVIA_DELEGATED_OUTPUT_POLICY"
-OUTPUT_POLICIES = frozenset({"off", "private"})
 ADMIN_ACCESS_NOTE = "Hub admins can also view saved outputs."
-RESTRICTED_OUTPUT_MESSAGE = (
-    "This saved output came from a delegated schedule under EXUVIA_DELEGATED_OUTPUT_POLICY=private "
-    "and is only visible to the user who authorized it (and hub admins)."
-)
+ENV_COVER_KEY = ".exuvia/env"
+RENDER_LINK_LABEL = "picture (headless browser)"
+
+# Interactive triggers initiated by a signed-in person (as opposed to background
+# schedules, cascades, live view refreshes, or pushes).
+USER_TRIGGERS = frozenset({"manual", "backfill", "agent", "mcp", "api", "ui", "cli"})
 
 REAUTHORIZE_HINT = (
     "Review the covered files and reauthorize this schedule in Settings → Schedule "
     "(or POST /api/nodes/{node}/schedule/authorization)."
+)
+CLEAR_RESTRICTED_HINT = (
+    "Clear restricted delegated outputs and derived state first "
+    "(POST /p/{project}/api/delegation/clear-outputs or Settings → Schedule)."
 )
 
 
@@ -68,58 +74,32 @@ def check() -> None:
     output_policy()
 
 
-def can_view_owner(owner_uid: str | None, ident: Any = _CURRENT) -> bool:
-    """Whether ``ident`` may access outputs restricted to ``owner_uid`` (#588)."""
-    if not owner_uid:
-        return True
-    if ident is _CURRENT:
-        ident = auth.current()
-    if ident is None:
-        return True
-    if getattr(ident, "method", None) == "link":
-        return False
-    if getattr(ident, "role", None) == "admin":
-        return True
-    return bool(getattr(ident, "uid", None) and ident.uid == owner_uid)
+def is_render_link(link: dict[str, Any]) -> bool:
+    """True for short-lived internal headless-browser render links (hub.render_access)."""
+    return link.get("name") == RENDER_LINK_LABEL and link.get("created_by") is None
 
 
-def can_view_run(run: dict[str, Any] | None, ident: Any = _CURRENT) -> bool:
-    """Whether ``ident`` may read the saved output of ``run`` (#588)."""
-    if run is None:
-        return True
-    return can_view_owner(run.get("restricted_to_user"), ident)
+def env_digest(store: Any | None) -> str | None:
+    """Stable digest of a project's own ``env_vars`` (names, secret flags, stored values),
+    or ``None`` when none are set. Never exposes raw secret plaintext."""
+    if store is None or not hasattr(store, "env_vars"):
+        return None
+    rows = store.env_vars()
+    if not rows:
+        return None
+    payload = [
+        (r["name"], bool(r.get("secret", True)), str(r.get("value") or ""))
+        for r in sorted(rows, key=lambda item: item["name"])
+    ]
+    return hashlib.sha256(json.dumps(payload, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
-def viewer_scope(ident: Any = _CURRENT) -> tuple[str, str]:
-    """Cache-isolation key for callers when a project has restricted outputs."""
-    if ident is _CURRENT:
-        ident = auth.current()
-    if ident is None:
-        return ("admin", "")
-    if getattr(ident, "method", None) == "link":
-        return ("link", "")
-    if getattr(ident, "role", None) == "admin":
-        return ("admin", "")
-    if getattr(ident, "uid", None):
-        return ("user", str(ident.uid))
-    return ("anon", "")
-
-
-def redact_run(run: dict[str, Any]) -> dict[str, Any]:
-    """Strip output metadata and logs from a restricted run for unauthorized callers."""
-    out = dict(run)
-    out["restricted"] = True
-    for k in ("artifact_id", "artifact_path", "rows", "schema", "log"):
-        if k in out:
-            out[k] = None
-    return out
-
-
-def covered_files(root: Path, graph: Graph, node_name: str) -> dict[str, str]:
-    """The files a schedule authorization for ``node_name`` covers: the node
-    itself, its imported ``lib/`` helpers, every upstream ancestor node and its
-    helpers, and the project's dependency/config files (``pyproject.toml``,
-    ``uv.lock``, ``exuvia.json``). Paths are relative to ``root``."""
+def covered_files(root: Path, graph: Graph, node_name: str, *, store: Any | None = None) -> dict[str, str]:
+    """The files (and project env fingerprint, when any project env vars are set)
+    a schedule authorization for ``node_name`` covers: the node itself, its
+    imported ``lib/`` helpers, every upstream ancestor node and its helpers, and
+    the project's dependency/config files (``pyproject.toml``, ``uv.lock``,
+    ``exuvia.json``). Paths are relative to ``root``."""
     node = graph.nodes.get(node_name)
     if node is None:
         return {}
@@ -137,6 +117,9 @@ def covered_files(root: Path, graph: Graph, node_name: str) -> dict[str, str]:
         if not p.is_file() or not p.is_relative_to(resolved_root):
             continue
         out[rel] = p.read_text(encoding="utf-8")
+    env_fp = env_digest(store)
+    if env_fp is not None:
+        out[ENV_COVER_KEY] = env_fp
     return out
 
 
@@ -155,52 +138,78 @@ def changed_files(approved: dict[str, str], current: dict[str, str]) -> list[str
     return sorted(p for p in set(approved) | set(current) if approved.get(p) != current.get(p))
 
 
+def _visibility(
+    *,
+    shared: bool,
+    general: str,
+    owner: dict[str, Any] | None,
+    members: list[dict[str, Any]],
+    active_links: int,
+    group: dict[str, Any] | None,
+    policy: str,
+    enforceable: bool,
+    policy_error: str | None,
+    summary: str,
+    warning: str | None,
+) -> dict[str, Any]:
+    return {
+        "shared": shared,
+        "general": general,
+        "owner": owner,
+        "members": members,
+        "active_links": active_links,
+        "group": group,
+        "policy": policy,
+        "enforceable": enforceable,
+        "policy_error": policy_error,
+        "admin_access": ADMIN_ACCESS_NOTE,
+        "summary": summary,
+        "warning": warning,
+    }
+
+
 def default_visibility(*, identifies_people: bool) -> dict[str, Any]:
     """Who can see saved outputs on a single-project server (``exuvia serve``)."""
     policy = output_policy()
     if identifies_people:
-        summary = "Anyone who can sign in to this server can view saved outputs."
-        policy_error = (
-            "Delegated output policy (EXUVIA_DELEGATED_OUTPUT_POLICY=private) cannot be enforced on a "
-            "single-project server without per-project sharing: run a hub with sharing enabled."
-            if policy == "private"
-            else None
-        )
-        return {
-            "shared": True,
-            "general": "edit",
-            "owner": None,
-            "members": [],
-            "active_links": 0,
-            "group": None,
-            "policy": policy,
-            "enforceable": policy != "private",
-            "policy_error": policy_error,
-            "admin_access": ADMIN_ACCESS_NOTE,
-            "summary": summary,
-            "warning": (
+        return _visibility(
+            shared=True,
+            general="edit",
+            owner=None,
+            members=[],
+            active_links=0,
+            group=None,
+            policy=policy,
+            enforceable=policy != "private",
+            policy_error=(
+                "Delegated output policy (EXUVIA_DELEGATED_OUTPUT_POLICY=private) cannot be enforced on a "
+                "single-project server without per-project sharing: run a hub with sharing enabled."
+                if policy == "private"
+                else None
+            ),
+            summary="Anyone who can sign in to this server can view saved outputs.",
+            warning=(
                 "Saved outputs are shared across everyone who can sign in to this server. "
                 "Data fetched with your identity will be visible to them."
             ),
-        }
-    return {
-        "shared": False,
-        "general": "private",
-        "owner": None,
-        "members": [],
-        "active_links": 0,
-        "group": None,
-        "policy": policy,
-        "enforceable": policy != "private",
-        "policy_error": (
+        )
+    return _visibility(
+        shared=False,
+        general="private",
+        owner=None,
+        members=[],
+        active_links=0,
+        group=None,
+        policy=policy,
+        enforceable=policy != "private",
+        policy_error=(
             "Delegated output policy (EXUVIA_DELEGATED_OUTPUT_POLICY=private) requires a hub with per-user sign-in and sharing enabled."
             if policy == "private"
             else None
         ),
-        "admin_access": ADMIN_ACCESS_NOTE,
-        "summary": "Only people with access to this server can view saved outputs.",
-        "warning": None,
-    }
+        summary="Only people with access to this server can view saved outputs.",
+        warning=None,
+    )
 
 
 def hub_visibility(hub: Any, project_id: str, actor_uid: str | None = None) -> dict[str, Any]:
@@ -210,31 +219,39 @@ def hub_visibility(hub: Any, project_id: str, actor_uid: str | None = None) -> d
     users = getattr(hub, "users", None)
     policy = output_policy()
     if sharing is None:
-        return {
-            "shared": False,
-            "general": "private",
-            "owner": None,
-            "members": [],
-            "active_links": 0,
-            "group": None,
-            "policy": policy,
-            "enforceable": policy != "private",
-            "policy_error": (
+        return _visibility(
+            shared=True,
+            general="edit",
+            owner=None,
+            members=[],
+            active_links=0,
+            group=None,
+            policy=policy,
+            enforceable=policy != "private",
+            policy_error=(
                 "Delegated output policy (EXUVIA_DELEGATED_OUTPUT_POLICY=private) cannot be enforced while "
                 "sharing is disabled (EXUVIA_SHARING=off); enable project sharing to authorize delegated schedules."
                 if policy == "private"
                 else None
             ),
-            "admin_access": ADMIN_ACCESS_NOTE,
-            "summary": "Sharing is off on this hub (EXUVIA_SHARING=off); anyone who can sign in sees saved outputs.",
-            "warning": None,
-        }
+            summary="Sharing is off on this hub (EXUVIA_SHARING=off); anyone who can sign in sees saved outputs.",
+            warning=(
+                "Sharing is off on this hub (EXUVIA_SHARING=off): everyone who can sign in sees saved outputs. "
+                "Data fetched with your identity will be visible to them."
+            ),
+        )
     rules = sharing.rules(project_id, fresh=True)
     now = time.time()
     links = [
         lk for lk in sharing.links(project_id)
-        if lk.get("expires_at") is None or lk["expires_at"] > now
+        if not is_render_link(lk) and (lk.get("expires_at") is None or lk["expires_at"] > now)
     ]
+    actor_email: str | None = None
+    if actor_uid and users is not None:
+        actor_u = users.get(actor_uid)
+        if actor_u is not None and actor_u.email:
+            actor_email = actor_u.email.strip().lower()
+
     owner_info: dict[str, Any] | None = None
     if rules.owner_id and users is not None:
         u = users.get(rules.owner_id)
@@ -256,7 +273,8 @@ def hub_visibility(hub: Any, project_id: str, actor_uid: str | None = None) -> d
         elif principal.startswith("email:"):
             email = principal[len("email:"):]
             members.append({"principal": principal, "id": None, "name": email, "email": email, "role": role})
-            other_members.append(email)
+            if not (actor_email and email.strip().lower() == actor_email):
+                other_members.append(email)
 
     group_info: dict[str, Any] | None = None
     group_shared = False
@@ -270,6 +288,7 @@ def hub_visibility(hub: Any, project_id: str, actor_uid: str | None = None) -> d
                 m["principal"]
                 for m in groups.members(g["id"])
                 if not (actor_uid and m["principal"] == f"user:{actor_uid}")
+                and not (actor_email and m["principal"].lower() == f"email:{actor_email}")
             ]
             if owner and owner.get("id") and owner["id"] != actor_uid:
                 g_others.append(f"user:{owner['id']}")
@@ -332,20 +351,19 @@ def hub_visibility(hub: Any, project_id: str, actor_uid: str | None = None) -> d
             "Data fetched with your identity will be saved in this project and visible to them."
         )
 
-    return {
-        "shared": shared,
-        "general": rules.general,
-        "owner": owner_info,
-        "members": members,
-        "active_links": len(links),
-        "group": group_info,
-        "policy": policy,
-        "enforceable": True,
-        "policy_error": policy_error,
-        "admin_access": ADMIN_ACCESS_NOTE,
-        "summary": summary,
-        "warning": warning,
-    }
+    return _visibility(
+        shared=shared,
+        general=rules.general,
+        owner=owner_info,
+        members=members,
+        active_links=len(links),
+        group=group_info,
+        policy=policy,
+        enforceable=True,
+        policy_error=policy_error,
+        summary=summary,
+        warning=warning,
+    )
 
 
 def fresh_user_role(hub: Any, project_id: str, user: Any) -> str | None:
@@ -372,24 +390,31 @@ def fresh_user_role(hub: Any, project_id: str, user: Any) -> str | None:
     return role
 
 
-def evaluate(ws: Any, node_name: str, *, record: dict[str, Any] | None = _UNSET) -> dict[str, Any]:
-    """Evaluate the delegated schedule authorization for ``node_name`` against
-    live user status, live edit access, live visibility policy and live project files.
-
-    Returns a dict including ``_user`` (the live ``User`` when ``status ==
-    "active"``); pass through :func:`public` before sending over HTTP.
-    """
+def evaluate_project(
+    root: Path,
+    graph: Graph,
+    store: Any,
+    node_name: str,
+    *,
+    user_lookup: Callable[[str], Any] | None = None,
+    user_role: Callable[[Any], str | None] | None = None,
+    visibility_info: Callable[[str | None], dict[str, Any]] | None = None,
+    record: dict[str, Any] | None = _UNSET,
+) -> dict[str, Any]:
+    """Evaluate delegated schedule authorization for ``node_name`` against live
+    user status, live edit access, live visibility policy, live project files,
+    and live project env variables. Works with or without a loaded ``Workspace``."""
     if record is _UNSET:
-        record = ws.store.schedule_authorization(node_name)
-    files = covered_files(ws.project.root, ws.graph, node_name)
+        record = store.schedule_authorization(node_name)
+    files = covered_files(root, graph, node_name, store=store)
     cur_hashes = file_hashes(files)
     cur_code_hash = code_hash(files)
 
     actor_uid = record["user_id"] if record is not None else auth.current_uid()
     visibility = (
-        ws.visibility_info(actor_uid)
-        if ws.visibility_info is not None
-        else default_visibility(identifies_people=ws.user_lookup is not None)
+        visibility_info(actor_uid)
+        if visibility_info is not None
+        else default_visibility(identifies_people=user_lookup is not None)
     )
 
     if record is None:
@@ -412,7 +437,7 @@ def evaluate(ws: Any, node_name: str, *, record: dict[str, Any] | None = _UNSET)
         }
 
     uid = record["user_id"]
-    user = ws.user_lookup(uid) if ws.user_lookup is not None else None
+    user = user_lookup(uid) if user_lookup is not None else None
     display_name = user.name if user is not None else record["user_name"]
     auth_by = {"id": uid, "name": display_name, "email": user.email if user is not None else None}
     approved_files: dict[str, str] = record.get("covered_files") or {}
@@ -442,7 +467,7 @@ def evaluate(ws: Any, node_name: str, *, record: dict[str, Any] | None = _UNSET)
             "reauthorize_hint": hint,
         }
 
-    if ws.user_lookup is None or user is None or user.disabled:
+    if user_lookup is None or user is None or user.disabled:
         return {
             **base,
             "status": "paused",
@@ -451,8 +476,8 @@ def evaluate(ws: Any, node_name: str, *, record: dict[str, Any] | None = _UNSET)
             "reauthorize_hint": hint,
         }
 
-    if ws.user_role is not None:
-        role = ws.user_role(user)
+    if user_role is not None:
+        role = user_role(user)
         if not at_least(role, "editor"):
             return {
                 **base,
@@ -469,7 +494,7 @@ def evaluate(ws: Any, node_name: str, *, record: dict[str, Any] | None = _UNSET)
             **base,
             "status": "paused",
             "reason": "code_changed",
-            "message": f"Delegated execution is paused because approved code or dependencies changed{detail}. {hint}",
+            "message": f"Delegated execution is paused because approved code, dependencies, or environment changed{detail}. {hint}",
             "reauthorize_hint": hint,
         }
 
@@ -493,6 +518,20 @@ def evaluate(ws: Any, node_name: str, *, record: dict[str, Any] | None = _UNSET)
         "reauthorize_hint": None,
         "_user": user,
     }
+
+
+def evaluate(ws: Any, node_name: str, *, record: dict[str, Any] | None = _UNSET) -> dict[str, Any]:
+    """Evaluate the delegated schedule authorization for ``node_name`` on ``ws``."""
+    return evaluate_project(
+        ws.project.root,
+        ws.graph,
+        ws.store,
+        node_name,
+        user_lookup=ws.user_lookup,
+        user_role=ws.user_role,
+        visibility_info=ws.visibility_info,
+        record=record,
+    )
 
 
 def public(ev: dict[str, Any]) -> dict[str, Any]:
