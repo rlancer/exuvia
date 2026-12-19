@@ -484,6 +484,9 @@ class GitTarget:
         self.work = work
         self._run_lock = asyncio.Lock()
         self._sync_lock = threading.Lock()
+        self._gen_lock = threading.Lock()
+        self._save_gen = 0
+        self._save_due_now = False
         self.running = False
         # Wakes the loop that runs this target (Scheduler.poke), once it runs.
         self.poke: Callable[[], None] = lambda: None
@@ -492,7 +495,7 @@ class GitTarget:
     def remote(self, settings: dict[str, Any] | None = None) -> str | None:
         raise NotImplementedError
 
-    def branch(self, settings: dict[str, Any] | None) -> str:
+    def branch(self, settings: dict[str, Any] | None = None) -> str:
         return (settings or {}).get("branch") or BRANCH
 
     def token(self, settings: dict[str, Any] | None) -> str | None:
@@ -585,6 +588,10 @@ class GitTarget:
             print(f"exuvia: {self.label()}: could not note a save of {project_id}: {e}", file=sys.stderr)
 
     def mark_pending(self, due_now: bool = False) -> None:
+        with self._gen_lock:
+            self._save_gen += 1
+            if due_now:
+                self._save_due_now = True
         now = time.time()
         state = self.store.state()
         if due_now:
@@ -624,6 +631,9 @@ class GitTarget:
 
     def _run_sync(self, only: list[str] | None, force: bool) -> Outcome:
         with self._sync_lock:
+            with self._gen_lock:
+                gen = self._save_gen
+                self._save_due_now = False
             now = time.time()
             settings = self.store.settings()
             if not self.enabled(settings):
@@ -662,8 +672,19 @@ class GitTarget:
             state = self.store.state()
             if ok:
                 tip = next((r["commit"] for r in reversed(results) if r.get("commit")), state["tip"])
-                self.store.put_state(pending_since=None, due_at=None, failures=0, last_run_at=now,
-                                     last_ok_at=now, last_error=None, tip=tip)
+                with self._gen_lock:
+                    changed_during_run = self._save_gen != gen
+                    due_now_again = self._save_due_now
+                if changed_during_run:
+                    next_due = now if due_now_again else now + delay_s()
+                    self.store.put_state(
+                        pending_since=state["pending_since"] or now, due_at=next_due, failures=0,
+                        last_run_at=now, last_ok_at=now, last_error=None, tip=tip,
+                    )
+                    self.poke()
+                else:
+                    self.store.put_state(pending_since=None, due_at=None, failures=0, last_run_at=now,
+                                         last_ok_at=now, last_error=None, tip=tip)
             else:
                 failures = state["failures"] + 1
                 wait = BACKOFF_S[min(failures, len(BACKOFF_S)) - 1]
@@ -736,11 +757,14 @@ class GitTarget:
             fd, name = tempfile.mkstemp(prefix="exuvia-", suffix=".bundle")
             os.close(fd)
             out = Path(name)
-            git = Git(find("git") or "git", repo)
-            if git.sha(f"refs/heads/{branch}") is None:
+            try:
+                git = Git(find("git") or "git", repo)
+                if git.sha(f"refs/heads/{branch}") is None:
+                    raise MirrorError("there is no saved code to put in a bundle yet")
+                git.run("bundle", "create", "-q", str(out), "--all")
+            except BaseException:
                 out.unlink(missing_ok=True)
-                raise MirrorError("there is no saved code to put in a bundle yet")
-            git.run("bundle", "create", "-q", str(out), "--all")
+                raise
             return out, failed
         finally:
             shutil.rmtree(work, ignore_errors=True)

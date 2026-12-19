@@ -38,13 +38,12 @@ from fastapi.responses import FileResponse, StreamingResponse
 
 from . import __version__, envvars
 from .envvars import EnvError
-from .executor import CappedLog, ExecRequest, ExecResult, LocalExecutor, bundle_hash_of_zip
+from .executor import CappedLog, ExecRequest, ExecResult, LocalExecutor, bundle_hash_of_zip, pack_manifest_bundle
 from .project import MAX_TIMEOUT, NODE_NAME
 
 RUN_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 BUNDLE_ID = re.compile(r"^[0-9a-f]{24}$")
 CHUNK_ID = re.compile(r"^[0-9a-f]{16}$")
-INPUT_EXT = {"table": ".parquet", "json": ".json", "multi": ".zip"}
 RUN_TTL_S = 2 * 3600
 
 
@@ -100,7 +99,11 @@ def create_executor_app() -> FastAPI:
     def sweep() -> None:
         cutoff = time.time() - RUN_TTL_S
         for d in runs.iterdir():
-            if d.is_dir() and d.stat().st_mtime < cutoff:
+            try:
+                stale = d.is_dir() and d.stat().st_mtime < cutoff
+            except OSError:
+                continue
+            if stale:
                 shutil.rmtree(d, ignore_errors=True)
                 results.pop(d.name, None)
         # Chunks stay while runs use them (each use touches the file); the
@@ -183,24 +186,35 @@ def create_executor_app() -> FastAPI:
         if not BUNDLE_ID.match(digest):
             raise HTTPException(400, "bad bundle id")
         blob = await request.body()
-        if bundle_hash_of_zip(blob) != digest:
+        try:
+            actual = bundle_hash_of_zip(blob)
+        except zipfile.BadZipFile:
+            raise HTTPException(400, "bad bundle zip") from None
+        if actual != digest:
             raise HTTPException(400, "bundle content does not match its hash")
         target = bundles / digest
         if (target / ".complete").exists():
             return {"ok": True}
         tmp = Path(tempfile.mkdtemp(dir=bundles, prefix=".incoming-"))
-        with zipfile.ZipFile(io.BytesIO(blob)) as z:
-            for name in z.namelist():
-                dest = (tmp / name).resolve()
-                if not dest.is_relative_to(tmp.resolve()):
-                    shutil.rmtree(tmp, ignore_errors=True)
-                    raise HTTPException(400, f"unsafe path in bundle: {name}")
-            z.extractall(tmp)
-        (tmp / ".complete").touch()
+        moved = False
         try:
-            tmp.rename(target)
-        except OSError:  # a concurrent upload of the same bundle won
-            shutil.rmtree(tmp, ignore_errors=True)
+            with zipfile.ZipFile(io.BytesIO(blob)) as z:
+                for name in z.namelist():
+                    dest = (tmp / name).resolve()
+                    if not dest.is_relative_to(tmp.resolve()):
+                        raise HTTPException(400, f"unsafe path in bundle: {name}")
+                z.extractall(tmp)
+            (tmp / ".complete").touch()
+            try:
+                tmp.rename(target)
+                moved = True
+            except OSError:  # a concurrent upload of the same bundle won
+                pass
+        except zipfile.BadZipFile:
+            raise HTTPException(400, "bad bundle zip") from None
+        finally:
+            if not moved:
+                shutil.rmtree(tmp, ignore_errors=True)
         return {"ok": True}
 
     @app.put("/v1/runs/{run_id}/inputs/{dep}", dependencies=[Depends(auth)])
@@ -330,22 +344,13 @@ def create_executor_app() -> FastAPI:
         path = (results.get(run_id) or {}).get("path")
         if not path or not Path(path).is_file():
             raise HTTPException(404, "no output for this run")
-        from .runner import is_manifest, manifest_part_path, read_manifest
+        from .runner import is_manifest
 
         if is_manifest(path):
             mpath = Path(path).resolve()
             bundle = mpath.parent / "output.bundle.zip"
             if not bundle.is_file():
-                manifest = read_manifest(mpath)
-                with zipfile.ZipFile(bundle, "w", zipfile.ZIP_STORED) as z:
-                    z.write(mpath, mpath.name)
-                    seen_files: set[str] = set()
-                    for entry in manifest["parts"]:
-                        fname = str(entry["file"])
-                        if fname in seen_files:
-                            continue
-                        seen_files.add(fname)
-                        z.write(manifest_part_path(mpath, entry), f"parts/{fname}")
+                pack_manifest_bundle(mpath, bundle)
             return FileResponse(
                 bundle,
                 media_type="application/octet-stream",

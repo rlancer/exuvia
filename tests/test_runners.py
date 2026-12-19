@@ -468,3 +468,34 @@ def test_broker_output_handles_cross_device_source(tmp_path, monkeypatch):
     finally:
         shutil.rmtree(other_tmp, ignore_errors=True)
 
+
+def test_desktop_runner_multi_output_manifest_bundle(served, tmp_path):
+    """A runs_on node returning multiple outputs packs a manifest bundle on
+    DesktopRunner and unpacks + verifies it on the hub."""
+    url, ws = served
+    api = _api(url)
+    write(
+        ws.project.root,
+        "bundle.py",
+        'import pandas as pd, exuvia\n'
+        '@exuvia.node(runs_on="desk")\n'
+        'def bundle():\n'
+        '    return {"nums": pd.DataFrame({"x": [10, 20]}), "meta": {"ok": True}}\n',
+    )
+    ws.reload()
+    runner = DesktopRunner(
+        url, ["desk"], name="desk-multi", folder=tmp_path / "runner", token=TOKEN,
+        interactive=True, confirm=lambda _: True, log=lambda _: None,
+    )
+    try:
+        assert api.post("/api/nodes/bundle/run", json={}).json()["ok"]
+        res = runner.run_once(wait=15)
+        assert res is not None and res["ok"], res
+        run_row = _latest(ws, "bundle")
+        assert run_row["status"] == "success" and run_row["kind"] == "multi"
+        assert run_row["artifact_path"].endswith(".manifest.json")
+        assert api.get("/api/nodes/bundle/data", params={"part": "nums"}).json()["rows"] == [[10], [20]]
+        assert api.get("/api/nodes/bundle/data", params={"part": "meta"}).json()["value"] == {"ok": True}
+    finally:
+        runner.close()
+

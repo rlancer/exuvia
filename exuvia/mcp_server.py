@@ -1187,9 +1187,13 @@ class HubBackend(_Relay):
         return hub_instructions(self.url, listing.text if isinstance(listing, ToolResult) else listing["projects"])
 
     async def guide(self, args: dict[str, Any]) -> tuple[bool, str] | ToolResult:
+        from .hub import PROJECT_ID
+
         project = args.get("project")
         if not project:
             return True, await self.instructions()
+        if not isinstance(project, str) or not PROJECT_ID.match(project):
+            return False, NO_PROJECT
         r = await self._request("GET", f"{self.url}/p/{project}/api/guide", also=(404,))
         if isinstance(r, ToolResult):
             return r
@@ -1213,15 +1217,18 @@ class HubBackend(_Relay):
         """The refusal of ``name``'s change to ``project`` when it is not confirmed; None when it may go ahead."""
         from .hub import PROJECT_ID
 
-        # An id that is not one is the call's own error to give (hub_api_call, NO_PROJECT).
-        if not self.confirm or not isinstance(project, str) or not PROJECT_ID.match(project):
+        # hub_api_call strips project ids, so strip here before matching too.
+        if not self.confirm or not isinstance(project, str):
             return None
-        if self.confirmed.ok("", project):
+        pid = project.strip()
+        if not PROJECT_ID.match(pid):
             return None
-        entry = await self._entry(project)
+        if self.confirmed.ok("", pid):
+            return None
+        entry = await self._entry(pid)
         if isinstance(entry, ToolResult):
             return entry
-        return ToolResult(False, unconfirmed(project, name, f"{self.url}/p/{project}/", entry.get("name")))
+        return ToolResult(False, unconfirmed(pid, name, f"{self.url}/p/{pid}/", entry.get("name")))
 
     async def call_tool(self, name: str, args: dict[str, Any]) -> tuple[bool, str] | ToolResult:
         import json

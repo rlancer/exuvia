@@ -505,10 +505,20 @@ def _hub_routes(
         return hub_env_answer()
 
     @app.post("/api/projects/{project}/actions/handoff", dependencies=[Depends(_origin)])
-    def project_action_handoff(project: str, body: ActionHandoffReq) -> JSONResponse:
+    def project_action_handoff(project: str, body: ActionHandoffReq, request: Request) -> JSONResponse:
         """Mint a short-lived, single-use project identity handoff code after
         explicit user confirmation (#587). Never mints on GET or without
-        ``confirmed=True``, and requires signed-in editor access."""
+        ``confirmed=True``, rejects cross-site browser requests, and requires
+        signed-in editor access."""
+        sfs = (request.headers.get("sec-fetch-site") or "").strip().lower()
+        if sfs == "cross-site":
+            raise HTTPException(403, "cross-site handoff requests are not allowed")
+        req_origin = (request.headers.get("origin") or "").strip().rstrip("/")
+        if req_origin:
+            expected = hub_url(request).rstrip("/")
+            req_host_origin = f"{request.url.scheme}://{request.headers.get('host') or request.url.netloc}".rstrip("/")
+            if req_origin not in (expected, req_host_origin):
+                raise HTTPException(403, "handoff confirmation must come from the hub's own origin")
         if not body.confirmed:
             raise HTTPException(400, "explicit user confirmation is required before starting a handoff")
         ident = auth.current()

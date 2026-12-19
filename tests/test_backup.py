@@ -289,3 +289,35 @@ def test_scheduler_does_not_lose_a_poke_during_due_check():
 
     asyncio.run(go())
 
+
+def test_save_during_run_sync_keeps_backup_pending(tmp_path, monkeypatch):
+    """A mark_pending() call that arrives while _run_sync() is pushing must
+    not be wiped out to due_at=None when the in-flight run succeeds."""
+    hub_dir, remote = tmp_path / "hub", bare(tmp_path / "remote.git")
+    project(hub_dir, "sales", "Sales")
+    monkeypatch.setenv("EXUVIA_BACKUP_REMOTE", str(remote))
+    monkeypatch.setenv("EXUVIA_BACKUP_DELAY", "60")
+    with TestClient(create_hub_app(hub_dir)) as c:
+        load(c, "sales")
+        b = c.app.state.hub.backup
+        # Keep the background scheduler idle so only our deterministic _run_sync runs.
+        monkeypatch.setattr(b, "poke", lambda: None)
+        b.configure(enabled=True)
+        orig_one = b._one
+        injected = {"done": False}
+
+        def spy_one(*args, **kwargs):
+            res = orig_one(*args, **kwargs)
+            if not injected["done"]:
+                injected["done"] = True
+                # Simulate a new save arriving while this backup run is in progress.
+                b.mark_pending()
+            return res
+
+        monkeypatch.setattr(b, "_one", spy_one)
+        outcome = b._run_sync(None, False)
+        assert outcome.ok
+        assert injected["done"] is True
+        # Pending state MUST remain scheduled instead of being cleared to None!
+        assert b.due_at() is not None
+

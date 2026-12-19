@@ -1095,3 +1095,30 @@ def test_mcp_resource_tools_on_standalone_project(tmp_path):
     assert enriched["workbench"] == "https://hub.example/p/a/#env"
     assert "https://hub.example/p/a/#env" in enriched["message"]
 
+
+def test_hub_backend_confirm_strips_whitespace_and_guide_validates_project(hub_served):
+    """Whitespace around a project id cannot bypass confirm_project on HubBackend,
+    and guide() rejects invalid project ids before constructing a URL."""
+    import httpx
+
+    from exuvia.mcp_server import HubBackend
+
+    r = httpx.post(f"{hub_served}/api/projects", json={"id": "books"}, headers={"Authorization": "Bearer s3cret"})
+    assert r.status_code == 200
+
+    async def go():
+        backend = HubBackend(hub_served, "s3cret", confirm=True)
+        await backend.start()
+        try:
+            # Invalid project id in guide() must fail locally without hitting /p/...
+            bad_guide = await backend.guide({"project": "../admin"})
+            assert bad_guide[0] is False
+
+            # Whitespace-padded project id on a HUB_PROJECT_CHANGES tool must still trigger CONFIRM_PROJECT!
+            res = await backend.call_tool("set_project_access", {"project": " books ", "access": "view"})
+            assert res.ok is False and res.text.startswith("CONFIRM_PROJECT:")
+        finally:
+            await backend.http.aclose()
+
+    asyncio.run(go())
+

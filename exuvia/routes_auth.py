@@ -233,7 +233,7 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
             "user": ident.as_dict() if ident else None,
             "tokens": tokens,
             "mirrors": mirrors,
-            "host": hosting.described(),
+            "host": hosting.described(hub_mode=command == "hub"),
             "run_identity": run_identity_issuer.describe() if run_identity_issuer is not None else {"enabled": False},
         }
 
@@ -247,15 +247,18 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
         return run_identity_issuer.jwks()
 
     @app.post(run_identity.VERIFY_PATH)
-    def identity_verify(body: VerifyIdentityReq) -> dict[str, Any]:
+    def identity_verify(body: VerifyIdentityReq) -> JSONResponse:
         """Verify a signed run-identity assertion for ``audience`` and check
         that the named user is still enabled. When ``check_active=True`` (#584),
         also verify live that the same attempt is currently running and its
         subject and (for schedules) original approval remain valid."""
+        no_store = {"Cache-Control": "no-store"}
         if run_identity_issuer is None:
             raise HTTPException(404, "run identity assertions are not enabled on this server")
         try:
-            claims = run_identity_issuer.verify(body.token, audience=body.audience)
+            claims = run_identity_issuer.verify(
+                body.token, audience=body.audience, leeway=run_identity.LIVE_VERIFY_LEEWAY
+            )
         except run_identity.TokenVerificationError as e:
             raise HTTPException(401, str(e)) from None
         if not body.check_active:
@@ -263,16 +266,16 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
                 u = users.get(claims["sub"])
                 if u is None or u.disabled:
                     raise HTTPException(401, "user is disabled or no longer exists")
-            return {"valid": True, "claims": claims}
+            return JSONResponse({"valid": True, "claims": claims}, headers=no_store)
         if live_attempt_check is None:
-            return {"valid": False, "active": False, "reason": "state_unavailable"}
+            return JSONResponse({"valid": False, "active": False, "reason": "state_unavailable"}, headers=no_store)
         try:
             ok, reason = live_attempt_check(claims)
         except Exception:  # noqa: BLE001 - fail closed without leaking assertions or internal state
-            return {"valid": False, "active": False, "reason": "state_unavailable"}
+            return JSONResponse({"valid": False, "active": False, "reason": "state_unavailable"}, headers=no_store)
         if not ok:
-            return {"valid": False, "active": False, "reason": reason}
-        return {"valid": True, "active": True, "reason": "active", "claims": claims}
+            return JSONResponse({"valid": False, "active": False, "reason": reason}, headers=no_store)
+        return JSONResponse({"valid": True, "active": True, "reason": "active", "claims": claims}, headers=no_store)
 
     @app.post(run_identity.HANDOFF_REDEEM_PATH)
     def identity_handoff_redeem(body: RedeemHandoffReq) -> JSONResponse:

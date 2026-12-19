@@ -142,6 +142,7 @@ class Hub:
         # identity handoffs (#587), stored in the hub DB outside project archives.
         self.project_instances: Any = None
         self.handoffs: Any = None
+        self.active_attempts: Any = None
         self.keyring = envvars.Keyring(self.root / ".exuvia")
         # Projects whose code is managed outside the hub (locks.py).
         self.locks = locks.from_env()
@@ -307,11 +308,7 @@ class Hub:
         issuer = (
             self.run_identity.issuer
             if self.run_identity is not None
-            else (
-                os.environ.get(run_identity.ISSUER_ENV, "").strip()
-                or os.environ.get("EXUVIA_PUBLIC_URL", "").strip().rstrip("/")
-                or "exuvia"
-            )
+            else run_identity.configured_issuer()
         )
         return (
             {
@@ -329,14 +326,163 @@ class Hub:
             "ok",
         )
 
+    def _project_store_ro(self, project_id: str) -> tuple[Store, bool]:
+        """Return ``(store, should_close)`` for ``project_id`` whether loaded or not."""
+        ctx = self._ctxs.get(project_id)
+        if ctx is not None:
+            return ctx.ws.store, False
+        from .store import open_store
+
+        return open_store(Project(self.root / project_id)), True
+
+    def restricted_summary(self, project_id: str) -> dict[str, Any]:
+        """Summary of private delegated runs/outputs/state/posts for ``project_id`` (#588)."""
+        if not PROJECT_ID.match(project_id) or not self.exists(project_id):
+            return {"has_data": False, "owners": [], "runs": 0, "in_flight": 0, "nodes": [], "state_nodes": [], "posts": 0}
+        st, close_it = self._project_store_ro(project_id)
+        try:
+            return st.restricted_summary()
+        finally:
+            if close_it:
+                st.close()
+
+    def _matches_sole_owner(self, owners: set[str], *, user_id: str | None = None, email: str | None = None) -> bool:
+        if len(owners) != 1:
+            return False
+        sole = next(iter(owners))
+        if user_id:
+            return user_id == sole
+        if email and self.users is not None:
+            u = self.users.get(sole)
+            if u is not None and u.email:
+                return email.strip().lower() == u.email.strip().lower()
+        return False
+
+    def check_sharing_broadening(
+        self,
+        project_id: str,
+        *,
+        proposed_general: str | None = None,
+        add_user_id: str | None = None,
+        add_email: str | None = None,
+        add_link: bool = False,
+        target_group: str | None = None,
+        new_owner: str | None = None,
+    ) -> str | None:
+        """Return a block reason when ``EXUVIA_DELEGATED_OUTPUT_POLICY=private``
+        forbids broadening access to ``project_id`` while restricted delegated
+        outputs, derived state, or in-flight runs exist (#588)."""
+        if delegation.output_policy() != "private":
+            return None
+        summary = self.restricted_summary(project_id)
+        if not summary["has_data"]:
+            return None
+        owners = set(summary["owners"])
+        if not owners and self.sharing is not None:
+            cur_owner = self.sharing.rules(project_id, fresh=True).owner_id
+            if cur_owner:
+                owners = {cur_owner}
+
+        blocked = False
+        if proposed_general is not None and proposed_general != "private":
+            blocked = True
+        if add_link:
+            blocked = True
+        if new_owner is not None:
+            cur_owner = self.sharing.rules(project_id, fresh=True).owner_id if self.sharing is not None else None
+            if new_owner != cur_owner or not self._matches_sole_owner(owners, user_id=new_owner):
+                blocked = True
+        if add_user_id is not None or add_email is not None:
+            if not self._matches_sole_owner(owners, user_id=add_user_id, email=add_email):
+                blocked = True
+        if target_group is not None and self.groups is not None:
+            desc = self.groups.describe(target_group)
+            g_owner = (desc.get("owner") or {}).get("id")
+            if g_owner and not self._matches_sole_owner(owners, user_id=g_owner):
+                blocked = True
+            for m in self.groups.members(target_group):
+                pr = m["principal"]
+                if pr.startswith("user:"):
+                    if not self._matches_sole_owner(owners, user_id=pr[len("user:"):]):
+                        blocked = True
+                        break
+                elif pr.startswith("email:"):
+                    if not self._matches_sole_owner(owners, email=pr[len("email:"):]):
+                        blocked = True
+                        break
+                else:
+                    blocked = True
+                    break
+        if not blocked:
+            return None
+        parts: list[str] = []
+        if summary["in_flight"]:
+            parts.append(f"{summary['in_flight']} in-flight delegated run(s)")
+        saved = summary["runs"] - summary["in_flight"]
+        if saved > 0:
+            parts.append(f"{saved} restricted run(s)")
+        if summary["state_nodes"]:
+            parts.append(f"derived state on {', '.join(summary['state_nodes'][:5])}")
+        if summary["posts"]:
+            parts.append(f"{summary['posts']} timeline post(s)")
+        detail = ", ".join(parts) or "restricted delegated data"
+        hint = delegation.CLEAR_RESTRICTED_HINT.format(project=project_id)
+        return (
+            f"Cannot broaden access to project {project_id!r} under EXUVIA_DELEGATED_OUTPUT_POLICY=private "
+            f"while private delegated results remain ({detail}). {hint}"
+        )
+
+    def check_group_broadening(
+        self,
+        gid: str,
+        *,
+        add_user_id: str | None = None,
+        add_email: str | None = None,
+        new_owner: str | None = None,
+    ) -> str | None:
+        """Block adding another person or changing owner on a group that holds
+        a project with private delegated outputs or derived state (#588)."""
+        if delegation.output_policy() != "private" or self.groups is None:
+            return None
+        for pid in self.groups.projects(gid):
+            if not self.exists(pid):
+                continue
+            reason = self.check_sharing_broadening(
+                pid, add_user_id=add_user_id, add_email=add_email, new_owner=new_owner
+            )
+            if reason is not None:
+                return reason
+        return None
+
     def verify_live_attempt(self, claims: dict[str, Any]) -> tuple[bool, str]:
         """Fail-closed live check for ``POST /api/identity/verify`` with
-        ``check_active=True`` (#584)."""
+        ``check_active=True`` (#584). Uses the shared hub database so it works
+        across replicas even when ``project`` is not loaded in memory here."""
+        from .sharing import at_least
+
         sub = claims.get("sub")
         project = claims.get("project")
+        node = claims.get("node")
+        run_id = claims.get("run_id")
+        attempt = claims.get("attempt")
+        trigger = claims.get("trigger")
+        aud = claims.get("aud")
+        jti = claims.get("jti")
+        delegated = bool(claims.get("delegated"))
         claimed_instance = claims.get("project_instance")
-        if not isinstance(sub, str) or not isinstance(project, str):
+        if (
+            not isinstance(sub, str)
+            or not isinstance(project, str)
+            or not isinstance(node, str)
+            or not isinstance(run_id, str)
+            or isinstance(attempt, bool)
+            or not isinstance(attempt, int)
+            or not isinstance(trigger, str)
+            or not isinstance(aud, str)
+            or not isinstance(jti, str)
+        ):
             return False, "state_unavailable"
+        user = None
         if self.users is not None:
             user = self.users.get(sub)
             if user is None or user.disabled:
@@ -346,10 +492,79 @@ class Hub:
         cur_instance = self.project_instance(project)
         if cur_instance is not None and claimed_instance != cur_instance:
             return False, "project_mismatch"
+
         ctx = self._ctxs.get(project)
-        if ctx is None:
-            return False, "attempt_not_running"
-        return ctx.ws.verify_live_attempt(claims)
+        st, close_it = self._project_store_ro(project)
+        try:
+            run = st.run(run_id)
+            if run is None or run.get("node") != node:
+                return False, "run_not_found"
+            if (ctx is not None and run_id in ctx.ws._cancelled) or run.get("status") == "cancelled":
+                return False, "run_cancelled"
+            if run.get("status") in ("success", "cached", "failed"):
+                return False, "run_completed"
+
+            active = (
+                self.active_attempts.get(project, run_id)
+                if self.active_attempts is not None
+                else (ctx.ws._get_active_attempt(run_id) if ctx is not None else None)
+            )
+            if active is None:
+                return False, "attempt_not_running"
+            if active["attempt"] != attempt:
+                return False, ("attempt_superseded" if active["attempt"] > attempt else "attempt_not_running")
+            if active["node"] != node or active["trigger"] != trigger or active["sub"] != sub:
+                return False, "subject_mismatch"
+            if active["jtis_by_aud"].get(aud) != jti:
+                return False, "attempt_not_running"
+            if run.get("status") != "running":
+                return False, "attempt_not_running"
+
+            if user is not None and not at_least(delegation.fresh_user_role(self, project, user), "editor"):
+                return False, "access_lost"
+
+            if trigger in delegation.USER_TRIGGERS:
+                if delegated or run.get("started_by_user") != sub:
+                    return False, "subject_mismatch"
+                return True, "active"
+
+            if trigger == "schedule":
+                if not delegated or run.get("authorized_by_user") != sub:
+                    return False, "subject_mismatch"
+                graph = ctx.ws.graph if ctx is not None else Project(self.root / project).load()
+                ev = delegation.evaluate_project(
+                    self.root / project,
+                    graph,
+                    st,
+                    node,
+                    user_lookup=self.users.get if self.users is not None else None,
+                    user_role=(lambda u, pid=project: delegation.fresh_user_role(self, pid, u)) if self.users is not None else None,
+                    visibility_info=lambda uid=None, pid=project: delegation.hub_visibility(self, pid, uid),
+                )
+                if ev["status"] != "active":
+                    reason_map = {
+                        "revoked": "delegation_revoked",
+                        "user_disabled": "user_disabled",
+                        "access_lost": "access_lost",
+                        "code_changed": "code_changed",
+                        "policy_violation": "policy_violation",
+                    }
+                    return False, reason_map.get(ev.get("reason") or "", "delegation_inactive")
+                ev_user = ev.get("_user")
+                if ev_user is None or ev_user.id != sub:
+                    return False, "subject_mismatch"
+                # Revoking and re-granting approval must NOT revive an earlier attempt (#584).
+                if (
+                    ev.get("authorized_at") != active.get("approval_authorized_at")
+                    or ev.get("approved_code_hash") != active.get("approval_code_hash")
+                ):
+                    return False, "delegation_reauthorized"
+                return True, "active"
+
+            return False, "unsupported_trigger"
+        finally:
+            if close_it:
+                st.close()
 
     async def get(self, project_id: str) -> Any:
         """The loaded project (workspace + agent), starting it on first use.
@@ -374,6 +589,7 @@ class Hub:
                     packages_store=self.root / HUB_PACKAGES,
                     npm_store=self.root / HUB_NPM,
                     pool=self.pool,
+                    active_attempts=self.active_attempts,
                 )
                 ws.api_prefix = f"/p/{project_id}/api"
                 ws.runners, ws.project_id = self.runners, project_id
@@ -395,6 +611,7 @@ class Hub:
                     ws.user_role = lambda user, pid=project_id: delegation.fresh_user_role(self, pid, user)
                 ws.visibility_info = lambda uid=None, pid=project_id: delegation.hub_visibility(self, pid, uid)
                 ws.run_identity = self.run_identity
+                ws.active_attempts = self.active_attempts
                 if self.backup is not None or self.mirrors is not None:
                     ws.code_saved = lambda pid=project_id: self.code_saved(pid)
                 try:
@@ -847,6 +1064,8 @@ class Hub:
                 self.integrations.forget_project(project_id)
             if self.project_instances is not None:
                 self.project_instances.forget(project_id)
+            if self.active_attempts is not None:
+                self.active_attempts.forget_project(project_id)
             self.source_pool.invalidate([project_id])
             if self.activity is not None:
                 self.activity.forget(project_id)
@@ -861,9 +1080,9 @@ class Hub:
             self._load_origin.pop(project_id, None)
             self._load_author.pop(project_id, None)
         from .artifacts import memory_cache
-        from .outputs import outputs_pool
+        from .outputs import invalidate_project
 
-        outputs_pool().invalidate_project(project_id)
+        invalidate_project(project_id)
         memory_cache().drop_project(project_id)
         store = artifact_store()
         if store is not None:
@@ -1025,7 +1244,7 @@ class Hub:
                 if not remote:
                     stored: set[str] = set()
                 elif shared is not None:
-                    stored = shared.stored_paths()
+                    stored = shared.stored_paths(include_parts=True)
                 else:
                     stored = stored_paths_at(copy) if copy is not None else set()
                 # nodes/ marks a project folder for restore(); it is added on its

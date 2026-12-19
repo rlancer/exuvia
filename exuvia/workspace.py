@@ -123,6 +123,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
     def __init__(
         self, root: str | Path, origin: str = "load", packages_store: Path | None = None, npm_store: Path | None = None,
         pool: WarmPool | None = None, author: tuple[str | None, str | None] = (None, None),
+        active_attempts: Any = None,
     ):
         """``origin`` labels code found changed since the last recorded
         revision when the project loads (a template applied, an import, edits
@@ -137,7 +138,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         # Held while project files are written and reloaded (see editing()).
         self._edit_lock = threading.RLock()
         self.store = open_store(self.project)
-        self.store.fail_interrupted()
+        skip_ids = active_attempts.active_run_ids(self.project.root.name) if active_attempts is not None else None
+        self.store.fail_interrupted(exclude_run_ids=skip_ids)
         # Encrypts the project's secrets (envvars.py). A malformed
         # EXUVIA_SECRETS_KEY stops the project from loading.
         self.keyring = envvars.Keyring(self.project.state_dir)
@@ -159,6 +161,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         self.user_role: Callable[[Any], str | None] | None = None
         self.visibility_info: Callable[[str | None], dict[str, Any]] | None = None
         self.run_identity: run_identity.RunIdentityIssuer | None = None
+        self.active_attempts: run_identity.ActiveAttemptStore | None = None
         self.project_instance_id: str | None = None
         self._active_attempts_lock = threading.Lock()
         self._active_attempts: dict[str, dict[str, Any]] = {}
@@ -285,7 +288,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         self.executor.close()
         from . import outputs as _outputs
 
-        _outputs.outputs_pool().invalidate_project(self.project.root.name)
+        _outputs.invalidate_project(self.project.root.name)
 
     @contextmanager
     def editing(self) -> Iterator[None]:
@@ -789,23 +792,19 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                     "source": node.schedule_source,
                     "authorization": auth_summary,
                 }
-            ls_visible = ls if delegation.can_view_run(ls) else None
-            lr_visible = delegation.redact_run(lr) if (lr is not None and not delegation.can_view_run(lr)) else lr
-            restricted = bool(ls is not None and ls_visible is None)
             out[name] = {
                 "state": state,
                 "reason": reason,
-                "last_run": lr_visible,
-                "rows": ls_visible.get("rows") if ls_visible else None,
-                "schema": ls_visible.get("schema") if ls_visible else None,
-                "output_kind": ls_visible.get("kind") if ls_visible else None,
-                "artifact_id": ls_visible.get("artifact_id") if ls_visible else None,
-                "finished_at": ls_visible.get("finished_at") if ls_visible else None,
+                "last_run": lr,
+                "rows": ls.get("rows") if ls else None,
+                "schema": ls.get("schema") if ls else None,
+                "output_kind": ls.get("kind") if ls else None,
+                "artifact_id": ls.get("artifact_id") if ls else None,
+                "finished_at": ls.get("finished_at") if ls else None,
                 "schedule": sched,
                 "run_params": own,
                 "params_key": key,
-                "output_current": output_current and not restricted,
-                "restricted": restricted,
+                "output_current": output_current,
                 # A run that failed importing something not installed: the
                 # package to offer to install (see packages.missing_package).
                 "missing_package": missing_package(reason) if state == "failed" else None,
@@ -838,7 +837,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         such as another process's runs). Concurrent asks wait for the one
         computing it. Not to be changed by the caller."""
         resolved = self.resolve_params(params)
-        key = (self.bus.version, id(self.graph), params_key(resolved), self._viewer_cache_key())
+        key = (self.bus.version, id(self.graph), params_key(resolved))
         with self._snapshot_lock:
             kept = self._snapshot
             if kept is not None and kept[0] == key and time.monotonic() - kept[1] < SNAPSHOT_SECONDS:
@@ -1125,9 +1124,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                         if attempt == 1 and name not in force and self._is_fresh_ignoring_inflight(
                             name, key, params, known_for(name)
                         ):
-                            ls_cur = self.store.last_success(name, key, include_log=False)
-                            if ls_cur is None or delegation.can_view_run(ls_cur):
-                                return self._finish(run_id, name, key, status="cached")
+                            return self._finish(run_id, name, key, status="cached")
                         if run_id in self._cancelled:
                             return self._finish(run_id, name, key, status="failed", error="cancelled")
                         self._executing.add(run_id)
@@ -1516,28 +1513,6 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         run_rec = self.store.run(run_id)
         run_trigger = run_rec["trigger"] if run_rec else "manual"
         run_restricted_owner: str | None = run_rec.get("restricted_to_user") if run_rec else None
-        run_actor_ident: Any = None
-        if run_trigger in ("manual", "backfill"):
-            uid = run_rec.get("started_by_user") if run_rec else None
-            if uid:
-                u = self.user_lookup(uid) if self.user_lookup is not None else None
-                run_actor_ident = auth.Identity(
-                    user=u.name if u else None,
-                    email=u.email if u else None,
-                    method="run",
-                    uid=uid,
-                    role=u.role if u else None,
-                )
-            elif self.user_lookup is not None:
-                run_actor_ident = auth.Identity(user=None, email=None, method="run", uid=None, role=None)
-        elif run_trigger == "schedule":
-            auth_uid = run_rec.get("authorized_by_user") if run_rec else None
-            if auth_uid:
-                run_actor_ident = auth.Identity(user=None, email=None, method="delegation", uid=auth_uid, role="member")
-            else:
-                run_actor_ident = auth.Identity(user=None, email=None, method="schedule", uid=None, role=None)
-        elif run_trigger != "cascade":
-            run_actor_ident = auth.Identity(user=None, email=None, method=run_trigger, uid=None, role=None)
 
         inputs, input_ids = {}, {}
         deps = g.upstream(name)
@@ -1554,25 +1529,12 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 return self._finish(run_id, name, key, status="failed", error=f"upstream {dep} {why}")
             up_owner = ls.get("restricted_to_user")
             if up_owner:
-                if run_trigger == "cascade":
-                    if propagated_owner and propagated_owner != up_owner:
-                        return self._finish(
-                            run_id, name, key, status="failed",
-                            error=f"upstream {dep}: {delegation.RESTRICTED_OUTPUT_MESSAGE}",
-                        )
-                    propagated_owner = up_owner
-                elif not delegation.can_view_owner(up_owner, run_actor_ident):
+                if propagated_owner and propagated_owner != up_owner:
                     return self._finish(
                         run_id, name, key, status="failed",
-                        error=f"upstream {dep}: {delegation.RESTRICTED_OUTPUT_MESSAGE}",
+                        error=f"upstream {dep} belongs to a different private delegated owner",
                     )
-                else:
-                    if propagated_owner and propagated_owner != up_owner:
-                        return self._finish(
-                            run_id, name, key, status="failed",
-                            error=f"upstream {dep}: {delegation.RESTRICTED_OUTPUT_MESSAGE}",
-                        )
-                    propagated_owner = up_owner
+                propagated_owner = up_owner
             if self.is_partitioned(ls):  # the whole partitioned output, as its chunk files
                 paths = await asyncio.to_thread(self.table_files, ls)
                 inputs[dep] = {"path": None, "paths": paths, "kind": "table", "artifact_id": ls["artifact_id"]}
@@ -1580,6 +1542,28 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 path = await asyncio.to_thread(self.artifact_path, ls)
                 inputs[dep] = {"path": path, "kind": ls["kind"], "artifact_id": ls["artifact_id"]}
             input_ids[dep] = ls["artifact_id"]
+
+        prev = found.get((name, key)) if node.partition_by else None
+        if prev is not None and not full_refresh and prev.get("restricted_to_user"):
+            prev_owner = prev["restricted_to_user"]
+            if propagated_owner and propagated_owner != prev_owner:
+                return self._finish(
+                    run_id, name, key, status="failed",
+                    error=f"existing output of {name} belongs to a different private delegated owner",
+                )
+            propagated_owner = prev_owner
+
+        state_row = None if full_refresh else self.store.node_state(name)
+        if state_row and state_row.get("run_id"):
+            st_run = self.store.run(state_row["run_id"])
+            st_owner = st_run.get("restricted_to_user") if st_run else None
+            if st_owner:
+                if propagated_owner and propagated_owner != st_owner:
+                    return self._finish(
+                        run_id, name, key, status="failed",
+                        error=f"existing state of {name} belongs to a different private delegated owner",
+                    )
+                propagated_owner = st_owner
 
         if propagated_owner != run_restricted_owner:
             run_restricted_owner = propagated_owner
@@ -1592,24 +1576,17 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 ev_pol = delegation.evaluate(self, name)
                 if ev_pol["status"] != "active":
                     return ev_pol.get("message") or "Delegated execution paused by EXUVIA_DELEGATED_OUTPUT_POLICY=private."
-            elif run_restricted_owner and run_trigger == "cascade" and self.visibility_info is not None:
+            elif run_restricted_owner and self.visibility_info is not None:
                 vis_pol = self.visibility_info(run_restricted_owner)
                 if not vis_pol.get("enforceable", True) or vis_pol.get("shared"):
                     return vis_pol.get("policy_error") or (
-                        "Cascaded output blocked by EXUVIA_DELEGATED_OUTPUT_POLICY=private because project access broadened."
+                        "Derived private output blocked by EXUVIA_DELEGATED_OUTPUT_POLICY=private because project access broadened."
                     )
             return None
 
         if pre_block := _policy_block_reason():
             return self._finish(run_id, name, key, status="failed", error=pre_block)
 
-        prev = found.get((name, key)) if node.partition_by else None
-        if prev is not None and prev.get("restricted_to_user"):
-            if run_trigger != "cascade" and not delegation.can_view_owner(prev.get("restricted_to_user"), run_actor_ident):
-                return self._finish(
-                    run_id, name, key, status="failed",
-                    error=f"existing output of {name}: {delegation.RESTRICTED_OUTPUT_MESSAGE}",
-                )
         have: list[str] = []
         if node.partition_by and not full_refresh and self.is_partitioned(prev) and prev.get("partition_by") == node.partition_by:
             have = sort_values(self.store.manifest(name, key, prev.get("version"))[0])
@@ -1623,10 +1600,10 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         self._emit_run(run_id)
 
         # The project's variables, its group's and the hub's, read for each attempt so a
-        # key fixed between retries is used. A secret's value never reaches
-        # the log.
+        # key fixed between retries is used. Offloaded to a worker thread so OAuth token
+        # refresh never blocks the asyncio event loop. A secret's value never reaches the log.
         try:
-            env_rows, secret_rows = self._run_rows()
+            env_rows, secret_rows = await asyncio.to_thread(self._run_rows)
         except Exception as e:  # noqa: BLE001 - the hub's database, for the group's: the run must not stay "running"
             error = f"could not read the project's variables: {type(e).__name__}: {e}"
             return self._finish(run_id, name, key, status="failed", error=error)
@@ -1670,7 +1647,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             partition_by=node.partition_by,
             partitions=have,
             # What it kept from its last runs (exuvia.state()); a full refresh starts from nothing.
-            state={} if full_refresh else (self.store.node_state(name) or {}).get("data") or {},
+            state={} if full_refresh else (state_row or {}).get("data") or {},
             run_identity=identity_payload,
             timeout=node.timeout,
             cancelled=lambda: run_id in self._cancelled,
@@ -1678,16 +1655,26 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         if node.partition_by and full_refresh:
             on_log("exuvia: full refresh: what this run returns becomes the whole output\n")
         if active_meta is not None:
-            with self._active_attempts_lock:
-                self._active_attempts[run_id] = active_meta
+            self._register_active_attempt(active_meta)
 
         def _drop_unpublished(artifact_path: str | None, artifact_id: str | None) -> None:
             if not artifact_path:
                 return
             if artifact_id and self.store.run_with_artifact(name, artifact_id) is not None:
                 return
+            p = Path(artifact_path)
+            if p.name.endswith(".manifest.json") and p.is_file():
+                try:
+                    from .runner import manifest_part_path, read_manifest
+
+                    manifest = read_manifest(p)
+                    for entry in manifest.get("parts", []):
+                        with suppress(OSError, ValueError):
+                            manifest_part_path(p, entry).unlink(missing_ok=True)
+                except Exception:  # noqa: BLE001
+                    pass
             with suppress(OSError):
-                Path(artifact_path).unlink(missing_ok=True)
+                p.unlink(missing_ok=True)
 
         # Executors block (subprocess pipes / HTTP streams); keep them off the loop.
         try:
@@ -1705,9 +1692,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                     res = await asyncio.to_thread(self.executor.execute, req, node_log)
             finally:
                 if active_meta is not None:
-                    with self._active_attempts_lock:
-                        if self._active_attempts.get(run_id) is active_meta:
-                            del self._active_attempts[run_id]
+                    self._clear_active_attempt(run_id, attempt)
                 capped.close()  # the kept tail, where a traceback lands, before anything exuvia adds
             if node.partition_by and res.ok:
                 if post_block := _policy_block_reason():
@@ -1788,11 +1773,57 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             pass
         new_id = secrets.token_hex(16)
         self.project.state_dir.mkdir(parents=True, exist_ok=True)
-        path.write_text(new_id + "\n", encoding="utf-8")
-        with suppress(OSError):
-            os.chmod(path, 0o600)
+        import tempfile
+
+        fd, tmp_name = tempfile.mkstemp(dir=self.project.state_dir, prefix=".project-instance-", suffix=".tmp")
+        tmp = Path(tmp_name)
+        try:
+            with suppress(OSError):
+                os.chmod(tmp, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(new_id + "\n")
+                f.flush()
+            try:
+                os.link(tmp, path)
+            except FileExistsError:
+                existing = path.read_text(encoding="utf-8").strip()
+                if existing:
+                    self.project_instance_id = existing
+                    return existing
+            except OSError:
+                os.replace(tmp, path)
+        finally:
+            with suppress(OSError):
+                tmp.unlink(missing_ok=True)
         self.project_instance_id = new_id
         return new_id
+
+    def _active_project_key(self) -> str:
+        return self.project_id or self.project.root.name
+
+    def _register_active_attempt(self, meta: dict[str, Any]) -> None:
+        if self.active_attempts is not None:
+            ttl = self.run_identity.ttl if self.run_identity is not None else run_identity.DEFAULT_TTL
+            self.active_attempts.register(self._active_project_key(), meta, ttl=ttl)
+            return
+        with self._active_attempts_lock:
+            self._active_attempts[meta["run_id"]] = meta
+
+    def _clear_active_attempt(self, run_id: str, attempt: int) -> None:
+        if self.active_attempts is not None:
+            self.active_attempts.clear(self._active_project_key(), run_id, attempt=attempt)
+            return
+        with self._active_attempts_lock:
+            cur = self._active_attempts.get(run_id)
+            if cur is not None and cur.get("attempt") == attempt:
+                del self._active_attempts[run_id]
+
+    def _get_active_attempt(self, run_id: str) -> dict[str, Any] | None:
+        if self.active_attempts is not None:
+            return self.active_attempts.get(self._active_project_key(), run_id)
+        with self._active_attempts_lock:
+            active = self._active_attempts.get(run_id)
+            return dict(active) if active is not None else None
 
     def verify_live_attempt(self, claims: dict[str, Any]) -> tuple[bool, str]:
         """Verify that a signed run-identity assertion belongs to a currently
@@ -1812,6 +1843,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             not isinstance(sub, str)
             or not isinstance(node, str)
             or not isinstance(run_id, str)
+            or isinstance(attempt, bool)
             or not isinstance(attempt, int)
             or not isinstance(trigger, str)
             or not isinstance(aud, str)
@@ -1829,9 +1861,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         if run.get("status") in ("success", "cached", "failed"):
             return False, "run_completed"
 
-        with self._active_attempts_lock:
-            active = self._active_attempts.get(run_id)
-            active = dict(active) if active is not None else None
+        active = self._get_active_attempt(run_id)
         if active is None:
             return False, "attempt_not_running"
         if active["attempt"] != attempt:
@@ -1850,7 +1880,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             if self.user_role is not None and not at_least(self.user_role(user), "editor"):
                 return False, "access_lost"
 
-        if trigger in ("manual", "backfill"):
+        if trigger in delegation.USER_TRIGGERS:
             if delegated or run.get("started_by_user") != sub:
                 return False, "subject_mismatch"
             return True, "active"
@@ -1888,8 +1918,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         (#576, #577, #584, #585). Returns ``(payload_for_spec, redaction_rows,
         log_notes, active_attempt_meta)``.
 
-        * Manual / backfill runs use the signed-in caller, re-verified live
-          (not disabled, still has edit access).
+        * Manual / backfill / agent / MCP runs use the signed-in caller,
+          re-verified live (not disabled, still has edit access).
         * Scheduled runs require an active, live-verified schedule
           authorization for this exact node (never inherited from upstream
           or another node). When a delegated authorization is paused, the
@@ -1927,7 +1957,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                     f"scheduled node {node.name!r} is not authorized to run with a user's identity: "
                     "authorize it in Settings → Schedule"
                 )
-        elif trigger in ("manual", "backfill"):
+        elif trigger in delegation.USER_TRIGGERS:
             uid = run.get("started_by_user") if run else None
             if uid and self.user_lookup is not None:
                 user = self.user_lookup(uid)
@@ -2335,9 +2365,38 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             "can_authorize": self.user_lookup is not None,
             "run_identity_enabled": self.run_identity is not None,
             "output_policy": delegation.output_policy(),
+            "restricted_outputs": self.store.restricted_summary(),
             "nodes": nodes,
             "live": sorted(live, key=lambda n: n["name"]),
         }
+
+    def clear_restricted_outputs(self) -> dict[str, Any]:
+        """Delete all private delegated runs, their unreferenced artifacts
+        (local and remote), derived ``node_state``, and timeline posts so the
+        project can safely be shared under ``EXUVIA_DELEGATED_OUTPUT_POLICY=private`` (#588)."""
+        from . import outputs as _outputs
+        from .artifacts import artifact_key, artifact_store, memory_cache
+
+        cleared = self.store.clear_restricted_data()
+        unreferenced: list[str] = cleared.pop("unreferenced_paths", [])
+        store = artifact_store()
+        pid = self.project_id or self.project.root.name
+        files_deleted = 0
+        for rel in unreferenced:
+            local = self.project.root / rel
+            if local.is_file():
+                with suppress(OSError):
+                    local.unlink(missing_ok=True)
+                    files_deleted += 1
+            if store is not None:
+                key = artifact_key(pid, rel)
+                if key:
+                    with suppress(Exception):
+                        store.delete(key)
+        _outputs.invalidate_project(self.project.root.name)
+        memory_cache().drop_project(pid)
+        self.bus.publish({"type": "graph"})
+        return {"ok": True, **cleared, "files_deleted": files_deleted}
 
     def schedule_authorization(self, name: str) -> dict[str, Any]:
         """Delegated schedule authorization status for ``name``, including
@@ -2350,7 +2409,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
 
     def authorize_schedule(self, name: str, *, code_hash: str | None = None) -> dict[str, Any]:
         """Authorize scheduled node ``name`` to run with the signed-in editor's
-        identity for its current code and dependencies (#576)."""
+        identity for its current code, dependencies, and project env (#576)."""
         self.graph = self.project.load()
         node = self.graph.nodes.get(name)
         if node is None:
@@ -2384,11 +2443,11 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                     vis.get("policy_error")
                     or "Delegated output policy (EXUVIA_DELEGATED_OUTPUT_POLICY=private) requires a private project."
                 )
-        files = delegation.covered_files(self.project.root, self.graph, name)
+        files = delegation.covered_files(self.project.root, self.graph, name, store=self.store)
         cur_hash = delegation.code_hash(files)
         if code_hash is not None and code_hash != cur_hash:
             raise RuntimeError(
-                "the node's code or dependencies changed since you opened this view: review the updated files and try again"
+                "the node's code, dependencies, or environment changed since you opened this view: review the updated files and try again"
             )
         self.store.set_schedule_authorization(
             name,

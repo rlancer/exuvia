@@ -70,7 +70,6 @@ import hashlib
 import hmac
 import os
 import re
-import shutil
 import tempfile
 import threading
 import time
@@ -78,7 +77,7 @@ import xml.etree.ElementTree as ET
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, BinaryIO, Iterator, Protocol, runtime_checkable
+from typing import Any, BinaryIO, Iterator
 from urllib.parse import parse_qsl, quote, urlsplit
 
 import httpx
@@ -152,7 +151,11 @@ def sigv4_headers(
     signed["host"] = parts.netloc
     names = sorted(signed)
     query = "&".join(
-        sorted(f"{quote(k, safe='-_.~')}={quote(v, safe='-_.~')}" for k, v in parse_qsl(parts.query, keep_blank_values=True))
+        f"{k}={v}"
+        for k, v in sorted(
+            (quote(k, safe="-_.~"), quote(v, safe="-_.~"))
+            for k, v in parse_qsl(parts.query, keep_blank_values=True)
+        )
     )
     canonical = "\n".join(
         [
@@ -373,151 +376,6 @@ def _error_code(res: httpx.Response) -> str | None:
 
 
 # -- store --------------------------------------------------------------------
-@runtime_checkable
-class ObjectStore(Protocol):
-    """Uniform object-storage contract shared by ``LocalStore`` and ``S3Store``
-    (and any future backend such as GCS or Azure)."""
-
-    is_remote: bool
-
-    def describe(self) -> str: ...
-    def uri(self, key: str) -> str: ...
-    def prefix_uri(self, project_id: str, node: str | None = None) -> str: ...
-    def duckdb_read_uri(self, key: str) -> str: ...
-    def project_read_prefix(self, project_id: str) -> str: ...
-    def supports_direct_read(self) -> bool: ...
-    def duckdb_config(self) -> dict[str, Any] | None: ...
-    def put(self, key: str, src: Path) -> None: ...
-    def put_bytes(self, key: str, data: bytes) -> None: ...
-    def get_bytes(self, key: str, *, max_bytes: int | None = None, verify_hash: bool = True) -> bytes | None: ...
-    def fetch(self, key: str, dest: Path) -> bool: ...
-    def head(self, key: str) -> dict[str, Any] | None: ...
-    def delete(self, key: str) -> None: ...
-    def delete_under(self, under: str) -> int: ...
-
-
-class LocalStore:
-    """Project-local filesystem implementation of ``ObjectStore`` rooted at
-    ``<project>/.exuvia/artifacts``."""
-
-    is_remote: bool = False
-
-    def __init__(self, artifacts_dir: Path, project_id: str = ""):
-        self.root = artifacts_dir.resolve()
-        self.project_id = project_id.strip("/")
-
-    def _path(self, key: str) -> Path:
-        parts = [p for p in key.strip("/").split("/") if p]
-        if self.project_id and parts and parts[0] == self.project_id:
-            parts = parts[1:]
-        if not parts or any(p in (".", "..") for p in parts):
-            raise ValueError(f"invalid object key {key!r}")
-        p = (self.root.joinpath(*parts)).resolve()
-        if not p.is_relative_to(self.root):
-            raise ValueError(f"object key escapes store root: {key!r}")
-        return p
-
-    def describe(self) -> str:
-        return str(self.root)
-
-    def uri(self, key: str) -> str:
-        return self._path(key).as_posix()
-
-    def prefix_uri(self, project_id: str, node: str | None = None) -> str:
-        base = self.root / node if node else self.root
-        return base.as_posix().rstrip("/") + "/"
-
-    def duckdb_read_uri(self, key: str) -> str:
-        return self._path(key).as_posix()
-
-    def project_read_prefix(self, project_id: str) -> str:
-        return self.root.as_posix().rstrip("/") + "/"
-
-    def supports_direct_read(self) -> bool:
-        return True
-
-    def duckdb_config(self) -> dict[str, Any] | None:
-        return None
-
-    def put(self, key: str, src: Path) -> None:
-        dest = self._path(key)
-        if src.resolve() == dest:
-            return
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=dest.parent, suffix=".part")
-        os.close(fd)
-        try:
-            shutil.copyfile(src, tmp)
-            os.replace(tmp, dest)
-        finally:
-            if os.path.exists(tmp):
-                os.unlink(tmp)
-
-    def put_bytes(self, key: str, data: bytes) -> None:
-        dest = self._path(key)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=dest.parent, suffix=".part")
-        os.close(fd)
-        try:
-            Path(tmp).write_bytes(data)
-            os.replace(tmp, dest)
-        finally:
-            if os.path.exists(tmp):
-                os.unlink(tmp)
-
-    def get_bytes(self, key: str, *, max_bytes: int | None = None, verify_hash: bool = True) -> bytes | None:
-        path = self._path(key)
-        if not path.is_file():
-            return None
-        size = path.stat().st_size
-        if max_bytes is not None and size > max_bytes:
-            return None
-        data = path.read_bytes()
-        if verify_hash:
-            m = CONTENT_NAME.match(path.name)
-            if m and hashlib.sha256(data).hexdigest()[:16] != m.group(1):
-                raise ArtifactStoreError(f"hash mismatch reading {path}")
-        return data
-
-    def fetch(self, key: str, dest: Path) -> bool:
-        src = self._path(key)
-        if not src.is_file():
-            return False
-        if src == dest.resolve():
-            return True
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=dest.parent, suffix=".part")
-        os.close(fd)
-        try:
-            shutil.copyfile(src, tmp)
-            os.replace(tmp, dest)
-            return True
-        finally:
-            if os.path.exists(tmp):
-                os.unlink(tmp)
-
-    def head(self, key: str) -> dict[str, Any] | None:
-        path = self._path(key)
-        if not path.is_file():
-            return None
-        st = path.stat()
-        return {"bytes": st.st_size, "etag": None}
-
-    def delete(self, key: str) -> None:
-        self._path(key).unlink(missing_ok=True)
-
-    def delete_under(self, under: str) -> int:
-        target = self._path(under) if under.strip("/") else self.root
-        if not target.exists():
-            return 0
-        if target.is_file():
-            target.unlink(missing_ok=True)
-            return 1
-        count = sum(1 for p in target.rglob("*") if p.is_file())
-        shutil.rmtree(target, ignore_errors=True)
-        return count
-
-
 class S3Store:
     """An S3-compatible bucket (or a prefix of one) holding node outputs."""
 
@@ -553,6 +411,9 @@ class S3Store:
         self._has_custom_transport = transport is not None
         self.http = httpx.Client(transport=transport, timeout=httpx.Timeout(30.0, read=300.0))
 
+    def close(self) -> None:
+        self.http.close()
+
     def describe(self) -> str:
         return f"s3://{self.bucket}/{self.prefix}"
 
@@ -560,16 +421,9 @@ class S3Store:
         """Full ``s3://bucket/prefix/key`` URI for an object under this store."""
         return f"s3://{self.bucket}/{self.prefix}{key.lstrip('/')}"
 
-    def uri(self, key: str) -> str:
-        return self.s3_uri(key)
-
     def project_uri(self, project_id: str) -> str:
         """Copyable ``s3://bucket/prefix/<project>/`` prefix for one project."""
         return f"s3://{self.bucket}/{self.prefix}{project_id.strip('/')}/"
-
-    def prefix_uri(self, project_id: str, node: str | None = None) -> str:
-        base = self.project_uri(project_id)
-        return f"{base}{node.strip('/')}/" if node else base
 
     def supports_direct_read(self) -> bool:
         """Whether DuckDB httpfs can read objects directly over the network.
@@ -1036,10 +890,16 @@ def artifact_store() -> S3Store | None:
     One client per process, rebuilt when the environment changes."""
     global _configured
     spec = _env_spec()
+    old: S3Store | None = None
     with _lock:
         if _configured is None or _configured[0] != spec:
+            if _configured is not None:
+                old = _configured[1]
             _configured = (spec, _from_env())
-        return _configured[1]
+        store = _configured[1]
+    if old is not None and old is not store:
+        old.close()
+    return store
 
 
 def set_artifact_store(store: S3Store | None) -> None:
@@ -1091,7 +951,7 @@ def trim_cache(root: Path, stored: set[str], limit: int = 0, *, now: float | Non
             candidates.append((st.st_mtime, st.st_size, path))
     files = freed = 0
     for _, size, path in sorted(candidates, key=lambda c: c[0]):
-        if total <= limit:
+        if limit > 0 and total <= limit:
             break
         try:
             path.unlink()

@@ -27,13 +27,16 @@ from __future__ import annotations
 
 import html
 import secrets
+import time
 from typing import Any, Callable
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
-from exuvia.run_identity import TokenVerificationError, verify_token
+from exuvia.run_identity import LIVE_VERIFY_LEEWAY, TokenVerificationError, verify_token
+
+HANDOFF_SESSION_TTL_S = 300.0
 
 
 class _HandoffGrantReq(BaseModel):
@@ -61,6 +64,11 @@ def create_mock_gateway(
     connected_tokens: dict[str, str] = {uid: f"provider_oauth_token_for_{uid}" for uid in records}
     project_grants: dict[tuple[str, str, str], dict[str, Any]] = {}
     handoff_sessions: dict[str, dict[str, Any]] = {}
+
+    def _prune_sessions(now: float) -> None:
+        expired = [k for k, v in handoff_sessions.items() if float(v.get("_expires_at", 0.0)) <= now]
+        for k in expired:
+            handoff_sessions.pop(k, None)
 
     app.state.records = records
     app.state.connected_tokens = connected_tokens
@@ -142,8 +150,10 @@ def create_mock_gateway(
                 {"ok": False, "reason": data.get("reason") or "handoff_rejected"},
                 status_code=status_code if status_code >= 400 else 401,
             )
+        now = time.monotonic()
+        _prune_sessions(now)
         sid = "gw_" + secrets.token_urlsafe(24)
-        handoff_sessions[sid] = data
+        handoff_sessions[sid] = {**data, "_expires_at": now + HANDOFF_SESSION_TTL_S}
         resp = JSONResponse(
             {
                 "ok": True,
@@ -163,6 +173,13 @@ def create_mock_gateway(
     def handoff_apply_grant(request: Request, body: _HandoffGrantReq) -> dict[str, Any]:
         """Explicit user action on the gateway to connect or disconnect their
         own grant for ``(iss, sub, project_instance)`` (#587)."""
+        req_origin = (request.headers.get("origin") or "").strip().rstrip("/")
+        if req_origin and req_origin != origin.rstrip("/"):
+            raise HTTPException(403, "cross-origin grant request rejected")
+        if (request.headers.get("sec-fetch-site") or "").strip().lower() == "cross-site":
+            raise HTTPException(403, "cross-site grant request rejected")
+        now = time.monotonic()
+        _prune_sessions(now)
         sid = request.cookies.get("gw_handoff")
         sess = handoff_sessions.get(sid or "")
         if sess is None:
@@ -187,7 +204,7 @@ def create_mock_gateway(
             raise HTTPException(401, "missing Bearer run-identity assertion; no shared fallback")
         token = parts[1].strip()
         try:
-            claims = verify_token(token, get_jwks(), audience=audience, issuer=issuer)
+            claims = verify_token(token, get_jwks(), audience=audience, issuer=issuer, leeway=LIVE_VERIFY_LEEWAY)
         except TokenVerificationError as e:
             raise HTTPException(401, f"run-identity verification failed: {e}") from None
 

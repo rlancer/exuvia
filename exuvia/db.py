@@ -348,15 +348,21 @@ class HubRecordStore:
     def _q(self, sql: str, args: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
         return self.db.query(sql, args)
 
+    ARCHIVE_TABLES: tuple[str, ...] | None = None
+
+    def _archive_tables(self) -> tuple[str, ...]:
+        return tuple(self.TABLES) if self.ARCHIVE_TABLES is None else self.ARCHIVE_TABLES
+
     # -- hub export / import --------------------------------------------------------
     def dump_to(self, target: Path) -> None:
         """This scope's rows as tables in a SQLite file (the hub export's
         ``hub.db``, which every store writes its own tables into)."""
+        tables = self._archive_tables()
         con = sqlite3.connect(target)
         try:
-            for ddl in (*self.TABLES.values(), *self.INDEXES):
-                con.execute(ddl)
-            for table in self.TABLES:
+            for t in tables:
+                con.execute(self.TABLES[t])
+            for table in tables:
                 con.execute(f"delete from {table}")
                 for r in self._q(f"select * from {table} where scope=?", (self.scope,)):
                     con.execute(f"insert into {table} ({', '.join(r)}) values ({', '.join('?' * len(r))})", tuple(r.values()))
@@ -368,14 +374,15 @@ class HubRecordStore:
         """Replace this scope's rows with those in a file ``dump_to`` wrote
         (hub import). ValueError when the file cannot be read. Returns what
         ``_replaced`` does."""
+        tables = self._archive_tables()
         con = sqlite3.connect(source)
         con.row_factory = sqlite3.Row
         try:
             present = {r[0] for r in con.execute("select name from sqlite_master where type='table'")}
-            optional = self.TABLES.keys() if self.OPTIONAL is None else self.OPTIONAL
+            optional = set(tables) if self.OPTIONAL is None else self.OPTIONAL
             data = {
                 t: [dict(r) for r in con.execute(f"select * from {t}")] if t in present or t not in optional else []
-                for t in self.TABLES
+                for t in tables
             }
         except sqlite3.OperationalError as e:
             raise ValueError(f"the archive's {self.ARCHIVE_WHAT} are unreadable: {e}") from e
@@ -396,4 +403,4 @@ class HubRecordStore:
 
 # Every store a hub export carries in its hub.db (Hub.export / Hub.restore),
 # by the attribute that holds it on the hub, in the order they are written.
-HUB_STORES = ("users", "sharing", "groups", "resources", "data_keys", "apps")
+HUB_STORES = ("users", "sharing", "groups", "resources", "data_keys", "apps", "integrations")

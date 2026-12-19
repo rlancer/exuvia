@@ -52,7 +52,12 @@ export function ProjectSettings(props: {
   return (
     <div {...stylex.props(styles.scroll)}>
       {canEdit && <PackagesSection pkgs={props.pkgs} onPkgs={props.onPkgs} onManage={props.onPackages} />}
-      {canEdit && <ProjectIntegrationsSection onChanged={() => void api.env().then(props.onEnv).catch(() => {})} />}
+      {canEdit && (
+        <ProjectIntegrationsSection
+          refreshKey={props.env}
+          onChanged={() => void api.env().then(props.onEnv).catch(() => {})}
+        />
+      )}
       {canEdit && <EnvSection env={props.env} onEnv={props.onEnv} onManage={props.onEnvironment} />}
       <ScheduleSection nodes={props.nodes} onOpen={props.onSchedule} />
       <StorageSection onOpen={props.onStorage} />
@@ -166,7 +171,9 @@ function EnvSection({ env, onEnv, onManage }: { env: EnvState | null; onEnv: (s:
       .finally(() => setBusy(null));
   };
   const vars = env?.variables ?? [];
-  const inherited = (env?.inherited ?? []).filter((v) => !v.overridden).length;
+  const inherited = (env?.inherited ?? []).filter(
+    (v) => !v.overridden && !(v.source === "hub" && v.integration),
+  ).length;
   const waiting = env?.requests.length ?? 0;
   return (
     <Collapsible

@@ -104,9 +104,13 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
         try:
             if body.general is not None:
                 people_on(sh)
+                if reason := hub.check_sharing_broadening(project, proposed_general=body.general):
+                    raise HTTPException(409, reason)
                 sh.set_general(project, body.general)
             if body.owner is not None:
                 people_on(sh)
+                if reason := hub.check_sharing_broadening(project, new_owner=body.owner):
+                    raise HTTPException(409, reason)
                 before = sh.rules(project, fresh=True).owner_id
                 sh.set_owner(project, body.owner, by=by())
                 mail.HubNotices(sh.users).owner_changed(
@@ -125,6 +129,8 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
         sh = store()
         require(project, "owner")
         people_on(sh)
+        if reason := hub.check_sharing_broadening(project, add_user_id=body.user, add_email=body.email):
+            raise HTTPException(409, reason)
         try:
             before = sh.rules(project, fresh=True).members
             principal = sh.grant(project, body.role, user_id=body.user, email=body.email, by=by())
@@ -159,6 +165,8 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
         """A read-only share link. ``token`` and ``url`` are in this answer only."""
         sh = store()
         require(project, "owner")
+        if reason := hub.check_sharing_broadening(project, add_link=True):
+            raise HTTPException(409, reason)
         expires = None
         if body.expires_in_days is not None:
             if not 0 < body.expires_in_days <= MAX_LINK_DAYS:
@@ -206,6 +214,8 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
     def sharing_approve(project: str, uid: str, body: ApproveReq) -> dict[str, Any]:
         sh = store()
         require(project, "owner")
+        if reason := hub.check_sharing_broadening(project, add_user_id=uid):
+            raise HTTPException(409, reason)
         try:
             asked = sh.request_of(project, uid)
             principal = sh.approve(project, uid, body.role, by=by())
@@ -336,6 +346,8 @@ def _group_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], ro
                 gs.rename(gid, body.name)
             if body.owner is not None:
                 people_on()
+                if reason := hub.check_group_broadening(gid, new_owner=body.owner):
+                    raise HTTPException(409, reason)
                 before = (gs.describe(gid)["owner"] or {}).get("id")
                 gs.set_owner(gid, body.owner, by=by())
                 mail.HubNotices(gs.users).owner_changed(
@@ -363,6 +375,8 @@ def _group_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], ro
         group's variables."""
         group_role(gid, "owner")
         people_on()
+        if reason := hub.check_group_broadening(gid, add_user_id=body.user, add_email=body.email):
+            raise HTTPException(409, reason)
         try:
             before = {m["principal"]: m["role"] for m in gs.members(gid)}
             principal = gs.grant(gid, body.role, user_id=body.user, email=body.email, by=by())
@@ -442,6 +456,8 @@ def _group_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], ro
                 raise HTTPException(
                     403, f"only the owner of project {project} can put it in a group: the group's people get access "
                          "to it, and its editors can read the group's secrets")
+            if reason := hub.check_sharing_broadening(project, target_group=target):
+                raise HTTPException(409, reason)
         gs.set_project_group(project, target, by=by())
         hub.env_changed([project])
         return {"project": project, "group": gs.group_of(project, fresh=True)}

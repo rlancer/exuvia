@@ -226,9 +226,9 @@ def check() -> None:
     delegation.check()
 
 
-def _link_dict(link: Link) -> dict[str, Any]:
+def _link_dict(link: Link, *, hub_mode: bool = True) -> dict[str, Any]:
     out: dict[str, Any] = {"label": link.label, "url": link.url, "description": link.description}
-    if link.handoff is not None:
+    if hub_mode and link.handoff is not None:
         out["handoff"] = {
             "origin": link.handoff.origin,
             "callback": link.handoff.callback,
@@ -238,13 +238,13 @@ def _link_dict(link: Link) -> dict[str, Any]:
     return out
 
 
-def described() -> dict[str, Any]:
+def described(*, hub_mode: bool = True) -> dict[str, Any]:
     """What the UI needs, for ``GET /api/me``: ``home`` (or null), ``actions``
     and ``project_ids`` (``chosen`` or ``generated``)."""
     link = home()
     return {
-        "home": _link_dict(link) if link else None,
-        "actions": [_link_dict(a) for a in actions()],
+        "home": _link_dict(link, hub_mode=hub_mode) if link else None,
+        "actions": [_link_dict(a, hub_mode=hub_mode) for a in actions()],
         "project_ids": "generated" if generated_ids() else "chosen",
     }
 

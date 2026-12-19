@@ -126,7 +126,10 @@ def _runner_routes(
                     if size > limit:
                         raise HTTPException(413, f"the output is bigger than {limit // (1024 * 1024)} MB (EXUVIA_PUSH_MAX_MB)")
                     f.write(chunk)
-            await asyncio.to_thread(broker.output, job_id, token, runner, kind, artifact_id, Path(tmp))
+            await asyncio.to_thread(
+                broker.output, job_id, token, runner, kind, artifact_id, Path(tmp),
+                fmt=request.headers.get("x-exuvia-format"),
+            )
         except RunnerError as e:
             raise fail(e) from None
         finally:

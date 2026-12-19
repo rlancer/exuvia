@@ -41,7 +41,7 @@ export function ProjectResources({ inherited }: { inherited: InheritedVar[] }) {
     if (r.status === "pending") return "Waiting for a hub admin";
     if (!r.status) return labels[r.kind];
     if (r.kind !== "secret") return labels[r.kind] + " · Start a SQL node with -- connection: " + r.name;
-    const variable = inherited.find((v) => v.source === "hub" && v.restricted && v.name === r.name);
+    const variable = inherited.find((v) => v.source === "hub" && v.restricted && !v.integration && v.name === r.name);
     if (variable?.overridden) return "Overridden by the project or its group";
     if (variable && !variable.readable) return "Ask a hub admin to re-enter this secret";
     return 'Available as os.environ["' + r.name + '"]';
