@@ -5306,7 +5306,7 @@ what is left: in claude.ai/code open the environment menu, choose **Edit**,
 add the environment variable `EXUVIA_API_TOKEN` set to an `exv_...` value
 from Connect an agent, commit `.mcp.json`, and start a new session (servers
 are read when a session starts). The hub's Connect dialog has the same file
-and steps under **Claude Code (cloud)**. `--env-var` names another variable,
+and steps under **Claude Code** → **Cloud**. `--env-var` names another variable,
 `--name` another server name, and `--check` verifies the connection.
 
 - **One `exv_...` just for cloud sessions.** Anyone who uses a cloud

@@ -4,10 +4,10 @@ import { CONNECT_CLIENTS, hostSlug, mcpSetup } from "./mcp";
 const base = { origin: "https://exuvia.example.com", host: "exuvia.example.com" };
 
 describe("MCP setup for a hub", () => {
-  it("lists Antigravity and Claude Code (cloud) among the ConnectDialog client tabs", () => {
-    expect(CONNECT_CLIENTS.map((c) => c.id)).toEqual(["prompt", "claude", "claudeCloud", "codex", "antigravity", "json"]);
+  it("lists Antigravity among the ConnectDialog client tabs, and one Claude Code tab for local and cloud", () => {
+    expect(CONNECT_CLIENTS.map((c) => c.id)).toEqual(["prompt", "claude", "codex", "antigravity", "json"]);
     expect(CONNECT_CLIENTS.find((c) => c.id === "antigravity")?.label).toBe("Antigravity");
-    expect(CONNECT_CLIENTS.find((c) => c.id === "claudeCloud")?.label).toBe("Claude Code (cloud)");
+    expect(CONNECT_CLIENTS.find((c) => c.id === "claude")?.label).toBe("Claude Code");
   });
 
   it("keeps the hub's shared token in a file, read by the local relay", () => {
