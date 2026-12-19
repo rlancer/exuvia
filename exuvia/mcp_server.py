@@ -81,10 +81,10 @@ HUB_TOOLS: list[dict[str, Any]] = [
     {
         "name": "list_projects",
         "description": (
-            "The projects on this exuvia hub (id, name, number of nodes) and the templates a new one can "
-            "start from. Every other tool works in one project, named by its `project` argument. The list "
-            "is not a choice: its order means nothing, so when the user has not said which project to "
-            "work in, show them the projects and ask."
+            "The projects on this exuvia hub (id, name, number of nodes, and connected hub integration ids "
+            "when integrations are configured) and the templates a new one can start from. Every other tool "
+            "works in one project, named by its `project` argument. The list is not a choice: its order means "
+            "nothing, so when the user has not said which project to work in, show them the projects and ask."
         ),
         "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
@@ -737,10 +737,15 @@ def hub_instructions(url: str, projects: list[dict[str, Any]] | str) -> str:
     elif not projects:
         listing = "It has no projects yet: create_project makes one."
     else:
-        rows = "\n".join(
-            f"- {p['id']}: {p['name']} ({p['nodes']} nodes)" + (f": {p['description']}" if p.get("description") else "")
-            for p in projects
-        )
+        def _row(p: dict[str, Any]) -> str:
+            meta = f"{p['nodes']} nodes"
+            integs = p.get("integrations")
+            if integs:
+                meta += f"; integrations: {', '.join(integs)}"
+            desc = f": {p['description']}" if p.get("description") else ""
+            return f"- {p['id']}: {p['name']} ({meta}){desc}"
+
+        rows = "\n".join(_row(p) for p in projects)
         listing = f"Its projects:\n{rows}"
     return (
         f"An exuvia hub at {url}: many exuvia projects (DAG workbenches of Python and SQL nodes), each "

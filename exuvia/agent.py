@@ -989,8 +989,10 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "group's of the same name (`overrides_group`), and both over the hub's (`overrides_hub`). People set "
             "them in the workbench's Settings tab (Environment), on the group's page or (admins) on the hub's "
             "page; you cannot set them. Check here for the name of an API key or setting before writing a node "
-            "that reads one. When configured on the hub, also includes `integrations` (connected ones populate "
-            "`os.environ[<env_var>]`; unconnected ones are connected by a project editor in Settings → Integrations) "
+            "that reads one. When configured on the hub, also includes `integrations` (each with `id`, `name`, "
+            "`description`, `mode`, `env_var`, `connected`, and when connected: `account`, `auto_refreshes`, "
+            "`expired`, `refresh_error`, `needs_reconnect`; connected ones populate `os.environ[<env_var>]`, "
+            "and unconnected or expired ones are connected by a project editor in Settings → Integrations) "
             "and `run_identity_audiences` (for `exuvia.identity_token(audience)`). For hub-managed database "
             "connections and restricted secrets (including ones not yet granted to this project), call list_resources."
         ),
@@ -2226,6 +2228,8 @@ class Agent:
                 out["group"] = r["group"]["name"]
             if r.get("integration"):
                 out["integration"] = r["integration"]
+            if r.get("expired"):
+                out["expired"] = True
             if r.get("overrides"):
                 out["overrides_group"] = r["overrides"]["name"]
             if r.get("overrides_hub"):
@@ -2242,11 +2246,15 @@ class Agent:
                     {
                         "id": it["id"],
                         "name": it["name"],
+                        **({"description": it["description"]} if it.get("description") else {}),
                         "mode": it["mode"],
                         "env_var": it["env_var"],
                         "connected": it["connected"],
                         **({"account": it["account"]} if it.get("account") else {}),
+                        **({"auto_refreshes": True} if it["connected"] and it.get("has_refresh_token") else {}),
                         **({"expired": True} if it.get("expired") else {}),
+                        **({"refresh_error": it["refresh_error"]} if it.get("refresh_error") else {}),
+                        **({"needs_reconnect": True} if it.get("needs_reconnect") else {}),
                     }
                     for it in integs
                 ]
@@ -2749,7 +2757,10 @@ class Agent:
         for it in items:
             if it["connected"]:
                 if it.get("expired"):
-                    status = "connected (expired — reconnect in **Settings → Integrations**)"
+                    err = f": {it['refresh_error']}" if it.get("refresh_error") else ""
+                    status = f"connected (expired{err} — reconnect in **Settings → Integrations**)"
+                elif it.get("refresh_error"):
+                    status = f"connected (refresh failed: {it['refresh_error']} — reconnect in **Settings → Integrations**)"
                 else:
                     acct = f" as {it['account']}" if it.get("account") else ""
                     refresh = ", auto-refreshes" if it.get("has_refresh_token") else ""

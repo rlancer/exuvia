@@ -627,8 +627,21 @@ def test_host_provided_integration_end_to_end(tmp_path: Path, monkeypatch: pytes
             "update project_integrations set expires_at=? where scope=? and integration='broker' and project='p1'",
             (time.time() - 5, hub.integrations.scope),
         )
+        # Before refresh failure, expired access token with decryptable refresh token stays readable=True,
+        # while a wrong keyring reports readable=False.
+        has_cat, by_proj = hub.integrations.connected_by_project()
+        assert has_cat is True and by_proj == {"p1": ["broker"]}
+        idle_rows = hub.integrations.secrets("p1", hub.keyring)
+        assert len(idle_rows) == 1
+        assert idle_rows[0]["readable"] is True and idle_rows[0]["value"] is None and idle_rows[0]["auto_refresh"] is True
+        wrong_key = envvars.Keyring(tmp_path / "wrong_key", environ={"EXUVIA_SECRETS_KEY": envvars.new_key()})
+        unreadable_rows = hub.integrations.secrets("p1", wrong_key)
+        assert len(unreadable_rows) == 1 and unreadable_rows[0]["readable"] is False
+
         hub.integrations.refresh_expiring("p1", hub.keyring)
         plist = client.get("/api/projects/p1/integrations", headers=ALICE).json()
         assert plist[0]["needs_reconnect"] is True
         assert "invalid_grant" in (plist[0]["refresh_error"] or "")
+        failed_rows = hub.integrations.secrets("p1", hub.keyring)
+        assert len(failed_rows) == 1 and failed_rows[0]["readable"] is False and failed_rows[0]["expired"] is True
 
