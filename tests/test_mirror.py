@@ -385,7 +385,9 @@ def test_a_fresh_repository_fetches_only_what_it_needs(tmp_path, monkeypatch):
 
     # A new save, mirrored by a job with an empty repository (a CI job, a container):
     # it fetches the branch's tip, then deeper only until it finds sales' last commit.
+    monkeypatch.setattr("exuvia.store.time.time", lambda: base_time + 1.0)
     save(sales, "nums", V2)
+    monkeypatch.undo()
     before = git(remote, "rev-parse", "exuvia")
     fresh = tmp_path / "fresh"
     out = mirror(LocalSource(tmp_path / "sales"), fresh, remote=str(remote), prefix="sales")
