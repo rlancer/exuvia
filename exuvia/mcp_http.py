@@ -110,9 +110,12 @@ class ProjectBackend(Backend):
         return [t for t in _tool_defs() if _may(role, t["name"]) and agent.may_call(t["name"])]
 
     async def call_tool(self, name: str, args: dict[str, Any]) -> tuple[bool, str]:
+        from .agent import _SPECS, RESOURCE_TOOLS
+
+        if name not in _SPECS:
+            return False, f"unknown tool: {name}"
         if not _may(_role.get(), name):
             return False, _view_only(None)
-        from .agent import RESOURCE_TOOLS
 
         ok, text, extra = await _ctx.get().agent.call_tool(name, args, ORIGIN)
         if extra.get("images"):
@@ -123,6 +126,18 @@ class ProjectBackend(Backend):
         elif ok and name in RESOURCE_TOOLS:
             text = resource_links(text, _workbench.get())
         return ok, text
+
+
+def _hub_integrations(hub: Any) -> list[dict[str, Any]]:
+    """Hub-level integration catalog for authenticated non-link callers."""
+    from . import auth
+
+    ident = auth.current()
+    if ident is not None and ident.method == "link":
+        return []
+    if hub.integrations is None:
+        return []
+    return hub.integrations.catalog_summary()
 
 
 class HubLocalBackend(Backend):
@@ -140,7 +155,7 @@ class HubLocalBackend(Backend):
         self.confirmed = Confirmed()
 
     def instructions_now(self) -> str:
-        return hub_instructions(_base_url.get(), self.hub.visible())
+        return hub_instructions(_base_url.get(), self.hub.visible(), _hub_integrations(self.hub))
 
     async def instructions(self) -> str:
         return self.instructions_now()
@@ -204,10 +219,15 @@ class HubLocalBackend(Backend):
 
     async def call_tool(self, name: str, args: dict[str, Any]) -> tuple[bool, str]:
         from . import auth
+        from .agent import _SPECS, RESOURCE_TOOLS
 
         who = auth.current_id() or ""
         if name == "list_projects":
-            return True, json.dumps({"projects": self.hub.visible(), "templates": self.hub.templates()}, indent=1)
+            out: dict[str, Any] = {"projects": self.hub.visible(), "templates": self.hub.templates()}
+            catalog = _hub_integrations(self.hub)
+            if catalog:
+                out["integrations"] = catalog
+            return True, json.dumps(out, indent=1)
         if name == "confirm_project":
             _ctx, problem = await self._project(args.get("project"))
             if problem:
@@ -255,6 +275,21 @@ class HubLocalBackend(Backend):
             if made:  # a project the agent made is the one it means
                 self.confirmed.confirm(who, made)
             return ok, text
+        if name == "describe_integration" and not args.get("project"):
+            ident = auth.current()
+            if ident is not None and ident.method == "link":
+                return False, "PERMISSION: share links cannot inspect hub integrations"
+            if self.hub.integrations is None:
+                return False, "No hub integrations are configured on this server."
+            try:
+                payload = await self.hub.integrations.describe_integration(
+                    str(args.get("id") or ""), None, origin=_base_url.get()
+                )
+            except (KeyError, ValueError) as e:
+                return False, str(e.args[0] if e.args else e)
+            return True, json.dumps(payload)
+        if name not in _SPECS:
+            return False, f"unknown tool: {name}"
         args = dict(args)
         project = args.pop("project", None)
         ctx, problem = await self._project(project)
@@ -267,7 +302,6 @@ class HubLocalBackend(Backend):
             if refused:
                 return False, refused
             self.confirmed.confirm(who, project)  # still working in it: it stays confirmed
-        from .agent import RESOURCE_TOOLS
 
         ok, text, extra = await ctx.agent.call_tool(name, args, ORIGIN)
         if extra.get("images"):

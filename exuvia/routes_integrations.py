@@ -113,6 +113,18 @@ def integration_routes(app: FastAPI, hub: Any, require: Callable, require_admin:
         hub.env_changed()
         return store.admin_list(_request_origin(request))
 
+    @app.get("/api/integrations/{iid}/spec")
+    async def hub_spec(iid: str, request: Request) -> dict[str, Any]:
+        ident = auth.current()
+        if ident is not None and ident.method == "link":
+            raise HTTPException(403, "Share links cannot inspect hub integrations.")
+        try:
+            return await store.describe_integration(iid, None, origin=_request_origin(request))
+        except KeyError as e:
+            raise HTTPException(404, str(e.args[0])) from e
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
     # -- Project connect / disconnect ----------------------------------------
     @app.get(proj_base)
     def project_list(project: str, request: Request) -> list[dict[str, Any]]:

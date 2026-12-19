@@ -564,6 +564,21 @@ class IntegrationStore(HubRecordStore):
         self._clear_spec_cache()
 
     # -- Project connections -------------------------------------------------
+    def catalog_summary(self) -> list[dict[str, Any]]:
+        """Public hub-level summary of configured integrations (never includes secrets)."""
+        catalog = sorted(self._catalog().values(), key=lambda r: (r["name"].lower(), r["id"]))
+        return [
+            {
+                "id": r["id"],
+                "name": r["name"],
+                **({"description": r["description"]} if r.get("description") else {}),
+                "mode": r["mode"],
+                "env_var": r["env_var"],
+                **({"has_spec": True} if (r["config"].get("spec") or r["config"].get("spec_url")) else {}),
+            }
+            for r in catalog
+        ]
+
     def connected_by_project(self) -> tuple[bool, dict[str, list[str]]]:
         """``(has_catalog, {project_id: [integration_id, ...]})`` for active
         hub integrations with a connection, in one query (sorted ids)."""
@@ -627,12 +642,12 @@ class IntegrationStore(HubRecordStore):
     async def describe_integration(
         self,
         iid: str,
-        project: str,
+        project: str | None = None,
         *,
         origin: str = "",
         now: float | None = None,
     ) -> dict[str, Any]:
-        """Return an integration's metadata, connection status for ``project``,
+        """Return an integration's metadata, optional connection status for ``project``,
         and its API descriptor (inline ``config.spec`` or fetched ``config.spec_url``).
         Never returns tokens or secrets."""
         clean_id = check_id(iid)
@@ -640,10 +655,12 @@ class IntegrationStore(HubRecordStore):
         row = catalog.get(clean_id)
         if row is None:
             raise KeyError(f"No integration {clean_id!r}.")
-        items = self.project_list(project, origin, now=now)
-        item = next((it for it in items if it["id"] == clean_id), None)
-        if item is None:
-            raise KeyError(f"No integration {clean_id!r}.")
+        item: dict[str, Any] | None = None
+        if project is not None:
+            items = self.project_list(project, origin, now=now)
+            item = next((it for it in items if it["id"] == clean_id), None)
+            if item is None:
+                raise KeyError(f"No integration {clean_id!r}.")
 
         cfg = row["config"]
         spec: Any = None
@@ -675,26 +692,28 @@ class IntegrationStore(HubRecordStore):
                             self._spec_cache.clear()
                         self._spec_cache[spec_url] = (time.monotonic(), spec)
 
+        has_spec = bool(cfg.get("spec") or cfg.get("spec_url"))
         out: dict[str, Any] = {
-            "id": item["id"],
-            "name": item["name"],
-            "description": item["description"],
-            "mode": item["mode"],
-            "env_var": item["env_var"],
-            "connected": item["connected"],
-            "has_spec": item["has_spec"],
+            "id": row["id"],
+            "name": row["name"],
+            "description": row["description"],
+            "mode": row["mode"],
+            "env_var": row["env_var"],
+            "has_spec": has_spec,
             "spec": spec,
         }
-        if item.get("account"):
-            out["account"] = item["account"]
-        if item["connected"] and item.get("has_refresh_token"):
-            out["auto_refreshes"] = True
-        if item.get("expired"):
-            out["expired"] = True
-        if item.get("refresh_error"):
-            out["refresh_error"] = item["refresh_error"]
-        if item.get("needs_reconnect"):
-            out["needs_reconnect"] = True
+        if item is not None:
+            out["connected"] = item["connected"]
+            if item.get("account"):
+                out["account"] = item["account"]
+            if item["connected"] and item.get("has_refresh_token"):
+                out["auto_refreshes"] = True
+            if item.get("expired"):
+                out["expired"] = True
+            if item.get("refresh_error"):
+                out["refresh_error"] = item["refresh_error"]
+            if item.get("needs_reconnect"):
+                out["needs_reconnect"] = True
         if spec_source:
             out["spec_source"] = spec_source
         if spec_url:
