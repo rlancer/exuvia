@@ -5,7 +5,9 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -644,4 +646,237 @@ def test_host_provided_integration_end_to_end(tmp_path: Path, monkeypatch: pytes
         assert "invalid_grant" in (plist[0]["refresh_error"] or "")
         failed_rows = hub.integrations.secrets("p1", hub.keyring)
         assert len(failed_rows) == 1 and failed_rows[0]["readable"] is False and failed_rows[0]["expired"] is True
+
+
+def test_integration_spec_validation() -> None:
+    base = {
+        "authorize_url": "https://auth.example.com/authorize",
+        "token_url": "https://auth.example.com/token",
+        "client_id": "cid",
+    }
+    openapi = {"openapi": "3.1.0", "info": {"title": "Acme", "version": "1.0"}, "paths": {"/items": {"get": {}}}}
+    cfg_dict = integrations.validate_config("oauth", {**base, "spec": openapi})
+    assert cfg_dict["spec"] == openapi
+
+    cfg_md = integrations.validate_config("oauth", {**base, "spec": "# Acme API\nGET /items"})
+    assert cfg_md["spec"] == "# Acme API\nGET /items"
+
+    cfg_url = integrations.validate_config("oauth", {**base, "spec_url": "https://api.example.com/openapi.json"})
+    assert cfg_url["spec_url"] == "https://api.example.com/openapi.json"
+
+    with pytest.raises(ValueError, match="Spec must be a JSON object"):
+        integrations.validate_config("oauth", {**base, "spec": ["not", "an", "object"]})
+
+    with pytest.raises(ValueError, match="at most"):
+        integrations.validate_config("oauth", {**base, "spec": "x" * (integrations.MAX_SPEC_BYTES + 1)})
+
+    with pytest.raises(ValueError, match="Spec URL"):
+        integrations.validate_config("oauth", {**base, "spec_url": "ftp://api.example.com/openapi.json"})
+
+
+def test_describe_integration_inline_and_url_over_http_agent_and_mcp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("EXUVIA_AUTH", "headers")
+    monkeypatch.setenv("EXUVIA_ADMINS", "alice@example.com")
+    monkeypatch.setenv("EXUVIA_PUBLIC_URL", "https://hub.example.com")
+    monkeypatch.setenv("EXUVIA_SECRETS_KEY", envvars.new_key())
+
+    spec_state = {"calls": 0, "status": 200, "auth_headers": [], "oversize": False}
+    live_openapi = {
+        "openapi": "3.1.0",
+        "info": {"title": "Broker API", "version": "1.0.0"},
+        "paths": {
+            "/api/positions": {
+                "get": {
+                    "summary": "List open positions",
+                    "parameters": [{"name": "account", "in": "query", "schema": {"type": "string"}}],
+                }
+            }
+        },
+    }
+
+    class SpecHandler(BaseHTTPRequestHandler):
+        def log_message(self, *args: Any) -> None:
+            pass
+
+        def do_GET(self) -> None:
+            spec_state["calls"] += 1
+            spec_state["auth_headers"].append(self.headers.get("Authorization"))
+            if spec_state["oversize"]:
+                body = b"x" * (integrations.MAX_SPEC_BYTES + 64)
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if self.path == "/openapi.json":
+                body = json.dumps(live_openapi).encode()
+                self.send_response(spec_state["status"])
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            self.send_response(404)
+            self.end_headers()
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), SpecHandler)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    base_url = f"http://127.0.0.1:{srv.server_port}"
+
+    inline_spec = {"openapi": "3.1.0", "info": {"title": "CRM", "version": "1.0"}, "paths": {"/contacts": {"get": {}}}}
+    monkeypatch.setenv(
+        "EXUVIA_INTEGRATIONS",
+        json.dumps(
+            [
+                {
+                    "id": "broker",
+                    "name": "Broker API",
+                    "description": "Read-only broker data.",
+                    "env_var": "BROKER_TOKEN",
+                    "config": {
+                        "authorize_url": f"{base_url}/authorize",
+                        "token_url": f"{base_url}/token",
+                        "client_id": "cid",
+                        "spec_url": f"{base_url}/openapi.json",
+                    },
+                },
+                {
+                    "id": "crm",
+                    "name": "CRM",
+                    "description": "Contacts API.",
+                    "env_var": "CRM_TOKEN",
+                    "config": {
+                        "authorize_url": f"{base_url}/authorize",
+                        "token_url": f"{base_url}/token",
+                        "client_id": "cid2",
+                        "spec": inline_spec,
+                    },
+                },
+                {
+                    "id": "plain",
+                    "name": "Plain",
+                    "env_var": "PLAIN_TOKEN",
+                    "config": {
+                        "authorize_url": f"{base_url}/authorize",
+                        "token_url": f"{base_url}/token",
+                        "client_id": "cid3",
+                    },
+                },
+            ]
+        ),
+    )
+
+    try:
+        hub, client = _make_hub(tmp_path, monkeypatch)
+        with client:
+            assert client.post("/api/projects", json={"id": "p1", "name": "P1"}, headers=ALICE).status_code == 200
+            hub.integrations.save_connection(
+                "broker", "p1", hub.keyring, access_token="secret-tok-123", account="alice@example.com", by="Alice"
+            )
+
+            # Guide mentions describe_integration(id=...) only for integrations with a spec
+            guide = client.get("/p/p1/api/guide", headers=ALICE).json()["instructions"]
+            assert "describe_integration(id='broker')" in guide
+            assert "describe_integration(id='crm')" in guide
+            assert "describe_integration(id='plain')" not in guide
+
+            # list_env marks has_spec=True for broker and crm, omitted for plain
+            env_res = client.post("/p/p1/api/tools/list_env", json={}, headers=ALICE)
+            assert env_res.status_code == 200
+            env_data = json.loads(env_res.json()["text"])
+            by_id = {it["id"]: it for it in env_data["integrations"]}
+            assert by_id["broker"].get("has_spec") is True
+            assert by_id["crm"].get("has_spec") is True
+            assert "has_spec" not in by_id["plain"]
+
+            # HTTP spec endpoint (spec_url fetched live, cached on repeat, no credentials sent, no token leaked)
+            r1 = client.get("/api/projects/p1/integrations/broker/spec", headers=ALICE)
+            assert r1.status_code == 200
+            d1 = r1.json()
+            assert d1["id"] == "broker"
+            assert d1["connected"] is True
+            assert d1["account"] == "alice@example.com"
+            assert d1["has_spec"] is True
+            assert d1["spec_source"] == "url"
+            assert d1["spec"] == live_openapi
+            assert "secret-tok-123" not in json.dumps(d1)
+            assert spec_state["calls"] == 1
+            assert spec_state["auth_headers"] == [None]
+
+            # Cached on second call
+            r2 = client.get("/api/projects/p1/integrations/broker/spec", headers=ALICE)
+            assert r2.status_code == 200
+            assert r2.json()["spec"] == live_openapi
+            assert spec_state["calls"] == 1
+
+            # Inline spec works with zero HTTP calls
+            r_crm = client.get("/api/projects/p1/integrations/crm/spec", headers=ALICE)
+            assert r_crm.status_code == 200
+            assert r_crm.json()["spec_source"] == "inline"
+            assert r_crm.json()["spec"] == inline_spec
+
+            # Integration without spec returns has_spec=False, spec=None
+            r_plain = client.get("/api/projects/p1/integrations/plain/spec", headers=ALICE)
+            assert r_plain.status_code == 200
+            assert r_plain.json()["has_spec"] is False
+            assert r_plain.json()["spec"] is None
+
+            # Unknown id -> 404
+            assert client.get("/api/projects/p1/integrations/missing/spec", headers=ALICE).status_code == 404
+
+            # MCP /mcp exposes describe_integration as a read-only tool and returns the spec
+            def _mcp_json(resp: httpx.Response) -> dict[str, Any]:
+                if "text/event-stream" in (resp.headers.get("content-type") or ""):
+                    for line in resp.text.splitlines():
+                        if line.startswith("data: "):
+                            return json.loads(line[6:])
+                return resp.json()
+
+            mcp_headers = {**ALICE, "Accept": "application/json, text/event-stream"}
+            tools_res = client.post(
+                "/mcp",
+                json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+                headers=mcp_headers,
+            )
+            assert tools_res.status_code == 200
+            tool_names = [t["name"] for t in _mcp_json(tools_res)["result"]["tools"]]
+            assert "describe_integration" in tool_names
+
+            call_res = client.post(
+                "/mcp",
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {"name": "describe_integration", "arguments": {"project": "p1", "id": "broker"}},
+                },
+                headers=mcp_headers,
+            )
+            assert call_res.status_code == 200
+            call_payload = _mcp_json(call_res)["result"]
+            assert call_payload.get("isError") is not True
+            spec_from_mcp = json.loads(call_payload["content"][0]["text"])
+            assert spec_from_mcp["spec"] == live_openapi
+            assert spec_from_mcp["connected"] is True
+
+            # Error handling: non-200 and oversized spec_url surface spec_error cleanly without crashing
+            hub.integrations._clear_spec_cache()
+            spec_state["status"] = 502
+            err_res = client.get("/api/projects/p1/integrations/broker/spec", headers=ALICE)
+            assert err_res.status_code == 200
+            assert err_res.json()["spec"] is None
+            assert "502" in err_res.json()["spec_error"]
+
+            spec_state["status"] = 200
+            spec_state["oversize"] = True
+            big_res = client.get("/api/projects/p1/integrations/broker/spec", headers=ALICE)
+            assert big_res.status_code == 200
+            assert big_res.json()["spec"] is None
+            assert "bytes" in big_res.json()["spec_error"]
+    finally:
+        srv.shutdown()
 

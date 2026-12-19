@@ -4461,11 +4461,13 @@ Packages and Environment) and let project nodes fetch data on their behalf:
   Exuvia hubs for its users can also declare OAuth 2.0 integrations in the
   `EXUVIA_INTEGRATIONS` environment variable as a JSON array of
   `{"id", "name", "env_var", "config", "description"?, "client_secret"?}`
-  objects (with optional `${EXUVIA_*}` expansion in `client_secret` and
-  optional `config.refresh_skew` in seconds). Host-provided integrations appear
-  in every project's **Settings → Integrations** panel (marked read-only in
-  Admin) so project editors connect their own accounts per project without
-  manual Admin setup per hub.
+  objects (with optional `${EXUVIA_*}` expansion in `client_secret`, optional
+  `config.refresh_skew` in seconds, and optional `config.spec` inline OpenAPI /
+  JSON descriptor or `config.spec_url` fetched on demand by the read-only
+  `describe_integration` agent/MCP tool and `GET /api/projects/{project}/integrations/{id}/spec`).
+  Host-provided integrations appear in every project's **Settings → Integrations**
+  panel (marked read-only in Admin) so project editors connect their own accounts
+  per project without manual Admin setup per hub.
 - **Encrypted per-project secrets and expiry handling.** Stored tokens are
   sealed with the hub keyring, exposed to the project's nodes and schedules as
   `os.environ[<env_var>]`, automatically redacted as `***` in logs and errors,
@@ -4736,7 +4738,8 @@ of one still going) and `cancel_run`, `read_timeline` (what the nodes
 posted, see "Timeline"), `define_param` /
 `delete_param`, `rename_project` (its display name; see [Renaming a project](#renaming-a-project)), `backfill` (replay a date range or list of a parameter's
 values, see "Run parameters and replays"), `query_data` (DuckDB over every node's current output),
-`list_packages`, `request_packages` and `add_view_packages` (see "Packages"), `list_env` and
+`list_packages`, `request_packages` and `add_view_packages` (see "Packages"), `list_env`,
+`describe_integration` (inspecting a hub integration's API descriptor / OpenAPI spec and project connection status without exposing secrets) and
 `request_secret` (the project's environment variables by name, and asking
 you to set one: the agent never sees a secret's value; see "Environment
 variables and secrets"), `list_resources`, `request_resource` and

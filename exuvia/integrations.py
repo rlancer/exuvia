@@ -46,6 +46,9 @@ MAX_DESCRIPTION = 400
 MAX_URL = 2048
 MAX_TOKEN = 16_384
 MAX_HTTP_BODY = 256 * 1024
+MAX_SPEC_BYTES = 128 * 1024
+SPEC_CACHE_TTL = 300.0
+MAX_SPEC_CACHE = 64
 MAX_HOST_INTEGRATIONS = 50
 FLOW_TTL = 600.0
 MAX_PENDING = 2000
@@ -99,6 +102,30 @@ def check_url(url: str, label: str, *, required: bool = True) -> str:
     return val
 
 
+def check_spec(raw: Any) -> dict[str, Any] | str | None:
+    """Validate an inline API spec (OpenAPI/JSON object or markdown/YAML text)."""
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        val = raw.strip()
+        if not val:
+            return None
+        if len(val.encode("utf-8")) > MAX_SPEC_BYTES:
+            raise ValueError(f"Spec must be at most {MAX_SPEC_BYTES} bytes.")
+        return val
+    if isinstance(raw, dict):
+        if not raw:
+            return None
+        try:
+            encoded = json.dumps(raw, allow_nan=False).encode("utf-8")
+        except (TypeError, ValueError) as e:
+            raise ValueError(f"Spec must be valid JSON: {e}") from None
+        if len(encoded) > MAX_SPEC_BYTES:
+            raise ValueError(f"Spec must be at most {MAX_SPEC_BYTES} bytes.")
+        return raw
+    raise ValueError("Spec must be a JSON object (e.g. OpenAPI descriptor) or a text/markdown string.")
+
+
 def validate_config(mode: str, raw: dict[str, Any] | None) -> dict[str, Any]:
     check_mode(mode)
     cfg = dict(raw or {})
@@ -143,6 +170,12 @@ def validate_config(mode: str, raw: dict[str, Any] | None) -> dict[str, Any]:
         if raw_skew < 0 or raw_skew > MAX_REFRESH_SKEW:
             raise ValueError(f"refresh_skew must be between 0 and {int(MAX_REFRESH_SKEW)} seconds.")
         out["refresh_skew"] = float(raw_skew)
+    spec_url = check_url(str(cfg.get("spec_url") or ""), "Spec URL", required=False)
+    if spec_url:
+        out["spec_url"] = spec_url
+    spec = check_spec(cfg.get("spec"))
+    if spec is not None:
+        out["spec"] = spec
     return out
 
 
@@ -331,6 +364,12 @@ class IntegrationStore(HubRecordStore):
             self._migrated_dbs.add(db)
         self._refresh_locks_guard = threading.Lock()
         self._refresh_locks: dict[tuple[str, str], threading.Lock] = {}
+        self._spec_cache_guard = threading.Lock()
+        self._spec_cache: dict[str, tuple[float, Any]] = {}
+
+    def _clear_spec_cache(self) -> None:
+        with self._spec_cache_guard:
+            self._spec_cache.clear()
 
     def _refresh_lock(self, project: str, iid: str) -> threading.Lock:
         key = (project, iid)
@@ -351,6 +390,7 @@ class IntegrationStore(HubRecordStore):
         self._q("delete from hub_integration_flows where scope=?", (self.scope,))
         with self._refresh_locks_guard:
             self._refresh_locks.clear()
+        self._clear_spec_cache()
         return None
 
     # -- Admin catalog CRUD --------------------------------------------------
@@ -428,6 +468,7 @@ class IntegrationStore(HubRecordStore):
                     "env_var": r["env_var"],
                     "config": r["config"],
                     "has_client_secret": bool(r["secret"]),
+                    "has_spec": bool(r["config"].get("spec") or r["config"].get("spec_url")),
                     "managed": bool(r.get("managed")),
                     "callback_url": callback_url_for(origin, r["id"]) if origin else f"{CALLBACK_PREFIX}{r['id']}{CALLBACK_SUFFIX}",
                     "connected_projects": len(conns),
@@ -510,6 +551,7 @@ class IntegrationStore(HubRecordStore):
         )
         if not updated:
             raise KeyError(f"No integration {iid!r}.")
+        self._clear_spec_cache()
 
     def delete(self, iid: str) -> None:
         if iid in self._managed_catalog():
@@ -519,6 +561,7 @@ class IntegrationStore(HubRecordStore):
             self._q("delete from project_integrations where scope=? and integration=?", (self.scope, iid))
             self._q("delete from hub_integration_flows where scope=? and integration=?", (self.scope, iid))
         self._drop_refresh_locks(iid=iid)
+        self._clear_spec_cache()
 
     # -- Project connections -------------------------------------------------
     def connected_by_project(self) -> tuple[bool, dict[str, list[str]]]:
@@ -565,6 +608,7 @@ class IntegrationStore(HubRecordStore):
                     "description": r["description"],
                     "mode": r["mode"],
                     "env_var": r["env_var"],
+                    "has_spec": bool(r["config"].get("spec") or r["config"].get("spec_url")),
                     "callback_url": callback_url_for(origin, r["id"]) if origin else f"{CALLBACK_PREFIX}{r['id']}{CALLBACK_SUFFIX}",
                     "connected": connected,
                     "account": p["account"] if p else None,
@@ -578,6 +622,85 @@ class IntegrationStore(HubRecordStore):
                     "connected_by": p["connected_by"] if p else None,
                 }
             )
+        return out
+
+    async def describe_integration(
+        self,
+        iid: str,
+        project: str,
+        *,
+        origin: str = "",
+        now: float | None = None,
+    ) -> dict[str, Any]:
+        """Return an integration's metadata, connection status for ``project``,
+        and its API descriptor (inline ``config.spec`` or fetched ``config.spec_url``).
+        Never returns tokens or secrets."""
+        clean_id = check_id(iid)
+        catalog = self._catalog()
+        row = catalog.get(clean_id)
+        if row is None:
+            raise KeyError(f"No integration {clean_id!r}.")
+        items = self.project_list(project, origin, now=now)
+        item = next((it for it in items if it["id"] == clean_id), None)
+        if item is None:
+            raise KeyError(f"No integration {clean_id!r}.")
+
+        cfg = row["config"]
+        spec: Any = None
+        spec_source: str | None = None
+        spec_url: str | None = None
+        spec_error: str | None = None
+
+        if cfg.get("spec") is not None:
+            spec = cfg["spec"]
+            spec_source = "inline"
+        elif cfg.get("spec_url"):
+            spec_url = str(cfg["spec_url"])
+            spec_source = "url"
+            ts = time.monotonic()
+            cached: Any = None
+            hit = False
+            with self._spec_cache_guard:
+                entry = self._spec_cache.get(spec_url)
+                if entry is not None and ts - entry[0] < SPEC_CACHE_TTL:
+                    cached = entry[1]
+                    hit = True
+            if hit:
+                spec = cached
+            else:
+                spec, spec_error = await _fetch_integration_spec(spec_url)
+                if spec is not None and spec_error is None:
+                    with self._spec_cache_guard:
+                        if len(self._spec_cache) >= MAX_SPEC_CACHE:
+                            self._spec_cache.clear()
+                        self._spec_cache[spec_url] = (time.monotonic(), spec)
+
+        out: dict[str, Any] = {
+            "id": item["id"],
+            "name": item["name"],
+            "description": item["description"],
+            "mode": item["mode"],
+            "env_var": item["env_var"],
+            "connected": item["connected"],
+            "has_spec": item["has_spec"],
+            "spec": spec,
+        }
+        if item.get("account"):
+            out["account"] = item["account"]
+        if item["connected"] and item.get("has_refresh_token"):
+            out["auto_refreshes"] = True
+        if item.get("expired"):
+            out["expired"] = True
+        if item.get("refresh_error"):
+            out["refresh_error"] = item["refresh_error"]
+        if item.get("needs_reconnect"):
+            out["needs_reconnect"] = True
+        if spec_source:
+            out["spec_source"] = spec_source
+        if spec_url:
+            out["spec_url"] = spec_url
+        if spec_error:
+            out["spec_error"] = spec_error
         return out
 
     def save_connection(
@@ -1190,3 +1313,33 @@ async def _fetch_account_label(url: str, field: str, access_token: str) -> str |
         if isinstance(val, str) and val.strip():
             return val.strip()[:256]
     return None
+
+
+async def _fetch_integration_spec(url: str) -> tuple[dict[str, Any] | str | None, str | None]:
+    """Fetch a bounded API descriptor (OpenAPI/JSON object or text/markdown) from ``url``.
+    Never sends credentials or follows redirects."""
+    headers = {"Accept": "application/json, application/yaml, text/markdown, text/plain;q=0.9"}
+    chunks: list[bytes] = []
+    total = 0
+    try:
+        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, follow_redirects=False, **client_options(url)) as client:
+            async with client.stream("GET", url, headers=headers) as r:
+                if r.status_code != 200:
+                    return None, f"spec URL returned HTTP {r.status_code}"
+                async for chunk in r.aiter_bytes():
+                    total += len(chunk)
+                    if total > MAX_SPEC_BYTES:
+                        return None, f"spec URL returned more than {MAX_SPEC_BYTES} bytes"
+                    chunks.append(chunk)
+    except httpx.HTTPError as e:
+        return None, f"could not reach spec URL ({type(e).__name__})"
+    text = b"".join(chunks).decode("utf-8", errors="replace").strip()
+    if not text:
+        return None, "spec URL returned an empty response"
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return text, None
+    if isinstance(parsed, dict):
+        return parsed, None
+    return text, None
