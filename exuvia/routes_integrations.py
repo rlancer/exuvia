@@ -72,6 +72,8 @@ def integration_routes(app: FastAPI, hub: Any, require: Callable, require_admin:
                 keyring=hub.keyring,
                 by=auth.current_id(),
             )
+        except PermissionError as e:
+            raise HTTPException(409, str(e)) from e
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
         return store.admin_list(_request_origin(request))
@@ -92,6 +94,8 @@ def integration_routes(app: FastAPI, hub: Any, require: Callable, require_admin:
                 keyring=hub.keyring,
                 by=auth.current_id(),
             )
+        except PermissionError as e:
+            raise HTTPException(409, str(e)) from e
         except KeyError as e:
             raise HTTPException(404, str(e.args[0])) from e
         except ValueError as e:
@@ -102,7 +106,10 @@ def integration_routes(app: FastAPI, hub: Any, require: Callable, require_admin:
     @app.delete(admin_base + "/{iid}")
     def admin_delete(iid: str, request: Request) -> list[dict[str, Any]]:
         require_admin()
-        store.delete(iid)
+        try:
+            store.delete(iid)
+        except PermissionError as e:
+            raise HTTPException(409, str(e)) from e
         hub.env_changed()
         return store.admin_list(_request_origin(request))
 

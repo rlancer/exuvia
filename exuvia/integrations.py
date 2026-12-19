@@ -20,13 +20,14 @@ import base64
 import hmac
 import json
 import math
+import os
 import re
 import secrets
 import threading
 import time
 import weakref
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 from urllib.parse import quote, urlencode, urlsplit
 
 import httpx
@@ -36,16 +37,20 @@ from .db import SCHEMA_LOCK_KEY, HubRecordStore
 from .nethttp import client_options
 from .oidc import pkce_challenge
 
+ENV = "EXUVIA_INTEGRATIONS"
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
+_SECRET_VAR = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$")
 MODES = frozenset({"oauth"})
 MAX_NAME = 80
 MAX_DESCRIPTION = 400
 MAX_URL = 2048
 MAX_TOKEN = 16_384
 MAX_HTTP_BODY = 256 * 1024
+MAX_HOST_INTEGRATIONS = 50
 FLOW_TTL = 600.0
 MAX_PENDING = 2000
 REFRESH_SKEW = 60.0
+MAX_REFRESH_SKEW = 3600.0
 HTTP_TIMEOUT = 15.0
 
 CALLBACK_PREFIX = "/api/integrations/"
@@ -119,7 +124,7 @@ def validate_config(mode: str, raw: dict[str, Any] | None) -> dict[str, Any]:
     token_auth_method = str(cfg.get("token_auth_method") or "basic").strip().lower()
     if token_auth_method not in ("basic", "post"):
         raise ValueError("Token auth method must be 'basic' or 'post'.")
-    return {
+    out: dict[str, Any] = {
         "authorize_url": authorize_url,
         "token_url": token_url,
         "client_id": client_id,
@@ -131,6 +136,89 @@ def validate_config(mode: str, raw: dict[str, Any] | None) -> dict[str, Any]:
         "account_field": account_field,
         "extra_auth_params": extra_auth_params,
     }
+    raw_skew = cfg.get("refresh_skew")
+    if raw_skew is not None:
+        if isinstance(raw_skew, bool) or not isinstance(raw_skew, (int, float)) or not math.isfinite(raw_skew):
+            raise ValueError("refresh_skew must be a number of seconds.")
+        if raw_skew < 0 or raw_skew > MAX_REFRESH_SKEW:
+            raise ValueError(f"refresh_skew must be between 0 and {int(MAX_REFRESH_SKEW)} seconds.")
+        out["refresh_skew"] = float(raw_skew)
+    return out
+
+
+def _expand_host_secret(raw: Any, idx: int, env: Mapping[str, str]) -> str | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise SystemExit(f"{ENV}[{idx}].client_secret must be a string")
+    val = raw.strip()
+    if not val:
+        return None
+    m = _SECRET_VAR.match(val)
+    if m:
+        var = m.group(1)
+        if not var.startswith("EXUVIA_"):
+            raise SystemExit(f"{ENV}[{idx}].client_secret may only reference EXUVIA_* variables (got ${{{var}}})")
+        resolved = env.get(var, "").strip()
+        if not resolved:
+            raise SystemExit(f"{ENV}[{idx}].client_secret references ${{{var}}}, which is not set")
+        val = resolved
+    try:
+        return envvars.normalize(envvars.check_value(val))
+    except ValueError as e:
+        raise SystemExit(f"{ENV}[{idx}].client_secret: {e}") from None
+
+
+def env_integrations(environ: Mapping[str, str] | None = None) -> dict[str, dict[str, Any]]:
+    """Host-provided OAuth 2.0 integrations configured via ``EXUVIA_INTEGRATIONS``.
+
+    Accepts a JSON array of objects with ``id``, ``name``, ``env_var``,
+    ``config``, and optional ``description``, ``mode`` (``"oauth"``), and
+    ``client_secret`` (literal or ``${EXUVIA_*}`` reference).
+    """
+    env = os.environ if environ is None else environ
+    raw = env.get(ENV, "").strip()
+    if not raw:
+        return {}
+    try:
+        items = json.loads(raw)
+    except ValueError as e:
+        raise SystemExit(f"{ENV} is not valid JSON: {e}") from e
+    if not isinstance(items, list) or len(items) > MAX_HOST_INTEGRATIONS:
+        raise SystemExit(f"{ENV} must be a JSON list of at most {MAX_HOST_INTEGRATIONS} integrations")
+    out: dict[str, dict[str, Any]] = {}
+    for idx, item in enumerate(items):
+        if not isinstance(item, dict):
+            raise SystemExit(f"{ENV}[{idx}] must be a JSON object")
+        try:
+            iid = check_id(str(item.get("id") or ""))
+            name = check_name(str(item.get("name") or ""))
+            desc = str(item.get("description") or "").strip()[:MAX_DESCRIPTION]
+            mode = check_mode(str(item.get("mode") or "oauth"))
+            env_var = envvars.check_name(str(item.get("env_var") or ""))
+            raw_cfg = item.get("config")
+            if not isinstance(raw_cfg, dict):
+                raise ValueError("config must be a JSON object.")
+            clean_cfg = validate_config(mode, raw_cfg)
+        except ValueError as e:
+            raise SystemExit(f"{ENV}[{idx}]: {e}") from None
+        if iid in out:
+            raise SystemExit(f"{ENV}[{idx}]: duplicate integration id {iid!r}")
+        secret = _expand_host_secret(item.get("client_secret"), idx, env)
+        out[iid] = {
+            "id": iid,
+            "name": name,
+            "description": desc,
+            "mode": mode,
+            "env_var": env_var,
+            "config": clean_cfg,
+            "secret": secret,
+            "created_at": None,
+            "updated_at": None,
+            "updated_by": None,
+            "managed": True,
+        }
+    return out
 
 
 def _extract_path(obj: Any, path: str) -> Any:
@@ -266,7 +354,39 @@ class IntegrationStore(HubRecordStore):
         return None
 
     # -- Admin catalog CRUD --------------------------------------------------
+    def _managed_catalog(self) -> dict[str, dict[str, Any]]:
+        return env_integrations()
+
+    def _catalog(self) -> dict[str, dict[str, Any]]:
+        managed = self._managed_catalog()
+        out: dict[str, dict[str, Any]] = dict(managed)
+        rows = self._q(
+            "select id, name, description, mode, env_var, config, secret, created_at, updated_at, updated_by "
+            "from hub_integrations where scope=?",
+            (self.scope,),
+        )
+        for row in rows:
+            if row["mode"] != "oauth" or row["id"] in out:
+                continue
+            item = dict(row)
+            item["config"] = json.loads(item["config"]) if isinstance(item["config"], str) else (item["config"] or {})
+            item["managed"] = False
+            out[item["id"]] = item
+        return out
+
+    @staticmethod
+    def _client_secret_of(integ: dict[str, Any], keyring: envvars.Keyring) -> str | None:
+        raw = integ.get("secret")
+        if not raw:
+            return None
+        if integ.get("managed"):
+            return str(raw)
+        return keyring.open(raw)
+
     def get(self, iid: str) -> dict[str, Any] | None:
+        managed = self._managed_catalog().get(iid)
+        if managed is not None:
+            return dict(managed)
         rows = self._q(
             "select id, name, description, mode, env_var, config, secret, created_at, updated_at, updated_by "
             "from hub_integrations where scope=? and id=?",
@@ -274,16 +394,13 @@ class IntegrationStore(HubRecordStore):
         )
         if not rows:
             return None
-        row = rows[0]
+        row = dict(rows[0])
         row["config"] = json.loads(row["config"]) if isinstance(row["config"], str) else (row["config"] or {})
+        row["managed"] = False
         return row
 
     def admin_list(self, origin: str = "") -> list[dict[str, Any]]:
-        rows = self._q(
-            "select id, name, description, mode, env_var, config, secret, created_at, updated_at, updated_by "
-            "from hub_integrations where scope=? order by name, id",
-            (self.scope,),
-        )
+        catalog = sorted(self._catalog().values(), key=lambda r: (r["name"].lower(), r["id"]))
         counts: dict[str, list[dict[str, Any]]] = {}
         for c in self._q(
             "select integration, project, account, expires_at, connected_at, connected_by "
@@ -300,10 +417,7 @@ class IntegrationStore(HubRecordStore):
                 }
             )
         out: list[dict[str, Any]] = []
-        for r in rows:
-            if r["mode"] != "oauth":
-                continue
-            cfg = json.loads(r["config"]) if isinstance(r["config"], str) else (r["config"] or {})
+        for r in catalog:
             conns = counts.get(r["id"], [])
             out.append(
                 {
@@ -312,8 +426,9 @@ class IntegrationStore(HubRecordStore):
                     "description": r["description"],
                     "mode": r["mode"],
                     "env_var": r["env_var"],
-                    "config": cfg,
+                    "config": r["config"],
                     "has_client_secret": bool(r["secret"]),
+                    "managed": bool(r.get("managed")),
                     "callback_url": callback_url_for(origin, r["id"]) if origin else f"{CALLBACK_PREFIX}{r['id']}{CALLBACK_SUFFIX}",
                     "connected_projects": len(conns),
                     "connections": conns,
@@ -338,6 +453,8 @@ class IntegrationStore(HubRecordStore):
         by: str | None,
     ) -> None:
         iid = check_id(iid)
+        if iid in self._managed_catalog():
+            raise PermissionError(f"Integration {iid!r} is managed by {ENV} and cannot be created or edited here.")
         name = check_name(name)
         desc = (description or "").strip()[:MAX_DESCRIPTION]
         mode = check_mode(mode)
@@ -370,6 +487,8 @@ class IntegrationStore(HubRecordStore):
         keyring: envvars.Keyring,
         by: str | None,
     ) -> None:
+        if iid in self._managed_catalog():
+            raise PermissionError(f"Integration {iid!r} is managed by {ENV} and cannot be edited here.")
         existing = self.get(iid)
         if existing is None:
             raise KeyError(f"No integration {iid!r}.")
@@ -393,6 +512,8 @@ class IntegrationStore(HubRecordStore):
             raise KeyError(f"No integration {iid!r}.")
 
     def delete(self, iid: str) -> None:
+        if iid in self._managed_catalog():
+            raise PermissionError(f"Integration {iid!r} is managed by {ENV} and cannot be deleted here.")
         with self.db.transaction():
             self._q("delete from hub_integrations where scope=? and id=?", (self.scope, iid))
             self._q("delete from project_integrations where scope=? and integration=?", (self.scope, iid))
@@ -401,23 +522,25 @@ class IntegrationStore(HubRecordStore):
 
     # -- Project connections -------------------------------------------------
     def project_list(self, project: str, origin: str = "", *, now: float | None = None) -> list[dict[str, Any]]:
-        rows = self._q(
-            "select i.id, i.name, i.description, i.mode, i.env_var, "
-            "p.account, p.expires_at, p.connected_at, p.connected_by, p.refresh_token, "
-            "p.refresh_error, p.refresh_failed_at "
-            "from hub_integrations i "
-            "left join project_integrations p on p.scope=i.scope and p.integration=i.id and p.project=? "
-            "where i.scope=? and i.mode='oauth' order by i.name, i.id",
-            (project, self.scope),
-        )
+        catalog = sorted(self._catalog().values(), key=lambda r: (r["name"].lower(), r["id"]))
+        conns = {
+            c["integration"]: c
+            for c in self._q(
+                "select integration, account, expires_at, connected_at, connected_by, refresh_token, "
+                "refresh_error, refresh_failed_at "
+                "from project_integrations where scope=? and project=?",
+                (self.scope, project),
+            )
+        }
         ts = time.time() if now is None else now
         out: list[dict[str, Any]] = []
-        for r in rows:
-            connected = r["connected_at"] is not None
-            exp = r["expires_at"]
-            has_refresh = bool(r["refresh_token"])
-            refresh_error = r.get("refresh_error")
-            refresh_failed_at = r.get("refresh_failed_at")
+        for r in catalog:
+            p = conns.get(r["id"])
+            connected = p is not None and p["connected_at"] is not None
+            exp = p["expires_at"] if p else None
+            has_refresh = bool(p["refresh_token"]) if p else False
+            refresh_error = p.get("refresh_error") if p else None
+            refresh_failed_at = p.get("refresh_failed_at") if p else None
             expired = bool(connected and exp is not None and exp <= ts and (not has_refresh or refresh_error is not None))
             out.append(
                 {
@@ -428,15 +551,15 @@ class IntegrationStore(HubRecordStore):
                     "env_var": r["env_var"],
                     "callback_url": callback_url_for(origin, r["id"]) if origin else f"{CALLBACK_PREFIX}{r['id']}{CALLBACK_SUFFIX}",
                     "connected": connected,
-                    "account": r["account"],
+                    "account": p["account"] if p else None,
                     "expires_at": exp,
                     "expired": expired,
                     "has_refresh_token": has_refresh,
                     "refresh_error": refresh_error,
                     "refresh_failed_at": refresh_failed_at,
                     "needs_reconnect": bool(connected and (expired or refresh_error)),
-                    "connected_at": r["connected_at"],
-                    "connected_by": r["connected_by"],
+                    "connected_at": p["connected_at"] if p else None,
+                    "connected_by": p["connected_by"] if p else None,
                 }
             )
         return out
@@ -468,10 +591,12 @@ class IntegrationStore(HubRecordStore):
             sealed_refresh = keyring.seal(rtok)
         acct = (account or "").strip()[:256] or None
         ts = time.time() if now is None else now
+        is_managed = iid in self._managed_catalog()
         with self.db.transaction():
-            rows = self._q("select mode from hub_integrations where scope=? and id=?", (self.scope, iid))
-            if not rows or rows[0]["mode"] != "oauth":
-                raise KeyError(f"No integration {iid!r}.")
+            if not is_managed:
+                rows = self._q("select mode from hub_integrations where scope=? and id=?", (self.scope, iid))
+                if not rows or rows[0]["mode"] != "oauth":
+                    raise KeyError(f"No integration {iid!r}.")
             self._q(
                 "insert into project_integrations "
                 "(scope, integration, project, access_token, refresh_token, extra_env, expires_at, account, meta, "
@@ -505,45 +630,49 @@ class IntegrationStore(HubRecordStore):
 
     # -- Runtime env injection & OAuth token refresh -------------------------
     def secrets(self, project: str, keyring: envvars.Keyring, *, now: float | None = None) -> list[dict[str, Any]]:
+        catalog = self._catalog()
         rows = self._q(
-            "select i.id, i.name as integration_name, i.env_var, p.access_token, "
-            "p.expires_at, p.refresh_token, p.connected_at, p.connected_by, p.refresh_error "
-            "from project_integrations p "
-            "join hub_integrations i on i.scope=p.scope and i.id=p.integration "
-            "where p.scope=? and p.project=? and i.mode='oauth' order by i.env_var",
+            "select integration, access_token, expires_at, refresh_token, connected_at, connected_by, refresh_error "
+            "from project_integrations where scope=? and project=?",
             (self.scope, project),
         )
+        matched: list[tuple[dict[str, Any], dict[str, Any]]] = []
+        for p in rows:
+            integ = catalog.get(p["integration"])
+            if integ is not None and integ["mode"] == "oauth":
+                matched.append((integ, p))
+        matched.sort(key=lambda pair: (pair[0]["env_var"], pair[0]["id"]))
         ts = time.time() if now is None else now
         out: list[dict[str, Any]] = []
-        for r in rows:
+        for integ, r in matched:
             exp = r["expires_at"]
             is_expired = exp is not None and exp <= ts
             if is_expired:
                 if r.get("refresh_error"):
                     problem = (
-                        f"integration {r['integration_name']!r} credential has expired and automatic refresh failed "
+                        f"integration {integ['name']!r} credential has expired and automatic refresh failed "
                         f"({r['refresh_error']}); reconnect it in Settings → Integrations"
                     )
                 elif r.get("refresh_token"):
                     problem = (
-                        f"integration {r['integration_name']!r} access token has expired "
+                        f"integration {integ['name']!r} access token has expired "
                         "and will refresh automatically on the next run"
                     )
                 else:
                     problem = (
-                        f"integration {r['integration_name']!r} credential has expired; "
+                        f"integration {integ['name']!r} credential has expired; "
                         "reconnect it in Settings → Integrations"
                     )
                 out.append(
                     {
-                        "name": r["env_var"],
+                        "name": integ["env_var"],
                         "value": None,
                         "secret": True,
                         "readable": False,
                         "expired": True,
                         "source": "hub",
                         "restricted": True,
-                        "integration": r["id"],
+                        "integration": integ["id"],
                         "updated_at": r["connected_at"],
                         "updated_by": r["connected_by"],
                         "problem": problem,
@@ -552,12 +681,12 @@ class IntegrationStore(HubRecordStore):
                 continue
 
             entry: dict[str, Any] = {
-                "name": r["env_var"],
+                "name": integ["env_var"],
                 "secret": True,
                 "readable": True,
                 "source": "hub",
                 "restricted": True,
-                "integration": r["id"],
+                "integration": integ["id"],
                 "updated_at": r["connected_at"],
                 "updated_by": r["connected_by"],
             }
@@ -577,20 +706,25 @@ class IntegrationStore(HubRecordStore):
 
     def refresh_expiring(self, project: str, keyring: envvars.Keyring, *, now: float | None = None) -> None:
         """Refresh any connected OAuth integration on ``project`` that expires
-        within ``REFRESH_SKEW`` seconds and has a ``refresh_token``."""
+        within its configured ``refresh_skew`` (default ``REFRESH_SKEW``) and has a ``refresh_token``."""
+        catalog = self._catalog()
         rows = self._q(
-            "select i.id, i.config, i.secret, p.refresh_token, p.expires_at "
-            "from project_integrations p "
-            "join hub_integrations i on i.scope=p.scope and i.id=p.integration "
-            "where p.scope=? and p.project=? and i.mode='oauth' and p.refresh_token is not null",
+            "select integration, refresh_token, expires_at "
+            "from project_integrations "
+            "where scope=? and project=? and refresh_token is not null",
             (self.scope, project),
         )
         ts = time.time() if now is None else now
         for r in rows:
-            exp = r["expires_at"]
-            if exp is None or exp - ts > REFRESH_SKEW:
+            iid = r["integration"]
+            integ = catalog.get(iid)
+            if integ is None or integ["mode"] != "oauth":
                 continue
-            iid = r["id"]
+            cfg = integ["config"]
+            skew = float(cfg.get("refresh_skew", REFRESH_SKEW))
+            exp = r["expires_at"]
+            if exp is None or exp - ts > skew:
+                continue
             with self._refresh_lock(project, iid):
                 check_ts = time.time() if now is None else now
                 cur_rows = self._q(
@@ -601,21 +735,18 @@ class IntegrationStore(HubRecordStore):
                 if not cur_rows:
                     continue
                 cur = cur_rows[0]
-                if cur["expires_at"] is None or cur["expires_at"] - check_ts > REFRESH_SKEW or not cur["refresh_token"]:
+                if cur["expires_at"] is None or cur["expires_at"] - check_ts > skew or not cur["refresh_token"]:
                     continue
                 try:
                     refresh_tok = keyring.open(cur["refresh_token"])
                 except envvars.SecretsKeyError:
                     self._record_refresh_failure(iid, project, "stored refresh token could not be decrypted", check_ts)
                     continue
-                cfg = json.loads(r["config"]) if isinstance(r["config"], str) else (r["config"] or {})
-                client_secret: str | None = None
-                if r["secret"]:
-                    try:
-                        client_secret = keyring.open(r["secret"])
-                    except envvars.SecretsKeyError:
-                        self._record_refresh_failure(iid, project, "integration client secret could not be decrypted", check_ts)
-                        continue
+                try:
+                    client_secret = self._client_secret_of(integ, keyring)
+                except envvars.SecretsKeyError:
+                    self._record_refresh_failure(iid, project, "integration client secret could not be decrypted", check_ts)
+                    continue
                 refreshed, fail_reason = _exchange_refresh_token_with_reason(cfg, client_secret, refresh_tok, now=now)
                 if refreshed is None:
                     self._record_refresh_failure(iid, project, fail_reason or "OAuth token refresh failed", check_ts)
@@ -847,18 +978,16 @@ class IntegrationStore(HubRecordStore):
             return {"ok": False, "integration": iid, "project": flow.project, "state": state, "error": "Integration no longer exists."}
 
         cfg = integ["config"]
-        client_secret: str | None = None
-        if integ["secret"]:
-            try:
-                client_secret = keyring.open(integ["secret"])
-            except envvars.SecretsKeyError as e:
-                return {
-                    "ok": False,
-                    "integration": iid,
-                    "project": flow.project,
-                    "state": state,
-                    "error": f"Could not decrypt client secret: {e}",
-                }
+        try:
+            client_secret = self._client_secret_of(integ, keyring)
+        except envvars.SecretsKeyError as e:
+            return {
+                "ok": False,
+                "integration": iid,
+                "project": flow.project,
+                "state": state,
+                "error": f"Could not decrypt client secret: {e}",
+            }
 
         try:
             tok_data = await _exchange_auth_code(cfg, client_secret, code, flow.redirect_uri, flow.verifier)
@@ -913,13 +1042,15 @@ def _token_request_parts(
 ) -> tuple[dict[str, str], dict[str, str]]:
     headers = {"Accept": "application/json"}
     data = dict(form)
-    data["client_id"] = cfg["client_id"]
     if client_secret:
         if cfg.get("token_auth_method", "basic") == "basic":
             pair = f"{quote(cfg['client_id'], safe='')}:{quote(client_secret, safe='')}"
             headers["Authorization"] = "Basic " + base64.b64encode(pair.encode()).decode("ascii")
         else:
+            data["client_id"] = cfg["client_id"]
             data["client_secret"] = client_secret
+    else:
+        data["client_id"] = cfg["client_id"]
     return headers, data
 
 
@@ -934,7 +1065,12 @@ def _parse_token_response(r: httpx.Response, *, include_detail: bool) -> tuple[d
                 if include_detail:
                     detail = str(body.get("error_description") or body.get("error") or body.get("detail") or "")[:160]
                 elif isinstance(body.get("error"), str):
-                    detail = body["error"].strip()[:64]
+                    err_code = body["error"].strip()[:64]
+                    desc = body.get("error_description")
+                    if isinstance(desc, str) and "invalid_grant" in desc and err_code != "invalid_grant":
+                        detail = "invalid_grant"
+                    else:
+                        detail = err_code
         except ValueError:
             if include_detail:
                 detail = r.text[:160]

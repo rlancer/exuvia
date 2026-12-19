@@ -282,10 +282,11 @@ def _packages() -> list[dict[str, Any]]:
 
 
 def _hosting() -> list[dict[str, Any]]:
-    from . import hosting, transfer
+    from . import hosting, integrations, transfer
 
     home = hosting.home()
     acts = hosting.actions()
+    host_integs = list(integrations.env_integrations().values())
     return [
         _item("Sharing", "EXUVIA_SHARING", "on" if hosting.sharing_enabled() else "off: every project is everyone's",
               note="Off for a hub of one person's projects, with nobody to share with."),
@@ -299,6 +300,8 @@ def _hosting() -> list[dict[str, Any]]:
         _item("Link back to the host app", "EXUVIA_HOME_URL", f"{home.label}: {shown_url(home.url)}" if home else "none"),
         _item("Host actions", "EXUVIA_ACTIONS", ", ".join(a.label for a in acts) if acts else "none",
               note="Links the host app adds to each project's top bar."),
+        _item("Host integrations", integrations.ENV, ", ".join(f"{i['name']} ({i['id']})" for i in host_integs) if host_integs else "none",
+              note="OAuth 2.0 integrations provided by the host for all projects."),
     ]
 
 
