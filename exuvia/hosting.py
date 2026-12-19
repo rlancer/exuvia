@@ -214,6 +214,37 @@ def handoff_action(label: str) -> Link | None:
     return None
 
 
+MAX_ACCOUNT_LINKS = 8
+
+
+def account_links() -> list[Link]:
+    """``EXUVIA_ACCOUNT_LINKS``: a JSON list of ``{"label", "url", "description"?}``
+    links the host adds to the signed-in person's profile menu."""
+    raw = _env("EXUVIA_ACCOUNT_LINKS")
+    if not raw:
+        return []
+    try:
+        items = json.loads(raw)
+    except ValueError as e:
+        raise SystemExit(f"EXUVIA_ACCOUNT_LINKS is not JSON: {e}") from e
+    if not isinstance(items, list) or len(items) > MAX_ACCOUNT_LINKS:
+        raise SystemExit(f"EXUVIA_ACCOUNT_LINKS must be a list of at most {MAX_ACCOUNT_LINKS} links")
+    out: list[Link] = []
+    for i, item in enumerate(items):
+        if not isinstance(item, dict) or not isinstance(item.get("label"), str) or not isinstance(item.get("url"), str):
+            raise SystemExit(f"EXUVIA_ACCOUNT_LINKS[{i}] needs a label and a url (strings)")
+        label = item["label"].strip()
+        if not label or len(label) > MAX_LABEL:
+            raise SystemExit(f"EXUVIA_ACCOUNT_LINKS[{i}]: the label must be 1 to {MAX_LABEL} characters")
+        url = item["url"].strip()
+        _web_url(f"EXUVIA_ACCOUNT_LINKS[{i}]", url)
+        description = item.get("description")
+        if description is not None and not isinstance(description, str):
+            raise SystemExit(f"EXUVIA_ACCOUNT_LINKS[{i}]: the description must be a string")
+        out.append(Link(label=label, url=url, description=(description or "").strip() or None))
+    return out
+
+
 def check() -> None:
     """Read every setting once, so a bad one stops the server as it starts."""
     from . import delegation, integrations
@@ -223,8 +254,10 @@ def check() -> None:
     generated_ids()
     home()
     actions()
+    account_links()
     delegation.check()
     integrations.env_integrations()
+    integrations.env_plugins()
 
 
 def _link_dict(link: Link, *, hub_mode: bool = True) -> dict[str, Any]:
@@ -240,12 +273,13 @@ def _link_dict(link: Link, *, hub_mode: bool = True) -> dict[str, Any]:
 
 
 def described(*, hub_mode: bool = True) -> dict[str, Any]:
-    """What the UI needs, for ``GET /api/me``: ``home`` (or null), ``actions``
-    and ``project_ids`` (``chosen`` or ``generated``)."""
+    """What the UI needs, for ``GET /api/me``: ``home`` (or null), ``actions``,
+    ``account_links`` and ``project_ids`` (``chosen`` or ``generated``)."""
     link = home()
     return {
         "home": _link_dict(link, hub_mode=hub_mode) if link else None,
         "actions": [_link_dict(a, hub_mode=hub_mode) for a in actions()],
+        "account_links": [_link_dict(a, hub_mode=hub_mode) for a in account_links()],
         "project_ids": "generated" if generated_ids() else "chosen",
     }
 

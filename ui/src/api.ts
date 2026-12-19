@@ -1198,10 +1198,11 @@ export interface HostLink {
   };
 }
 
-/** `GET /api/me`'s `host`: set by the server's EXUVIA_HOME_URL, EXUVIA_ACTIONS and EXUVIA_PROJECT_IDS. */
+/** `GET /api/me`'s `host`: set by the server's EXUVIA_HOME_URL, EXUVIA_ACTIONS, EXUVIA_ACCOUNT_LINKS and EXUVIA_PROJECT_IDS. */
 export interface HostInfo {
   home: HostLink | null;
   actions: HostLink[];
+  account_links?: HostLink[];
   /** `generated`: the server picks a new project's id, so the dialogs ask for a name only. */
   project_ids: "chosen" | "generated";
 }

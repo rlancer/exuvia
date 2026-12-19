@@ -11,7 +11,16 @@ from exuvia.db import close_shared
 from exuvia.server import create_hub_app
 
 ALICE = {"X-Forwarded-User": "alice", "X-Forwarded-Email": "alice@example.com"}
-HOSTING = ("EXUVIA_SHARING", "EXUVIA_TOKENS", "EXUVIA_HOME_URL", "EXUVIA_HOME_LABEL", "EXUVIA_ACTIONS", "EXUVIA_PROJECT_IDS")
+HOSTING = (
+    "EXUVIA_SHARING",
+    "EXUVIA_TOKENS",
+    "EXUVIA_HOME_URL",
+    "EXUVIA_HOME_LABEL",
+    "EXUVIA_ACTIONS",
+    "EXUVIA_ACCOUNT_LINKS",
+    "EXUVIA_PLUGINS",
+    "EXUVIA_PROJECT_IDS",
+)
 
 
 @pytest.fixture(autouse=True)
@@ -31,6 +40,10 @@ def hosted(monkeypatch):
     monkeypatch.setenv("EXUVIA_HOME_URL", "https://app.example/")
     monkeypatch.setenv("EXUVIA_HOME_LABEL", "App")
     monkeypatch.setenv("EXUVIA_ACTIONS", '[{"label": "Post", "url": "https://app.example/w/{project}/post?p={params}"}]')
+    monkeypatch.setenv(
+        "EXUVIA_ACCOUNT_LINKS",
+        '[{"label": "Connections", "url": "https://app.example/account/connections", "description": "Linked brokerages"}]',
+    )
     monkeypatch.setenv("EXUVIA_PROJECT_IDS", "generated")
 
 
@@ -38,7 +51,7 @@ def test_a_hub_says_nothing_of_a_host_by_default(tmp_path):
     with TestClient(create_hub_app(tmp_path / "hub")) as hub:
         me = hub.get("/api/me", headers=ALICE).json()
         assert me["tokens"] is True
-        assert me["host"] == {"home": None, "actions": [], "project_ids": "chosen"}
+        assert me["host"] == {"home": None, "actions": [], "account_links": [], "project_ids": "chosen"}
         assert hub.get("/api/projects", headers=ALICE).json()["sharing"] is not None
 
 
@@ -50,6 +63,9 @@ def test_a_hosted_hub(tmp_path, monkeypatch):
         assert me["host"] == {
             "home": {"label": "App", "url": "https://app.example/", "description": None},
             "actions": [{"label": "Post", "url": "https://app.example/w/{project}/post?p={params}", "description": None}],
+            "account_links": [
+                {"label": "Connections", "url": "https://app.example/account/connections", "description": "Linked brokerages"}
+            ],
             "project_ids": "generated",
         }
 
@@ -104,6 +120,11 @@ def test_turning_tokens_off_shuts_out_the_ones_already_made(tmp_path, monkeypatc
         ("EXUVIA_ACTIONS", '[{"label": "", "url": "https://a.example/"}]', "the label must be"),
         ("EXUVIA_ACTIONS", '[{"label": "x", "url": "{project}"}]', "not an http(s) URL"),
         ("EXUVIA_ACTIONS", '[{"label": "x", "url": "https://a.example/", "description": 3}]', "description must be a string"),
+        ("EXUVIA_ACCOUNT_LINKS", "{", "not JSON"),
+        ("EXUVIA_ACCOUNT_LINKS", '{"label": "x"}', "must be a list"),
+        ("EXUVIA_ACCOUNT_LINKS", '[{"label": "x", "url": "javascript:alert(1)"}]', "not an http(s) URL"),
+        ("EXUVIA_PLUGINS", "{", "not valid JSON"),
+        ("EXUVIA_PLUGINS", '[{"id": "bad"}]', "EXUVIA_PLUGINS[0]"),
     ],
 )
 def test_a_bad_setting_stops_the_server(tmp_path, monkeypatch, name, value, error):
@@ -134,3 +155,40 @@ def test_the_admin_page_reports_the_settings(tmp_path, monkeypatch):
     assert values["EXUVIA_TOKENS"] == "off"
     assert values["EXUVIA_HOME_URL"] == "App: https://app.example/"
     assert values["EXUVIA_ACTIONS"] == "Post"
+    assert values["EXUVIA_ACCOUNT_LINKS"] == "Connections"
+
+
+def test_wildcard_admins_and_host_plugin_override(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.setenv("EXUVIA_ADMINS", "*")
+    monkeypatch.setenv(
+        "EXUVIA_PLUGINS",
+        json.dumps(
+            [
+                {
+                    "schema_version": 1,
+                    "id": "moomoo",
+                    "name": "Moomoo (Gateway)",
+                    "env_var": "MOOMOO_ACCESS_TOKEN",
+                    "config": {
+                        "authorize_url": "https://webapi.moomoo.com/oauth2/authorize/confirm",
+                        "token_url": "http://moomoo.internal/oauth2/token",
+                        "registration_url": "http://moomoo.internal/oauth2/register",
+                        "scopes": "quote:read trade:read",
+                        "env": {"MOOMOO_API": "http://moomoo.internal"},
+                    },
+                }
+            ]
+        ),
+    )
+    with TestClient(create_hub_app(tmp_path / "hub")) as hub:
+        me = hub.get("/api/me", headers=ALICE).json()
+        assert me["user"]["role"] == "admin"
+        plugins_res = hub.get("/api/admin/integrations/plugins", headers=ALICE)
+        assert plugins_res.status_code == 200
+        moomoo = next(p for p in plugins_res.json() if p["id"] == "moomoo")
+        assert moomoo["name"] == "Moomoo (Gateway)"
+        assert moomoo["source"] == "host"
+        assert moomoo["config"]["token_url"] == "http://moomoo.internal/oauth2/token"
+        assert moomoo["config"]["env"] == {"MOOMOO_API": "http://moomoo.internal"}
