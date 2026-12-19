@@ -38,6 +38,7 @@ table has a node's name.
 from __future__ import annotations
 
 import importlib
+import importlib.metadata
 import os
 import re
 from typing import Any
@@ -138,10 +139,40 @@ def statement(alias: str, source: str, env: dict[str, str] | None = None) -> str
     return f'ATTACH {literal} AS "{alias}" ({options})'
 
 
+CONNECTOR_ENTRY_POINT_GROUP = "exuvia.connectors"
+
+
 def load(name: str) -> Connector:
     """The connector a source names. A ``lib.`` module is imported from the
-    project, which must be on ``sys.path``."""
-    module = importlib.import_module(name if "." in name else f"exuvia.connectors.{name}")
+    project, which must be on ``sys.path``; a bare name looks up
+    ``exuvia.connectors.<name>`` and then installed ``exuvia.connectors``
+    package entry points."""
+    if "." in name:
+        module = importlib.import_module(name)
+        found = getattr(module, "CONNECTOR", None)
+        if found is None or not callable(getattr(found, "attach", None)):
+            raise AttachError(f"{module.__name__} is not a connector: it defines no CONNECTOR with an attach() method")
+        return found
+    try:
+        module = importlib.import_module(f"exuvia.connectors.{name}")
+    except ModuleNotFoundError as exc:
+        if exc.name not in (f"exuvia.connectors.{name}", "exuvia.connectors"):
+            raise
+        eps = [ep for ep in importlib.metadata.entry_points(group=CONNECTOR_ENTRY_POINT_GROUP) if ep.name == name]
+        if not eps:
+            raise
+        loaded = eps[0].load()
+        if isinstance(loaded, type) and issubclass(loaded, Connector):
+            found = loaded()
+        elif callable(getattr(loaded, "attach", None)):
+            found = loaded
+        else:
+            found = getattr(loaded, "CONNECTOR", None)
+        if found is None or not callable(getattr(found, "attach", None)):
+            raise AttachError(
+                f"connector entry point {name!r} does not provide a Connector instance or CONNECTOR with an attach() method"
+            ) from None
+        return found
     found = getattr(module, "CONNECTOR", None)
     if found is None or not callable(getattr(found, "attach", None)):
         raise AttachError(f"{module.__name__} is not a connector: it defines no CONNECTOR with an attach() method")

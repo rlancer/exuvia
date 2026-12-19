@@ -4488,18 +4488,37 @@ Packages and Environment) and let project nodes fetch data on their behalf:
   provider logins, keep credentials in a host gateway linked via
   `EXUVIA_ACTIONS` and verify runs with hub-signed run identity assertions
   below.
+- **Installable integration plugins (manifests & RFC 7591):** Hub admins can
+  install reusable integration plugins from **Admin → Integrations → Install
+  plugin** (`GET /api/admin/integrations/plugins`,
+  `POST /api/admin/integrations/preview`, `POST /api/admin/integrations/install`)
+  or share any configured integration with **Copy manifest**
+  (`GET /api/admin/integrations/{id}/manifest`, which strips `client_id` and
+  `client_secret`). A manifest is a secret-free JSON object with
+  `schema_version: 1`, `id`, `name`, `env_var`, and `config` (including optional
+  non-secret companion variables in `config.env`, `config.spec` /
+  `config.spec_url`, `config.setup_notes`, `config.packages`, and an optional
+  RFC 7591 `config.registration_url`). When `config.registration_url` is set and
+  no `client_id` is supplied, Exuvia automatically registers an OAuth client for
+  the hub's callback URL on install. Exuvia bundles a read-only **Moomoo**
+  OpenAPI plugin (`exuvia/plugins/moomoo.json`, OAuth 2.1 + PKCE with automatic
+  RFC 7591 registration, `MOOMOO_ACCESS_TOKEN` + `MOOMOO_API`) and discovers
+  third-party Python packages exposing `exuvia.integrations` (manifests) or
+  `exuvia.connectors` (SQL `-- attach:` connectors) entry points.
 - **Host-provided integrations (`EXUVIA_INTEGRATIONS`):** A host app running
   Exuvia hubs for its users can also declare OAuth 2.0 integrations in the
   `EXUVIA_INTEGRATIONS` environment variable as a JSON array of
   `{"id", "name", "env_var", "config", "description"?, "client_secret"?}`
   objects (with optional `${EXUVIA_*}` expansion in `client_secret`, optional
-  `config.refresh_skew` in seconds, and optional `config.spec` inline OpenAPI /
-  JSON descriptor or `config.spec_url` fetched on demand by the read-only
-  `describe_integration` agent/MCP tool (`project` optional on a hub) and
-  `GET /api/integrations/{id}/spec` or `GET /api/projects/{project}/integrations/{id}/spec`).
-  Host-provided integrations appear in every project's **Settings → Integrations**
-  panel (marked read-only in Admin) so project editors connect their own accounts
-  per project without manual Admin setup per hub.
+  `config.env` non-secret companion variables exposed alongside the token when
+  connected, optional `config.refresh_skew` in seconds, and optional
+  `config.spec` inline OpenAPI / JSON descriptor or `config.spec_url` fetched on
+  demand by the read-only `describe_integration` agent/MCP tool (`project`
+  optional on a hub) and `GET /api/integrations/{id}/spec` or
+  `GET /api/projects/{project}/integrations/{id}/spec`). Host-provided
+  integrations appear in every project's **Settings → Integrations** panel
+  (marked read-only in Admin) so project editors connect their own accounts per
+  project without manual Admin setup per hub.
 - **Encrypted per-project secrets and expiry handling.** Stored tokens are
   sealed with the hub keyring, exposed to the project's nodes and schedules as
   `os.environ[<env_var>]`, automatically redacted as `***` in logs and errors,
