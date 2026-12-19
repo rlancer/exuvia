@@ -127,46 +127,70 @@ function AntigravityPanel(props: { setup: AntigravitySetup; hasToken: boolean; p
 }
 
 /**
- * Claude Code (cloud) tab: claude.ai/code reads a project's committed
+ * Claude Code tab: switch between Local (a terminal on your computer) and
+ * Cloud (claude.ai/code). Cloud sessions read a project's committed
  * `.mcp.json`, never a user-scope server from someone's own machine, so the
  * token goes in the cloud environment's variables, not the file.
  */
-function ClaudeCloudPanel(props: { setup: ClaudeCloudSetup; hasToken: boolean; personal: boolean }) {
-  const { setup } = props;
+function ClaudePanel(props: { local: string; cloud: ClaudeCloudSetup; hasToken: boolean; personal: boolean }) {
+  const [mode, setMode] = useState<"local" | "cloud">("local");
+  const setup = props.cloud;
   return (
-    <VStack gap={2}>
-      <Note>
-        Cloud sessions don&apos;t see servers added with <InlineCode>claude mcp add</InlineCode> on your computer. Commit this as{" "}
-        <InlineCode>.mcp.json</InlineCode> at the top of the repo:
-      </Note>
-      <Code text={setup.mcpJson} />
-      <Note>Or run this in the repo to write or merge it:</Note>
-      <Code text={setup.command} />
-      {setup.envVar && (
-        <>
+    <VStack gap={3}>
+      <SegmentedControl
+        size="sm"
+        layout="fill"
+        label="Claude Code environment"
+        value={mode}
+        onChange={(v) => setMode(v === "cloud" ? "cloud" : "local")}
+      >
+        <SegmentedControlItem value="local" label="Local (terminal)" />
+        <SegmentedControlItem value="cloud" label="Cloud (claude.ai/code)" />
+      </SegmentedControl>
+      {mode === "local" ? (
+        <VStack gap={2}>
+          <Code text={props.local} />
           <Note>
-            In claude.ai/code, open the environment menu, choose{" "}
-            <Text type="inherit" weight="semibold" color="primary">
-              Edit
-            </Text>
-            , and add this environment variable:
+            Run this in a terminal. The tools are there from your next session.
+            {props.personal && " Your token is in it: keep it to yourself, and don't commit it."}
           </Note>
-          <List hasDividers edge="flush">
-            <SecretField label="Name" value={setup.envVar.name} />
-            <SecretField label="Value" value={setup.envVar.value} copyable={props.hasToken} />
-          </List>
+        </VStack>
+      ) : (
+        <VStack gap={2}>
           <Note>
-            {props.personal
-              ? "Anyone who uses the environment, and commands run in its sessions, can read it: best with a token just for cloud sessions (name it e.g. Claude Code cloud), so you can revoke it on its own."
-              : "Anyone who uses the environment, and commands run in its sessions, can read it."}
+            Cloud sessions don&apos;t see servers added with <InlineCode>claude mcp add</InlineCode> on your computer. Commit this as{" "}
+            <InlineCode>.mcp.json</InlineCode> at the top of the repo:
           </Note>
-        </>
+          <Code text={setup.mcpJson} />
+          <Note>Or run this in the repo to write or merge it:</Note>
+          <Code text={setup.command} />
+          {setup.envVar && (
+            <>
+              <Note>
+                In claude.ai/code, open the environment menu, choose{" "}
+                <Text type="inherit" weight="semibold" color="primary">
+                  Edit
+                </Text>
+                , and add this environment variable:
+              </Note>
+              <List hasDividers edge="flush">
+                <SecretField label="Name" value={setup.envVar.name} />
+                <SecretField label="Value" value={setup.envVar.value} copyable={props.hasToken} />
+              </List>
+              <Note>
+                {props.personal
+                  ? "Anyone who uses the environment, and commands run in its sessions, can read it: best with a token just for cloud sessions (name it e.g. Claude Code cloud), so you can revoke it on its own."
+                  : "Anyone who uses the environment, and commands run in its sessions, can read it."}
+              </Note>
+            </>
+          )}
+          <Note>
+            To use it without being asked, add this to <InlineCode>.claude/settings.json</InlineCode> and commit that too:
+          </Note>
+          <Code text={setup.settings} />
+          <Note>Then start a new session: Claude Code reads MCP servers when a session starts.</Note>
+        </VStack>
       )}
-      <Note>
-        To use it without being asked, add this to <InlineCode>.claude/settings.json</InlineCode> and commit that too:
-      </Note>
-      <Code text={setup.settings} />
-      <Note>Then start a new session: Claude Code reads MCP servers when a session starts.</Note>
     </VStack>
   );
 }
@@ -233,8 +257,8 @@ export function ConnectDialog(props: { auth?: boolean; onClose: () => void }) {
             <VStack gap={2} id={panel} role="tabpanel" aria-label={current.label}>
               {client === "antigravity" ? (
                 <AntigravityPanel setup={setup.antigravity} hasToken={!!made} personal={personal} />
-              ) : client === "claudeCloud" ? (
-                <ClaudeCloudPanel setup={setup.claudeCloud} hasToken={!!made} personal={personal} />
+              ) : client === "claude" ? (
+                <ClaudePanel local={setup.claude} cloud={setup.claudeCloud} hasToken={!!made} personal={personal} />
               ) : (
                 <>
                   {client === "codex" && setup.codexToken && (

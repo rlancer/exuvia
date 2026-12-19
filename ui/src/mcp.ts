@@ -25,12 +25,11 @@
  * Code when a session starts (`${EXUVIA_API_TOKEN:-}`), whichever token the
  * hub takes. `exuvia setup claude --cloud` writes the same file.
  */
-export type ConnectClient = "prompt" | "claude" | "claudeCloud" | "codex" | "antigravity" | "json";
+export type ConnectClient = "prompt" | "claude" | "codex" | "antigravity" | "json";
 
 export const CONNECT_CLIENTS: { id: ConnectClient; label: string; hint: string }[] = [
   { id: "prompt", label: "Ask your agent", hint: "Paste this into Claude Code, Cursor, Codex, Grok or any coding agent with a terminal: it adds the server itself." },
-  { id: "claude", label: "Claude Code", hint: "Run this in a terminal. The tools are there from your next session." },
-  { id: "claudeCloud", label: "Claude Code (cloud)", hint: "For claude.ai/code: commit .mcp.json to the repo, and set the token in the cloud environment." },
+  { id: "claude", label: "Claude Code", hint: "Run this in a terminal for Claude Code on your computer, or set up a repo for cloud sessions on claude.ai/code." },
   { id: "codex", label: "Codex", hint: "Run this in a terminal. The tools are there from your next session." },
   { id: "antigravity", label: "Antigravity", hint: "Use local MCP config for App / CLI / IDE, or a Network secret and repo skill for Remote Agents." },
   { id: "json", label: "JSON config", hint: "Add this under mcpServers in your client's MCP config (Cursor, a project's .mcp.json, ...)." },
