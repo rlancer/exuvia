@@ -990,13 +990,35 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "them in the workbench's Settings tab (Environment), on the group's page or (admins) on the hub's "
             "page; you cannot set them. Check here for the name of an API key or setting before writing a node "
             "that reads one. When configured on the hub, also includes `integrations` (each with `id`, `name`, "
-            "`description`, `mode`, `env_var`, `connected`, and when connected: `account`, `auto_refreshes`, "
-            "`expired`, `refresh_error`, `needs_reconnect`; connected ones populate `os.environ[<env_var>]`, "
-            "and unconnected or expired ones are connected by a project editor in Settings → Integrations) "
+            "`description`, `mode`, `env_var`, `connected`, `has_spec` when an API descriptor is available, and when "
+            "connected: `account`, `auto_refreshes`, `expired`, `refresh_error`, `needs_reconnect`; connected ones "
+            "populate `os.environ[<env_var>]`, call `describe_integration` for endpoints/schemas when `has_spec` is "
+            "true, and unconnected or expired ones are connected by a project editor in Settings → Integrations) "
             "and `run_identity_audiences` (for `exuvia.identity_token(audience)`). For hub-managed database "
             "connections and restricted secrets (including ones not yet granted to this project), call list_resources."
         ),
         "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "describe_integration",
+        "read_only": True,
+        "handler": "_tool_describe_integration",
+        "description": (
+            "Return a hub integration's API descriptor / OpenAPI spec (endpoints, query parameters, response schemas, "
+            "and usage notes) along with its connection status for this project. Call this before writing code against "
+            "a hub integration listed in guide or list_env (especially when `has_spec: true`). Never returns tokens or secrets."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": "Integration id from guide or list_env (e.g. 'acme').",
+                },
+            },
+            "required": ["id"],
+            "additionalProperties": False,
+        },
     },
     {
         "name": "request_secret",
@@ -2250,6 +2272,7 @@ class Agent:
                         "mode": it["mode"],
                         "env_var": it["env_var"],
                         "connected": it["connected"],
+                        **({"has_spec": True} if it.get("has_spec") else {}),
                         **({"account": it["account"]} if it.get("account") else {}),
                         **({"auto_refreshes": True} if it["connected"] and it.get("has_refresh_token") else {}),
                         **({"expired": True} if it.get("expired") else {}),
@@ -2258,6 +2281,18 @@ class Agent:
                     }
                     for it in integs
                 ]
+        return True, json.dumps(payload), {}
+
+    async def _tool_describe_integration(
+        self, name: str, args: dict[str, Any], origin: str
+    ) -> tuple[bool, str, dict[str, Any]]:
+        ws = self.ws
+        if ws.integrations is None or not ws.project_id:
+            return False, "No hub integrations are configured on this server.", {}
+        try:
+            payload = await ws.integrations.describe_integration(str(args.get("id") or ""), ws.project_id)
+        except (KeyError, ValueError) as e:
+            return False, str(e.args[0] if e.args else e), {}
         return True, json.dumps(payload), {}
 
     def _tool_request_secret(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
@@ -2768,8 +2803,9 @@ class Agent:
             else:
                 status = "not connected"
             desc = f" — {it['description']}" if it.get("description") else ""
+            spec_hint = f" (call `describe_integration(id={it['id']!r})` for API endpoints and schemas)" if it.get("has_spec") else ""
             lines.append(
-                f"- `{it['id']}` ({it['name']}, {it['mode']}): populates `os.environ[{it['env_var']!r}]` ({status}){desc}"
+                f"- `{it['id']}` ({it['name']}, {it['mode']}): populates `os.environ[{it['env_var']!r}]` ({status}){desc}{spec_hint}"
             )
         return (
             "\n\n## Hub integrations\n"

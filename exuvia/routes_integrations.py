@@ -119,6 +119,16 @@ def integration_routes(app: FastAPI, hub: Any, require: Callable, require_admin:
         require(project, "editor")
         return store.project_list(project, _request_origin(request))
 
+    @app.get(proj_base + "/{iid}/spec")
+    async def project_spec(project: str, iid: str, request: Request) -> dict[str, Any]:
+        require(project, "viewer")
+        try:
+            return await store.describe_integration(iid, project, origin=_request_origin(request))
+        except KeyError as e:
+            raise HTTPException(404, str(e.args[0])) from e
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
     @app.post(proj_base + "/{iid}/start")
     def project_start(project: str, iid: str, request: Request) -> dict[str, Any]:
         require(project, "editor")
