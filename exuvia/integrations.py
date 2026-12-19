@@ -521,6 +521,22 @@ class IntegrationStore(HubRecordStore):
         self._drop_refresh_locks(iid=iid)
 
     # -- Project connections -------------------------------------------------
+    def connected_by_project(self) -> tuple[bool, dict[str, list[str]]]:
+        """``(has_catalog, {project_id: [integration_id, ...]})`` for active
+        hub integrations with a connection, in one query (sorted ids)."""
+        catalog = self._catalog()
+        if not catalog:
+            return False, {}
+        by_proj: dict[str, list[str]] = {}
+        for r in self._q(
+            "select project, integration from project_integrations "
+            "where scope=? and connected_at is not null order by project, integration",
+            (self.scope,),
+        ):
+            if r["integration"] in catalog:
+                by_proj.setdefault(r["project"], []).append(r["integration"])
+        return True, by_proj
+
     def project_list(self, project: str, origin: str = "", *, now: float | None = None) -> list[dict[str, Any]]:
         catalog = sorted(self._catalog().values(), key=lambda r: (r["name"].lower(), r["id"]))
         conns = {
@@ -648,15 +664,33 @@ class IntegrationStore(HubRecordStore):
             exp = r["expires_at"]
             is_expired = exp is not None and exp <= ts
             if is_expired:
+                if r.get("refresh_token") and not r.get("refresh_error"):
+                    entry: dict[str, Any] = {
+                        "name": integ["env_var"],
+                        "value": None,
+                        "secret": True,
+                        "readable": True,
+                        "auto_refresh": True,
+                        "source": "hub",
+                        "restricted": True,
+                        "integration": integ["id"],
+                        "updated_at": r["connected_at"],
+                        "updated_by": r["connected_by"],
+                        "problem": (
+                            f"integration {integ['name']!r} access token has expired "
+                            "and will refresh automatically on the next run"
+                        ),
+                    }
+                    try:
+                        keyring.open(r["refresh_token"])
+                    except envvars.SecretsKeyError as e:
+                        entry.update(readable=False, auto_refresh=False, problem=str(e))
+                    out.append(entry)
+                    continue
                 if r.get("refresh_error"):
                     problem = (
                         f"integration {integ['name']!r} credential has expired and automatic refresh failed "
                         f"({r['refresh_error']}); reconnect it in Settings → Integrations"
-                    )
-                elif r.get("refresh_token"):
-                    problem = (
-                        f"integration {integ['name']!r} access token has expired "
-                        "and will refresh automatically on the next run"
                     )
                 else:
                     problem = (

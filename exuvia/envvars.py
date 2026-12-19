@@ -127,7 +127,7 @@ def public(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def run_env(rows: Iterable[dict[str, Any]]) -> dict[str, str]:
     """The variables a run sets, name to value (not the unreadable ones)."""
-    return {r["name"]: r["value"] for r in rows if r.get("readable", True)}
+    return {r["name"]: r["value"] for r in rows if r.get("readable", True) and r.get("value") is not None}
 
 
 # -- encryption ---------------------------------------------------------------

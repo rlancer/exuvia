@@ -615,6 +615,8 @@ def test_agent_guide_and_list_env_surface_run_identity_and_integrations(monkeypa
         env_off = json.loads(client.post("/p/p/api/tools/list_env", json={}, headers=alice_h).json()["text"])
         assert "run_identity_audiences" not in env_off
         assert "integrations" not in env_off
+        projects_off = client.get("/api/projects", headers=alice_h).json()["projects"]
+        assert all("integrations" not in p for p in projects_off)
 
     # 2. Both enabled: guide and list_env surface configured audiences and integrations without leaking secrets.
     monkeypatch.setenv("EXUVIA_RUN_IDENTITY_AUDIENCES", f"{AUD_A},{AUD_B}")
@@ -622,6 +624,7 @@ def test_agent_guide_and_list_env_surface_run_identity_and_integrations(monkeypa
     monkeypatch.setenv("EXUVIA_RUN_IDENTITY_TTL", "120")
     with TestClient(create_hub_app(tmp_path / "hub_on")) as client:
         assert client.post("/api/projects", json={"id": "p", "name": "P"}, headers=alice_h).status_code == 200
+        assert client.post("/api/projects", json={"id": "p2", "name": "P2"}, headers=alice_h).status_code == 200
 
         # Seed two OAuth 2.0 integrations (one auto-refreshing, one short-lived) via Admin Integrations API.
         r1 = client.post(
@@ -681,7 +684,14 @@ def test_agent_guide_and_list_env_surface_run_identity_and_integrations(monkeypa
         assert env_before["run_identity_audiences"] == [AUD_A, AUD_B]
         by_id = {it["id"]: it for it in env_before["integrations"]}
         assert by_id["acme-oauth"]["env_var"] == "ACME_OAUTH_TOKEN" and by_id["acme-oauth"]["connected"] is False
+        assert by_id["acme-oauth"]["description"] == "Connect Acme Vault via OAuth 2.0"
         assert by_id["acme-short"]["env_var"] == "ACME_SHORT_TOKEN" and by_id["acme-short"]["connected"] is False
+        assert by_id["acme-short"]["description"] == "Short-lived OAuth connection"
+
+        # Before connecting: /api/projects shows empty integrations lists when hub has a catalog.
+        projects_before = {p["id"]: p for p in client.get("/api/projects", headers=alice_h).json()["projects"]}
+        assert projects_before["p"]["integrations"] == []
+        assert projects_before["p2"]["integrations"] == []
 
         # request_secret for a variable matching an unconnected hub integration points to Settings -> Integrations.
         req_res = json.loads(
@@ -716,6 +726,30 @@ def test_agent_guide_and_list_env_surface_run_identity_and_integrations(monkeypa
             by="alice",
         )
 
+        # /api/projects and hub_instructions surface connected integration ids in one call (no account/token leak).
+        projects_after_list = client.get("/api/projects", headers=alice_h).json()["projects"]
+        projects_after = {p["id"]: p for p in projects_after_list}
+        assert projects_after["p"]["integrations"] == ["acme-oauth", "acme-short"]
+        assert projects_after["p2"]["integrations"] == []
+        assert "alice-short" not in json.dumps(projects_after_list)
+        assert "secret-oauth-access-token" not in json.dumps(projects_after_list)
+        from exuvia.mcp_server import hub_instructions
+        instr = hub_instructions("https://hub.agent-test", projects_after_list)
+        assert "- p: P (0 nodes; integrations: acme-oauth, acme-short)" in instr
+        assert "- p2: P2 (0 nodes)" in instr
+
+        # Share-link callers cannot list /api/projects and do not receive project_instance or hub integrations metadata.
+        link_res = client.post("/api/projects/p/sharing/links", json={}, headers=alice_h)
+        assert link_res.status_code == 201, link_res.text
+        link_token = link_res.json()["token"]
+        assert client.get("/api/projects", headers={"X-Exuvia-Link": link_token}).status_code in (401, 403)
+        from exuvia import auth as _auth
+        with _auth.signed_in(_auth.Identity(user=None, email=None, method="link", link="p")):
+            link_visible = hub.visible()
+        assert len(link_visible) == 1 and link_visible[0]["id"] == "p"
+        assert "integrations" not in link_visible[0]
+        assert "project_instance" not in link_visible[0]
+
         guide_after = client.get("/p/p/api/guide", headers=alice_h).json()["instructions"]
         assert "connected as alice@example.com, auto-refreshes" in guide_after
         assert "expired" in guide_after
@@ -731,9 +765,60 @@ def test_agent_guide_and_list_env_surface_run_identity_and_integrations(monkeypa
         vars_by_name = {v["name"]: v for v in env_after["variables"]}
         assert vars_by_name["ACME_OAUTH_TOKEN"]["integration"] == "acme-oauth"
         assert vars_by_name["ACME_OAUTH_TOKEN"]["value"] is None
+        assert "readable" not in vars_by_name["ACME_OAUTH_TOKEN"]
+        assert vars_by_name["ACME_SHORT_TOKEN"]["readable"] is False
+        assert vars_by_name["ACME_SHORT_TOKEN"]["expired"] is True
         integs_after = {it["id"]: it for it in env_after["integrations"]}
         assert integs_after["acme-oauth"]["connected"] is True
         assert integs_after["acme-oauth"]["account"] == "alice@example.com"
+        assert integs_after["acme-oauth"]["auto_refreshes"] is True
+        assert integs_after["acme-oauth"]["description"] == "Connect Acme Vault via OAuth 2.0"
+        assert "expired" not in integs_after["acme-oauth"]
+        assert "needs_reconnect" not in integs_after["acme-oauth"]
         assert integs_after["acme-short"]["connected"] is True
         assert integs_after["acme-short"]["expired"] is True
+        assert integs_after["acme-short"]["needs_reconnect"] is True
+
+        # #598: Expired short-lived access token with a valid refresh_token (no refresh_error) must NOT show
+        # readable: false or expired: true in list_env, must be treated as set by request_secret, and must still
+        # withhold value=None from envvars.run_env() until refreshed.
+        hub.integrations._q(
+            "update project_integrations set expires_at=? where scope=? and integration='acme-oauth' and project='p'",
+            (time.time() - 60, hub.integrations.scope),
+        )
+        from exuvia import envvars as _envvars
+        assert _envvars.run_env(hub.integrations.secrets("p", hub.keyring)) == {}
+
+        env_idle = json.loads(client.post("/p/p/api/tools/list_env", json={}, headers=alice_h).json()["text"])
+        idle_vars = {v["name"]: v for v in env_idle["variables"]}
+        assert idle_vars["ACME_OAUTH_TOKEN"]["integration"] == "acme-oauth"
+        assert "readable" not in idle_vars["ACME_OAUTH_TOKEN"]
+        assert "expired" not in idle_vars["ACME_OAUTH_TOKEN"]
+        idle_integs = {it["id"]: it for it in env_idle["integrations"]}
+        assert idle_integs["acme-oauth"]["connected"] is True
+        assert idle_integs["acme-oauth"]["auto_refreshes"] is True
+        assert "expired" not in idle_integs["acme-oauth"]
+        assert "needs_reconnect" not in idle_integs["acme-oauth"]
+
+        req_set = json.loads(
+            client.post(
+                "/p/p/api/tools/request_secret",
+                json={"name": "ACME_OAUTH_TOKEN", "reason": "already connected"},
+                headers=alice_h,
+            ).json()["text"]
+        )
+        assert req_set["status"] == "set"
+
+        # Once a refresh failure is recorded, both list_env and guide surface refresh_error + needs_reconnect + expired.
+        hub.integrations._record_refresh_failure("acme-oauth", "p", "invalid_grant", time.time())
+        env_failed = json.loads(client.post("/p/p/api/tools/list_env", json={}, headers=alice_h).json()["text"])
+        failed_vars = {v["name"]: v for v in env_failed["variables"]}
+        assert failed_vars["ACME_OAUTH_TOKEN"]["readable"] is False
+        assert failed_vars["ACME_OAUTH_TOKEN"]["expired"] is True
+        failed_integs = {it["id"]: it for it in env_failed["integrations"]}
+        assert failed_integs["acme-oauth"]["expired"] is True
+        assert failed_integs["acme-oauth"]["needs_reconnect"] is True
+        assert failed_integs["acme-oauth"]["refresh_error"] == "invalid_grant"
+        guide_failed = client.get("/p/p/api/guide", headers=alice_h).json()["instructions"]
+        assert "invalid_grant" in guide_failed
 

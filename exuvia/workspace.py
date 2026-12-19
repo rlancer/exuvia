@@ -1627,8 +1627,9 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             capped(redact(text) or "")
 
         for r in env_rows:
-            if not r["readable"]:
-                on_log(f"exuvia: the secret {r['name']} is not set for this run: {r['problem']}.\n")
+            if not r["readable"] or (r.get("secret") and r.get("value") is None):
+                problem = r.get("problem") or "value is unavailable"
+                on_log(f"exuvia: the secret {r['name']} is not set for this run: {problem}.\n")
         for note in identity_notes:
             on_log(note)
 
