@@ -4,9 +4,10 @@ import { CONNECT_CLIENTS, hostSlug, mcpSetup } from "./mcp";
 const base = { origin: "https://exuvia.example.com", host: "exuvia.example.com" };
 
 describe("MCP setup for a hub", () => {
-  it("lists Antigravity among the ConnectDialog client tabs", () => {
-    expect(CONNECT_CLIENTS.map((c) => c.id)).toEqual(["prompt", "claude", "codex", "antigravity", "json"]);
+  it("lists Antigravity and Claude Code (cloud) among the ConnectDialog client tabs", () => {
+    expect(CONNECT_CLIENTS.map((c) => c.id)).toEqual(["prompt", "claude", "claudeCloud", "codex", "antigravity", "json"]);
     expect(CONNECT_CLIENTS.find((c) => c.id === "antigravity")?.label).toBe("Antigravity");
+    expect(CONNECT_CLIENTS.find((c) => c.id === "claudeCloud")?.label).toBe("Claude Code (cloud)");
   });
 
   it("keeps the hub's shared token in a file, read by the local relay", () => {
@@ -105,6 +106,36 @@ describe("MCP setup for a hub", () => {
     expect(s.prompt).not.toContain("uvx");
     // A hub with no shared token still needs the person's token.
     expect(mcpSetup({ ...base, auth: false, token }).claude).toContain("Bearer exv_AbC-d_123");
+  });
+
+  describe("Claude Code cloud sessions", () => {
+    const cloudJson = (headers: object) => ({
+      mcpServers: { exuvia: { type: "http", url: "https://exuvia.example.com/mcp", ...headers } },
+    });
+    const fromEnv = { headers: { Authorization: "Bearer ${EXUVIA_API_TOKEN:-}" } };
+
+    it("never writes the agent token into the committed .mcp.json, only into the environment variable", () => {
+      const token = "exv_AbC-d_123";
+      const c = mcpSetup({ ...base, auth: true, token }).claudeCloud;
+      expect(c.mcpJson).not.toContain(token);
+      expect(JSON.parse(c.mcpJson)).toEqual(cloudJson(fromEnv));
+      expect(c.envVar).toEqual({ name: "EXUVIA_API_TOKEN", value: token });
+      expect(c.command).toBe("uvx exuvia@latest setup claude --cloud --url https://exuvia.example.com");
+      expect(JSON.parse(c.settings)).toEqual({ enabledMcpjsonServers: ["exuvia"] });
+    });
+
+    it("sends the hub's shared token straight to /mcp, since a cloud session has no token file", () => {
+      const c = mcpSetup({ ...base, auth: true }).claudeCloud;
+      expect(JSON.parse(c.mcpJson)).toEqual(cloudJson(fromEnv));
+      expect(c.mcpJson).not.toContain("TOKEN_FILE");
+      expect(c.envVar).toEqual({ name: "EXUVIA_API_TOKEN", value: "<hub API token>" });
+    });
+
+    it("needs no header or variable when the hub has no auth", () => {
+      const c = mcpSetup({ ...base, auth: false }).claudeCloud;
+      expect(JSON.parse(c.mcpJson)).toEqual(cloudJson({}));
+      expect(c.envVar).toBeNull();
+    });
   });
 
   it("only takes agent tokens, which need no quoting", () => {

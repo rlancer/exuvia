@@ -2,6 +2,7 @@
 
     exuvia setup antigravity --url URL [--token TOKEN | --token-stdin | --token-prompt | --token-file PATH] [--check]
     exuvia setup antigravity --cloud --url URL [--dir DIR] [--check]
+    exuvia setup claude --cloud --url URL [--dir DIR] [--name NAME] [--env-var VAR] [--check]
 
 Local mode (default) merges an ``exuvia`` entry into Antigravity's MCP config
 (``~/.gemini/config/mcp_config.json``): direct Streamable HTTP (``serverUrl``)
@@ -14,6 +15,14 @@ Cloud / workspace mode (``--cloud`` or ``--workspace``) scaffolds
 Agents — which ignore repo-scoped ``.agents/mcp_config.json`` — auto-discover
 the hub or project URL, ``uvx exuvia@latest tool`` commands, and the exact
 Network secret settings to configure in Antigravity Project Settings.
+
+``exuvia setup claude --cloud`` is for Claude Code on the web (claude.ai/code),
+where servers added with ``claude mcp add --scope user`` don't carry over: it
+writes or merges the repository's ``.mcp.json`` with an HTTP server whose
+``Authorization`` header is ``Bearer ${EXUVIA_API_TOKEN:-}``, filled in from
+the cloud environment's variables when a session starts (never a literal
+token), approves the server in ``.claude/settings.json`` when the repository
+has one, and prints the steps left to do in claude.ai/code.
 """
 
 from __future__ import annotations
@@ -36,7 +45,7 @@ _PROJECT_PATH = re.compile(r"^/p/([^/]+)$")
 def add_parser(sub: Any) -> None:
     p = sub.add_parser(
         "setup",
-        help="configure coding agents (e.g. Antigravity local MCP or Remote Agents skill)",
+        help="configure coding agents (Antigravity local MCP or Remote Agents skill, Claude Code cloud sessions)",
     )
     setup = p.add_subparsers(dest="setup_target", required=True)
 
@@ -112,8 +121,45 @@ def add_parser(sub: Any) -> None:
     )
     q.set_defaults(fn=cmd_antigravity)
 
+    c = setup.add_parser(
+        "claude",
+        help="configure Claude Code cloud sessions (claude.ai/code): writes the repo's .mcp.json",
+        description=(
+            "Configure Claude Code on the web (claude.ai/code) for an exuvia hub or project. With --cloud, "
+            "writes or merges .mcp.json in the repository with an HTTP server whose Authorization header reads "
+            "the agent token from an environment variable (never a literal token), approves it in "
+            ".claude/settings.json when the repository has one, and prints the steps left in claude.ai/code. "
+            "For Claude Code on your own computer, use the claude mcp add command on the hub's Connect page."
+        ),
+    )
+    c.add_argument(
+        "--url",
+        metavar="URL",
+        help="the exuvia hub or project address (env EXUVIA_URL), e.g. https://exuvia.example.com",
+    )
+    c.add_argument("--allow-http", action="store_true", help="allow a plain-http address on another machine")
+    c.add_argument(
+        "--cloud",
+        action="store_true",
+        help="write the repository's .mcp.json for Claude Code cloud sessions (required)",
+    )
+    c.add_argument("--dir", default=".", metavar="DIR", help="repository directory (default: .)")
+    c.add_argument("--name", default="exuvia", metavar="NAME", help="MCP server name in .mcp.json (default: exuvia)")
+    c.add_argument(
+        "--env-var",
+        default="EXUVIA_API_TOKEN",
+        metavar="VAR",
+        help="environment variable that holds the agent token in the cloud environment (default: EXUVIA_API_TOKEN)",
+    )
+    c.add_argument(
+        "--check",
+        action="store_true",
+        help="verify the connection with the token in --env-var (or EXUVIA_API_TOKEN) after writing .mcp.json",
+    )
+    c.set_defaults(fn=cmd_claude)
 
-def _normalize_url(raw: str | None, allow_http: bool) -> tuple[str, str]:
+
+def _normalize_url(raw: str | None, allow_http: bool, prog: str = "exuvia setup antigravity") -> tuple[str, str]:
     """Validate and normalize ``--url`` (or ``EXUVIA_URL``) into
     ``(base_url, mcp_url)``."""
     from .remote import check_url
@@ -121,12 +167,12 @@ def _normalize_url(raw: str | None, allow_http: bool) -> tuple[str, str]:
     url = (raw or os.environ.get("EXUVIA_URL") or "").strip()
     if not url:
         raise SystemExit(
-            "exuvia setup antigravity: give the hub or project address with --url (or set EXUVIA_URL)"
+            f"{prog}: give the hub or project address with --url (or set EXUVIA_URL)"
         )
     try:
         checked = check_url(url, allow_http)
     except ValueError as e:
-        raise SystemExit(f"exuvia setup antigravity: {e}") from None
+        raise SystemExit(f"{prog}: {e}") from None
     if checked.endswith("/mcp"):
         return checked[:-4], checked
     return checked, f"{checked}/mcp"
@@ -218,57 +264,79 @@ def _local_entry(
     )
 
 
-def _merge_mcp_config(config_path: Path, name: str, entry: dict[str, Any]) -> bool:
-    """Merge ``mcpServers[name] = entry`` into ``config_path`` without dropping
-    unrelated keys or servers. Returns True if an existing entry was replaced."""
-    if config_path.exists():
-        raw = config_path.read_text(encoding="utf-8")
-        if raw.strip():
-            try:
-                data = json.loads(raw)
-            except json.JSONDecodeError as e:
-                raise SystemExit(
-                    f"exuvia setup antigravity: {config_path} is not valid JSON ({e.msg} at line {e.lineno})"
-                ) from None
-            if not isinstance(data, dict):
-                raise SystemExit(f"exuvia setup antigravity: {config_path} must contain a JSON object")
-        else:
-            data = {}
-    else:
-        data = {}
+def _read_json_object(config_path: Path, prog: str) -> dict[str, Any]:
+    """The JSON object in ``config_path`` ({} when it is missing or blank);
+    exits rather than overwrite a file that is not a JSON object."""
+    if not config_path.exists():
+        return {}
+    raw = config_path.read_text(encoding="utf-8")
+    if not raw.strip():
+        return {}
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as e:
+        raise SystemExit(f"{prog}: {config_path} is not valid JSON ({e.msg} at line {e.lineno})") from None
+    if not isinstance(data, dict):
+        raise SystemExit(f"{prog}: {config_path} must contain a JSON object")
+    return data
 
-    servers = data.get("mcpServers")
-    if servers is None:
-        servers = {}
-        data["mcpServers"] = servers
-    elif not isinstance(servers, dict):
-        raise SystemExit(f"exuvia setup antigravity: mcpServers in {config_path} must be a JSON object")
 
-    existed = name in servers
-    servers[name] = entry
+def _umask() -> int:
+    mask = os.umask(0)
+    os.umask(mask)
+    return mask
 
+
+def _write_json(config_path: Path, data: dict[str, Any], *, private: bool) -> None:
+    """Write ``data`` to ``config_path`` atomically (mode 0600 when ``private``)."""
     config_path.parent.mkdir(parents=True, exist_ok=True)
     content = json.dumps(data, indent=2) + "\n"
-    has_secret = bool(isinstance(entry.get("headers"), dict) and "Authorization" in entry["headers"])
-
-    fd, tmp_name = tempfile.mkstemp(prefix=".mcp_config.", suffix=".tmp", dir=config_path.parent)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{config_path.stem}.", suffix=".tmp", dir=config_path.parent)
     tmp_path = Path(tmp_name)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(content)
-        if has_secret and os.name != "nt":
+        if os.name != "nt":
             try:
-                os.chmod(tmp_path, 0o600)
+                # mkstemp makes the file 0600; a file meant to be committed gets the usual mode.
+                os.chmod(tmp_path, 0o600 if private else 0o666 & ~_umask())
             except OSError:
                 pass
         os.replace(tmp_path, config_path)
     except Exception:
         tmp_path.unlink(missing_ok=True)
         raise
+
+
+def _merge_mcp_config(
+    config_path: Path,
+    name: str,
+    entry: dict[str, Any],
+    *,
+    prog: str = "exuvia setup antigravity",
+    private: bool | None = None,
+) -> bool:
+    """Merge ``mcpServers[name] = entry`` into ``config_path`` without dropping
+    unrelated keys or servers. Returns True if an existing entry was replaced.
+    The file is written 0600 when ``private`` (by default: when the entry
+    carries an Authorization header)."""
+    data = _read_json_object(config_path, prog)
+    servers = data.get("mcpServers")
+    if servers is None:
+        servers = {}
+        data["mcpServers"] = servers
+    elif not isinstance(servers, dict):
+        raise SystemExit(f"{prog}: mcpServers in {config_path} must be a JSON object")
+
+    existed = name in servers
+    servers[name] = entry
+    if private is None:
+        private = bool(isinstance(entry.get("headers"), dict) and "Authorization" in entry["headers"])
+    _write_json(config_path, data, private=private)
     return existed
 
 
-def _warn_if_gitignored(repo: Path, skill_path: Path) -> bool:
+def _warn_if_gitignored(repo: Path, skill_path: Path, warning: str | None = None) -> bool:
     """Print a warning to stderr when ``skill_path`` is ignored by git in ``repo``."""
     try:
         r = subprocess.run(
@@ -281,7 +349,8 @@ def _warn_if_gitignored(repo: Path, skill_path: Path) -> bool:
         return False
     if r.returncode == 0:
         print(
-            "warning: .agents/skills/exuvia/SKILL.md is ignored by git (.gitignore). "
+            warning
+            or "warning: .agents/skills/exuvia/SKILL.md is ignored by git (.gitignore). "
             "Antigravity Remote Agents only auto-load committed skills; unignore .agents/skills/ before committing.",
             file=sys.stderr,
         )
@@ -295,6 +364,7 @@ def _check_connection(
     *,
     bearer: str | None = None,
     token_file: str | None = None,
+    prog: str = "exuvia setup antigravity",
 ) -> str:
     """Verify reachability and auth against ``base_url``. Returns a concise
     status line on success or raises ``SystemExit`` with actionable diagnostics."""
@@ -306,13 +376,13 @@ def _check_connection(
             tok = Path(token_file).expanduser().read_text(encoding="utf-8").strip() or None
         except OSError as e:
             raise SystemExit(
-                f"exuvia setup antigravity: --check cannot read token file {token_file}: {e.strerror or e}"
+                f"{prog}: --check cannot read token file {token_file}: {e.strerror or e}"
             ) from None
     elif tok is None and token_file is None:
         try:
             tok = remote.token()
         except ValueError as e:
-            raise SystemExit(f"exuvia setup antigravity: {e}") from None
+            raise SystemExit(f"{prog}: {e}") from None
 
     try:
         with remote.connect(base_url, allow_http, origin="setup", token=tok, timeout=15.0) as http:
@@ -326,14 +396,14 @@ def _check_connection(
             endpoint = "/api/projects" if is_hub else "/api/guide"
             r = http.get(endpoint)
     except ValueError as e:
-        raise SystemExit(f"exuvia setup antigravity: {e}") from None
+        raise SystemExit(f"{prog}: {e}") from None
     except remote.Unreachable as e:
-        raise SystemExit(f"exuvia setup antigravity: {e}") from None
+        raise SystemExit(f"{prog}: {e}") from None
 
     if r.status_code == 401:
-        raise SystemExit(f"exuvia setup antigravity: {remote.auth_error(base_url, r)}")
+        raise SystemExit(f"{prog}: {remote.auth_error(base_url, r)}")
     if r.status_code != 200:
-        raise SystemExit(f"exuvia setup antigravity: GET {base_url}{endpoint} answered HTTP {r.status_code}")
+        raise SystemExit(f"{prog}: GET {base_url}{endpoint} answered HTTP {r.status_code}")
     if is_hub:
         try:
             n = len(r.json().get("projects", []))
@@ -475,3 +545,88 @@ def cmd_antigravity(args: argparse.Namespace) -> None:
     print("Restart or reload Antigravity so it picks up the updated MCP server configuration.")
     if args.check:
         print(_check_connection(base_url, args.allow_http, bearer=bearer, token_file=token_file))
+
+
+_CLAUDE = "exuvia setup claude"
+_ENV_VAR = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def claude_cloud_entry(mcp_url: str, env_var: str = "EXUVIA_API_TOKEN") -> dict[str, Any]:
+    """The ``.mcp.json`` server entry for Claude Code cloud sessions: the
+    token comes from ``env_var`` when the session starts, and an unset
+    variable expands to nothing rather than failing the whole file."""
+    return {
+        "type": "http",
+        "url": mcp_url,
+        "headers": {"Authorization": f"Bearer ${{{env_var}:-}}"},
+    }
+
+
+def _approve_in_claude_settings(settings_path: Path, name: str) -> bool | None:
+    """Add ``name`` to ``enabledMcpjsonServers`` in ``.claude/settings.json``
+    so a cloud session uses the server without asking. Only when the file
+    is already there. Returns None when there is no file, False when the
+    server was already listed, True when it was added."""
+    if not settings_path.is_file():
+        return None
+    data = _read_json_object(settings_path, _CLAUDE)
+    enabled = data.get("enabledMcpjsonServers")
+    if enabled is None:
+        enabled = []
+        data["enabledMcpjsonServers"] = enabled
+    elif not isinstance(enabled, list):
+        raise SystemExit(f"{_CLAUDE}: enabledMcpjsonServers in {settings_path} must be a JSON array")
+    if name in enabled:
+        return False
+    enabled.append(name)
+    _write_json(settings_path, data, private=False)
+    return True
+
+
+def cmd_claude(args: argparse.Namespace) -> None:
+    if not args.cloud:
+        raise SystemExit(
+            f"{_CLAUDE}: give --cloud to write .mcp.json for Claude Code cloud sessions (claude.ai/code). "
+            "For Claude Code on this computer, run the claude mcp add command from the hub's Connect page "
+            "(account menu -> Connect an agent)."
+        )
+    if not _ENV_VAR.match(args.env_var or ""):
+        raise SystemExit(f"{_CLAUDE}: --env-var must be an environment variable name, such as EXUVIA_API_TOKEN")
+    base_url, mcp_url = _normalize_url(args.url, args.allow_http, _CLAUDE)
+    repo = Path(args.dir).resolve()
+    if not repo.is_dir():
+        raise SystemExit(f"{_CLAUDE}: {repo} is not a directory")
+
+    mcp_json = repo / ".mcp.json"
+    existed = _merge_mcp_config(
+        mcp_json, args.name, claude_cloud_entry(mcp_url, args.env_var), prog=_CLAUDE, private=False
+    )
+    print(f"{'Updated' if existed else 'Added'} MCP server {args.name!r} in {mcp_json}")
+    _warn_if_gitignored(
+        repo,
+        mcp_json,
+        "warning: .mcp.json is ignored by git (.gitignore). Claude Code cloud sessions only see "
+        "committed files; unignore .mcp.json before committing.",
+    )
+    settings = repo / ".claude" / "settings.json"
+    approved = _approve_in_claude_settings(settings, args.name)
+    if approved:
+        print(f"Approved {args.name!r} in {settings} (enabledMcpjsonServers), so sessions use it without asking.")
+
+    origin = "{0.scheme}://{0.netloc}".format(urlsplit(base_url))
+    print()
+    print("Next steps:")
+    print(f"  1. Make an agent token for cloud sessions: {origin} -> account menu -> Connect an agent.")
+    print("     Name it e.g. \"Claude Code cloud\", so it can be revoked on its own.")
+    print("  2. In claude.ai/code, open the environment menu, choose Edit, and add the environment variable")
+    print(f"     {args.env_var}=<that exv_... token>. Anyone who uses the environment can read it.")
+    files = ".mcp.json" + (" and .claude/settings.json" if approved else "")
+    print(f"  3. Commit and push {files}.")
+    print("  4. Start a new session: Claude Code reads MCP servers when a session starts.")
+    if approved is None:
+        print()
+        print("Claude Code may ask before it uses a server from .mcp.json. To approve it ahead of time, add")
+        print(f'  "enabledMcpjsonServers": ["{args.name}"]  to .claude/settings.json and commit it.')
+    if args.check:
+        token = os.environ.get(args.env_var, "").strip() or None
+        print(_check_connection(base_url, args.allow_http, bearer=token, prog=_CLAUDE))

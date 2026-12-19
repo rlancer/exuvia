@@ -112,6 +112,21 @@ def _bearer_token(request: Request) -> str | None:
     return None
 
 
+_UNEXPANDED = re.compile(r"^\$(?:\{([A-Za-z_]\w*)?[^}]*\}?|([A-Za-z_]\w*))$", re.ASCII)
+
+
+def _unset_variable(sent: str) -> str | None:
+    """When a Bearer value is empty or a literal, unexpanded ``${VAR...}`` or ``$VAR``
+    (an MCP client that did not fill in an environment variable), the
+    variable's name ("" when there is none to name); otherwise None."""
+    if not sent:
+        return ""
+    m = _UNEXPANDED.match(sent)
+    if m is None:
+        return None
+    return m.group(1) or m.group(2) or ""
+
+
 def _request_host(request: Request, oidc_public_url: str | None = None) -> str:
     """This hub's host for auth diagnostics: ``EXUVIA_PUBLIC_URL`` or OIDC's
     public URL when set, otherwise ``X-Forwarded-Host`` or ``Host``."""
@@ -461,6 +476,22 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
         """Distinct 401 when an API/MCP caller presented ``Authorization: Bearer ...``
         that matched neither a valid ``exv_...`` agent token nor ``api_token``.
         Never echoes ``sent``."""
+        unset = _unset_variable(sent)
+        if unset is not None:
+            wanted = (
+                "an agent token (exv_...) from the account menu (Connect an agent)"
+                + (" or the server API token" if api_token else "")
+                if tokens else "the server's API token"
+            )
+            what = "empty" if not sent else f"an unexpanded ${unset}" if unset else "an unexpanded ${...}"
+            detail = (
+                f"No token was sent (Authorization: Bearer was {what}). "
+                f"Is {unset or 'EXUVIA_API_TOKEN'} set in this environment? An MCP config such as a project "
+                ".mcp.json fills the token in from an environment variable when the session starts; it must hold "
+                f"{wanted}. For Claude Code on the web, set it in the cloud environment's settings and start a "
+                "new session."
+            )
+            return JSONResponse({"detail": detail}, status_code=401)
         if sent.startswith(TOKEN_PREFIX):
             if tokens:
                 detail = (

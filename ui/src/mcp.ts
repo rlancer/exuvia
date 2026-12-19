@@ -17,12 +17,20 @@
  * (EXUVIA_API_TOKEN_FILE; `~` there is the home directory, exuvia/cli.py).
  * HTTP clients have no portable way to read a header from a file. The same
  * file name is in the README's deploy prompt.
+ *
+ * Claude Code cloud sessions (claude.ai/code) don't see servers added with
+ * `claude mcp add --scope user` on someone's own machine: they read a
+ * project's committed `.mcp.json`, so the token can't be in it. It comes from
+ * an environment variable set in the cloud environment, expanded by Claude
+ * Code when a session starts (`${EXUVIA_API_TOKEN:-}`), whichever token the
+ * hub takes. `exuvia setup claude --cloud` writes the same file.
  */
-export type ConnectClient = "prompt" | "claude" | "codex" | "antigravity" | "json";
+export type ConnectClient = "prompt" | "claude" | "claudeCloud" | "codex" | "antigravity" | "json";
 
 export const CONNECT_CLIENTS: { id: ConnectClient; label: string; hint: string }[] = [
   { id: "prompt", label: "Ask your agent", hint: "Paste this into Claude Code, Cursor, Codex, Grok or any coding agent with a terminal: it adds the server itself." },
   { id: "claude", label: "Claude Code", hint: "Run this in a terminal. The tools are there from your next session." },
+  { id: "claudeCloud", label: "Claude Code (cloud)", hint: "For claude.ai/code: commit .mcp.json to the repo, and set the token in the cloud environment." },
   { id: "codex", label: "Codex", hint: "Run this in a terminal. The tools are there from your next session." },
   { id: "antigravity", label: "Antigravity", hint: "Use local MCP config for App / CLI / IDE, or a Network secret and repo skill for Remote Agents." },
   { id: "json", label: "JSON config", hint: "Add this under mcpServers in your client's MCP config (Cursor, a project's .mcp.json, ...)." },
@@ -46,6 +54,17 @@ export interface AntigravitySetup {
   cloudTool: string;
 }
 
+export interface ClaudeCloudSetup {
+  /** The project's `.mcp.json`, to commit: the token is read from `envVar` when a session starts, never written in. */
+  mcpJson: string;
+  /** CLI command that writes or merges that `.mcp.json` in the current repo. */
+  command: string;
+  /** The environment variable to set in the cloud environment's settings (null when the hub has no auth). */
+  envVar: { name: string; value: string } | null;
+  /** `.claude/settings.json` lines that approve the server, so sessions use it without asking. */
+  settings: string;
+}
+
 export interface McpSetup {
   /** The MCP server's name in the client. */
   server: string;
@@ -62,11 +81,28 @@ export interface McpSetup {
   /** A prompt for any coding agent that sets itself up. */
   prompt: string;
   claude: string;
+  /** Claude Code on the web (claude.ai/code): a committed `.mcp.json` and an environment variable. */
+  claudeCloud: ClaudeCloudSetup;
   codex: string;
   /** Local Antigravity MCP config and Antigravity Remote Agents (cloud) setup. */
   antigravity: AntigravitySetup;
   /** `mcpServers` JSON for Cursor, a project's .mcp.json and the like. */
   json: string;
+}
+
+export const CLOUD_TOKEN_VAR = "EXUVIA_API_TOKEN";
+
+/** The Claude Code cloud setup: the same for every kind of hub but for the token in the variable. */
+function claudeCloud(server: string, url: string, token: string | null): ClaudeCloudSetup {
+  // `:-` expands an unset variable to nothing instead of failing the file; the hub
+  // then answers "no token was sent" (exuvia/routes_auth.py).
+  const headers = token !== null ? { headers: { Authorization: `Bearer \${${CLOUD_TOKEN_VAR}:-}` } } : {};
+  return {
+    mcpJson: JSON.stringify({ mcpServers: { [server]: { type: "http", url: `${url}/mcp`, ...headers } } }, null, 2),
+    command: `uvx exuvia@latest setup claude --cloud --url ${url}`,
+    envVar: token !== null ? { name: CLOUD_TOKEN_VAR, value: token } : null,
+    settings: JSON.stringify({ enabledMcpjsonServers: [server] }, null, 2),
+  };
 }
 
 /** `exuvia.example.com` or `localhost-7420`: a file name for the hub's token. */
@@ -81,7 +117,7 @@ export function mcpSetup(o: { origin: string; host: string; auth: boolean; token
   if (o.token !== undefined && !AGENT_TOKEN.test(o.token)) throw new Error("not an agent token");
   const token = o.token;
   // Straight to the hub's /mcp unless the shared token has to come from a file.
-  if (token || !o.auth) return direct(server, url, o.host, token);
+  if (token || !o.auth) return direct(server, url, o.host, token, o.auth);
 
   const tokenFile = `~/.config/exuvia/${hostSlug(o.host)}.token`;
   // In a shell, `~` after `=` is not expanded; $HOME is (inside double quotes).
@@ -116,6 +152,8 @@ export function mcpSetup(o: { origin: string; host: string; auth: boolean; token
     // The name goes first: `--env` takes several values and would swallow it.
     // --scope user: from any folder, not only the one the command ran in.
     claude: `claude mcp add ${server} --scope user --env ${envVar} -- ${command.join(" ")}`,
+    // A cloud session has no token file: it sends the shared token straight to /mcp.
+    claudeCloud: claudeCloud(server, url, "<hub API token>"),
     codex: `codex mcp add ${server} --env ${envVar} -- ${command.join(" ")}`,
     antigravity: {
       localConfig: relayJson,
@@ -134,7 +172,7 @@ export function mcpSetup(o: { origin: string; host: string; auth: boolean; token
 }
 
 /** A client of the hub's own MCP endpoint, with a person's agent token or none. */
-function direct(server: string, url: string, host: string, token: string | undefined): McpSetup {
+function direct(server: string, url: string, host: string, token: string | undefined, auth: boolean): McpSetup {
   const endpoint = `${url}/mcp`;
   const bearer = token && `Authorization: Bearer ${token}`;
   const prompt = [
@@ -160,6 +198,7 @@ function direct(server: string, url: string, host: string, token: string | undef
     // --header goes last: it takes several values and would swallow the name.
     // --scope user: from any folder, not only the one the command ran in.
     claude: `claude mcp add --transport http --scope user ${server} ${endpoint}${bearer ? ` --header "${bearer}"` : ""}`,
+    claudeCloud: claudeCloud(server, url, token ?? (auth ? "<agent token (exv_...)>" : null)),
     codex: `codex mcp add ${server} --url ${endpoint}${token ? " --bearer-token-env-var EXUVIA_API_TOKEN" : ""}`,
     antigravity: {
       localConfig: JSON.stringify(

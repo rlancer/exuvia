@@ -159,6 +159,8 @@ Python or SQL file in a graph, in the folder you work in.
    as `claude mcp add`, `codex mcp add` or `grok mcp add`.
    For Antigravity, run `uvx exuvia setup antigravity --url <address>`
    (or add `--cloud` in a repo for Antigravity Remote Agents).
+   For Claude Code on the web (claude.ai/code), run
+   `uvx exuvia@latest setup claude --cloud --url <address>` in the repo.
    The server's command:
    `uvx exuvia mcp --url <address>`
    It relays to the workbench, so tell me that the workbench
@@ -5283,6 +5285,44 @@ Antigravity Project Settings → Environment (`Env var`: `EXUVIA_API_TOKEN`,
 agent token). If `Allowed host` points to another hostname, the proxy sends an
 unswapped placeholder and exuvia returns a 401 pointing to the host it expects.
 
+**Claude Code cloud sessions (claude.ai/code).** `claude mcp add --scope user`
+saves the server in Claude Code's settings on your own computer, which cloud
+sessions don't see. A cloud session reads the repository's committed
+`.mcp.json` instead (a claude.ai connector would need OAuth sign-in on `/mcp`,
+which exuvia doesn't offer yet), so the secret comes from the cloud
+environment, never from the file. In your repository run
+`uvx exuvia@latest setup claude --cloud --url <hub or project>`: it writes or
+merges `.mcp.json` with
+
+```json
+{"mcpServers": {"exuvia": {"type": "http",
+  "url": "https://exuvia.example.com/mcp",
+  "headers": {"Authorization": "Bearer ${EXUVIA_API_TOKEN:-}"}}}}
+```
+
+adds `"enabledMcpjsonServers": ["exuvia"]` to `.claude/settings.json` when the
+repository has one (so sessions use the server without asking), and prints
+what is left: in claude.ai/code open the environment menu, choose **Edit**,
+add the environment variable `EXUVIA_API_TOKEN` set to an `exv_...` value
+from Connect an agent, commit `.mcp.json`, and start a new session (servers
+are read when a session starts). The hub's Connect dialog has the same file
+and steps under **Claude Code (cloud)**. `--env-var` names another variable,
+`--name` another server name, and `--check` verifies the connection.
+
+- **One `exv_...` just for cloud sessions.** Anyone who uses a cloud
+  environment, and every command run in its sessions, can read its
+  environment variables. Make a separate one for it (named e.g. "Claude Code
+  cloud"), so you can revoke it on its own.
+- **An environment variable, not a network secret.** It isn't confirmed that
+  Claude Code's own connection to an MCP server goes through the proxy that
+  adds network secrets.
+- **"No token was sent".** When the variable isn't set, `${EXUVIA_API_TOKEN:-}`
+  expands to nothing and Claude Code sends an empty `Authorization: Bearer`;
+  exuvia answers 401 *"No token was sent (Authorization: Bearer was empty).
+  Is EXUVIA_API_TOKEN set in this environment?"* (or names the literal
+  `${...}` when a client doesn't expand it). Set the variable and start a new
+  session.
+
 ## Command line
 
 Every `exuvia` command, with or without an install (`uvx exuvia …` runs the
@@ -5300,6 +5340,7 @@ section named after each one has the details.
 | `exuvia mcp [DIR]` | the agent's tools over MCP on stdio: the project in `DIR`, or `--url URL` to relay to a running server or hub. `--executor URL` | MCP |
 | `exuvia tool [NAME] [INPUT]` | call one of the agent's tools and print its answer, for agents without a working MCP connection: `--url URL` (or `EXUVIA_URL`) or the project in `.`; no `NAME` lists them. `-a KEY=VALUE`, `--schema`, `--json` | When MCP doesn't connect |
 | `exuvia setup antigravity --url URL` | configure Antigravity: merges `exuvia` into `~/.gemini/config/mcp_config.json` (with `--token` / `--token-stdin` / `--token-prompt` / `--token-file`), or with `--cloud` / `--workspace` scaffolds `.agents/skills/exuvia/SKILL.md` for Antigravity Remote Agents and prints the Network secret settings; `--check` verifies the connection | When MCP doesn't connect |
+| `exuvia setup claude --cloud --url URL` | configure Claude Code cloud sessions (claude.ai/code): writes or merges the repository's `.mcp.json` with an HTTP server whose `Authorization` is `Bearer ${EXUVIA_API_TOKEN:-}` (never a literal token), approves it in `.claude/settings.json` when there is one, and prints the steps left in claude.ai/code. `--dir`, `--name`, `--env-var`, `--check` | When MCP doesn't connect |
 | `exuvia push NODE FILE [NODE FILE…] --url URL` | upload push nodes' outputs (`.parquet`, `.csv`, `.json`) from the machine that has the data; several are pushed, then cascaded once. Calls `POST <url>/api/nodes/<node>/push`, and `POST <url>/api/cascade` for several (or `--no-cascade`). `--param`, `--note`, `--no-cascade`, `--allow-http` | Push nodes |
 | `exuvia runner --url URL --label LABEL` | take the hub's runs of `runs_on` nodes with that label and run them on this machine, once you approve their code; `exuvia runner approve` approves code waiting for it. `--name`, `--once`, `--allow-http` | Runners |
 | `exuvia cancel RUN_ID --url URL` | stop a queued or running run of a running exuvia (a hub project or `exuvia serve`); sends `EXUVIA_API_TOKEN`. Calls `POST <url>/api/runs/<id>/cancel`. `--allow-http` | Stopping a run |
