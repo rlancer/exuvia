@@ -18,6 +18,8 @@ from __future__ import annotations
 import asyncio
 import base64
 import hmac
+import importlib.metadata
+import importlib.resources
 import json
 import math
 import os
@@ -27,6 +29,7 @@ import threading
 import time
 import weakref
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable, Mapping
 from urllib.parse import quote, urlencode, urlsplit
 
@@ -40,6 +43,7 @@ from .oidc import pkce_challenge
 ENV = "EXUVIA_INTEGRATIONS"
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
 _SECRET_VAR = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$")
+_PKG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._\-\[\],<>=!~]{0,119}$")
 MODES = frozenset({"oauth"})
 MAX_NAME = 80
 MAX_DESCRIPTION = 400
@@ -47,6 +51,11 @@ MAX_URL = 2048
 MAX_TOKEN = 16_384
 MAX_HTTP_BODY = 256 * 1024
 MAX_SPEC_BYTES = 128 * 1024
+MAX_MANIFEST_BYTES = 192 * 1024
+MAX_ENV_ENTRIES = 20
+MAX_ENV_VALUE = 2048
+MAX_SETUP_NOTES = 2000
+MAX_PACKAGES = 20
 SPEC_CACHE_TTL = 300.0
 MAX_SPEC_CACHE = 64
 MAX_HOST_INTEGRATIONS = 50
@@ -55,6 +64,8 @@ MAX_PENDING = 2000
 REFRESH_SKEW = 60.0
 MAX_REFRESH_SKEW = 3600.0
 HTTP_TIMEOUT = 15.0
+MANIFEST_SCHEMA_VERSION = 1
+PLUGIN_ENTRY_POINT_GROUP = "exuvia.integrations"
 
 CALLBACK_PREFIX = "/api/integrations/"
 CALLBACK_SUFFIX = "/callback"
@@ -126,14 +137,66 @@ def check_spec(raw: Any) -> dict[str, Any] | str | None:
     raise ValueError("Spec must be a JSON object (e.g. OpenAPI descriptor) or a text/markdown string.")
 
 
-def validate_config(mode: str, raw: dict[str, Any] | None) -> dict[str, Any]:
+def check_companion_env(raw: Any, primary_env_var: str = "") -> dict[str, str]:
+    """Validate non-secret companion environment variables exposed alongside an integration."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError("Companion env must be a JSON object of string values.")
+    if len(raw) > MAX_ENV_ENTRIES:
+        raise ValueError(f"Companion env may define at most {MAX_ENV_ENTRIES} variables.")
+    out: dict[str, str] = {}
+    for k, v in raw.items():
+        if not isinstance(k, str) or not isinstance(v, str):
+            raise ValueError("Companion env keys and values must be strings.")
+        name = envvars.check_name(k)
+        if primary_env_var and name == primary_env_var:
+            raise ValueError(f"Companion env cannot redefine primary token variable {name!r}.")
+        val = envvars.normalize(envvars.check_value(v))
+        if len(val) > MAX_ENV_VALUE:
+            raise ValueError(f"Companion env {name!r} exceeds {MAX_ENV_VALUE} characters.")
+        out[name] = val
+    return out
+
+
+def check_packages(raw: Any) -> list[str]:
+    """Validate optional recommended Python package specifiers."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise ValueError("Packages must be a JSON list of package names.")
+    if len(raw) > MAX_PACKAGES:
+        raise ValueError(f"At most {MAX_PACKAGES} recommended packages may be listed.")
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, str):
+            raise ValueError("Each recommended package must be a string.")
+        pkg = item.strip()
+        if not pkg or not _PKG_RE.match(pkg):
+            raise ValueError(f"Invalid package specifier {item!r}.")
+        if pkg not in seen:
+            seen.add(pkg)
+            out.append(pkg)
+    return out
+
+
+def validate_config(
+    mode: str,
+    raw: dict[str, Any] | None,
+    *,
+    require_client_id: bool = True,
+    env_var: str = "",
+) -> dict[str, Any]:
     check_mode(mode)
     cfg = dict(raw or {})
     authorize_url = check_url(str(cfg.get("authorize_url") or ""), "Authorize URL", required=True)
     token_url = check_url(str(cfg.get("token_url") or ""), "Token URL", required=True)
     client_id = str(cfg.get("client_id") or "").strip()
-    if not client_id or len(client_id) > 512:
+    if require_client_id and not client_id:
         raise ValueError("Client ID is required for OAuth integrations.")
+    if len(client_id) > 512:
+        raise ValueError("Client ID must be at most 512 characters.")
     scopes = " ".join(str(cfg.get("scopes") or "").replace(",", " ").split())
     pkce = bool(cfg.get("pkce", True))
     token_field = str(cfg.get("token_field") or "access_token").strip() or "access_token"
@@ -170,13 +233,129 @@ def validate_config(mode: str, raw: dict[str, Any] | None) -> dict[str, Any]:
         if raw_skew < 0 or raw_skew > MAX_REFRESH_SKEW:
             raise ValueError(f"refresh_skew must be between 0 and {int(MAX_REFRESH_SKEW)} seconds.")
         out["refresh_skew"] = float(raw_skew)
+    registration_url = check_url(str(cfg.get("registration_url") or ""), "Registration URL", required=False)
+    if registration_url:
+        out["registration_url"] = registration_url
     spec_url = check_url(str(cfg.get("spec_url") or ""), "Spec URL", required=False)
     if spec_url:
         out["spec_url"] = spec_url
     spec = check_spec(cfg.get("spec"))
     if spec is not None:
         out["spec"] = spec
+    companion_env = check_companion_env(cfg.get("env"), env_var)
+    if companion_env:
+        out["env"] = companion_env
+    setup_notes = str(cfg.get("setup_notes") or "").strip()[:MAX_SETUP_NOTES]
+    if setup_notes:
+        out["setup_notes"] = setup_notes
+    packages = check_packages(cfg.get("packages"))
+    if packages:
+        out["packages"] = packages
     return out
+
+
+def validate_manifest(raw: Any, *, source: str | None = None) -> dict[str, Any]:
+    """Validate a portable integration plugin manifest.
+
+    Accepts the same shape as an ``EXUVIA_INTEGRATIONS`` entry, except
+    ``config.client_id`` is optional (either supplied at install time or
+    obtained automatically via RFC 7591 ``config.registration_url``).
+    Never accepts or returns a ``client_secret``.
+    """
+    if not isinstance(raw, dict):
+        raise ValueError("Integration manifest must be a JSON object.")
+    schema_version = raw.get("schema_version", MANIFEST_SCHEMA_VERSION)
+    if isinstance(schema_version, bool) or schema_version != MANIFEST_SCHEMA_VERSION:
+        raise ValueError(f"Unsupported manifest schema_version {schema_version!r} (expected {MANIFEST_SCHEMA_VERSION}).")
+    iid = check_id(str(raw.get("id") or ""))
+    name = check_name(str(raw.get("name") or ""))
+    desc = str(raw.get("description") or "").strip()[:MAX_DESCRIPTION]
+    mode = check_mode(str(raw.get("mode") or "oauth"))
+    env_var = envvars.check_name(str(raw.get("env_var") or ""))
+    raw_cfg = raw.get("config")
+    if not isinstance(raw_cfg, dict):
+        raise ValueError("Manifest config must be a JSON object.")
+    merged_cfg = dict(raw_cfg)
+    for alias in ("env", "setup_notes", "packages", "spec", "spec_url"):
+        if alias in raw and alias not in merged_cfg:
+            merged_cfg[alias] = raw[alias]
+    clean_cfg = validate_config(mode, merged_cfg, require_client_id=False, env_var=env_var)
+    if not clean_cfg.get("client_id"):
+        clean_cfg.pop("client_id", None)
+    out: dict[str, Any] = {
+        "schema_version": MANIFEST_SCHEMA_VERSION,
+        "id": iid,
+        "name": name,
+        "description": desc,
+        "mode": mode,
+        "env_var": env_var,
+        "config": clean_cfg,
+        "supports_dcr": bool(clean_cfg.get("registration_url")),
+        "needs_client_id": not bool(clean_cfg.get("client_id") or clean_cfg.get("registration_url")),
+    }
+    if source:
+        out["source"] = source
+    return out
+
+
+def export_manifest(integ: dict[str, Any]) -> dict[str, Any]:
+    """Export an integration as a shareable, secret-free plugin manifest."""
+    cfg = dict(integ.get("config") or {})
+    cfg.pop("client_id", None)
+    return {
+        "schema_version": MANIFEST_SCHEMA_VERSION,
+        "id": integ["id"],
+        "name": integ["name"],
+        "description": integ.get("description") or "",
+        "mode": integ.get("mode") or "oauth",
+        "env_var": integ["env_var"],
+        "config": cfg,
+    }
+
+
+def _coerce_plugin_payload(obj: Any) -> dict[str, Any]:
+    if callable(obj):
+        obj = obj()
+    if isinstance(obj, Path):
+        obj = json.loads(obj.read_text(encoding="utf-8"))
+    elif isinstance(obj, str):
+        obj = json.loads(obj)
+    if not isinstance(obj, dict):
+        raise ValueError("Plugin must resolve to a manifest JSON object.")
+    return obj
+
+
+def discover_plugins() -> list[dict[str, Any]]:
+    """Discover installable integration manifests bundled with Exuvia and
+    exposed via ``exuvia.integrations`` Python package entry points."""
+    found: dict[str, dict[str, Any]] = {}
+    try:
+        pkg_dir = importlib.resources.files("exuvia.plugins")
+        for entry in sorted(pkg_dir.iterdir(), key=lambda p: p.name):
+            if not entry.name.endswith(".json"):
+                continue
+            try:
+                raw = json.loads(entry.read_text(encoding="utf-8"))
+                manifest = validate_manifest(raw, source="bundled")
+                found[manifest["id"]] = manifest
+            except (OSError, ValueError):
+                continue
+    except (ModuleNotFoundError, FileNotFoundError, OSError):
+        pass
+
+    try:
+        eps = importlib.metadata.entry_points(group=PLUGIN_ENTRY_POINT_GROUP)
+    except Exception:  # noqa: BLE001 - malformed local package metadata must not break hub startup
+        eps = ()
+    for ep in eps:
+        try:
+            raw = _coerce_plugin_payload(ep.load())
+            source = f"package:{ep.dist.name}" if getattr(ep, "dist", None) else f"entrypoint:{ep.name}"
+            manifest = validate_manifest(raw, source=source)
+            found[manifest["id"]] = manifest
+        except Exception:  # noqa: BLE001 - skip broken third-party entry point without taking down catalog
+            continue
+    return sorted(found.values(), key=lambda m: (m["name"].lower(), m["id"]))
 
 
 def _expand_host_secret(raw: Any, idx: int, env: Mapping[str, str]) -> str | None:
@@ -232,7 +411,7 @@ def env_integrations(environ: Mapping[str, str] | None = None) -> dict[str, dict
             raw_cfg = item.get("config")
             if not isinstance(raw_cfg, dict):
                 raise ValueError("config must be a JSON object.")
-            clean_cfg = validate_config(mode, raw_cfg)
+            clean_cfg = validate_config(mode, raw_cfg, env_var=env_var)
         except ValueError as e:
             raise SystemExit(f"{ENV}[{idx}]: {e}") from None
         if iid in out:
@@ -500,7 +679,7 @@ class IntegrationStore(HubRecordStore):
         desc = (description or "").strip()[:MAX_DESCRIPTION]
         mode = check_mode(mode)
         env_var = envvars.check_name(env_var)
-        clean_cfg = validate_config(mode, config)
+        clean_cfg = validate_config(mode, config, env_var=env_var)
         sealed_secret: str | None = None
         if client_secret and client_secret.strip():
             sealed_secret = keyring.seal(envvars.normalize(envvars.check_value(client_secret.strip())))
@@ -537,7 +716,7 @@ class IntegrationStore(HubRecordStore):
         desc = (description or "").strip()[:MAX_DESCRIPTION]
         mode = check_mode(mode)
         env_var = envvars.check_name(env_var)
-        clean_cfg = validate_config(mode, config)
+        clean_cfg = validate_config(mode, config, env_var=env_var)
         if clear_client_secret:
             sealed_secret: str | None = None
         elif client_secret and client_secret.strip():
@@ -563,6 +742,145 @@ class IntegrationStore(HubRecordStore):
         self._drop_refresh_locks(iid=iid)
         self._clear_spec_cache()
 
+    # -- Plugin catalog & manifest install -----------------------------------
+    def available_plugins(self, origin: str = "") -> list[dict[str, Any]]:
+        """List discovered installable plugins annotated with hub install status."""
+        existing = self._catalog()
+        out: list[dict[str, Any]] = []
+        for m in discover_plugins():
+            iid = m["id"]
+            cur = existing.get(iid)
+            out.append(
+                {
+                    **m,
+                    "installed": cur is not None,
+                    "managed": bool(cur.get("managed")) if cur else False,
+                    "callback_url": callback_url_for(origin, iid) if origin else f"{CALLBACK_PREFIX}{iid}{CALLBACK_SUFFIX}",
+                }
+            )
+        return out
+
+    async def resolve_manifest(
+        self,
+        *,
+        plugin: str | None = None,
+        url: str | None = None,
+        manifest: dict[str, Any] | None = None,
+        origin: str = "",
+    ) -> dict[str, Any]:
+        """Load and validate a plugin manifest from a discovered plugin id, remote URL, or inline JSON object."""
+        sources = sum(1 for x in (plugin and plugin.strip(), url and url.strip(), manifest is not None) if x)
+        if sources != 1:
+            raise ValueError("Provide exactly one of plugin, url, or manifest.")
+        if plugin and plugin.strip():
+            pid = check_id(plugin)
+            match = next((p for p in discover_plugins() if p["id"] == pid), None)
+            if match is None:
+                raise KeyError(f"No installable plugin {pid!r}.")
+            resolved = dict(match)
+            resolved["config"] = dict(match["config"])
+        elif url and url.strip():
+            resolved = await fetch_manifest_url(url)
+        else:
+            resolved = validate_manifest(manifest, source="inline")
+        existing = self._catalog()
+        cur = existing.get(resolved["id"])
+        resolved["installed"] = cur is not None
+        resolved["managed"] = bool(cur.get("managed")) if cur else False
+        resolved["callback_url"] = (
+            callback_url_for(origin, resolved["id"])
+            if origin
+            else f"{CALLBACK_PREFIX}{resolved['id']}{CALLBACK_SUFFIX}"
+        )
+        return resolved
+
+    async def install_manifest(
+        self,
+        *,
+        plugin: str | None = None,
+        url: str | None = None,
+        manifest: dict[str, Any] | None = None,
+        origin: str,
+        keyring: envvars.Keyring,
+        by: str | None,
+        iid: str | None = None,
+        name: str | None = None,
+        description: str | None = None,
+        env_var: str | None = None,
+        scopes: str | None = None,
+        client_id: str | None = None,
+        client_secret: str | None = None,
+        env: dict[str, str] | None = None,
+        register: bool = True,
+    ) -> dict[str, Any]:
+        """Install an integration from a plugin manifest, automatically registering
+        an OAuth client via RFC 7591 when ``config.registration_url`` is present
+        and no explicit ``client_id`` was supplied."""
+        resolved = await self.resolve_manifest(plugin=plugin, url=url, manifest=manifest, origin=origin)
+        target_id = check_id(iid) if (iid and iid.strip()) else resolved["id"]
+        target_name = check_name(name) if (name and name.strip()) else resolved["name"]
+        target_desc = (description if description is not None else resolved["description"]).strip()[:MAX_DESCRIPTION]
+        target_env_var = envvars.check_name(env_var) if (env_var and env_var.strip()) else resolved["env_var"]
+
+        if target_id in self._managed_catalog():
+            raise PermissionError(f"Integration {target_id!r} is managed by {ENV} and cannot be installed here.")
+        if self.get(target_id) is not None:
+            raise ValueError(f"Integration {target_id!r} already exists.")
+
+        cfg = dict(resolved["config"])
+        if scopes is not None:
+            cfg["scopes"] = " ".join(scopes.replace(",", " ").split())
+        if env is not None:
+            merged_env = dict(cfg.get("env") or {})
+            merged_env.update(env)
+            cfg["env"] = merged_env
+        if client_id is not None and client_id.strip():
+            cfg["client_id"] = client_id.strip()
+
+        final_secret = client_secret.strip() if (client_secret and client_secret.strip()) else None
+        dcr_registered = False
+        if not str(cfg.get("client_id") or "").strip():
+            reg_url = str(cfg.get("registration_url") or "").strip()
+            if reg_url and register:
+                if not origin:
+                    raise ValueError("Hub origin is required for automatic OAuth client registration.")
+                redirect_uri = callback_url_for(origin, target_id)
+                desired_auth = "none" if (cfg.get("pkce", True) and not final_secret) else "client_secret_basic"
+                reg_id, reg_secret, reg_method = await register_oauth_client(
+                    reg_url,
+                    redirect_uri=redirect_uri,
+                    client_name=f"Exuvia ({target_name})",
+                    scopes=str(cfg.get("scopes") or ""),
+                    token_auth_method=desired_auth,
+                )
+                cfg["client_id"] = reg_id
+                if reg_secret and not final_secret:
+                    final_secret = reg_secret
+                if reg_method in ("basic", "post"):
+                    cfg["token_auth_method"] = reg_method
+                dcr_registered = True
+            else:
+                raise ValueError("Client ID is required to install this integration.")
+
+        await asyncio.to_thread(
+            self.create,
+            iid=target_id,
+            name=target_name,
+            description=target_desc,
+            mode=resolved["mode"],
+            env_var=target_env_var,
+            config=cfg,
+            client_secret=final_secret,
+            keyring=keyring,
+            by=by,
+        )
+        return {
+            "id": target_id,
+            "name": target_name,
+            "registered": dcr_registered,
+            "callback_url": callback_url_for(origin, target_id) if origin else f"{CALLBACK_PREFIX}{target_id}{CALLBACK_SUFFIX}",
+        }
+
     # -- Project connections -------------------------------------------------
     def catalog_summary(self) -> list[dict[str, Any]]:
         """Public hub-level summary of configured integrations (never includes secrets)."""
@@ -574,6 +892,7 @@ class IntegrationStore(HubRecordStore):
                 **({"description": r["description"]} if r.get("description") else {}),
                 "mode": r["mode"],
                 "env_var": r["env_var"],
+                **({"env": dict(r["config"]["env"])} if r["config"].get("env") else {}),
                 **({"has_spec": True} if (r["config"].get("spec") or r["config"].get("spec_url")) else {}),
             }
             for r in catalog
@@ -616,27 +935,28 @@ class IntegrationStore(HubRecordStore):
             refresh_error = p.get("refresh_error") if p else None
             refresh_failed_at = p.get("refresh_failed_at") if p else None
             expired = bool(connected and exp is not None and exp <= ts and (not has_refresh or refresh_error is not None))
-            out.append(
-                {
-                    "id": r["id"],
-                    "name": r["name"],
-                    "description": r["description"],
-                    "mode": r["mode"],
-                    "env_var": r["env_var"],
-                    "has_spec": bool(r["config"].get("spec") or r["config"].get("spec_url")),
-                    "callback_url": callback_url_for(origin, r["id"]) if origin else f"{CALLBACK_PREFIX}{r['id']}{CALLBACK_SUFFIX}",
-                    "connected": connected,
-                    "account": p["account"] if p else None,
-                    "expires_at": exp,
-                    "expired": expired,
-                    "has_refresh_token": has_refresh,
-                    "refresh_error": refresh_error,
-                    "refresh_failed_at": refresh_failed_at,
-                    "needs_reconnect": bool(connected and (expired or refresh_error)),
-                    "connected_at": p["connected_at"] if p else None,
-                    "connected_by": p["connected_by"] if p else None,
-                }
-            )
+            item: dict[str, Any] = {
+                "id": r["id"],
+                "name": r["name"],
+                "description": r["description"],
+                "mode": r["mode"],
+                "env_var": r["env_var"],
+                "has_spec": bool(r["config"].get("spec") or r["config"].get("spec_url")),
+                "callback_url": callback_url_for(origin, r["id"]) if origin else f"{CALLBACK_PREFIX}{r['id']}{CALLBACK_SUFFIX}",
+                "connected": connected,
+                "account": p["account"] if p else None,
+                "expires_at": exp,
+                "expired": expired,
+                "has_refresh_token": has_refresh,
+                "refresh_error": refresh_error,
+                "refresh_failed_at": refresh_failed_at,
+                "needs_reconnect": bool(connected and (expired or refresh_error)),
+                "connected_at": p["connected_at"] if p else None,
+                "connected_by": p["connected_by"] if p else None,
+            }
+            if r["config"].get("env"):
+                item["env"] = dict(r["config"]["env"])
+            out.append(item)
         return out
 
     async def describe_integration(
@@ -702,6 +1022,12 @@ class IntegrationStore(HubRecordStore):
             "has_spec": has_spec,
             "spec": spec,
         }
+        if cfg.get("env"):
+            out["env"] = dict(cfg["env"])
+        if cfg.get("setup_notes"):
+            out["setup_notes"] = cfg["setup_notes"]
+        if cfg.get("packages"):
+            out["packages"] = list(cfg["packages"])
         if item is not None:
             out["connected"] = item["connected"]
             if item.get("account"):
@@ -802,6 +1128,7 @@ class IntegrationStore(HubRecordStore):
         matched.sort(key=lambda pair: (pair[0]["env_var"], pair[0]["id"]))
         ts = time.time() if now is None else now
         out: list[dict[str, Any]] = []
+        companion_candidates: list[tuple[dict[str, Any], dict[str, Any]]] = []
         for integ, r in matched:
             exp = r["expires_at"]
             is_expired = exp is not None and exp <= ts
@@ -828,6 +1155,8 @@ class IntegrationStore(HubRecordStore):
                     except envvars.SecretsKeyError as e:
                         entry.update(readable=False, auto_refresh=False, problem=str(e))
                     out.append(entry)
+                    if entry["readable"] and integ["config"].get("env"):
+                        companion_candidates.append((integ, r))
                     continue
                 if r.get("refresh_error"):
                     problem = (
@@ -871,6 +1200,27 @@ class IntegrationStore(HubRecordStore):
             except envvars.SecretsKeyError as e:
                 entry.update(value=None, readable=False, problem=str(e))
             out.append(entry)
+            if entry["readable"] and integ["config"].get("env"):
+                companion_candidates.append((integ, r))
+
+        seen_names = {row["name"] for row in out}
+        for integ, r in companion_candidates:
+            for k, v in sorted((integ["config"].get("env") or {}).items()):
+                if k in seen_names:
+                    continue
+                seen_names.add(k)
+                out.append(
+                    {
+                        "name": k,
+                        "value": v,
+                        "secret": False,
+                        "readable": True,
+                        "source": "hub",
+                        "integration": integ["id"],
+                        "updated_at": r["connected_at"],
+                        "updated_by": r["connected_by"],
+                    }
+                )
         return out
 
     def _record_refresh_failure(self, iid: str, project: str, reason: str, when: float) -> None:
@@ -1362,3 +1712,97 @@ async def _fetch_integration_spec(url: str) -> tuple[dict[str, Any] | str | None
     if isinstance(parsed, dict):
         return parsed, None
     return text, None
+
+
+async def fetch_manifest_url(url: str) -> dict[str, Any]:
+    """Fetch and validate an integration plugin manifest JSON from an http(s) URL.
+    Never sends credentials or follows redirects."""
+    clean_url = check_url(url, "Manifest URL", required=True)
+    headers = {"Accept": "application/json, text/plain;q=0.5"}
+    chunks: list[bytes] = []
+    total = 0
+    try:
+        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, follow_redirects=False, **client_options(clean_url)) as client:
+            async with client.stream("GET", clean_url, headers=headers) as r:
+                if r.status_code != 200:
+                    raise ValueError(f"Manifest URL returned HTTP {r.status_code}.")
+                async for chunk in r.aiter_bytes():
+                    total += len(chunk)
+                    if total > MAX_MANIFEST_BYTES:
+                        raise ValueError(f"Manifest URL returned more than {MAX_MANIFEST_BYTES} bytes.")
+                    chunks.append(chunk)
+    except httpx.HTTPError as e:
+        raise ValueError(f"Could not reach manifest URL: {type(e).__name__}.") from None
+    text = b"".join(chunks).decode("utf-8", errors="replace").strip()
+    if not text:
+        raise ValueError("Manifest URL returned an empty response.")
+    try:
+        raw = json.loads(text)
+    except ValueError as e:
+        raise ValueError(f"Manifest URL did not return valid JSON: {e}.") from None
+    return validate_manifest(raw, source=clean_url)
+
+
+async def register_oauth_client(
+    registration_url: str,
+    *,
+    redirect_uri: str,
+    client_name: str,
+    scopes: str = "",
+    token_auth_method: str = "none",
+) -> tuple[str, str | None, str | None]:
+    """Register an OAuth 2.0/2.1 client via RFC 7591 Dynamic Client Registration.
+
+    Returns ``(client_id, client_secret, exuvia_token_auth_method)``.
+    """
+    clean_url = check_url(registration_url, "Registration URL", required=True)
+    body: dict[str, Any] = {
+        "redirect_uris": [redirect_uri],
+        "token_endpoint_auth_method": token_auth_method,
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+        "client_name": client_name[:MAX_NAME],
+    }
+    if scopes.strip():
+        body["scope"] = scopes.strip()
+    try:
+        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, follow_redirects=False, **client_options(clean_url)) as client:
+            r = await client.post(
+                clean_url,
+                json=body,
+                headers={"Accept": "application/json", "Content-Type": "application/json"},
+            )
+    except httpx.HTTPError as e:
+        raise ValueError(f"Could not reach OAuth registration endpoint: {type(e).__name__}.") from None
+    if len(r.content) > MAX_HTTP_BODY:
+        raise ValueError("OAuth registration endpoint returned an oversized response.")
+    if r.status_code not in (200, 201):
+        detail = ""
+        try:
+            err_body = r.json()
+            if isinstance(err_body, dict):
+                detail = str(
+                    err_body.get("error_description") or err_body.get("error") or err_body.get("message") or ""
+                )[:160]
+        except ValueError:
+            detail = r.text[:160]
+        raise ValueError(f"OAuth client registration failed (HTTP {r.status_code}{': ' + detail if detail else ''}).")
+    try:
+        payload = r.json()
+    except ValueError:
+        raise ValueError("OAuth registration endpoint did not return JSON.") from None
+    if not isinstance(payload, dict):
+        raise ValueError("OAuth registration endpoint returned a non-object JSON payload.")
+    client_id = str(payload.get("client_id") or "").strip()
+    if not client_id or len(client_id) > 512:
+        raise ValueError("OAuth registration response did not include a valid client_id.")
+    raw_secret = payload.get("client_secret")
+    client_secret = raw_secret.strip() if isinstance(raw_secret, str) and raw_secret.strip() else None
+    raw_method = str(payload.get("token_endpoint_auth_method") or "").strip().lower()
+    mapped_method: str | None = None
+    if raw_method == "client_secret_basic":
+        mapped_method = "basic"
+    elif raw_method in ("client_secret_post", "none"):
+        mapped_method = "post"
+    return client_id, client_secret, mapped_method
+

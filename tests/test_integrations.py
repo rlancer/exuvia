@@ -967,3 +967,306 @@ def test_describe_integration_inline_and_url_over_http_agent_and_mcp(
     finally:
         srv.shutdown()
 
+
+def test_integration_plugins_dcr_install_manifest_export_and_companion_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dcr_calls: list[dict[str, Any]] = []
+    manifest_payload: dict[str, Any] = {}
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, fmt: str, *args: Any) -> None:
+            return
+
+        def do_GET(self) -> None:
+            if self.path == "/manifest.json":
+                raw = json.dumps(manifest_payload).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+            self.send_response(404)
+            self.end_headers()
+
+        def do_POST(self) -> None:
+            if self.path == "/oauth2/register":
+                length = int(self.headers.get("Content-Length") or "0")
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                dcr_calls.append(body)
+                resp = json.dumps(
+                    {
+                        "client_id": "dcr-registered-client-123",
+                        "token_endpoint_auth_method": body.get("token_endpoint_auth_method", "none"),
+                        "redirect_uris": body.get("redirect_uris", []),
+                        "scope": body.get("scope", ""),
+                    }
+                ).encode()
+                self.send_response(201)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(resp)))
+                self.end_headers()
+                self.wfile.write(resp)
+                return
+            self.send_response(404)
+            self.end_headers()
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    port = srv.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    manifest_payload.update(
+        {
+            "schema_version": 1,
+            "id": "demo-broker",
+            "name": "Demo Broker",
+            "description": "Demo OAuth 2.1 broker plugin",
+            "mode": "oauth",
+            "env_var": "DEMO_BROKER_TOKEN",
+            "config": {
+                "authorize_url": f"{base}/oauth2/authorize",
+                "token_url": f"{base}/oauth2/token",
+                "registration_url": f"{base}/oauth2/register",
+                "scopes": "quote:read trade:read",
+                "pkce": True,
+                "token_auth_method": "post",
+                "env": {"DEMO_BROKER_API": base},
+                "setup_notes": "Auto-registers via RFC 7591.",
+                "packages": ["httpx"],
+            },
+        }
+    )
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        hub, client = _make_hub(tmp_path, monkeypatch)
+        with client:
+            assert client.get("/api/me", headers=ALICE).status_code == 200
+            assert client.get("/api/me", headers=BOB).status_code == 200
+
+            # Non-admin denied on plugin catalog & install
+            assert client.get("/api/admin/integrations/plugins", headers=BOB).status_code == 403
+            assert client.post("/api/admin/integrations/install", headers=BOB, json={"plugin": "moomoo"}).status_code == 403
+
+            # Bundled Moomoo plugin is discovered out of the box
+            plugins_res = client.get("/api/admin/integrations/plugins", headers=ALICE)
+            assert plugins_res.status_code == 200, plugins_res.text
+            plugins = plugins_res.json()
+            moomoo = next((p for p in plugins if p["id"] == "moomoo"), None)
+            assert moomoo is not None
+            assert moomoo["env_var"] == "MOOMOO_ACCESS_TOKEN"
+            assert moomoo["supports_dcr"] is True
+            assert moomoo["needs_client_id"] is False
+            assert moomoo["installed"] is False
+            assert moomoo["config"]["registration_url"] == "https://webapi.moomoo.com/oauth2/register"
+            assert moomoo["config"]["scopes"] == "quote:read trade:read"
+            assert moomoo["config"]["env"] == {"MOOMOO_API": "https://webapi.moomoo.com"}
+            assert moomoo["config"]["spec_url"] == "https://open.moomoo.com/llms.txt"
+            assert moomoo["callback_url"] == "https://hub.example.test/api/integrations/moomoo/callback"
+
+            # Preview a remote manifest URL
+            prev_res = client.post(
+                "/api/admin/integrations/preview",
+                headers=ALICE,
+                json={"url": f"{base}/manifest.json"},
+            )
+            assert prev_res.status_code == 200, prev_res.text
+            prev = prev_res.json()
+            assert prev["id"] == "demo-broker"
+            assert prev["supports_dcr"] is True
+            assert prev["callback_url"] == "https://hub.example.test/api/integrations/demo-broker/callback"
+
+            # Install from remote URL triggers RFC 7591 Dynamic Client Registration automatically
+            inst_res = client.post(
+                "/api/admin/integrations/install",
+                headers=ALICE,
+                json={"url": f"{base}/manifest.json"},
+            )
+            assert inst_res.status_code == 200, inst_res.text
+            inst_body = inst_res.json()
+            assert inst_body["installed"]["id"] == "demo-broker"
+            assert inst_body["installed"]["registered"] is True
+            assert len(dcr_calls) == 1
+            assert dcr_calls[0]["redirect_uris"] == ["https://hub.example.test/api/integrations/demo-broker/callback"]
+            assert dcr_calls[0]["token_endpoint_auth_method"] == "none"
+            assert dcr_calls[0]["scope"] == "quote:read trade:read"
+
+            saved = next(i for i in inst_body["integrations"] if i["id"] == "demo-broker")
+            assert saved["config"]["client_id"] == "dcr-registered-client-123"
+            assert saved["config"]["env"] == {"DEMO_BROKER_API": base}
+            assert saved["has_client_secret"] is False
+
+            # Export manifest strips client_id and secrets, and round-trips through validate_manifest
+            exp_res = client.get("/api/admin/integrations/demo-broker/manifest", headers=ALICE)
+            assert exp_res.status_code == 200, exp_res.text
+            exported = exp_res.json()
+            assert "client_id" not in exported["config"]
+            assert "client_secret" not in exported
+            assert exported["config"]["env"] == {"DEMO_BROKER_API": base}
+            revalidated = integrations.validate_manifest(exported)
+            assert revalidated["id"] == "demo-broker"
+            assert revalidated["supports_dcr"] is True
+
+            # Non-DCR inline manifest requires client_id, then installs cleanly with one
+            manual_manifest = {
+                "schema_version": 1,
+                "id": "manual-app",
+                "name": "Manual App",
+                "env_var": "MANUAL_APP_TOKEN",
+                "config": {
+                    "authorize_url": "https://manual.example.test/oauth/authorize",
+                    "token_url": "https://manual.example.test/oauth/token",
+                    "scopes": "read",
+                    "env": {"MANUAL_APP_URL": "https://manual.example.test"},
+                },
+            }
+            missing_cid = client.post(
+                "/api/admin/integrations/install",
+                headers=ALICE,
+                json={"manifest": manual_manifest},
+            )
+            assert missing_cid.status_code == 400
+            with_cid = client.post(
+                "/api/admin/integrations/install",
+                headers=ALICE,
+                json={"manifest": manual_manifest, "client_id": "manual-cid", "client_secret": "manual-secret"},
+            )
+            assert with_cid.status_code == 200, with_cid.text
+            assert with_cid.json()["installed"]["registered"] is False
+            # Export never leaks client_secret or client_id
+            exp_manual = client.get("/api/admin/integrations/manual-app/manifest", headers=ALICE).json()
+            assert "manual-secret" not in json.dumps(exp_manual)
+            assert "manual-cid" not in json.dumps(exp_manual)
+
+            # Companion env validation rejects EXUVIA_* and primary env_var collisions
+            bad_env = client.post(
+                "/api/admin/integrations/install",
+                headers=ALICE,
+                json={
+                    "manifest": {
+                        **manual_manifest,
+                        "id": "bad-env",
+                        "config": {**manual_manifest["config"], "env": {"EXUVIA_FOO": "1"}},
+                    },
+                    "client_id": "cid",
+                },
+            )
+            assert bad_env.status_code == 400
+            collide_env = client.post(
+                "/api/admin/integrations/install",
+                headers=ALICE,
+                json={
+                    "manifest": {
+                        **manual_manifest,
+                        "id": "collide-env",
+                        "config": {**manual_manifest["config"], "env": {"MANUAL_APP_TOKEN": "oops"}},
+                    },
+                    "client_id": "cid",
+                },
+            )
+            assert collide_env.status_code == 400
+
+            # Connecting a project exposes both the redacted secret token AND non-secret companion env to node runs
+            assert client.post("/api/projects", headers=ALICE, json={"id": "p1"}).status_code == 200
+            hub.integrations.save_connection(
+                "demo-broker",
+                "p1",
+                hub.keyring,
+                access_token="super-secret-broker-access-token",
+                refresh_token="super-secret-broker-refresh",
+                expires_at=time.time() + 3600,
+                account="alice-broker",
+                by="alice",
+            )
+            hub.env_changed(["p1"])
+
+            # describe_integration surfaces companion env, setup_notes, and packages without secrets
+            desc_res = client.get("/api/projects/p1/integrations/demo-broker/spec", headers=ALICE)
+            assert desc_res.status_code == 200
+            desc = desc_res.json()
+            assert desc["env"] == {"DEMO_BROKER_API": base}
+            assert desc["setup_notes"] == "Auto-registers via RFC 7591."
+            assert desc["packages"] == ["httpx"]
+            assert "super-secret-broker-access-token" not in json.dumps(desc)
+
+            # Node run receives both DEMO_BROKER_TOKEN (redacted in logs) and DEMO_BROKER_API (plain)
+            code = (
+                "import os\n"
+                "import exuvia\n\n"
+                "@exuvia.node()\n"
+                "def check_env():\n"
+                '    print("token:", os.environ["DEMO_BROKER_TOKEN"])\n'
+                '    print("api:", os.environ["DEMO_BROKER_API"])\n'
+                '    return {"api": os.environ["DEMO_BROKER_API"], "tok_len": len(os.environ["DEMO_BROKER_TOKEN"])}\n'
+            )
+            assert (
+                client.post(
+                    "/p/p1/api/nodes",
+                    headers=ALICE,
+                    json={"name": "check_env", "kind": "python", "source": code},
+                ).status_code
+                == 200
+            )
+            assert client.post("/p/p1/api/nodes/check_env/run", headers=ALICE, json={}).status_code == 200
+            run = _wait_run(client, "p1", "check_env", ALICE)
+            assert run["status"] == "success", run
+            run_log = client.get(f"/p/p1/api/runs/{run['id']}", headers=ALICE).json()["log"]
+            assert "super-secret-broker-access-token" not in run_log
+            assert base in run_log
+            out = client.get("/p/p1/api/nodes/check_env/data", headers=ALICE, params={"run_id": run["id"]}).json()
+            assert out["value"] == {"api": base, "tok_len": len("super-secret-broker-access-token")}
+    finally:
+        srv.shutdown()
+
+
+def test_plugin_and_connector_entry_point_discovery(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from exuvia import attach
+
+    valid_ep = SimpleNamespace(
+        name="custom-ep",
+        dist=SimpleNamespace(name="exuvia-plugin-custom"),
+        load=lambda: {
+            "schema_version": 1,
+            "id": "custom-ep",
+            "name": "Custom EntryPoint",
+            "env_var": "CUSTOM_EP_TOKEN",
+            "config": {
+                "authorize_url": "https://custom.example.test/authorize",
+                "token_url": "https://custom.example.test/token",
+            },
+        },
+    )
+    broken_ep = SimpleNamespace(
+        name="broken-ep",
+        dist=SimpleNamespace(name="broken-pkg"),
+        load=lambda: (_ for _ in ()).throw(RuntimeError("boom")),
+    )
+    monkeypatch.setattr(
+        integrations.importlib.metadata,
+        "entry_points",
+        lambda *, group="": [valid_ep, broken_ep] if group == integrations.PLUGIN_ENTRY_POINT_GROUP else [],
+    )
+    plugins = integrations.discover_plugins()
+    by_id = {p["id"]: p for p in plugins}
+    assert "moomoo" in by_id
+    assert "custom-ep" in by_id
+    assert by_id["custom-ep"]["source"] == "package:exuvia-plugin-custom"
+    assert "broken-ep" not in by_id
+
+    # External DuckDB connector discovered via exuvia.connectors entry point
+    class FakeConnector(attach.Connector):
+        def attach(self, con: Any, alias: str) -> None:
+            return None
+
+    conn_ep = SimpleNamespace(name="fake_ext", load=lambda: FakeConnector)
+    monkeypatch.setattr(
+        attach.importlib.metadata,
+        "entry_points",
+        lambda *, group="": [conn_ep] if group == attach.CONNECTOR_ENTRY_POINT_GROUP else [],
+    )
+    loaded = attach.load("fake_ext")
+    assert isinstance(loaded, FakeConnector)
+
+

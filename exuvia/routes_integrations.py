@@ -46,16 +46,102 @@ class IntegrationBody(BaseModel):
     clear_client_secret: bool = False
 
 
+class ManifestPreviewBody(BaseModel):
+    plugin: str | None = None
+    url: str | None = None
+    manifest: dict[str, Any] | None = None
+
+
+class ManifestInstallBody(BaseModel):
+    plugin: str | None = None
+    url: str | None = None
+    manifest: dict[str, Any] | None = None
+    id: str | None = None
+    name: str | None = None
+    description: str | None = None
+    env_var: str | None = None
+    scopes: str | None = None
+    client_id: str | None = None
+    client_secret: str | None = None
+    env: dict[str, str] | None = None
+    auto_register: bool = True
+
+
 def integration_routes(app: FastAPI, hub: Any, require: Callable, require_admin: Callable) -> None:
     store: integrations.IntegrationStore = hub.integrations
     admin_base = "/api/admin/integrations"
     proj_base = "/api/projects/{project}/integrations"
 
-    # -- Admin catalog -------------------------------------------------------
+    # -- Admin catalog & plugins ---------------------------------------------
     @app.get(admin_base)
     def admin_list(request: Request) -> list[dict[str, Any]]:
         require_admin()
         return store.admin_list(_request_origin(request))
+
+    @app.get(admin_base + "/plugins")
+    def admin_plugins(request: Request) -> list[dict[str, Any]]:
+        require_admin()
+        return store.available_plugins(_request_origin(request))
+
+    @app.post(admin_base + "/preview")
+    async def admin_preview(body: ManifestPreviewBody, request: Request) -> dict[str, Any]:
+        require_admin()
+        try:
+            return await store.resolve_manifest(
+                plugin=body.plugin,
+                url=body.url,
+                manifest=body.manifest,
+                origin=_request_origin(request),
+            )
+        except KeyError as e:
+            raise HTTPException(404, str(e.args[0])) from e
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.post(admin_base + "/install")
+    async def admin_install(body: ManifestInstallBody, request: Request) -> dict[str, Any]:
+        require_admin()
+        origin = _request_origin(request)
+        try:
+            installed = await store.install_manifest(
+                plugin=body.plugin,
+                url=body.url,
+                manifest=body.manifest,
+                origin=origin,
+                keyring=hub.keyring,
+                by=auth.current_id(),
+                iid=body.id,
+                name=body.name,
+                description=body.description,
+                env_var=body.env_var,
+                scopes=body.scopes,
+                client_id=body.client_id,
+                client_secret=body.client_secret,
+                env=body.env,
+                register=body.auto_register,
+            )
+        except PermissionError as e:
+            raise HTTPException(409, str(e)) from e
+        except KeyError as e:
+            raise HTTPException(404, str(e.args[0])) from e
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        return {
+            "installed": installed,
+            "integrations": store.admin_list(origin),
+        }
+
+    @app.get(admin_base + "/{iid}/manifest")
+    def admin_export_manifest(iid: str) -> dict[str, Any]:
+        require_admin()
+        try:
+            clean_id = integrations.check_id(iid)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        integ = store.get(clean_id)
+        if integ is None:
+            raise HTTPException(404, f"No integration {clean_id!r}.")
+        return integrations.export_manifest(integ)
 
     @app.post(admin_base)
     def admin_create(body: IntegrationBody, request: Request) -> list[dict[str, Any]]:

@@ -1716,10 +1716,26 @@ export interface AdminIntegration {
   env_var: string;
   config: Record<string, unknown>;
   has_client_secret: boolean;
+  has_spec?: boolean;
   managed?: boolean;
   callback_url: string;
   connected_projects: number;
   connections: { project: string; account: string | null; expires_at: number | null; connected_at: number; connected_by: string | null }[];
+}
+export interface IntegrationPlugin {
+  schema_version: number;
+  id: string;
+  name: string;
+  description: string;
+  mode: IntegrationMode;
+  env_var: string;
+  config: Record<string, unknown>;
+  supports_dcr: boolean;
+  needs_client_id: boolean;
+  source?: string;
+  installed?: boolean;
+  managed?: boolean;
+  callback_url: string;
 }
 export interface ProjectIntegration {
   id: string;
@@ -1727,6 +1743,7 @@ export interface ProjectIntegration {
   description: string;
   mode: IntegrationMode;
   env_var: string;
+  env?: Record<string, string>;
   callback_url: string;
   connected: boolean;
   account: string | null;
@@ -1749,6 +1766,22 @@ interface IntegrationSaveBody {
   client_secret?: string;
   clear_client_secret?: boolean;
 }
+interface IntegrationPreviewBody {
+  plugin?: string;
+  url?: string;
+  manifest?: Record<string, unknown>;
+}
+interface IntegrationInstallBody extends IntegrationPreviewBody {
+  id?: string;
+  scopes?: string;
+  client_id?: string;
+  client_secret?: string;
+  auto_register?: boolean;
+}
+interface IntegrationInstallResult {
+  installed: { id: string; name: string; registered: boolean; callback_url: string };
+  integrations: AdminIntegration[];
+}
 interface IntegrationStartResult {
   mode: IntegrationMode;
   state: string;
@@ -1759,6 +1792,10 @@ const adminIntegrations = "/api/admin/integrations";
 const projectIntegrations = `/api/projects/${encodeURIComponent(HUB_PROJECT ?? "")}/integrations`;
 export const integrationApi = {
   admin: () => json<AdminIntegration[]>(sendTo("GET", adminIntegrations)),
+  plugins: () => json<IntegrationPlugin[]>(sendTo("GET", `${adminIntegrations}/plugins`)),
+  preview: (body: IntegrationPreviewBody) => json<IntegrationPlugin>(sendTo("POST", `${adminIntegrations}/preview`, body)),
+  install: (body: IntegrationInstallBody) => json<IntegrationInstallResult>(sendTo("POST", `${adminIntegrations}/install`, body)),
+  manifest: (id: string) => json<Record<string, unknown>>(sendTo("GET", `${adminIntegrations}/${encodeURIComponent(id)}/manifest`)),
   save: (id: string | undefined, body: IntegrationSaveBody) =>
     json<AdminIntegration[]>(sendTo(id ? "PUT" : "POST", id ? `${adminIntegrations}/${encodeURIComponent(id)}` : adminIntegrations, body)),
   remove: (id: string) => json<AdminIntegration[]>(sendTo("DELETE", `${adminIntegrations}/${encodeURIComponent(id)}`)),

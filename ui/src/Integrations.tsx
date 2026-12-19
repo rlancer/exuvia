@@ -7,15 +7,17 @@ import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Code } from "@astryxdesign/core/Code";
 import { Collapsible } from "@astryxdesign/core/Collapsible";
+import { Divider } from "@astryxdesign/core/Divider";
 import { HStack } from "@astryxdesign/core/HStack";
 import { List, ListItem } from "@astryxdesign/core/List";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Switch } from "@astryxdesign/core/Switch";
 import { Text } from "@astryxdesign/core/Text";
+import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { useToast } from "@astryxdesign/core/Toast";
 import { VStack } from "@astryxdesign/core/VStack";
-import { HUB_PROJECT, integrationApi, type AdminIntegration, type ProjectIntegration } from "./api";
+import { HUB_PROJECT, integrationApi, type AdminIntegration, type IntegrationPlugin, type ProjectIntegration } from "./api";
 import { IconPlug } from "./icons";
 import { runIntegrationConnect } from "./integrationRunner";
 import { failed } from "./toast";
@@ -30,16 +32,16 @@ const styles = stylex.create({
   trigger: { width: "100%" },
 });
 
-function useCopyCallback() {
+function useCopyText() {
   const showToast = useToast();
-  return (url: string) => {
+  return (text: string, label: string) => {
     void navigator.clipboard
-      ?.writeText(url)
+      ?.writeText(text)
       .then(() => {
-        void showToast({ body: "Callback URL copied", type: "info", isAutoHide: true, autoHideDuration: 3000 });
+        void showToast({ body: `${label} copied`, type: "info", isAutoHide: true, autoHideDuration: 3000 });
       })
       .catch(() => {
-        void showToast({ body: "Could not copy callback URL", type: "error", isAutoHide: true, autoHideDuration: 3000 });
+        void showToast({ body: `Could not copy ${label.toLowerCase()}`, type: "error", isAutoHide: true, autoHideDuration: 3000 });
       });
   };
 }
@@ -75,7 +77,7 @@ function IntegrationForm({
   onSave: (action: () => Promise<AdminIntegration[]>) => void;
   onClose: () => void;
 }) {
-  const copyCallback = useCopyCallback();
+  const copyText = useCopyText();
   const cfg = existing?.config ?? {};
   const [id, setId] = useState(existing?.id ?? "");
   const [name, setName] = useState(existing?.name ?? "");
@@ -91,6 +93,7 @@ function IntegrationForm({
   const [tokenAuthMethod, setTokenAuthMethod] = useState(String(cfg.token_auth_method ?? "basic"));
   const [accountUrl, setAccountUrl] = useState(String(cfg.account_url ?? ""));
   const [accountField, setAccountField] = useState(String(cfg.account_field ?? "email"));
+  const [specUrl, setSpecUrl] = useState(String(cfg.spec_url ?? ""));
 
   const slug = (existing?.id ?? id.trim().toLowerCase()) || "<id>";
   const callbackUrl = existing?.callback_url || `${location.origin}/api/integrations/${slug}/callback`;
@@ -115,7 +118,10 @@ function IntegrationForm({
       account_url: accountUrl.trim(),
       account_field: accountField.trim() || "email",
     };
-    // Preserve API-configured advanced OAuth fields when editing in the UI.
+    if (specUrl.trim()) {
+      config.spec_url = specUrl.trim();
+    }
+    // Preserve API-configured advanced OAuth & plugin fields when editing in the UI.
     if (typeof cfg.token_field === "string" && cfg.token_field.trim()) {
       config.token_field = cfg.token_field;
     }
@@ -124,6 +130,21 @@ function IntegrationForm({
     }
     if (typeof cfg.refresh_skew === "number" && Number.isFinite(cfg.refresh_skew)) {
       config.refresh_skew = cfg.refresh_skew;
+    }
+    if (typeof cfg.registration_url === "string" && cfg.registration_url.trim()) {
+      config.registration_url = cfg.registration_url;
+    }
+    if (cfg.spec !== undefined && cfg.spec !== null) {
+      config.spec = cfg.spec;
+    }
+    if (cfg.env && typeof cfg.env === "object") {
+      config.env = cfg.env;
+    }
+    if (typeof cfg.setup_notes === "string" && cfg.setup_notes.trim()) {
+      config.setup_notes = cfg.setup_notes;
+    }
+    if (Array.isArray(cfg.packages) && cfg.packages.length > 0) {
+      config.packages = cfg.packages;
     }
     onSave(() =>
       integrationApi.save(existing?.id, {
@@ -184,7 +205,7 @@ function IntegrationForm({
           status="info"
           title="Redirect / callback URL"
           description={<Code>{callbackUrl}</Code>}
-          endContent={<Button size="sm" label="Copy" onClick={() => copyCallback(callbackUrl)} />}
+          endContent={<Button size="sm" label="Copy" onClick={() => copyText(callbackUrl, "Callback URL")} />}
         />
         <VStack gap={3}>
           <TextInput label="Authorize URL" value={authorizeUrl} onChange={setAuthorizeUrl} placeholder="https://provider.example.com/oauth/authorize" />
@@ -231,6 +252,316 @@ function IntegrationForm({
             />
             <TextInput label="Account field" value={accountField} onChange={setAccountField} placeholder="email" isOptional />
           </HStack>
+          <TextInput
+            label="API spec URL"
+            value={specUrl}
+            onChange={setSpecUrl}
+            placeholder="https://provider.example.com/openapi.json"
+            description="Optional OpenAPI JSON or Markdown index surfaced to agents via describe_integration."
+            isOptional
+          />
+        </VStack>
+      </VStack>
+    </AppDialog>
+  );
+}
+
+type PluginInstallSource = { plugin: string } | { url: string } | { manifest: Record<string, unknown> };
+
+function InstallPluginDialog({
+  onInstalled,
+  onClose,
+}: {
+  onInstalled: (items: AdminIntegration[], message: string) => void;
+  onClose: () => void;
+}) {
+  const copyText = useCopyText();
+  const [plugins, setPlugins] = useState<IntegrationPlugin[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [manifestUrl, setManifestUrl] = useState("");
+  const [manifestJson, setManifestJson] = useState("");
+  const [selected, setSelected] = useState<{ plugin: IntegrationPlugin; source: PluginInstallSource } | null>(null);
+  const [overrideId, setOverrideId] = useState("");
+  const [overrideScopes, setOverrideScopes] = useState("");
+  const [clientId, setClientId] = useState("");
+  const [clientSecret, setClientSecret] = useState("");
+
+  useEffect(() => {
+    let alive = true;
+    integrationApi
+      .plugins()
+      .then((list) => {
+        if (alive) setPlugins(list);
+      })
+      .catch((e) => {
+        if (alive) {
+          setPlugins([]);
+          failed("Could not load available plugins")(e);
+        }
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const openConfigure = (plugin: IntegrationPlugin, source: PluginInstallSource) => {
+    setSelected({ plugin, source });
+    setOverrideId(plugin.id);
+    setOverrideScopes(String(plugin.config.scopes ?? ""));
+    setClientId(String(plugin.config.client_id ?? ""));
+    setClientSecret("");
+  };
+
+  const quickInstall = async (plugin: IntegrationPlugin) => {
+    setBusy(true);
+    try {
+      const res = await integrationApi.install({ plugin: plugin.id });
+      const suffix = res.installed.registered ? " (registered OAuth client)" : "";
+      onInstalled(res.integrations, `Installed ${res.installed.name}${suffix}`);
+    } catch (e) {
+      failed(`Could not install ${plugin.name}`)(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const loadFromUrl = async () => {
+    const u = manifestUrl.trim();
+    if (!u) return;
+    setBusy(true);
+    try {
+      const preview = await integrationApi.preview({ url: u });
+      openConfigure(preview, { url: u });
+    } catch (e) {
+      failed("Could not load plugin manifest")(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const loadFromJson = async () => {
+    const raw = manifestJson.trim();
+    if (!raw) return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (e) {
+      failed("Manifest JSON is not valid")(e);
+      return;
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      failed("Manifest JSON must be an object")(new Error("Expected a JSON object."));
+      return;
+    }
+    setBusy(true);
+    try {
+      const obj = parsed as Record<string, unknown>;
+      const preview = await integrationApi.preview({ manifest: obj });
+      openConfigure(preview, { manifest: obj });
+    } catch (e) {
+      failed("Could not validate plugin manifest")(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitInstall = async () => {
+    if (!selected) return;
+    setBusy(true);
+    try {
+      const res = await integrationApi.install({
+        ...selected.source,
+        id: overrideId.trim() || undefined,
+        scopes: overrideScopes.trim(),
+        client_id: clientId.trim() || undefined,
+        client_secret: clientSecret.trim() || undefined,
+      });
+      const suffix = res.installed.registered ? " (registered OAuth client)" : "";
+      onInstalled(res.integrations, `Installed ${res.installed.name}${suffix}`);
+    } catch (e) {
+      failed(`Could not install ${selected.plugin.name}`)(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (selected) {
+    const { plugin } = selected;
+    const slug = overrideId.trim().toLowerCase() || plugin.id;
+    const callbackUrl = `${location.origin}/api/integrations/${slug}/callback`;
+    const setupNotes = typeof plugin.config.setup_notes === "string" ? plugin.config.setup_notes : "";
+    const companionEnv =
+      plugin.config.env && typeof plugin.config.env === "object" ? (plugin.config.env as Record<string, string>) : {};
+    const companionEntries = Object.entries(companionEnv);
+    const canInstall = Boolean(slug && (plugin.supports_dcr || clientId.trim()));
+
+    return (
+      <AppDialog
+        title={`Install ${plugin.name}`}
+        subtitle={plugin.description || `Exposes os.environ["${plugin.env_var}"] to connected projects.`}
+        purpose="form"
+        width={620}
+        onClose={onClose}
+        footer={
+          <HStack gap={2}>
+            <Button label="Back" isDisabled={busy} onClick={() => setSelected(null)} />
+            <Button
+              variant="primary"
+              label={plugin.supports_dcr && !clientId.trim() ? `Register & install ${plugin.name}` : `Install ${plugin.name}`}
+              isDisabled={busy || !canInstall}
+              isLoading={busy}
+              onClick={() => void submitInstall()}
+            />
+          </HStack>
+        }
+      >
+        <VStack gap={4}>
+          {setupNotes && <Banner status="info" title="Setup notes" description={setupNotes} />}
+          <Banner
+            status="info"
+            title="Redirect / callback URL"
+            description={<Code>{callbackUrl}</Code>}
+            endContent={<Button size="sm" label="Copy" onClick={() => copyText(callbackUrl, "Callback URL")} />}
+          />
+          <HStack gap={2} wrap="wrap" vAlign="center">
+            <Text type="supporting" color="secondary">
+              Token var:
+            </Text>
+            <Code>{plugin.env_var}</Code>
+            {companionEntries.map(([k, v]) => (
+              <Code key={k}>{`${k}=${v}`}</Code>
+            ))}
+          </HStack>
+          <HStack gap={3} wrap="wrap">
+            <TextInput
+              label="Integration ID"
+              value={overrideId}
+              onChange={setOverrideId}
+              description="Lowercase slug used in the callback URL."
+            />
+            <TextInput label="Scopes" value={overrideScopes} onChange={setOverrideScopes} isOptional />
+          </HStack>
+          <HStack gap={3} wrap="wrap">
+            <TextInput
+              label="Client ID"
+              value={clientId}
+              onChange={setClientId}
+              placeholder={plugin.supports_dcr ? "Leave blank to auto-register" : "Paste provider Client ID"}
+              description={
+                plugin.supports_dcr
+                  ? "Optional — Exuvia will register this hub automatically via RFC 7591 if left blank."
+                  : "Required — register the callback URL above with the provider."
+              }
+              isOptional={plugin.supports_dcr}
+            />
+            <TextInput
+              label="Client secret"
+              type="password"
+              value={clientSecret}
+              onChange={setClientSecret}
+              isOptional
+            />
+          </HStack>
+        </VStack>
+      </AppDialog>
+    );
+  }
+
+  return (
+    <AppDialog
+      title="Install integration plugin"
+      subtitle="Install a bundled or package plugin, or load any shareable manifest JSON by URL."
+      width={640}
+      onClose={onClose}
+      footer={<Button label="Close" onClick={onClose} />}
+    >
+      <VStack gap={4}>
+        <VStack gap={2}>
+          <Text weight="medium">Available plugins</Text>
+          {plugins === null && (
+            <Text type="supporting" color="secondary">
+              Loading plugins…
+            </Text>
+          )}
+          {plugins !== null && plugins.length === 0 && (
+            <Text type="supporting" color="secondary">
+              No bundled or entry-point plugins discovered. Paste a manifest URL or JSON below.
+            </Text>
+          )}
+          {!!plugins?.length && (
+            <List hasDividers>
+              {plugins.map((p) => {
+                const companionKeys =
+                  p.config.env && typeof p.config.env === "object" ? Object.keys(p.config.env as Record<string, unknown>) : [];
+                return (
+                  <ListItem
+                    key={p.id}
+                    label={
+                      <HStack gap={2} vAlign="center" wrap="wrap">
+                        <Text weight="medium">{p.name}</Text>
+                        <Code>{p.env_var}</Code>
+                        {companionKeys.map((k) => (
+                          <Code key={k}>{k}</Code>
+                        ))}
+                        <Text type="supporting" color="secondary">
+                          {p.installed ? "Installed" : p.supports_dcr ? "Auto-registers OAuth 2.1" : "Requires Client ID"}
+                        </Text>
+                      </HStack>
+                    }
+                    description={
+                      <Text type="supporting" color="secondary">
+                        {p.description || `Sets os.environ["${p.env_var}"]`}
+                      </Text>
+                    }
+                    endContent={
+                      <HStack gap={1}>
+                        {!p.installed && p.supports_dcr && (
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            label="Install"
+                            isDisabled={busy}
+                            onClick={() => void quickInstall(p)}
+                          />
+                        )}
+                        <Button
+                          size="sm"
+                          variant={p.installed || p.supports_dcr ? "ghost" : "secondary"}
+                          label={p.installed ? "Install copy" : "Configure"}
+                          isDisabled={busy}
+                          onClick={() => openConfigure(p, { plugin: p.id })}
+                        />
+                      </HStack>
+                    }
+                  />
+                );
+              })}
+            </List>
+          )}
+        </VStack>
+        <Divider label="or load from URL / JSON" />
+        <VStack gap={3}>
+          <HStack gap={2} vAlign="end">
+            <TextInput
+              label="Manifest URL"
+              value={manifestUrl}
+              onChange={setManifestUrl}
+              placeholder="https://raw.githubusercontent.com/.../plugin.json"
+              width="100%"
+            />
+            <Button label="Load URL" isDisabled={busy || !manifestUrl.trim()} onClick={() => void loadFromUrl()} />
+          </HStack>
+          <TextArea
+            label="Manifest JSON"
+            value={manifestJson}
+            onChange={setManifestJson}
+            placeholder='{"schema_version": 1, "id": "example", "name": "Example", "env_var": "EXAMPLE_TOKEN", "config": { ... }}'
+            rows={4}
+            isOptional
+          />
+          <HStack gap={2}>
+            <Button label="Load JSON" isDisabled={busy || !manifestJson.trim()} onClick={() => void loadFromJson()} />
+          </HStack>
         </VStack>
       </VStack>
     </AppDialog>
@@ -238,10 +569,12 @@ function IntegrationForm({
 }
 
 export function AdminIntegrations() {
-  const copyCallback = useCopyCallback();
+  const showToast = useToast();
+  const copyText = useCopyText();
   const [items, setItems] = useState<AdminIntegration[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<AdminIntegration | "new" | null>(null);
+  const [installing, setInstalling] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<AdminIntegration | null>(null);
 
   const run = async (action: () => Promise<AdminIntegration[]>, done?: () => void) => {
@@ -256,6 +589,15 @@ export function AdminIntegrations() {
     }
   };
 
+  const copyManifest = async (it: AdminIntegration) => {
+    try {
+      const manifest = await integrationApi.manifest(it.id);
+      copyText(JSON.stringify(manifest, null, 2), `${it.name} manifest`);
+    } catch (e) {
+      failed(`Could not export ${it.name} manifest`)(e);
+    }
+  };
+
   useEffect(() => {
     void run(integrationApi.admin);
   }, []);
@@ -263,13 +605,14 @@ export function AdminIntegrations() {
   return (
     <VStack gap={4}>
       <HStack gap={2} wrap="wrap">
-        <Button label="New integration" variant="primary" onClick={() => setEditing("new")} />
+        <Button label="Install plugin" variant="primary" isDisabled={busy} onClick={() => setInstalling(true)} />
+        <Button label="New integration" isDisabled={busy} onClick={() => setEditing("new")} />
         <Button label="Refresh" isDisabled={busy} onClick={() => void run(integrationApi.admin)} />
       </HStack>
       {items?.length === 0 && (
         <Text color="secondary">
-          No integrations yet. Add an OAuth 2.0 provider so project editors can connect external accounts under Project Settings. For
-          non-OAuth host flows, use <Code>EXUVIA_ACTIONS</Code> with run identity.
+          No integrations yet. Install a plugin or add an OAuth 2.0 provider so project editors can connect external accounts under Project
+          Settings. For non-OAuth host flows, use <Code>EXUVIA_ACTIONS</Code> with run identity.
         </Text>
       )}
       {!!items?.length && (
@@ -278,7 +621,7 @@ export function AdminIntegrations() {
             <ListItem
               key={it.id}
               label={
-                <HStack gap={2} vAlign="center">
+                <HStack gap={2} vAlign="center" wrap="wrap">
                   <Text weight="medium">{it.name}</Text>
                   <Code>{it.env_var}</Code>
                   <Text type="supporting" color="secondary">
@@ -295,7 +638,8 @@ export function AdminIntegrations() {
               }
               endContent={
                 <HStack gap={1}>
-                  <Button size="sm" label="Copy callback" variant="ghost" onClick={() => copyCallback(it.callback_url)} />
+                  <Button size="sm" label="Copy callback" variant="ghost" onClick={() => copyText(it.callback_url, "Callback URL")} />
+                  <Button size="sm" label="Copy manifest" variant="ghost" onClick={() => void copyManifest(it)} />
                   {!it.managed && (
                     <>
                       <Button size="sm" label="Edit" isDisabled={busy} onClick={() => setEditing(it)} />
@@ -307,6 +651,16 @@ export function AdminIntegrations() {
             />
           ))}
         </List>
+      )}
+      {installing && (
+        <InstallPluginDialog
+          onInstalled={(nextItems, msg) => {
+            setItems(nextItems);
+            setInstalling(false);
+            void showToast({ body: msg, type: "info", isAutoHide: true, autoHideDuration: 4000 });
+          }}
+          onClose={() => setInstalling(false)}
+        />
       )}
       {editing && (
         <IntegrationForm

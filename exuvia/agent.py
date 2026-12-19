@@ -2298,6 +2298,7 @@ class Agent:
                         **({"description": it["description"]} if it.get("description") else {}),
                         "mode": it["mode"],
                         "env_var": it["env_var"],
+                        **({"env": it["env"]} if it.get("env") else {}),
                         "connected": it["connected"],
                         **({"has_spec": True} if it.get("has_spec") else {}),
                         **({"account": it["account"]} if it.get("account") else {}),
@@ -2858,8 +2859,14 @@ class Agent:
                 status = "not connected"
             desc = f" — {it['description']}" if it.get("description") else ""
             spec_hint = f" (call `describe_integration(id={it['id']!r})` for API endpoints and schemas)" if it.get("has_spec") else ""
+            extra = it.get("env") or {}
+            extra_hint = (
+                " plus " + ", ".join(f"`{k}={v!r}`" for k, v in sorted(extra.items()))
+                if extra
+                else ""
+            )
             lines.append(
-                f"- `{it['id']}` ({it['name']}, {it['mode']}): populates `os.environ[{it['env_var']!r}]` ({status}){desc}{spec_hint}"
+                f"- `{it['id']}` ({it['name']}, {it['mode']}): populates `os.environ[{it['env_var']!r}]`{extra_hint} ({status}){desc}{spec_hint}"
             )
         return (
             "\n\n## Hub integrations\n"
