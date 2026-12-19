@@ -21,7 +21,7 @@ import { ConnectDialog } from "./Connect";
 import { DataKeysDialog } from "./DataKeys";
 import { ago } from "./util";
 import { AppDialog } from "./ui/AppDialog";
-import { IconCode, IconKey, IconSignOut, IconSliders, IconSpark, IconUser } from "./icons";
+import { IconCode, IconKey, IconLink, IconSignOut, IconSliders, IconSpark, IconUser } from "./icons";
 import { MirrorDialog } from "./Mirror";
 import { useMe } from "./useMe";
 import { useNarrowSection } from "./narrowSection";
@@ -31,7 +31,7 @@ import { canSignOut, signOut } from "./signOut";
  * The signed-in person's account menu (EXUVIA_AUTH=headers or oidc), at the end of
  * the top bar: a profile icon that opens who they are and what they can do
  * from here. Connect an agent (on a hub: their own agent token, with the MCP
- * setup around it), Data API keys (on a hub: read-only keys for their apps), Mirror my code (on a hub: their projects pushed to a repository of theirs) and, for an admin, the hub's admin page (`/admin`), or
+ * setup around it), Data API keys (on a hub: read-only keys for their apps), Mirror my code (on a hub: their projects pushed to a repository of theirs), host-provided account links (`EXUVIA_ACCOUNT_LINKS`) and, for an admin, the hub's admin page (`/admin`), or
  * Users, which manages the user list, on a server with no hub. Sign out, last, where exuvia signed them in itself (oidc).
  * `hub`: this page is one of the hub's own; a hub project's workbench is one too.
  */
@@ -53,6 +53,12 @@ export function SignedInAs(props: { hub?: boolean }) {
   // EXUVIA_TOKENS=off: nobody makes agent tokens or data keys here.
   const canConnect = (props.hub || !!HUB_PROJECT) && who.method !== "token" && me?.tokens !== false;
   const email = who.email && who.email !== who.id ? who.email : null;
+  const hostLinks: DropdownMenuOption[] = (me?.host?.account_links ?? []).map((link) => ({
+    label: link.label,
+    description: link.description ?? undefined,
+    icon: <IconLink />,
+    onClick: () => location.assign(link.url),
+  }));
   const items: DropdownMenuOption[] = [
     ...(canConnect
       ? [
@@ -70,6 +76,7 @@ export function SignedInAs(props: { hub?: boolean }) {
             : { label: "Users…", description: "Roles and disabled accounts", icon: <IconUser />, onClick: () => setDialog("users") },
         ]
       : []),
+    ...hostLinks,
     ...(canSignOut(me) ? [{ label: "Sign out", icon: <IconSignOut />, onClick: signOut }] : []),
   ];
   return (

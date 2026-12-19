@@ -325,9 +325,45 @@ def _coerce_plugin_payload(obj: Any) -> dict[str, Any]:
     return obj
 
 
+PLUGINS_ENV = "EXUVIA_PLUGINS"
+
+
+def env_plugins(environ: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
+    """Host-provided installable integration plugin manifests via ``EXUVIA_PLUGINS``.
+
+    Accepts a JSON list of ``schema_version: 1`` manifest objects. Entries are
+    merged into :func:`discover_plugins` (overriding bundled plugins of the same
+    ``id``) so a host with egress gateways can supply gateway-routed plugin
+    definitions without forcing every hub to pre-install them.
+    """
+    env = os.environ if environ is None else environ
+    raw = env.get(PLUGINS_ENV, "").strip()
+    if not raw:
+        return []
+    try:
+        items = json.loads(raw)
+    except ValueError as e:
+        raise SystemExit(f"{PLUGINS_ENV} is not valid JSON: {e}") from e
+    if not isinstance(items, list) or len(items) > MAX_HOST_INTEGRATIONS:
+        raise SystemExit(f"{PLUGINS_ENV} must be a JSON list of at most {MAX_HOST_INTEGRATIONS} plugins")
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for idx, item in enumerate(items):
+        try:
+            manifest = validate_manifest(item, source="host")
+        except ValueError as e:
+            raise SystemExit(f"{PLUGINS_ENV}[{idx}]: {e}") from None
+        if manifest["id"] in seen:
+            raise SystemExit(f"{PLUGINS_ENV}[{idx}]: duplicate plugin id {manifest['id']!r}")
+        seen.add(manifest["id"])
+        out.append(manifest)
+    return out
+
+
 def discover_plugins() -> list[dict[str, Any]]:
-    """Discover installable integration manifests bundled with Exuvia and
-    exposed via ``exuvia.integrations`` Python package entry points."""
+    """Discover installable integration manifests bundled with Exuvia, exposed via
+    ``exuvia.integrations`` Python package entry points, and configured via
+    ``EXUVIA_PLUGINS``."""
     found: dict[str, dict[str, Any]] = {}
     try:
         pkg_dir = importlib.resources.files("exuvia.plugins")
@@ -355,6 +391,10 @@ def discover_plugins() -> list[dict[str, Any]]:
             found[manifest["id"]] = manifest
         except Exception:  # noqa: BLE001 - skip broken third-party entry point without taking down catalog
             continue
+
+    for manifest in env_plugins():
+        found[manifest["id"]] = manifest
+
     return sorted(found.values(), key=lambda m: (m["name"].lower(), m["id"]))
 
 

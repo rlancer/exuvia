@@ -114,8 +114,13 @@ TOKEN_COLS = "id, name, hint, created_at, last_used"
 USER_COLS = "id, name, email, role, disabled, created_at, last_seen"
 
 def pinned_admins() -> set[str]:
-    """``EXUVIA_ADMINS``, lower case."""
+    """``EXUVIA_ADMINS``, lower case (``*`` makes every signed-in user an admin)."""
     return {a.strip().lower() for a in os.environ.get("EXUVIA_ADMINS", "").split(",") if a.strip()}
+
+
+def _is_pinned_admin(name: str, email: str | None) -> bool:
+    admins = pinned_admins()
+    return "*" in admins or name.lower() in admins or (email or "").lower() in admins
 
 
 def _subject(ident: Identity) -> str:
@@ -175,9 +180,8 @@ class User:
 
     @property
     def pinned(self) -> bool:
-        """Listed in EXUVIA_ADMINS: always an admin, never disabled."""
-        admins = pinned_admins()
-        return self.name.lower() in admins or (self.email or "") in admins
+        """Listed in EXUVIA_ADMINS (or EXUVIA_ADMINS=*): always an admin, never disabled."""
+        return _is_pinned_admin(self.name, self.email)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -248,8 +252,7 @@ class UserStore(HubRecordStore):
         if cached is not None:
             return cached
         method, subject, email = ident.method, _subject(ident), _email(ident)
-        admins = pinned_admins()
-        pinned = ident.id.lower() in admins or (email or "") in admins
+        pinned = _is_pinned_admin(ident.id, email)
         with self.db.transaction():
             uid = self._identity_owner(method, subject)
             if uid is None:
@@ -317,8 +320,7 @@ class UserStore(HubRecordStore):
         now = time.time() if now is None else now
         subject = oidc_subject(issuer, sub)
         email = email.lower() if email else None
-        admins = pinned_admins()
-        pinned = name.lower() in admins or (email or "") in admins
+        pinned = _is_pinned_admin(name, email)
         with self.db.transaction():
             uid = self._identity_owner("oidc", subject)
             if uid is None:

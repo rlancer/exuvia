@@ -19,7 +19,7 @@ def nums():
     return {"n": 1}
 '''
 ALICE = {"X-Forwarded-User": "alice", "X-Forwarded-Email": "alice@example.com"}
-NO_HOST = {"home": None, "actions": [], "project_ids": "chosen"}  # no app hosts it (test_hosting.py)
+NO_HOST = {"home": None, "actions": [], "account_links": [], "project_ids": "chosen"}  # no app hosts it (test_hosting.py)
 
 
 @pytest.fixture

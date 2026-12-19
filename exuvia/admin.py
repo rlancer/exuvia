@@ -286,7 +286,9 @@ def _hosting() -> list[dict[str, Any]]:
 
     home = hosting.home()
     acts = hosting.actions()
+    acct_links = hosting.account_links()
     host_integs = list(integrations.env_integrations().values())
+    host_plugins = integrations.env_plugins()
     return [
         _item("Sharing", "EXUVIA_SHARING", "on" if hosting.sharing_enabled() else "off: every project is everyone's",
               note="Off for a hub of one person's projects, with nobody to share with."),
@@ -300,8 +302,12 @@ def _hosting() -> list[dict[str, Any]]:
         _item("Link back to the host app", "EXUVIA_HOME_URL", f"{home.label}: {shown_url(home.url)}" if home else "none"),
         _item("Host actions", "EXUVIA_ACTIONS", ", ".join(a.label for a in acts) if acts else "none",
               note="Links the host app adds to each project's top bar."),
+        _item("Account menu links", "EXUVIA_ACCOUNT_LINKS", ", ".join(a.label for a in acct_links) if acct_links else "none",
+              note="Links the host app adds to the signed-in person's profile menu."),
         _item("Host integrations", integrations.ENV, ", ".join(f"{i['name']} ({i['id']})" for i in host_integs) if host_integs else "none",
               note="OAuth 2.0 integrations provided by the host for all projects."),
+        _item("Host integration plugins", integrations.PLUGINS_ENV, ", ".join(f"{p['name']} ({p['id']})" for p in host_plugins) if host_plugins else "none",
+              note="Installable plugin manifests provided or overridden by the host."),
     ]
 
 
