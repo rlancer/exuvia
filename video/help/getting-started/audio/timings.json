@@ -1,89 +1,89 @@
 {
  "intro": {
-  "duration": 10.736
+  "duration": 10.919
  },
  "install": {
-  "duration": 12.722
+  "duration": 12.957
  },
  "init": {
-  "duration": 14.681
+  "duration": 14.315
  },
  "hello": {
-  "duration": 13.845
+  "duration": 14.184
  },
  "serve": {
-  "duration": 4.545
+  "duration": 4.571
  },
  "canvas": {
-  "duration": 9.718
+  "duration": 9.691
  },
  "output": {
-  "duration": 7.837
+  "duration": 7.915
  },
  "watch": {
-  "duration": 7.706
+  "duration": 7.497
  },
  "newnode": {
-  "duration": 8.803
+  "duration": 8.856
  },
  "param": {
-  "duration": 12.121
+  "duration": 12.513
  },
  "sql": {
-  "duration": 11.964
+  "duration": 11.912
  },
  "runall": {
-  "duration": 9.822
+  "duration": 10.005
  },
  "result": {
   "duration": 3.37
  },
  "cli": {
-  "duration": 9.744
+  "duration": 9.953
  },
  "change": {
-  "duration": 12.304
+  "duration": 12.251
  },
  "status": {
-  "duration": 6.818
+  "duration": 6.922
  },
  "rerun": {
-  "duration": 12.199
+  "duration": 12.356
  },
  "four": {
-  "duration": 5.12
+  "duration": 5.068
  },
  "history": {
-  "duration": 10.501
+  "duration": 10.371
  },
  "schedule": {
-  "duration": 17.162
+  "duration": 17.084
  },
  "view": {
-  "duration": 14.838
+  "duration": 14.759
  },
  "viewfiles": {
-  "duration": 20.402
+  "duration": 20.532
  },
  "viewopen": {
-  "duration": 12.225
+  "duration": 11.964
  },
  "viewlive": {
-  "duration": 10.188
+  "duration": 10.162
  },
  "agent": {
   "duration": 16.3
  },
  "ask": {
-  "duration": 6.243
+  "duration": 6.165
  },
  "agentwork": {
-  "duration": 6.008
+  "duration": 6.034
  },
  "agentdone": {
-  "duration": 6.74
+  "duration": 6.531
  },
  "outro": {
-  "duration": 11.468
+  "duration": 11.442
  }
 }

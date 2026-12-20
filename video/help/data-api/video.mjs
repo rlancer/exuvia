@@ -53,7 +53,7 @@ import pyarrow as pa
 import requests
 
 answer = requests.post(
-    "http://localhost:4180/api/data/query",
+    "http://localhost:7420/api/data/query",
     headers={
         "Authorization": f"Bearer {os.environ['EXUVIA_KEY']}",
         "Accept": "application/vnd.apache.arrow.stream",
@@ -121,12 +121,12 @@ export default async function film(s, { stage }) {
     await shell.run(`export EXUVIA_KEY=${key}`, { cps: 40 });
     await shell.run('auth="Authorization: Bearer $EXUVIA_KEY"');
     await s.said("The listing");
-    await shell.run(`curl -s localhost:4180/api/data/projects -H "$auth" | jq -c '.projects[].nodes[] | {name, rows, artifact_id}'`, { cps: 30 });
+    await shell.run(`curl -s localhost:7420/api/data/projects -H "$auth" | jq -c '.projects[].nodes[] | {name, rows, artifact_id}'`, { cps: 30 });
   });
   await s.beat("query", async () => {
     await shell.run("clear", { cps: 12 });
     await shell.paste(
-      `curl -s localhost:4180/api/data/query -H "$auth" -H "Content-Type: application/json" -d '{"sql": "select region, revenue, manager from revenue.by_region join crm.regions using (region) order by revenue desc"}' | jq -c '.rows[]'\n`,
+      `curl -s localhost:7420/api/data/query -H "$auth" -H "Content-Type: application/json" -d '{"sql": "select region, revenue, manager from revenue.by_region join crm.regions using (region) order by revenue desc"}' | jq -c '.rows[]'\n`,
     );
     await shell.waitFor(/Kwame|Priya/);
     await s.wait(0.5);
@@ -145,7 +145,7 @@ export default async function film(s, { stage }) {
   // ---- caching ------------------------------------------------------------------------------------
   await s.beat("cache", async () => {
     await shell.run("clear", { cps: 12 });
-    await shell.run('q="localhost:4180/api/data/query?sql=select+*+from+revenue.by_region"');
+    await shell.run('q="localhost:7420/api/data/query?sql=select+*+from+revenue.by_region"');
     await shell.run('curl -s -D - -o /dev/null "$q" -H "$auth" | grep -iE "^(HTTP|etag|cache-control)"', { cps: 30 });
   });
   await s.beat("notmodified", async () => {
@@ -153,9 +153,9 @@ export default async function film(s, { stage }) {
     await shell.run('curl -s -D - -o /dev/null "$q" -H "$auth" -H "If-None-Match: $etag" | head -1', { cps: 30 });
   });
   await s.beat("immutable", async () => {
-    await shell.run(`url=$(curl -s localhost:4180/api/data/projects/revenue -H "$auth" | jq -r '.nodes[] | select(.name == "orders") | .url')`, { cps: 30 });
+    await shell.run(`url=$(curl -s localhost:7420/api/data/projects/revenue -H "$auth" | jq -r '.nodes[] | select(.name == "orders") | .url')`, { cps: 30 });
     await shell.run("echo $url", { cps: 20 });
-    await shell.run('curl -s -D - -o orders.parquet "localhost:4180$url" -H "$auth" | grep -iE "^(HTTP|cache-control)"', { cps: 30 });
+    await shell.run('curl -s -D - -o orders.parquet "localhost:7420$url" -H "$auth" | grep -iE "^(HTTP|cache-control)"', { cps: 30 });
   });
 
   // ---- the key's use, on the admin page -----------------------------------------------------------------

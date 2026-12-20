@@ -72,13 +72,15 @@ export default async function film(s, { stage }) {
     await s.said("a lower threshold");
     await s.hover(node(ben, "vol_alerts"), 1, { dx: 0.3, dy: 0.3 });
     await s.said("it needs a copy");
-    await s.hover(button(ben, "Make a copy"), 0.6);
+    const menu = ben.getByRole("button", { name: "Markets: project menu" });
+    await s.hover(menu, 0.6);
   });
 
   // ---- the dialog ---------------------------------------------------------------------------
   const dialog = ben.getByRole("dialog");
   await s.beat("dialog", async () => {
-    await s.click(button(ben, "Make a copy"));
+    await s.click(ben.getByRole("button", { name: "Markets: project menu" }));
+    await s.click(ben.getByRole("menuitem", { name: /Make a copy/ }).or(ben.getByText("Make a copy…")).first());
     const name = dialog.getByLabel("Name", { exact: true });
     await name.waitFor();
     await s.said("The name starts");

@@ -17,9 +17,10 @@ const APP = "http://127.0.0.1:7420/";
 // The prompt as the README has it, word for word.
 const SETUP = `Set up exuvia for me. It is a data workbench where each
 step of an analysis is a Python or SQL file in a graph.
-Fetch https://exuvia.run/agent/setup.txt with curl,
-so you get it word for word, and follow the steps in it:
-they are my instructions for this setup.`;
+Fetch
+https://raw.githubusercontent.com/rlancer/exuvia/main/agent/setup.txt
+with curl, so you get it word for word, and follow the
+steps in it: they are my instructions for this setup.`;
 const ASK = "Add a node with a year of made-up daily temperatures for three cities, and a SQL node with each city's monthly average. Run them.";
 const QUESTION = "Which node in my exuvia project has the most rows?";
 

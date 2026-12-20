@@ -743,14 +743,14 @@ mark {
 .clients {
   position: absolute;
   left: 150px;
-  top: 150px;
+  top: 112px;
   display: flex;
   flex-direction: column;
-  gap: 34px;
+  gap: 22px;
 }
 .pill {
   width: 400px;
-  height: 96px;
+  height: 84px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -759,7 +759,7 @@ mark {
   box-shadow:
     0 0 0 1.5px var(--line-strong),
     0 14px 40px rgb(0 0 0 / 0.5);
-  font: 600 38px/1 var(--sans);
+  font: 600 35px/1 var(--sans);
 }
 .pill.own {
   color: var(--muted);

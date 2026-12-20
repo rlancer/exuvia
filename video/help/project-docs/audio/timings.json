@@ -1,41 +1,41 @@
 {
  "intro": {
-  "duration": 14.002
+  "duration": 14.08
  },
  "tab": {
-  "duration": 8.307
+  "duration": 8.359
  },
  "links": {
-  "duration": 11.468
+  "duration": 11.651
  },
  "plan": {
-  "duration": 11.703
+  "duration": 11.833
  },
  "new": {
-  "duration": 5.564
+  "duration": 5.538
  },
  "write": {
-  "duration": 7.471
+  "duration": 7.419
  },
  "read": {
-  "duration": 3.918
+  "duration": 3.892
  },
  "ask": {
   "duration": 5.329
  },
  "agentwork": {
-  "duration": 5.198
+  "duration": 5.277
  },
  "result": {
-  "duration": 2.011
+  "duration": 1.985
  },
  "history": {
-  "duration": 12.591
+  "duration": 12.957
  },
  "notebook": {
-  "duration": 8.751
+  "duration": 8.673
  },
  "outro": {
-  "duration": 6.661
+  "duration": 6.74
  }
 }

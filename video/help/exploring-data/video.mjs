@@ -145,7 +145,7 @@ export default async function film(s, { stage }) {
     await s.said("Drag across");
     // Short rides that cost the most: from 2 to 10 km, between fares of about 38 and 80
     // (the chart is the same every take: rides.py has a fixed seed).
-    const box = await dlg.locator(".vega-embed canvas").first().boundingBox();
+    const box = await dlg.locator(".vega-embed canvas, .vega-embed svg").first().boundingBox();
     const at = (x, y) => [box.x + x, box.y + y];
     const [x0, y0] = at(112, 111);
     const [x1, y1] = at(370, 165);

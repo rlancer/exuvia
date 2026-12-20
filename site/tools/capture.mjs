@@ -243,6 +243,17 @@ async function app() {
   await shot(page, "data-table");
 
   // Timeline: what vol_alerts posted, with the Volatility board pinned to that run's data.
+  // On some calendar dates the synthetic random walk sits just under 40% vol on the latest day;
+  // if vol_alerts stayed quiet, lower its threshold on this scratch copy so the screenshot has a post.
+  const { posts } = await api("GET", "/api/timeline?include_manual=true");
+  if (!posts?.length) {
+    const { source: alertSrc } = await api("GET", "/api/nodes/vol_alerts");
+    await api("PUT", "/api/nodes/vol_alerts", {
+      source: alertSrc.replace("0.40", "0.35").replace("above 40%", "above 35%"),
+      kind: "python",
+    });
+    await runStale();
+  }
   await page.goto(base);
   await page.getByRole("tab", { name: /^Timeline/ }).click();
   const manualToggle = page.getByLabel("Runs started by someone too");

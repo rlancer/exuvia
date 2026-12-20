@@ -1,50 +1,50 @@
 {
  "intro": {
-  "duration": 11.99
+  "duration": 12.016
  },
  "open": {
-  "duration": 7.314
+  "duration": 7.367
  },
  "prompt": {
-  "duration": 10.501
+  "duration": 10.188
  },
  "work": {
   "duration": 9.273
  },
  "guide": {
-  "duration": 16.405
+  "duration": 16.588
  },
  "done": {
-  "duration": 4.18
+  "duration": 4.232
  },
  "canvas": {
-  "duration": 5.146
+  "duration": 4.989
  },
  "ask": {
-  "duration": 9.482
+  "duration": 9.3
  },
  "build": {
-  "duration": 6.034
+  "duration": 6.113
  },
  "result": {
-  "duration": 9.091
+  "duration": 9.273
  },
  "nokey": {
   "duration": 6.348
  },
  "quit": {
-  "duration": 10.606
+  "duration": 10.71
  },
  "serve": {
-  "duration": 8.15
+  "duration": 8.046
  },
  "list": {
-  "duration": 5.878
+  "duration": 5.747
  },
  "native": {
-  "duration": 8.15
+  "duration": 7.967
  },
  "outro": {
-  "duration": 8.673
+  "duration": 10.188
  }
 }

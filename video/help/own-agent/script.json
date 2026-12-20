@@ -7,7 +7,7 @@
   "segments": [
     {"id": "intro", "chapter": "Introduction", "pad": 0.5, "text": "Exuvia works with the coding agent you already use. In the next two minutes, Claude Code sets up a project from one prompt, builds nodes in the workbench, and then connects to it over MCP."},
     {"id": "open", "chapter": "Set up with one prompt", "pad": 0.3, "text": "Open your agent in the folder the project should live in. Here that's Claude Code, in an empty folder called research."},
-    {"id": "prompt", "pad": 0.4, "text": "Paste the setup prompt from the docs. It's short on purpose: it has the agent fetch the steps from the docs site with curl, word for word, so they never go stale."},
+    {"id": "prompt", "pad": 0.4, "text": "Paste the setup prompt from the docs. It's short on purpose: it has the agent fetch the steps from GitHub with curl, word for word, so they never go stale."},
     {"id": "work", "pad": 0.3, "text": "Now the agent follows those steps. It checks that uv is there, creates a project with exuvia init, and starts the workbench in the background."},
     {"id": "guide", "pad": 0.4, "text": "Then it reads the workbench's guide: how to write nodes in this project, and the tools to call over HTTP, the same ones exuvia's built-in agent uses. It adds an MCP server for its next session, and runs the hello node to check the setup."},
     {"id": "done", "pad": 0.4, "text": "When it's finished, it gives you the address, and asks what you want to build."},
@@ -20,6 +20,6 @@
     {"id": "serve", "pad": 0.3, "text": "The MCP server relays to a running workbench, so start the workbench yourself, in a terminal of its own, and leave it running."},
     {"id": "list", "pad": 0.4, "text": "Back in the first terminal, claude mcp list shows the exuvia server, connected."},
     {"id": "native", "pad": 0.5, "text": "Start a new session and ask about the project. This time the agent calls exuvia's tools natively, over MCP."},
-    {"id": "outro", "chapter": "Where to go next", "pad": 0.8, "text": "The docs have the rest: the setup steps in full, the MCP server's modes, and connecting an agent to a hub with your own token."}
+    {"id": "outro", "chapter": "Where to go next", "pad": 0.8, "text": "The docs have the rest: the setup steps in full, Antigravity, Cursor and Codex, cloud agent sessions, and connecting to a hub from the Connect dialog."}
   ]
 }
