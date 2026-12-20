@@ -1159,7 +1159,34 @@ export const api = {
     req<EnvState>("POST", `/api/env/changes/${encodeURIComponent(name)}`, { value }),
   /** Turn down a proposed change (the agent's request_env). */
   declineEnvChange: (name: string) => req<EnvState>("DELETE", `/api/env/changes/${encodeURIComponent(name)}`),
+  catalogs: () => req<{ catalogs: DataCatalog[] }>("GET", "/api/catalogs"),
+  installCatalog: (body: { url?: string; manifest?: Record<string, unknown> }) =>
+    req<{ installed: DataCatalog; catalogs: DataCatalog[] }>("POST", "/api/catalogs/install", body),
+  removeCatalog: (id: string) => req<{ catalogs: DataCatalog[] }>("DELETE", `/api/catalogs/${encodeURIComponent(id)}`),
 };
+
+export interface DataCatalog {
+  id: string;
+  name: string;
+  description: string;
+  kind: "declarative" | "connector";
+  auth: "none" | "oauth" | "env";
+  default_alias: string;
+  source?: string;
+  ready: boolean;
+  missing_env: string[];
+  table_count: number;
+  attach_line: string;
+  example_sql: string;
+  removable: boolean;
+  setup_notes?: string;
+  integration_id?: string;
+  integration_connected?: boolean;
+  tables?: { schema: string; name: string; uri: string; format: string; description?: string }[];
+  templates?: { schema: string; name: string; uri_template: string; params: Record<string, string>; format: string; description?: string }[];
+  sample_tables?: { name: string; description?: string }[];
+  env_status?: { name: string; required: boolean; secret: boolean; default?: string; description?: string; is_set: boolean }[];
+}
 
 /** Who this page is signed in as (`GET /api/me`, on the server itself, not under a project). */
 export interface Me {

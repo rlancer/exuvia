@@ -926,6 +926,21 @@ class MinioLake(Connector):
 CONNECTOR = MinioLake()
 ```
 
+- **Data catalog plugins**, for common public and cloud catalogs without
+  hand-wiring URLs or DuckDB secrets: bundled plugins work out of the box
+  with `-- attach: open = public_s3` (zero-auth public S3 and HTTPS
+  Parquet datasets, with lazy view binding so unreferenced tables incur zero
+  network calls), `-- attach: hf = huggingface` (Hugging Face Hub `hf://`
+  Parquet/CSV/JSONL macros, optional `HF_TOKEN`),
+  `-- attach: bq = bigquery_public` (Google Cloud `bigquery-public-data` via
+  DuckDB's BigQuery extension with `BIGQUERY_BILLING_PROJECT` and either the
+  bundled `bigquery` OAuth plugin or ADC, plus dry-run byte caps in
+  `exuvia.connectors.bigquery.query`), and `-- attach: lake = iceberg_rest`
+  (any Iceberg REST catalog). Add project-local declarative catalogs under
+  `catalogs/<id>.json` (or install from a manifest URL/JSON in **Settings →
+  Data catalogs**), set `EXUVIA_CATALOGS` for host-wide catalogs, or ship
+  `exuvia.catalogs` Python package entry points.
+
 A node stores what it reads from an attached database like any other
 output, so the nodes below it, the Data tab and views read the stored rows,
 never the database. Data there can change without the node knowing: give
@@ -4792,7 +4807,8 @@ posted, see "Timeline"), `define_param` /
 `delete_param`, `rename_project` (its display name; see [Renaming a project](#renaming-a-project)), `backfill` (replay a date range or list of a parameter's
 values, see "Run parameters and replays"), `query_data` (DuckDB over every node's current output),
 `list_packages`, `request_packages` and `add_view_packages` (see "Packages"), `list_env`,
-`describe_integration` (inspecting a hub integration's API descriptor / OpenAPI spec and project connection status without exposing secrets) and
+`describe_integration` (inspecting a hub integration's API descriptor / OpenAPI spec and project connection status without exposing secrets),
+`list_catalogs` and `describe_catalog` (discovering bundled, host and project-local data catalog plugins — public S3, Hugging Face, BigQuery Public Data, Iceberg REST — with their tables, env readiness and `-- attach:` snippets) and
 `request_secret` (the project's environment variables by name, and asking
 you to set one: the agent never sees a secret's value; see "Environment
 variables and secrets"), `request_env` (proposing a new value for a plain

@@ -993,6 +993,7 @@ def _run_sql(
     sources: dict[str, str] | None = None,
     *,
     memory_limit: str | None = None,
+    project_root: Path | None = None,
 ) -> dict[str, Any]:
     """Run a SQL node in DuckDB and write its result straight to Parquet with
     COPY. The rows never become a DataFrame, so every column keeps its DuckDB
@@ -1012,9 +1013,9 @@ def _run_sql(
             _configure_duckdb(con, scratch_dir, memory_limit)
             from exuvia import attach
 
-            attached = attach.Attached(con, print)
+            attached = attach.Attached(con, print, project_root=project_root)
             for alias, source in (sources or {}).items():
-                attached.attach(alias, source)
+                attached.attach(alias, source, sql=sql)
             _sql_inputs(con, inputs, scratch_dir)
             sql = _without_trailing_terminators(sql)
             result = con.sql(sql, params=params) if params else con.sql(sql)
@@ -1148,7 +1149,13 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
         if header.attach:
             _project_on_path(root)  # a connector under lib/
         return _run_sql(
-            sql, used, spec["inputs"], Path(spec["out_dir"]), header.attach, memory_limit=memory_limit
+            sql,
+            used,
+            spec["inputs"],
+            Path(spec["out_dir"]),
+            header.attach,
+            memory_limit=memory_limit,
+            project_root=root,
         )
     fn = _load_python_node(root, root / spec["path"], spec["node"])
     hints = _resolve_hints(fn)

@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "id": "iceberg_rest",
+  "name": "Iceberg REST Catalog",
+  "description": "Attach any Iceberg REST lakehouse catalog (Cloudflare R2 Data Catalog, Lakekeeper, Apache Polaris, Tabular, Glue REST) read-only in SQL nodes.",
+  "kind": "connector",
+  "connector": "iceberg_rest",
+  "auth": "env",
+  "default_alias": "lake",
+  "extensions": ["httpfs", "iceberg"],
+  "env_vars": [
+    {
+      "name": "ICEBERG_ENDPOINT",
+      "required": true,
+      "secret": false,
+      "description": "Iceberg REST catalog base URL (e.g. https://catalog.example.com)."
+    },
+    {
+      "name": "ICEBERG_WAREHOUSE",
+      "required": true,
+      "secret": false,
+      "description": "Catalog warehouse name."
+    },
+    {
+      "name": "ICEBERG_TOKEN",
+      "required": false,
+      "secret": true,
+      "description": "Optional Bearer token (leave unset for unauthenticated or gateway-backed catalogs)."
+    },
+    {
+      "name": "ICEBERG_S3_ENDPOINT",
+      "required": false,
+      "secret": false,
+      "description": "Optional S3-compatible endpoint (e.g. MinIO or Cloudflare R2)."
+    }
+  ],
+  "setup_notes": "Set ICEBERG_ENDPOINT and ICEBERG_WAREHOUSE (plus ICEBERG_TOKEN if authenticated) in Settings → Environment, then attach with `-- attach: lake = iceberg_rest`."
+}
