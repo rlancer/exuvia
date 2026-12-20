@@ -133,5 +133,6 @@ Don't reopen these, and don't file issues against them.
 ## Publishing videos to YouTube
 
 `video/AGENTS.md` says how a finished video goes to the channel @lobstermp
-(which files, which channel, how the upload is done in Chrome, Unlisted
-unless asked): read it before uploading one, wherever the files are.
+(which files, which channel, how the upload is done through the YouTube API
+with Chrome as fallback, Unlisted unless asked): read it before uploading
+one, wherever the files are.
