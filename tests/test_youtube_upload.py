@@ -189,3 +189,22 @@ def test_cli_rejects_public_with_publish_at() -> None:
     )
     assert res.returncode != 0
     assert "--publish-at requires private visibility" in res.stderr
+
+
+def test_configure_ca_bundle(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    bundle = tmp_path / "ca.pem"
+    bundle.write_text("dummy", encoding="utf-8")
+
+    monkeypatch.delenv("HTTPLIB2_CA_CERTS", raising=False)
+    monkeypatch.setenv("SSL_CERT_FILE", str(bundle))
+    monkeypatch.delenv("REQUESTS_CA_BUNDLE", raising=False)
+    yt_upload._configure_ca_bundle()
+    assert os.environ["HTTPLIB2_CA_CERTS"] == str(bundle)
+
+    # Does not overwrite an explicit HTTPLIB2_CA_CERTS setting.
+    explicit = tmp_path / "custom.pem"
+    explicit.write_text("custom", encoding="utf-8")
+    monkeypatch.setenv("HTTPLIB2_CA_CERTS", str(explicit))
+    yt_upload._configure_ca_bundle()
+    assert os.environ["HTTPLIB2_CA_CERTS"] == str(explicit)
+

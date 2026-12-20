@@ -439,7 +439,16 @@ def credentials(reauth: bool = False):
     return creds
 
 
+def _configure_ca_bundle() -> None:
+    if not os.environ.get("HTTPLIB2_CA_CERTS"):
+        ca_bundle = os.environ.get("SSL_CERT_FILE") or os.environ.get("REQUESTS_CA_BUNDLE")
+        if ca_bundle and Path(ca_bundle).is_file():
+            os.environ["HTTPLIB2_CA_CERTS"] = ca_bundle
+
+
 def youtube(reauth: bool = False):
+    _configure_ca_bundle()
+
     from googleapiclient.discovery import build
 
     creds = credentials(reauth=reauth)
