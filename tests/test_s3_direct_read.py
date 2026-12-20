@@ -686,3 +686,57 @@ def test_corrupted_json_get_fails_digest_check_and_never_caches_bad_bytes(tmp_pa
         assert memory_cache().get("corrupt", f".exuvia/artifacts/cfg/{f.name}") is None
         live_s3.corrupt_get = False
         assert client.get("/api/nodes/cfg/data").json()["value"] == {"ok": True}
+
+
+def test_direct_s3_uses_writable_extension_dir_under_readonly_home(tmp_path, live_s3, monkeypatch):
+    """When HOME is read-only and has no cached httpfs extension, DuckDB falls
+    back to a writable extension directory instead of disabling direct S3 reads (#619)."""
+    import os
+    import tempfile
+
+    ro_home = tmp_path / "ro_home"
+    ro_home.mkdir()
+    if os.name != "nt":
+        os.chmod(ro_home, 0o555)
+    fallback_tmp = tmp_path / "tmp"
+    fallback_tmp.mkdir()
+    monkeypatch.setenv("HOME", str(ro_home))
+    monkeypatch.setenv("TMPDIR", str(fallback_tmp))
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    monkeypatch.delenv("EXUVIA_DUCKDB_EXTENSION_DIR", raising=False)
+    monkeypatch.setattr(outputs, "_httpfs_ready", None)
+    monkeypatch.setattr(outputs, "_httpfs_ext_dir", None)
+    monkeypatch.setattr(outputs, "_httpfs_warned", False)
+    try:
+        proj = tmp_path / "ro_proj"
+        proj.mkdir()
+        write(proj, "nodes/nums.py", '''
+            import exuvia
+
+            @exuvia.node()
+            def nums():
+                import pandas as pd
+                return pd.DataFrame({"x": [1, 2, 3]})
+        ''')
+        with TestClient(create_app(proj)) as client:
+            assert client.post("/api/nodes/nums/run", json={"wait": 60}).json()["ok"]
+            local_parquet = next((proj / ".exuvia" / "artifacts" / "nums").glob("*.parquet"))
+            local_parquet.unlink()
+            live_s3.clear_calls()
+
+            r = client.post("/api/query", json={"sql": "select sum(x) from nums"}).json()
+            assert r["rows"] == [[6]]
+            assert not local_parquet.exists()
+            assert any(m == "GET" for m, _, _ in live_s3.snapshot_calls())
+            if os.name != "nt":
+                assert outputs._httpfs_ext_dir is not None
+                assert str(fallback_tmp) in outputs._httpfs_ext_dir
+    finally:
+        if os.name != "nt":
+            os.chmod(ro_home, 0o755)
+        outputs.outputs_pool().clear()
+        outputs.reset_readers()
+        outputs._httpfs_ready = None
+        outputs._httpfs_ext_dir = None
+        outputs._httpfs_warned = False
+

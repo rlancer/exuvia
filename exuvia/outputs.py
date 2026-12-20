@@ -16,12 +16,14 @@ import math
 import os
 import re
 import sys
+import tempfile
 import threading
 import time as _time
 import weakref
 from collections import OrderedDict
 from datetime import date, datetime, time
 from decimal import Decimal
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
 from .arrowstream import ArrowStream
@@ -467,42 +469,88 @@ def _history_union(runs: list[tuple[str, dict[str, Any]]]) -> str:
 _httpfs_lock = threading.Lock()
 _httpfs_ready: bool | None = None
 _httpfs_warned = False
+_httpfs_ext_dir: str | None = None
+
+
+def _fallback_httpfs_dir() -> str:
+    """A writable directory for DuckDB extensions when HOME is read-only."""
+    base = Path(tempfile.gettempdir())
+    if hasattr(os, "getuid"):
+        uid = os.getuid()
+        candidate = base / f"exuvia-duckdb-extensions-{uid}"
+        try:
+            os.makedirs(candidate, mode=0o700, exist_ok=True)
+            st = os.lstat(candidate)
+            if not candidate.is_symlink() and st.st_uid == uid:
+                return str(candidate)
+        except OSError:
+            pass
+        return tempfile.mkdtemp(prefix="exuvia-duckdb-extensions-")
+    candidate = base / "exuvia-duckdb-extensions"
+    candidate.mkdir(parents=True, exist_ok=True)
+    return str(candidate)
+
+
+def _try_load_httpfs(ext_dir: str | None) -> tuple[bool, Exception | None]:
+    import duckdb
+
+    cfg: dict[str, Any] = {"autoinstall_known_extensions": False, "autoload_known_extensions": False}
+    if ext_dir:
+        cfg["extension_directory"] = ext_dir
+    con = duckdb.connect(config=cfg)
+    try:
+        try:
+            con.execute("load httpfs")
+            return True, None
+        except duckdb.Error:
+            pass
+        try:
+            con.execute("install httpfs")
+            con.execute("load httpfs")
+            return True, None
+        except duckdb.Error as e:
+            return False, e
+    finally:
+        con.close()
 
 
 def httpfs_available() -> bool:
     """Whether DuckDB's native ``httpfs`` extension can be loaded (installing
-    it once on first use if needed). Cached per process."""
-    global _httpfs_ready, _httpfs_warned
+    it once on first use if needed, falling back to a writable extension
+    directory when HOME is read-only). Cached per process."""
+    global _httpfs_ready, _httpfs_warned, _httpfs_ext_dir
     with _httpfs_lock:
         if _httpfs_ready is not None:
             return _httpfs_ready
-        import duckdb
-
-        con = duckdb.connect(config={"autoinstall_known_extensions": False, "autoload_known_extensions": False})
-        try:
-            try:
-                con.execute("load httpfs")
+        custom = os.environ.get("EXUVIA_DUCKDB_EXTENSION_DIR", "").strip()
+        candidates: list[str | None] = [custom] if custom else [None]
+        last_err: Exception | None = None
+        for idx in range(2):
+            if idx == 1:
+                if custom:
+                    break
+                try:
+                    candidates.append(_fallback_httpfs_dir())
+                except OSError as e:
+                    last_err = e
+                    break
+            ext_dir = candidates[idx]
+            ok, err = _try_load_httpfs(ext_dir)
+            if ok:
+                _httpfs_ext_dir = ext_dir
                 _httpfs_ready = True
                 return True
-            except duckdb.Error:
-                pass
-            try:
-                con.execute("install httpfs")
-                con.execute("load httpfs")
-                _httpfs_ready = True
-                return True
-            except duckdb.Error as e:
-                if not _httpfs_warned:
-                    _httpfs_warned = True
-                    print(
-                        f"exuvia: direct S3 reads unavailable (could not load DuckDB httpfs: {e}); "
-                        "falling back to local downloads",
-                        file=sys.stderr,
-                    )
-                _httpfs_ready = False
-                return False
-        finally:
-            con.close()
+            last_err = err
+        if not _httpfs_warned:
+            _httpfs_warned = True
+            print(
+                f"exuvia: direct S3 reads unavailable (could not load DuckDB httpfs: {last_err}); "
+                "falling back to local downloads",
+                file=sys.stderr,
+            )
+        _httpfs_ext_dir = None
+        _httpfs_ready = False
+        return False
 
 
 def s3_query_config() -> dict[str, Any] | None:
@@ -628,6 +676,8 @@ def outputs_connection(s3_cfg: dict[str, Any] | None = None) -> Any:
         "autoload_known_extensions": False,
         "async_threads": 4 if s3_cfg is not None else 1,
     }
+    if s3_cfg is not None and _httpfs_ext_dir:
+        cfg["extension_directory"] = _httpfs_ext_dir
     limit = os.environ.get("EXUVIA_DUCKDB_MEMORY_LIMIT", "").strip()
     if limit:
         cfg["memory_limit"] = limit

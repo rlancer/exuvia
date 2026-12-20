@@ -133,14 +133,14 @@ def _sign_in(auth_method: str) -> list[dict[str, Any]]:
 
 
 def _runs() -> list[dict[str, Any]]:
-    from .workspace import SCHEDULER
+    from .workspace import scheduler_mode
 
     executor = _env("EXUVIA_EXECUTOR_URL")
     render_source = _env("EXUVIA_RENDER_SOURCE_URL")
     public_url = _env("EXUVIA_PUBLIC_URL")
     return [
         _item("Schedules", "EXUVIA_SCHEDULER",
-              "advance here" if SCHEDULER == "internal" else "advance only when POST /api/schedule/tick is called"),
+              "advance here" if scheduler_mode() == "internal" else "advance only when POST /api/schedule/tick is called"),
         _item("Where nodes run", "EXUVIA_EXECUTOR_URL", shown_url(executor) if executor else "on this server"),
         _item("Node runs at once", "EXUVIA_MAX_PARALLEL", _env("EXUVIA_MAX_PARALLEL") or "4"),
         _item("Warm runners on a hub", "EXUVIA_HUB_WARM_RUNNERS",

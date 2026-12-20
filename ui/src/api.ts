@@ -464,6 +464,8 @@ export type EnvVar = {
   value: string | null;
   /** False for a secret this server cannot decrypt (its key is gone): it has to be entered again. */
   readable: boolean;
+  /** True when agents may not propose changes to this plain variable via request_env (#609). */
+  locked?: boolean;
   updated_at: number | null;
   updated_by: string | null;
 };
@@ -1148,8 +1150,8 @@ export const api = {
   /** Add packages (each checked on the CDN; one without a version is pinned) and/or remove them. */
   npmEdit: (b: { add?: string[]; remove?: string[] }) => req<NpmState>("POST", "/api/npm", b),
   env: () => req<EnvState>("GET", "/api/env"),
-  /** Add or change a variable; without `value` the saved one is kept (to make a plain variable secret). */
-  setEnv: (name: string, b: { value?: string; secret: boolean }) =>
+  /** Add or change a variable; without `value` the saved one is kept (to make a plain variable secret or toggle locked). */
+  setEnv: (name: string, b: { value?: string; secret: boolean; locked?: boolean }) =>
     req<EnvState>("PUT", `/api/env/${encodeURIComponent(name)}`, b),
   removeEnv: (name: string) => req<EnvState>("DELETE", `/api/env/${encodeURIComponent(name)}`),
   /** Turn down a request to set a secret (the agent's request_secret). */

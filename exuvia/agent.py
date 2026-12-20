@@ -1058,8 +1058,9 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "why. The result's `status`: `pending` (waiting for the user, with the value now as `current`: pass "
             "on the link or command the result gives), `approved` or `set` (it has the value: run the node), or "
             "`declined` (the user turned it down: don't ask again unless they tell you to). Call it again with "
-            "the same value to see where it stands. For a secret (an API key, a token) call request_secret "
-            "instead: a value given here is shown to the user and kept in the clear."
+            "the same value to see where it stands. A variable locked against agent requests in Settings → "
+            "Environment is refused: a person has to change it by hand. For a secret (an API key, a token) call "
+            "request_secret instead: a value given here is shown to the user and kept in the clear."
         ),
         "input_schema": {
             "type": "object",
@@ -2279,6 +2280,8 @@ class Agent:
                 out["integration"] = r["integration"]
             if r.get("expired"):
                 out["expired"] = True
+            if r.get("locked"):
+                out["locked"] = True
             if r.get("overrides"):
                 out["overrides_group"] = r["overrides"]["name"]
             if r.get("overrides_hub"):

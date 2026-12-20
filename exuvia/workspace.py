@@ -94,7 +94,11 @@ MAX_PARALLEL = int(os.environ.get("EXUVIA_MAX_PARALLEL", "4"))
 # "internal": a loop in this process evaluates schedules every few seconds.
 # "external": something else POSTs /api/schedule/tick (Durable Object alarm,
 # k8s CronJob, system cron) — for hosts that sleep or scale to zero.
-SCHEDULER = os.environ.get("EXUVIA_SCHEDULER", "internal")
+def scheduler_mode() -> str:
+    return os.environ.get("EXUVIA_SCHEDULER", "internal")
+
+
+SCHEDULER = scheduler_mode()
 # How soon an external scheduler should tick again while a fire waits for the
 # node's run in progress to end (overlap="queue"; see next_fire_at).
 QUEUED_RECHECK_S = 30
@@ -263,7 +267,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         if artifact_store() is not None:
             self.spawn(self._sync_artifacts(), context=Context())
             self.spawn(self._trim_cache_loop(), context=Context())
-        if SCHEDULER == "internal":
+        if scheduler_mode() == "internal":
             self.spawn(self._schedule_loop(), context=Context())
 
     def spawn(self, coro: Coroutine[Any, Any, Any], *, context: Context | None = None) -> asyncio.Task[Any]:
@@ -624,7 +628,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         out = []
         for name, c in list(self._env_changes.items()):
             now = have.get(name)
-            if now is not None and (now["secret"] or now["value"] == c["value"]):
+            if now is not None and (now["secret"] or now.get("locked") or now["value"] == c["value"]):
                 self._env_changes.pop(name, None)
                 continue
             row = {**c, "current": now["value"] if now is not None else None}
@@ -633,10 +637,15 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             out.append(row)
         return out
 
-    def set_env_var(self, name: str, value: str | None, secret: bool) -> list[dict[str, Any]]:
+    def set_env_var(
+        self, name: str, value: str | None, secret: bool, *, locked: bool | None = None
+    ) -> list[dict[str, Any]]:
         """Add or change a variable (``envvars.Env.set``)."""
-        self.env.set(name, value, secret, auth.current_id())
+        self.env.set(name, value, secret, auth.current_id(), locked=locked)
         self._env_requests.pop(name, None)
+        if secret or locked:
+            self._env_changes.pop(name, None)
+            self._env_answers.pop(name, None)
         self.bus.publish({"type": "env"})
         return self.env_vars()
 
@@ -677,8 +686,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         ``set`` (it already has that value), ``approved`` or ``declined``
         (the person's answer to this same value, reported once), or
         ``pending`` (it waits, with the value now as ``current``). Waits in
-        memory, like a request to set a secret. A secret, or a variable
-        that becomes one, is refused: its value would show."""
+        memory, like a request to set a secret. A secret, a locked variable,
+        or a variable that becomes one, is refused."""
         envvars.check_name(name)
         value = envvars.normalize(envvars.check_value(value))
         if not value:
@@ -689,6 +698,11 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             raise envvars.EnvError(
                 f"{name} is a secret: request_env is for plain settings, whose value is shown. "
                 "For a secret, call request_secret."
+            )
+        if have is not None and have.get("locked"):
+            raise envvars.EnvError(
+                f"{name} does not allow agent change requests: a person has to change it by hand "
+                "in the workbench's Settings tab, under Environment."
             )
         current = have["value"] if have is not None else None
         out: dict[str, Any] = {"name": name, "value": value, "current": current}
@@ -726,6 +740,9 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         if have is not None and have["secret"]:
             self._env_changes.pop(name, None)
             raise envvars.EnvError(f"{name} is a secret now: change it in the list instead.")
+        if have is not None and have.get("locked"):
+            self._env_changes.pop(name, None)
+            raise envvars.EnvError(f"{name} is locked against agent requests now: change it in the list instead.")
         self.env.set(name, value, False, auth.current_id())
         self._env_changes.pop(name, None)
         self._env_requests.pop(name, None)
@@ -2459,7 +2476,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             })
         return {
             "timezone": self.project.config.get("timezone"),
-            "scheduler": SCHEDULER,
+            "scheduler": scheduler_mode(),
             "can_authorize": self.user_lookup is not None,
             "run_identity_enabled": self.run_identity is not None,
             "output_policy": delegation.output_policy(),

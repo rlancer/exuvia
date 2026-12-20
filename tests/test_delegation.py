@@ -320,3 +320,10 @@ def test_delegation_pauses_on_revoke_code_change_disable_and_access_loss(monkeyp
         cleared = client.delete("/p/p/api/nodes/job/schedule/authorization?clear=true", headers=admin_h).json()
         assert cleared["status"] == "none"
         assert cleared["authorized_by"] is None
+        # Setting EXUVIA_SCHEDULER=external after import must keep the internal
+        # schedule loop off (#603).
+        assert client.get("/p/p/api/config", headers=admin_h).json()["scheduler"] == "external"
+        assert app.state.hub._scanning is None
+        ws = app.state.hub._ctxs["p"].ws
+        assert not any(t.get_coro().__qualname__.endswith("._schedule_loop") for t in ws._tasks)
+

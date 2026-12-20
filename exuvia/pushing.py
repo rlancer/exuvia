@@ -92,16 +92,22 @@ def save_pushed(path: Path, fmt: str, out_dir: Path) -> dict[str, Any]:
             # Stream row batches through ParquetWriter so large uploads never
             # materialize whole in hub memory; a file pandas wrote with a real
             # index still goes through pandas so its index becomes a column.
+            # Open the file handle in Python so it closes deterministically
+            # even when ParquetFile raises ArrowInvalid (on Windows an open
+            # handle blocks unlinking the temporary upload; #540).
             import pyarrow as pa
             import pyarrow.parquet as pq
 
-            pf = pq.ParquetFile(path)
-            schema = pf.schema_arrow
-            index = (schema.pandas_metadata or {}).get("index_columns") or []
-            if any(isinstance(c, str) for c in index):
-                return save_artifact(pf.read(), out_dir)
-            reader = pa.RecordBatchReader.from_batches(schema, pf.iter_batches())
-            return save_artifact(reader, out_dir)
+            with open(path, "rb") as fh, pq.ParquetFile(fh) as pf:
+                schema = pf.schema_arrow
+                index = (schema.pandas_metadata or {}).get("index_columns") or []
+                if any(isinstance(c, str) for c in index):
+                    return save_artifact(pf.read(), out_dir)
+                reader = pa.RecordBatchReader.from_batches(schema, pf.iter_batches())
+                try:
+                    return save_artifact(reader, out_dir)
+                finally:
+                    reader.close()
         value: Any = json.loads(Path(path).read_text(encoding="utf-8"))
     except Exception as e:
         if isinstance(e, ValueError) and "Duplicate column names" in str(e):
