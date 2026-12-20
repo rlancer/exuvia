@@ -1,0 +1,23 @@
+---
+import type { ConnectorIcon } from "../lib/connectors";
+
+interface Props {
+  icon: ConnectorIcon;
+  size?: number;
+}
+const { icon, size = 26 } = Astro.props;
+---
+
+{ "path" in icon ? (
+  <svg viewBox="0 0 24 24" width={size} height={size} fill="currentColor" aria-hidden="true">
+    <path d={icon.path} />
+  </svg>
+) : (
+  <img src={icon.src} width={size} height={size} alt="" class:list={{ round: icon.format === "jpg" }} />
+)}
+
+<style>
+  img, svg { flex: none; }
+  img { object-fit: contain; }
+  .round { border-radius: 50%; }
+</style>
