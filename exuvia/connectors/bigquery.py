@@ -128,6 +128,9 @@ def _attach(con: Any, alias: str, options: dict[str, str] | None = None) -> None
     ensure_extension(con, "bigquery", "community")
     _configure_auth(con, alias)
     con.execute("SET bq_default_location = ?", [settings["location"]])
+    # Avoid project-wide INFORMATION_SCHEMA enumeration, which fails on projects
+    # like bigquery-public-data that contain unlinked Analytics Hub datasets.
+    con.execute("SET bq_experimental_use_info_schema = false")
     parts = [f"project={settings['project']}"]
     if settings["dataset"]:
         parts.append(f"dataset={settings['dataset']}")

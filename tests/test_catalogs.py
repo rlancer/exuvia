@@ -264,6 +264,7 @@ def test_bigquery_connector_settings_and_cost_guardrail(monkeypatch: pytest.Monk
     loaded = attach.load("bigquery_public")
     loaded.attach(FakeCon(), "bq")
     assert "EXT:bigquery:community" in executed
+    assert any("bq_experimental_use_info_schema = false" in s for s in executed)
     assert any("TYPE bigquery, ACCESS_TOKEN $token" in s for s in executed)
     assert any("project=bigquery-public-data billing_project=my-gcp-billing" in s for s in executed)
 
