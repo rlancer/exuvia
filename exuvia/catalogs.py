@@ -865,14 +865,14 @@ def _load_python_connector(name: str) -> attach.Connector:
     return found
 
 
-def _catalog_file(project_root: Path, cid: str) -> tuple[Path, Path]:
-    """Return ``(catalogs_dir, target_file)`` after validating ``cid`` and path containment."""
+def _catalog_file(project_root: Path, cid: str) -> tuple[str, str]:
+    """Return normalized ``(catalogs_dir, target_file)`` after validating ``cid`` and containment."""
     clean = _check_id(cid)
-    base = (Path(project_root) / PROJECT_CATALOGS_DIR).resolve()
-    target = (base / f"{clean}.json").resolve()
-    if target.parent != base or not target.is_relative_to(base):
+    base = os.path.realpath(os.path.join(str(project_root), PROJECT_CATALOGS_DIR))
+    fullpath = os.path.normpath(os.path.join(base, f"{clean}.json"))
+    if not fullpath.startswith(base + os.sep) or os.path.dirname(fullpath) != base:
         raise ValueError(f"Invalid catalog path for {cid!r}.")
-    return base, target
+    return base, fullpath
 
 
 def install_project_catalog(project_root: Path, raw: dict[str, Any]) -> dict[str, Any]:
@@ -881,16 +881,23 @@ def install_project_catalog(project_root: Path, raw: dict[str, Any]) -> dict[str
     if manifest["kind"] != "declarative":
         raise ValueError("Only declarative catalog manifests can be installed into a project.")
     to_save = {k: v for k, v in manifest.items() if k != "source"}
-    base, target = _catalog_file(project_root, manifest["id"])
-    base.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(to_save, indent=2) + "\n", encoding="utf-8")
+    base, fullpath = _catalog_file(project_root, manifest["id"])
+    os.makedirs(base, exist_ok=True)
+    if not fullpath.startswith(base + os.sep):
+        raise ValueError("Invalid catalog path.")
+    with open(fullpath, "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(to_save, indent=2) + "\n")
     return manifest
 
 
 def remove_project_catalog(project_root: Path, cid: str) -> bool:
     """Remove a project-installed catalog manifest ``<project>/catalogs/<id>.json``."""
-    _, target = _catalog_file(project_root, cid)
-    if not target.is_file():
+    clean = _check_id(cid)
+    cat_dir = Path(project_root) / PROJECT_CATALOGS_DIR
+    if not cat_dir.is_dir():
+        return False
+    target = next((p for p in cat_dir.glob("*.json") if p.stem == clean), None)
+    if target is None or not target.is_file():
         return False
     target.unlink()
     return True
