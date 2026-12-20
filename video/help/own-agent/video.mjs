@@ -9,6 +9,7 @@
  * the setup steps ask for and what was asked of it.
  */
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 const DOCS = "exuvia.run/docs/agent-setup";
@@ -38,6 +39,10 @@ export default async function film(s, { stage }) {
     path.join(home, ".claude.json"),
     JSON.stringify({ hasCompletedOnboarding: true, theme: "dark", projects: { [folder]: { hasTrustDialogAccepted: true } } }),
   );
+  // Where the sign-in is not a proxy's, it is the login of whoever records: `claude` signed in
+  // once, off camera, leaves it in ~/.claude/.credentials.json (Linux).
+  const login = path.join(os.homedir(), ".claude", ".credentials.json");
+  if (fs.existsSync(login)) fs.cpSync(login, path.join(home, ".claude", ".credentials.json"));
 
   const card = await s.card({ kicker: "exuvia tutorial", title: "Build with your own agent", url: DOCS });
   const shell = await s.terminal({ port: 7441, home, cwd: folder, title: "~/research — claude" });

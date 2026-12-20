@@ -42,9 +42,9 @@ export const VIDEOS = {
     docs: "getting-started",
   },
   "own-agent": {
-    id: "n7oHYUviErw",
+    id: "ucGJXvoezHA",
     title: "Build with your own agent: Claude Code and MCP",
-    length: "2:26",
+    length: "2:29",
     summary: "Claude Code sets exuvia up from one prompt, builds in the workbench and connects over MCP.",
     docs: "agent-setup",
   },
