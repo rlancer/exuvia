@@ -522,7 +522,7 @@ function videosMarkdown(): string {
   const parts = [
     "Short walkthroughs of exuvia, each a few minutes long and recorded in the real app. " +
       "Each one also plays on the docs page it walks through, linked under it. " +
-      `They are on YouTube too, on the [@lobstermp](${CHANNEL}) channel.`,
+      `They are on YouTube too, on the [@exuvia_run](${CHANNEL}) channel.`,
     ...videos.filter(([, v]) => !v.docs).map(([name, v]) => line(name, caption(v.summary))),
   ];
   const pages = new Map(PAGES.map((p) => [p.slug, p]));
