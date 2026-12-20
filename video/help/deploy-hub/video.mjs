@@ -1,13 +1,14 @@
 /**
  * Deploy a hub: the published image (ghcr.io/rlancer/exuvia) brought up with
  * deploy/compose.yaml, downloaded from GitHub as the deploying docs say,
- * opened with its token, and then put behind a sign-in: Dex (standing in for
- * a company's accounts) and oauth2-proxy, added by a Compose override file,
- * with the hub on EXUVIA_AUTH=headers.
+ * opened with its token, and then switched to native OIDC sign-in
+ * (EXUVIA_AUTH=oidc) against Dex (standing in for a company's identity
+ * provider), added by a Compose override file.
  *
  * Everything on screen is real: Docker runs on this machine (the recording
  * needs a running Docker daemon with Compose), the containers are the
- * published ones, and the browser signs in through the proxy.
+ * published ones, and the browser signs in directly through exuvia's OIDC
+ * flow.
  */
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -28,43 +29,24 @@ staticPasswords:
   - {email: ben@example.com, username: ben, userID: ben, hash: "${HASH}"}
 staticClients:
   - {id: exuvia, name: exuvia, secret: demo-secret,
-     redirectURIs: ["http://localhost:4180/oauth2/callback"]}
+     redirectURIs: ["http://localhost:7420/auth/callback"]}
 `;
 export const OVERRIDE = `services:
   hub:
-    ports: !reset []
+    ports:
+      - "5556:5556"
     environment:
-      EXUVIA_AUTH: headers
-      EXUVIA_AUTH_USER_HEADER: X-Forwarded-Email
+      EXUVIA_AUTH: oidc
+      EXUVIA_OIDC_ISSUER: http://localhost:5556/dex
+      EXUVIA_OIDC_CLIENT_ID: exuvia
+      EXUVIA_OIDC_CLIENT_SECRET: demo-secret
+      EXUVIA_PUBLIC_URL: http://localhost:7420
       EXUVIA_ADMINS: ana@example.com
   dex:
     image: ghcr.io/dexidp/dex:v2.44.0
     command: dex serve /etc/dex.yaml
     volumes: ["./dex.yaml:/etc/dex.yaml:ro"]
-    ports: ["5556:5556"]
-  sign-in:
-    image: quay.io/oauth2-proxy/oauth2-proxy:v7.12.0
-    ports: ["4180:4180"]
-    environment:
-      OAUTH2_PROXY_COOKIE_SECRET: \${COOKIE_SECRET:?}
-    command:
-      - --http-address=0.0.0.0:4180
-      - --upstream=http://hub:7420
-      - --provider=oidc
-      - --client-id=exuvia
-      - --client-secret=demo-secret
-      - --oidc-issuer-url=http://localhost:5556/dex
-      - --skip-oidc-discovery
-      - --login-url=http://localhost:5556/dex/auth
-      - --redeem-url=http://dex:5556/dex/token
-      - --oidc-jwks-url=http://dex:5556/dex/keys
-      - --email-domain=*
-      - --cookie-secure=false
-      - --skip-provider-button
-      - --approval-prompt=auto
-      - --skip-auth-route=^/mcp/?$
-      - --skip-auth-route=^/p/[^/]+/mcp/?$
-      - --skip-auth-route=^/api/data/
+    network_mode: "service:hub"
 `;
 const heredoc = (file, body) => `cat > ${file} <<'EOF'\n${body}EOF\n`;
 
@@ -82,7 +64,7 @@ export function cleanSlate(dir) {
   execFileSync("docker", ["compose", "-p", "hub", "down", "-v", "--remove-orphans"], {
     cwd: dir,
     stdio: "ignore",
-    env: { ...process.env, EXUVIA_API_TOKEN: "x", COOKIE_SECRET: "x" },
+    env: { ...process.env, EXUVIA_API_TOKEN: "x" },
   });
   fs.rmSync(dir, { recursive: true, force: true });
 }
@@ -152,7 +134,7 @@ export default async function film(s, { stage }) {
     await s.wait(1);
   });
 
-  // ---- a sign-in in front ----------------------------------------------------------
+  // ---- native OIDC sign-in ---------------------------------------------------------
   await s.show(shell.page);
   await s.beat("why", async () => {
     await shell.run("clear", { cps: 12 });
@@ -166,28 +148,28 @@ export default async function film(s, { stage }) {
     await shell.paste(heredoc("compose.override.yaml", OVERRIDE));
     await s.wait(1);
     await shell.run("clear", { cps: 12 });
-    await s.said("three things");
-    await shell.run("head -7 compose.override.yaml");
+    await s.said("native OIDC");
+    await shell.run("head -12 compose.override.yaml");
   });
   await s.beat("up2", async () => {
-    await shell.run('echo "COOKIE_SECRET=$(openssl rand -hex 16)" >> .env');
-    await s.said("Then bring");
     await shell.run("docker compose up -d --wait", { timeout: 600000 });
   });
 
   // ---- signing in -------------------------------------------------------------------
-  const site = await s.newPage();
+  // Fresh context: the earlier one still carries the API-token cookie for localhost:7420.
+  const oidcWindow = await s.window();
+  const site = await s.newPage(undefined, { context: oidcWindow });
   await s.show(site);
   await s.beat("signin", async () => {
-    await site.goto("http://localhost:4180/");
-    await site.locator("input[name=login]").waitFor();
+    await site.goto("http://localhost:7420/");
+    await site.locator("input[name=login]").waitFor({ timeout: 30000 });
     await s.wait(0.6);
     await s.click(site.locator("input[name=login]"));
     await s.type("ana@example.com", { cps: 20 });
     await s.click(site.locator("input[name=password]"));
     await s.type("demo", { cps: 10 });
     await s.click(site.locator("button[type=submit]"));
-    await site.waitForURL(/localhost:4180\//);
+    await site.waitForURL(/localhost:7420\//);
   });
   await s.beat("signedin", async () => {
     await site.getByText("Sales").first().waitFor();

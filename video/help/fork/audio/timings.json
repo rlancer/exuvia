@@ -1,35 +1,35 @@
 {
  "intro": {
-  "duration": 13.74
+  "duration": 13.767
  },
  "view": {
-  "duration": 16.483
+  "duration": 16.64
  },
  "dialog": {
-  "duration": 13.453
+  "duration": 12.826
  },
  "ready": {
-  "duration": 14.028
+  "duration": 14.054
  },
  "copy": {
-  "duration": 12.487
+  "duration": 12.382
  },
  "secret": {
-  "duration": 11.624
+  "duration": 11.52
  },
  "schedule": {
-  "duration": 10.344
+  "duration": 10.423
  },
  "change": {
   "duration": 10.658
  },
  "ran": {
-  "duration": 8.046
+  "duration": 8.02
  },
  "original": {
-  "duration": 13.453
+  "duration": 13.061
  },
  "outro": {
-  "duration": 8.02
+  "duration": 9.979
  }
 }

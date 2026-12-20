@@ -172,7 +172,13 @@ export default async function film(s, { stage }) {
     await editor().waitFor();
     await s.wait(0.4);
     const [line] = find("nodes/summary.sql", "select");
-    await replace("nodes/summary.sql", [line, 0], [line, "end"], "select count(*) as n, sum(y) as total\nfrom squares");
+    await replace("nodes/summary.sql", [line, 0], [line, "end"], "select count(*) as n, sum(y) as total");
+    await s.pause(200);
+    if (await app.locator(".cm-tooltip-autocomplete").isVisible()) await s.press("Escape", 150);
+    await s.press("Enter");
+    await s.type("from squares", { cps: 14 });
+    await s.pause(200);
+    if (await app.locator(".cm-tooltip-autocomplete").isVisible()) await s.press("Escape", 150);
     await save();
   });
 

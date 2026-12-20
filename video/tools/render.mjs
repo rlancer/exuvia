@@ -49,11 +49,12 @@ async function open() {
   await page.goto(`${page_url}?render`);
   await page.waitForFunction("window.READY === true", null, { timeout: 60000 });
   const cdp = await context.newCDPSession(page);
-  const shot = async (t) => {
+  const shot = async (t, format = "png") => {
     await page.evaluate((at) => window.seek(at), t);
     // Without a clip, the screenshot is taken at CSS pixels whatever the device scale: the clip's scale asks for every pixel.
     const clip = { x: 0, y: 0, width: 1920, height: 1080, scale };
-    const { data } = await cdp.send("Page.captureScreenshot", { format: "png", optimizeForSpeed: true, clip });
+    const params = format === "jpeg" ? { format: "jpeg", quality: 96, clip } : { format: "png", optimizeForSpeed: true, clip };
+    const { data } = await cdp.send("Page.captureScreenshot", params);
     return Buffer.from(data, "base64");
   };
   return { page, shot };
@@ -85,29 +86,47 @@ if (args.includes("--stills")) {
 const first = await open();
 const film = await first.page.evaluate(() => window.FILM);
 const frames = Math.ceil(film.total * fps);
-console.log(`${film.total.toFixed(2)} s, ${frames} frames at ${fps} fps, ${1920 * scale}x${1080 * scale}, ${workers} workers`);
+const chunks = +flag("chunks", Math.max(workers, 12));
+const resume = args.includes("--resume");
+const partsDir = path.join(OUT, `parts-${fps}-${scale}`);
+if (!resume) fs.rmSync(partsDir, { recursive: true, force: true });
+fs.mkdirSync(partsDir, { recursive: true });
+console.log(`${film.total.toFixed(2)} s, ${frames} frames at ${fps} fps, ${1920 * scale}x${1080 * scale}, ${workers} workers, ${chunks} chunks`);
 
 const started = Date.now();
 let done = 0;
-const parts = await Promise.all(
+const queue = Array.from({ length: chunks }, (_, c) => c);
+const parts = queue.map((c) => path.join(partsDir, `chunk-${String(c).padStart(3, "0")}.mp4`));
+
+await Promise.all(
   Array.from({ length: workers }, async (_, w) => {
     const { shot } = w === 0 ? first : await open();
-    const [from, to] = [Math.floor((frames * w) / workers), Math.floor((frames * (w + 1)) / workers)];
-    const part = path.join(OUT, `part-${w}.mp4`);
-    const ffmpeg = spawn(
-      "ffmpeg",
-      ["-v", "error", "-y", "-f", "image2pipe", "-framerate", String(fps), "-c:v", "png", "-i", "-", "-c:v", "libx264", "-preset", "slow", "-crf", "14", "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-vf", "scale=out_color_matrix=bt709:out_range=tv", part],
-      { stdio: ["pipe", "inherit", "inherit"] },
-    );
-    const closed = new Promise((resolve, reject) => ffmpeg.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg exited with ${code}`)))));
-    for (let f = from; f < to; f++) {
-      const png = await shot(f / fps);
-      if (!ffmpeg.stdin.write(png)) await new Promise((resolve) => ffmpeg.stdin.once("drain", resolve));
-      if (++done % 150 === 0) console.log(`${done}/${frames} frames, ${((Date.now() - started) / 1000).toFixed(0)} s`);
+    while (queue.length) {
+      const c = queue.shift();
+      const part = parts[c];
+      const [from, to] = [Math.floor((frames * c) / chunks), Math.floor((frames * (c + 1)) / chunks)];
+      if (resume && fs.existsSync(part) && fs.statSync(part).size > 1024) {
+        done += to - from;
+        console.log(`chunk ${c + 1}/${chunks}: reused (${done}/${frames})`);
+        continue;
+      }
+      const tmp = `${part}.tmp.mp4`;
+      const ffmpeg = spawn(
+        "ffmpeg",
+        ["-v", "error", "-y", "-f", "image2pipe", "-framerate", String(fps), "-c:v", "mjpeg", "-i", "-", "-c:v", "libx264", "-preset", "fast", "-crf", "14", "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-vf", "scale=out_color_matrix=bt709:out_range=tv", tmp],
+        { stdio: ["pipe", "inherit", "inherit"] },
+      );
+      const closed = new Promise((resolve, reject) => ffmpeg.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg exited with ${code}`)))));
+      for (let f = from; f < to; f++) {
+        const jpg = await shot(f / fps, "jpeg");
+        if (!ffmpeg.stdin.write(jpg)) await new Promise((resolve) => ffmpeg.stdin.once("drain", resolve));
+        if (++done % 150 === 0) console.log(`${done}/${frames} frames, ${((Date.now() - started) / 1000).toFixed(0)} s`);
+      }
+      ffmpeg.stdin.end();
+      await closed;
+      fs.renameSync(tmp, part);
+      console.log(`chunk ${c + 1}/${chunks} done (${done}/${frames}, ${((Date.now() - started) / 1000).toFixed(0)} s)`);
     }
-    ffmpeg.stdin.end();
-    await closed;
-    return part;
   }),
 );
 await browser.close();
@@ -117,7 +136,8 @@ const list = path.join(OUT, "parts.txt");
 fs.writeFileSync(list, parts.map((part) => `file '${part.replace(/\\/g, "/")}'`).join("\n"));
 const silent = path.join(OUT, "silent.mp4");
 await run("ffmpeg", ["-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", list, "-c", "copy", silent]);
-for (const part of [...parts, list]) fs.rmSync(part);
+fs.rmSync(list, { force: true });
+fs.rmSync(partsDir, { recursive: true, force: true });
 
 const mix = path.join(VIDEO, "audio", "mix.wav");
 // 1080p keeps the plain names; any other scale is named for its size, so the two are never mixed up.
@@ -132,4 +152,11 @@ if (fs.existsSync(mix)) {
   console.log(final);
 } else {
   console.log(`${silent} (no audio/mix.wav yet: run tools/audio.py, then render again)`);
+}
+if (args.includes("--poster")) {
+  const source = fs.existsSync(final) ? final : silent;
+  const at = Math.max(0, Math.min(film.total - 1.2, film.scenes.end.start + 3.0));
+  const poster = path.join(REPO, "site", "src", "assets", "videos", "exuvia-overview.jpg");
+  await run("ffmpeg", ["-v", "error", "-y", "-ss", at.toFixed(2), "-i", source, "-frames:v", "1", "-vf", "scale=1280:720:flags=lanczos", "-q:v", "2", poster]);
+  console.log(`poster: ${poster}`);
 }

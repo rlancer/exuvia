@@ -17,7 +17,7 @@
     {"id": "groupadd", "pad": 0.4, "text": "Last, Ana puts Forecast in the group."},
     {"id": "benforecast", "pad": 0.5, "text": "Forecast is now on Ben's list, with edit access from the group. Ben runs prices: the node gets the key, and the log shows it only as stars."},
     {"id": "admin", "chapter": "The admin pages", "pad": 0.4, "text": "Now the admin pages, which only admins see. Users lists everyone who has signed in. An admin can make someone else an admin, or disable them."},
-    {"id": "adminprojects", "pad": 0.4, "text": "Projects lists every project on the hub with its owner and group, private ones too. Storage shows what each project keeps on disk: its outputs, its files and its records."},
+    {"id": "adminprojects", "pad": 0.4, "text": "Projects lists every project on the hub with its owner and group, private ones too. Storage shows what each project keeps on disk, and the nav also holds hub-wide secrets and databases, OAuth integrations, and app addresses."},
     {"id": "adminkeys", "pad": 0.5, "text": "And API keys lists the data API keys people have made, with how much each one is used. The next video makes one."},
     {"id": "outro", "chapter": "Where to go next", "pad": 0.8, "text": "That's a hub shared with a team. The hub page in the docs has every rule for roles, groups and share links."}
   ]

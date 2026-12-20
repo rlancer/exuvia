@@ -67,7 +67,9 @@ ELEVENLABS = "https://api.elevenlabs.io/v1"
 OPENROUTER = "https://openrouter.ai/api/v1"
 # The proxy replaces the placeholders with the real keys. Where there is no proxy, the keys are read
 # from the environment; none is ever in this file.
-ELEVENLABS_HEADERS = {"xi-api-key": os.environ.get("ELEVENLABS_API_KEY") or "proxy-injected"}
+ELEVENLABS_HEADERS = {
+    "xi-api-key": os.environ.get("ELEVENLABS_API_KEY") or os.environ.get("ELEVEN_RAW_API_KEY") or "proxy-injected"
+}
 OPENROUTER_HEADERS = {"Authorization": f"Bearer {os.environ.get('OPENROUTER_API_KEY') or 'proxy-injected'}"}
 VOICE = os.environ.get("EXUVIA_VIDEO_VOICE_ID", "XrExE9yKIg1WjnnlVkGX")  # Matilda
 VOICE_MODEL = os.environ.get("EXUVIA_VIDEO_VOICE_MODEL", "eleven_v4")

@@ -30,9 +30,9 @@ export type Video = {
 export const VIDEOS = {
   "exuvia-overview": {
     id: "umKwE1bLPIU",
-    title: "exuvia: the notebook for the AI era",
+    title: "exuvia: the AI data app development platform",
     length: "2:22",
-    summary: "Why a graph of steps and views beats cells that do both, and what comes with it: plain Python and SQL files, every output kept, schedules per node and an agent that works in the graph.",
+    summary: "One graph of Python and SQL nodes, Parquet outputs for every run, React views served as apps, and AI agents working directly in the graph.",
   },
   "getting-started": {
     id: "8K_UnMj2qSo",

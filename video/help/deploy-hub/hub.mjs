@@ -1,8 +1,8 @@
 /**
  * The hub "Deploy a hub" ends with, brought up off camera for the videos that
  * start from it (team, data-api): deploy/compose.yaml with the same override
- * (Dex and oauth2-proxy in front, EXUVIA_AUTH=headers, Ana an admin), in
- * <stage>/hub, and people signed in through the real sign-in page.
+ * (Dex and EXUVIA_AUTH=oidc, Ana an admin), in <stage>/hub, and people signed
+ * in through the real OIDC sign-in page.
  */
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DEX_YAML, OVERRIDE, cleanSlate } from "./video.mjs";
 
-export const HUB = "http://localhost:4180";
+export const HUB = "http://localhost:7420";
 
 /** Starts the hub with sign-in; returns its folder (Compose project `hub`). */
 export function startHub(stage) {
@@ -21,7 +21,7 @@ export function startHub(stage) {
   fs.writeFileSync(path.join(dir, "compose.override.yaml"), OVERRIDE);
   fs.writeFileSync(path.join(dir, "dex.yaml"), DEX_YAML);
   const secret = () => crypto.randomBytes(16).toString("hex");
-  fs.writeFileSync(path.join(dir, ".env"), `EXUVIA_API_TOKEN=${secret()}\nCOOKIE_SECRET=${secret()}\n`);
+  fs.writeFileSync(path.join(dir, ".env"), `EXUVIA_API_TOKEN=${secret()}\n`);
   execFileSync("docker", ["compose", "up", "-d", "--wait"], { cwd: dir, stdio: "inherit" });
   return dir;
 }

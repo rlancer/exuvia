@@ -1,44 +1,44 @@
 {
  "hook": {
-  "duration": 9.43
+  "duration": 8.359
  },
  "title": {
-  "duration": 9.273
+  "duration": 10.371
  },
  "nodes": {
-  "duration": 10.005
+  "duration": 10.109
  },
  "run": {
-  "duration": 9.247
+  "duration": 9.195
  },
  "data": {
-  "duration": 9.953
+  "duration": 9.848
  },
  "notebook": {
   "duration": 8.072
  },
  "schedule": {
-  "duration": 7.706
+  "duration": 9.143
  },
  "agent": {
-  "duration": 13.401
+  "duration": 16.222
  },
  "views": {
-  "duration": 9.848
+  "duration": 8.464
  },
  "storage": {
-  "duration": 7.837
+  "duration": 7.784
  },
  "history": {
-  "duration": 8.803
+  "duration": 8.725
  },
  "scale": {
-  "duration": 6.348
+  "duration": 9.456
  },
  "api": {
   "duration": 13.166
  },
  "end": {
-  "duration": 3.892
+  "duration": 3.918
  }
 }
