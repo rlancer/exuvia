@@ -80,8 +80,7 @@ class ManifestWrite(BaseModel):
 
 
 class CatalogInstallReq(BaseModel):
-    url: str | None = None
-    manifest: dict[str, Any] | None = None
+    manifest: dict[str, Any]
 
 
 def source_hash(source: str | None) -> str | None:
@@ -523,18 +522,12 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
             raise HTTPException(404, str(e.args[0])) from e
 
     @r.post("/catalogs/install")
-    async def catalog_install(body: CatalogInstallReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        """Install a declarative data catalog manifest from a URL or inline JSON
-        into this project's ``catalogs/<id>.json``."""
-        has_url = bool(body.url and body.url.strip())
-        has_manifest = body.manifest is not None
-        if has_url == has_manifest:
-            raise HTTPException(400, "Provide exactly one of `url` or `manifest`.")
+    def catalog_install(body: CatalogInstallReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Install a declarative data catalog manifest JSON into this project's
+        ``catalogs/<id>.json``."""
         try:
-            raw = await catalogs.fetch_manifest_url(body.url or "") if has_url else body.manifest
-            assert isinstance(raw, dict)
             with ctx.ws.editing():
-                installed = catalogs.install_project_catalog(ctx.ws.project.root, raw)
+                installed = catalogs.install_project_catalog(ctx.ws.project.root, body.manifest)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
         return {

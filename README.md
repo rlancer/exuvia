@@ -937,7 +937,7 @@ CONNECTOR = MinioLake()
   bundled `bigquery` OAuth plugin or ADC, plus dry-run byte caps in
   `exuvia.connectors.bigquery.query`), and `-- attach: lake = iceberg_rest`
   (any Iceberg REST catalog). Add project-local declarative catalogs under
-  `catalogs/<id>.json` (or install from a manifest URL/JSON in **Settings →
+  `catalogs/<id>.json` (or install from a manifest JSON in **Settings →
   Data catalogs**), set `EXUVIA_CATALOGS` for host-wide catalogs, or ship
   `exuvia.catalogs` Python package entry points.
 

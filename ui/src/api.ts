@@ -1160,7 +1160,7 @@ export const api = {
   /** Turn down a proposed change (the agent's request_env). */
   declineEnvChange: (name: string) => req<EnvState>("DELETE", `/api/env/changes/${encodeURIComponent(name)}`),
   catalogs: () => req<{ catalogs: DataCatalog[] }>("GET", "/api/catalogs"),
-  installCatalog: (body: { url?: string; manifest?: Record<string, unknown> }) =>
+  installCatalog: (body: { manifest: Record<string, unknown> }) =>
     req<{ installed: DataCatalog; catalogs: DataCatalog[] }>("POST", "/api/catalogs/install", body),
   removeCatalog: (id: string) => req<{ catalogs: DataCatalog[] }>("DELETE", `/api/catalogs/${encodeURIComponent(id)}`),
 };

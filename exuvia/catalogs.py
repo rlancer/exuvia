@@ -40,10 +40,7 @@ from pathlib import Path
 from typing import Any, Mapping
 from urllib.parse import urlsplit
 
-import httpx
-
 from . import attach, envvars
-from .nethttp import client_options
 
 SCHEMA_VERSION = 1
 CATALOG_ENTRY_POINT_GROUP = "exuvia.catalogs"
@@ -868,26 +865,14 @@ def _load_python_connector(name: str) -> attach.Connector:
     return found
 
 
-async def fetch_manifest_url(url: str) -> dict[str, Any]:
-    """Fetch and validate a declarative catalog manifest JSON from an http(s) URL."""
-    clean = (url or "").strip()
-    parts = urlsplit(clean)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
-        raise ValueError("Manifest URL must start with https:// or http://.")
-    try:
-        async with httpx.AsyncClient(**client_options(timeout=HTTP_TIMEOUT, follow_redirects=False)) as client:
-            resp = await client.get(clean, headers={"Accept": "application/json"})
-    except httpx.HTTPError as e:
-        raise ValueError(f"Could not fetch catalog manifest: {e}") from None
-    if resp.status_code != 200:
-        raise ValueError(f"Catalog manifest URL returned HTTP {resp.status_code}.")
-    if len(resp.content) > MAX_MANIFEST_BYTES:
-        raise ValueError(f"Catalog manifest exceeds {MAX_MANIFEST_BYTES} bytes.")
-    try:
-        raw = resp.json()
-    except ValueError as e:
-        raise ValueError(f"Catalog manifest is not valid JSON: {e}") from None
-    return validate_catalog(raw, source="project")
+def _catalog_file(project_root: Path, cid: str) -> tuple[Path, Path]:
+    """Return ``(catalogs_dir, target_file)`` after validating ``cid`` and path containment."""
+    clean = _check_id(cid)
+    base = (Path(project_root) / PROJECT_CATALOGS_DIR).resolve()
+    target = (base / f"{clean}.json").resolve()
+    if target.parent != base or not target.is_relative_to(base):
+        raise ValueError(f"Invalid catalog path for {cid!r}.")
+    return base, target
 
 
 def install_project_catalog(project_root: Path, raw: dict[str, Any]) -> dict[str, Any]:
@@ -896,17 +881,15 @@ def install_project_catalog(project_root: Path, raw: dict[str, Any]) -> dict[str
     if manifest["kind"] != "declarative":
         raise ValueError("Only declarative catalog manifests can be installed into a project.")
     to_save = {k: v for k, v in manifest.items() if k != "source"}
-    cat_dir = Path(project_root) / PROJECT_CATALOGS_DIR
-    cat_dir.mkdir(parents=True, exist_ok=True)
-    target = cat_dir / f"{manifest['id']}.json"
+    base, target = _catalog_file(project_root, manifest["id"])
+    base.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(to_save, indent=2) + "\n", encoding="utf-8")
     return manifest
 
 
 def remove_project_catalog(project_root: Path, cid: str) -> bool:
     """Remove a project-installed catalog manifest ``<project>/catalogs/<id>.json``."""
-    clean = _check_id(cid)
-    target = Path(project_root) / PROJECT_CATALOGS_DIR / f"{clean}.json"
+    _, target = _catalog_file(project_root, cid)
     if not target.is_file():
         return False
     target.unlink()

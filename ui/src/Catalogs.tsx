@@ -6,12 +6,10 @@ import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Code } from "@astryxdesign/core/Code";
 import { Collapsible } from "@astryxdesign/core/Collapsible";
-import { Divider } from "@astryxdesign/core/Divider";
 import { HStack } from "@astryxdesign/core/HStack";
 import { List, ListItem } from "@astryxdesign/core/List";
 import { Text } from "@astryxdesign/core/Text";
 import { TextArea } from "@astryxdesign/core/TextArea";
-import { TextInput } from "@astryxdesign/core/TextInput";
 import { useToast } from "@astryxdesign/core/Toast";
 import { VStack } from "@astryxdesign/core/VStack";
 import { api, type DataCatalog } from "./api";
@@ -244,23 +242,8 @@ function InstallCatalogDialog({
   onInstalled: (items: DataCatalog[], message: string) => void;
   onClose: () => void;
 }) {
-  const [url, setUrl] = useState("");
   const [manifestJson, setManifestJson] = useState("");
   const [busy, setBusy] = useState(false);
-
-  const installUrl = async () => {
-    const clean = url.trim();
-    if (!clean) return;
-    setBusy(true);
-    try {
-      const res = await api.installCatalog({ url: clean });
-      onInstalled(res.catalogs, `Installed catalog ${res.installed.name}`);
-    } catch (e) {
-      failed("Could not install catalog from URL")(e);
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const installJson = async () => {
     const raw = manifestJson.trim();
@@ -294,31 +277,27 @@ function InstallCatalogDialog({
       purpose="form"
       width={600}
       onClose={onClose}
-      footer={<Button label="Close" onClick={onClose} />}
-    >
-      <VStack gap={4}>
-        <HStack gap={2} vAlign="end">
-          <TextInput
-            label="Manifest URL"
-            value={url}
-            onChange={setUrl}
-            placeholder="https://raw.githubusercontent.com/.../catalog.json"
-            width="100%"
+      footer={
+        <HStack gap={2}>
+          <Button label="Cancel" isDisabled={busy} onClick={onClose} />
+          <Button
+            label="Install catalog"
+            variant="primary"
+            isDisabled={busy || !manifestJson.trim()}
+            isLoading={busy}
+            onClick={() => void installJson()}
           />
-          <Button label="Install URL" variant="primary" isDisabled={busy || !url.trim()} isLoading={busy} onClick={() => void installUrl()} />
         </HStack>
-        <Divider label="or paste manifest JSON" />
+      }
+    >
+      <VStack gap={3}>
         <TextArea
           label="Declarative catalog JSON"
           value={manifestJson}
           onChange={setManifestJson}
           placeholder='{"schema_version": 1, "id": "my_s3", "name": "My S3 Data", "kind": "declarative", "tables": [{"name": "events", "uri": "s3://my-bucket/events.parquet"}]}'
-          rows={6}
-          isOptional
+          rows={8}
         />
-        <HStack gap={2}>
-          <Button label="Install JSON" isDisabled={busy || !manifestJson.trim()} isLoading={busy} onClick={() => void installJson()} />
-        </HStack>
       </VStack>
     </AppDialog>
   );
