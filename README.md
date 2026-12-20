@@ -936,10 +936,21 @@ CONNECTOR = MinioLake()
   DuckDB's BigQuery extension with `BIGQUERY_BILLING_PROJECT` and either the
   bundled `bigquery` OAuth plugin or ADC, plus dry-run byte caps in
   `exuvia.connectors.bigquery.query`), and `-- attach: lake = iceberg_rest`
-  (any Iceberg REST catalog). Add project-local declarative catalogs under
+  (any Iceberg REST catalog). Browse schemas, tables, columns, and bounded
+  live previews in **Settings → Data catalogs** (or via `GET /api/catalogs/{id}/browse`
+  and `browse_catalog`), add project-local declarative catalogs under
   `catalogs/<id>.json` (or install from a manifest JSON in **Settings →
   Data catalogs**), set `EXUVIA_CATALOGS` for host-wide catalogs, or ship
   `exuvia.catalogs` Python package entry points.
+- **Bypassing storage for big data (`-- store: view`).** By default, a SQL
+  node stores all rows it returns as Parquet. For large external catalog
+  tables where copying gigabytes into Exuvia makes no sense, add
+  `-- store: view` to the SQL header: running the node saves only a 200-row
+  preview sample and its schema for the Data tab, while downstream SQL (and
+  lazy `duckdb.DuckDBPyRelation` Python) nodes expand it as a DuckDB
+  `TEMP VIEW` and push filters and column projections directly into S3,
+  Hugging Face, BigQuery, or Iceberg before materializing smaller downstream
+  outputs.
 
 A node stores what it reads from an attached database like any other
 output, so the nodes below it, the Data tab and views read the stored rows,
@@ -4808,7 +4819,7 @@ posted, see "Timeline"), `define_param` /
 values, see "Run parameters and replays"), `query_data` (DuckDB over every node's current output),
 `list_packages`, `request_packages` and `add_view_packages` (see "Packages"), `list_env`,
 `describe_integration` (inspecting a hub integration's API descriptor / OpenAPI spec and project connection status without exposing secrets),
-`list_catalogs` and `describe_catalog` (discovering bundled, host and project-local data catalog plugins — public S3, Hugging Face, BigQuery Public Data, Iceberg REST — with their tables, env readiness and `-- attach:` snippets) and
+`list_catalogs`, `describe_catalog` and `browse_catalog` (discovering and live-browsing bundled, host and project-local data catalog plugins — public S3, Hugging Face, BigQuery Public Data, Iceberg REST — with their schemas, tables, column types, sample rows, env readiness and `-- attach:` / `-- store: view` snippets) and
 `request_secret` (the project's environment variables by name, and asking
 you to set one: the agent never sees a secret's value; see "Environment
 variables and secrets"), `request_env` (proposing a new value for a plain

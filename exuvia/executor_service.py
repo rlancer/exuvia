@@ -266,12 +266,23 @@ def create_executor_app() -> FastAPI:
                 gone = [p.stem for p in paths if not p.is_file()]
                 if gone:
                     raise HTTPException(409, f"input {dep} chunks not uploaded: {', '.join(gone[:5])}")
-                inputs[dep] = {"path": None, "paths": [str(p) for p in paths], "kind": meta.get("kind")}
+                inputs[dep] = {
+                    "path": None,
+                    "paths": [str(p) for p in paths],
+                    "kind": meta.get("kind"),
+                    **({"view": meta["view"]} if "view" in meta else {}),
+                    **({"transitive": True} if meta.get("transitive") else {}),
+                }
                 continue
             f = rd / "inputs" / dep
             if meta.get("has_file") and not f.is_file():
                 raise HTTPException(409, f"input {dep} not uploaded")
-            inputs[dep] = {"path": str(f) if meta.get("has_file") else None, "kind": meta.get("kind")}
+            inputs[dep] = {
+                "path": str(f) if meta.get("has_file") else None,
+                "kind": meta.get("kind"),
+                **({"view": meta["view"]} if "view" in meta else {}),
+                **({"transitive": True} if meta.get("transitive") else {}),
+            }
         params = spec.get("params") or {}
         if not isinstance(params, dict) or not all(NODE_NAME.match(str(k)) for k in params):
             raise HTTPException(400, "bad params")

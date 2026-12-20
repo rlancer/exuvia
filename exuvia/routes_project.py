@@ -521,6 +521,31 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         except KeyError as e:
             raise HTTPException(404, str(e.args[0])) from e
 
+    @r.get("/catalogs/{cid}/browse")
+    async def catalog_browse(
+        cid: str,
+        schema: str | None = None,
+        table: str | None = None,
+        limit: int = 20,
+        ctx: Ctx = Depends(get_ctx),
+    ) -> dict[str, Any]:
+        """Browse schemas, tables, or a bounded live preview of a data catalog plugin."""
+        try:
+            return await asyncio.to_thread(
+                catalogs.browse_catalog,
+                ctx.ws,
+                cid,
+                schema=schema,
+                table=table,
+                limit=limit,
+            )
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        except KeyError as e:
+            raise HTTPException(404, str(e.args[0])) from e
+        except Exception as e:
+            raise HTTPException(502, f"Could not browse catalog {cid!r}: {e}") from e
+
     @r.post("/catalogs/install")
     def catalog_install(body: CatalogInstallReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         """Install a declarative data catalog manifest JSON into this project's

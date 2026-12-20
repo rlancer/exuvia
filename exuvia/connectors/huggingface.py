@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Any
+from typing import Any, Mapping
 
 from exuvia.attach import Connector
 from exuvia.catalogs import ensure_extension
@@ -42,9 +42,10 @@ _SAMPLE_DATASETS = [
 ]
 
 
-def _attach(con: Any, alias: str) -> None:
+def _attach(con: Any, alias: str, *, env: Mapping[str, str] | None = None) -> None:
+    src = os.environ if env is None else env
     ensure_extension(con, "httpfs")
-    token = os.environ.get("HF_TOKEN", "").strip()
+    token = src.get("HF_TOKEN", "").strip()
     if token:
         safe_alias = re.sub(r"[^A-Za-z0-9_]", "_", alias)
         con.execute(

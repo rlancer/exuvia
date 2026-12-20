@@ -1055,6 +1055,27 @@ TOOL_SPECS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "browse_catalog",
+        "read_only": True,
+        "handler": "_tool_browse_catalog",
+        "description": (
+            "Browse a data catalog plugin live: omit `schema` to list schemas/datasets, pass `schema` to list "
+            "tables, or pass both `schema` and `table` to inspect column types and a bounded sample of rows "
+            "plus ready-to-use `-- attach:` / `-- store: view` SQL. Never returns secrets."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "Catalog id from list_catalogs (e.g. 'public_s3', 'huggingface', 'bigquery_public')."},
+                "schema": {"type": "string", "description": "Optional schema, dataset, or Hugging Face repo (e.g. 'nyc_taxi', 'stanfordnlp/imdb')."},
+                "table": {"type": "string", "description": "Optional table, template name, or Hugging Face file path to preview."},
+                "limit": {"type": "integer", "description": "Max sample rows to return (1–100, default 20)."},
+            },
+            "required": ["id"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "request_secret",
         "read_only": False,
         "handler": "_tool_request_secret",
@@ -1557,7 +1578,7 @@ SYSTEM = """You are the agent inside exuvia, a DAG workbench for analysts and da
 - A node's description is its function docstring (it wins over a module docstring; a SQL node: its first `--` lines), Markdown rendered in the notebook. Open with a one-sentence summary paragraph (canvas cards show only that, as plain text; keep maths out of it), then paragraphs, `-` lists or GFM tables; not `Args:` sections, whose indented lines render as code. Maths is KaTeX: `$...$` inline, `$$...$$` on lines of their own; a docstring with any backslash must be a raw string (`r\"\"\"...\"\"\"`), or `\\frac`, `\\beta` arrive as escape characters. Changing only a description never makes a node stale.
 - Several outputs from one node: when one step yields several results of different shapes (a fit's predictions, coefficients and metrics; an API call that returns two tables), return a dict, dataclass or pydantic model of them, e.g. `return {"preds": preds_df, "coefs": coefs_df, "metrics": {"r2": r2}}`: lowercase identifier names, each table a table output and anything else JSON. SQL reads one as `<node>.<name>` (`select * from fit.coefs`); a Python parameter `fit` gets a dict of them, or the dataclass / pydantic model itself when annotated with it (`def report(fit: FitResult)`, the class in a `lib/` helper; table fields annotated with `duckdb.DuckDBPyRelation` / `pyarrow.dataset.Dataset` / `polars.LazyFrame` stay lazy; a JSON output can be typed the same way). Prefer separate nodes when the results do not come from one expensive step.
 - Decorator keywords (literals only): `schedule="<cron>"` (local time) · `cascade=False` (don't re-run when an upstream output changes; default True) · `chart={...}` (a Vega-Lite spec WITHOUT `data`: the UI supplies the output rows) · `tags=[...]` · `retries=N` (0-10, for flaky sources such as APIs) with `retry_delay=<seconds>` (default 30, doubling) · `overlap="skip"` (drop a scheduled fire while the node is still running; default "queue": run it after) · `timeout=<seconds>` (an attempt that takes longer fails, then retries; default the server's EXUVIA_RUN_TIMEOUT, 1800; set it on nodes reading something that can hang, such as an external database) · `live=True` or `live=<seconds>` (re-run whenever a view reading it opens, or only when its output is older than that; the view shows the last output meanwhile; for data worth fetching whenever someone looks, such as quotes) · `partition_by="<column>"` (for data that grows each run, such as daily prices: a run returns rows for one or many values of the column, they replace those partitions and the rest are kept; `exuvia.partitions()` lists the values stored, [] on a first run or full refresh, so fetch only what is new; downstream reads the whole history; as_of doesn't split its output, but it is stale for an as_of it never ran for, so a past day or a backfill fills those days; rebuild it with run_node full_refresh) · `key=["date", "ticker"]` (the columns that identify a row: a null or a repeated key fails the run and the previous output stays; declare it on every table with a natural key; on a partitioned node it holds across all partitions) · `on_duplicate="last"` (with key: keep the last of a repeated key instead of failing, only for sources known to resend rows) · `merge=True` (partitioned, with key, for sources that send part of a day at a time: rows update or insert by key and stored rows stay; nothing is ever removed, so deletes and re-dated rows need full_refresh) · `push=True` (the output is uploaded from another machine that alone has the data, with `exuvia push`, or `exuvia.push_many` for several related push nodes, then one cascade; no upstream nodes, no schedule, never runs here: run_node refuses it) · `publish="<destination>:<table>"` (after each new output, write it to that table in a lake or warehouse; the destination is set up by name in exuvia.json `destinations` or by the server, with its credentials: never put them in a node; a partitioned node sends only the partitions whose rows changed, any other node replaces the whole table; a node whose output is split by run parameters can't publish unless it is partitioned) · `runs_on="<label>"` (runs on a person's own machine, such as a desktop logged in to a licensed data terminal, through `exuvia runner --label <label>`; no upstream nodes, not live, only the variables its code names; a new or changed one fails with "exuvia runner approve" until that person approves its code there: tell the user).
-- SQL node (`.sql`): DuckDB SQL reading upstream nodes by name as tables — lazy, streaming straight from and to Parquet with no pandas in memory (prefer SQL nodes for joins, filters and aggregations over large tables). The first `--` lines are its description; settings are header lines: `-- schedule: <cron>`, `-- cascade: false`, `-- chart: {json}`, `-- retries: 2`, `-- retry_delay: 60`, `-- overlap: skip`, `-- timeout: 300`, `-- live: true` (or seconds), `-- partition_by: date` (then `$last_partition` is the newest stored value, or NULL), `-- key: date, ticker`, `-- on_duplicate: last`, `-- merge: true`, `-- runs_on: desk`, `-- publish: lake:options.ohlc`. `-- attach: crm = postgres:dbname=crm host=db password=${CRM_PASSWORD}` (repeatable) attaches anything DuckDB can attach, read-only, under that name before the SQL runs: a path or URL (`.duckdb`, `.db`, `s3://...`), `postgres:`, `mysql:`, `sqlite:`, `ducklake:` or `md:` strings, or `'<target>' (TYPE iceberg, ENDPOINT '...')` with ATTACH's options; or a connector / data catalog plugin by name (`open = public_s3`, `hf = huggingface`, `bq = bigquery_public`, `lake = lobster`, or `lib.<module>` defining CONNECTOR). Call `list_catalogs` / `describe_catalog` to discover available public S3, Hugging Face, BigQuery, Iceberg REST, and project catalogs with their tables and setup requirements. `${NAME}` is a project variable or secret, filled in at run time: never write a password into the node. Read its tables as `<name>.<schema>.<table>`; they are never mistaken for nodes. Use it for data in another database instead of copying it in a Python node.
+- SQL node (`.sql`): DuckDB SQL reading upstream nodes by name as tables — lazy, streaming straight from and to Parquet with no pandas in memory (prefer SQL nodes for joins, filters and aggregations over large tables). The first `--` lines are its description; settings are header lines: `-- schedule: <cron>`, `-- cascade: false`, `-- chart: {json}`, `-- retries: 2`, `-- retry_delay: 60`, `-- overlap: skip`, `-- timeout: 300`, `-- live: true` (or seconds), `-- partition_by: date` (then `$last_partition` is the newest stored value, or NULL), `-- key: date, ticker`, `-- on_duplicate: last`, `-- merge: true`, `-- runs_on: desk`, `-- publish: lake:options.ohlc`, `-- store: view` (bypass full Parquet storage for large catalog reads: saves only a 200-row preview sample + schema while downstream nodes query live with filter/column pushdown). `-- attach: crm = postgres:dbname=crm host=db password=${CRM_PASSWORD}` (repeatable) attaches anything DuckDB can attach, read-only, under that name before the SQL runs: a path or URL (`.duckdb`, `.db`, `s3://...`), `postgres:`, `mysql:`, `sqlite:`, `ducklake:` or `md:` strings, or `'<target>' (TYPE iceberg, ENDPOINT '...')` with ATTACH's options; or a connector / data catalog plugin by name (`open = public_s3`, `hf = huggingface`, `bq = bigquery_public`, `lake = lobster`, or `lib.<module>` defining CONNECTOR). Call `list_catalogs`, `describe_catalog`, and `browse_catalog` to discover schemas, tables, column types, and sample rows from public S3, Hugging Face, BigQuery, Iceberg REST, and project catalogs. `${NAME}` is a project variable or secret, filled in at run time: never write a password into the node. Read its tables as `<name>.<schema>.<table>`; they are never mistaken for nodes. Use it for data in another database instead of copying it in a Python node.
 - For a PostgreSQL or Oracle connection granted by a hub admin, start a SQL source node with `-- connection: warehouse` (use the granted name). The hub sends one SELECT or WITH query in the database's dialect. Filter and aggregate there before transfer. Use a downstream DuckDB node for joins to other nodes or project parameters. Call list_resources to see hub secrets and databases and their access status (`granted`, `pending` or null); call request_resource (or withdraw_resource_request) to ask a hub admin for access, or direct an editor to Settings → Environment. Never ask for the database password.
 - Run parameters make results reproducible over time. A project declares them (see "Run parameters" below; add one with define_param). A node that reads one must declare it: `@exuvia.node(params=["as_of"])` then `exuvia.param("as_of")` (dates arrive as "YYYY-MM-DD" strings); in SQL, `-- params: as_of` then `$as_of`. A node's output is stored per value of the parameters it or its upstream nodes declare, so each date has its own output and history, and nodes without parameters are computed once and shared. A node that reads `as_of` must compute "as of that date": filter source data to rows known on or before it, and never call "now"/"today" yourself.
 - Outputs are content-hashed. Unchanged output stops a cascade. Each node runs in its own subprocess with the project root as the working directory and on sys.path.
@@ -2383,6 +2404,24 @@ class Agent:
             payload = catalogs.workspace_catalog(self.ws, str(args.get("id") or ""))
         except (KeyError, ValueError) as e:
             return False, str(e.args[0] if e.args else e), {}
+        return True, json.dumps(payload), {}
+
+    async def _tool_browse_catalog(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
+        from . import catalogs
+
+        try:
+            payload = await asyncio.to_thread(
+                catalogs.browse_catalog,
+                self.ws,
+                str(args.get("id") or ""),
+                schema=args.get("schema"),
+                table=args.get("table"),
+                limit=int(args.get("limit") or 20),
+            )
+        except (KeyError, ValueError) as e:
+            return False, str(e.args[0] if e.args else e), {}
+        except Exception as e:  # noqa: BLE001 - surface catalog connectivity errors cleanly to the agent
+            return False, f"Could not browse catalog: {e}", {}
         return True, json.dumps(payload), {}
 
     def _tool_request_secret(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:

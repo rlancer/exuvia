@@ -874,12 +874,48 @@ def _sql_literal(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
-def _sql_inputs(con: Any, inputs: dict[str, Any], scratch: Path) -> None:
+VIEW_PREVIEW_ROWS = 200
+
+
+def _sql_param_literal(value: Any) -> str:
+    if value is None:
+        return "NULL"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return str(value)
+    return _sql_literal(str(value))
+
+
+def _bind_view_params(sql: str, params: dict[str, Any] | None) -> str:
+    """Substitute declared scalar ``$param`` placeholders into a SQL view body."""
+    if not params:
+        return sql
+    out = sql
+    for k, v in params.items():
+        out = re.sub(rf"\${re.escape(k)}\b", lambda _m, lit=_sql_param_literal(v): lit, out)
+    return out
+
+
+def _sql_inputs(
+    con: Any,
+    inputs: dict[str, Any],
+    scratch: Path,
+    *,
+    attached: Any = None,
+    downstream_sql: str = "",
+) -> None:
     """Each upstream table as a view named after its node, read from its
     Parquet file(s) where they are: no copy in memory, and DuckDB's own types.
+    An upstream ``-- store: view`` node is registered as a live DuckDB TEMP VIEW
+    (after attaching its sources) so filters and projections push straight down.
     A node with several outputs is a schema holding a view per table part.
     JSON outputs, and upstreams with no output, are not readable from SQL."""
+    view_deps: list[tuple[str, dict[str, Any]]] = []
     for dep, i in inputs.items():
+        if i.get("view"):
+            view_deps.append((dep, i["view"]))
+            continue
         name = '"' + dep.replace('"', '""') + '"'
         paths, kind = i.get("paths"), i.get("kind")
         if paths is not None and kind == "table":  # a partitioned output: its chunk files
@@ -923,6 +959,17 @@ def _sql_inputs(con: Any, inputs: dict[str, Any], scratch: Path) -> None:
                         # and as one quoted name, "<dep>.<part>", as views write it
                         alias = '"' + f"{dep}.{part}".replace('"', '""') + '"'
                         con.execute(f'create view {alias} as select * from {name}."{part}"')
+
+    if view_deps:
+        combined_sql = "\n".join([downstream_sql, *(v.get("sql", "") for _, v in view_deps)])
+        if attached is not None:
+            for _dep, v in view_deps:
+                for alias, source in (v.get("attach") or {}).items():
+                    attached.attach(alias, source, sql=combined_sql)
+        for dep, v in view_deps:
+            name = '"' + dep.replace('"', '""') + '"'
+            vsql = _without_trailing_terminators(_bind_view_params(str(v.get("sql") or ""), v.get("params")))
+            con.execute(f"create or replace temp view {name} as {vsql}")
 
 
 def _without_trailing_terminators(sql: str) -> str:
@@ -994,10 +1041,16 @@ def _run_sql(
     *,
     memory_limit: str | None = None,
     project_root: Path | None = None,
+    store_mode: str = "parquet",
 ) -> dict[str, Any]:
     """Run a SQL node in DuckDB and write its result straight to Parquet with
     COPY. The rows never become a DataFrame, so every column keeps its DuckDB
     type (DATE, DECIMAL, nullable integers, time zones, lists, structs).
+
+    When ``store_mode == "view"``, full storage is bypassed: only a bounded
+    preview sample (``VIEW_PREVIEW_ROWS`` rows) and the full schema are stored
+    for the Data tab, while downstream nodes query the source live with full
+    predicate and projection pushdown.
 
     Parameters bind as in ``con.execute``: DuckDB named parameters, used by
     the last statement. The statements before it run first; the last one's
@@ -1016,7 +1069,7 @@ def _run_sql(
             attached = attach.Attached(con, print, project_root=project_root)
             for alias, source in (sources or {}).items():
                 attached.attach(alias, source, sql=sql)
-            _sql_inputs(con, inputs, scratch_dir)
+            _sql_inputs(con, inputs, scratch_dir, attached=attached, downstream_sql=sql)
             sql = _without_trailing_terminators(sql)
             result = con.sql(sql, params=params) if params else con.sql(sql)
             if result is None:
@@ -1026,11 +1079,23 @@ def _run_sql(
             os.close(fd)
             tmp_path = Path(tmp)
             try:
-                [(rows,)] = con.execute(
-                    f"copy (select * from __exuvia_result) to {_sql_literal(tmp_path.as_posix())} ({DUCKDB_PARQUET})"
-                ).fetchall()
-                described = con.execute(f"describe select * from read_parquet({_sql_literal(tmp_path.as_posix())})")
-                schema = [{"name": r[0], "type": r[1]} for r in described.fetchall()]
+                if store_mode == "view":
+                    described = con.execute("describe select * from __exuvia_result")
+                    schema = [{"name": r[0], "type": r[1]} for r in described.fetchall()]
+                    [(rows,)] = con.execute(
+                        f"copy (select * from __exuvia_result limit {VIEW_PREVIEW_ROWS}) "
+                        f"to {_sql_literal(tmp_path.as_posix())} ({DUCKDB_PARQUET})"
+                    ).fetchall()
+                    print(
+                        f"exuvia: store=view (saved {int(rows)}-row preview sample; "
+                        "full output not stored — downstream nodes query live)"
+                    )
+                else:
+                    [(rows,)] = con.execute(
+                        f"copy (select * from __exuvia_result) to {_sql_literal(tmp_path.as_posix())} ({DUCKDB_PARQUET})"
+                    ).fetchall()
+                    described = con.execute(f"describe select * from read_parquet({_sql_literal(tmp_path.as_posix())})")
+                    schema = [{"name": r[0], "type": r[1]} for r in described.fetchall()]
                 con.close()
                 return {"kind": "table", **_keep(tmp_path, out_dir, "parquet"), "rows": int(rows), "schema": schema}
             finally:
@@ -1146,7 +1211,8 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
         header = sql_header(sql)
         if header.connection:
             raise ValueError("Run this SQL source on a hub with access to its connection.")
-        if header.attach:
+        has_view_inputs = any(i.get("view") for i in spec["inputs"].values())
+        if header.attach or has_view_inputs:
             _project_on_path(root)  # a connector under lib/
         return _run_sql(
             sql,
@@ -1156,6 +1222,7 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
             header.attach,
             memory_limit=memory_limit,
             project_root=root,
+            store_mode=header.store,
         )
     fn = _load_python_node(root, root / spec["path"], spec["node"])
     hints = _resolve_hints(fn)
@@ -1163,17 +1230,45 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
         scratch_dir = Path(scratch)
         con = _configure_default_duckdb(scratch_dir, memory_limit)
         try:
-            inputs = {
-                dep: load_artifact(
-                    i.get("path"),
-                    i.get("kind"),
-                    i.get("paths"),
-                    hint=hints.get(dep),
-                    scratch=scratch_dir,
-                    dep=dep,
-                )
-                for dep, i in spec["inputs"].items()
-            }
+            has_view_inputs = any(i.get("view") for i in spec["inputs"].values())
+            if has_view_inputs and con is not None:
+                from exuvia import attach
+
+                _project_on_path(root)
+                attached = attach.Attached(con, print, project_root=root)
+                _sql_inputs(con, spec["inputs"], scratch_dir, attached=attached)
+            inputs = {}
+            for dep, i in spec["inputs"].items():
+                if i.get("transitive"):
+                    continue
+                if i.get("view") and con is not None:
+                    rel = con.sql(f'select * from "{dep.replace(chr(34), chr(34) * 2)}"')
+                    target = _table_target(hints.get(dep))
+                    if target == "duckdb":
+                        inputs[dep] = rel
+                    elif target == "pyarrow_table":
+                        inputs[dep] = rel.arrow()
+                    elif target == "pyarrow_reader":
+                        inputs[dep] = rel.record_batch()
+                    elif target == "polars_df":
+                        import polars as pl
+
+                        inputs[dep] = pl.from_arrow(rel.arrow())
+                    elif target == "polars_lazy":
+                        import polars as pl
+
+                        inputs[dep] = pl.from_arrow(rel.arrow()).lazy()
+                    else:
+                        inputs[dep] = rel.df()
+                else:
+                    inputs[dep] = load_artifact(
+                        i.get("path"),
+                        i.get("kind"),
+                        i.get("paths"),
+                        hint=hints.get(dep),
+                        scratch=scratch_dir,
+                        dep=dep,
+                    )
             value = fn(**_typed_inputs(fn, inputs, hints=hints))
             if partition_by:
                 _check_partitioned(value, partition_by)

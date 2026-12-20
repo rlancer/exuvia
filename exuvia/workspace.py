@@ -1612,14 +1612,34 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         run_restricted_owner: str | None = run_rec.get("restricted_to_user") if run_rec else None
 
         inputs, input_ids = {}, {}
-        deps = g.upstream(name)
-        dep_keys = {dep: self.node_params(dep, params)[1] for dep in deps}
-        need_success = [(dep, dep_keys[dep]) for dep in deps]
+        direct_deps = list(g.upstream(name))
+        # Expand any upstream `-- store: view` nodes transitively in topological order
+        # so downstream SQL/Python nodes can build live DuckDB TEMP VIEWs with full
+        # filter/projection pushdown straight into attached catalogs.
+        ordered_deps: list[str] = []
+        seen_deps: set[str] = set()
+
+        def _collect_dep(d: str) -> None:
+            if d in seen_deps:
+                return
+            seen_deps.add(d)
+            if g.nodes[d].store == "view":
+                for up in g.upstream(d):
+                    _collect_dep(up)
+            ordered_deps.append(d)
+
+        for dep in direct_deps:
+            _collect_dep(dep)
+
+        dep_resolved = {dep: self.node_params(dep, params) for dep in ordered_deps}
+        dep_keys = {dep: dep_resolved[dep][1] for dep in ordered_deps}
+        need_success = [(dep, dep_keys[dep]) for dep in ordered_deps]
         if node.partition_by:
             need_success.append((name, key))
         found = self.store.last_successes(need_success) if need_success else {}
         propagated_owner = run_restricted_owner
-        for dep in deps:
+        direct_set = set(direct_deps)
+        for dep in ordered_deps:
             ls = found.get((dep, dep_keys[dep]))
             if ls is None:
                 why = "has not been pushed yet (exuvia push)" if g.nodes[dep].push else "has no output yet"
@@ -1632,13 +1652,25 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                         error=f"upstream {dep} belongs to a different private delegated owner",
                     )
                 propagated_owner = up_owner
+            dep_node = g.nodes[dep]
             if self.is_partitioned(ls):  # the whole partitioned output, as its chunk files
                 paths = await asyncio.to_thread(self.table_files, ls)
-                inputs[dep] = {"path": None, "paths": paths, "kind": "table", "artifact_id": ls["artifact_id"]}
+                entry: dict[str, Any] = {"path": None, "paths": paths, "kind": "table", "artifact_id": ls["artifact_id"]}
             else:
                 path = await asyncio.to_thread(self.artifact_path, ls)
-                inputs[dep] = {"path": path, "kind": ls["kind"], "artifact_id": ls["artifact_id"]}
-            input_ids[dep] = ls["artifact_id"]
+                entry = {"path": path, "kind": ls["kind"], "artifact_id": ls["artifact_id"]}
+            if dep_node.store == "view":
+                dep_p = dep_resolved[dep][0]
+                entry["view"] = {
+                    "sql": self.project.source(dep),
+                    "attach": dict(dep_node.attach),
+                    "params": {k: dep_p[k] for k in dep_node.params if k in dep_p},
+                }
+            if dep not in direct_set:
+                entry["transitive"] = True
+            inputs[dep] = entry
+            if dep in direct_set:
+                input_ids[dep] = ls["artifact_id"]
 
         prev = found.get((name, key)) if node.partition_by else None
         if prev is not None and not full_refresh and prev.get("restricted_to_user"):

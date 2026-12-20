@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Any
+from typing import Any, Mapping
 
 from exuvia.attach import AttachError, Connector
 from exuvia.catalogs import ensure_extension
@@ -71,15 +71,20 @@ def _check_ident(value: str, label: str) -> str:
     return val
 
 
-def _resolve_settings(options: dict[str, str] | None = None) -> dict[str, str]:
+def _resolve_settings(
+    options: dict[str, str] | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    src = os.environ if env is None else env
     opts = options or {}
     billing = (
-        os.environ.get("BIGQUERY_BILLING_PROJECT", "").strip()
-        or os.environ.get("GOOGLE_CLOUD_PROJECT", "").strip()
+        src.get("BIGQUERY_BILLING_PROJECT", "").strip()
+        or src.get("GOOGLE_CLOUD_PROJECT", "").strip()
         or opts.get("billing_project", "").strip()
     )
     project = (
-        os.environ.get("BIGQUERY_PROJECT", "").strip()
+        src.get("BIGQUERY_PROJECT", "").strip()
         or opts.get("project", "").strip()
         or billing
     )
@@ -90,9 +95,9 @@ def _resolve_settings(options: dict[str, str] | None = None) -> dict[str, str]:
         )
     if not billing:
         billing = project
-    dataset = os.environ.get("BIGQUERY_DATASET", "").strip() or opts.get("dataset", "").strip()
+    dataset = src.get("BIGQUERY_DATASET", "").strip() or opts.get("dataset", "").strip()
     location = (
-        os.environ.get("BIGQUERY_LOCATION", "").strip()
+        src.get("BIGQUERY_LOCATION", "").strip()
         or opts.get("location", "").strip()
         or DEFAULT_LOCATION
     )
@@ -106,10 +111,11 @@ def _resolve_settings(options: dict[str, str] | None = None) -> dict[str, str]:
     }
 
 
-def _configure_auth(con: Any, alias: str) -> None:
+def _configure_auth(con: Any, alias: str, *, env: Mapping[str, str] | None = None) -> None:
+    src = os.environ if env is None else env
     safe_alias = re.sub(r"[^A-Za-z0-9_]", "_", alias)
-    token = os.environ.get("BIGQUERY_ACCESS_TOKEN", "").strip()
-    sa_json = os.environ.get("BIGQUERY_SERVICE_ACCOUNT_JSON", "").strip()
+    token = src.get("BIGQUERY_ACCESS_TOKEN", "").strip()
+    sa_json = src.get("BIGQUERY_SERVICE_ACCOUNT_JSON", "").strip()
     if token:
         con.execute(
             f"CREATE OR REPLACE SECRET _exuvia_bq_{safe_alias} (TYPE bigquery, ACCESS_TOKEN $token)",
@@ -123,10 +129,16 @@ def _configure_auth(con: Any, alias: str) -> None:
     # Otherwise DuckDB uses Application Default Credentials (GOOGLE_APPLICATION_CREDENTIALS or metadata server).
 
 
-def _attach(con: Any, alias: str, options: dict[str, str] | None = None) -> None:
-    settings = _resolve_settings(options)
+def _attach(
+    con: Any,
+    alias: str,
+    options: dict[str, str] | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+) -> None:
+    settings = _resolve_settings(options, env=env)
     ensure_extension(con, "bigquery", "community")
-    _configure_auth(con, alias)
+    _configure_auth(con, alias, env=env)
     con.execute("SET bq_default_location = ?", [settings["location"]])
     # Avoid project-wide INFORMATION_SCHEMA enumeration, which fails on projects
     # like bigquery-public-data that contain unlinked Analytics Hub datasets.

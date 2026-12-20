@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Any
+from typing import Any, Mapping
 
 from exuvia.attach import AttachError, Connector
 from exuvia.catalogs import ensure_extension
@@ -30,9 +30,10 @@ from exuvia.catalogs import ensure_extension
 _SAFE_LITERAL = re.compile(r"^[A-Za-z0-9_.:/@-]+$")
 
 
-def _attach(con: Any, alias: str) -> None:
-    endpoint = os.environ.get("ICEBERG_ENDPOINT", "").strip()
-    warehouse = os.environ.get("ICEBERG_WAREHOUSE", "").strip()
+def _attach(con: Any, alias: str, *, env: Mapping[str, str] | None = None) -> None:
+    src = os.environ if env is None else env
+    endpoint = src.get("ICEBERG_ENDPOINT", "").strip()
+    warehouse = src.get("ICEBERG_WAREHOUSE", "").strip()
     if not endpoint or not warehouse:
         raise AttachError(
             "Iceberg REST catalog requires ICEBERG_ENDPOINT and ICEBERG_WAREHOUSE: "
@@ -45,12 +46,12 @@ def _attach(con: Any, alias: str) -> None:
     ensure_extension(con, "iceberg")
 
     safe_alias = re.sub(r"[^A-Za-z0-9_]", "_", alias)
-    s3_endpoint = os.environ.get("ICEBERG_S3_ENDPOINT", "").strip()
-    s3_region = os.environ.get("ICEBERG_S3_REGION", "").strip()
-    s3_key = os.environ.get("ICEBERG_S3_KEY_ID", "").strip()
-    s3_secret = os.environ.get("ICEBERG_S3_SECRET", "").strip()
-    s3_style = os.environ.get("ICEBERG_S3_URL_STYLE", "").strip().lower()
-    s3_ssl = os.environ.get("ICEBERG_S3_USE_SSL", "").strip().lower()
+    s3_endpoint = src.get("ICEBERG_S3_ENDPOINT", "").strip()
+    s3_region = src.get("ICEBERG_S3_REGION", "").strip()
+    s3_key = src.get("ICEBERG_S3_KEY_ID", "").strip()
+    s3_secret = src.get("ICEBERG_S3_SECRET", "").strip()
+    s3_style = src.get("ICEBERG_S3_URL_STYLE", "").strip().lower()
+    s3_ssl = src.get("ICEBERG_S3_USE_SSL", "").strip().lower()
 
     if any((s3_endpoint, s3_region, s3_key, s3_secret)):
         parts = ["TYPE S3"]
@@ -75,7 +76,7 @@ def _attach(con: Any, alias: str) -> None:
         stmt = f"CREATE OR REPLACE SECRET _exuvia_iceberg_s3_{safe_alias} ({', '.join(parts)})"
         con.execute(stmt, params) if params else con.execute(stmt)
 
-    token = os.environ.get("ICEBERG_TOKEN", "").strip()
+    token = src.get("ICEBERG_TOKEN", "").strip()
     attach_opts = ["TYPE ICEBERG", f"ENDPOINT '{endpoint}'", "READ_ONLY"]
     if token:
         sec_name = f"_exuvia_iceberg_{safe_alias}"

@@ -511,7 +511,14 @@ class DeclarativeCatalogConnector(attach.Connector):
     def __init__(self, manifest: dict[str, Any]) -> None:
         self.manifest = manifest
 
-    def attach(self, con: Any, alias: str, *, sql: str | None = None) -> None:
+    def attach(
+        self,
+        con: Any,
+        alias: str,
+        *,
+        sql: str | None = None,
+        env: Mapping[str, str] | None = None,
+    ) -> None:
         manifest = self.manifest
         alias_q = _sql_ident(alias)
 
@@ -529,7 +536,7 @@ class DeclarativeCatalogConnector(attach.Connector):
 
         # Register scoped DuckDB secrets so anonymous public buckets never collide with hub creds.
         for idx, sec in enumerate(manifest.get("secrets") or ()):
-            self._apply_secret(con, alias, idx, sec)
+            self._apply_secret(con, alias, idx, sec, env=env)
 
         con.execute(f"ATTACH ':memory:' AS {alias_q}")
 
@@ -593,14 +600,22 @@ class DeclarativeCatalogConnector(attach.Connector):
             con.execute(f"CREATE VIEW {alias_q}.{schema_q}.{name_q} AS {body}")
 
     @staticmethod
-    def _apply_secret(con: Any, alias: str, idx: int, sec: dict[str, Any]) -> None:
+    def _apply_secret(
+        con: Any,
+        alias: str,
+        idx: int,
+        sec: dict[str, Any],
+        *,
+        env: Mapping[str, str] | None = None,
+    ) -> None:
+        src_env = os.environ if env is None else env
         stype = sec["type"]
         parts = [f"TYPE {stype.upper()}"]
         params: dict[str, str] = {}
         optional = bool(sec.get("optional"))
 
         if sec.get("token_env"):
-            tok = os.environ.get(sec["token_env"], "").strip()
+            tok = src_env.get(sec["token_env"], "").strip()
             if not tok:
                 if optional:
                     return
@@ -614,12 +629,12 @@ class DeclarativeCatalogConnector(attach.Connector):
         if sec.get("key_id_env") or sec.get("secret_env"):
             key_var = sec.get("key_id_env", "")
             sec_var = sec.get("secret_env", "")
-            key_val = os.environ.get(key_var, "").strip() if key_var else ""
-            sec_val = os.environ.get(sec_var, "").strip() if sec_var else ""
+            key_val = src_env.get(key_var, "").strip() if key_var else ""
+            sec_val = src_env.get(sec_var, "").strip() if sec_var else ""
             if not key_val or not sec_val:
                 if optional:
                     return
-                missing = ", ".join(v for v in (key_var, sec_var) if v and not os.environ.get(v, "").strip())
+                missing = ", ".join(v for v in (key_var, sec_var) if v and not src_env.get(v, "").strip())
                 raise attach.AttachError(f"Catalog secret requires environment variable(s): {missing}.")
             parts.append("KEY_ID $key_id")
             parts.append("SECRET $secret")
@@ -937,3 +952,381 @@ def workspace_catalog(ws: Any, cid: str) -> dict[str, Any]:
         raise KeyError(f"No data catalog named {clean!r}.")
     present, connected = _workspace_env_context(ws)
     return catalog_status(m, present, connected_integrations=connected)
+
+
+def _json_cell(val: Any) -> Any:
+    """Convert any DuckDB Python cell value into a compact JSON-serializable scalar."""
+    if val is None or isinstance(val, (bool, int, float, str)):
+        return val
+    if isinstance(val, bytes):
+        return f"<{len(val)} bytes>"
+    if isinstance(val, (list, tuple)):
+        return [_json_cell(v) for v in val[:20]]
+    if isinstance(val, dict):
+        return {str(k): _json_cell(v) for k, v in list(val.items())[:20]}
+    return str(val)
+
+
+def _workspace_env_values(ws: Any) -> dict[str, str]:
+    """Resolve effective project env vars (plus local shell env in standalone mode) for read-only browsing."""
+    env: dict[str, str] = {}
+    if not getattr(ws, "project_id", None):
+        env.update(os.environ)
+    env_rows, secret_rows = ws._run_rows()
+    for row in (*env_rows, *secret_rows):
+        if row.get("readable", True) and row.get("value") is not None:
+            env[row["name"]] = str(row["value"])
+    return env
+
+
+def _preview_query(con: Any, select_sql: str, limit: int) -> tuple[list[dict[str, str]], list[list[Any]]]:
+    desc = con.execute(f"DESCRIBE {select_sql}").fetchall()
+    columns = [{"name": str(r[0]), "type": str(r[1])} for r in desc]
+    raw_rows = con.execute(f"SELECT * FROM ({select_sql}) AS _q LIMIT {int(limit)}").fetchall()
+    rows = [[_json_cell(c) for c in row] for row in raw_rows]
+    return columns, rows
+
+
+def _make_node_sql(alias: str, cid: str, target_expr: str, *, view: bool = True) -> str:
+    if view:
+        return f"-- attach: {alias} = {cid}\n-- store: view\nselect * from {target_expr}\n"
+    return f"-- attach: {alias} = {cid}\nselect * from {target_expr} limit 100\n"
+
+
+def browse_catalog(
+    ws: Any,
+    cid: str,
+    *,
+    schema: str | None = None,
+    table: str | None = None,
+    limit: int = 20,
+) -> dict[str, Any]:
+    """Browse schemas, tables, or a bounded live preview of a data catalog plugin.
+
+    Strictly read-only; never mutates ``os.environ`` or returns secrets.
+    """
+    import duckdb
+
+    clean = _check_id(cid)
+    manifest = get_catalog(clean, ws.project.root)
+    if manifest is None:
+        raise KeyError(f"No data catalog named {clean!r}.")
+    bounded = max(1, min(int(limit), 100))
+    alias = manifest.get("default_alias") or clean
+    schema_clean = (schema or "").strip() or None
+    table_clean = (table or "").strip() or None
+
+    # 1. Declarative catalogs (public S3/HTTPS/project JSON manifests)
+    if manifest["kind"] == "declarative":
+        tables = list(manifest.get("tables") or ())
+        templates = list(manifest.get("templates") or ())
+        if not schema_clean:
+            counts: dict[str, int] = {}
+            for item in (*tables, *templates):
+                counts[item["schema"]] = counts.get(item["schema"], 0) + 1
+            return {
+                "catalog": clean,
+                "name": manifest["name"],
+                "level": "schemas",
+                "schemas": [{"name": s, "table_count": counts[s]} for s in sorted(counts)],
+            }
+
+        schema_tables = [t for t in tables if t["schema"] == schema_clean]
+        schema_templates = [tm for tm in templates if tm["schema"] == schema_clean]
+        if not schema_tables and not schema_templates:
+            raise KeyError(f"No schema {schema_clean!r} in catalog {clean!r}.")
+
+        if not table_clean:
+            entries: list[dict[str, Any]] = []
+            for t in schema_tables:
+                q = f"{alias}.{t['name']}" if t["schema"] == "main" else f"{alias}.{t['schema']}.{t['name']}"
+                entries.append(
+                    {
+                        "schema": t["schema"],
+                        "name": t["name"],
+                        "kind": "table",
+                        "format": t["format"],
+                        "description": t.get("description", ""),
+                        "qualified": q,
+                    }
+                )
+            for tm in schema_templates:
+                args = ", ".join(f"{v!r}" for v in tm["params"].values())
+                q = (
+                    f"{alias}.{tm['name']}({args})"
+                    if tm["schema"] == "main"
+                    else f"{alias}.{tm['schema']}.{tm['name']}({args})"
+                )
+                entries.append(
+                    {
+                        "schema": tm["schema"],
+                        "name": tm["name"],
+                        "kind": "template",
+                        "format": tm["format"],
+                        "params": tm["params"],
+                        "description": tm.get("description", ""),
+                        "qualified": q,
+                    }
+                )
+            return {
+                "catalog": clean,
+                "name": manifest["name"],
+                "level": "tables",
+                "schema": schema_clean,
+                "tables": entries,
+            }
+
+        # Live preview of a single declared table or template (default args)
+        match_table = next((t for t in schema_tables if t["name"] == table_clean), None)
+        match_tmpl = next((tm for tm in schema_templates if tm["name"] == table_clean), None)
+        if match_table is None and match_tmpl is None:
+            raise KeyError(f"No table {schema_clean}.{table_clean} in catalog {clean!r}.")
+
+        if match_table is not None:
+            q = (
+                f"{alias}.{match_table['name']}"
+                if match_table["schema"] == "main"
+                else f"{alias}.{match_table['schema']}.{match_table['name']}"
+            )
+            select_sql = f"SELECT * FROM {q}"
+            description = match_table.get("description", "")
+        else:
+            assert match_tmpl is not None
+            args = ", ".join(_sql_str(v) for v in match_tmpl["params"].values())
+            q = (
+                f"{alias}.{match_tmpl['name']}({args})"
+                if match_tmpl["schema"] == "main"
+                else f"{alias}.{match_tmpl['schema']}.{match_tmpl['name']}({args})"
+            )
+            select_sql = f"SELECT * FROM {q}"
+            description = match_tmpl.get("description", "")
+
+        env = _workspace_env_values(ws)
+        con = duckdb.connect()
+        try:
+            DeclarativeCatalogConnector(manifest).attach(con, alias, sql=select_sql, env=env)
+            columns, rows = _preview_query(con, select_sql, bounded)
+        finally:
+            con.close()
+        return {
+            "catalog": clean,
+            "name": manifest["name"],
+            "level": "preview",
+            "schema": schema_clean,
+            "table": table_clean,
+            "description": description,
+            "qualified": q,
+            "columns": columns,
+            "rows": rows,
+            "limit": bounded,
+            "sql": _make_node_sql(alias, clean, q, view=True),
+            "materialized_sql": _make_node_sql(alias, clean, q, view=False),
+        }
+
+    # 2. Hugging Face Hub datasets catalog
+    if manifest.get("connector") == "huggingface":
+        from .connectors import huggingface as hf_conn
+
+        samples = hf_conn._SAMPLE_DATASETS
+        if not schema_clean:
+            return {
+                "catalog": clean,
+                "name": manifest["name"],
+                "level": "schemas",
+                "schemas": [
+                    {"name": repo, "table_count": 1, "description": desc}
+                    for repo, _path, _fmt, desc in samples
+                ],
+                "note": "Select a sample Hugging Face repo or pass any repo id as `schema` and file path/glob as `table`.",
+            }
+        if not table_clean:
+            matched = [
+                {
+                    "schema": repo,
+                    "name": fpath,
+                    "kind": "template",
+                    "format": fmt,
+                    "description": desc,
+                    "qualified": f"{alias}.{fmt}({repo!r}, {fpath!r})",
+                }
+                for repo, fpath, fmt, desc in samples
+                if repo == schema_clean
+            ]
+            if not matched:
+                matched = [
+                    {
+                        "schema": schema_clean,
+                        "name": "**/*.parquet",
+                        "kind": "template",
+                        "format": "parquet",
+                        "description": f"Parquet files in Hugging Face dataset {schema_clean}.",
+                        "qualified": f"{alias}.parquet({schema_clean!r}, '**/*.parquet')",
+                    }
+                ]
+            return {
+                "catalog": clean,
+                "name": manifest["name"],
+                "level": "tables",
+                "schema": schema_clean,
+                "tables": matched,
+            }
+
+        # Validate Hugging Face repo + path before previewing
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", schema_clean):
+            raise ValueError(f"Invalid Hugging Face dataset repo {schema_clean!r} (expected 'org/dataset').")
+        if not _SAFE_LITERAL_RE.fullmatch(table_clean) or ".." in table_clean:
+            raise ValueError(f"Invalid Hugging Face dataset path {table_clean!r}.")
+        lower_path = table_clean.lower()
+        fmt = "csv" if lower_path.endswith(".csv") else "json" if lower_path.endswith((".json", ".jsonl")) else "parquet"
+        q = f"{alias}.{fmt}({_sql_str(schema_clean)}, {_sql_str(table_clean)})"
+        select_sql = f"SELECT * FROM {q}"
+        env = _workspace_env_values(ws)
+        con = duckdb.connect()
+        try:
+            hf_conn._attach(con, alias, env=env)
+            columns, rows = _preview_query(con, select_sql, bounded)
+        finally:
+            con.close()
+        return {
+            "catalog": clean,
+            "name": manifest["name"],
+            "level": "preview",
+            "schema": schema_clean,
+            "table": table_clean,
+            "qualified": q,
+            "columns": columns,
+            "rows": rows,
+            "limit": bounded,
+            "sql": _make_node_sql(alias, clean, q, view=True),
+            "materialized_sql": _make_node_sql(alias, clean, q, view=False),
+        }
+
+    # 3. BigQuery / Iceberg REST / other connector catalogs
+    env = _workspace_env_values(ws)
+    status = catalog_status(manifest, env)
+    if not status["ready"]:
+        # Still let users browse curated sample tables cleanly even before setting env vars!
+        samples = list(manifest.get("sample_tables") or ())
+        if not schema_clean:
+            grouped: dict[str, int] = {}
+            for st in samples:
+                ds = st["name"].split(".", 1)[0] if "." in st["name"] else "default"
+                grouped[ds] = grouped.get(ds, 0) + 1
+            return {
+                "catalog": clean,
+                "name": manifest["name"],
+                "level": "schemas",
+                "schemas": [{"name": ds, "table_count": c} for ds, c in sorted(grouped.items())],
+                "needs_config": True,
+                "missing_env": status["missing_env"],
+                "note": f"Showing example datasets. Set {', '.join(status['missing_env'])} in Settings → Environment to browse and preview live.",
+            }
+        if not table_clean:
+            ds_tables = []
+            for st in samples:
+                if "." in st["name"]:
+                    ds, tbl = st["name"].split(".", 1)
+                else:
+                    ds, tbl = "default", st["name"]
+                if ds == schema_clean:
+                    ds_tables.append(
+                        {
+                            "schema": ds,
+                            "name": tbl,
+                            "kind": "table",
+                            "format": manifest.get("connector", "table"),
+                            "description": st.get("description", ""),
+                            "qualified": f"{alias}.{st['name']}",
+                        }
+                    )
+            return {
+                "catalog": clean,
+                "name": manifest["name"],
+                "level": "tables",
+                "schema": schema_clean,
+                "tables": ds_tables,
+                "needs_config": True,
+                "missing_env": status["missing_env"],
+                "note": f"Set {', '.join(status['missing_env'])} in Settings → Environment to preview live rows.",
+            }
+        raise ValueError(
+            f"Catalog {manifest['name']} needs {', '.join(status['missing_env'])} in Settings → Environment to preview live."
+        )
+
+    # Live connector browse (BigQuery or Iceberg REST)
+    conn_name = manifest.get("connector", "")
+    opts = dict(manifest.get("connector_options") or {})
+    if schema_clean:
+        if not _IDENT_RE.fullmatch(schema_clean):
+            raise ValueError(f"Invalid schema name {schema_clean!r}.")
+        if conn_name == "bigquery":
+            opts["dataset"] = schema_clean
+    if table_clean and not _IDENT_RE.fullmatch(table_clean):
+        raise ValueError(f"Invalid table name {table_clean!r}.")
+
+    con = duckdb.connect()
+    try:
+        if conn_name == "bigquery":
+            from .connectors import bigquery as bq_conn
+
+            bq_conn._attach(con, alias, options=opts, env=env)
+        elif conn_name == "iceberg_rest":
+            from .connectors import iceberg_rest as ic_conn
+
+            ic_conn._attach(con, alias, env=env)
+        else:
+            load_connector(clean, ws.project.root).attach(con, alias)  # type: ignore[union-attr]
+
+        if not schema_clean:
+            rows_s = con.execute(
+                "SELECT schema_name FROM information_schema.schemata "
+                "WHERE catalog_name = ? AND schema_name NOT IN ('information_schema', 'pg_catalog') "
+                "ORDER BY 1 LIMIT 100",
+                [alias],
+            ).fetchall()
+            return {
+                "catalog": clean,
+                "name": manifest["name"],
+                "level": "schemas",
+                "schemas": [{"name": str(r[0])} for r in rows_s],
+            }
+        if not table_clean:
+            rows_t = con.execute(
+                "SELECT table_name, table_type FROM information_schema.tables "
+                "WHERE table_catalog = ? AND table_schema = ? ORDER BY 1 LIMIT 200",
+                [alias, schema_clean],
+            ).fetchall()
+            return {
+                "catalog": clean,
+                "name": manifest["name"],
+                "level": "tables",
+                "schema": schema_clean,
+                "tables": [
+                    {
+                        "schema": schema_clean,
+                        "name": str(r[0]),
+                        "kind": "table",
+                        "format": str(r[1]).lower(),
+                        "qualified": f"{alias}.{schema_clean}.{r[0]}",
+                    }
+                    for r in rows_t
+                ],
+            }
+        q = f"{alias}.{schema_clean}.{table_clean}"
+        select_sql = f"SELECT * FROM {_sql_ident(alias)}.{_sql_ident(schema_clean)}.{_sql_ident(table_clean)}"
+        columns, rows = _preview_query(con, select_sql, bounded)
+        return {
+            "catalog": clean,
+            "name": manifest["name"],
+            "level": "preview",
+            "schema": schema_clean,
+            "table": table_clean,
+            "qualified": q,
+            "columns": columns,
+            "rows": rows,
+            "limit": bounded,
+            "sql": _make_node_sql(alias, clean, q, view=True),
+            "materialized_sql": _make_node_sql(alias, clean, q, view=False),
+        }
+    finally:
+        con.close()

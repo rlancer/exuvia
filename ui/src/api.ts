@@ -355,6 +355,7 @@ export interface StorageState {
 export interface GraphNode {
   name: string;
   kind: "python" | "sql";
+  store?: "parquet" | "view";
   path: string;
   deps: string[];
   description: string;
@@ -1160,10 +1161,38 @@ export const api = {
   /** Turn down a proposed change (the agent's request_env). */
   declineEnvChange: (name: string) => req<EnvState>("DELETE", `/api/env/changes/${encodeURIComponent(name)}`),
   catalogs: () => req<{ catalogs: DataCatalog[] }>("GET", "/api/catalogs"),
+  browseCatalog: (id: string, opts?: { schema?: string; table?: string; limit?: number }) => {
+    const q = new URLSearchParams();
+    if (opts?.schema) q.set("schema", opts.schema);
+    if (opts?.table) q.set("table", opts.table);
+    if (opts?.limit) q.set("limit", String(opts.limit));
+    const qs = q.toString();
+    return req<CatalogBrowseResult>("GET", `/api/catalogs/${encodeURIComponent(id)}/browse${qs ? `?${qs}` : ""}`);
+  },
   installCatalog: (body: { manifest: Record<string, unknown> }) =>
     req<{ installed: DataCatalog; catalogs: DataCatalog[] }>("POST", "/api/catalogs/install", body),
   removeCatalog: (id: string) => req<{ catalogs: DataCatalog[] }>("DELETE", `/api/catalogs/${encodeURIComponent(id)}`),
 };
+
+export interface CatalogBrowseResult {
+  catalog: string;
+  name: string;
+  level: "schemas" | "tables" | "preview";
+  schema?: string;
+  table?: string;
+  description?: string;
+  qualified?: string;
+  note?: string;
+  needs_config?: boolean;
+  missing_env?: string[];
+  schemas?: { name: string; table_count?: number; description?: string }[];
+  tables?: { schema: string; name: string; kind: string; format: string; description?: string; qualified: string }[];
+  columns?: { name: string; type: string }[];
+  rows?: unknown[][];
+  limit?: number;
+  sql?: string;
+  materialized_sql?: string;
+}
 
 export interface DataCatalog {
   id: string;

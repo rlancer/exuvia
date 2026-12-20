@@ -385,3 +385,141 @@ def test_catalog_routes_agent_tools_and_sql_node_execution(tmp_path: Path) -> No
             assert not (proj / "catalogs" / "shop_catalog.json").exists()
     finally:
         srv.shutdown()
+
+
+def test_store_view_header_validation() -> None:
+    from exuvia.project import sql_header
+
+    ok_node = sql_header("-- View over lake.\n-- attach: open = public_s3\n-- store: view\nselect 1\n")
+    assert ok_node.store == "view"
+
+    with pytest.raises(ValueError, match="parquet.*view"):
+        sql_header("-- store: memory\nselect 1\n")
+
+    with pytest.raises(ValueError, match="cannot be combined"):
+        sql_header("-- store: view\n-- partition_by: day\nselect 1 as day\n")
+
+
+def test_catalog_browse_and_store_view_end_to_end(tmp_path: Path) -> None:
+    """Verify interactive catalog browsing (schemas -> tables -> preview) and
+    `-- store: view` bypassing full storage while pushing downstream SQL & Python
+    queries live to the full underlying dataset."""
+    data_dir = tmp_path / "big_served"
+    data_dir.mkdir()
+    # 500 rows (> 200-row view preview sample) so querying id >= 400 proves
+    # downstream nodes query the live source, NOT the 200-row preview sample.
+    pq.write_table(
+        pa.table({"id": list(range(500)), "amount": [i * 2 for i in range(500)]}),
+        data_dir / "events.parquet",
+    )
+    srv, base_url = _serve_dir(data_dir)
+    try:
+        proj = tmp_path / "proj"
+        proj.mkdir()
+        (proj / "nodes").mkdir()
+        app = create_app(proj)
+
+        with TestClient(app) as client:
+            res = client.post(
+                "/api/catalogs/install",
+                json={
+                    "manifest": {
+                        "schema_version": 1,
+                        "id": "events_cat",
+                        "name": "Events Parquet",
+                        "kind": "declarative",
+                        "default_alias": "ev",
+                        "tables": [
+                            {
+                                "schema": "raw",
+                                "name": "events",
+                                "uri": f"{base_url}/events.parquet",
+                                "format": "parquet",
+                                "description": "500 synthetic events.",
+                            }
+                        ],
+                    }
+                },
+            )
+            assert res.status_code == 200, res.text
+
+            # 1. Browse schemas -> tables -> live 5-row preview over HTTP and agent tool
+            b1 = client.get("/api/catalogs/events_cat/browse")
+            assert b1.status_code == 200
+            assert b1.json()["level"] == "schemas"
+            assert b1.json()["schemas"] == [{"name": "raw", "table_count": 1}]
+
+            b2 = client.get("/api/catalogs/events_cat/browse", params={"schema": "raw"})
+            assert b2.status_code == 200
+            assert b2.json()["level"] == "tables"
+            assert b2.json()["tables"][0]["qualified"] == "ev.raw.events"
+
+            b3 = client.get("/api/catalogs/events_cat/browse", params={"schema": "raw", "table": "events", "limit": 5})
+            assert b3.status_code == 200, b3.text
+            prev_payload = b3.json()
+            assert prev_payload["level"] == "preview"
+            assert [c["name"] for c in prev_payload["columns"]] == ["id", "amount"]
+            assert len(prev_payload["rows"]) == 5
+            assert prev_payload["rows"][0] == [0, 0]
+            assert "-- store: view" in prev_payload["sql"]
+
+            t_browse = client.post(
+                "/api/tools/browse_catalog",
+                json={"id": "events_cat", "schema": "raw", "table": "events", "limit": 3},
+            )
+            assert t_browse.status_code == 200 and t_browse.json()["ok"] is True
+            assert len(json.loads(t_browse.json()["text"])["rows"]) == 3
+
+            # Unconfigured BigQuery still browses sample schemas cleanly without crashing
+            bq_browse = client.get("/api/catalogs/bigquery_public/browse")
+            assert bq_browse.status_code == 200
+            assert bq_browse.json()["level"] == "schemas"
+
+            # 2. Create chained `-- store: view` nodes + downstream SQL & Python nodes
+            for name, kind, src in [
+                (
+                    "raw_events",
+                    "sql",
+                    "-- Full events view (not stored).\n-- attach: ev = events_cat\n-- store: view\nselect * from ev.raw.events\n",
+                ),
+                (
+                    "tail_events",
+                    "sql",
+                    "-- Filtered view over rows beyond the 200-row preview sample.\n-- store: view\nselect * from raw_events where id >= 400\n",
+                ),
+                (
+                    "tail_summary",
+                    "sql",
+                    "-- Materialized summary over chained view nodes.\nselect count(*) as n, min(id) as min_id, max(id) as max_id from tail_events\n",
+                ),
+                (
+                    "py_tail_count",
+                    "python",
+                    "import duckdb\nimport exuvia\n\n@exuvia.node()\ndef py_tail_count(tail_events: duckdb.DuckDBPyRelation):\n    return duckdb.sql('select count(*) as n, sum(amount) as total from tail_events')\n",
+                ),
+            ]:
+                r = client.post("/api/nodes", json={"name": name, "kind": kind, "source": src})
+                assert r.status_code == 200, (name, r.text)
+
+            # Run raw_events: should store ONLY a 200-row preview sample (not all 500 rows!)
+            r_raw = client.post("/api/tools/run_node", json={"name": "raw_events"})
+            assert r_raw.status_code == 200 and r_raw.json()["ok"] is True, r_raw.text
+            raw_data = client.get("/api/nodes/raw_events/data", params={"limit": 500}).json()
+            assert raw_data["total"] == 200
+            assert len(raw_data["rows"]) == 200
+
+            # Run downstream SQL node (cascades tail_events view -> tail_summary Parquet)
+            r_sum = client.post("/api/tools/run_node", json={"name": "tail_summary"})
+            assert r_sum.status_code == 200 and r_sum.json()["ok"] is True, r_sum.text
+            sum_rows = client.get("/api/nodes/tail_summary/data").json()["rows"]
+            # Must see all 100 rows (400..499), proving live view pushdown!
+            assert sum_rows == [[100, 400, 499]]
+
+            # Run downstream Python node taking lazy duckdb.DuckDBPyRelation over view node
+            r_py = client.post("/api/tools/run_node", json={"name": "py_tail_count"})
+            assert r_py.status_code == 200 and r_py.json()["ok"] is True, r_py.text
+            py_rows = client.get("/api/nodes/py_tail_count/data").json()["rows"]
+            expected_sum = sum(i * 2 for i in range(400, 500))
+            assert py_rows == [[100, expected_sum]]
+    finally:
+        srv.shutdown()
