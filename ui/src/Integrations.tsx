@@ -1,12 +1,8 @@
 import { useEffect, useState } from "react";
-import * as stylex from "@stylexjs/stylex";
-import { spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
-import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Code } from "@astryxdesign/core/Code";
-import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { Divider } from "@astryxdesign/core/Divider";
 import { HStack } from "@astryxdesign/core/HStack";
 import { List, ListItem } from "@astryxdesign/core/List";
@@ -17,20 +13,9 @@ import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { useToast } from "@astryxdesign/core/Toast";
 import { VStack } from "@astryxdesign/core/VStack";
-import { HUB_PROJECT, integrationApi, type AdminIntegration, type IntegrationPlugin, type ProjectIntegration } from "./api";
-import { IconPlug } from "./icons";
-import { runIntegrationConnect } from "./integrationRunner";
+import { integrationApi, type AdminIntegration, type IntegrationPlugin } from "./api";
 import { failed } from "./toast";
 import { AppDialog } from "./ui/AppDialog";
-import { StateDot } from "./ui/state";
-
-const SHOWN = 6;
-
-const styles = stylex.create({
-  section: { paddingInline: spacingVars["--spacing-3"] },
-  body: { paddingBottom: spacingVars["--spacing-3"] },
-  trigger: { width: "100%" },
-});
 
 function useCopyText() {
   const showToast = useToast();
@@ -44,23 +29,6 @@ function useCopyText() {
         void showToast({ body: `Could not copy ${label.toLowerCase()}`, type: "error", isAutoHide: true, autoHideDuration: 3000 });
       });
   };
-}
-
-function IntegrationStateDot({ item, broken }: { item: ProjectIntegration; broken: boolean }) {
-  return (
-    <StateDot
-      state={item.connected ? (broken ? "failed" : "ready") : "none"}
-      label={
-        item.connected
-          ? item.expired
-            ? "Expired"
-            : item.refresh_error
-              ? "Refresh failed"
-              : "Connected"
-          : "Not connected"
-      }
-    />
-  );
 }
 
 // ---------------------------------------------------------------------------
@@ -688,228 +656,5 @@ export function AdminIntegrations() {
         />
       )}
     </VStack>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Project Settings Sidebar: Connect / Disconnect integrations for this project
-// ---------------------------------------------------------------------------
-export function ProjectIntegrationsSection({ refreshKey, onChanged }: { refreshKey?: unknown; onChanged?: () => void }) {
-  const showToast = useToast();
-  const [items, setItems] = useState<ProjectIntegration[] | null>(null);
-  const [connecting, setConnecting] = useState<string | null>(null);
-  const [statusMsg, setStatusMsg] = useState<string>("");
-  const [openDialog, setOpenDialog] = useState(false);
-  const [confirmDisconnect, setConfirmDisconnect] = useState<ProjectIntegration | null>(null);
-
-  useEffect(() => {
-    if (!HUB_PROJECT) return;
-    let alive = true;
-    integrationApi
-      .project()
-      .then((list) => {
-        if (alive) setItems(list);
-      })
-      .catch(() => {
-        if (alive) setItems([]);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [refreshKey]);
-
-  if (!HUB_PROJECT || !items || items.length === 0) return null;
-
-  const isBroken = (it: ProjectIntegration) => Boolean(it.needs_reconnect ?? (it.connected && (it.expired || it.refresh_error)));
-  const brokenCount = items.filter((i) => isBroken(i)).length;
-  const connectedCount = items.filter((i) => i.connected && !isBroken(i)).length;
-
-  const connect = async (item: ProjectIntegration) => {
-    setConnecting(item.id);
-    setStatusMsg("Starting sign-in…");
-    try {
-      const updated = await runIntegrationConnect(item, setStatusMsg);
-      setItems(updated);
-      onChanged?.();
-      void showToast({ body: `Connected ${item.name}`, type: "info", isAutoHide: true, autoHideDuration: 4000 });
-    } catch (e) {
-      failed(`Couldn't connect ${item.name}`)(e);
-    } finally {
-      setConnecting(null);
-      setStatusMsg("");
-    }
-  };
-
-  const disconnect = async (item: ProjectIntegration) => {
-    setConnecting(item.id);
-    try {
-      const updated = await integrationApi.disconnect(item.id);
-      setItems(updated);
-      onChanged?.();
-      void showToast({ body: `Disconnected ${item.name}`, type: "info", isAutoHide: true, autoHideDuration: 4000 });
-    } catch (e) {
-      failed(`Couldn't disconnect ${item.name}`)(e);
-    } finally {
-      setConnecting(null);
-    }
-  };
-
-  const rowDesc = (it: ProjectIntegration) => {
-    if (connecting === it.id && statusMsg) return statusMsg;
-    if (it.connected && it.expired && it.refresh_error) {
-      return `Expired · automatic refresh failed (${it.refresh_error}) · reconnect to restore os.environ["${it.env_var}"]`;
-    }
-    if (it.connected && it.expired) {
-      return `Token expired · withheld from runs · reconnect to restore os.environ["${it.env_var}"]`;
-    }
-    if (it.connected && it.refresh_error) {
-      return `Automatic refresh failed (${it.refresh_error}) · reconnect to renew os.environ["${it.env_var}"]`;
-    }
-    if (it.connected) {
-      return `${it.account ? `Connected as ${it.account} · ` : "Connected · "}os.environ["${it.env_var}"]`;
-    }
-    return it.description || `Sets os.environ["${it.env_var}"]`;
-  };
-
-  return (
-    <>
-      <Collapsible
-        xstyle={styles.section}
-        trigger={
-          <HStack gap={2} vAlign="center" hAlign="between" xstyle={styles.trigger}>
-            <HStack gap={2} vAlign="center">
-              <IconPlug />
-              <Text weight="medium">Integrations</Text>
-            </HStack>
-            {brokenCount > 0 ? (
-              <Badge variant="error" label={brokenCount} />
-            ) : connectedCount > 0 ? (
-              <Badge variant="success" label={connectedCount} />
-            ) : undefined}
-          </HStack>
-        }
-      >
-        <VStack gap={3} xstyle={styles.body}>
-          <List density="compact" hasDividers>
-            {items.slice(0, SHOWN).map((it) => {
-              const broken = isBroken(it);
-              return (
-                <ListItem
-                  key={it.id}
-                  label={
-                    <HStack gap={2} vAlign="center">
-                      <IntegrationStateDot item={it} broken={broken} />
-                      <Text>{it.name}</Text>
-                    </HStack>
-                  }
-                  description={
-                    <Text type="supporting" color="secondary">
-                      {rowDesc(it)}
-                    </Text>
-                  }
-                  endContent={
-                    <Button
-                      size="sm"
-                      variant={it.connected && !broken ? "ghost" : "secondary"}
-                      label={it.connected ? "Reconnect" : "Connect"}
-                      isDisabled={connecting !== null}
-                      isLoading={connecting === it.id}
-                      onClick={() => void connect(it)}
-                    />
-                  }
-                />
-              );
-            })}
-          </List>
-          <HStack gap={2} vAlign="center">
-            <Button size="sm" label="Manage integrations" onClick={() => setOpenDialog(true)} />
-            {items.length > SHOWN && (
-              <Text type="supporting" color="secondary">
-                {items.length - SHOWN} more
-              </Text>
-            )}
-          </HStack>
-        </VStack>
-      </Collapsible>
-
-      {openDialog && (
-        <AppDialog
-          title="Integrations"
-          subtitle="Connect external OAuth 2.0 services configured by your hub admin. Tokens are stored encrypted for this project and exposed to its nodes in os.environ."
-          width={580}
-          onClose={() => setOpenDialog(false)}
-          footer={<Button label="Done" onClick={() => setOpenDialog(false)} />}
-        >
-          <VStack gap={4}>
-            <Banner
-              status="info"
-              title="Shared with all editors of this project"
-              description="Tokens saved here are encrypted at rest, redacted from logs, and available to every editor, node, and schedule in this project. Expired credentials are withheld from runs until reconnected. For per-user credentials without storing tokens in the project, use Run Identity."
-            />
-            <List hasDividers>
-              {items.map((it) => {
-                const broken = isBroken(it);
-                return (
-                  <ListItem
-                    key={it.id}
-                    label={
-                      <HStack gap={2} vAlign="center">
-                        <IntegrationStateDot item={it} broken={broken} />
-                        <Text weight="medium">{it.name}</Text>
-                        <Code>{it.env_var}</Code>
-                      </HStack>
-                    }
-                    description={
-                      <Text type="supporting" color="secondary">
-                        {rowDesc(it)}
-                      </Text>
-                    }
-                    endContent={
-                      <HStack gap={1}>
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          label={it.connected ? "Reconnect" : `Connect ${it.name}`}
-                          isDisabled={connecting !== null}
-                          isLoading={connecting === it.id}
-                          onClick={() => void connect(it)}
-                        />
-                        {it.connected && (
-                          <Button
-                            size="sm"
-                            variant="destructive"
-                            label="Disconnect"
-                            isDisabled={connecting !== null}
-                            onClick={() => setConfirmDisconnect(it)}
-                          />
-                        )}
-                      </HStack>
-                    }
-                  />
-                );
-              })}
-            </List>
-          </VStack>
-        </AppDialog>
-      )}
-
-      {confirmDisconnect && (
-        <AlertDialog
-          isOpen
-          title={`Disconnect ${confirmDisconnect.name}?`}
-          description={`Removes the stored token for os.environ["${confirmDisconnect.env_var}"] from this project.`}
-          actionLabel="Disconnect"
-          actionVariant="destructive"
-          onOpenChange={(open) => {
-            if (!open) setConfirmDisconnect(null);
-          }}
-          onAction={() => {
-            const target = confirmDisconnect;
-            setConfirmDisconnect(null);
-            void disconnect(target);
-          }}
-        />
-      )}
-    </>
   );
 }

@@ -207,19 +207,31 @@ export function Workbench() {
   const [dataTable, setDataTable] = useState<string | null>(start.table ?? null);
   const dataRef = useRef(dataTable);
   dataRef.current = dataTable;
+  // The external data source the Data tab shows ("" for overview, <id> for one source); null: tables/queries.
+  const [dataSource, setDataSource] = useState<string | null>(start.source ?? null);
+  const sourceRef = useRef(dataSource);
+  sourceRef.current = dataSource;
   // What the timeline is filtered to: a node (in the address) or a stage.
   const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>({ node: start.timelineNode ?? null, stage: null });
   const timelineNodeRef = useRef(timelineFilter.node);
   timelineNodeRef.current = timelineFilter.node;
   const setMode = useCallback((m: Mode, path?: string | null) => {
     if (m === "doc" && path !== undefined) setDocPath((docRef.current = path));
-    else if (m === "data" && path !== undefined) setDataTable((dataRef.current = path));
-    else if (path && m !== "timeline" && m !== "data") setHelper((helperRef.current = path));
+    else if (m === "data" && path !== undefined) {
+      setDataTable((dataRef.current = path));
+      setDataSource((sourceRef.current = null));
+    } else if (path && m !== "timeline" && m !== "data") setHelper((helperRef.current = path));
     setModeState(m);
     // The notebook's address (with the cell picked) is kept by the effect
     // below: going to the graph from the notebook itself leaves it as it is.
     if (m === "graph" && parse(location.hash).page === "notebook") return;
-    goTo(routeOf(m, helperRef.current, docRef.current, timelineNodeRef.current, dataRef.current));
+    goTo(routeOf(m, helperRef.current, docRef.current, timelineNodeRef.current, dataRef.current, sourceRef.current));
+  }, []);
+  const openSource = useCallback((id: string | null) => {
+    setDataSource((sourceRef.current = id));
+    if (id !== null) setDataTable((dataRef.current = null));
+    setModeState("data");
+    goTo(routeOf("data", helperRef.current, docRef.current, timelineNodeRef.current, dataRef.current, sourceRef.current));
   }, []);
   /** The timeline, filtered to what it is given (every node when nothing is). */
   const openTimeline = useCallback((f: TimelineFilter = { node: null, stage: null }) => {
@@ -695,6 +707,7 @@ export function Workbench() {
     } else add(mode !== "graph" && { id: "go:graph", label: "Graph", group: "Go to", icon: <IconGraph />, run: toGraph });
     add(mode !== "views" && { id: "go:views", label: "Views", group: "Go to", icon: <IconWindow />, run: () => setMode("views") });
     add(mode !== "data" && { id: "go:data", label: "Data", group: "Go to", icon: <IconLayers />, keywords: ["tables", "query", "sql", "outputs"], run: () => setMode("data") });
+    add(!(mode === "data" && dataSource !== null) && { id: "go:sources", label: "Data sources", group: "Go to", icon: <IconLayers />, keywords: ["catalog", "public", "s3", "bigquery", "huggingface", "iceberg", "oauth", "integrations", "connect"], run: () => openSource("") });
     add(mode !== "doc" && { id: "go:docs", label: "Docs", group: "Go to", icon: <IconDoc />, keywords: ["documents", "readme"], run: () => setMode("doc") });
     add(mode !== "timeline" && { id: "go:timeline", label: "Timeline", group: "Go to", icon: <IconPost />, keywords: ["posts", "feed", "news", "exuvia.post"], run: () => openTimeline() });
     add(mode !== "history" && { id: "go:history", label: "Code history", group: "Go to", icon: <IconClock />, keywords: ["versions", "revisions", "restore"], run: () => { setTag(null); setRev(null); setMode("history"); } });
@@ -878,9 +891,14 @@ export function Workbench() {
                     project={project}
                     dark={dark}
                     table={dataTable}
+                    source={dataSource}
+                    envRefreshKey={env}
                     canEdit={canEdit}
                     canPrompt={aiOn}
                     onTable={(t) => setMode("data", t)}
+                    onSource={openSource}
+                    onEnvironment={(name) => setEnvOpen(name ? { name } : {})}
+                    onEnvChanged={() => void refreshEnv()}
                     onOpenNode={openNode}
                     onNodeMade={(name) => void refresh().then(() => openNode(name))}
                   />
@@ -1081,6 +1099,7 @@ export function Workbench() {
                       nodes={nodes}
                       onPackages={() => setPkgOpen(true)}
                       onEnvironment={(name) => setEnvOpen(name ? { name } : {})}
+                      onSources={(id) => openSource(id ?? "")}
                       onSchedule={() => openPage("schedule")}
                       onStorage={() => openPage("storage")}
                     />
@@ -1165,6 +1184,10 @@ export function Workbench() {
           <NewNodeDialog
             nodes={nodes}
             initialDeps={selected ? [selected] : []}
+            onBrowseSources={() => {
+              setNewOpen(false);
+              openSource("");
+            }}
             onClose={() => setNewOpen(false)}
             onCreated={(name) => {
               setNewOpen(false);

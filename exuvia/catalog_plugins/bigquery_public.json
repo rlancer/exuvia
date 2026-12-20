@@ -69,5 +69,5 @@
       "description": "PyPI package downloads (very large — always filter on timestamp partition!)."
     }
   ],
-  "setup_notes": "Public datasets in bigquery-public-data still require a GCP billing project (1 TiB/month free tier). Set BIGQUERY_BILLING_PROJECT in Settings → Environment, and either connect the BigQuery OAuth integration (Settings → Integrations) or rely on local ADC / GOOGLE_APPLICATION_CREDENTIALS. Always filter on partition columns and limit selected columns to avoid large scans."
+  "setup_notes": "Public datasets in bigquery-public-data still require a GCP billing project (1 TiB/month free tier). Set BIGQUERY_BILLING_PROJECT in Settings → Environment, and either connect Google BigQuery via OAuth (Data → Connections & OAuth) or rely on local ADC / GOOGLE_APPLICATION_CREDENTIALS. Always filter on partition columns and limit selected columns to avoid large scans."
 }

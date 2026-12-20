@@ -12,8 +12,10 @@ import { List, ListItem } from "@astryxdesign/core/List";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
+import { useToast } from "@astryxdesign/core/Toast";
 import { VStack } from "@astryxdesign/core/VStack";
 import { api, type GraphNode, type Project } from "./api";
+import { InstallCatalogDialog, SourceExplorerPane, SourcesOverviewPane, useDataSources } from "./DataSources";
 import { DataTab } from "./Inspector";
 import { RowsTable, useAskedRows, useTableStatsRead, type OutputPart } from "./NodeOutput";
 import { QUERY } from "./OutputTable";
@@ -36,27 +38,34 @@ const KEPT = oneOf<Kept>("open", "closed");
 const acceptId = (v: unknown) => (typeof v === "string" ? v : undefined);
 
 /**
- * The Data tab: the tables the graph builds, and queries over them. On the
- * left every table, by its name in SQL (a node's table output, and each
- * table output of a node with several: `fit.coefs`), and the person's own
- * queries; on the right the query open, or one table's page: its rows, what
- * it is built from and what reads it, and down its right its columns with
- * what its Parquet footers say of them. `table` is the table open (the address,
- * #data/<node>[.<output>]); null: a query.
+ * The Data tab: the tables the graph builds, external data sources (public
+ * catalogs and OAuth connections), and ad-hoc queries over local tables.
+ * `table` is the table open (`#data/<node>[.<output>]`); `source` is the
+ * external source open (`""` for `#sources` overview, `<id>` for `#sources/<id>`);
+ * both null opens the query workspace.
  */
 export default function DataPage(props: {
   project: Project;
   dark: boolean;
   table: string | null;
+  source: string | null;
+  envRefreshKey?: unknown;
   canEdit: boolean;
   canPrompt: boolean;
   onTable: (table: string | null) => void;
+  onSource: (source: string | null) => void;
+  onEnvironment: (name?: string) => void;
+  onEnvChanged: () => void;
   onOpenNode: (name: string) => void;
-  /** A query saved as a node: it is shown on the graph once the project has it. */
+  /** A query or catalog table saved as a node: it is shown on the graph once the project has it. */
   onNodeMade: (name: string) => void;
 }) {
-  const { project, dark, table } = props;
+  const { project, dark, table, source } = props;
+  const showToast = useToast();
   const tables = useMemo(() => dataTables(project.nodes), [project.nodes]);
+  const ds = useDataSources(props.envRefreshKey, props.onEnvChanged);
+  const [installing, setInstalling] = useState(false);
+
   // The queries are this browser's, for this project: each person keeps their own.
   const [queries, setQueries] = usePersisted<SavedQuery[]>(`exuvia-data-queries:${project.id}`, [], acceptQueries);
   const [openId, setOpenId] = usePersisted<string | null>(`exuvia-data-open:${project.id}`, null, acceptId);
@@ -67,8 +76,9 @@ export default function DataPage(props: {
     if (!queries.length) setQueries([newQuery([], first ? firstRows(first) : "select 42 as answer")]);
   }, [queries.length, first, setQueries]);
   // A node's name opens its first table: a link to the node, or an address from before it had several outputs.
-  const shown = table ? findTable(tables, table) : null;
-  const node = table && !shown ? (project.nodes.find((n) => n.name === table) ?? null) : null;
+  const shown = source === null && table ? findTable(tables, table) : null;
+  const node = source === null && table && !shown ? (project.nodes.find((n) => n.name === table) ?? null) : null;
+  const activeSource = source ? (ds.sources.find((s) => s.id === source) ?? null) : null;
 
   const openQuery = (id: string) => {
     setOpenId(id);
@@ -83,7 +93,7 @@ export default function DataPage(props: {
 
   return (
     <div {...stylex.props(styles.page)}>
-      <aside {...stylex.props(styles.list)} aria-label="Tables and queries">
+      <aside {...stylex.props(styles.list)} aria-label="Tables, sources, and queries">
         <List
           density="compact"
           header={
@@ -95,7 +105,7 @@ export default function DataPage(props: {
           {tables.map((t) => (
             <ListItem
               key={t.key}
-              isSelected={shown?.key === t.key}
+              isSelected={source === null && shown?.key === t.key}
               onClick={() => props.onTable(t.key)}
               startContent={<StateDot state={t.node.state} />}
               label={
@@ -118,6 +128,52 @@ export default function DataPage(props: {
             No table yet: run a node that returns one.
           </Text>
         )}
+
+        <div {...stylex.props(styles.listHead)}>
+          <Heading level={5} accessibilityLevel={2} color="secondary">
+            Public data
+          </Heading>
+          {props.canEdit && (
+            <IconButton
+              size="sm"
+              variant="ghost"
+              label="Install custom catalog"
+              tooltip="Install custom JSON catalog"
+              icon={<IconPlus />}
+              onClick={() => setInstalling(true)}
+            />
+          )}
+        </div>
+        <List density="compact">
+          {ds.publicSources.map((s) => (
+            <ListItem
+              key={s.id}
+              isSelected={source === s.id}
+              onClick={() => props.onSource(s.id)}
+              startContent={<StateDot state={s.state} label={s.statusLabel} />}
+              label={<Text maxLines={1}>{s.name}</Text>}
+            />
+          ))}
+        </List>
+
+        <div {...stylex.props(styles.listHead)}>
+          <Heading level={5} accessibilityLevel={2} color="secondary">
+            Connections &amp; OAuth
+          </Heading>
+          <Button size="sm" variant="ghost" label="All" onClick={() => props.onSource("")} />
+        </div>
+        <List density="compact">
+          {ds.connectedSources.map((s) => (
+            <ListItem
+              key={s.id}
+              isSelected={source === s.id}
+              onClick={() => props.onSource(s.id)}
+              startContent={<StateDot state={s.state} label={s.statusLabel} />}
+              label={<Text maxLines={1}>{s.name}</Text>}
+            />
+          ))}
+        </List>
+
         <div {...stylex.props(styles.listHead)}>
           <Heading level={5} accessibilityLevel={2} color="secondary">
             Your queries
@@ -128,7 +184,7 @@ export default function DataPage(props: {
           {queries.map((q) => (
             <ListItem
               key={q.id}
-              isSelected={!table && open?.id === q.id}
+              isSelected={source === null && !table && open?.id === q.id}
               onClick={() => openQuery(q.id)}
               label={<Text maxLines={1}>{q.name || "Untitled"}</Text>}
             />
@@ -136,7 +192,43 @@ export default function DataPage(props: {
         </List>
       </aside>
       <section {...stylex.props(styles.main)}>
-        {table ? (
+        {source !== null ? (
+          activeSource ? (
+            <SourceExplorerPane
+              key={activeSource.id}
+              source={activeSource}
+              canEdit={props.canEdit}
+              connecting={ds.connecting}
+              statusMsg={ds.statusMsg}
+              onBack={() => props.onSource("")}
+              onEnvironment={props.onEnvironment}
+              onConnect={(it) => void ds.connectIntegration(it)}
+              onDisconnect={(it) => void ds.disconnectIntegration(it)}
+              onRemoveCatalog={ds.removeCatalog}
+              onNodeMade={props.onNodeMade}
+            />
+          ) : source && !ds.loading ? (
+            <div {...stylex.props(styles.center)}>
+              <EmptyState
+                isCompact
+                title={`No data source ${source}`}
+                description="This catalog or integration is not installed in this project."
+                actions={<Button label="All data sources" onClick={() => props.onSource("")} />}
+              />
+            </div>
+          ) : (
+            <SourcesOverviewPane
+              publicSources={ds.publicSources}
+              connectedSources={ds.connectedSources}
+              loading={ds.loading}
+              canEdit={props.canEdit}
+              connecting={ds.connecting}
+              onSelect={(id) => props.onSource(id)}
+              onConnect={(it) => void ds.connectIntegration(it)}
+              onInstall={() => setInstalling(true)}
+            />
+          )
+        ) : table ? (
           shown ? (
             <TablePane
               key={shown.key}
@@ -174,6 +266,17 @@ export default function DataPage(props: {
           />
         ) : null}
       </section>
+      {installing && (
+        <InstallCatalogDialog
+          onInstalled={(next, installedId, msg) => {
+            ds.setCatalogs(next);
+            setInstalling(false);
+            props.onSource(installedId);
+            void showToast({ body: msg, type: "info", isAutoHide: true, autoHideDuration: 3000 });
+          }}
+          onClose={() => setInstalling(false)}
+        />
+      )}
     </div>
   );
 }

@@ -11,9 +11,8 @@ import { List, ListItem } from "@astryxdesign/core/List";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { api, type EnvState, type GraphNode, type PackagesState, type StorageState } from "./api";
-import { ProjectCatalogsSection } from "./Catalogs";
+import { SettingsDataSourcesSection } from "./DataSources";
 import { asker, EnvChangeBanner, requestTitle } from "./EnvDialog";
-import { ProjectIntegrationsSection } from "./Integrations";
 import { STATUS } from "./PackagesDialog";
 import { places } from "./Storage";
 import { IconClock, IconDisk, IconKey, IconPackage } from "./icons";
@@ -26,11 +25,11 @@ const SHOWN = 6;
 
 /**
  * The side panel's Settings tab: how the project runs and what it keeps. Its
- * packages, integrations, data catalogs, environment, schedule and storage, one section each. What the
+ * packages, data sources summary, environment, schedule and storage, one section each. What the
  * agent asks for (a package, a secret) is answered here, beside the chat that
  * asked; the whole of a section is its dialog (Packages, Environment) or its
- * page in the main area (Schedule, Storage). A viewer, who changes nothing,
- * sees Data catalogs, Schedule and Storage.
+ * page in the main area (Data sources, Schedule, Storage). A viewer, who changes nothing,
+ * sees Data sources, Schedule and Storage.
  */
 export function ProjectSettings(props: {
   canEdit: boolean;
@@ -42,6 +41,8 @@ export function ProjectSettings(props: {
   onPackages: () => void;
   /** Open the Environment dialog, on a variable to set when one is named. */
   onEnvironment: (name?: string) => void;
+  /** Open Data -> Sources in the main area, optionally selecting one source. */
+  onSources: (sourceId?: string) => void;
   /** The graph's nodes, for the ones on a schedule. */
   nodes: GraphNode[];
   /** Show the Schedule page in the main area. */
@@ -53,13 +54,7 @@ export function ProjectSettings(props: {
   return (
     <div {...stylex.props(styles.scroll)}>
       {canEdit && <PackagesSection pkgs={props.pkgs} onPkgs={props.onPkgs} onManage={props.onPackages} />}
-      {canEdit && (
-        <ProjectIntegrationsSection
-          refreshKey={props.env}
-          onChanged={() => void api.env().then(props.onEnv).catch(() => {})}
-        />
-      )}
-      <ProjectCatalogsSection canEdit={canEdit} refreshKey={props.env} onEnvironment={props.onEnvironment} />
+      <SettingsDataSourcesSection refreshKey={props.env} onOpenSources={props.onSources} />
       {canEdit && <EnvSection env={props.env} onEnv={props.onEnv} onManage={props.onEnvironment} />}
       <ScheduleSection nodes={props.nodes} onOpen={props.onSchedule} />
       <StorageSection onOpen={props.onStorage} />
