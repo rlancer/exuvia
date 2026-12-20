@@ -156,7 +156,16 @@ export class Studio {
   async newPage(url, { context = this.context } = {}) {
     const page = await context.newPage();
     page.on("pageerror", (error) => console.error("page error:", error.message));
-    if (url) await page.goto(url);
+    // `exuvia serve` prints its address a moment before it listens there, so on a slow machine (the
+    // video container) the page can come before the server: try again until it answers.
+    for (const end = Date.now() + 30000; url; await page.waitForTimeout(250)) {
+      try {
+        await page.goto(url);
+        break;
+      } catch (error) {
+        if (!/ERR_CONNECTION_REFUSED/.test(error.message) || Date.now() > end) throw error;
+      }
+    }
     return page;
   }
 
