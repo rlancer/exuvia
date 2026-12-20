@@ -261,7 +261,7 @@ export function Inspector(props: {
             </Heading>
           </div>
           <span {...stylex.props(styles.fixed)}>
-            <Badge label={node.kind === "python" ? "py" : "sql"} />
+            <Badge label={node.kind === "python" ? "py" : node.store === "view" ? "sql · view" : "sql"} />
           </span>
           <span {...stylex.props(styles.grow)} />
           <div {...stylex.props(styles.actions)}>
@@ -589,6 +589,13 @@ export function DataTab({ node, dark, canPrompt, output }: { node: GraphNode; da
     return (
       <div {...stylex.props(styles.fill, styles.tableFill)}>
         {picker}
+        {node.store === "view" && (
+          <Banner
+            status="info"
+            title="View node — full output not stored"
+            description="Showing a 200-row preview sample. Downstream nodes query the source live with filter and column pushdown."
+          />
+        )}
         {hasChart && (
           <div {...stylex.props(styles.chart)}>
             <NodeChart node={node} dark={dark} height={200} canPrompt={canPrompt} onSelect={t.onSelect} reset={t.cleared} where={t.chartWhere} />

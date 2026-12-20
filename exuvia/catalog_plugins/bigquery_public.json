@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "id": "bigquery_public",
+  "name": "BigQuery Public Data",
+  "description": "Query Google Cloud BigQuery public datasets (bigquery-public-data) and your own GCP datasets in SQL nodes via DuckDB.",
+  "kind": "connector",
+  "connector": "bigquery",
+  "connector_options": {
+    "project": "bigquery-public-data"
+  },
+  "auth": "oauth",
+  "integration_id": "bigquery",
+  "default_alias": "bq",
+  "extensions": [
+    {
+      "name": "bigquery",
+      "repo": "community"
+    }
+  ],
+  "env_vars": [
+    {
+      "name": "BIGQUERY_BILLING_PROJECT",
+      "required": true,
+      "secret": false,
+      "description": "Your GCP project ID for query billing/quota (Google includes 1 TiB/month free tier)."
+    },
+    {
+      "name": "BIGQUERY_ACCESS_TOKEN",
+      "required": false,
+      "secret": true,
+      "description": "OAuth 2.0 Bearer token (populated automatically by the BigQuery hub integration, or leave unset to use ADC)."
+    },
+    {
+      "name": "BIGQUERY_PROJECT",
+      "required": false,
+      "secret": false,
+      "default": "bigquery-public-data",
+      "description": "Override target BigQuery project (defaults to bigquery-public-data)."
+    },
+    {
+      "name": "BIGQUERY_DATASET",
+      "required": false,
+      "secret": false,
+      "description": "Optional dataset name to scope the attached catalog."
+    },
+    {
+      "name": "BIGQUERY_MAX_BYTES_BILLED",
+      "required": false,
+      "secret": false,
+      "default": "1073741824",
+      "description": "Safety byte cap enforced by Python helper exuvia.connectors.bigquery.query() (default 1 GiB)."
+    }
+  ],
+  "sample_tables": [
+    {
+      "name": "usa_names.usa_1910_current",
+      "description": "US Social Security baby names by state, gender, and year since 1910 (~6M rows)."
+    },
+    {
+      "name": "austin_bikeshare.bikeshare_trips",
+      "description": "Austin MetroBike trip history."
+    },
+    {
+      "name": "noaa_gsod.gsod2024",
+      "description": "NOAA Global Surface Summary of the Day weather observations (2024)."
+    },
+    {
+      "name": "pypi.file_downloads",
+      "description": "PyPI package downloads (very large — always filter on timestamp partition!)."
+    }
+  ],
+  "setup_notes": "Public datasets in bigquery-public-data still require a GCP billing project (1 TiB/month free tier). Set BIGQUERY_BILLING_PROJECT in Settings → Environment, and either connect Google BigQuery via OAuth (Data → Connections & OAuth) or rely on local ADC / GOOGLE_APPLICATION_CREDENTIALS. Always filter on partition columns and limit selected columns to avoid large scans."
+}

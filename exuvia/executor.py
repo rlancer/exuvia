@@ -282,7 +282,13 @@ class LocalExecutor:
                 "kind": req.kind,
                 "path": req.path,
                 "inputs": {
-                    d: {"path": i.get("path"), "kind": i["kind"], **({"paths": i["paths"]} if "paths" in i else {})}
+                    d: {
+                        "path": i.get("path"),
+                        "kind": i["kind"],
+                        **({"paths": i["paths"]} if "paths" in i else {}),
+                        **({"view": i["view"]} if "view" in i else {}),
+                        **({"transitive": True} if i.get("transitive") else {}),
+                    }
                     for d, i in req.inputs.items()
                 },
                 "params": req.params,
@@ -562,9 +568,15 @@ class RemoteExecutor:
                 "kind": req.kind,
                 "path": req.path,
                 "inputs": {
-                    d: {"kind": i["kind"], "chunks": chunked[d]}
-                    if d in chunked
-                    else {"kind": i["kind"], "has_file": bool(i.get("path")) or i.get("paths") is not None}
+                    d: {
+                        **(
+                            {"kind": i["kind"], "chunks": chunked[d]}
+                            if d in chunked
+                            else {"kind": i["kind"], "has_file": bool(i.get("path")) or i.get("paths") is not None}
+                        ),
+                        **({"view": i["view"]} if "view" in i else {}),
+                        **({"transitive": True} if i.get("transitive") else {}),
+                    }
                     for d, i in req.inputs.items()
                 },
                 "params": req.params,

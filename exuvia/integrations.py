@@ -1,7 +1,7 @@
 """Admin-configured external OAuth 2.0 integrations for projects.
 
 A hub admin defines OAuth 2.0 providers in the admin panel. Project editors see
-those integrations under Project Settings → Integrations and click Connect to
+those integrations under Project Data → Connections & OAuth and click Connect to
 sign in on the provider's web page; the returned token is stored encrypted per
 project (using the hub's keyring) and exposed to the project's nodes as a
 secret in ``os.environ`` (automatically redacted from logs and errors,
@@ -1201,12 +1201,12 @@ class IntegrationStore(HubRecordStore):
                 if r.get("refresh_error"):
                     problem = (
                         f"integration {integ['name']!r} credential has expired and automatic refresh failed "
-                        f"({r['refresh_error']}); reconnect it in Settings → Integrations"
+                        f"({r['refresh_error']}); reconnect it in Data → Connections & OAuth"
                     )
                 else:
                     problem = (
                         f"integration {integ['name']!r} credential has expired; "
-                        "reconnect it in Settings → Integrations"
+                        "reconnect it in Data → Connections & OAuth"
                     )
                 out.append(
                     {

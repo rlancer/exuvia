@@ -677,7 +677,7 @@ def test_agent_guide_and_list_env_surface_run_identity_and_integrations(monkeypa
         assert "`acme-oauth`" in guide and "ACME_OAUTH_TOKEN" in guide
         assert "`acme-short`" in guide and "ACME_SHORT_TOKEN" in guide
         assert "not connected" in guide
-        assert "Settings → Integrations" in guide
+        assert "Data → Connections & OAuth" in guide
         assert "super-secret-oauth-client-secret" not in guide
 
         env_before = json.loads(client.post("/p/p/api/tools/list_env", json={}, headers=alice_h).json()["text"])
@@ -702,7 +702,7 @@ def test_agent_guide_and_list_env_surface_run_identity_and_integrations(monkeypa
             ).json()["text"]
         )
         assert req_res["integration"] == "acme-oauth"
-        assert "Settings → Integrations" in req_res["message"]
+        assert "Data → Connections & OAuth" in req_res["message"]
 
         # Connect acme-oauth (with refresh token) and acme-short (expired token) directly via hub.integrations.
         hub = client.app.state.hub

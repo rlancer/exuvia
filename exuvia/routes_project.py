@@ -11,7 +11,7 @@ from typing import Any, Callable
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import __version__, auth
+from . import __version__, auth, catalogs
 from .agent import TOOLS
 from .envvars import EnvError
 from .http_util import query_params, resolve_params
@@ -77,6 +77,10 @@ class PackagesEdit(BaseModel):
 
 class ManifestWrite(BaseModel):
     text: str
+
+
+class CatalogInstallReq(BaseModel):
+    manifest: dict[str, Any]
 
 
 def source_hash(source: str | None) -> str | None:
@@ -500,3 +504,70 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
     @r.post("/docs-restore/{path:path}")
     def doc_restore(path: str, body: DocRestore, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         return _doc_call(ctx.ws.restore_doc, path, body.hash)
+
+    # -- data catalog plugins (catalogs.py) -------------------------------------
+    @r.get("/catalogs")
+    def catalogs_list(ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Discovered data catalog plugins (bundled, package entry points, host,
+        and project-local ``catalogs/*.json``) with readiness status."""
+        return {"catalogs": catalogs.workspace_catalogs(ctx.ws)}
+
+    @r.get("/catalogs/{cid}")
+    def catalog_get(cid: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        try:
+            return catalogs.workspace_catalog(ctx.ws, cid)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        except KeyError as e:
+            raise HTTPException(404, str(e.args[0])) from e
+
+    @r.get("/catalogs/{cid}/browse")
+    async def catalog_browse(
+        cid: str,
+        schema: str | None = None,
+        table: str | None = None,
+        limit: int = 20,
+        ctx: Ctx = Depends(get_ctx),
+    ) -> dict[str, Any]:
+        """Browse schemas, tables, or a bounded live preview of a data catalog plugin."""
+        try:
+            return await asyncio.to_thread(
+                catalogs.browse_catalog,
+                ctx.ws,
+                cid,
+                schema=schema,
+                table=table,
+                limit=limit,
+            )
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        except KeyError as e:
+            raise HTTPException(404, str(e.args[0])) from e
+        except Exception as e:
+            raise HTTPException(502, f"Could not browse catalog {cid!r}: {e}") from e
+
+    @r.post("/catalogs/install")
+    def catalog_install(body: CatalogInstallReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Install a declarative data catalog manifest JSON into this project's
+        ``catalogs/<id>.json``."""
+        try:
+            with ctx.ws.editing():
+                installed = catalogs.install_project_catalog(ctx.ws.project.root, body.manifest)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        return {
+            "installed": catalogs.workspace_catalog(ctx.ws, installed["id"]),
+            "catalogs": catalogs.workspace_catalogs(ctx.ws),
+        }
+
+    @r.delete("/catalogs/{cid}")
+    def catalog_delete(cid: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Remove a project-installed catalog manifest (``catalogs/<cid>.json``)."""
+        try:
+            with ctx.ws.editing():
+                removed = catalogs.remove_project_catalog(ctx.ws.project.root, cid)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        if not removed:
+            raise HTTPException(404, f"No project-installed catalog named {cid!r}.")
+        return {"catalogs": catalogs.workspace_catalogs(ctx.ws)}

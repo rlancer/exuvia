@@ -355,6 +355,7 @@ export interface StorageState {
 export interface GraphNode {
   name: string;
   kind: "python" | "sql";
+  store?: "parquet" | "view";
   path: string;
   deps: string[];
   description: string;
@@ -1161,7 +1162,62 @@ export const api = {
     req<EnvState>("POST", `/api/env/changes/${encodeURIComponent(name)}`, { value }),
   /** Turn down a proposed change (the agent's request_env). */
   declineEnvChange: (name: string) => req<EnvState>("DELETE", `/api/env/changes/${encodeURIComponent(name)}`),
+  catalogs: () => req<{ catalogs: DataCatalog[] }>("GET", "/api/catalogs"),
+  browseCatalog: (id: string, opts?: { schema?: string; table?: string; limit?: number }) => {
+    const q = new URLSearchParams();
+    if (opts?.schema) q.set("schema", opts.schema);
+    if (opts?.table) q.set("table", opts.table);
+    if (opts?.limit) q.set("limit", String(opts.limit));
+    const qs = q.toString();
+    return req<CatalogBrowseResult>("GET", `/api/catalogs/${encodeURIComponent(id)}/browse${qs ? `?${qs}` : ""}`);
+  },
+  installCatalog: (body: { manifest: Record<string, unknown> }) =>
+    req<{ installed: DataCatalog; catalogs: DataCatalog[] }>("POST", "/api/catalogs/install", body),
+  removeCatalog: (id: string) => req<{ catalogs: DataCatalog[] }>("DELETE", `/api/catalogs/${encodeURIComponent(id)}`),
 };
+
+export interface CatalogBrowseResult {
+  catalog: string;
+  name: string;
+  level: "schemas" | "tables" | "preview";
+  schema?: string;
+  table?: string;
+  description?: string;
+  qualified?: string;
+  note?: string;
+  needs_config?: boolean;
+  missing_env?: string[];
+  schemas?: { name: string; table_count?: number; description?: string }[];
+  tables?: { schema: string; name: string; kind: string; format: string; description?: string; qualified: string }[];
+  columns?: { name: string; type: string }[];
+  rows?: unknown[][];
+  limit?: number;
+  sql?: string;
+  materialized_sql?: string;
+}
+
+export interface DataCatalog {
+  id: string;
+  name: string;
+  description: string;
+  kind: "declarative" | "connector";
+  auth: "none" | "oauth" | "env";
+  default_alias: string;
+  source?: string;
+  ready: boolean;
+  missing_env: string[];
+  table_count: number;
+  attach_line: string;
+  example_sql: string;
+  removable: boolean;
+  setup_notes?: string;
+  integration_id?: string;
+  integration_connected?: boolean;
+  tables?: { schema: string; name: string; uri: string; format: string; description?: string }[];
+  templates?: { schema: string; name: string; uri_template: string; params: Record<string, string>; format: string; description?: string }[];
+  sample_tables?: { name: string; description?: string }[];
+  env_status?: { name: string; required: boolean; secret: boolean; default?: string; description?: string; is_set: boolean }[];
+}
 
 /** Who this page is signed in as (`GET /api/me`, on the server itself, not under a project). */
 export interface Me {

@@ -7,6 +7,8 @@
  *   #views               the views; #views/<name> that view, rendered
  *   #data                the tables the graph builds and queries over them; #data/<node> one table,
  *                        #data/<node>.<output> one table output of a node with several
+ *   #sources             external data catalogs and OAuth integrations inside the Data tab;
+ *                        #sources/<id> one source open
  *   #docs                the documents; #docs/<name> one (README, plan, research/notes)
  *   #timeline            what the nodes posted; #timeline/<node> one node's posts
  *   #history             the code's history
@@ -23,6 +25,8 @@ export type Route =
   | { page: "views"; view: string | null }
   /** `table` is the table the Data tab shows (a node, or `<node>.<output>`); null: the query workspace. */
   | { page: "data"; table: string | null }
+  /** External data sources (public catalogs and OAuth accounts) inside the Data tab; null: overview. */
+  | { page: "sources"; source: string | null }
   /** `doc` is the document's short name: `README`, `plan`, `research/notes`. */
   | { page: "docs"; doc: string | null }
   | { page: "timeline"; node: string | null }
@@ -35,6 +39,7 @@ export type Route =
 import { docNameOf, docPathOf } from "./docLinks";
 
 const NAME = "[a-z_][a-z0-9_]*";
+const SOURCE_ID = "[a-z0-9][a-z0-9_-]*";
 
 /** The route an address names; anything else (or nothing) is the graph. */
 export function parse(hash: string): Route {
@@ -43,6 +48,7 @@ export function parse(hash: string): Route {
   if ((m = new RegExp(`^#notebook(?:/(${NAME}))?$`).exec(h))) return { page: "notebook", node: m[1] ?? null };
   if ((m = new RegExp(`^#views(?:/(${NAME}))?$`).exec(h))) return { page: "views", view: m[1] ?? null };
   if ((m = new RegExp(`^#data(?:/(${NAME}(?:\\.${NAME})?))?$`).exec(h))) return { page: "data", table: m[1] ?? null };
+  if ((m = new RegExp(`^#sources(?:/(${SOURCE_ID}))?$`).exec(h))) return { page: "sources", source: m[1] ?? null };
   if (h === "#docs") return { page: "docs", doc: null };
   if ((m = /^#docs\/(.+)$/.exec(h))) {
     try {
@@ -78,6 +84,8 @@ export function format(r: Route): string {
       return r.view ? `#views/${r.view}` : "#views";
     case "data":
       return r.table ? `#data/${r.table}` : "#data";
+    case "sources":
+      return r.source ? `#sources/${r.source}` : "#sources";
     case "docs":
       return r.doc ? `#docs/${encodeURI(r.doc)}` : "#docs";
     case "timeline":
@@ -115,6 +123,8 @@ export interface Landing {
   timelineNode?: string;
   /** The table the Data tab opens on. */
   table?: string;
+  /** The external data source the Data tab opens on (`""` for the sources overview). */
+  source?: string;
 }
 
 export function landing(r: Route): Landing {
@@ -125,6 +135,8 @@ export function landing(r: Route): Landing {
       return r.view ? { mode: "views", view: { view: r.view } } : { mode: "views" };
     case "data":
       return r.table ? { mode: "data", table: r.table } : { mode: "data" };
+    case "sources":
+      return { mode: "data", source: r.source ?? "" };
     case "docs": {
       const doc = r.doc ? docPathOf(r.doc) : null;
       return doc ? { mode: "doc", doc } : { mode: "doc" };
@@ -150,7 +162,14 @@ export function landing(r: Route): Landing {
 }
 
 /** The address a mode is left at: the views and history lists, the schedule, the open helper, document or table, or the graph's. */
-export function routeOf(mode: Mode, helper: string | null, doc: string | null = null, timelineNode: string | null = null, table: string | null = null): Route {
+export function routeOf(
+  mode: Mode,
+  helper: string | null,
+  doc: string | null = null,
+  timelineNode: string | null = null,
+  table: string | null = null,
+  source: string | null = null,
+): Route {
   switch (mode) {
     case "views":
     case "history":
@@ -164,6 +183,7 @@ export function routeOf(mode: Mode, helper: string | null, doc: string | null = 
     case "timeline":
       return { page: "timeline", node: timelineNode };
     case "data":
+      if (source !== null) return { page: "sources", source: source || null };
       return { page: "data", table };
     default:
       return { page: "graph" };

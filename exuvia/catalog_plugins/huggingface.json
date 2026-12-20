@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "id": "huggingface",
+  "name": "Hugging Face Datasets",
+  "description": "Stream public or gated Parquet, CSV, and JSONL datasets directly from Hugging Face Hub over hf://.",
+  "kind": "connector",
+  "connector": "huggingface",
+  "auth": "none",
+  "default_alias": "hf",
+  "extensions": ["httpfs"],
+  "env_vars": [
+    {
+      "name": "HF_TOKEN",
+      "required": false,
+      "secret": true,
+      "description": "Optional Hugging Face access token (only needed for gated or private dataset repos)."
+    }
+  ],
+  "sample_tables": [
+    {
+      "name": "parquet('stanfordnlp/imdb', 'plain_text/train-00000-of-00001.parquet')",
+      "description": "IMDB movie reviews sentiment dataset (25,000 rows, public Parquet)."
+    },
+    {
+      "name": "parquet('wikimedia/wikipedia', '20231101.simple/*.parquet')",
+      "description": "Simple English Wikipedia snapshot."
+    },
+    {
+      "name": "csv('fka/awesome-chatgpt-prompts', 'prompts.csv')",
+      "description": "Curated prompt examples (CSV)."
+    }
+  ],
+  "setup_notes": "Zero credentials needed for public datasets. Attach with `-- attach: hf = huggingface` and call `hf.parquet(repo, path)`, `hf.csv(repo, path)`, or `hf.json(repo, path)`. Query `select * from hf._tables` for examples."
+}

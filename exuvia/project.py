@@ -135,6 +135,10 @@ class Node:
     # What a SQL node attaches before it runs (attach.py), by the name its
     # SQL reads it under: a DuckDB attach target or a connector.
     attach: dict[str, str] = field(default_factory=dict)
+    # Storage mode for SQL nodes: "parquet" (default, full output stored) or
+    # "view" (bypass full storage; save a 200-row preview sample and push
+    # downstream queries live through a DuckDB TEMP VIEW).
+    store: str = "parquet"
     connection: str | None = None  # SQL source read by the hub
     # "<destination>:<table>": where each new output is published after it
     # is stored (publishing.py, destinations.py).
@@ -1391,8 +1395,15 @@ def _parse_sql(node: Node, text: str) -> None:
             if alias in node.attach:
                 raise ValueError(f"`attach`: {alias} is attached twice; give each database its own name.")
             node.attach[alias] = source
-    if node.connection and (node.attach or node.runs_on or node.params):
-        raise ValueError("A hub connection reads one source query. Use attach, runs_on or params on a separate node.")
+        elif key == "store":
+            mode = val.strip().lower()
+            if mode not in ("parquet", "view"):
+                raise ValueError(f"`store` must be 'parquet' or 'view', not {val!r}.")
+            node.store = mode
+    if node.connection and (node.attach or node.runs_on or node.params or node.store != "parquet"):
+        raise ValueError("A hub connection reads one source query. Use attach, store, runs_on or params on a separate node.")
+    if node.store == "view" and (node.partition_by or node.key or node.merge or node.publish or node.runs_on):
+        raise ValueError("`-- store: view` bypasses full storage and cannot be combined with partition_by, key, merge, publish, or runs_on.")
     # Markdown, as a Python node's docstring is: its lines and blank lines kept.
     node.description = "\n".join(desc).strip()
     _check_key(node)
@@ -1688,7 +1699,7 @@ RUN_OPTIONS = ("retries", "retry_delay", "overlap", "timeout")
 # Header settings a SQL node's leading `--` lines can make, and the ones of
 # them an empty value leaves out (that line is then description).
 _SQL_SETTINGS = {"schedule", "cascade", "params", "live", "partition_by", "key", "merge", "connection"}
-_SQL_SETTINGS_WITH_VALUE = {"chart", "tags", "on_duplicate", "runs_on", "attach", "publish", *RUN_OPTIONS}
+_SQL_SETTINGS_WITH_VALUE = {"chart", "tags", "on_duplicate", "runs_on", "attach", "publish", "store", *RUN_OPTIONS}
 MAX_RETRIES = 10
 MAX_TIMEOUT = 86400
 OVERLAP_POLICIES = ("queue", "skip")

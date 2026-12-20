@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "id": "public_s3",
+  "name": "Public S3 & Open Data",
+  "description": "Zero-auth public Parquet & JSON datasets on S3 and HTTPS (NYC TLC taxi trips, Netflix Top 10 on S3, Overture Maps STAC catalog).",
+  "kind": "declarative",
+  "auth": "none",
+  "default_alias": "open",
+  "extensions": ["httpfs"],
+  "secrets": [
+    {
+      "type": "s3",
+      "region": "us-east-1",
+      "scope": "s3://us-prd-motherduck-open-datasets"
+    }
+  ],
+  "tables": [
+    {
+      "schema": "media",
+      "name": "netflix_top_10",
+      "uri": "s3://us-prd-motherduck-open-datasets/netflix/netflix_daily_top_10.parquet",
+      "format": "parquet",
+      "description": "Netflix US daily Top 10 titles on public S3 (7,100 rows)."
+    },
+    {
+      "schema": "nyc_taxi",
+      "name": "yellow_2024_01",
+      "uri": "https://d37ci6vzurychx.cloudfront.net/trip-data/yellow_tripdata_2024-01.parquet",
+      "format": "parquet",
+      "description": "NYC TLC yellow taxi trips for January 2024 (~2.96M rows)."
+    },
+    {
+      "schema": "nyc_taxi",
+      "name": "green_2024_01",
+      "uri": "https://d37ci6vzurychx.cloudfront.net/trip-data/green_tripdata_2024-01.parquet",
+      "format": "parquet",
+      "description": "NYC TLC green taxi trips for January 2024."
+    },
+    {
+      "schema": "geo",
+      "name": "overture_releases",
+      "uri": "https://stac.overturemaps.org/catalog.json",
+      "format": "json",
+      "description": "Overture Maps STAC root catalog listing available public S3 GeoParquet releases."
+    }
+  ],
+  "templates": [
+    {
+      "schema": "nyc_taxi",
+      "name": "yellow",
+      "uri_template": "https://d37ci6vzurychx.cloudfront.net/trip-data/yellow_tripdata_{year_month}.parquet",
+      "params": {
+        "year_month": "2024-01"
+      },
+      "format": "parquet",
+      "description": "NYC TLC yellow taxi trips for any month YYYY-MM (e.g. open.nyc_taxi.yellow('2024-02'))."
+    },
+    {
+      "schema": "nyc_taxi",
+      "name": "green",
+      "uri_template": "https://d37ci6vzurychx.cloudfront.net/trip-data/green_tripdata_{year_month}.parquet",
+      "params": {
+        "year_month": "2024-01"
+      },
+      "format": "parquet",
+      "description": "NYC TLC green taxi trips for any month YYYY-MM (e.g. open.nyc_taxi.green('2024-02'))."
+    }
+  ],
+  "setup_notes": "No credentials required. Attach in any SQL node with `-- attach: open = public_s3`. Unreferenced tables make zero network calls; run `select * from open._tables` to inspect every table and template in this catalog."
+}

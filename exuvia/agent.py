@@ -994,7 +994,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "`description`, `mode`, `env_var`, `connected`, `has_spec` when an API descriptor is available, and when "
             "connected: `account`, `auto_refreshes`, `expired`, `refresh_error`, `needs_reconnect`; connected ones "
             "populate `os.environ[<env_var>]`, call `describe_integration` for endpoints/schemas when `has_spec` is "
-            "true, and unconnected or expired ones are connected by a project editor in Settings → Integrations) "
+            "true, and unconnected or expired ones are connected by a project editor in Data → Connections & OAuth) "
             "and `run_identity_audiences` (for `exuvia.identity_token(audience)`). For hub-managed database "
             "connections and restricted secrets (including ones not yet granted to this project), call list_resources."
         ),
@@ -1022,6 +1022,60 @@ TOOL_SPECS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "list_catalogs",
+        "read_only": True,
+        "handler": "_tool_list_catalogs",
+        "description": (
+            "List available data catalog plugins (public S3/HTTPS datasets, Hugging Face Datasets, "
+            "BigQuery Public Data, Iceberg REST, and any host or project-local `catalogs/*.json` plugins) "
+            "with auth readiness, missing variables, and SQL `-- attach:` usage. Call this when looking for "
+            "public datasets or external catalogs to query in SQL nodes."
+        ),
+        "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "describe_catalog",
+        "read_only": True,
+        "handler": "_tool_describe_catalog",
+        "description": (
+            "Return full details for a data catalog plugin: its tables, parameterized templates, sample tables, "
+            "required/optional environment variables, setup notes, and an example SQL node header. "
+            "Never returns secrets."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string",
+                    "description": "Catalog id from list_catalogs (e.g. 'public_s3', 'huggingface', 'bigquery_public').",
+                },
+            },
+            "required": ["id"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "browse_catalog",
+        "read_only": True,
+        "handler": "_tool_browse_catalog",
+        "description": (
+            "Browse a data catalog plugin live: omit `schema` to list schemas/datasets, pass `schema` to list "
+            "tables, or pass both `schema` and `table` to inspect column types and a bounded sample of rows "
+            "plus ready-to-use `-- attach:` / `-- store: view` SQL. Never returns secrets."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "Catalog id from list_catalogs (e.g. 'public_s3', 'huggingface', 'bigquery_public')."},
+                "schema": {"type": "string", "description": "Optional schema, dataset, or Hugging Face repo (e.g. 'nyc_taxi', 'stanfordnlp/imdb')."},
+                "table": {"type": "string", "description": "Optional table, template name, or Hugging Face file path to preview."},
+                "limit": {"type": "integer", "description": "Max sample rows to return (1–100, default 20)."},
+            },
+            "required": ["id"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "request_secret",
         "read_only": False,
         "handler": "_tool_request_secret",
@@ -1032,7 +1086,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "whether it is set, and otherwise how they set it (a link, a command): pass that on. Never ask for the "
             "value, write one into a file or command, or run `exuvia env set` yourself. list_env shows when it "
             "is set; then run the node. Prefer `exuvia.identity_token(audience)` for configured run-identity "
-            "audiences, or Settings → Integrations for an admin-configured hub integration, instead of asking the "
+            "audiences, or Data → Connections & OAuth for an admin-configured hub integration, instead of asking the "
             "user to paste a personal credential. To request access to an existing hub secret or database "
             "connection from a hub admin instead, check list_resources and call request_resource."
         ),
@@ -1525,12 +1579,12 @@ SYSTEM = """You are the agent inside exuvia, a DAG workbench for analysts and da
 - A node's description is its function docstring (it wins over a module docstring; a SQL node: its first `--` lines), Markdown rendered in the notebook. Open with a one-sentence summary paragraph (canvas cards show only that, as plain text; keep maths out of it), then paragraphs, `-` lists or GFM tables; not `Args:` sections, whose indented lines render as code. Maths is KaTeX: `$...$` inline, `$$...$$` on lines of their own; a docstring with any backslash must be a raw string (`r\"\"\"...\"\"\"`), or `\\frac`, `\\beta` arrive as escape characters. Changing only a description never makes a node stale.
 - Several outputs from one node: when one step yields several results of different shapes (a fit's predictions, coefficients and metrics; an API call that returns two tables), return a dict, dataclass or pydantic model of them, e.g. `return {"preds": preds_df, "coefs": coefs_df, "metrics": {"r2": r2}}`: lowercase identifier names, each table a table output and anything else JSON. SQL reads one as `<node>.<name>` (`select * from fit.coefs`); a Python parameter `fit` gets a dict of them, or the dataclass / pydantic model itself when annotated with it (`def report(fit: FitResult)`, the class in a `lib/` helper; table fields annotated with `duckdb.DuckDBPyRelation` / `pyarrow.dataset.Dataset` / `polars.LazyFrame` stay lazy; a JSON output can be typed the same way). Prefer separate nodes when the results do not come from one expensive step.
 - Decorator keywords (literals only): `schedule="<cron>"` (local time) · `cascade=False` (don't re-run when an upstream output changes; default True) · `chart={...}` (a Vega-Lite spec WITHOUT `data`: the UI supplies the output rows) · `tags=[...]` · `retries=N` (0-10, for flaky sources such as APIs) with `retry_delay=<seconds>` (default 30, doubling) · `overlap="skip"` (drop a scheduled fire while the node is still running; default "queue": run it after) · `timeout=<seconds>` (an attempt that takes longer fails, then retries; default the server's EXUVIA_RUN_TIMEOUT, 1800; set it on nodes reading something that can hang, such as an external database) · `live=True` or `live=<seconds>` (re-run whenever a view reading it opens, or only when its output is older than that; the view shows the last output meanwhile; for data worth fetching whenever someone looks, such as quotes) · `partition_by="<column>"` (for data that grows each run, such as daily prices: a run returns rows for one or many values of the column, they replace those partitions and the rest are kept; `exuvia.partitions()` lists the values stored, [] on a first run or full refresh, so fetch only what is new; downstream reads the whole history; as_of doesn't split its output, but it is stale for an as_of it never ran for, so a past day or a backfill fills those days; rebuild it with run_node full_refresh) · `key=["date", "ticker"]` (the columns that identify a row: a null or a repeated key fails the run and the previous output stays; declare it on every table with a natural key; on a partitioned node it holds across all partitions) · `on_duplicate="last"` (with key: keep the last of a repeated key instead of failing, only for sources known to resend rows) · `merge=True` (partitioned, with key, for sources that send part of a day at a time: rows update or insert by key and stored rows stay; nothing is ever removed, so deletes and re-dated rows need full_refresh) · `push=True` (the output is uploaded from another machine that alone has the data, with `exuvia push`, or `exuvia.push_many` for several related push nodes, then one cascade; no upstream nodes, no schedule, never runs here: run_node refuses it) · `publish="<destination>:<table>"` (after each new output, write it to that table in a lake or warehouse; the destination is set up by name in exuvia.json `destinations` or by the server, with its credentials: never put them in a node; a partitioned node sends only the partitions whose rows changed, any other node replaces the whole table; a node whose output is split by run parameters can't publish unless it is partitioned) · `runs_on="<label>"` (runs on a person's own machine, such as a desktop logged in to a licensed data terminal, through `exuvia runner --label <label>`; no upstream nodes, not live, only the variables its code names; a new or changed one fails with "exuvia runner approve" until that person approves its code there: tell the user).
-- SQL node (`.sql`): DuckDB SQL reading upstream nodes by name as tables — lazy, streaming straight from and to Parquet with no pandas in memory (prefer SQL nodes for joins, filters and aggregations over large tables). The first `--` lines are its description; settings are header lines: `-- schedule: <cron>`, `-- cascade: false`, `-- chart: {json}`, `-- retries: 2`, `-- retry_delay: 60`, `-- overlap: skip`, `-- timeout: 300`, `-- live: true` (or seconds), `-- partition_by: date` (then `$last_partition` is the newest stored value, or NULL), `-- key: date, ticker`, `-- on_duplicate: last`, `-- merge: true`, `-- runs_on: desk`, `-- publish: lake:options.ohlc`. `-- attach: crm = postgres:dbname=crm host=db password=${CRM_PASSWORD}` (repeatable) attaches anything DuckDB can attach, read-only, under that name before the SQL runs: a path or URL (`.duckdb`, `.db`, `s3://...`), `postgres:`, `mysql:`, `sqlite:`, `ducklake:` or `md:` strings, or `'<target>' (TYPE iceberg, ENDPOINT '...')` with ATTACH's options; or a connector by name (`lake = lobster`, or `lib.<module>` defining CONNECTOR). `${NAME}` is a project variable or secret, filled in at run time: never write a password into the node. Read its tables as `<name>.<schema>.<table>`; they are never mistaken for nodes. Use it for data in another database instead of copying it in a Python node.
+- SQL node (`.sql`): DuckDB SQL reading upstream nodes by name as tables — lazy, streaming straight from and to Parquet with no pandas in memory (prefer SQL nodes for joins, filters and aggregations over large tables). The first `--` lines are its description; settings are header lines: `-- schedule: <cron>`, `-- cascade: false`, `-- chart: {json}`, `-- retries: 2`, `-- retry_delay: 60`, `-- overlap: skip`, `-- timeout: 300`, `-- live: true` (or seconds), `-- partition_by: date` (then `$last_partition` is the newest stored value, or NULL), `-- key: date, ticker`, `-- on_duplicate: last`, `-- merge: true`, `-- runs_on: desk`, `-- publish: lake:options.ohlc`, `-- store: view` (bypass full Parquet storage for large catalog reads: saves only a 200-row preview sample + schema while downstream nodes query live with filter/column pushdown). `-- attach: crm = postgres:dbname=crm host=db password=${CRM_PASSWORD}` (repeatable) attaches anything DuckDB can attach, read-only, under that name before the SQL runs: a path or URL (`.duckdb`, `.db`, `s3://...`), `postgres:`, `mysql:`, `sqlite:`, `ducklake:` or `md:` strings, or `'<target>' (TYPE iceberg, ENDPOINT '...')` with ATTACH's options; or a connector / data catalog plugin by name (`open = public_s3`, `hf = huggingface`, `bq = bigquery_public`, `lake = lobster`, or `lib.<module>` defining CONNECTOR). Call `list_catalogs`, `describe_catalog`, and `browse_catalog` to discover schemas, tables, column types, and sample rows from public S3, Hugging Face, BigQuery, Iceberg REST, and project catalogs. `${NAME}` is a project variable or secret, filled in at run time: never write a password into the node. Read its tables as `<name>.<schema>.<table>`; they are never mistaken for nodes. Use it for data in another database instead of copying it in a Python node.
 - For a PostgreSQL or Oracle connection granted by a hub admin, start a SQL source node with `-- connection: warehouse` (use the granted name). The hub sends one SELECT or WITH query in the database's dialect. Filter and aggregate there before transfer. Use a downstream DuckDB node for joins to other nodes or project parameters. Call list_resources to see hub secrets and databases and their access status (`granted`, `pending` or null); call request_resource (or withdraw_resource_request) to ask a hub admin for access, or direct an editor to Settings → Environment. Never ask for the database password.
 - Run parameters make results reproducible over time. A project declares them (see "Run parameters" below; add one with define_param). A node that reads one must declare it: `@exuvia.node(params=["as_of"])` then `exuvia.param("as_of")` (dates arrive as "YYYY-MM-DD" strings); in SQL, `-- params: as_of` then `$as_of`. A node's output is stored per value of the parameters it or its upstream nodes declare, so each date has its own output and history, and nodes without parameters are computed once and shared. A node that reads `as_of` must compute "as of that date": filter source data to rows known on or before it, and never call "now"/"today" yourself.
 - Outputs are content-hashed. Unchanged output stops a cascade. Each node runs in its own subprocess with the project root as the working directory and on sys.path.
 - Shared helpers: code several nodes need (a formula, a cleaning step) goes in a module under `lib/` (write_file: `lib/stats.py`, or a package such as `lib/vol/surface.py`, no `__init__.py` needed), imported plainly: `from lib.stats import weighted_corr`. Helpers are Python only and are not nodes. A node's code hash covers every helper it imports, directly or through others (not importlib or `__import__`), so editing one makes those nodes stale: re-run the `used_by` that write_file returns.
-- Secrets and settings are environment variables: `os.environ["NAME"]`; never hardcode a credential or copy a key into a file. list_env shows the project's variables (plus any hub integrations and run-identity audiences) and list_resources shows hub-managed secrets and database connections. If this hub offers a matching run-identity audience (`exuvia.identity_token(audience)`) or an admin-configured integration (Settings → Integrations), prefer that over request_secret. When a hub secret already exists in list_resources, call request_resource instead of request_secret. When a node needs a new project secret, read it by a clear name (e.g. `FRED_API_KEY`) and call request_secret: the user enters the value themselves and it never passes through you. Never ask them to paste a secret into the chat. To change a plain variable's value (a setting or an on/off flag), call request_env with the new value: the user approves it, and you never set one any other way.
+- Secrets and settings are environment variables: `os.environ["NAME"]`; never hardcode a credential or copy a key into a file. list_env shows the project's variables (plus any hub integrations and run-identity audiences) and list_resources shows hub-managed secrets and database connections. If this hub offers a matching run-identity audience (`exuvia.identity_token(audience)`) or an admin-configured integration (Data → Connections & OAuth), prefer that over request_secret. When a hub secret already exists in list_resources, call request_resource instead of request_secret. When a node needs a new project secret, read it by a clear name (e.g. `FRED_API_KEY`) and call request_secret: the user enters the value themselves and it never passes through you. Never ask them to paste a secret into the chat. To change a plain variable's value (a setting or an on/off flag), call request_env with the new value: the user approves it, and you never set one any other way.
 - A Python node can ask a model for text: `from exuvia import llm`, then `llm.complete(prompt, system=...)`, with `model="..."` to pick the model for that call. The node's own `ANTHROPIC_API_KEY` or `OPENROUTER_API_KEY` (a project, group or hub variable) picks the provider, never the server's; without one it uses the keyless endpoint the host gives nodes, if any (`EXUVIA_NODE_LLM_BASE_URL`, which needs `model=` unless the host also set `EXUVIA_NODE_LLM_MODEL`). It raises `LLMError` without either or on an empty or cut-off answer. A re-run can word it differently, so compute every number in code.
 
 ## Example Python node
@@ -2326,6 +2380,53 @@ class Agent:
             return False, str(e.args[0] if e.args else e), {}
         return True, json.dumps(payload), {}
 
+    def _tool_list_catalogs(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
+        from . import catalogs
+
+        rows = [
+            {
+                "id": c["id"],
+                "name": c["name"],
+                "description": c.get("description", ""),
+                "kind": c["kind"],
+                "auth": c["auth"],
+                "ready": c["ready"],
+                "missing_env": c["missing_env"],
+                "table_count": c["table_count"],
+                "attach_line": c["attach_line"],
+                "source": c.get("source", "bundled"),
+            }
+            for c in catalogs.workspace_catalogs(self.ws)
+        ]
+        return True, json.dumps({"catalogs": rows}), {}
+
+    def _tool_describe_catalog(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
+        from . import catalogs
+
+        try:
+            payload = catalogs.workspace_catalog(self.ws, str(args.get("id") or ""))
+        except (KeyError, ValueError) as e:
+            return False, str(e.args[0] if e.args else e), {}
+        return True, json.dumps(payload), {}
+
+    async def _tool_browse_catalog(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
+        from . import catalogs
+
+        try:
+            payload = await asyncio.to_thread(
+                catalogs.browse_catalog,
+                self.ws,
+                str(args.get("id") or ""),
+                schema=args.get("schema"),
+                table=args.get("table"),
+                limit=int(args.get("limit") or 20),
+            )
+        except (KeyError, ValueError) as e:
+            return False, str(e.args[0] if e.args else e), {}
+        except Exception as e:  # noqa: BLE001 - surface catalog connectivity errors cleanly to the agent
+            return False, f"Could not browse catalog: {e}", {}
+        return True, json.dumps(payload), {}
+
     def _tool_request_secret(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
         ws = self.ws
         try:
@@ -2350,7 +2451,7 @@ class Agent:
                     res["integration"] = match["id"]
                     res["message"] += (
                         f" Note: hub integration `{match['id']}` ({match['name']}) populates `{res['name']}` — "
-                        "a project editor can connect it in Settings → Integrations instead of pasting a raw token."
+                        "a project editor can connect it in Data → Connections & OAuth instead of pasting a raw token."
                     )
         return True, json.dumps(res), {}
 
@@ -2851,9 +2952,9 @@ class Agent:
             if it["connected"]:
                 if it.get("expired"):
                     err = f": {it['refresh_error']}" if it.get("refresh_error") else ""
-                    status = f"connected (expired{err} — reconnect in **Settings → Integrations**)"
+                    status = f"connected (expired{err} — reconnect in **Data → Connections & OAuth**)"
                 elif it.get("refresh_error"):
-                    status = f"connected (refresh failed: {it['refresh_error']} — reconnect in **Settings → Integrations**)"
+                    status = f"connected (refresh failed: {it['refresh_error']} — reconnect in **Data → Connections & OAuth**)"
                 else:
                     acct = f" as {it['account']}" if it.get("account") else ""
                     refresh = ", auto-refreshes" if it.get("has_refresh_token") else ""
@@ -2877,7 +2978,7 @@ class Agent:
             + "\n".join(lines)
             + "\n- Connected integrations automatically populate `os.environ[<env_var>]` for node runs (and refresh "
             "OAuth tokens when a refresh token is stored). For an unconnected or expired hub integration, tell a "
-            "project editor to connect it in **Settings → Integrations** instead of calling `request_secret` to paste "
+            "project editor to connect it in **Data → Connections & OAuth** instead of calling `request_secret` to paste "
             "a raw secret."
         )
 
