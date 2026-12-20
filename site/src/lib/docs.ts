@@ -26,9 +26,21 @@ import { CHANNEL, VIDEOS, isVideoName, videoList, watchUrl, type VideoName } fro
 
 export { DEPLOY_TARGETS, EXAMPLE_HOSTNAME };
 
+export const GROUPS = [
+  "Start",
+  "Data pipelines",
+  "Connecting data",
+  "Building apps",
+  "AI and agents",
+  "Automation and delivery",
+  "Deployment and administration",
+  "Reference",
+] as const;
+export type DocGroup = (typeof GROUPS)[number];
+
 type PageSpec = {
   slug: string;
-  group: string;
+  group: DocGroup;
   /** README `## ` heading this page is cut from, a file under src/docs/, or the Videos page. */
   source: { heading: string } | { file: string } | { videos: true };
   /** Shorter name for the sidebar and the page title. Defaults to the heading. */
@@ -65,187 +77,187 @@ const PAGES: PageSpec[] = [
   },
   {
     slug: "nodes",
-    group: "Build",
+    group: "Data pipelines",
     source: { heading: "Nodes" },
     summary: "Python and SQL node files, dependencies, shared helpers, the Data tab for querying across tables, and calling models from node code with exuvia.llm.",
   },
   {
     slug: "packages",
-    group: "Build",
+    group: "Data pipelines",
     source: { heading: "Packages" },
     summary: "The packages nodes import, listed in the project's pyproject.toml, private package indexes included.",
   },
   {
-    slug: "environment",
-    group: "Build",
-    source: { heading: "Environment variables and secrets" },
-    title: "Environment and secrets",
-    summary: "API keys, tokens and settings for your nodes: set in the workbench, kept out of code and masked in run logs, and shared by a hub group with its projects.",
-  },
-  {
     slug: "run-parameters",
-    group: "Build",
+    group: "Data pipelines",
     source: { heading: "Run parameters and replays" },
     summary: "Declare run parameters, keep one output per value, and replay date ranges.",
   },
   {
     slug: "partitioned-nodes",
-    group: "Build",
+    group: "Data pipelines",
     source: { heading: "Partitioned nodes: a history that grows each run" },
     title: "Partitioned nodes",
     summary: "Nodes whose runs add, replace or merge by key into a day (or any partition) of one output: daily runs, backfills and corrections without rewriting the history.",
   },
   {
     slug: "keys",
-    group: "Build",
+    group: "Data pipelines",
     source: { heading: "Keys: no row twice" },
     title: "Keys",
     summary: "Declare the columns that identify a row, and a run that would store a duplicate or a null key fails instead.",
   },
   {
-    slug: "publishing",
-    group: "Build",
-    source: { heading: "Publishing: a node's output in a lake or warehouse" },
-    title: "Publishing",
-    summary: "Keep an Iceberg or Postgres table up to date from a node: each run sends only the partitions whose rows changed, with the credentials kept out of node code.",
-  },
-  {
     slug: "state",
-    group: "Build",
+    group: "Data pipelines",
     source: { heading: "State: what a node keeps between runs" },
     title: "State",
     summary: "A cursor, a short work queue or when each item was last fetched, kept by exuvia.state() and saved only when the run succeeds.",
   },
   {
     slug: "attach",
-    group: "Build",
+    group: "Connecting data",
     source: { heading: "Attach: other databases in a SQL node" },
     title: "Attach",
     summary: "A SQL node reads Postgres, MySQL, SQLite, DuckDB files, Iceberg and DuckLake catalogs, or anything else DuckDB attaches, read-only and with secrets kept out of the file.",
   },
   {
     slug: "push-nodes",
-    group: "Build",
+    group: "Connecting data",
     source: { heading: "Push nodes: data from someone's desktop" },
     title: "Push nodes",
     summary: "Data only one desktop has, such as a licensed terminal's or another process's results: pushed to the hub from that machine, then cascaded like any output.",
   },
   {
-    slug: "views",
-    group: "Build",
-    source: { heading: "Views" },
-    summary: "Your own interface over node outputs, written as front-end code: React and TypeScript files, sandboxed and read-only, with links into the project, actions it can ask for, and the agent checking how it renders.",
-  },
-  {
-    slug: "live-nodes",
-    group: "Build",
-    source: { heading: "Live nodes: current data when a view opens" },
-    title: "Live nodes",
-    summary: "Nodes that re-run whenever a view that reads them opens: the view shows what it has at once, then updates.",
+    slug: "environment",
+    group: "Connecting data",
+    source: { heading: "Environment variables and secrets" },
+    title: "Environment and secrets",
+    summary: "API keys, tokens and settings for your nodes: set in the workbench, kept out of code and masked in run logs, and shared by a hub group with its projects.",
   },
   {
     slug: "canvas",
-    group: "Build",
+    group: "Building apps",
     source: { heading: "The canvas: stages, views and activity" },
     title: "The canvas",
     summary: "Reading a big graph: stages that fold into one card, views drawn with what they read, lineage, what is running now, and a Notebook layout that reads the graph top to bottom.",
   },
   {
+    slug: "views",
+    group: "Building apps",
+    source: { heading: "Views" },
+    summary: "Your own interface over node outputs, written as front-end code: React and TypeScript files, sandboxed and read-only, with links into the project, actions it can ask for, and the agent checking how it renders.",
+  },
+  {
+    slug: "live-nodes",
+    group: "Building apps",
+    source: { heading: "Live nodes: current data when a view opens" },
+    title: "Live nodes",
+    summary: "Nodes that re-run whenever a view that reads them opens: the view shows what it has at once, then updates.",
+  },
+  {
     slug: "documents",
-    group: "Build",
+    group: "Building apps",
     source: { heading: "Documents: the project's README and its plan" },
     title: "Documents",
     summary: "A README, a plan, a decision log and notes kept with the project: the Docs tab, links into the graph, versions, and the agent's tools for them.",
   },
   {
+    slug: "downloads",
+    group: "Building apps",
+    source: { heading: "Downloads" },
+    summary: "Save any table as CSV, Excel, Parquet or JSON, and the project's code as a zip.",
+  },
+  {
+    slug: "agent",
+    group: "AI and agents",
+    source: { heading: "The agent" },
+    summary: "The agent's tools, model providers, project notes, sessions, and outside MCP servers for it to use.",
+  },
+  {
+    slug: "mcp",
+    group: "AI and agents",
+    source: { heading: "MCP: the agent's tools in your own agent" },
+    title: "MCP",
+    summary: "Give Claude Code, Cursor or any MCP client the agent's tools with live workbench feedback, or call them with exuvia tool when MCP won't connect.",
+  },
+  {
     slug: "timeline",
-    group: "Build",
+    group: "Automation and delivery",
     source: { heading: "Timeline: what the analysis said, run by run" },
     title: "Timeline",
     summary: "Nodes post Markdown with exuvia.post, each with a view pinned to the data it showed then: the Timeline tab, who sees what, and the agent's read_timeline.",
   },
   {
     slug: "node-email",
-    group: "Build",
+    group: "Automation and delivery",
     source: { heading: "Email: reports and alerts from a node" },
     title: "Email from nodes",
     summary: "Nodes email Markdown reports with exuvia.email: tables, charts and pictures of views drawn by a headless browser, attachments, who gets it from a scheduled run or a test, and what became of each email.",
   },
   {
-    slug: "downloads",
-    group: "Build",
-    source: { heading: "Downloads" },
-    summary: "Save any table as CSV, Excel, Parquet or JSON, and the project's code as a zip.",
-  },
-  {
-    slug: "agent",
-    group: "Build",
-    source: { heading: "The agent" },
-    summary: "The agent's tools, model providers, project notes, sessions, and outside MCP servers for it to use.",
-  },
-  {
-    slug: "execution-model",
-    group: "Run",
-    source: { heading: "Execution model" },
-    summary: "Content-addressed outputs, derived freshness, schedules, cascade, every version of the code, tags, and the history mirrored or backed up to git.",
-  },
-  {
-    slug: "command-line",
-    group: "Run",
-    source: { heading: "Command line" },
-    summary: "Every exuvia command, running a project without the UI in CI or from cron, and updating exuvia.",
-  },
-  {
-    slug: "architecture",
-    group: "Run",
-    source: { heading: "Architecture: control plane + executors" },
-    title: "Architecture",
-    summary: "The stateful control plane, stateless executors, and the executor protocol.",
+    slug: "publishing",
+    group: "Automation and delivery",
+    source: { heading: "Publishing: a node's output in a lake or warehouse" },
+    title: "Publishing",
+    summary: "Keep an Iceberg or Postgres table up to date from a node: each run sends only the partitions whose rows changed, with the credentials kept out of node code.",
   },
   {
     slug: "deploying",
-    group: "Run",
+    group: "Deployment and administration",
     source: { heading: "Deploying" },
     summary: "The published image, Compose, Swarm (with isolated executors) and Kubernetes hubs, native OIDC and proxy auth, signing-proxy S3 storage, SMTP email, and every environment variable.",
   },
   {
+    slug: "hub",
+    group: "Deployment and administration",
+    source: { heading: "Hub: many projects from one process" },
+    title: "Hub",
+    summary: "Serve every project under one directory from a single process, shared with people, grouped into folders, backed up to git, with views as apps, presence, locked projects, and read-only data API keys.",
+  },
+  {
     slug: "storage",
-    group: "Run",
+    group: "Deployment and administration",
     source: { heading: "Storage: every output kept, as Parquet" },
     title: "Storage",
     summary: "Every run's output kept as Parquet, on disk or in your bucket: histories that grow, keys, compaction, and SQL over all of it.",
   },
   {
     slug: "records",
-    group: "Run",
+    group: "Deployment and administration",
     source: { heading: "Records: SQLite, Postgres, or your own adapter" },
     title: "Records",
     summary: "Where run history, schedules, sessions and code revisions are stored.",
   },
   {
-    slug: "hub",
-    group: "Run",
-    source: { heading: "Hub: many projects from one process" },
-    title: "Hub",
-    summary: "Serve every project under one directory from a single process, shared with people, grouped into folders, backed up to git, with views as apps, presence, locked projects, and read-only data API keys.",
+    slug: "command-line",
+    group: "Reference",
+    source: { heading: "Command line" },
+    summary: "Every exuvia command, running a project without the UI in CI or from cron, and updating exuvia.",
   },
   {
     slug: "http-api",
-    group: "Integrate",
+    group: "Reference",
     source: { heading: "Embedding / using it inside another app" },
     title: "HTTP API",
     summary: "Every route the UI uses, plus Arrow streams and stored Parquet files.",
   },
   {
-    slug: "mcp",
-    group: "Integrate",
-    source: { heading: "MCP: the agent's tools in your own agent" },
-    title: "MCP",
-    summary: "Give Claude Code, Cursor or any MCP client the agent's tools with live workbench feedback, or call them with exuvia tool when MCP won't connect.",
+    slug: "architecture",
+    group: "Reference",
+    source: { heading: "Architecture: control plane + executors" },
+    title: "Architecture",
+    summary: "The stateful control plane, stateless executors, and the executor protocol.",
+  },
+  {
+    slug: "execution-model",
+    group: "Reference",
+    source: { heading: "Execution model" },
+    summary: "Content-addressed outputs, derived freshness, schedules, cascade, every version of the code, tags, and the history mirrored or backed up to git.",
   },
   {
     slug: "status",
-    group: "Project",
+    group: "Reference",
     source: { heading: "Status" },
     summary: "Where exuvia stands and what it does not do yet.",
   },
@@ -583,13 +595,11 @@ const OMITTED: Record<string, string> = {
   License: "shown in the site footer",
 };
 
-export const GROUPS = ["Start", "Build", "Run", "Integrate", "Project"] as const;
-
 export type TocEntry = { id: string; text: string; depth: number };
 
 export type DocPage = {
   slug: string;
-  group: string;
+  group: DocGroup;
   title: string;
   summary: string;
   html: string;

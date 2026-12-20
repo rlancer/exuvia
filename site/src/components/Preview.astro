@@ -1,0 +1,46 @@
+---
+import { Image } from "astro:assets";
+import board from "../assets/shots/views.png";
+import type { gallery } from "../lib/examples";
+
+interface Props { item: typeof gallery[number] }
+const { preview, id } = Astro.props.item;
+---
+{preview ? (
+  <div class="preview">
+    <div class="label">{preview.label} <span>Sample data</span></div>
+    <strong class="mono">{preview.value}</strong>
+    {preview.rows.map(([key, value]) => (
+      <div class="row">
+        {key}
+        {id === "quality" ? (
+          <div class="checks" aria-hidden="true">
+            {Array.from({ length: 9 }, (_, i) => <i class:list={{ failed: i >= value }} />)}
+          </div>
+        ) : id === "review" ? (
+          <div class="queue" aria-hidden="true">
+            {Array.from({ length: value }, () => <i />)}
+          </div>
+        ) : (
+          <div class="track"><div style={{ width: `${value / preview.rows[0][1] * 100}%` }}></div></div>
+        )}
+        <span class="mono">{id === "briefing" ? "$" : ""}{value.toLocaleString("en-US")}</span>
+      </div>
+    ))}
+  </div>
+) : <Image src={board} widths={[650, 1280]} sizes="(max-width:740px) 90vw, 46vw" alt="Volatility board in the exuvia workbench" />}
+<style>
+  img, .preview { display: block; width: 100%; height: auto; border-radius: .7rem; border: var(--border-strong); }
+  .preview { background: var(--panel); padding: clamp(1.2rem, 3vw, 2rem); font-size: 1rem; }
+  .label { display: flex; justify-content: space-between; gap: .5rem; color: var(--muted); }
+  .label span { font-size: .9rem; }
+  strong { display: block; margin: .45rem 0 1.25rem; font-size: 2rem; }
+  .row { display: grid; grid-template-columns: 5.5rem 1fr 4.2rem; align-items: center; gap: .7rem; margin-top: .65rem; }
+  .row span { text-align: right; }
+  .track { background: var(--line); }
+  .track div { height: .65rem; background: var(--accent); }
+  .checks, .queue { display: grid; grid-template-columns: repeat(9, 1fr); gap: .25rem; }
+  i { height: .9rem; background: var(--fresh); border-radius: .12rem; }
+  .failed { background: var(--stale); }
+  .queue i { height: 1.16rem; max-width: .9rem; background: #6f9bff44; border: 1px solid var(--accent); }
+</style>

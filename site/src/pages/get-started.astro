@@ -1,0 +1,387 @@
+---
+import Base from "../layouts/Base.astro";
+import { DEPLOY_TARGETS, EXAMPLE_HOSTNAME, agentDeployPrompt, agentSetupPrompt } from "../lib/docs";
+import { codeFigure, getHighlighter } from "../lib/highlight";
+import { url } from "../lib/paths";
+const h = await getHighlighter();
+const handoffs = [
+  {
+    id: "local",
+    label: "On your machine",
+    body: "Paste this into Claude Code, Cursor, Codex, Grok or any coding agent with a terminal. It installs exuvia, creates a project, starts the workbench and connects itself over MCP. No extra model key is needed.",
+    steps: "/agent/setup.txt",
+    prompt: codeFigure(h, agentSetupPrompt(), "text"),
+  },
+  {
+    id: "server",
+    label: "On a server",
+    body: "Pick your deploy target and hostname, then paste this into an agent that can reach your Docker host or Kubernetes cluster. It deploys a hub with TLS, checks it end to end, creates a project and connects over MCP.",
+    steps: `/agent/deploy/${DEPLOY_TARGETS[0].id}.txt`,
+    prompt: codeFigure(h, agentDeployPrompt(), "text"),
+  },
+];
+
+const steps = [
+  {
+    title: "Install it",
+    body: "exuvia is one Python package with the workbench and app runtime inside. uv and pipx give it an environment of its own.",
+    code: codeFigure(h, "uv tool install exuvia    # or: pip install exuvia", "bash"),
+  },
+  {
+    title: "Create a project and open it",
+    body: "A project is a folder. This creates one with a starter node and serves the workbench at 127.0.0.1:7420.",
+    code: codeFigure(h, "exuvia init my-app\nexuvia serve my-app", "bash"),
+  },
+  {
+    title: "Add a node",
+    body: "Save a file in nodes/. The parameter name is the dependency — the canvas picks it up automatically.",
+    code: codeFigure(
+      h,
+      `import exuvia\n\n\n@exuvia.node()\ndef squares(hello):\n    return hello[hello["y"] > 1]`,
+      "python",
+      "nodes/squares.py",
+    ),
+  },
+  {
+    title: "Turn on the agent",
+    body: "Put a model key in .env and restart, or connect Claude Code, Cursor or Codex over MCP.",
+    code: codeFigure(h, `echo "ANTHROPIC_API_KEY=sk-ant-..." >> my-app/.env`, "bash"),
+  },
+];
+---
+<Base title="Get started | exuvia" description="Install exuvia, start a local project or give your coding agent a setup prompt for a laptop or a team hub.">
+  <section class="start reverse" id="get-started">
+    <div class="wrap">
+      <header>
+        <h1>Get started with exuvia</h1>
+        <p>Start a local project in four steps or <a href="#agent-setup">let your agent handle setup</a>.</p>
+      </header>
+      <ol class="steps">
+        {
+          steps.map((step) => (
+            <li>
+              <div class="step-text">
+                <h2>{step.title}</h2>
+                <p>{step.body}</p>
+              </div>
+              <Fragment set:html={step.code} />
+            </li>
+          ))
+        }
+      </ol>
+      <div class="handoff" id="agent-setup" data-tabs>
+        <div class="handoff-head">
+          <h2>Set up with your agent</h2>
+          <div class="tablist" role="tablist" aria-label="Where to set up exuvia">
+            {
+              handoffs.map((item, i) => (
+                <button
+                  type="button"
+                  role="tab"
+                  id={`handoff-tab-${item.id}`}
+                  aria-controls={`handoff-${item.id}`}
+                  aria-selected={i === 0 ? "true" : "false"}
+                  tabindex={i === 0 ? 0 : -1}
+                >
+                  {item.label}
+                </button>
+              ))
+            }
+          </div>
+        </div>
+        {
+          handoffs.map((item, i) => (
+            <div
+              class="handoff-panel"
+              role="tabpanel"
+              data-deploy={item.id === "server" ? "" : undefined}
+              id={`handoff-${item.id}`}
+              aria-labelledby={`handoff-tab-${item.id}`}
+              hidden={i !== 0}
+            >
+              <div class="handoff-text">
+                <p>{item.body}</p>
+                {item.id === "server" && (
+                  <div class="deploy-options">
+                    <fieldset>
+                      <legend>Deploy with</legend>
+                      <div class="choices">
+                        {DEPLOY_TARGETS.map((target, t) => (
+                          <label>
+                            <input type="radio" name="deploy-target" value={target.id} checked={t === 0} />
+                            <span>{target.name}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </fieldset>
+                    <label class="hostname">
+                      <span>Hostname for the UI</span>
+                      <input
+                        type="text"
+                        name="hostname"
+                        placeholder={EXAMPLE_HOSTNAME}
+                        autocomplete="off"
+                        autocapitalize="off"
+                        spellcheck="false"
+                        inputmode="url"
+                      />
+                    </label>
+                    <a class="which" href={url("/docs/deploying/#compose-swarm-and-kubernetes")}>
+                      Not sure which to pick?
+                    </a>
+                  </div>
+                )}
+                <a href={url(item.steps)} data-steps-link>
+                  Read the steps it follows
+                </a>
+              </div>
+              <Fragment set:html={item.prompt} />
+            </div>
+          ))
+        }
+      </div>
+      <div class="next">
+        <a class="btn btn-primary" href={url("/docs/getting-started/")}>Follow the full tutorial</a>
+        <p>
+          exuvia is an early release. <a href={url("/docs/status/")}>See what it does not do yet</a>, or{" "}
+          <a href={url("/contact/")}>get in touch</a>.
+        </p>
+      </div>
+    </div>
+  </section>
+</Base>
+<script>
+  import { DEPLOY_TARGETS, EXAMPLE_HOSTNAME } from "../lib/targets";
+  // The deploy prompt (README, "Hand it to an agent") names the example host
+  // and the first target's steps file. The picker and the hostname field swap
+  // those for the reader's, in the prompt that is copied and in the link.
+  const panel = document.querySelector<HTMLElement>("[data-deploy]");
+  const code = panel?.querySelector("[data-code] pre code");
+  if (panel && code) {
+    const template = code.textContent ?? "";
+    const link = panel.querySelector<HTMLAnchorElement>("[data-steps-link]")!;
+    const host = panel.querySelector<HTMLInputElement>('input[name="hostname"]')!;
+    const ids = DEPLOY_TARGETS.map((t) => t.id).join("|");
+    const steps = new RegExp(`/agent/deploy/(?:${ids})\\.txt`);
+    const update = () => {
+      const target = panel.querySelector<HTMLInputElement>('input[name="deploy-target"]:checked')?.value ?? DEPLOY_TARGETS[0].id;
+      const name = host.value
+        .trim()
+        .replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")
+        .replace(/[/?#].*$/, "")
+        .replace(/[^A-Za-z0-9.:-]/g, "");
+      code.textContent = template
+        .replace(steps, `/agent/deploy/${target}.txt`)
+        .replace(EXAMPLE_HOSTNAME, name || EXAMPLE_HOSTNAME);
+      link.href = link.href.replace(steps, `/agent/deploy/${target}.txt`);
+    };
+    panel.addEventListener("input", update);
+    panel.addEventListener("change", update);
+    update();
+  }
+</script>
+<style>
+  section > .wrap > header {
+    max-width: 46rem;
+  }
+  h1 {
+    font-size: var(--step-3);
+  }
+  section > .wrap > header p {
+    max-width: 44rem;
+    margin-top: 1.1rem;
+    font-size: var(--step-1);
+    line-height: 1.4;
+  }
+
+  /* ---- get started -------------------------------------------------------- */
+  .start {
+    padding: clamp(4rem, 8vw, 6.5rem) 0;
+    border-top: var(--border);
+  }
+  .start header p {
+    color: var(--muted);
+  }
+  .steps {
+    display: grid;
+    margin: 2.5rem 0 0;
+    padding: 0;
+    list-style: none;
+    counter-reset: step;
+  }
+  .steps li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    gap: 1rem 3rem;
+    align-items: center;
+    padding: 1.5rem 0;
+    border-top: 1px solid var(--line);
+    counter-increment: step;
+  }
+  .step-text {
+    display: grid;
+    grid-template-columns: 3.5rem minmax(0, 1fr);
+  }
+  .step-text::before {
+    content: counter(step);
+    grid-row: span 2;
+    color: var(--accent);
+    font-family: var(--mono);
+    font-size: 2.6rem;
+    font-weight: 700;
+    line-height: 0.9;
+  }
+  .steps h2 {
+    font-size: 1.3rem;
+  }
+  .steps p {
+    margin-top: 0.3rem;
+    color: var(--muted);
+  }
+  .handoff {
+    padding: 2rem 0 0.5rem;
+    border-top: var(--border-strong);
+    scroll-margin-top: 5rem;
+  }
+  .handoff-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem 2rem;
+    margin-bottom: 1.25rem;
+  }
+  .handoff h2 {
+    font-size: 1.5rem;
+  }
+  .handoff-panel {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    gap: 1.5rem 3rem;
+    align-items: start;
+  }
+  .handoff-panel[hidden] {
+    display: none;
+  }
+  .tablist {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  [role="tab"] {
+    padding: 0.3rem 0.9rem 0.35rem;
+    border: var(--border-strong);
+    border-radius: 0.45rem;
+    background: transparent;
+    color: var(--text);
+    font-size: 1rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.12s, border-color 0.12s;
+  }
+  [role="tab"]:hover {
+    background: var(--panel);
+  }
+  [role="tab"][aria-selected="true"] {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+  .handoff p {
+    margin-top: 0.5rem;
+    color: var(--muted);
+  }
+  .handoff a {
+    display: inline-block;
+    margin-top: 0.75rem;
+    text-decoration-color: var(--accent);
+    text-decoration-thickness: 2px;
+  }
+  .deploy-options {
+    display: grid;
+    gap: 1rem;
+    margin-top: 1.25rem;
+  }
+  .deploy-options fieldset {
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .deploy-options legend,
+  .hostname > span {
+    display: block;
+    margin-bottom: 0.4rem;
+    font-weight: 600;
+  }
+  .choices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .choices label {
+    position: relative;
+  }
+  .choices input {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .choices span {
+    display: inline-block;
+    padding: 0.25rem 0.8rem 0.3rem;
+    border: var(--border-strong);
+    border-radius: 0.45rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .choices span:hover {
+    background: var(--panel);
+  }
+  .choices input:checked + span {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+  .choices input:focus-visible + span {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .hostname input {
+    width: 100%;
+    max-width: 22rem;
+    padding: 0.4rem 0.65rem;
+    border: var(--border-strong);
+    border-radius: 0.45rem;
+    background: var(--panel);
+    color: var(--text);
+    font: inherit;
+    font-family: var(--mono);
+  }
+  .hostname input:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  .handoff .which {
+    margin-top: 0;
+    justify-self: start;
+  }
+  .handoff-text > a {
+    display: block;
+    width: fit-content;
+  }
+  .next {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 1rem 1.75rem;
+    margin-top: 2.5rem;
+    color: var(--muted);
+  }
+
+  @media (max-width: 900px) {
+    .steps li,
+    .handoff-panel {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

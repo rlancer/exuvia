@@ -1,7 +1,8 @@
 ---
 import Mark from "./Mark.astro";
 import { url } from "../lib/paths";
-import { GITHUB, PYPI } from "../lib/project";
+import { GITHUB } from "../lib/project";
+import { menus } from "../lib/navigation";
 
 interface Props {
   current?: "home" | "docs";
@@ -24,13 +25,22 @@ const { current } = Astro.props;
       <svg viewBox="0 0 10 10" width="10" height="10"><path d="M1 2.5h8L5 8.5z"></path></svg>
       <span>surface</span>
     </span>
-    <nav aria-label="Site">
-      <a href={url("/#ai")} data-covers="film ai use-cases">Why exuvia</a>
-      <a href={url("/#workbench")} data-covers="workbench node history views">How it works</a>
-      <a class="ai-link" href={url("/#agent")} data-covers="agent">With AI</a>
-      <a class="storage-link" href={url("/#storage")} data-covers="storage evolution compare">Storage</a>
-      <a class="docs-link" href={url("/docs/")} aria-current={current === "docs" ? "page" : undefined}>Docs</a>
-      <a href={PYPI} rel="noopener">PyPI</a>
+    <button type="button" class="toggle" aria-expanded="false" aria-controls="site-links">Menu</button>
+    <nav aria-label="Site" id="site-links">
+      {menus.map(({ label, links }, i) => (
+        <>
+          <details name="site-menu">
+            <summary>{label}</summary>
+            <div class="links">
+              {links.map(([title, path]) => (
+                <a href={url(path)} aria-current={Astro.url.pathname === url(path) ? "page" : undefined}>{title}</a>
+              ))}
+            </div>
+          </details>
+          {i === 0 && <a href={url("/connectors/")} aria-current={Astro.url.pathname === url("/connectors/") ? "page" : undefined}>Connectors</a>}
+        </>
+      ))}
+      <a href={url("/docs/")} aria-current={current === "docs" ? "page" : undefined}>Docs</a>
     </nav>
     <a class="github" href={GITHUB} rel="noopener" aria-label="exuvia on GitHub" title="exuvia on GitHub">
       <!-- The GitHub mark (github.com/logos). -->
@@ -40,7 +50,7 @@ const { current } = Astro.props;
         ></path>
       </svg>
     </a>
-    <a class="btn btn-primary start" href={url("/docs/getting-started/")}>Get started</a>
+    <a class="btn btn-primary start" href={url("/get-started/")}>Get started</a>
   </div>
 </header>
 
@@ -118,10 +128,47 @@ const { current } = Astro.props;
     text-decoration: underline;
     text-decoration-thickness: 2px;
   }
-  /* The section being read. */
-  nav a[aria-current="location"] {
-    text-decoration-color: var(--accent);
+  .toggle {
+    display: none;
+    cursor: pointer;
+    background: transparent;
+    border: var(--border-strong);
+    border-radius: .5rem;
+    padding: .45rem .7rem;
+    font-size: 1rem;
   }
+  details { position: relative; }
+  summary {
+    cursor: pointer;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    gap: .6rem;
+  }
+  summary::-webkit-details-marker { display: none; }
+  summary::after {
+    content: "";
+    width: .42rem;
+    height: .42rem;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: translateY(-2px) rotate(45deg);
+  }
+  details[open] summary::after { transform: translateY(1px) rotate(225deg); }
+  details[open] summary, summary:hover, details:has([aria-current]) summary { color: var(--accent-hover); }
+  .links {
+    position: absolute;
+    left: -1.4rem;
+    top: calc(100% + 1rem);
+    width: 19rem;
+    background: var(--panel);
+    padding: .55rem;
+    border: var(--border-strong);
+    border-radius: .8rem;
+    box-shadow: 0 1.2rem 3rem #0006;
+  }
+  .links a { display: block; padding: .65rem .85rem; border-radius: .5rem; }
+  .links a:hover, .links a:focus-visible { background: var(--panel-2); text-decoration: none; }
   /* Sits between the links and Get started; the nav's gap already spaces it. */
   .github {
     display: inline-flex;
@@ -141,39 +188,72 @@ const { current } = Astro.props;
     padding: 0.45rem 0.95rem;
     font-size: 1rem;
   }
-  /* The first link to go when the bar gets tight. */
-  @media (max-width: 1060px) {
-    nav .storage-link {
-      display: none;
-    }
+  @media (max-width: 1020px) {
+    :global(body:has(.sea)) .gauge { display: none; }
   }
-  @media (max-width: 960px) {
-    nav .ai-link {
-      display: none;
+  @media (max-width: 870px) {
+    .toggle { display: block; margin-left: auto; }
+    .bar { gap: .8rem; }
+    .toggle[aria-expanded="false"] + nav { display: none; }
+    nav {
+      position: absolute;
+      inset: 100% 0 auto;
+      display: block;
+      background: var(--bg);
+      padding: .6rem var(--gutter) 1.5rem;
+      border-block: var(--border);
+      max-height: calc(100dvh - 4.25rem);
+      overflow-y: auto;
     }
+    nav > a, summary { padding-block: .85rem; justify-content: space-between; }
+    nav > a { display: block; }
+    .links { position: static; width: auto; box-shadow: none; }
   }
-  @media (max-width: 760px) {
-    .bar {
-      gap: 1rem;
-    }
-    nav a:not(.docs-link) {
-      display: none;
-    }
-  }
-  @media (max-width: 480px) {
-    :global(body:has(.sea)) .gauge {
-      display: none;
-    }
+  @media (max-width: 420px) {
+    .github { display: none; }
+    .bar { gap: .5rem; }
+    .start { padding-inline: .65rem; }
   }
 </style>
 
 <script>
+  const toggle = document.querySelector<HTMLButtonElement>(".nav .toggle")!;
+  const menu = document.getElementById("site-links")!;
+  const closeMenus = () => {
+    menu.querySelectorAll("details").forEach((d) => d.open = false);
+    toggle.setAttribute("aria-expanded", "false");
+  };
+  toggle.addEventListener("click", () => {
+    if (toggle.getAttribute("aria-expanded") === "true") closeMenus();
+    else toggle.setAttribute("aria-expanded", "true");
+  });
+  for (const event of ["click", "focusin"]) {
+    document.addEventListener(event, (e) => {
+      const target = e.target as Element;
+      if (target.closest(".toggle") === toggle) return;
+      if (!menu.contains(target) || (event === "click" && target.closest("a"))) closeMenus();
+      else menu.querySelectorAll("details[open]").forEach((d) => {
+        if (!d.contains(target)) d.removeAttribute("open");
+      });
+    });
+  }
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    const open = menu.querySelector<HTMLDetailsElement>("details[open]");
+    if (open) {
+      open.open = false;
+      open.querySelector("summary")?.focus();
+    } else if (toggle.getAttribute("aria-expanded") === "true") {
+      closeMenus();
+      toggle.focus();
+    }
+  });
+  matchMedia("(max-width: 870px)").addEventListener("change", closeMenus);
+
   // Only a page with the sea has anything to follow.
   const bar = document.querySelector<HTMLElement>(".nav");
   if (bar && document.querySelector(".sea")) {
     const reading = bar.querySelector<HTMLElement>("[data-gauge] span")!;
-    const links = [...bar.querySelectorAll<HTMLAnchorElement>("a[data-covers]")];
-    const sections = [...document.querySelectorAll<HTMLElement>("main > section")];
     // The bottom of the page is 480 m down, about as deep as lobsters are found.
     const FLOOR = 480;
     const smooth = (t: number) => t * t * (3 - 2 * t);
@@ -188,13 +268,6 @@ const { current } = Astro.props;
       const metres = Math.round(depth * FLOOR);
       reading.textContent = metres <= 0 ? "surface" : metres >= FLOOR ? "sea floor" : `${metres} m`;
 
-      // The section under the bar, and the link that covers it.
-      const line = bar.offsetHeight + innerHeight * 0.3;
-      const here = sections.filter((section) => section.getBoundingClientRect().top < line).pop();
-      for (const link of links) {
-        const covers = !!here?.id && link.dataset.covers!.split(" ").includes(here.id);
-        covers ? link.setAttribute("aria-current", "location") : link.removeAttribute("aria-current");
-      }
     };
     const queue = () => {
       if (!waiting) requestAnimationFrame(follow);

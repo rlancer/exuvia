@@ -188,7 +188,7 @@ const items: { cat: Category; catLabel: string; title: string; href: string; bod
 
 <div class="caps" data-caps>
   <div class="caps-head">
-    <h3>Everything built into the platform</h3>
+    <h2>Everything built into the platform</h2>
     <div class="filters" role="tablist" aria-label="Filter capabilities by area">
       {
         categories.map((c, i) => (
@@ -250,11 +250,6 @@ const items: { cat: Category; catLabel: string; title: string; href: string; bod
 </script>
 
 <style>
-  .caps {
-    margin-top: clamp(3.5rem, 7vw, 5rem);
-    padding-top: clamp(2.5rem, 5vw, 3.5rem);
-    border-top: var(--border-strong);
-  }
   .caps-head {
     display: flex;
     flex-wrap: wrap;
@@ -262,7 +257,7 @@ const items: { cat: Category; catLabel: string; title: string; href: string; bod
     justify-content: space-between;
     gap: 1rem 2rem;
   }
-  h3 {
+  h2 {
     font-size: 1.55rem;
   }
   .filters {

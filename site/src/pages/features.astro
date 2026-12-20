@@ -1,0 +1,9 @@
+---
+import Explore from "../layouts/Explore.astro";
+import Capabilities from "../components/Capabilities.astro";
+---
+<Explore title="All features" section="Platform overview" parent="/product/"
+  description="Explore the tools that come with exuvia. Choose an area, then open a feature for examples and setup instructions.">
+  <div class="wrap"><Capabilities /></div>
+</Explore>
+<style>.wrap { padding-block: 3rem; }</style>
