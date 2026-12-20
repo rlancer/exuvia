@@ -1141,7 +1141,8 @@ const styles = stylex.create({
   head: {
     display: "flex",
     flexWrap: "wrap",
-    alignItems: "center",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
     gap: spacingVars["--spacing-3"],
     flexShrink: 0,
     paddingBlock: spacingVars["--spacing-3"],
@@ -1149,7 +1150,7 @@ const styles = stylex.create({
     backgroundColor: colorVars["--color-background-surface"],
     ...rule,
   },
-  grow: { flexGrow: 1, minWidth: 0 },
+  grow: { flexGrow: 1, flexBasis: "240px", minWidth: 0 },
   scroll: {
     flexGrow: 1,
     minHeight: 0,
@@ -1159,7 +1160,7 @@ const styles = stylex.create({
   },
   maxWidth: { maxWidth: "1080px" },
   previewWrap: {
-    maxHeight: "380px",
+    maxHeight: "260px",
     overflow: "auto",
     borderWidth: "1px",
     borderStyle: "solid",
