@@ -32,6 +32,20 @@ try {
 
   const results = page.locator(".entries a:visible");
   const total = await results.count();
+  // Each connector gets its own mark, reused if it appears in multiple categories.
+  const marks = await results.locator("h3").evaluateAll(async headings => Promise.all(headings.map(async heading => {
+    const icon = heading.querySelector("img, svg");
+    if (icon instanceof HTMLImageElement) await icon.decode();
+    const key = icon instanceof HTMLImageElement ? icon.currentSrc : icon?.querySelector("path")?.getAttribute("d");
+    return [heading.textContent.trim(), key];
+  })));
+  assert.equal(marks.length, total);
+  const owners = new Map();
+  for (const [name, key] of marks) {
+    assert.ok(key, `Missing connector icon for ${name}`);
+    assert.equal(owners.get(key) ?? name, name, `Duplicate connector icon for ${name}`);
+    owners.set(key, name);
+  }
   const search = page.getByRole("searchbox");
   await search.fill("postgres");
   const titles = await results.locator("h3").allTextContents();
