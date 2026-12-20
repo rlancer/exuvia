@@ -1,0 +1,55 @@
+// Serve the built site, then run CHROME_PATH=/path/to/chromium node tools/check-navigation.mjs http://localhost:4380
+import assert from "node:assert/strict";
+import { chromium } from "playwright-core";
+
+const base = (process.argv[2] ?? "http://localhost:4380").replace(/\/+$/, "");
+const browser = await chromium.launch(process.env.CHROME_PATH
+  ? { executablePath: process.env.CHROME_PATH }
+  : { channel: "chrome" });
+
+try {
+  const page = await browser.newPage({ reducedMotion: "reduce" });
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const nav = page.locator("#site-links");
+  await page.goto(base + "/");
+  await nav.getByText("Product", { exact: true }).click();
+  await nav.getByText("Resources", { exact: true }).click();
+  assert.equal(await nav.locator("details[open]").count(), 1);
+  await page.keyboard.press("Escape");
+  assert.equal(await nav.locator("details[open]").count(), 0);
+
+  await page.setViewportSize({ width: 375, height: 812 });
+  const toggle = page.getByRole("button", { name: "Menu", exact: true });
+  await toggle.click();
+  await nav.getByText("Use cases").click();
+  await nav.getByRole("link", { name: "Market volatility monitor" }).click();
+  await page.waitForURL(base + "/examples/markets/");
+  assert.equal(await nav.isVisible(), false);
+  await toggle.click();
+  await nav.getByText("Connectors").click();
+  await page.waitForURL(base + "/connectors/");
+
+  const results = page.locator(".entries a:visible");
+  const total = await results.count();
+  const search = page.getByRole("searchbox");
+  await search.fill("postgres");
+  const titles = await results.locator("h3").allTextContents();
+  assert.ok(titles.length > 1 && titles.every(title => title.trim() === "PostgreSQL"));
+  await page.getByRole("combobox").selectOption("Destinations");
+  assert.equal(await results.count(), 1);
+  await search.fill("no-such-connector");
+  assert.equal(await results.count(), 0);
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  assert.equal(await results.count(), total);
+
+  await page.goto(base + "/#agent-setup");
+  await page.waitForURL(base + "/get-started/#agent-setup");
+  await page.getByRole("tab", { name: "On a server" }).click();
+  await page.locator('[name="hostname"]').fill("https://hub.example.org/");
+  assert.match(await page.locator("#handoff-server pre").textContent(), /hub\.example\.org/);
+  assert.deepEqual(errors, []);
+  console.log("Site navigation, connector filtering and agent setup passed.");
+} finally {
+  await browser.close();
+}

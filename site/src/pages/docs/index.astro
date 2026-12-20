@@ -9,10 +9,13 @@ const start = docs[0];
 const titles = new Map(docs.map((d) => [d.slug, d.title]));
 const videos = docs.find((d) => d.slug === "videos")!;
 const about: Record<string, string> = {
-  Build: "What goes in a project: nodes, parameters, views and the agent.",
-  Run: "How exuvia decides what to run, and where it runs and stores things.",
-  Integrate: "Drive exuvia from another app.",
-  Project: "Where the project stands.",
+  "Data pipelines": "Write Python and SQL, schedule runs and manage incremental updates.",
+  "Connecting data": "Connect databases, import desktop data and manage secrets.",
+  "Building apps": "Explore the graph, create React views and deliver files.",
+  "AI and agents": "Work with the built-in agent or connect your coding tools.",
+  "Automation and delivery": "Share findings, email reports and publish tables.",
+  "Deployment and administration": "Host a team hub and choose where data lives.",
+  "Reference": "Look up commands, API calls, execution details and limitations.",
 };
 ---
 

@@ -1,0 +1,45 @@
+---
+import { Image } from "astro:assets";
+import Explore from "../../layouts/Explore.astro";
+import NodeAnatomy from "../../components/NodeAnatomy.astro";
+import ViewAnatomy from "../../components/ViewAnatomy.astro";
+import Lake from "../../components/Lake.astro";
+import History from "../../components/History.astro";
+import Agent from "../../components/Agent.astro";
+import { tours } from "../../lib/products";
+import { url } from "../../lib/paths";
+
+export function getStaticPaths() {
+  return tours.map(tour => ({ params: { slug: tour.id }, props: { tour } }));
+}
+const { tour } = Astro.props;
+const teamSteps = [
+  ["Deploy", "Start a hub with Docker Compose, Swarm or Kubernetes. Choose where projects run and which bucket stores their outputs.", "/docs/deploying/"],
+  ["Invite", "Configure OIDC sign-in, add editors to the project and grant viewers access to the app. Share a link to the volatility board with the risk team.", "/docs/hub/"],
+  ["Operate", "Choose an executor for your team’s trust model. Local nodes run as the hub’s operating system user. Use isolated executors for untrusted workloads.", "/docs/execution-model/"],
+];
+---
+<Explore title={tour.title} description={tour.summary} section="Platform overview" parent="/product/">
+  <a slot="actions" class="btn btn-primary" href={url(`/docs/${tour.docs}/`)}>{tour.action} →</a>
+  <a slot="visual" href={tour.image.src} aria-label={`Open full screenshot of ${tour.title}`}>
+    <Image src={tour.image} alt={tour.alt} widths={[720, 1360]} sizes="(max-width:850px) 92vw, 48vw" loading="eager" />
+  </a>
+  {tour.id === "pipelines" && <NodeAnatomy />}
+  {tour.id === "apps" && <ViewAnatomy />}
+  {tour.id === "ai" && <Agent />}
+  {tour.id === "storage" && <><Lake /><History /></>}
+  {tour.id === "teams" && (
+    <div class="wrap steps">
+      {teamSteps.map(([label, text, path]) => (
+        <section><h2><a href={url(path)}>{label} →</a></h2><p>{text}</p></section>
+      ))}
+    </div>
+  )}
+</Explore>
+<style>
+  .btn { margin-top: 1.7rem; }
+  img { display: block; height: auto; border-radius: .7rem; border: var(--border-strong); box-shadow: 0 1rem 3rem #0005; }
+  .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 3rem; padding-block: 4rem; }
+  h2 a { color: var(--accent-hover); text-decoration: none; }
+  p { margin-top: 1rem; color: var(--muted); }
+</style>

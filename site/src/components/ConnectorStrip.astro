@@ -1,0 +1,26 @@
+---
+import { catalog } from "../lib/connectors";
+import { url } from "../lib/paths";
+const featured = ["PostgreSQL", "DuckDB", "MySQL", "Cloudflare R2", "Claude Code", "Cursor"];
+const entries = catalog.flatMap(group => group.entries);
+---
+<div class="strip">
+  <div class="wrap">
+    {featured.map(name => {
+      const entry = entries.find(([title]) => title === name)!;
+      return <span><svg viewBox="0 0 24 24" width="25" height="25" aria-hidden="true"><path d={entry[4]!.path} /></svg>{name}</span>;
+    })}
+    <a href={url("/connectors/")}>All connectors →</a>
+  </div>
+</div>
+<style>
+  .strip { background: var(--band-deep); border-block: var(--border); }
+  .wrap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1.7rem; padding-block: 2rem; }
+  span { display: inline-flex; align-items: center; gap: .6rem; font-weight: 600; }
+  svg { fill: var(--muted); }
+  a { color: var(--accent-hover); font-size: 1.1rem; }
+  @media (max-width: 900px) {
+    .wrap { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); font-size: 1.05rem; gap: 1.25rem .5rem; }
+    a { grid-column: 1 / -1; }
+  }
+</style>

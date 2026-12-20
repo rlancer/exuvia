@@ -17,7 +17,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { GROUPS, getDocs } from "./docs";
+import { GROUPS, getDocs, type DocGroup } from "./docs";
 
 export const CARD = { width: 1200, height: 630 };
 
@@ -51,7 +51,7 @@ export type Card = {
 
 // The docs run from the oldest animal to the lobster: each group of pages has
 // one of the five, in outline, on its card.
-const ANIMALS: Record<string, string> = {
+const ANIMALS = {
   Start: "Waptia",
   Build: "Ceratiocaris",
   Run: "Palaeopalaemon",
@@ -59,8 +59,18 @@ const ANIMALS: Record<string, string> = {
   Project: "Homarus",
 };
 
-/** The card every docs page of `group` wears. */
-export const groupCard = (group: string) => `docs-${group.toLowerCase()}`;
+// Related topics share the existing set of five illustrations and stable PNG URLs.
+const artwork: Record<DocGroup, keyof typeof ANIMALS> = {
+  "Start": "Start",
+  "Data pipelines": "Build",
+  "Connecting data": "Integrate",
+  "Building apps": "Build",
+  "AI and agents": "Integrate",
+  "Automation and delivery": "Run",
+  "Deployment and administration": "Run",
+  "Reference": "Project",
+};
+export const groupCard = (group: DocGroup) => `docs-${artwork[group].toLowerCase()}`;
 
 export async function getCards(): Promise<Card[]> {
   const docs = await getDocs();
@@ -81,21 +91,19 @@ export async function getCards(): Promise<Card[]> {
       animal: "Homarus",
       alt: "A low-poly blue lobster, and above it the outlines of four older shelled animals.",
     },
-    ...GROUPS.flatMap((group): Card[] => {
+    ...Object.entries(ANIMALS).map(([key, animal]): Card => {
+      const groups = GROUPS.filter(group => artwork[group] === key);
+      const group = groups[0];
       const first = docs.find((doc) => doc.group === group);
-      const animal = ANIMALS[group];
-      if (!first) return [];
-      if (!animal) throw new Error(`The docs group "${group}" has no animal for its social card (src/lib/cards.ts).`);
-      return [
-        {
-          name: groupCard(group),
-          look: "group",
-          page: `/docs/${first.slug}/`,
-          label: `Docs: ${group}`,
-          animal,
-          alt: `The outline of ${animal}, a shelled animal drawn in low-poly lines.`,
-        },
-      ];
+      if (!first) throw new Error(`Missing docs page for the ${key} social card.`);
+      return {
+        name: groupCard(group),
+        look: "group",
+        page: `/docs/${first.slug}/`,
+        label: `Docs: ${groups.join(", ")}`,
+        animal,
+        alt: `The outline of ${animal}, a shelled animal drawn in low-poly lines.`,
+      };
     }),
     {
       name: "brand",

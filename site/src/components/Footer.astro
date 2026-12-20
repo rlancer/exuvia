@@ -13,6 +13,15 @@ import { GITHUB, PYPI } from "../lib/project";
         Apache-2.0 license at <span class="mono">exuvia.run</span>.
       </p>
     </div>
+    <nav aria-label="Product">
+      <h2>Product</h2>
+      <a href={url("/product/")}>Overview</a>
+      <a href={url("/features/")}>All features</a>
+      <a href={url("/connectors/")}>Connectors</a>
+      <a href={url("/examples/")}>Examples</a>
+      <a href={url("/compare/")}>Comparisons</a>
+      <a href={url("/changelog/")}>Changelog</a>
+    </nav>
     <nav aria-label="Docs">
       <h2>Learn</h2>
       <a href={url("/docs/getting-started/")}>Getting started</a>
@@ -55,7 +64,7 @@ import { GITHUB, PYPI } from "../lib/project";
   }
   .grid {
     display: grid;
-    grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 2fr) repeat(4, minmax(0, 1fr));
     gap: 2.5rem;
   }
   .brand {
@@ -92,7 +101,7 @@ import { GITHUB, PYPI } from "../lib/project";
     color: var(--text);
     text-decoration: underline;
   }
-  @media (max-width: 760px) {
+  @media (max-width: 940px) {
     .grid {
       grid-template-columns: 1fr 1fr;
     }
