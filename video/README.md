@@ -94,7 +94,7 @@ shot from `video/shots/`, and the site's is used for it.
 | `audio/voices.json` | the text each narration file was made from. Not in git, like the audio |
 | `assets/` | the mark, the lobster and its shell, exported from `site/src/lib/brand.ts` and `polysvg.ts`; `sea.jpg`, the backdrop, generated with `tools/gen_image.py` from the site's home card |
 | `audio/timings.json` | the length of each narration segment as last generated. The audio itself is not in git |
-| `tools/` | `audio.py`, `render.mjs`, `gen_image.py` |
+| `tools/` | `audio.py`, `render.mjs`, `gen_image.py`; `container.mjs`, which runs a command in the container `Containerfile` makes ([Recording in a container](#recording-in-a-container)) |
 | `shots/` | the product shots at 3x, for a 4K render; not in git |
 | `out/` | what the tools write; not in git |
 
@@ -198,7 +198,8 @@ A video of a change that isn't released yet runs the checkout instead of
 `EXUVIA` (`EXUVIA="uv run --project /path/to/exuvia exuvia"`, after `mise
 run ui-build` there). Those three start exuvia off camera and show no
 terminal, so they also record on Windows; the terminal is bash in a
-pseudo-terminal, which Windows doesn't have.
+pseudo-terminal, which Windows doesn't have (see
+[Recording in a container](#recording-in-a-container)).
 
 Two people signed in at once each get a browser window of their own:
 `studio.window({ label })` is a context with its own cookies, its pages
@@ -211,6 +212,43 @@ no Docker. The hub videos (`deploy-hub`, then `team` and `data-api`,
 which start from the hub `deploy-hub` ends with, `deploy-hub/hub.mjs`)
 run `deploy/compose.yaml` for real, so they need a running Docker daemon
 with Compose, and the network to pull the published images.
+
+### Which machine records which
+
+| Videos | Need | Windows | Linux, macOS | The container |
+|---|---|---|---|---|
+| `project-docs`, `timeline`, `fork` | Chrome | yes | yes | yes, with `uvx exuvia` (the checkout isn't in it) |
+| `getting-started`, `exploring-data`, `history`, `schedules`, `views` | a terminal | no | yes | yes |
+| `own-agent` | a terminal, and `claude` signed in | no | yes | yes, after `claude /login` in it once |
+| `deploy-hub`, `team`, `data-api` | Docker with Compose | no | yes | no: it has no Docker |
+
+### Recording in a container
+
+On Windows, the videos that film a terminal record in a Linux container:
+`Containerfile` here is Debian with Node, Chromium (as `CHROME_PATH`),
+ffmpeg, Python, uv, bun and Claude Code, and the Noto fonts the terminal
+needs (without Noto Sans Symbols 2, Claude Code's `⏵⏵` status line is
+boxes on camera). `tools/container.mjs` builds the image the first time it
+is used and runs a command in it, with this folder mounted at `/video`, so a
+take's files land in `out/` here as they would on Linux. It takes Podman,
+or Docker where there is no Podman (`CONTAINER_ENGINE` names either), and
+the machine's Node or Bun:
+
+```bash
+cd video
+node tools/container.mjs claude /login                         # once: the sign-in own-agent's `claude` uses
+node tools/container.mjs node help/tools/record.mjs own-agent --draft
+node tools/container.mjs node help/tools/record.mjs own-agent --scale 3
+node tools/container.mjs                                       # a shell in it
+node tools/container.mjs --build                               # the image again (a newer Claude Code, say)
+```
+
+Two volumes outlive each run: `exuvia-video-modules`, the container's own
+`node_modules` (installed with bun on each start, quickly once it is
+there), and `exuvia-video-claude`, its `/root/.claude`, where the sign-in
+stays. `ELEVENLABS_API_KEY` and `OPENROUTER_API_KEY` go in when they are
+set outside, so `audio.py` runs in it too. The container has
+`--shm-size=2g`, as Chromium needs more shared memory than the default.
 
 ### Uploading
 
