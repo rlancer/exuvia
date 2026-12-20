@@ -693,7 +693,7 @@ def test_agent_guide_and_list_env_surface_run_identity_and_integrations(monkeypa
         assert projects_before["p"]["integrations"] == []
         assert projects_before["p2"]["integrations"] == []
 
-        # request_secret for a variable matching an unconnected hub integration points to Settings -> Integrations.
+        # request_secret for a variable matching an unconnected hub integration points to Data -> Connections & OAuth.
         req_res = json.loads(
             client.post(
                 "/p/p/api/tools/request_secret",

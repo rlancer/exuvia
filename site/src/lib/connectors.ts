@@ -1,7 +1,7 @@
 import type { ImageMetadata } from "astro";
 import {
-  siAnthropic, siClaudecode, siCloudflare, siCursor, siDuckdb, siGooglecloudstorage,
-  siDiscord, siMinio, siModelcontextprotocol, siOpenid, siOllama, siMysql, siOpenrouter, siPostgresql, siPython, siSqlite,
+  siAnthropic, siClaudecode, siCloudflare, siCursor, siDuckdb, siGooglebigquery, siGooglecloudstorage,
+  siDiscord, siHuggingface, siMinio, siModelcontextprotocol, siOpenid, siOllama, siMysql, siOpenrouter, siPostgresql, siPython, siSqlite,
   type SimpleIcon,
 } from "simple-icons";
 
@@ -38,7 +38,9 @@ export const catalog: { title: string; entries: Entry[] }[] = [
       ["DuckDB", "Built in", "Query saved outputs or attach another DuckDB file.", "attach", siDuckdb],
       ["MotherDuck", "DuckDB extension", "Use an md: connection to query a hosted database.", "attach", motherduck],
       ["DuckLake", "DuckDB extension", "Read tables from a DuckLake catalog.", "attach", ducklake],
-      ["Apache Iceberg", "DuckDB extension", "Attach an Iceberg catalog by endpoint.", "attach", iceberg],
+      ["Apache Iceberg", "Catalog plugin", "Attach any Iceberg REST catalog (R2 Data Catalog, Polaris, Lakekeeper, Tabular) with iceberg_rest or by endpoint.", "data-sources", iceberg],
+      ["Google BigQuery", "Catalog + OAuth", "Browse and query bigquery-public-data or your own GCP datasets with the bundled OAuth plugin and dry-run byte caps.", "data-sources", siGooglebigquery],
+      ["Hugging Face Datasets", "Catalog plugin", "Stream public or gated Parquet, CSV and JSONL datasets over hf:// directly in SQL nodes.", "data-sources", siHuggingface],
       ["Lobster", "Built in", "Configure the Iceberg lake with project secrets and attach it by name.", "attach", lobster],
     ],
   },
@@ -46,7 +48,7 @@ export const catalog: { title: string; entries: Entry[] }[] = [
     title: "APIs and accounts",
     entries: [
       ["Moomoo", "Bundled plugin", "Install the read-only OAuth plugin to fetch quotes, option chains and positions.", oauthDocs, moomoo],
-      ["OAuth 2.0", "Hub configuration", "Configure a provider or install a plugin so editors can connect an account per project.", oauthDocs, oauth],
+      ["OAuth 2.0", "Hub configuration", "Configure a provider or install a plugin so editors connect accounts in Data → Connections & OAuth.", oauthDocs, oauth],
       ["REST APIs", "Python package", "Install a client library and fetch records in a Python node.", "packages", siPython],
       ["Desktop sources", "Push nodes", "Send data from a licensed terminal to the hub without moving the client.", "push-nodes", desktop],
     ],

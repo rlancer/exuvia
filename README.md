@@ -282,7 +282,8 @@ Every setting, in Python as an argument of `@exuvia.node` and in SQL as a
 | `runs_on` | run on a desktop runner with this label | Runners |
 | `publish` | after each new output, write it to a table in a lake or warehouse (`"lake:options.ohlc"`) | Publishing |
 | `push` | Python only: the output is uploaded, never computed | Push nodes |
-| `attach` | SQL only: another database to read (`-- attach: name = source`) | Attach |
+| `attach` | SQL only: another database or data catalog to read (`-- attach: name = source`) | [Attach](#attach-other-databases-in-a-sql-node), [Data sources](#data-sources-public-catalogs-oauth-and-live-views) |
+| `store` | SQL only: `parquet` (default) or `view` to bypass full storage and push filters into attached catalogs | [Data sources](#data-sources-public-catalogs-oauth-and-live-views) |
 | `connection` | SQL only, a PostgreSQL or Oracle query run by the hub (`-- connection: warehouse`) | [Project grants for secrets and databases](#project-grants-for-secrets-and-databases) |
 
 **A chart** (`chart`) shows in the node's Data tab, and in its notebook cell,
@@ -361,11 +362,14 @@ with SQL, a page at a time like the rest:
 Download then saves the rows shown, all of them, not the output.
 
 **Data**, in the project's bar between Views and Docs (`#data`), is the
-database the graph builds, in one place. Down its left are the tables, with
-their state and row count, and under them your queries. A table is listed
-by its name in SQL: a node whose output is a table by the node's
-(`returns`), and a node with several outputs once for each table among them
-(`fit.coefs`, `fit.preds`).
+database the graph builds and the external data sources it connects to, in
+one place. Down its left are the graph's **Tables** (with their state and row
+count), **Public data** and **Connections & OAuth** (external catalogs and
+OAuth accounts; `#sources`, see
+[Data sources](#data-sources-public-catalogs-oauth-and-live-views)), and
+**Your queries**. A table is listed by its name in SQL: a node whose output
+is a table by the node's (`returns`), and a node with several outputs once
+for each table among them (`fit.coefs`, `fit.preds`).
 
 - **A query** is any DuckDB statement over the table nodes, each a view by
   its name (`select ticker, avg(ret) from returns group by 1`), run with
@@ -499,8 +503,8 @@ Besides `nodes/`,
 the agent can write.
 
 The workbench's side panel has four tabs: **Agent**, **Files**,
-**History** and **Settings** (the project's packages, environment, schedule
-and storage: see below). **Files** shows those files as one tree: `nodes/`, `lib/` and
+**History** and **Settings** (the project's packages, data sources,
+environment, schedule and storage: see below). **Files** shows those files as one tree: `nodes/`, `lib/` and
 each view's folder under `views/`, with each node's and view's state. It only
 finds files; picking one opens it where it is edited. A node file selects the
 node on the graph and opens the inspector's Code tab, a view file opens that
@@ -866,6 +870,210 @@ def markets():
   (the project's executor, a remote one, or a runner); outside a run (a
   notebook, a test) `exuvia.state()` is an empty state that is never saved.
 
+## Data sources: public catalogs, OAuth and live views
+
+External datasets and connected accounts live in one place inside the
+project's **Data** tab, alongside the tables the graph builds and your saved
+queries:
+
+- **Public data** (`Data → Public data`) holds zero-credential data catalogs
+  ready to browse and query immediately: **Public S3 & Open Data**
+  (`public_s3`), **Hugging Face Datasets** (`huggingface`), and any custom
+  declarative JSON catalog with `"auth": "none"`.
+- **Connections & OAuth** (`Data → Connections & OAuth`) holds authenticated
+  cloud catalogs (**BigQuery Public Data**, **Iceberg REST Catalog**) and
+  hub OAuth 2.0 integrations configured under **Admin → Integrations** or
+  `EXUVIA_INTEGRATIONS`. When a catalog pairs with a hub OAuth provider (such
+  as `bigquery_public` and the bundled `bigquery` OAuth plugin), both appear
+  together as one entry with connect/reconnect actions and live schema
+  browsing.
+
+Reach the full-width explorer from the **Data** tab's left rail, directly at
+`#sources` (overview) or `#sources/<id>` (one source open), from
+**+ New node → From a data source…** on the canvas, or from the compact
+**Settings → Data sources** summary in the side panel.
+
+### Bundled data catalogs
+
+Every bundled catalog attaches in a SQL node with one `-- attach:` line,
+without hand-wiring remote URLs or DuckDB secrets:
+
+| Catalog | Header | Auth & environment | What it reads |
+|---|---|---|---|
+| **Public S3 & Open Data** | `-- attach: open = public_s3` | None | Public Parquet and JSON datasets on S3 and HTTPS (NYC TLC taxi trips, Netflix Top 10 on S3, Overture Maps STAC catalog) plus month macros like `open.nyc_taxi.yellow('2024-02')`. Scoped anonymous S3 secrets never collide with hub credentials; lazy view binding means unreferenced tables incur zero network calls. Run `select * from open._tables` to list every table and template. |
+| **Hugging Face Datasets** | `-- attach: hf = huggingface` | None (optional `HF_TOKEN` for gated or private repos) | Parquet, CSV and JSONL datasets streamed over `hf://` through table macros: `hf.parquet(repo, path)`, `hf.csv(repo, path)` and `hf.json(repo, path)` (for example `hf.parquet('stanfordnlp/imdb', 'plain_text/train-00000-of-00001.parquet')`). Run `select * from hf._tables` for examples. |
+| **BigQuery Public Data** | `-- attach: bq = bigquery_public` | `BIGQUERY_BILLING_PROJECT` (or `GOOGLE_CLOUD_PROJECT`; 1 TiB/month free tier) + bundled `bigquery` OAuth plugin (`BIGQUERY_ACCESS_TOKEN`), `BIGQUERY_SERVICE_ACCOUNT_JSON`, or ADC | Google Cloud `bigquery-public-data` via DuckDB's `bigquery` community extension. Use `-- attach: bq = bigquery` (or set `BIGQUERY_PROJECT`) for your own GCP project, with optional `BIGQUERY_DATASET` and `BIGQUERY_LOCATION` (default `US`). In Python nodes, `exuvia.connectors.bigquery.dry_run(sql)` estimates scanned bytes at zero cost and `exuvia.connectors.bigquery.query(sql, max_bytes_billed=...)` enforces a dry-run byte cap (`BIGQUERY_MAX_BYTES_BILLED`, default 1 GiB) before executing. |
+| **Iceberg REST Catalog** | `-- attach: lake = iceberg_rest` | `ICEBERG_ENDPOINT`, `ICEBERG_WAREHOUSE`, optional `ICEBERG_TOKEN` and `ICEBERG_S3_*` (`ENDPOINT`, `REGION`, `KEY_ID`, `SECRET`, `URL_STYLE`, `USE_SSL`) | Any Iceberg REST catalog (Cloudflare R2 Data Catalog, Lakekeeper, Apache Polaris, Tabular, AWS Glue Iceberg REST), attached read-only. |
+
+Hub OAuth 2.0 integrations that are not paired with a SQL catalog (such as
+the bundled **Moomoo** OpenAPI plugin or custom providers from **Admin →
+Integrations** / `EXUVIA_INTEGRATIONS`) also live in **Data → Connections &
+OAuth**. Connecting an account seals its token per project and exposes it as
+`os.environ["<ENV_VAR>"]` to every node and schedule in the project (see
+[Admin-configured integrations (OAuth 2.0)](#admin-configured-integrations-oauth-20)).
+
+### Live catalog browsing and agent tools
+
+Opening any catalog in **Data → Public data** or **Data → Connections &
+OAuth** drills down live without writing SQL first:
+
+1. **Schemas** — lists namespaces, datasets, or sample Hugging Face repos
+   alongside any parameterized dataset templates.
+2. **Tables** — lists tables and macros inside a schema with format,
+   qualified SQL name and **Copy SQL**. Connector catalogs whose required
+   variables are not set yet still list curated example tables with a direct
+   **Set `<VAR>`** button to **Settings → Environment**.
+3. **Preview** — fetches up to 20 sample rows with column names and DuckDB
+   types, a **Copy SQL** button, a **Bypass storage (`-- store: view`)**
+   switch (on by default), and one-click **Create view node** / **Create SQL
+   node** to add the table to the graph.
+
+The same read-only browser is available over HTTP and to the agent (and MCP
+clients):
+
+- **HTTP API:** `GET /api/catalogs` lists every discovered catalog with its
+  readiness and missing environment variables; `GET /api/catalogs/{id}`
+  returns one catalog's manifest, tables, templates and env status;
+  `GET /api/catalogs/{id}/browse` (`?schema=`, `?table=`, `?limit=20`,
+  clamped 1–100) returns schemas, tables, or a bounded live preview with
+  ready-to-use `sql` (`-- store: view`) and `materialized_sql` snippets.
+  Browsing is strictly read-only and never returns secret values.
+- **Agent and MCP tools:** `list_catalogs` discovers available catalogs and
+  their readiness, `describe_catalog` inspects a catalog's tables, templates,
+  env vars and setup notes, and `browse_catalog` drills into schemas, tables,
+  column types and sample rows before writing a node.
+
+### Bypassing storage for big data
+
+By default (`-- store: parquet`), a SQL node writes every row it returns into
+Exuvia's Parquet store. For large external datasets where copying gigabytes
+into Exuvia makes no sense, add `-- store: view` to the SQL header:
+
+```sql
+-- NYC yellow taxi trips for January 2024, queried live on demand.
+-- attach: open = public_s3
+-- store: view
+select * from open.nyc_taxi.yellow_2024_01
+```
+
+- **Preview sample + full schema.** Running a `-- store: view` node describes
+  the full schema and stores only a **200-row preview sample** in Exuvia so
+  the node's Data tab still shows its columns, types and sample rows (with a
+  banner noting full output is not stored and a `sql · view` badge in the
+  inspector).
+- **Live pushdown to downstream SQL and Python nodes.** When any downstream
+  node runs — on either the local executor or a remote executor — Exuvia
+  expands upstream `-- store: view` nodes transitively in topological order
+  as DuckDB `TEMP VIEW`s, re-attaching their declared catalogs and binding
+  their parameters. Filters, limits, aggregations and column projections push
+  straight into S3, Hugging Face, BigQuery or Iceberg before the downstream
+  node materializes its smaller output:
+
+```sql
+-- Hourly trip totals materialized in Exuvia from the live view above.
+select date_trunc('hour', tpep_pickup_datetime) as pickup_hour,
+       count(*) as trips,
+       avg(fare_amount) as avg_fare
+from nyc_taxi_yellow
+where passenger_count >= 2
+group by 1
+order by 1
+```
+
+```python
+"""Python downstream node reading a -- store: view lazily via DuckDB."""
+import duckdb
+import exuvia
+
+
+@exuvia.node()
+def airport_summary(nyc_taxi_yellow: duckdb.DuckDBPyRelation):
+    return duckdb.sql(
+        "select RatecodeID, count(*) as trips, avg(total_amount) as avg_total "
+        "from nyc_taxi_yellow where RatecodeID in (2, 3) group by 1"
+    )
+```
+
+  Annotate the Python parameter with `duckdb.DuckDBPyRelation` to keep it
+  lazy and push filters down through `duckdb.sql(...)` (other table input
+  annotations in [Nodes](#nodes), as well as default pandas DataFrames, work
+  too and materialize the view when loaded).
+- **Incompatible SQL headers.** Because `-- store: view` does not store the
+  full output, it cannot be combined with `-- partition_by:`, `-- key:`,
+  `-- merge:`, `-- publish:`, `-- runs_on:`, or `-- connection:`.
+
+### Custom catalogs: project JSON, `EXUVIA_CATALOGS` and entry points
+
+Catalogs are secret-free JSON manifests (`schema_version: 1`) discovered in
+this order, where later sources override earlier ones with the same `id`:
+
+1. **Bundled manifests** in `exuvia/catalog_plugins/*.json`.
+2. **Python package entry points** in the `exuvia.catalogs` group (each entry
+   point resolves to a manifest dict, JSON string, `Path` or zero-arg
+   callable returning one).
+3. **Host-wide catalogs** configured in the `EXUVIA_CATALOGS` environment
+   variable as a JSON list of up to 50 manifests.
+4. **Project-local manifests** saved under `catalogs/<id>.json` in the
+   project folder.
+
+To install a declarative catalog into a project from the workbench, click
+**+** next to **Public data** (or **Install catalog** on `#sources`) and
+paste its manifest JSON (`POST /api/catalogs/install`; remove it later with
+**Remove** or `DELETE /api/catalogs/{id}`). Only `kind: "declarative"`
+manifests can be installed into a project through the UI or API;
+`kind: "connector"` catalogs come from bundled plugins, installed Python
+packages or `EXUVIA_CATALOGS`.
+
+```json
+{
+  "schema_version": 1,
+  "id": "acme_open",
+  "name": "Acme Public Parquet",
+  "description": "Quarterly market snapshots on S3.",
+  "kind": "declarative",
+  "auth": "none",
+  "default_alias": "acme",
+  "extensions": ["httpfs"],
+  "secrets": [
+    {
+      "type": "s3",
+      "region": "us-east-1",
+      "scope": "s3://acme-public-data"
+    }
+  ],
+  "tables": [
+    {
+      "schema": "markets",
+      "name": "snapshots",
+      "uri": "s3://acme-public-data/snapshots/*.parquet",
+      "format": "parquet",
+      "options": {"hive_partitioning": true},
+      "description": "Partitioned quarterly snapshots."
+    }
+  ],
+  "templates": [
+    {
+      "schema": "markets",
+      "name": "snapshot_month",
+      "uri_template": "s3://acme-public-data/snapshots/{year_month}.parquet",
+      "params": {"year_month": "2026-01"},
+      "format": "parquet",
+      "description": "Single month snapshot: acme.markets.snapshot_month('2026-02')."
+    }
+  ],
+  "setup_notes": "Attach with `-- attach: acme = acme_open`."
+}
+```
+
+Manifests never hold credentials. Authenticated declarative catalogs set
+`"auth": "env"` (or `"oauth"`), list their required variables in `env_vars`,
+and reference those variable names inside `secrets` (`type` of `s3`, `gcs`,
+`r2`, `huggingface` or `http`, with `token_env`, `key_id_env` and
+`secret_env` resolved from the run's environment). Supported table formats
+are `parquet`, `csv`, `json` and `iceberg`, with optional DuckDB reader
+`options` (`hive_partitioning`, `union_by_name`, `filename`,
+`binary_as_string`, `ignore_errors`, `header`, `delim`, `compression`).
+
 ## Attach: other databases in a SQL node
 
 A SQL node reads more than other nodes' outputs: anything DuckDB can
@@ -926,39 +1134,25 @@ class MinioLake(Connector):
 CONNECTOR = MinioLake()
 ```
 
-- **Data catalog plugins**, for common public and cloud catalogs without
-  hand-wiring URLs or DuckDB secrets: bundled plugins work out of the box
-  with `-- attach: open = public_s3` (zero-auth public S3 and HTTPS
-  Parquet datasets, with lazy view binding so unreferenced tables incur zero
-  network calls), `-- attach: hf = huggingface` (Hugging Face Hub `hf://`
-  Parquet/CSV/JSONL macros, optional `HF_TOKEN`),
-  `-- attach: bq = bigquery_public` (Google Cloud `bigquery-public-data` via
-  DuckDB's BigQuery extension with `BIGQUERY_BILLING_PROJECT` and either the
-  bundled `bigquery` OAuth plugin or ADC, plus dry-run byte caps in
-  `exuvia.connectors.bigquery.query`), and `-- attach: lake = iceberg_rest`
-  (any Iceberg REST catalog). Browse schemas, tables, columns, and bounded
-  live previews in **Data → Public data** and **Data → Connections & OAuth**
-  (or via `GET /api/catalogs/{id}/browse` and `browse_catalog`), add
-  project-local declarative catalogs under `catalogs/<id>.json` (or install
-  from a manifest JSON in **Data → Public data**), set `EXUVIA_CATALOGS` for
-  host-wide catalogs, or ship `exuvia.catalogs` Python package entry points.
-- **Bypassing storage for big data (`-- store: view`).** By default, a SQL
-  node stores all rows it returns as Parquet. For large external catalog
-  tables where copying gigabytes into Exuvia makes no sense, add
-  `-- store: view` to the SQL header: running the node saves only a 200-row
-  preview sample and its schema for the Data tab, while downstream SQL (and
-  lazy `duckdb.DuckDBPyRelation` Python) nodes expand it as a DuckDB
-  `TEMP VIEW` and push filters and column projections directly into S3,
-  Hugging Face, BigQuery, or Iceberg before materializing smaller downstream
-  outputs.
+- **Data catalog plugins.** Bundled and custom catalogs (`public_s3`,
+  `huggingface`, `bigquery_public`, `iceberg_rest`, project `catalogs/*.json`,
+  `EXUVIA_CATALOGS` and `exuvia.catalogs` entry points) attach by name the
+  same way and can be browsed live in **Data → Public data** and **Data →
+  Connections & OAuth**; see
+  [Data sources](#data-sources-public-catalogs-oauth-and-live-views).
+- **Bypassing storage for big data (`-- store: view`).** To avoid copying
+  large external tables into Exuvia's Parquet store, add `-- store: view` to
+  the SQL header so Exuvia keeps a 200-row preview sample and pushes
+  downstream filters and column projections directly into the attached
+  source; see [Bypassing storage for big data](#bypassing-storage-for-big-data).
 
 A node stores what it reads from an attached database like any other
-output, so the nodes below it, the Data tab and views read the stored rows,
-never the database. Data there can change without the node knowing: give
-the node a `schedule` or `live=<seconds>` to read it again. `ATTACH`
-statements before the node's query work too, but the header adds read-only
-by default, secrets and connectors. Python nodes attach with DuckDB
-themselves.
+output (unless it sets `-- store: view`), so the nodes below it, the Data
+tab and views read the stored rows, never the database. Data there can
+change without the node knowing: give the node a `schedule` or
+`live=<seconds>` to read it again. `ATTACH` statements before the node's
+query work too, but the header adds read-only by default, secrets and
+connectors. Python nodes attach with DuckDB themselves.
 
 ## Push nodes: data from someone's desktop
 
@@ -3162,7 +3356,10 @@ the files rather than a table format with a catalog (Iceberg, Delta). To
 keep a table in a lake or warehouse up to date from a node, publish to it
 (see [Publishing](#publishing-a-nodes-output-in-a-lake-or-warehouse)).
 Nothing is ever removed to save space, so a node that runs often grows;
-Storage shows by how much.
+Storage shows by how much. For large external catalog reads that should not
+be copied into Exuvia's Parquet store, add `-- store: view` to a SQL node to
+save only a 200-row preview sample and push downstream filters straight to
+the source (see [Bypassing storage for big data](#bypassing-storage-for-big-data)).
 
 ## Records: SQLite, Postgres, or your own adapter
 
@@ -4526,10 +4723,13 @@ Public data catalogs) and let project nodes fetch data on their behalf:
   `config.spec_url`, `config.setup_notes`, `config.packages`, and an optional
   RFC 7591 `config.registration_url`). When `config.registration_url` is set and
   no `client_id` is supplied, Exuvia automatically registers an OAuth client for
-  the hub's callback URL on install. Exuvia bundles a read-only **Moomoo**
-  OpenAPI plugin (`exuvia/plugins/moomoo.json`, OAuth 2.1 + PKCE with automatic
-  RFC 7591 registration, `MOOMOO_ACCESS_TOKEN` + `MOOMOO_API`) and discovers
-  third-party Python packages exposing `exuvia.integrations` (manifests) or
+  the hub's callback URL on install. Exuvia bundles read-only **Moomoo**
+  (`exuvia/plugins/moomoo.json`, OAuth 2.1 + PKCE with automatic RFC 7591
+  registration, `MOOMOO_ACCESS_TOKEN` + `MOOMOO_API`) and **Google BigQuery**
+  (`exuvia/plugins/bigquery.json`, OAuth 2.0 + PKCE, `BIGQUERY_ACCESS_TOKEN`,
+  paired with `bigquery_public` in **Data → Connections & OAuth**) plugins,
+  and discovers third-party Python packages exposing `exuvia.integrations`
+  (manifests), `exuvia.catalogs` (data catalog manifests), or
   `exuvia.connectors` (SQL `-- attach:` connectors) entry points.
 - **Host-provided integrations (`EXUVIA_INTEGRATIONS`):** A host app running
   Exuvia hubs for its users can also declare OAuth 2.0 integrations in the
@@ -4688,6 +4888,7 @@ empty file, stops exuvia with an error.
 | `EXUVIA_ACTIONS` | — | JSON list of the hosting app's links on each project (`label`, `url` with `{project}` and `{params}`, `description`, optional `handoff` for user-confirmed project identity handoffs in hub mode) |
 | `EXUVIA_INTEGRATIONS` | — | JSON list of host-provided OAuth 2.0 integrations (`id`, `name`, `env_var`, `config`, optional `description`, `client_secret` with `${EXUVIA_*}` expansion) available in every project's **Data → Connections & OAuth** |
 | `EXUVIA_PLUGINS` | — | JSON list of host-supplied installable integration plugin manifests (`schema_version: 1`) shown in **Admin → Integrations → Install plugin** (overrides bundled or entry-point plugins with the same `id`, e.g. to route endpoints through a host egress gateway) |
+| `EXUVIA_CATALOGS` | — | JSON list of host-wide data catalog plugin manifests (`schema_version: 1`, up to 50) shown in every project's **Data → Public data** or **Data → Connections & OAuth** (overrides bundled and `exuvia.catalogs` entry-point catalogs with the same `id`; see [Data sources](#data-sources-public-catalogs-oauth-and-live-views)) |
 | `EXUVIA_RUN_IDENTITY_AUDIENCES` | off | comma-separated audiences for opt-in ES256-signed per-attempt run identity assertions (`exuvia.identity_token(audience)`); see "Connecting external services" above |
 | `EXUVIA_RUN_IDENTITY_ISSUER` / `EXUVIA_RUN_IDENTITY_TTL` | `EXUVIA_PUBLIC_URL` or `exuvia` / `300` | JWT `iss` claim and lifetime in seconds (1–3600) for run identity assertions |
 | `EXUVIA_RUN_IDENTITY_KEY` / `EXUVIA_RUN_IDENTITY_KEY_FILE` | `.exuvia/run-identity.pem` | ECDSA P-256 PEM private key(s) used to sign run identity assertions (first signs, all public keys published in `/.well-known/jwks.json`) |
@@ -6270,6 +6471,9 @@ headlessly or iframe the UI:
 | `POST /api/nodes/{name}/filter` | the SQL condition that keeps the rows `prompt` describes of a table output (`{prompt, part, params}`; `part` picks one output of a node with several): `{"where": ...}`, written by the configured model from the table's columns, first rows and the values of its text columns that have few, and checked against the table (asked once more with DuckDB's error when it does not run). Filter with it in `POST /api/query`: `select * from <node> where (<where>)`. 400 with no model configured, 422 when the request is not a filter or the condition does not run, 502 when the model fails or takes over a minute. For editors |
 | `POST /api/query` | DuckDB SQL over all outputs (`{sql, limit, offset, params}`): JSON rows, or an Arrow stream (see "Binary data"). JSON holds 500 rows unless `limit` says otherwise, 5,000 at most, and says how it was cut: `limit` (the rows it was cut to) and `truncated` (more rows follow), with a `note` naming `/api/query/export` when they do. `offset` skips rows first, to read a result a page at a time; each page runs the query again, so give it an order that leaves no ties, and for the whole result use `/api/query/export`. It cannot open other files or the network (see "Execution model") |
 | `GET /api/sql/tables`, `GET /api/sql/dictionary` | what the SQL editors complete: the tables `/api/query` reads (`?params=` JSON) with their columns, and DuckDB's functions (signatures and documentation), keywords and types |
+| `GET /api/catalogs`, `GET /api/catalogs/{id}` | discovered data catalog plugins (bundled, `exuvia.catalogs` entry points, `EXUVIA_CATALOGS`, project `catalogs/*.json`) with readiness, missing env vars and attach snippets (see [Data sources](#data-sources-public-catalogs-oauth-and-live-views)) |
+| `GET /api/catalogs/{id}/browse` | strictly read-only live catalog explorer (`?schema=`, `?table=`, `?limit=20`, max 100): lists schemas, tables, or a bounded preview with column types, sample rows and `-- store: view` / materialized SQL snippets |
+| `POST /api/catalogs/install`, `DELETE /api/catalogs/{id}` | install (`{"manifest": {...}}`) or remove a project-local declarative JSON catalog under `catalogs/<id>.json` (for editors) |
 | `POST /api/query/export` | the whole result of `{sql, params, format, filename}` as a file to save, in `csv`, `xlsx`, `parquet` or `json` |
 | `POST /api/nodes/{name}/schedule` | set, clear, pause or resume a schedule |
 | `POST /api/schedule/tick` | evaluate schedules now (for external schedulers) |

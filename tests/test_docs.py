@@ -93,6 +93,8 @@ def test_questions_about_recent_features_find_their_section():
         ("push several nodes", "Push nodes"),
         ("app hostname", "Apps at addresses of their own"),
         ("who gets the test email", "Email: reports"),
+        ("bypass storage big data store view", "Bypassing storage for big data"),
+        ("browse_catalog huggingface public_s3", "Data sources:"),
     ):
         ok, text = docs.tool({"query": query})
         first = re.findall(r"^## (.+)$", text, flags=re.MULTILINE)[0]

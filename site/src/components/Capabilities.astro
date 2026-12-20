@@ -20,7 +20,14 @@ const items: { cat: Category; catLabel: string; title: string; href: string; bod
     catLabel: "Pipelines & SQL",
     title: "SQL across every table",
     href: "/docs/nodes/",
-    body: "The <strong>Data</strong> tab lists every table the graph builds, with lineage, Parquet column stats, saved DuckDB queries, and one-click promotion to a node.",
+    body: "The <strong>Data</strong> tab brings together every table the graph builds, external data catalogs, OAuth connections, and saved DuckDB queries you can promote to a node.",
+  },
+  {
+    cat: "pipelines",
+    catLabel: "Pipelines & SQL",
+    title: "Data catalogs and live views",
+    href: "/docs/data-sources/",
+    body: "Browse Public S3, Hugging Face, BigQuery and Iceberg REST catalogs live in <strong>Data</strong>, then add <code>-- store: view</code> to push filters straight to the source without copying gigabytes.",
   },
   {
     cat: "pipelines",
