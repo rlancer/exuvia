@@ -427,6 +427,12 @@ const PAGE_VIDEOS: Record<string, PageVideo[]> = {
   views: [
     { video: "views", caption: "The agent writes a view, it is edited by hand, reads a live node and opens as an app." },
   ],
+  documents: [
+    { video: "project-docs", caption: "A project README and working plan kept beside the graph, with live links into nodes and views, versions, and the agent's document tools." },
+  ],
+  timeline: [
+    { video: "timeline", caption: "Nodes post Markdown findings with exuvia.post, each with a view pinned to the exact outputs of that run." },
+  ],
   "run-parameters": [
     { video: "schedules", caption: "A schedule, a partitioned node, run parameters and replaying a range of dates." },
   ],
@@ -442,6 +448,7 @@ const PAGE_VIDEOS: Record<string, PageVideo[]> = {
   hub: [
     { video: "deploy-hub", caption: "Deploy a hub with Docker Compose." },
     { video: "team", caption: "Share projects, groups and the admin pages." },
+    { video: "fork", caption: "Make a copy of a project, and export or import across hubs." },
     { video: "data-api", caption: "Read its data from your own apps." },
   ],
   "http-api": [
@@ -556,7 +563,7 @@ function videoParagraph(slug: string, raw: string, inline: (text: string) => str
   if (!videos.every((v) => v)) return null;
   const small = videos.length > 1;
   const figures = videos.map((v) => videoFigure(slug, v![2], inline(v![3]), small)).join("");
-  const grid = slug === "videos" ? " video-grid" : "";
+  const grid = slug === "videos" || videos.length >= 4 ? " video-grid" : "";
   return small ? `<div class="video-row${grid}">\n${figures}</div>\n` : figures;
 }
 
