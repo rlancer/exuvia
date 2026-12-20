@@ -87,13 +87,13 @@ export function EnvChangeBanner(props: {
 }
 
 /** The form: a new variable (`editing` null) or a change to `editing`. */
-type Draft = { name: string; value: string; secret: boolean; editing: EnvVar | null };
-const EMPTY: Draft = { name: "", value: "", secret: true, editing: null };
+type Draft = { name: string; value: string; secret: boolean; locked: boolean; editing: EnvVar | null };
+const EMPTY: Draft = { name: "", value: "", secret: true, locked: false, editing: null };
 
 /** Where an editor's variables live: a project's (`api`) or a hub group's. */
 export type EnvClient = {
   load: () => Promise<EnvState>;
-  set: (name: string, b: { value?: string; secret: boolean }) => Promise<EnvState>;
+  set: (name: string, b: { value?: string; secret: boolean; locked?: boolean }) => Promise<EnvState>;
   remove: (name: string) => Promise<EnvState>;
   dismiss?: (name: string) => Promise<EnvState>;
   /** Approve or decline a proposed change to a plain variable (a project's: request_env). */
@@ -252,6 +252,15 @@ function ValueCell(props: { v: EnvVar }) {
     <Text type="supporting" color="secondary">
       Secret, hidden
     </Text>
+  ) : v.locked ? (
+    <VStack gap={0}>
+      <Text type="code" maxLines={1} xstyle={styles.code}>
+        {v.value}
+      </Text>
+      <Text type="supporting" color="secondary" maxLines={1}>
+        Manual only
+      </Text>
+    </VStack>
   ) : (
     <Text type="code" maxLines={1} xstyle={styles.code}>
       {v.value}
@@ -319,7 +328,7 @@ export function EnvEditor(props: {
       .then((s) => {
         setState(s);
         const v = initialName ? s.variables.find((x) => x.name === initialName) : undefined;
-        if (v) setDraft({ name: v.name, value: v.secret ? "" : (v.value ?? ""), secret: v.secret, editing: v });
+        if (v) setDraft({ name: v.name, value: v.secret ? "" : (v.value ?? ""), secret: v.secret, locked: Boolean(v.locked), editing: v });
         else if (initialName) setDraft({ ...EMPTY, name: initialName });
       })
       .catch((e: Error) => setErr(e.message));
@@ -352,7 +361,10 @@ export function EnvEditor(props: {
 
   const save = async () => {
     if (!canSave) return;
-    if (await act("save", () => client.set(name, { value: draft.value, secret: draft.secret }))) reset();
+    const body = client.approve
+      ? { value: draft.value, secret: draft.secret, locked: draft.secret ? false : draft.locked }
+      : { value: draft.value, secret: draft.secret };
+    if (await act("save", () => client.set(name, body))) reset();
   };
 
   const columns: TableColumn<EnvVar>[] = [
@@ -398,7 +410,7 @@ export function EnvEditor(props: {
             onClick={() => {
               setErr(null);
               setFile(null);
-              setDraft({ name: v.name, value: v.secret ? "" : (v.value ?? ""), secret: v.secret, editing: v });
+              setDraft({ name: v.name, value: v.secret ? "" : (v.value ?? ""), secret: v.secret, locked: Boolean(v.locked), editing: v });
             }}
           />
           <IconButton
@@ -522,8 +534,16 @@ export function EnvEditor(props: {
             label="Secret"
             description="Never shown again once saved, to you, other people or the agent, and masked as *** in run logs."
             value={draft.secret}
-            onChange={(secret) => setDraft((d) => ({ ...d, secret }))}
+            onChange={(secret) => setDraft((d) => ({ ...d, secret, locked: secret ? false : d.locked }))}
           />
+          {client.approve && !draft.secret && (
+            <CheckboxInput
+              label="Don't let agents propose changes"
+              description="Refuse request_env for this variable so only a person can change it here."
+              value={draft.locked}
+              onChange={(locked) => setDraft((d) => ({ ...d, locked }))}
+            />
+          )}
           {err && (
             <Banner status="error" title={err} />
           )}

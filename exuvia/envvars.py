@@ -118,6 +118,7 @@ def public(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
             "secret": bool(r["secret"]),
             "value": None if r["secret"] else r["value"],
             "readable": r.get("readable", True),
+            "locked": False if r["secret"] else bool(r.get("locked")),
             "updated_at": r.get("updated_at"),
             "updated_by": r.get("updated_by"),
         }
@@ -319,11 +320,14 @@ class Env:
             self.store.reseal_env_var(r["name"], r["value"], self.keyring.seal(value))
         return stuck
 
-    def set(self, name: str, value: str | None, secret: bool, by: str | None = None) -> None:
+    def set(
+        self, name: str, value: str | None, secret: bool, by: str | None = None, locked: bool | None = None
+    ) -> None:
         """Add or change a variable. ``value=None`` keeps the saved value, to
-        make a plain variable secret; a secret never becomes plain without a
-        new value, which would show the old one. Values are normalized and
-        secrets encrypted before they are saved."""
+        make a plain variable secret or toggle ``locked``; a secret never
+        becomes plain without a new value, which would show the old one.
+        ``locked=None`` keeps an existing plain variable's lock state. Values
+        are normalized and secrets encrypted before they are saved."""
         check_name(name)
         rows = {r["name"]: r for r in self.rows()}
         old = rows.get(name)
@@ -338,7 +342,13 @@ class Env:
         value = normalize(check_value(value))
         if old is None and len(rows) >= MAX_VARIABLES:
             raise EnvError(f"A project has at most {MAX_VARIABLES} variables.")
-        self.store.set_env_var(name, self.keyring.seal(value) if secret else value, secret, by)
+        if secret:
+            new_locked = False
+        elif locked is None:
+            new_locked = bool(old.get("locked")) if old is not None and not old["secret"] else False
+        else:
+            new_locked = bool(locked)
+        self.store.set_env_var(name, self.keyring.seal(value) if secret else value, secret, by, locked=new_locked)
 
     def delete(self, name: str) -> bool:
         return self.store.delete_env_var(name)

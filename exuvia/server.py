@@ -64,7 +64,7 @@ from .groups import open_groups
 from .http_util import static_file, NO_CACHE, UIAssets, gzip_file
 from .sharing import at_least, open_sharing
 from .users import open_users
-from .workspace import SCHEDULER, Workspace
+from .workspace import Workspace, scheduler_mode
 
 STATIC = Path(__file__).parent / "static"
 
@@ -316,9 +316,12 @@ def create_app(root: str | Path) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         await ws.start()
-        async with mcp.running():
-            yield
-        await ws.stop()
+        try:
+            async with mcp.running():
+                yield
+        finally:
+            await ws.stop()
+            ws.store.close()
 
     app = FastAPI(title="exuvia", lifespan=lifespan)
     # One project: the user list lives in its database (or the shared one).
@@ -510,7 +513,7 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
         hub.backup.start()
         if hub.mirrors is not None:
             hub.mirrors.start()
-        if SCHEDULER == "internal":
+        if scheduler_mode() == "internal":
             # Each workspace runs its own schedule loop, so every project
             # with a schedule is loaded, in the background; the others, and
             # all of them with an external scheduler, load on first use.

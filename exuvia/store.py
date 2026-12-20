@@ -163,6 +163,7 @@ TABLES = {
     secret integer not null default 1,   -- 1: never shown again once saved, and hidden in run logs
     updated_at double precision not null,
     updated_by text,           -- the signed-in person who last set it, by name (see auth.py)
+    locked integer not null default 0,   -- 1: agents may not propose changes via request_env (#609)
     primary key (project, name)
 )""",
     # A partitioned node's output (partitioned.py), one manifest version per
@@ -533,9 +534,17 @@ def _runs_add_restricted_to_user(db: Database) -> None:
         db.query("alter table runs add column restricted_to_user text")
 
 
+def _env_vars_add_locked(db: Database) -> None:
+    """Step 11: per-variable lock stopping agents from proposing changes via request_env (#609)."""
+    cols = db.columns("env_vars")
+    if cols and "locked" not in cols:
+        db.query("alter table env_vars add column locked integer not null default 0")
+
+
 STEPS: tuple[Migration, ...] = (
     _baseline, _add_posts, _runs_add_emails, _add_indexes, _runs_add_cascade_from, _add_state_and_publishing,
     _agent_sessions_add_seen, _stored_artifacts_metadata, _add_schedule_authorizations, _runs_add_restricted_to_user,
+    _env_vars_add_locked,
 )
 
 
@@ -1585,17 +1594,20 @@ class Store:
     def env_vars(self) -> list[dict[str, Any]]:
         """Every variable, by name, with its value: for runs, never for clients."""
         rows = self._q(
-            "select name, value, secret, updated_at, updated_by from env_vars where project=? order by name",
+            "select name, value, secret, locked, updated_at, updated_by from env_vars where project=? order by name",
             (self.scope,),
         )
-        return [{**r, "secret": bool(r["secret"])} for r in rows]
+        return [{**r, "secret": bool(r["secret"]), "locked": bool(r.get("locked"))} for r in rows]
 
-    def set_env_var(self, name: str, value: str, secret: bool, updated_by: str | None = None) -> None:
+    def set_env_var(
+        self, name: str, value: str, secret: bool, updated_by: str | None = None, locked: bool = False
+    ) -> None:
         self._q(
-            "insert into env_vars (project, name, value, secret, updated_at, updated_by) values (?,?,?,?,?,?) "
+            "insert into env_vars (project, name, value, secret, locked, updated_at, updated_by) "
+            "values (?,?,?,?,?,?,?) "
             "on conflict (project, name) do update set value=excluded.value, secret=excluded.secret, "
-            "updated_at=excluded.updated_at, updated_by=excluded.updated_by",
-            (self.scope, name, value, int(secret), time.time(), updated_by),
+            "locked=excluded.locked, updated_at=excluded.updated_at, updated_by=excluded.updated_by",
+            (self.scope, name, value, int(secret), int(locked), time.time(), updated_by),
         )
 
     def reseal_env_var(self, name: str, old: str, new: str) -> None:

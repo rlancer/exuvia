@@ -464,7 +464,9 @@ class GroupVars:
     def env_vars(self) -> list[dict[str, Any]]:
         return self.store.env_rows(self.gid)
 
-    def set_env_var(self, name: str, value: str, secret: bool, updated_by: str | None = None) -> None:
+    def set_env_var(
+        self, name: str, value: str, secret: bool, updated_by: str | None = None, locked: bool = False
+    ) -> None:
         s = self.store
         s._q(
             "insert into project_group_env (scope, group_id, name, value, secret, updated_at, updated_by) "
@@ -495,7 +497,9 @@ class HubVars:
     def env_vars(self) -> list[dict[str, Any]]:
         return self.store.hub_env_rows()
 
-    def set_env_var(self, name: str, value: str, secret: bool, updated_by: str | None = None) -> None:
+    def set_env_var(
+        self, name: str, value: str, secret: bool, updated_by: str | None = None, locked: bool = False
+    ) -> None:
         s = self.store
         s._q(
             "insert into hub_env (scope, name, value, secret, updated_at, updated_by) values (?,?,?,?,?,?) "

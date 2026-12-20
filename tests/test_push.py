@@ -204,6 +204,50 @@ def test_an_unreadable_push_is_not_told_the_servers_path_on_windows(tmp_path, mo
     assert "'the pushed file'" in str(e.value) and "srv" not in str(e.value)
 
 
+def test_save_pushed_releases_parquet_file_handle_immediately(tmp_path):
+    """Both valid and malformed Parquet uploads must close their OS file handle
+    before save_pushed returns so Windows can unlink the temp file (#540)."""
+    import gc
+    import os
+    from pathlib import Path
+
+    def open_fds_for(path: Path) -> list[str]:
+        proc_fd = Path("/proc/self/fd")
+        if not proc_fd.is_dir():
+            return []
+        target = os.path.realpath(path)
+        found = []
+        for entry in proc_fd.iterdir():
+            try:
+                if os.path.realpath(entry) == target:
+                    found.append(entry.name)
+            except OSError:
+                pass
+        return found
+
+    out_dir = tmp_path / "out"
+    bad = tmp_path / "push-bad.parquet"
+    bad.write_bytes(b"junk")
+    good = tmp_path / "push-good.parquet"
+    pd.DataFrame({"x": [1, 2]}).to_parquet(good, index=False)
+
+    was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        with pytest.raises(UnreadablePush):
+            save_pushed(bad, "parquet", out_dir)
+        assert open_fds_for(bad) == []
+        bad.unlink()
+
+        save_pushed(good, "parquet", out_dir)
+        assert open_fds_for(good) == []
+        good.unlink()
+    finally:
+        if was_enabled:
+            gc.enable()
+
+
+
 def test_the_agent_is_told_a_push_node_is_pushed_not_run(tmp_path):
     graph(tmp_path)
     with TestClient(create_app(tmp_path)) as client:

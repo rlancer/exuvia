@@ -682,6 +682,7 @@ def main() -> None:
     p = sub.add_parser("secrets-key", help="print a new key for EXUVIA_SECRETS_KEY (encrypts the projects' secrets)")
     p.set_defaults(fn=cmd_secrets_key)
 
+    _safe_stdio()
     args = ap.parse_args()
     try:
         if args.cmd != "setup":
@@ -693,6 +694,18 @@ def main() -> None:
             _json_error(e.code)  # `mirror --json` answers in JSON, a bad setting too
         raise
     args.fn(args)
+
+
+def _safe_stdio() -> None:
+    """Keep CLI output from crashing with UnicodeEncodeError when stdout or
+    stderr uses a legacy non-UTF-8 code page (e.g. piped Windows cp1252; #559)."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure) and getattr(stream, "errors", None) == "strict":
+            try:
+                reconfigure(errors="replace")
+            except (OSError, ValueError):
+                pass
 
 
 if __name__ == "__main__":

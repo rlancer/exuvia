@@ -40,9 +40,11 @@ class FileWrite(BaseModel):
 
 
 class EnvVarReq(BaseModel):
-    # None keeps the saved value (making a plain variable secret).
+    # None keeps the saved value (making a plain variable secret, or toggling locked).
     value: str | None = None
     secret: bool = True
+    # None keeps the saved lock state on an existing plain variable (false for a new one).
+    locked: bool | None = None
 
 
 class EnvChangeApprove(BaseModel):

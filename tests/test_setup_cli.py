@@ -19,14 +19,15 @@ def setup_cli(*args, env=None, stdin=None, cwd=None, home=None):
         full["USERPROFILE"] = str(home)
     if env:
         full.update(env)
+    kw = {"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}
     return subprocess.run(
         [sys.executable, "-m", "exuvia.cli", "setup", "antigravity", *args],
         capture_output=True,
         text=True,
         env=full,
-        input=stdin,
         cwd=cwd,
         timeout=60,
+        **kw,
     )
 
 
@@ -281,13 +282,20 @@ def test_setup_antigravity_validation_errors(tmp_path):
     assert bad.read_text(encoding="utf-8") == "{not valid json"
 
 
-def claude_cli(*args, env=None, cwd=None):
+def claude_cli(*args, env=None, cwd=None, umask=-1):
     full = {k: v for k, v in os.environ.items() if k not in ("EXUVIA_URL", "EXUVIA_API_TOKEN", "EXUVIA_API_TOKEN_FILE")}
     full.update(env or {})
+    kw = {"umask": umask} if os.name != "nt" and umask >= 0 else {}
     return subprocess.run(
         [sys.executable, "-m", "exuvia.cli", "setup", "claude", *args],
-        capture_output=True, text=True, env=full, cwd=cwd, timeout=60,
+        capture_output=True, text=True, env=full, cwd=cwd, stdin=subprocess.DEVNULL, timeout=60, **kw,
     )
+
+
+def _current_umask() -> int:
+    mask = os.umask(0)
+    os.umask(mask)
+    return mask
 
 
 def test_setup_claude_cloud_writes_mcp_json_with_env_token(tmp_path):
@@ -310,7 +318,11 @@ def test_setup_claude_cloud_writes_mcp_json_with_env_token(tmp_path):
         "headers": {"Authorization": "Bearer ${EXUVIA_API_TOKEN:-}"},
     }
     if os.name != "nt":
-        assert stat.S_IMODE((repo / ".mcp.json").stat().st_mode) & 0o044  # readable like any committed file
+        assert stat.S_IMODE((repo / ".mcp.json").stat().st_mode) == (0o666 & ~_current_umask())
+        # Under a normal umask (0022), .mcp.json is not restricted to 0600 like secret configs (#618).
+        r_mode = claude_cli("--cloud", "--url", "https://exuvia.dunderquest.com/p/ops", cwd=repo, umask=0o022)
+        assert r_mode.returncode == 0, r_mode.stderr
+        assert stat.S_IMODE((repo / ".mcp.json").stat().st_mode) & 0o044
     assert "Added MCP server 'exuvia'" in r.stdout
     assert "choose Edit" in r.stdout and "EXUVIA_API_TOKEN=<that exv_... token>" in r.stdout
     assert "Start a new session" in r.stdout and "Claude Code cloud" in r.stdout

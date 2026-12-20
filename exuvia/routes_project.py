@@ -20,7 +20,7 @@ from .packages import PackagesError
 from .project import NODE_NAME, PARAM_TYPES, _hash as project_hash, coerce_param
 from .routes_base import Ctx, EnvChangeApprove, EnvVarReq, FileWrite, _need
 from .store import clean_origin
-from .workspace import SCHEDULER, Workspace
+from .workspace import Workspace, scheduler_mode
 
 
 class NodeWrite(BaseModel):
@@ -129,7 +129,7 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
             "model": ctx.agent.label,
             "project": ctx.ws.project.name,
             "executor": type(ctx.ws.executor).__name__,
-            "scheduler": SCHEDULER,
+            "scheduler": scheduler_mode(),
             "version": __version__,
         }
 
@@ -249,7 +249,7 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
     @r.put("/env/{name}")
     def env_put(name: str, body: EnvVarReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         try:
-            ctx.ws.set_env_var(name, body.value, body.secret)
+            ctx.ws.set_env_var(name, body.value, body.secret, locked=body.locked)
         except EnvError as e:
             raise HTTPException(400, str(e)) from e
         return ctx.ws.env_state()

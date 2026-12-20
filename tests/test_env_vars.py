@@ -528,3 +528,42 @@ def test_a_proposed_change_is_approved_or_declined_over_the_api(tmp_path):
         assert state["changes"] == [] and state["variables"][0]["value"] == "true"
         asked = c.post("/api/tools/request_env", json={"name": "AUTO_PUBLISH_ENABLED", "value": "false", "reason": "stop"}).json()
         assert json.loads(asked["text"])["status"] == "declined"
+
+
+def test_locked_gate_variable_refuses_request_env_and_clears_pending_proposals(tmp_path):
+    """#609: a project editor can lock a plain gate variable in the store so
+    request_env refuses it and any pending proposal is dropped."""
+    with TestClient(create_app(tmp_path)) as c:
+        st = c.put("/api/env/AUTO_PUBLISH_ENABLED", json={"value": "false", "secret": False, "locked": True}).json()
+        assert st["variables"][0]["locked"] is True
+
+        # list_env tells the agent the variable is locked.
+        listed = json.loads(c.post("/api/tools/list_env", json={}).json()["text"])
+        assert listed["variables"][0]["locked"] is True
+
+        # request_env is refused, even if proposing the current value, and creates no proposal.
+        for val in ("true", "false"):
+            asked = c.post("/api/tools/request_env", json={"name": "AUTO_PUBLISH_ENABLED", "value": val, "reason": "go"}).json()
+            assert not asked["ok"]
+            assert "by hand" in asked["text"]
+        assert c.get("/api/env").json()["changes"] == []
+
+        # Changing the value without passing `locked` preserves the lock.
+        st2 = c.put("/api/env/AUTO_PUBLISH_ENABLED", json={"value": "true", "secret": False}).json()
+        assert (st2["variables"][0]["value"], st2["variables"][0]["locked"]) == ("true", True)
+
+        # Unlocking (with value omitted) keeps the saved value and allows proposals again.
+        st3 = c.put("/api/env/AUTO_PUBLISH_ENABLED", json={"secret": False, "locked": False}).json()
+        assert (st3["variables"][0]["value"], st3["variables"][0]["locked"]) == ("true", False)
+        asked = c.post("/api/tools/request_env", json={"name": "AUTO_PUBLISH_ENABLED", "value": "false", "reason": "pause"}).json()
+        assert asked["ok"] and json.loads(asked["text"])["status"] == "pending"
+        assert len(c.get("/api/env").json()["changes"]) == 1
+
+        # Locking a variable with a pending proposal drops the proposal and refuses approval.
+        st4 = c.put("/api/env/AUTO_PUBLISH_ENABLED", json={"secret": False, "locked": True}).json()
+        assert st4["changes"] == [] and st4["variables"][0]["locked"] is True
+        assert c.post("/api/env/changes/AUTO_PUBLISH_ENABLED", json={"value": "false"}).status_code == 404
+        # Making it secret clears locked.
+        st5 = c.put("/api/env/AUTO_PUBLISH_ENABLED", json={"secret": True}).json()
+        assert (st5["variables"][0]["secret"], st5["variables"][0]["locked"]) == (True, False)
+

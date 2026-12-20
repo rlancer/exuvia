@@ -362,3 +362,20 @@ def test_multi_output_parts_counted_in_local_storage(tmp_path):
         assert node_row["local_bytes"] == expected_bytes
         assert node_row["durable_bytes"] == expected_bytes
 
+
+def test_single_project_app_closes_store_on_lifespan_exit():
+    """Single-project app lifespan must close the SQLite store on exit so
+    exuvia.db is not held open on Windows (#561)."""
+    import sqlite3
+    import tempfile
+
+    import pytest
+
+    with tempfile.TemporaryDirectory() as root:
+        app = create_app(root)
+        with TestClient(app) as client:
+            assert client.get("/api/project").status_code == 200
+        with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+            app.state.ws.store.db.query("select 1")
+
+
