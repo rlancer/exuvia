@@ -115,11 +115,18 @@ const PAGES: PageSpec[] = [
     summary: "A cursor, a short work queue or when each item was last fetched, kept by exuvia.state() and saved only when the run succeeds.",
   },
   {
+    slug: "data-sources",
+    group: "Connecting data",
+    source: { heading: "Data sources: public catalogs, OAuth and live views" },
+    title: "Data sources",
+    summary: "Browse Public S3, Hugging Face, BigQuery, Iceberg REST and OAuth accounts in Data, install custom JSON catalogs, and bypass storage on big tables with -- store: view.",
+  },
+  {
     slug: "attach",
     group: "Connecting data",
     source: { heading: "Attach: other databases in a SQL node" },
     title: "Attach",
-    summary: "A SQL node reads Postgres, MySQL, SQLite, DuckDB files, Iceberg and DuckLake catalogs, or anything else DuckDB attaches, read-only and with secrets kept out of the file.",
+    summary: "A SQL node reads Postgres, MySQL, SQLite, DuckDB files, Iceberg and DuckLake catalogs, or custom Python connectors, read-only and with secrets kept out of the file.",
   },
   {
     slug: "push-nodes",
@@ -288,8 +295,8 @@ const FIGURES: Record<string, Figure[]> = {
     {
       shot: "data-tab",
       after: "**Data**, in the project's bar",
-      alt: "The project's Data tab: the example's six tables down the left with their row counts, a query named Volatility by sector under them, and on the right that query, averaging 20-day volatility by sector and date over rolling_vol and universe, with its rows under it.",
-      caption: "The Data tab. Every table the graph builds, and a query of your own over them.",
+      alt: "The project's Data tab: the example's six tables, Public data and Connections & OAuth catalogs, and a query named Volatility by sector down the left, and on the right that query averaging 20-day volatility by sector and date over rolling_vol and universe with its rows under it.",
+      caption: "The Data tab. Every table the graph builds, external data sources, and a query of your own over local tables.",
     },
     {
       shot: "data-table",
@@ -302,6 +309,14 @@ const FIGURES: Record<string, Figure[]> = {
       after: "The workbench's side panel has four tabs",
       alt: "The Files tab of the side panel: nodes/, lib/ and views/vol_board/ as one tree. lib/stats.py is open in place of the graph, used by rolling_vol.",
       caption: "The Files tab. A helper opens in place of the graph, with the nodes that import it.",
+    },
+  ],
+  "data-sources": [
+    {
+      shot: "data-sources",
+      after: "Reach the full-width explorer from the **Data** tab's left rail",
+      alt: "The Data tab showing Public S3 & Open Data under Public data: the left rail lists Tables, Public data, Connections & OAuth and Your queries; the main pane previews 20 live rows of open.media.netflix_top_10 with its DuckDB column types, a Bypass storage (-- store: view) switch, Copy SQL and a Create view node button.",
+      caption: "Data sources in the Data tab: live preview of a public S3 Parquet table with one-click view node creation (-- store: view).",
     },
   ],
   canvas: [

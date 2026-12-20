@@ -10,7 +10,7 @@
  *   # in exuvia/site/
  *   node tools/capture.mjs app http://127.0.0.1:7431
  *       -> workbench, downloads, data, history, packages, files, views, view-code, data-tab,
- *          data-table, timeline, docs-tab, notebook, storage, agent, agent-panel
+ *          data-table, data-sources, timeline, docs-tab, notebook, storage, agent, agent-panel
  *
  *   # a hub on an empty directory, with sign-in from headers, ada as admin, and an agent key set
  *   EXUVIA_AUTH=headers EXUVIA_ADMINS=ada uv run exuvia hub /tmp/hub --port 7432
@@ -241,6 +241,22 @@ async function app() {
   await columns.getByText("vol_20d", { exact: true }).waitFor();
   await page.getByRole("columnheader", { name: /^vol_20d/ }).waitFor();
   await shot(page, "data-table");
+
+  // Data sources: Public data & Connections & OAuth explorer (live preview of Public S3 when reachable, else overview).
+  await page.getByText("Public S3 & Open Data", { exact: true }).first().click();
+  await page.getByRole("heading", { name: "Public S3 & Open Data" }).waitFor({ timeout: 15_000 });
+  try {
+    await page.getByRole("button", { name: "Open" }).first().waitFor({ timeout: 10_000 });
+    await page.getByText("media", { exact: true }).first().click();
+    await page.getByRole("button", { name: "Preview" }).first().waitFor({ timeout: 10_000 });
+    await page.getByRole("button", { name: "Preview" }).first().click();
+    await page.getByRole("button", { name: "Create view node" }).waitFor({ timeout: 30_000 });
+  } catch {
+    await page.getByRole("button", { name: "All sources" }).click();
+    await page.getByRole("heading", { name: "Data sources" }).waitFor({ timeout: 10_000 });
+  }
+  await page.mouse.move(10, 10);
+  await shot(page, "data-sources");
 
   // Timeline: what vol_alerts posted, with the Volatility board pinned to that run's data.
   // On some calendar dates the synthetic random walk sits just under 40% vol on the latest day;
