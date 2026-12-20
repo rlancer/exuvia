@@ -155,6 +155,22 @@ def test_find_caption_track_matches_named_and_studio_unnamed() -> None:
     assert yt_upload.find_caption_track([asr, named]) == named
 
 
+def test_load_env_token_info(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("EXUVIA_YT_TOKEN_JSON", raising=False)
+    assert yt_upload.load_env_token_info() is None
+
+    monkeypatch.setenv("EXUVIA_YT_TOKEN_JSON", '{"client_id": "abc", "refresh_token": "r"}')
+    assert yt_upload.load_env_token_info() == {"client_id": "abc", "refresh_token": "r"}
+
+    monkeypatch.setenv("EXUVIA_YT_TOKEN_JSON", "not-json")
+    with pytest.raises(SystemExit, match="not valid JSON"):
+        yt_upload.load_env_token_info()
+
+    monkeypatch.setenv("EXUVIA_YT_TOKEN_JSON", "[]")
+    with pytest.raises(SystemExit, match="must be a JSON object"):
+        yt_upload.load_env_token_info()
+
+
 def test_cli_rejects_public_with_publish_at() -> None:
     res = subprocess.run(
         [

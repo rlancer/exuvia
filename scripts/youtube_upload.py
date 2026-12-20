@@ -5,7 +5,7 @@
 #   "google-auth-oauthlib",
 # ]
 # ///
-"""Upload exuvia's videos to the @lobstermp channel through the YouTube Data API v3.
+"""Upload exuvia's videos to the @exuvia_run channel through the YouTube Data API v3.
 
     uv run scripts/youtube_upload.py --auth
     uv run scripts/youtube_upload.py --list
@@ -29,7 +29,7 @@ chapters, and `site/src/assets/videos/<name>.jpg` thumbnail. It never silently
 falls back to an older non-`_4k` file.
 
 Defaults match `video/AGENTS.md`:
-  - Channel:    Lobster (@lobstermp, UCcV_9kEYeFa5ea-PNuRHRnQ)
+  - Channel:    exuvia (@exuvia_run, UCcV_9kEYeFa5ea-PNuRHRnQ)
   - Visibility: unlisted (never public or scheduled unless asked)
   - Category:   Science & Technology (28)
   - Language:   English (en), with English captions from the `.srt`
@@ -40,9 +40,12 @@ Credentials live outside the repo, in `~/.config/exuvia/` (or
   youtube_client.json  Desktop app OAuth client JSON with YouTube Data API v3
                        enabled
   youtube_token.json   written after the first browser sign-in (`--auth`):
-                       choose the Lobster (@lobstermp) channel, not a personal
+                       choose the exuvia (@exuvia_run) channel, not a personal
                        one or another brand channel
-Neither file is ever printed.
+For headless or cloud sessions (e.g. Claude Code on the web at claude.ai/code),
+set the `EXUVIA_YT_TOKEN_JSON` environment variable to the contents of
+`youtube_token.json` instead — no local files or browser sign-in are needed.
+Neither credentials file nor environment variable is ever printed.
 """
 
 from __future__ import annotations
@@ -70,7 +73,8 @@ CONFIG = Path(os.environ.get("EXUVIA_YOUTUBE_DIR") or Path.home() / ".config" / 
 CLIENT = CONFIG / "youtube_client.json"
 TOKEN = CONFIG / "youtube_token.json"
 
-CHANNEL_HANDLE = "@lobstermp"
+TOKEN_ENV = "EXUVIA_YT_TOKEN_JSON"
+CHANNEL_HANDLE = "@exuvia_run"
 CHANNEL_ID = "UCcV_9kEYeFa5ea-PNuRHRnQ"
 CAPTION_NAME = "English"
 LANGUAGE = "en"
@@ -371,10 +375,37 @@ def describe_probe(info: dict[str, Any] | None) -> str:
     return f"{info['width']}x{info['height']}, {info['fps']:g} fps, {info['duration']:.2f} s"
 
 
+def load_env_token_info() -> dict[str, Any] | None:
+    raw = os.environ.get(TOKEN_ENV, "").strip()
+    if not raw:
+        return None
+    try:
+        info = json.loads(raw)
+    except json.JSONDecodeError as err:
+        sys.exit(f"{TOKEN_ENV} is not valid JSON: {err}")
+    if not isinstance(info, dict):
+        sys.exit(f"{TOKEN_ENV} must be a JSON object (the contents of youtube_token.json).")
+    return info
+
+
 def credentials(reauth: bool = False):
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
     from google_auth_oauthlib.flow import InstalledAppFlow
+
+    env_info = None if reauth else load_env_token_info()
+    if env_info is not None:
+        creds = Credentials.from_authorized_user_info(env_info)
+        if creds.valid:
+            return creds
+        if creds.expired and creds.refresh_token:
+            creds.refresh(Request())
+            return creds
+        sys.exit(
+            f"{TOKEN_ENV} is expired or missing a refresh_token. "
+            "Re-run `uv run scripts/youtube_upload.py --auth --reauth` locally "
+            f"and update {TOKEN_ENV}."
+        )
 
     creds = None
     if TOKEN.exists() and not reauth:
@@ -395,7 +426,7 @@ def credentials(reauth: bool = False):
                 f"at {CLIENT} (or set EXUVIA_YOUTUBE_DIR to the folder containing youtube_client.json)."
             )
         print(
-            f"Opening the browser to sign in. Choose the Lobster ({CHANNEL_HANDLE}) channel, "
+            f"Opening the browser to sign in. Choose the exuvia ({CHANNEL_HANDLE}) channel, "
             "not a personal account or another brand channel."
         )
         creds = InstalledAppFlow.from_client_secrets_file(str(CLIENT), SCOPES).run_local_server(port=0)
@@ -421,7 +452,7 @@ def youtube(reauth: bool = False):
     if not mine:
         sys.exit(
             f"Signed in to a Google account with no YouTube channel (expected {CHANNEL_HANDLE}).\n"
-            f"Re-run with --auth --reauth (or delete {TOKEN}) and choose the Lobster ({CHANNEL_HANDLE}) channel."
+            f"Re-run with --auth --reauth (or delete {TOKEN}) and choose the exuvia ({CHANNEL_HANDLE}) channel."
         )
     channel = mine[0]
     cid = channel.get("id", "")
@@ -429,8 +460,8 @@ def youtube(reauth: bool = False):
     handle = channel.get("snippet", {}).get("customUrl", "")
     if cid != CHANNEL_ID and handle.lower() != CHANNEL_HANDLE:
         sys.exit(
-            f"Signed in to {title!r} ({handle or cid}), not Lobster ({CHANNEL_HANDLE} / {CHANNEL_ID}).\n"
-            f"Re-run with --auth --reauth (or delete {TOKEN}) and choose Lobster ({CHANNEL_HANDLE})."
+            f"Signed in to {title!r} ({handle or cid}), not exuvia ({CHANNEL_HANDLE} / {CHANNEL_ID}).\n"
+            f"Re-run with --auth --reauth (or delete {TOKEN}) and choose exuvia ({CHANNEL_HANDLE})."
         )
     print(f"\nSigned in to {title} ({handle or cid}, id={cid}).")
     return yt, channel, creds
@@ -608,18 +639,21 @@ def publicly_visible(vid: str) -> bool:
 def cmd_auth(reauth: bool) -> None:
     yt, channel, creds = youtube(reauth=reauth)
     stats = channel.get("statistics", {})
-    print(f"  token:       {TOKEN}")
+    token_source = f"${TOKEN_ENV}" if (not reauth and os.environ.get(TOKEN_ENV, "").strip()) else str(TOKEN)
+    print(f"  token:       {token_source}")
     print(f"  videos:      {stats.get('videoCount', '?')}")
     print(f"  subscribers: {stats.get('subscriberCount', '?')}")
     granted = set(creds.scopes or [])
-    missing = [s for s in SCOPES if s not in granted]
     if granted:
         print(f"  scopes:      {', '.join(sorted(granted))}")
-    if missing:
-        print("  WARNING: token is missing scopes:", ", ".join(missing))
-        print("  Run `uv run scripts/youtube_upload.py --auth --reauth` to grant all required scopes.")
+        missing = [s for s in SCOPES if s not in granted]
+        if missing:
+            print("  WARNING: token is missing scopes:", ", ".join(missing))
+            print("  Run `uv run scripts/youtube_upload.py --auth --reauth` to grant all required scopes.")
+        else:
+            print("  scopes:      all required upload, channel, and caption scopes present")
     else:
-        print("  scopes:      all required upload, channel, and caption scopes present")
+        print("  scopes:      not recorded in token (will be checked on API calls)")
     # Quick read-only API check: list playlists on the channel.
     playlists = yt.playlists().list(part="snippet", mine=True, maxResults=10).execute().get("items", [])
     print(f"  playlists:   {len(playlists)} found")
@@ -703,7 +737,7 @@ def change_existing(form: dict[str, Any], args: argparse.Namespace) -> None:
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("name", nargs="?", help="video name: `exuvia-overview`, a folder in `video/help/`, or custom with --video")
-    ap.add_argument("--auth", action="store_true", help="sign in (if needed) and verify the @lobstermp token without uploading")
+    ap.add_argument("--auth", action="store_true", help="sign in (if needed) and verify the @exuvia_run token without uploading")
     ap.add_argument("--reauth", action="store_true", help="with --auth, force a fresh browser sign-in to replace the token")
     ap.add_argument("--list", action="store_true", help="list known exuvia videos, their site IDs, and local _4k files")
     ap.add_argument("--video", help="path to the mp4 file (default: newest `<name>_4k.mp4` in video/out or ~/Videos)")

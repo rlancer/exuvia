@@ -1,5 +1,5 @@
 /**
- * exuvia's videos on YouTube (channel @lobstermp), made in `video/` at the
+ * exuvia's videos on YouTube (channel @exuvia_run), made in `video/` at the
  * root of the repo, and the player the site shows them in.
  *
  * The player is light: a poster and a play button that link to the video on
@@ -102,7 +102,7 @@ export const VIDEOS = {
 export type VideoName = keyof typeof VIDEOS;
 
 /** The YouTube channel the videos are on. */
-export const CHANNEL = "https://www.youtube.com/@lobstermp";
+export const CHANNEL = "https://www.youtube.com/@exuvia_run";
 
 export function isVideoName(name: string): name is VideoName {
   return name in VIDEOS;

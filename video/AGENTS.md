@@ -6,7 +6,7 @@ published. The rules for the repo as a whole are in `../AGENTS.md`.
 ## Publishing videos to YouTube
 
 `README.md` here says how the videos are made. They go to the channel
-@lobstermp (`UCcV_9kEYeFa5ea-PNuRHRnQ`, "Lobster") through the YouTube Data
+@exuvia_run (`UCcV_9kEYeFa5ea-PNuRHRnQ`, "exuvia") through the YouTube Data
 API v3 (`scripts/youtube_upload.py`), with YouTube Studio in Chrome as the
 fallback.
 
@@ -33,11 +33,23 @@ uv run scripts/youtube_upload.py <name> --publish            # switch an existin
     Data API v3 enabled.
   - `youtube_token.json`: written by `--auth` after a one-time browser
     sign-in (scopes: `youtube.upload`, `youtube`, `youtube.force-ssl` for
-    captions). Choose **Lobster (`@lobstermp`)** during sign-in, not a
+    captions). Choose **exuvia (`@exuvia_run`)** during sign-in, not a
     personal account or another brand channel. Use `--auth --reauth` to
     re-sign in. Never print or commit either file.
+- **Cloud sessions (`claude.ai/code`).** In the cloud environment menu,
+  choose **Edit** and add an **environment variable** (not a network
+  secret — a network secret on `youtube.googleapis.com` can overwrite the
+  OAuth bearer token) named `EXUVIA_YT_TOKEN_JSON` containing the JSON from
+  a local `~/.config/exuvia/youtube_token.json`. `scripts/youtube_upload.py`
+  reads `EXUVIA_YT_TOKEN_JSON` directly and refreshes it in memory without
+  needing `youtube_client.json` on disk. If a proxy intercepts
+  `youtube.googleapis.com`, set
+  `EXUVIA_YT_API_ENDPOINT=https://www.googleapis.com/`.
+  Note: if the Google Cloud OAuth consent screen is still in **Testing**
+  mode, refresh tokens expire after 7 days (re-run `--auth --reauth`
+  locally and update `EXUVIA_YT_TOKEN_JSON`, or publish the consent screen).
 - **Channel verification.** Every API call checks that the token is signed
-  in to `@lobstermp` (`UCcV_9kEYeFa5ea-PNuRHRnQ`) and aborts otherwise.
+  in to `@exuvia_run` (`UCcV_9kEYeFa5ea-PNuRHRnQ`) and aborts otherwise.
 - **Use the `_4k` files.** By default the script looks for
   `<name>_4k.mp4` in `video/out/` (or `video/out/help/`) and `~/Videos/`
   (picking the newer one if both exist) along with its sibling
@@ -76,8 +88,8 @@ upload through YouTube Studio in Chrome (the Claude in Chrome tools):
 - **Check the channel before every upload.** The Google account in Chrome
   manages several channels and Studio opens on another one. Open
   `https://studio.youtube.com/channel/UCcV_9kEYeFa5ea-PNuRHRnQ` (the name
-  under the avatar reads "Lobster"), or switch with avatar → Switch account
-  → "Lobster @lobstermp".
+  under the avatar reads "exuvia"), or switch with avatar → Switch account
+  → "exuvia @exuvia_run".
 - **Getting the mp4 in.** `file_upload` takes under 10 MB a call, a
   `browser_batch` counts as one call, and Chrome refuses a page's `fetch`
   from `127.0.0.1`, so the video goes in as pieces:
