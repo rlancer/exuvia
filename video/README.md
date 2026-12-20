@@ -100,10 +100,12 @@ shot from `video/shots/`, and the site's is used for it.
 
 ### Uploading
 
-Upload `out/exuvia-overview.mp4` and add `out/exuvia-overview.srt` as its
-English captions; for 4K, `out/exuvia-overview_4k.mp4` and
-`out/exuvia-overview_4k.srt`. A render at a scale other than 1 or 2 is named
-for its height (`--scale 3` writes `_3240p`).
+Upload from the repo root with `uv run scripts/youtube_upload.py exuvia-overview`
+(see `video/AGENTS.md` for first-time `--auth` setup and options). It picks
+`out/exuvia-overview_4k.mp4` (or `~/Videos/exuvia-overview_4k.mp4`), its
+`.srt` English captions, and `site/src/assets/videos/exuvia-overview.jpg`
+as the thumbnail. A render at a scale other than 1 or 2 is named for its
+height (`--scale 3` writes `_3240p`).
 
 ## Help videos
 
@@ -212,6 +214,9 @@ with Compose, and the network to pull the published images.
 
 ### Uploading
 
-Upload `out/help/<name>.mp4` (or `<name>_4k.mp4`) with the `.srt` of the
-same name as its English captions, and paste its `-chapters.txt` into the
-description.
+Upload from the repo root with `uv run scripts/youtube_upload.py <name>`
+(see `video/AGENTS.md` for `--auth`, `--dry-run`, `--update`, and
+`--captions`). It picks `out/help/<name>_4k.mp4` (or
+`~/Videos/<name>_4k.mp4`), uploads the sibling `.srt` as English captions,
+appends `-chapters.txt` to the description, and sets
+`site/src/assets/videos/<name>.jpg` as the thumbnail.
