@@ -777,7 +777,7 @@ def hub_instructions(
             )
             return f"- `{it['id']}` ({it['name']}, {it['mode']}): populates `os.environ[{it['env_var']!r}]`{desc}{spec_hint}"
 
-        integ_section = "\n\nHub integrations (available to projects in Settings → Integrations):\n" + "\n".join(
+        integ_section = "\n\nHub integrations (available to projects in Data → Connections & OAuth):\n" + "\n".join(
             _irow(it) for it in integrations
         )
     return (

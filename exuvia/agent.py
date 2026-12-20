@@ -994,7 +994,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "`description`, `mode`, `env_var`, `connected`, `has_spec` when an API descriptor is available, and when "
             "connected: `account`, `auto_refreshes`, `expired`, `refresh_error`, `needs_reconnect`; connected ones "
             "populate `os.environ[<env_var>]`, call `describe_integration` for endpoints/schemas when `has_spec` is "
-            "true, and unconnected or expired ones are connected by a project editor in Settings → Integrations) "
+            "true, and unconnected or expired ones are connected by a project editor in Data → Connections & OAuth) "
             "and `run_identity_audiences` (for `exuvia.identity_token(audience)`). For hub-managed database "
             "connections and restricted secrets (including ones not yet granted to this project), call list_resources."
         ),
@@ -1086,7 +1086,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "whether it is set, and otherwise how they set it (a link, a command): pass that on. Never ask for the "
             "value, write one into a file or command, or run `exuvia env set` yourself. list_env shows when it "
             "is set; then run the node. Prefer `exuvia.identity_token(audience)` for configured run-identity "
-            "audiences, or Settings → Integrations for an admin-configured hub integration, instead of asking the "
+            "audiences, or Data → Connections & OAuth for an admin-configured hub integration, instead of asking the "
             "user to paste a personal credential. To request access to an existing hub secret or database "
             "connection from a hub admin instead, check list_resources and call request_resource."
         ),
@@ -1583,7 +1583,7 @@ SYSTEM = """You are the agent inside exuvia, a DAG workbench for analysts and da
 - Run parameters make results reproducible over time. A project declares them (see "Run parameters" below; add one with define_param). A node that reads one must declare it: `@exuvia.node(params=["as_of"])` then `exuvia.param("as_of")` (dates arrive as "YYYY-MM-DD" strings); in SQL, `-- params: as_of` then `$as_of`. A node's output is stored per value of the parameters it or its upstream nodes declare, so each date has its own output and history, and nodes without parameters are computed once and shared. A node that reads `as_of` must compute "as of that date": filter source data to rows known on or before it, and never call "now"/"today" yourself.
 - Outputs are content-hashed. Unchanged output stops a cascade. Each node runs in its own subprocess with the project root as the working directory and on sys.path.
 - Shared helpers: code several nodes need (a formula, a cleaning step) goes in a module under `lib/` (write_file: `lib/stats.py`, or a package such as `lib/vol/surface.py`, no `__init__.py` needed), imported plainly: `from lib.stats import weighted_corr`. Helpers are Python only and are not nodes. A node's code hash covers every helper it imports, directly or through others (not importlib or `__import__`), so editing one makes those nodes stale: re-run the `used_by` that write_file returns.
-- Secrets and settings are environment variables: `os.environ["NAME"]`; never hardcode a credential or copy a key into a file. list_env shows the project's variables (plus any hub integrations and run-identity audiences) and list_resources shows hub-managed secrets and database connections. If this hub offers a matching run-identity audience (`exuvia.identity_token(audience)`) or an admin-configured integration (Settings → Integrations), prefer that over request_secret. When a hub secret already exists in list_resources, call request_resource instead of request_secret. When a node needs a new project secret, read it by a clear name (e.g. `FRED_API_KEY`) and call request_secret: the user enters the value themselves and it never passes through you. Never ask them to paste a secret into the chat. To change a plain variable's value (a setting or an on/off flag), call request_env with the new value: the user approves it, and you never set one any other way.
+- Secrets and settings are environment variables: `os.environ["NAME"]`; never hardcode a credential or copy a key into a file. list_env shows the project's variables (plus any hub integrations and run-identity audiences) and list_resources shows hub-managed secrets and database connections. If this hub offers a matching run-identity audience (`exuvia.identity_token(audience)`) or an admin-configured integration (Data → Connections & OAuth), prefer that over request_secret. When a hub secret already exists in list_resources, call request_resource instead of request_secret. When a node needs a new project secret, read it by a clear name (e.g. `FRED_API_KEY`) and call request_secret: the user enters the value themselves and it never passes through you. Never ask them to paste a secret into the chat. To change a plain variable's value (a setting or an on/off flag), call request_env with the new value: the user approves it, and you never set one any other way.
 - A Python node can ask a model for text: `from exuvia import llm`, then `llm.complete(prompt, system=...)`, with `model="..."` to pick the model for that call. The node's own `ANTHROPIC_API_KEY` or `OPENROUTER_API_KEY` (a project, group or hub variable) picks the provider, never the server's; without one it uses the keyless endpoint the host gives nodes, if any (`EXUVIA_NODE_LLM_BASE_URL`, which needs `model=` unless the host also set `EXUVIA_NODE_LLM_MODEL`). It raises `LLMError` without either or on an empty or cut-off answer. A re-run can word it differently, so compute every number in code.
 
 ## Example Python node
@@ -2448,7 +2448,7 @@ class Agent:
                     res["integration"] = match["id"]
                     res["message"] += (
                         f" Note: hub integration `{match['id']}` ({match['name']}) populates `{res['name']}` — "
-                        "a project editor can connect it in Settings → Integrations instead of pasting a raw token."
+                        "a project editor can connect it in Data → Connections & OAuth instead of pasting a raw token."
                     )
         return True, json.dumps(res), {}
 
@@ -2949,9 +2949,9 @@ class Agent:
             if it["connected"]:
                 if it.get("expired"):
                     err = f": {it['refresh_error']}" if it.get("refresh_error") else ""
-                    status = f"connected (expired{err} — reconnect in **Settings → Integrations**)"
+                    status = f"connected (expired{err} — reconnect in **Data → Connections & OAuth**)"
                 elif it.get("refresh_error"):
-                    status = f"connected (refresh failed: {it['refresh_error']} — reconnect in **Settings → Integrations**)"
+                    status = f"connected (refresh failed: {it['refresh_error']} — reconnect in **Data → Connections & OAuth**)"
                 else:
                     acct = f" as {it['account']}" if it.get("account") else ""
                     refresh = ", auto-refreshes" if it.get("has_refresh_token") else ""
@@ -2975,7 +2975,7 @@ class Agent:
             + "\n".join(lines)
             + "\n- Connected integrations automatically populate `os.environ[<env_var>]` for node runs (and refresh "
             "OAuth tokens when a refresh token is stored). For an unconnected or expired hub integration, tell a "
-            "project editor to connect it in **Settings → Integrations** instead of calling `request_secret` to paste "
+            "project editor to connect it in **Data → Connections & OAuth** instead of calling `request_secret` to paste "
             "a raw secret."
         )
 

@@ -937,11 +937,11 @@ CONNECTOR = MinioLake()
   bundled `bigquery` OAuth plugin or ADC, plus dry-run byte caps in
   `exuvia.connectors.bigquery.query`), and `-- attach: lake = iceberg_rest`
   (any Iceberg REST catalog). Browse schemas, tables, columns, and bounded
-  live previews in **Settings → Data catalogs** (or via `GET /api/catalogs/{id}/browse`
-  and `browse_catalog`), add project-local declarative catalogs under
-  `catalogs/<id>.json` (or install from a manifest JSON in **Settings →
-  Data catalogs**), set `EXUVIA_CATALOGS` for host-wide catalogs, or ship
-  `exuvia.catalogs` Python package entry points.
+  live previews in **Data → Public data** and **Data → Connections & OAuth**
+  (or via `GET /api/catalogs/{id}/browse` and `browse_catalog`), add
+  project-local declarative catalogs under `catalogs/<id>.json` (or install
+  from a manifest JSON in **Data → Public data**), set `EXUVIA_CATALOGS` for
+  host-wide catalogs, or ship `exuvia.catalogs` Python package entry points.
 - **Bypassing storage for big data (`-- store: view`).** By default, a SQL
   node stores all rows it returns as Parquet. For large external catalog
   tables where copying gigabytes into Exuvia makes no sense, add
@@ -4500,8 +4500,8 @@ reconnects and catches up. This is on for every hub.
 
 Hub admins can configure OAuth 2.0 providers under **Admin → Integrations**
 (`/api/admin/integrations`, `exuvia/integrations.py`) so project editors can
-connect an account directly from **Project Settings → Integrations** (beside
-Packages and Environment) and let project nodes fetch data on their behalf:
+connect an account directly from **Data → Connections & OAuth** (alongside
+Public data catalogs) and let project nodes fetch data on their behalf:
 
 - **OAuth 2.0 (`mode: "oauth"`):** Configure Authorize URL, Token URL, Client
   ID, optional Client Secret (encrypted with the hub keyring), Scopes, PKCE
@@ -4542,7 +4542,7 @@ Packages and Environment) and let project nodes fetch data on their behalf:
   demand by the read-only `describe_integration` agent/MCP tool (`project`
   optional on a hub) and `GET /api/integrations/{id}/spec` or
   `GET /api/projects/{project}/integrations/{id}/spec`). Host-provided
-  integrations appear in every project's **Settings → Integrations** panel
+  integrations appear in every project's **Data → Connections & OAuth** panel
   (marked read-only in Admin) so project editors connect their own accounts per
   project without manual Admin setup per hub.
 - **Encrypted per-project secrets and expiry handling.** Stored tokens are
@@ -4555,7 +4555,7 @@ Packages and Environment) and let project nodes fetch data on their behalf:
   its variable is withheld from the run environment while keeping its name
   reserved so lower-priority group or hub variables cannot silently substitute
   another account; unrelated nodes continue to run and editors see a
-  **Reconnect** action in **Project Settings → Integrations**.
+  **Reconnect** action in **Data → Connections & OAuth**.
 
 ### Connecting external services: delegated schedules and run identity
 
@@ -4686,7 +4686,7 @@ empty file, stops exuvia with an error.
 | `EXUVIA_HOME_URL` / `EXUVIA_HOME_LABEL` | — | a link back to the app hosting exuvia, in every page's top bar |
 | `EXUVIA_ACCOUNT_LINKS` | — | JSON list of host-supplied links appended to the top-right user profile menu (`label`, `url`, optional `description`) |
 | `EXUVIA_ACTIONS` | — | JSON list of the hosting app's links on each project (`label`, `url` with `{project}` and `{params}`, `description`, optional `handoff` for user-confirmed project identity handoffs in hub mode) |
-| `EXUVIA_INTEGRATIONS` | — | JSON list of host-provided OAuth 2.0 integrations (`id`, `name`, `env_var`, `config`, optional `description`, `client_secret` with `${EXUVIA_*}` expansion) available in every project's Settings → Integrations |
+| `EXUVIA_INTEGRATIONS` | — | JSON list of host-provided OAuth 2.0 integrations (`id`, `name`, `env_var`, `config`, optional `description`, `client_secret` with `${EXUVIA_*}` expansion) available in every project's **Data → Connections & OAuth** |
 | `EXUVIA_PLUGINS` | — | JSON list of host-supplied installable integration plugin manifests (`schema_version: 1`) shown in **Admin → Integrations → Install plugin** (overrides bundled or entry-point plugins with the same `id`, e.g. to route endpoints through a host egress gateway) |
 | `EXUVIA_RUN_IDENTITY_AUDIENCES` | off | comma-separated audiences for opt-in ES256-signed per-attempt run identity assertions (`exuvia.identity_token(audience)`); see "Connecting external services" above |
 | `EXUVIA_RUN_IDENTITY_ISSUER` / `EXUVIA_RUN_IDENTITY_TTL` | `EXUVIA_PUBLIC_URL` or `exuvia` / `300` | JWT `iss` claim and lifetime in seconds (1–3600) for run identity assertions |
