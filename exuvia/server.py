@@ -61,12 +61,13 @@ from .routes_runs import history_routes, run_routes
 from .routes_sharing import _group_routes, _sharing_routes
 from .routes_views import timeline_routes, view_routes
 from .groups import open_groups
-from .http_util import static_file, NO_CACHE, UIAssets, gzip_file
+from .http_util import NO_CACHE, PRIVATE_IMMUTABLE, VIEW_CACHE_MB, ResponseCache, UIAssets, gzip_file, static_file
 from .sharing import at_least, open_sharing
 from .users import open_users
 from .workspace import Workspace, scheduler_mode
 
 STATIC = Path(__file__).parent / "static"
+_RUNTIME_BUILD = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 
 class PresenceReq(BaseModel):
@@ -118,7 +119,7 @@ class _ClosingStream(StreamingResponse):
             await self.body_iterator.aclose()  # type: ignore[attr-defined]
 
 
-def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
+def project_router(get_ctx: Callable[..., Any], view_cache: ResponseCache | None = None) -> APIRouter:
     """Every route that acts on one project. Mounted at ``/api`` for a single
     project and at ``/p/{project}/api`` in a hub."""
     async def locked(request: Request, ctx: Ctx = Depends(get_ctx)) -> None:
@@ -140,18 +141,23 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
     project_routes(r, get_ctx)
     run_routes(r, get_ctx)
     data = data_routes(r, get_ctx)
-    view_routes(r, get_ctx, data)
+    view_routes(r, get_ctx, data, cache=view_cache)
 
     @r.get("/view-runtime/runtime.js", response_model=None)
-    async def view_runtime(request: Request, ctx: Ctx = Depends(get_ctx)) -> Response:
+    async def view_runtime(request: Request, b: str | None = None, ctx: Ctx = Depends(get_ctx)) -> Response:
         """The views runtime: the script a host page posts into a view's
         sandboxed frame (``ui/vite.runtime.config.ts``). Served under the API
         so a page that embeds a headless exuvia (a hub behind a proxy) gets
-        the runtime that matches the server it talks to. Gzipped: 1.5 MB."""
+        the runtime that matches the server it talks to. Gzipped: 1.5 MB.
+
+        When the page passes its build stamp (``?b=<build>``, other than
+        ``dev``), the browser may keep it for a year without revalidating;
+        unversioned requests revalidate with ``ETag`` / ``304``."""
         f = STATIC / "view-runtime" / "runtime.js"
         if not f.is_file():
             raise HTTPException(404, "the views runtime is not built: run `bun run build` in exuvia/ui")
-        return await gzip_file(FileResponse(f, media_type="text/javascript", headers=NO_CACHE), request.headers)
+        headers = {"Cache-Control": PRIVATE_IMMUTABLE} if (b and b != "dev" and _RUNTIME_BUILD.match(b)) else NO_CACHE
+        return await gzip_file(FileResponse(f, media_type="text/javascript", headers=headers), request.headers)
 
     timeline_routes(r, get_ctx, data)
     history_routes(r, get_ctx)
@@ -351,7 +357,9 @@ def create_app(root: str | Path) -> FastAPI:
     ctx.agent.mcp = _open_agent_mcp(ws.store.db, users)
     _agent_mcp_routes(app, ctx.agent.mcp)
     app.state.ws = ws
-    app.include_router(project_router(lambda: ctx), prefix="/api")
+    view_cache = ResponseCache(int(VIEW_CACHE_MB * 2**20))
+    app.state.view_cache = view_cache
+    app.include_router(project_router(lambda: ctx, view_cache=view_cache), prefix="/api")
     mcp_http.add_routes(app, "", mcp)  # MCP over HTTP (mcp_http.py), before the UI's catch-all
 
     # Liveness for container platforms (no auth, like the hub's and the executor's).
@@ -579,7 +587,9 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
         out["locked"] = lock.as_dict() if lock else None
         return out
 
-    app.include_router(project_router(get_ctx), prefix="/p/{project}/api")
+    view_cache = ResponseCache(int(VIEW_CACHE_MB * 2**20))
+    app.state.view_cache = view_cache
+    app.include_router(project_router(get_ctx, view_cache=view_cache), prefix="/p/{project}/api")
     mcp_http.add_routes(app, "", hub_mcp)
     mcp_http.add_routes(app, "/p/{project}", project_mcp)
 

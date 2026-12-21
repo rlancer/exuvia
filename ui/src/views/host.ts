@@ -326,7 +326,7 @@ export class ViewBridge {
                 v.sources.forEach((f) => (files[f.path] = f.source));
                 return { name: v.name, title: v.title, entry: v.entry, reads: v.reads, files };
               }),
-          api.viewPackages(this.view.name).catch((e: Error): PackageModules => ({ ...NO_PACKAGES, error: e.message })),
+          api.viewPackages(this.view.name, this.view.hash).catch((e: Error): PackageModules => ({ ...NO_PACKAGES, error: e.message })),
         ]);
         this.post({
           type: "load",
@@ -449,7 +449,7 @@ export class ViewBridge {
         const key = `${asked}@${artifact_id}`;
         let hit = this.cache.get(key);
         if (!hit) {
-          const got = source ? source.data(node, part) : api.viewData(name, node, this.params.params, part ?? undefined);
+          const got = source ? source.data(node, part) : api.viewData(name, node, this.params.params, part ?? undefined, artifact_id);
           hit = got.then((d) => {
             if (d.kind === "table") return d.arrow;
             if (d.kind === "json") return d.value;
