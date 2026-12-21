@@ -6,15 +6,17 @@ and npm packages, nodes, helper files under ``lib/`` and documents. Added to
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from typing import Any, Callable
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from . import __version__, auth, catalogs
 from .agent import TOOLS
 from .envvars import EnvError
-from .http_util import query_params, resolve_params
+from .http_util import FastJSON, etag_matches, query_params, resolve_params, weak_etag
 from .npm import NpmError
 from .packages import PackagesError
 from .project import NODE_NAME, PARAM_TYPES, _hash as project_hash, coerce_param
@@ -180,10 +182,18 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
             return snap
         return {**snap, "project_instance": ws.project_instance()}
 
-    @r.get("/project")
-    def project(params: str | None = None, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+    @r.get("/project", response_model=None)
+    def project(request: Request, params: str | None = None, ctx: Ctx = Depends(get_ctx)) -> Any:
         snap = ctx.ws.shared_snapshot(resolve_params(ctx.ws, query_params(params)))
-        return _with_project_instance(ctx.ws, snap)
+        body = _with_project_instance(ctx.ws, snap)
+        resp = FastJSON(body)
+        tag = weak_etag("project", hashlib.blake2b(bytes(resp.body), digest_size=16).hexdigest())
+        headers = {"ETag": tag, "Cache-Control": "private, no-cache"}
+        if etag_matches(request.headers.get("if-none-match"), tag):
+            return Response(status_code=304, headers=headers)
+        for hk, hv in headers.items():
+            resp.headers[hk] = hv
+        return resp
 
     @r.patch("/project")
     def settings(body: SettingsReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:

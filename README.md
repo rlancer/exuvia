@@ -1778,6 +1778,29 @@ out, `ATTACH` a file or `INSTALL` anything. `GET
 /api/views/{name}/data/{node}/export` and `POST /api/views/{name}/query/export`
 are the same two routes as downloads (see "Downloads").
 
+## Static / edge publishing for views
+
+To serve a view to high or viral traffic without keeping a Python server
+running for every visitor, `exuvia publish-view <project> <view> --out <dir>`
+pre-bundles the unmodified view once against a lightweight standalone `exuvia`
+edge SDK (tree-shaking unused builtins like `vega-embed`, `apache-arrow` and
+Sucrase), exports content-addressed data artifacts and `manifest.json`
+(inlining CSS, favicon, manifest and small tables), and pre-materializes static
+`useQuery(...)` SQL literals. Pass `--data-only` (or set
+`"publish": {"out": "..."}` in `view.json` for automatic post-run refreshes) to
+update data artifacts and the manifest after scheduled runs without rebuilding
+JS. Pass `--server` to emit a zero-dependency Node.js 22 static server
+(`server.mjs` + `package.json`, with pre-compressed Brotli/Gzip and `immutable`
+caching) ready for Cloud Run `--no-build --base-image=nodejs22`, or upload the
+pure-static output directly to GCS + Cloud CDN, Firebase Hosting, or Cloudflare
+R2 + Workers. When a view contains dynamic (non-literal) `useQuery(sql)` calls,
+`--query-mode auto` automatically enables client-side DuckDB-WASM over exported
+Parquet artifacts, or routes dynamic queries to an edge-cached read-only origin
+via `--origin-url`
+(`GET /api/views/{name}/query?v=<outputs_fingerprint>&sql=...`; set
+`EXUVIA_PUBLIC_VIEW_CACHE=1` on a public unauthenticated origin for
+`public, immutable` CDN caching).
+
 ## Live nodes: current data when a view opens
 
 Most outputs only change when their inputs or code do, or on a schedule.
@@ -5672,6 +5695,7 @@ section named after each one has the details.
 | `exuvia hub DIR` | every project under `DIR` from one process. `--templates DIR`, and the options of `serve` | Hub |
 | `exuvia run [DIR] [NODE…]` | run stale nodes (or the named ones and their stale upstream) without the UI; non-zero exit when one fails. `--force`, `--full-refresh` (rebuild named partitioned nodes from empty), `--param NAME=VALUE` | below |
 | `exuvia status [DIR]` | each node's freshness. `--json`, `--param NAME=VALUE` | below |
+| `exuvia publish-view DIR VIEW --out OUT` | pre-bundle an unmodified view and its content-addressed data into a static/edge directory. `--data-only`, `--server`, `--query-mode auto\|static\|duckdb-wasm\|origin\|hybrid`, `--origin-url URL`, `--format auto\|columnar\|arrow`, `--param`, `--param-set`, `--all-params`, `--json` | Views |
 | `exuvia backfill [DIR] [NODE…] --param NAME` | replay the graph (or the named nodes) once per value: `--from` / `--to` for a date range (weekdays unless `--every-day`) or `--values A,B`; non-zero exit when a run fails. `--force`, `--with NAME=VALUE` | Run parameters and replays |
 | `exuvia mcp [DIR]` | the agent's tools over MCP on stdio: the project in `DIR`, or `--url URL` to relay to a running server or hub. `--executor URL` | MCP |
 | `exuvia tool [NAME] [INPUT]` | call one of the agent's tools and print its answer, for agents without a working MCP connection: `--url URL` (or `EXUVIA_URL`) or the project in `.`; no `NAME` lists them. `-a KEY=VALUE`, `--schema`, `--json` | When MCP doesn't connect |

@@ -1018,9 +1018,38 @@ async function postData(post: string, node: string, part?: string): Promise<View
   return { kind: null };
 }
 
+/** Conditional GET /api/project using ETag / 304 so polling skips unchanged payloads. */
+async function projectPoll(
+  params?: Record<string, unknown>,
+  etag?: string | null,
+): Promise<{ changed: true; project: Project; etag: string | null } | { changed: false; etag: string | null }> {
+  const headers: Record<string, string> = { "X-Exuvia-Origin": UI_ORIGIN };
+  if (etag) headers["If-None-Match"] = etag;
+  const res = await fetch(apiUrl(`/api/project${paramsQuery(params)}`), { method: "GET", headers });
+  if (res.status === 304) {
+    noteAnswer(200);
+    return { changed: false, etag: res.headers.get("ETag") ?? etag ?? null };
+  }
+  noteAnswer(res.status);
+  if (!res.ok) {
+    let msg = res.statusText;
+    let detail: unknown;
+    try {
+      detail = (await res.json()).detail;
+      if (typeof detail === "string") msg = detail;
+      else if (detail && typeof (detail as { message?: unknown }).message === "string") msg = (detail as { message: string }).message;
+    } catch {
+      /* not json */
+    }
+    throw new ApiError(msg, res.status, detail);
+  }
+  return { changed: true, project: (await res.json()) as Project, etag: res.headers.get("ETag") };
+}
+
 export const api = {
   config: () => req<{ ai_enabled: boolean; model: string; project: string }>("GET", "/api/config"),
   project: (params?: Record<string, unknown>) => req<Project>("GET", `/api/project${paramsQuery(params)}`),
+  projectPoll,
   /** Rename the project (its display name; empty: its id). */
   rename: (name: string) => req<Project>("PATCH", "/api/project", { name }),
   view: (name: string) => req<ViewSources>("GET", `/api/views/${name}`),

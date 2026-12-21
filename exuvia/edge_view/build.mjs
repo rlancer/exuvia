@@ -1,0 +1,216 @@
+/**
+ * esbuild bundler invoked by `exuvia/view_publish.py` to pre-bundle an
+ * unmodified Exuvia view against the lightweight `exuvia` edge SDK shim.
+ *
+ * Reads a JSON build config from the file path passed as argv[2] and prints a
+ * single JSON summary object to stdout.
+ */
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import { createRequire } from "node:module";
+
+const cfgPath = process.argv[2];
+if (!cfgPath) {
+  console.error("Usage: node build.mjs <config.json>");
+  process.exit(1);
+}
+const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
+
+const nodeModulesDirs = cfg.nodeModulesDirs || [];
+const requireFrom = nodeModulesDirs.length
+  ? createRequire(path.join(nodeModulesDirs[0], "_resolve.js"))
+  : createRequire(import.meta.url);
+
+let esbuild;
+try {
+  esbuild = requireFrom("esbuild");
+} catch (err) {
+  console.error(`Failed to load esbuild from ${nodeModulesDirs.join(", ")}: ${err.message}`);
+  process.exit(2);
+}
+
+const edgeDir = cfg.edgeDir;
+const viewDir = cfg.viewDir;
+const viewEntry = path.resolve(viewDir, cfg.viewEntry);
+const outAssetsDir = cfg.outAssetsDir;
+fs.mkdirSync(outAssetsDir, { recursive: true });
+
+const npmEntries = cfg.npmPackages?.entries || {};
+const npmModules = cfg.npmPackages?.modules || {};
+
+const queryMode = cfg.queryMode || "static";
+const includeArrow = Boolean(cfg.includeArrow);
+
+/** Virtual plugin wiring `exuvia`, view entry, optional adapters, and esm.sh npm packages. */
+const exuviaPlugin = {
+  name: "exuvia-edge-view",
+  setup(build) {
+    // 1. Alias `exuvia` to our lightweight edge SDK shim.
+    build.onResolve({ filter: /^exuvia$/ }, () => ({
+      path: path.join(edgeDir, "sdk.ts"),
+    }));
+
+    // 2. Virtual view entry point.
+    build.onResolve({ filter: /^__exuvia_view__$/ }, () => ({
+      path: viewEntry,
+    }));
+
+    // 3. Optional Arrow IPC decoder (0 bytes unless needed).
+    build.onResolve({ filter: /^__exuvia_arrow__$/ }, () => ({
+      path: includeArrow ? path.join(edgeDir, "arrow_decoder.ts") : "__exuvia_arrow_stub__",
+      namespace: includeArrow ? "file" : "exuvia-virtual",
+    }));
+
+    // 4. Optional dynamic query adapter (0 bytes in static mode).
+    build.onResolve({ filter: /^__exuvia_query__$/ }, () => ({
+      path: "__exuvia_query__",
+      namespace: "exuvia-virtual",
+    }));
+
+    build.onLoad({ filter: /^__exuvia_arrow_stub__$/, namespace: "exuvia-virtual" }, () => ({
+      contents: "export const decodeArrow = undefined;\n",
+      loader: "ts",
+    }));
+
+    build.onLoad({ filter: /^__exuvia_query__$/, namespace: "exuvia-virtual" }, () => {
+      const resolveDir = edgeDir;
+      if (queryMode === "duckdb-wasm") {
+        return {
+          resolveDir,
+          contents: `
+            import { runDuckDbQuery } from "./duckdb_adapter.ts";
+            export function createDynamicQuery() { return runDuckDbQuery; }
+          `,
+          loader: "ts",
+        };
+      }
+      if (queryMode === "origin") {
+        return {
+          resolveDir,
+          contents: `
+            import { createOriginQuery } from "./origin_adapter.ts";
+            export function createDynamicQuery(decodeArrow) { return createOriginQuery(decodeArrow); }
+          `,
+          loader: "ts",
+        };
+      }
+      if (queryMode === "hybrid") {
+        return {
+          resolveDir,
+          contents: `
+            import { runDuckDbQuery } from "./duckdb_adapter.ts";
+            import { createOriginQuery } from "./origin_adapter.ts";
+            export function createDynamicQuery(decodeArrow) {
+              const origin = createOriginQuery(decodeArrow);
+              return async (sql, ps, manifest) => {
+                if (/\\bst_[a-z0-9_]+\\s*\\(/i.test(sql) || !ps.parquet || !Object.keys(ps.parquet).length) {
+                  return origin(sql, ps, manifest);
+                }
+                try {
+                  return await runDuckDbQuery(sql, ps, manifest);
+                } catch {
+                  return origin(sql, ps, manifest);
+                }
+              };
+            }
+          `,
+          loader: "ts",
+        };
+      }
+      return {
+        contents: "export function createDynamicQuery() { return undefined; }\n",
+        loader: "ts",
+      };
+    });
+
+    // 5. Project npm packages fetched through Exuvia's esm.sh cache (if any).
+    build.onResolve({ filter: /.*/ }, (args) => {
+      if (args.namespace === "exuvia-npm") {
+        let target = args.path;
+        if (target.startsWith(".")) {
+          const baseDir = path.posix.dirname(args.importer);
+          target = path.posix.normalize(path.posix.join(baseDir, target));
+        }
+        if (npmModules[target] !== undefined) {
+          return { path: target, namespace: "exuvia-npm" };
+        }
+        if (npmEntries[args.path] && npmModules[npmEntries[args.path]] !== undefined) {
+          return { path: npmEntries[args.path], namespace: "exuvia-npm" };
+        }
+        return null;
+      }
+      if (npmEntries[args.path] && npmModules[npmEntries[args.path]] !== undefined) {
+        return { path: npmEntries[args.path], namespace: "exuvia-npm" };
+      }
+      return null;
+    });
+
+    build.onLoad({ filter: /.*/, namespace: "exuvia-npm" }, (args) => {
+      const contents = npmModules[args.path];
+      const loader = args.path.endsWith(".css") ? "css" : "js";
+      return { contents, loader };
+    });
+  },
+};
+
+const result = await esbuild.build({
+  entryPoints: [path.join(edgeDir, "entry.tsx")],
+  bundle: true,
+  format: "esm",
+  target: ["es2022"],
+  jsx: "automatic",
+  minify: true,
+  treeShaking: true,
+  write: false,
+  metafile: true,
+  outdir: outAssetsDir,
+  entryNames: "app",
+  define: {
+    "process.env.NODE_ENV": '"production"',
+  },
+  nodePaths: nodeModulesDirs,
+  plugins: [exuviaPlugin],
+  loader: {
+    ".svg": "dataurl",
+    ".png": "dataurl",
+    ".woff2": "dataurl",
+  },
+});
+
+let jsBytes = Buffer.alloc(0);
+let cssText = "";
+for (const out of result.outputFiles || []) {
+  if (out.path.endsWith(".js")) {
+    jsBytes = Buffer.from(out.contents);
+  } else if (out.path.endsWith(".css")) {
+    cssText += out.text;
+  }
+}
+
+const jsHash = crypto.createHash("sha256").update(jsBytes).digest("hex").slice(0, 12);
+const jsFileName = `app.${jsHash}.js`;
+const jsFullPath = path.join(outAssetsDir, jsFileName);
+
+// Clean older app.*.js bundles in assets dir so stale bundles don't accumulate on rebuild.
+for (const existing of fs.readdirSync(outAssetsDir)) {
+  if (/^app\.[0-9a-f]+\.js(\.(br|gz))?$/.test(existing) && existing !== jsFileName) {
+    fs.unlinkSync(path.join(outAssetsDir, existing));
+  }
+}
+fs.writeFileSync(jsFullPath, jsBytes);
+
+const inputs = Object.keys(result.metafile?.inputs || {});
+console.log(
+  JSON.stringify({
+    jsFile: `assets/${jsFileName}`,
+    jsBytes: jsBytes.length,
+    cssText,
+    cssBytes: Buffer.byteLength(cssText, "utf8"),
+    inputsCount: inputs.length,
+    bundledPackages: [...new Set(inputs.map((p) => {
+      const m = p.match(/node_modules\/((?:@[^/]+\/)?[^/]+)/);
+      return m ? m[1] : null;
+    }).filter(Boolean))].sort(),
+  }),
+);

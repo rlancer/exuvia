@@ -65,7 +65,7 @@ VIEW_DEFAULT_ENTRY = "App.tsx"
 VIEW_SUFFIXES = (".tsx", ".ts", ".jsx", ".js", ".css", ".json", ".html", ".md", ".svg")
 VIEW_ENTRY_SUFFIXES = (".tsx", ".ts", ".jsx", ".js")
 VIEW_FILE_MAX_BYTES = 512 * 1024
-VIEW_MANIFEST_KEYS = ("title", "description", "runtime", "entry", "reads", "docs", "actions", "canvas")
+VIEW_MANIFEST_KEYS = ("title", "description", "runtime", "entry", "reads", "docs", "actions", "canvas", "publish")
 # What a view may ask the page to do (`actions` in view.json), by the name of
 # the `exuvia` function that asks. The page does each in its own UI, after a
 # click in the view, and only for someone allowed to.
@@ -179,6 +179,8 @@ class View:
     # Pinned on the canvas: rendered live in a card of this size. None: the
     # canvas shows it as a small card under the nodes it reads.
     canvas: dict[str, int] | None = None
+    # Static/edge publish target config for automatic post-run data-only refreshes.
+    publish: dict[str, Any] | None = None
     files: list[str] = field(default_factory=list)
     hash: str = ""
     parse_error: str | None = None
@@ -841,6 +843,7 @@ class Project:
             view.docs = clean["docs"]
             view.actions = clean["actions"]
             view.canvas = clean["canvas"]
+            view.publish = clean["publish"]
         if not errors and view.entry not in view.files:
             errors.append(f"Entry file {view.entry} does not exist.")
         unknown = [r for r in view.reads if r not in nodes]
@@ -890,6 +893,8 @@ class Project:
             del clean["canvas"]  # not pinned: leave the key out of the file
         elif clean["canvas"] == VIEW_CANVAS_DEFAULT:
             clean["canvas"] = True
+        if clean["publish"] is None:
+            del clean["publish"]  # no static publish target: leave the key out of the file
         p = self.view_file_path(name, VIEW_MANIFEST)
         base.mkdir(parents=True, exist_ok=True)
         p.write_text(json.dumps(clean, indent=2) + "\n", encoding="utf-8", newline="\n")
@@ -1576,6 +1581,7 @@ def check_view_manifest(raw: Any) -> tuple[dict[str, Any], list[str]]:
         "docs": [],
         "actions": [],
         "canvas": None,
+        "publish": None,
     }
     if not isinstance(raw, dict):
         return clean, [f"{VIEW_MANIFEST} must be a JSON object."]
@@ -1637,6 +1643,12 @@ def check_view_manifest(raw: Any) -> tuple[dict[str, Any], list[str]]:
             clean["canvas"] = view_canvas(canvas)
         except ValueError as e:
             problems.append(str(e))
+    pub = raw.get("publish")
+    if pub is not None:
+        if isinstance(pub, dict) and isinstance(pub.get("out"), str) and pub["out"].strip():
+            clean["publish"] = dict(pub)
+        else:
+            problems.append('`publish` must be an object with a non-empty `out` directory path.')
     return clean, problems
 
 
