@@ -75,13 +75,13 @@ export default function App() {
   }, [filteredZones, metric]);
 
   const ranked = useMemo(
-    () => [...filteredZones].sort((a, b) => (b[metric] || 0) - (a[metric] || 0)).slice(0, 12),
+    () => [...filteredZones].sort((a, b) => (b[metric] || 0) - (a[metric] || 0)).slice(0, 10),
     [filteredZones, metric],
   );
 
   const zoneCorridors = useMemo(() => {
-    if (!selected) return corridors.slice(0, 8);
-    return corridors.filter((c) => c.pu_id === selected.location_id || c.do_id === selected.location_id).slice(0, 8);
+    if (!selected) return corridors.slice(0, 6);
+    return corridors.filter((c) => c.pu_id === selected.location_id || c.do_id === selected.location_id).slice(0, 6);
   }, [corridors, selected]);
 
   const hourlyBars = useMemo(() => {
