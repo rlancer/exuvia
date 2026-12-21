@@ -12,8 +12,6 @@ with pairs as (
       and fare_amount < 500
       and PULocationID <> DOLocationID
     group by 1, 2
-    order by trips desc
-    limit 100
 )
 select
     p.pu_id,
@@ -34,3 +32,4 @@ from pairs p
 join taxi_zones pu on p.pu_id = pu.location_id
 join taxi_zones doz on p.do_id = doz.location_id
 order by p.trips desc
+limit 100

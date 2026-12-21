@@ -1,0 +1,56 @@
+{
+ "intro": {
+  "duration": 26.384
+ },
+ "publicdata": {
+  "duration": 13.427
+ },
+ "previewtrips": {
+  "duration": 16.614
+ },
+ "storeview": {
+  "duration": 15.334
+ },
+ "previewgeoms": {
+  "duration": 13.479
+ },
+ "graph": {
+  "duration": 15.961
+ },
+ "spatialsql": {
+  "duration": 29.884
+ },
+ "rungraph": {
+  "duration": 14.994
+ },
+ "zonestats": {
+  "duration": 14.524
+ },
+ "viewopen": {
+  "duration": 21.316
+ },
+ "viewmetrics": {
+  "duration": 10.789
+ },
+ "viewborough": {
+  "duration": 11.494
+ },
+ "apicurl": {
+  "duration": 19.252
+ },
+ "apibbox": {
+  "duration": 17.92
+ },
+ "mapload": {
+  "duration": 17.789
+ },
+ "map3d": {
+  "duration": 12.225
+ },
+ "mapbbox": {
+  "duration": 18.077
+ },
+ "outro": {
+  "duration": 16.431
+ }
+}

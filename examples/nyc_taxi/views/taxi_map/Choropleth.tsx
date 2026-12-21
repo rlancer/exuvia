@@ -50,8 +50,8 @@ interface Props {
 }
 
 const WIDTH = 680;
-const HEIGHT = 560;
-const PAD = 22;
+const HEIGHT = 480;
+const PAD = 18;
 
 function parseGeom(raw: ZoneRow["geom"]): GeoJsonGeom | null {
   if (!raw) return null;
@@ -229,6 +229,8 @@ export function Choropleth({
             return (
               <path
                 key={zone.location_id}
+                data-location-id={zone.location_id}
+                data-zone={zone.zone}
                 d={d}
                 fill={fill}
                 fillOpacity={inFilter ? (isSelected || isHovered ? 0.98 : 0.85) : 0.25}
