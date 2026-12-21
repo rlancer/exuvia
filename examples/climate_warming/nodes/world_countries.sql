@@ -23,7 +23,7 @@ merged as (
         any_value(country) as country,
         any_value(continent) as continent,
         any_value(subregion) as subregion,
-        ST_SimplifyPreserveTopology(ST_Union_Agg(geom), 0.12) as geom
+        ST_SimplifyPreserveTopology(ST_Union_Agg(geom), 0.05) as geom
     from raw
     group by 1
 )

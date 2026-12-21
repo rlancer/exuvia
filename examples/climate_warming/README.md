@@ -50,7 +50,7 @@ Open **Views → Global Warming Explorer** in the workbench:
 - Switch between **Warming (°C/dec)**, **Recent 5y anom**, **Winter rate**, **Summer rate**, and **Hot days ≥35°C**.
 - Filter by continent (**World**, **North America**, **Europe**, **Asia**, **South America**, **Africa**, **Oceania**) to frame each region cleanly.
 - Toggle **Show stations** to inspect individual NOAA weather stations on top of the country choropleth.
-- Click any country to update the **Ed Hawkins–style Warming Stripes** (1950–present), inspect its winter vs. summer split and post-2000 acceleration, and list its fastest-warming nearby stations.
+- Click any country to update the **Ed Hawkins–style Warming Stripes** (1950–present), inspect its winter vs. summer split and post-2000 acceleration, and list its fastest-warming stations.
 
 ## 3. Query GeoJSON & spatial SQL over the HTTP API
 

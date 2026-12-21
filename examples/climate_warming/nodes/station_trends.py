@@ -88,16 +88,22 @@ def _slope_only(years: np.ndarray, values: np.ndarray, min_pts: int = 12) -> flo
     },
 )
 def station_trends(ghcn_monthly: duckdb.DuckDBPyRelation) -> pd.DataFrame:
-    baseline_start = int(exuvia.param("baseline_start", 1961))
-    baseline_end = int(exuvia.param("baseline_end", 1990))
-    min_years = int(exuvia.param("min_years", 40))
+    raw_start = int(exuvia.param("baseline_start", 1961))
+    raw_end = int(exuvia.param("baseline_end", 1990))
+    baseline_start, baseline_end = (raw_start, raw_end) if raw_start <= raw_end else (raw_end, raw_start)
+    min_years = max(10, int(exuvia.param("min_years", 40)))
     min_base_years = max(8, min(15, (baseline_end - baseline_start + 1) // 2))
 
     # Compute per-station calendar-month anomalies and annual/seasonal means in DuckDB.
     annual = duckdb.sql(
         f"""
-        with unpivoted as (
-            unpivot ghcn_monthly
+        with dedup as (
+            select *
+            from ghcn_monthly
+            qualify row_number() over (partition by station_id, year order by decade desc) = 1
+        ),
+        unpivoted as (
+            unpivot dedup
             on m01, m02, m03, m04, m05, m06, m07, m08, m09, m10, m11, m12
             into name month_col value temp_c
         ),
@@ -139,6 +145,18 @@ def station_trends(ghcn_monthly: duckdb.DuckDBPyRelation) -> pd.DataFrame:
             from monthly m
             join baselines b using (station_id, month)
         ),
+        -- Group meteorological DJF across contiguous Dec(Y-1)-Jan(Y)-Feb(Y) seasons.
+        djf_seasons as (
+            select
+                station_id,
+                case when month = 12 then year + 1 else year end as year,
+                avg(anom_c) as djf_anom,
+                count(*) as djf_n
+            from anoms
+            where month in (12, 1, 2)
+            group by 1, 2
+            having count(*) >= 2
+        ),
         yearly as (
             select
                 station_id,
@@ -150,8 +168,6 @@ def station_trends(ghcn_monthly: duckdb.DuckDBPyRelation) -> pd.DataFrame:
                 avg(anom_c) as annual_anom,
                 avg(temp_c) as annual_temp_c,
                 count(*) as valid_months,
-                avg(case when month in (12, 1, 2) then anom_c end) as djf_anom,
-                count(case when month in (12, 1, 2) then 1 end) as djf_n,
                 avg(case when month in (6, 7, 8) then anom_c end) as jja_anom,
                 count(case when month in (6, 7, 8) then 1 end) as jja_n
             from anoms
@@ -175,10 +191,11 @@ def station_trends(ghcn_monthly: duckdb.DuckDBPyRelation) -> pd.DataFrame:
             y.year,
             y.annual_anom,
             y.annual_temp_c,
-            case when y.djf_n >= 2 then y.djf_anom end as djf_anom,
+            d.djf_anom,
             case when y.jja_n >= 2 then y.jja_anom end as jja_anom
         from yearly y
         join qualified q using (station_id)
+        left join djf_seasons d on d.station_id = y.station_id and d.year = y.year
         order by y.station_id, y.year
         """
     ).df()

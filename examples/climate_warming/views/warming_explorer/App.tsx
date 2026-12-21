@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { rows, useQuery, useTable } from "exuvia";
+import { rows, useDark, useParams, useQuery, useTable } from "exuvia";
 import { WorldMap, climateColor, type CountryRow, type MetricKey, type StationRow } from "./WorldMap";
 import { WarmingStripes, type StripeRow } from "./WarmingStripes";
 import "./styles.css";
@@ -17,25 +17,33 @@ interface LatRow {
   recent_anomaly_c: number;
 }
 
-const METRICS: { key: MetricKey; label: string }[] = [
-  { key: "warming_c_decade", label: "Warming (°C/dec)" },
-  { key: "recent_anomaly_c", label: "Recent 5y anom" },
-  { key: "winter_warming_c_decade", label: "Winter rate" },
-  { key: "summer_warming_c_decade", label: "Summer rate" },
-  { key: "avg_hot_days_35c", label: "Hot days ≥35°C" },
+const METRICS: { key: MetricKey; label: string; rankTitle: string }[] = [
+  { key: "warming_c_decade", label: "Warming (°C/dec)", rankTitle: "Fastest-warming" },
+  { key: "recent_anomaly_c", label: "Recent 5y anom", rankTitle: "Highest 5-yr anomaly" },
+  { key: "winter_warming_c_decade", label: "Winter rate", rankTitle: "Fastest winter warming" },
+  { key: "summer_warming_c_decade", label: "Summer rate", rankTitle: "Fastest summer warming" },
+  { key: "avg_hot_days_35c", label: "Hot days ≥35°C", rankTitle: "Most hot days ≥35°C" },
 ];
 
 const CONTINENTS = ["World", "North America", "Europe", "Asia", "South America", "Africa", "Oceania"];
 
+function fmtSigned(value: number | null, digits = 2, suffix = ""): string {
+  if (value == null || !Number.isFinite(value)) return "—";
+  return `${value >= 0 ? "+" : ""}${value.toFixed(digits)}${suffix}`;
+}
+
 function formatMetric(metric: MetricKey, value: number | null): string {
   if (value == null || !Number.isFinite(value)) return "—";
   if (metric === "avg_hot_days_35c") return `${value.toFixed(1)} d`;
-  if (metric === "recent_anomaly_c") return `${value >= 0 ? "+" : ""}${value.toFixed(2)}°C`;
-  return `${value >= 0 ? "+" : ""}${value.toFixed(2)}°/dec`;
+  if (metric === "recent_anomaly_c") return fmtSigned(value, 2, "°C");
+  return fmtSigned(value, 2, "°/dec");
 }
 
 export default function App() {
-  // useQuery streams Arrow IPC from Exuvia's sandboxed DuckDB engine with spatial ST_AsGeoJSON.
+  const [params] = useParams();
+  const dark = useDark();
+
+  // useQuery streams Arrow IPC from Exuvia's sandboxed DuckDB engine with spatial ST_* functions.
   const countriesQ = useQuery(`
     select iso_a3, country, continent, subregion, station_count,
            warming_c_decade, median_warming_c_decade,
@@ -46,7 +54,26 @@ export default function App() {
     from country_warming
     order by warming_c_decade desc nulls last, iso_a3
   `);
-  const stationsQ = useTable("station_trends");
+  const stationsQ = useQuery(`
+    with matched as (
+      select
+        s.station_id,
+        c.iso_a3,
+        row_number() over (
+          partition by s.station_id
+          order by
+            case when ST_Within(ST_Point(s.lon, s.lat), c.geom) then 0 else 1 end,
+            ST_Distance(c.geom, ST_Point(s.lon, s.lat))
+        ) as rn
+      from station_trends s
+      join country_warming c
+        on ST_DWithin(c.geom, ST_Point(s.lon, s.lat), 0.45)
+    )
+    select s.*, m.iso_a3
+    from station_trends s
+    left join matched m on m.station_id = s.station_id and m.rn = 1
+    order by s.slope_c_decade desc
+  `);
   const stripesQ = useTable("warming_stripes");
   const latQ = useTable("latitude_profile");
 
@@ -59,6 +86,26 @@ export default function App() {
   const stations = rows<StationRow>(stationsQ.data);
   const stripes = rows<StripeRow>(stripesQ.data);
   const latBands = rows<LatRow>(latQ.data);
+
+  const rawStart = Number(params.baseline_start ?? 1961);
+  const rawEnd = Number(params.baseline_end ?? 1990);
+  const baselineStart = Number.isFinite(rawStart) && Number.isFinite(rawEnd) ? Math.min(rawStart, rawEnd) : 1961;
+  const baselineEnd = Number.isFinite(rawStart) && Number.isFinite(rawEnd) ? Math.max(rawStart, rawEnd) : 1990;
+  const baselineLabel = `${baselineStart}–${baselineEnd}`;
+  const rawMinYears = Number(params.min_years ?? 40);
+  const minYears = Number.isFinite(rawMinYears) ? Math.max(10, Math.round(rawMinYears)) : 40;
+
+  const yearSpan = useMemo(() => {
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const r of stripes) {
+      if (r.scope === "GLOBAL") {
+        if (r.year < minY) minY = r.year;
+        if (r.year > maxY) maxY = r.year;
+      }
+    }
+    return Number.isFinite(minY) && Number.isFinite(maxY) ? `${minY}–${maxY}` : "1950–present";
+  }, [stripes]);
 
   const scopedCountries = useMemo(
     () => (continent === "World" ? countries : countries.filter((c) => c.continent === continent)),
@@ -123,17 +170,11 @@ export default function App() {
     [stripes, activeScope.scope],
   );
 
-  // When a country is selected, highlight its nearest qualifying weather stations.
+  // When a country is selected, list its own fastest-warming stations (exact ST_Within/ST_DWithin match).
   const localStations = useMemo(() => {
     if (!selected) return [];
-    const latRadius = selected.station_count > 100 ? 18 : 10;
-    const lonRadius = selected.station_count > 100 ? 28 : 14;
     return stations
-      .filter(
-        (s) =>
-          Math.abs(s.lat - selected.lat) <= latRadius &&
-          Math.abs(s.lon - selected.lon) <= lonRadius,
-      )
+      .filter((s) => s.iso_a3 === selected.iso_a3)
       .sort((a, b) => b.slope_c_decade - a.slope_c_decade)
       .slice(0, 5);
   }, [selected, stations]);
@@ -144,7 +185,8 @@ export default function App() {
   );
 
   const error = countriesQ.error ?? stationsQ.error ?? stripesQ.error ?? latQ.error;
-  const focusYear = countries[0]?.focus_year ?? "2025";
+  const focusYear = countries[0]?.focus_year ?? String(params.focus_year ?? "2025");
+  const activeMetric = METRICS.find((m) => m.key === metric) ?? METRICS[0];
 
   return (
     <main className="climate-app">
@@ -153,7 +195,7 @@ export default function App() {
           <h1>Global Climate Warming Explorer</h1>
           <p className="subtitle">
             {stations.length
-              ? `${stations.length.toLocaleString()} continuous NOAA stations · ${kpis.countryCount} countries · 1950–2026 homogenized trends + live ${focusYear} S3 heat`
+              ? `${stations.length.toLocaleString()} continuous NOAA stations · ${kpis.countryCount} countries · ${yearSpan} homogenized trends + live ${focusYear} S3 heat`
               : "Loading NOAA GHCN climate pipeline…"}
           </p>
         </div>
@@ -200,18 +242,17 @@ export default function App() {
         <div className="kpi">
           <span className="k-label">Recent 5-yr anomaly</span>
           <span className="k-val">{formatMetric("recent_anomaly_c", kpis.meanAnom)}</span>
-          <span className="k-sub">vs. 1961–1990 station normal</span>
+          <span className="k-sub">vs. {baselineLabel} station normal</span>
         </div>
         <div className="kpi">
           <span className="k-label">Winter vs. Summer rate</span>
           <span className="k-val">
-            {kpis.meanWinter != null ? `+${kpis.meanWinter.toFixed(2)}` : "—"} /{" "}
-            {kpis.meanSummer != null ? `+${kpis.meanSummer.toFixed(2)}` : "—"}
+            {fmtSigned(kpis.meanWinter, 2)} / {fmtSigned(kpis.meanSummer, 2)}
           </span>
           <span className="k-sub">°C/decade (local cold vs. warm season)</span>
         </div>
         <div className="kpi">
-          <span className="k-label">Top country ({METRICS.find((m) => m.key === metric)?.label})</span>
+          <span className="k-label">Top country ({activeMetric.label})</span>
           <span className="k-val k-sm">{kpis.top ? kpis.top.country : "—"}</span>
           {kpis.top && (
             <span className="k-sub">
@@ -249,13 +290,15 @@ export default function App() {
               continent={continent}
               showStations={showStations}
               selectedIso={selectedIso}
+              minYears={minYears}
+              dark={dark}
               onSelectCountry={setSelectedIso}
               formatMetric={formatMetric}
             />
           </div>
 
           <div className="card">
-            <WarmingStripes series={activeStripes} title={activeScope.title} />
+            <WarmingStripes series={activeStripes} title={activeScope.title} baselineLabel={baselineLabel} />
           </div>
         </div>
 
@@ -264,7 +307,7 @@ export default function App() {
             <h2>
               {selected
                 ? selected.country
-                : `Fastest-warming (${continent}, ≥ 3 stations)`}
+                : `${activeMetric.rankTitle} (${continent}, ≥ 3 stations)`}
             </h2>
             {selected ? (
               <div>
@@ -294,11 +337,7 @@ export default function App() {
                       </div>
                       <div>
                         <span>Acceleration (post-2000)</span>
-                        <strong>
-                          {selected.acceleration_c_decade != null
-                            ? `${selected.acceleration_c_decade >= 0 ? "+" : ""}${selected.acceleration_c_decade.toFixed(2)}°/dec`
-                            : "—"}
-                        </strong>
+                        <strong>{fmtSigned(selected.acceleration_c_decade, 2, "°/dec")}</strong>
                       </div>
                       <div>
                         <span>Hot days ≥35°C ({selected.focus_year})</span>
@@ -314,7 +353,7 @@ export default function App() {
 
                     {localStations.length > 0 && (
                       <>
-                        <h3>Fastest-warming nearby stations</h3>
+                        <h3>Fastest-warming stations</h3>
                         <ul className="station-list">
                           {localStations.map((st) => (
                             <li key={st.station_id}>
@@ -332,7 +371,7 @@ export default function App() {
                   </>
                 ) : (
                   <p className="hint">
-                    No weather stations in {selected.country} meet the 40-year continuous coverage threshold.
+                    No weather stations in {selected.country} meet the {minYears}-year continuous coverage threshold.
                   </p>
                 )}
               </div>
@@ -342,7 +381,7 @@ export default function App() {
                   <tr>
                     <th>Country</th>
                     <th className="num">Stns</th>
-                    <th className="num">{METRICS.find((m) => m.key === metric)?.label}</th>
+                    <th className="num">{activeMetric.label}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -372,7 +411,7 @@ export default function App() {
                   <div
                     key={b.lat_band}
                     className="lat-row"
-                    title={`${b.lat_band} (${b.zone_label}): +${b.warming_c_decade.toFixed(3)}°C/dec · Winter ${formatMetric("winter_warming_c_decade", b.winter_warming_c_decade)} · ${b.station_count} stations`}
+                    title={`${b.lat_band} (${b.zone_label}): ${fmtSigned(b.warming_c_decade, 3, "°C/dec")} · Winter ${formatMetric("winter_warming_c_decade", b.winter_warming_c_decade)} · ${b.station_count} stations`}
                   >
                     <span className="lat-label">{b.lat_band}</span>
                     <div className="lat-track">
@@ -384,7 +423,7 @@ export default function App() {
                         }}
                       />
                     </div>
-                    <span className="lat-val">+{b.warming_c_decade.toFixed(2)}°</span>
+                    <span className="lat-val">{fmtSigned(b.warming_c_decade, 2, "°")}</span>
                   </div>
                 );
               })}
