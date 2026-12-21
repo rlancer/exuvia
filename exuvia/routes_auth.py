@@ -81,7 +81,7 @@ _HUB_PROJECT_PATH = re.compile(r"^/p/([^/]+)(/|$)")
 # project, reports for a view, the agent, settings or another view's files.
 _RENDER_GETS = re.compile(
     r"^/(assets/[^/].*)?$"
-    r"|^/api/(project|events|view-runtime/runtime\.js|views/[^/]+(/packages|/data/[^/]+)?|docs/.+)$"
+    r"|^/api/(project|events|view-runtime/runtime\.js|views/[^/]+(/packages|/data/[^/]+|/query)?|docs/.+)$"
 )
 _RENDER_POSTS = re.compile(r"^/api/views/[^/]+/(query|refresh)$")
 

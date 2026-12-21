@@ -941,11 +941,19 @@ const paramsQuery = (params?: Record<string, unknown>) =>
   params && Object.keys(params).length ? `?params=${encodeURIComponent(JSON.stringify(params))}` : "";
 
 /** A node's output through the view-scoped route (403 unless the view reads it);
- * `part` picks one output of a node with several. */
-async function viewData(view: string, node: string, params?: Record<string, unknown>, part?: string): Promise<ViewData> {
+ * `part` picks one output of a node with several; `version` (artifact id) lets
+ * the server mark the answer immutable when it matches the current output. */
+async function viewData(
+  view: string,
+  node: string,
+  params?: Record<string, unknown>,
+  part?: string,
+  version?: string,
+): Promise<ViewData> {
   const q = new URLSearchParams();
   if (params && Object.keys(params).length) q.set("params", JSON.stringify(params));
   if (part) q.set("part", part);
+  if (version) q.set("v", version);
   const qs = q.toString();
   const url = `/api/views/${view}/data/${encodeURIComponent(node)}${qs ? `?${qs}` : ""}`;
   const res = await send("GET", url, undefined, `${ARROW_STREAM}, application/json`);
@@ -954,6 +962,20 @@ async function viewData(view: string, node: string, params?: Record<string, unkn
   if (body.kind === "json") return { kind: "json", value: body.value };
   if (body.kind === "table") throw new Error("expected an Arrow answer");
   return { kind: null };
+}
+
+/** Short view SQL queries go over GET so browsers can revalidate with ETag / 304;
+ * longer ones fall back to POST to stay well below proxy URL length limits. */
+const VIEW_QUERY_GET_MAX = 2048;
+
+async function viewQuery(view: string, sql: string, params?: Record<string, unknown>): Promise<ArrayBuffer> {
+  const q = new URLSearchParams({ sql });
+  if (params && Object.keys(params).length) q.set("params", JSON.stringify(params));
+  const qs = q.toString();
+  if (qs.length <= VIEW_QUERY_GET_MAX) {
+    return (await send("GET", `/api/views/${view}/query?${qs}`, undefined, ARROW_STREAM)).arrayBuffer();
+  }
+  return (await send("POST", `/api/views/${view}/query`, { sql, params: params ?? null }, ARROW_STREAM)).arrayBuffer();
 }
 
 /** A node's output at the run a post's view pinned. */
@@ -981,7 +1003,8 @@ export const api = {
     (await req<{ source: string }>("GET", `/api/views/${name}/files/${path.split("/").map(encodeURIComponent).join("/")}`)).source,
   viewData,
   /** The npm modules a view imports, for its frame (see views/loader.ts). */
-  viewPackages: (name: string) => req<PackageModules>("GET", `/api/views/${name}/packages`),
+  viewPackages: (name: string, version?: string) =>
+    req<PackageModules>("GET", `/api/views/${name}/packages${version ? `?v=${encodeURIComponent(version)}` : ""}`),
   /** What this page saw rendering a version (`hash`) of a view: how its errors reach the server and the agent. */
   reportView: (name: string, report: ViewReport) => req<{ ok: boolean }>("POST", `/api/views/${name}/report`, report),
   logView: (name: string, log: ViewLog) => req<{ ok: boolean }>("POST", `/api/views/${name}/log`, log),
@@ -992,8 +1015,7 @@ export const api = {
   refreshView: (name: string, params: Record<string, unknown>) =>
     req<ViewRefresh>("POST", `/api/views/${name}/refresh`, { params: Object.keys(params).length ? params : null }),
   /** DuckDB SQL that sees only the view's `reads`; the whole result as Arrow bytes. */
-  viewQuery: async (view: string, sql: string, params?: Record<string, unknown>) =>
-    (await send("POST", `/api/views/${view}/query`, { sql, params: params ?? null }, ARROW_STREAM)).arrayBuffer(),
+  viewQuery,
   /** The timeline: posts newest first, filtered by node or stage; `by_hand` adds posts from runs someone asked for. */
   timeline: (f: { nodes?: string[]; stage?: string | null; run?: string; byHand?: boolean; before?: number; limit?: number } = {}) => {
     const q = new URLSearchParams();
