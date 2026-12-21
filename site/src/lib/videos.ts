@@ -55,6 +55,13 @@ export const VIDEOS = {
     summary: "Public S3 & Open Data catalogs, -- store: view, automatic DuckDB spatial SQL, the offline NYC Taxi Map view, and streaming GeoJSON into MapLibre GL.",
     docs: "data-sources",
   },
+  "climate-warming": {
+    id: "y7mAKxaKEKU",
+    title: "Global Climate Warming Explorer: NOAA S3, DuckDB spatial SQL, Warming Stripes & 3D Globe",
+    length: "5:47",
+    summary: "NOAA public S3 & Natural Earth catalogs, decade-partitioned Python + NumPy OLS modeling, built-in Vega-Lite charts, offline Ed Hawkins Warming Stripes app, and MapLibre GL 3D Globe over GeoJSON.",
+    docs: "data-sources",
+  },
   "exploring-data": {
     id: "GVyz1egg0uM",
     title: "Exploring a node's data",
