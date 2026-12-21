@@ -64,6 +64,21 @@ export interface ClaudeCloudSetup {
   settings: string;
 }
 
+export interface CodexHelperSetup {
+  /** The personal agent token, to paste at the hidden prompt (never placed in command arguments or config files). */
+  token: string;
+  /** Interactive command that saves the token in the OS credential store and updates ~/.codex/config.toml. */
+  command: string;
+  /** Non-secret ~/.codex/config.toml entry using http_headers_helper. */
+  configToml: string;
+  /** Environment-variable fallback for automation or older Codex builds without http_headers_helper. */
+  envFallback: {
+    posix: string;
+    windows: string;
+    command: string;
+  };
+}
+
 export interface McpSetup {
   /** The MCP server's name in the client. */
   server: string;
@@ -71,8 +86,10 @@ export interface McpSetup {
   url: string;
   /** The hub's own MCP endpoint, when the client connects to it directly; null: through the local relay. */
   endpoint: string | null;
-  /** Codex reads a bearer token from an environment variable: how to set it (POSIX shells, Windows). */
+  /** Codex reads a bearer token from an environment variable (fallback): how to set it (POSIX shells, Windows). */
   codexToken: { posix: string; windows: string } | null;
+  /** Codex HTTP headers helper setup backed by the OS credential store (null when no personal token is used). */
+  codexHelper: CodexHelperSetup | null;
   /** Where the token file goes; null when the hub needs no token, or with an agent token. */
   tokenFile: string | null;
   /** A shell command that saves the token there (paste it, Enter, Ctrl-D). */
@@ -145,6 +162,7 @@ export function mcpSetup(o: { origin: string; host: string; auth: boolean; token
     url,
     endpoint: null,
     codexToken: null,
+    codexHelper: null,
     tokenFile,
     saveToken: `mkdir -p ~/.config/exuvia && (umask 077 && cat > ${tokenFile})`,
     prompt,
@@ -174,16 +192,32 @@ export function mcpSetup(o: { origin: string; host: string; auth: boolean; token
 function direct(server: string, url: string, host: string, token: string | undefined, auth: boolean): McpSetup {
   const endpoint = `${url}/mcp`;
   const bearer = token && `Authorization: Bearer ${token}`;
+  const codexEnvCmd = `codex mcp add ${server} --url ${endpoint}${token ? " --bearer-token-env-var EXUVIA_API_TOKEN" : ""}`;
+  const codexHelperCmd = `uvx exuvia@latest mcp-headers --url ${url}`;
+  const codexSetupCmd = `uvx exuvia@latest setup codex --url ${url}`;
+  const codexHelper: CodexHelperSetup | null = token
+    ? {
+        token,
+        command: codexSetupCmd,
+        configToml: `[mcp_servers.${server}]\nurl = "${endpoint}"\nhttp_headers_helper = "${codexHelperCmd}"`,
+        envFallback: {
+          posix: `export EXUVIA_API_TOKEN=${token}`,
+          windows: `setx EXUVIA_API_TOKEN ${token}`,
+          command: codexEnvCmd,
+        },
+      }
+    : null;
   const prompt = [
     `Connect yourself over MCP to the exuvia hub at ${url}, so you have its tools natively from your next session on: every project on it (list_projects, create_project, and each project's tools).`,
-    `It is a remote MCP server (Streamable HTTP) at ${endpoint}: add it to your own configuration as a server named ${server}, with your CLI's own command if it has one, such as \`claude mcp add --transport http --scope user\` or \`codex mcp add ${server} --url ${endpoint}\`. Nothing needs installing.`,
+    `It is a remote MCP server (Streamable HTTP) at ${endpoint}: add it to your own configuration as a server named ${server}, with your CLI's own command if it has one, such as \`claude mcp add --transport http --scope user\` or \`codex mcp add ${server} --url ${endpoint}\`.`,
     ...(token
       ? [
           `Send the header \`${bearer}\` with every request: it is my personal agent token for this hub, so the work is recorded as mine.`,
-          `If your client only takes the token from an environment variable (Codex: \`--bearer-token-env-var EXUVIA_API_TOKEN\`), tell me to set EXUVIA_API_TOKEN to it myself.`,
+          `For Codex over HTTP, prefer \`http_headers_helper = "${codexHelperCmd}"\` in \`~/.codex/config.toml\` (after asking me to run \`${codexSetupCmd}\` to save the token in the OS credential store) and remove any old \`bearer_token_env_var\` so token rotation works without restarting Codex and credentials stay out of config files, command arguments and logs.`,
+          `If your client only takes the token from an environment variable (automation or older Codex: \`--bearer-token-env-var EXUVIA_API_TOKEN\`), tell me to set EXUVIA_API_TOKEN myself and to fully quit and relaunch Codex from an updated environment whenever the token changes.`,
           `Don't print it or put it anywhere else.`,
         ]
-      : []),
+      : ["Nothing needs installing."]),
     `Then check that its \`list_projects\` tool answers, and tell me what you added.`,
   ].join(" ");
   return {
@@ -191,6 +225,7 @@ function direct(server: string, url: string, host: string, token: string | undef
     url,
     endpoint,
     codexToken: token ? { posix: `export EXUVIA_API_TOKEN=${token}`, windows: `setx EXUVIA_API_TOKEN ${token}` } : null,
+    codexHelper,
     tokenFile: null,
     saveToken: null,
     prompt,
@@ -198,7 +233,7 @@ function direct(server: string, url: string, host: string, token: string | undef
     // --scope user: from any folder, not only the one the command ran in.
     claude: `claude mcp add --transport http --scope user ${server} ${endpoint}${bearer ? ` --header "${bearer}"` : ""}`,
     claudeCloud: claudeCloud(server, url, token ?? (auth ? "<agent token (exv_...)>" : null)),
-    codex: `codex mcp add ${server} --url ${endpoint}${token ? " --bearer-token-env-var EXUVIA_API_TOKEN" : ""}`,
+    codex: codexEnvCmd,
     antigravity: {
       localConfig: JSON.stringify(
         { mcpServers: { [server]: { serverUrl: endpoint, ...(bearer ? { headers: { Authorization: `Bearer ${token}` } } : {}) } } },

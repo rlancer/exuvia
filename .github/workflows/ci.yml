@@ -140,7 +140,9 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:17
+        # Pulled through Google's public Docker Hub cache so shared runner IPs
+        # do not trip anonymous Docker Hub 429 rate limits (#573).
+        image: mirror.gcr.io/library/postgres:17
         env:
           POSTGRES_PASSWORD: ci
         ports: ["5432:5432"]
@@ -277,6 +279,11 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
+      # Route anonymous Docker Hub pulls (kind node image, BuildKit, base images)
+      # through Google's public cache so shared runner IPs do not hit 429s (#573).
+      - name: Configure Docker Hub mirror
+        run: .github/scripts/docker-mirror.sh
+
       # The cluster takes about 40 s to come up and needs nothing from the
       # image, so it starts now and comes up while the image builds.
       - name: Start a kind cluster (in the background)
@@ -288,6 +295,16 @@ jobs:
       - name: Sync host uv env (in the background)
         run: .github/scripts/bg.sh start uv-sync uv sync --python 3.12
 
+      # Use a Buildx builder configured with mirror.gcr.io for docker.io so base
+      # image metadata and layers do not fail on shared-IP Docker Hub 429s (#573).
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+
       # The layer cache lives in the Actions cache (scope `ci`, apart from
       # image.yml's pull request one). Pushes to main write it; pull requests
       # (here and in image.yml's `check`) and image.yml's release build read
@@ -295,8 +312,6 @@ jobs:
       # and the dependency install. Pull requests don't write it: uploading the
       # layers took about 80 s on a cold cache, more than a later push to the
       # pull request would save.
-      # The runner's Docker uses the containerd image store, so its default
-      # builder can use this cache and loads the image without a tarball.
       - name: Build image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         env:

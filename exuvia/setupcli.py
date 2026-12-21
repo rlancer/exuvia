@@ -3,6 +3,8 @@
     exuvia setup antigravity --url URL [--token TOKEN | --token-stdin | --token-prompt | --token-file PATH] [--check]
     exuvia setup antigravity --cloud --url URL [--dir DIR] [--check]
     exuvia setup claude --cloud --url URL [--dir DIR] [--name NAME] [--env-var VAR] [--check]
+    exuvia setup codex --url URL [--name NAME] [--config PATH] [--token-stdin | --token-prompt | --no-auth] [--check]
+    exuvia mcp-headers --url URL
 
 Local mode (default) merges an ``exuvia`` entry into Antigravity's MCP config
 (``~/.gemini/config/mcp_config.json``): direct Streamable HTTP (``serverUrl``)
@@ -23,6 +25,13 @@ writes or merges the repository's ``.mcp.json`` with an HTTP server whose
 the cloud environment's variables when a session starts (never a literal
 token), approves the server in ``.claude/settings.json`` when the repository
 has one, and prints the steps left to do in claude.ai/code.
+
+``exuvia setup codex`` stores a hub-specific token in the OS credential store
+(Windows Credential Manager, macOS Keychain, Linux Secret Service, or a private
+``0600`` file fallback) and writes/migrates ``[mcp_servers.<name>]`` in
+``~/.codex/config.toml`` to use ``http_headers_helper`` (``exuvia mcp-headers``),
+removing any legacy ``bearer_token_env_var`` so token rotation works without
+restarting Codex and credentials never enter config files or command arguments.
 """
 
 from __future__ import annotations
@@ -35,6 +44,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -157,6 +167,72 @@ def add_parser(sub: Any) -> None:
         help="verify the connection with the token in --env-var (or EXUVIA_API_TOKEN) after writing .mcp.json",
     )
     c.set_defaults(fn=cmd_claude)
+
+    x = setup.add_parser(
+        "codex",
+        help="configure Codex (~/.codex/config.toml) with an OS credential store + http_headers_helper",
+        description=(
+            "Configure Codex for a remote exuvia hub or project over Streamable HTTP. Stores the hub-specific "
+            "token in the OS credential store (Windows Credential Manager, macOS Keychain, Linux Secret Service, "
+            "or a private 0600 file fallback) and writes/migrates [mcp_servers.<name>] in ~/.codex/config.toml "
+            "to use http_headers_helper (removing any legacy bearer_token_env_var). Secrets never enter config "
+            "files, command arguments, or logs; re-run this command to rotate the token while Codex is running."
+        ),
+    )
+    x.add_argument(
+        "--url",
+        metavar="URL",
+        help="the exuvia hub or project address (env EXUVIA_URL), e.g. https://exuvia.example.com",
+    )
+    x.add_argument("--allow-http", action="store_true", help="allow a plain-http address on another machine")
+    x.add_argument("--name", default="exuvia", metavar="NAME", help="MCP server name in config.toml (default: exuvia)")
+    x.add_argument(
+        "--config",
+        metavar="PATH",
+        help="path to Codex config.toml (default: $CODEX_HOME/config.toml or ~/.codex/config.toml)",
+    )
+    x.add_argument(
+        "--helper",
+        metavar="CMD",
+        help="override the http_headers_helper command written to config.toml (default: uvx exuvia@latest mcp-headers --url <origin>)",
+    )
+    x.add_argument(
+        "--check",
+        action="store_true",
+        help="verify connectivity and authentication against --url after saving the token and config",
+    )
+    xauth = x.add_mutually_exclusive_group()
+    xauth.add_argument(
+        "--token-stdin",
+        action="store_true",
+        help="read the bearer token from stdin (keeps it out of command arguments and shell history)",
+    )
+    xauth.add_argument(
+        "--token-prompt",
+        action="store_true",
+        help="prompt for the bearer token without echo on an interactive terminal",
+    )
+    xauth.add_argument(
+        "--no-auth",
+        action="store_true",
+        help="configure an unauthenticated HTTP server (no credential stored or http_headers_helper set)",
+    )
+    x.set_defaults(fn=cmd_codex)
+
+    h = sub.add_parser(
+        "mcp-headers",
+        help="print JSON HTTP Authorization header for a hub from the OS credential store (Codex http_headers_helper)",
+        description=(
+            "Print {\"Authorization\": \"Bearer <token>\"} for the hub's origin from the OS credential store. "
+            "Intended for Codex's mcp_servers.<name>.http_headers_helper setting; do not run in shared transcripts."
+        ),
+    )
+    h.add_argument(
+        "--url",
+        metavar="URL",
+        help="the exuvia hub or project address (env EXUVIA_URL), e.g. https://exuvia.example.com",
+    )
+    h.set_defaults(fn=cmd_mcp_headers)
 
 
 def _normalize_url(raw: str | None, allow_http: bool, prog: str = "exuvia setup antigravity") -> tuple[str, str]:
@@ -630,3 +706,490 @@ def cmd_claude(args: argparse.Namespace) -> None:
     if args.check:
         token = os.environ.get(args.env_var, "").strip() or None
         print(_check_connection(base_url, args.allow_http, bearer=token, prog=_CLAUDE))
+
+
+# ---------------------------------------------------------------------------
+# Codex (~/.codex/config.toml + http_headers_helper + OS credential store)
+# ---------------------------------------------------------------------------
+
+_CODEX = "exuvia setup codex"
+_MCP_HEADERS = "exuvia mcp-headers"
+_BARE_TOML_KEY = re.compile(r"^[A-Za-z0-9_-]+$")
+_TABLE_HEADER_RE = re.compile(r"^\s*\[(?!\[)([^\[\]]+)\]\s*(?:#.*)?$")
+_ARRAY_TABLE_RE = re.compile(r"^\s*\[\[")
+_CODEX_REPLACED_KEYS = frozenset(
+    {"url", "http_headers_helper", "bearer_token_env_var", "bearer_token", "command", "args", "env"}
+)
+
+
+def _codex_config_path(explicit: str | None) -> Path:
+    if explicit:
+        return Path(explicit).expanduser()
+    codex_home = (os.environ.get("CODEX_HOME") or "").strip()
+    if codex_home:
+        return Path(codex_home).expanduser() / "config.toml"
+    return Path.home() / ".codex" / "config.toml"
+
+
+def _toml_key(k: str) -> str:
+    return k if _BARE_TOML_KEY.match(k) else json.dumps(k)
+
+
+def _toml_value(v: Any) -> str:
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return repr(v)
+    if isinstance(v, str):
+        return json.dumps(v)
+    if isinstance(v, list):
+        return "[" + ", ".join(_toml_value(item) for item in v) + "]"
+    if isinstance(v, dict):
+        items = ", ".join(f"{_toml_key(str(k))} = {_toml_value(val)}" for k, val in v.items())
+        return "{ " + items + " }" if items else "{}"
+    raise ValueError(f"unsupported TOML value type: {type(v).__name__}")
+
+
+def _table_path(line: str) -> tuple[str, ...] | None:
+    """Parse a ``[a.b."c"]`` TOML table header into its exact key path, or None."""
+    m = _TABLE_HEADER_RE.match(line)
+    if not m:
+        return None
+    try:
+        parsed = tomllib.loads(f"[{m.group(1)}]\n")
+    except tomllib.TOMLDecodeError:
+        return None
+    path: list[str] = []
+    cur: Any = parsed
+    while isinstance(cur, dict) and len(cur) == 1:
+        k, cur = next(iter(cur.items()))
+        path.append(k)
+    return tuple(path) if path else None
+
+
+def _assignment_key_path(line: str) -> tuple[str, ...] | None:
+    """Extract the LHS key path of a TOML key = value line (ignoring comments/blanks)."""
+    stripped = line.strip()
+    if not stripped or stripped.startswith("#") or stripped.startswith("["):
+        return None
+    # Split LHS from RHS at the first '=' outside quotes.
+    in_quote: str | None = None
+    escaped = False
+    eq_idx = -1
+    for i, ch in enumerate(stripped):
+        if escaped:
+            escaped = False
+            continue
+        if in_quote == '"' and ch == "\\":
+            escaped = True
+            continue
+        if in_quote:
+            if ch == in_quote:
+                in_quote = None
+            continue
+        if ch in ('"', "'"):
+            in_quote = ch
+        elif ch == "#":
+            return None
+        elif ch == "=":
+            eq_idx = i
+            break
+    if eq_idx <= 0:
+        return None
+    lhs = stripped[:eq_idx].strip()
+    try:
+        parsed = tomllib.loads(f"{lhs} = 0\n")
+    except tomllib.TOMLDecodeError:
+        return None
+    path: list[str] = []
+    cur: Any = parsed
+    while isinstance(cur, dict) and len(cur) == 1:
+        k, cur = next(iter(cur.items()))
+        path.append(k)
+    return tuple(path) if path else None
+
+
+def _bracket_delta(line: str) -> int:
+    """Net change in ``[``/``{`` depth on ``line``, ignoring strings and ``#`` comments."""
+    depth = 0
+    in_quote: str | None = None
+    escaped = False
+    for ch in line:
+        if escaped:
+            escaped = False
+            continue
+        if in_quote == '"' and ch == "\\":
+            escaped = True
+            continue
+        if in_quote:
+            if ch == in_quote:
+                in_quote = None
+            continue
+        if ch in ('"', "'"):
+            in_quote = ch
+        elif ch == "#":
+            break
+        elif ch in ("[", "{"):
+            depth += 1
+        elif ch in ("]", "}"):
+            depth -= 1
+    return depth
+
+
+def _consume_assignment(lines: list[str], start: int) -> int:
+    """Return index of the next line after a (possibly multi-line) TOML assignment."""
+    depth = _bracket_delta(lines[start])
+    idx = start + 1
+    while depth > 0 and idx < len(lines):
+        depth += _bracket_delta(lines[idx])
+        idx += 1
+    return idx
+
+
+def _write_text_atomic(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    existing_mode = None
+    if os.name != "nt" and path.exists():
+        try:
+            existing_mode = path.stat().st_mode & 0o777
+        except OSError:
+            existing_mode = None
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.stem}.", suffix=".tmp", dir=path.parent)
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(content)
+        if os.name != "nt":
+            try:
+                mode = existing_mode if existing_mode is not None else (0o666 & ~_umask())
+                os.chmod(tmp_path, mode)
+            except OSError:
+                pass
+        os.replace(tmp_path, path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _merge_codex_config(
+    config_path: Path,
+    name: str,
+    mcp_url: str,
+    helper_cmd: str | None,
+) -> tuple[bool, bool]:
+    """Update ``[mcp_servers.<name>]`` in Codex's ``config.toml`` while preserving
+    comments, unrelated sections, and non-auth server settings.
+
+    Removes ``bearer_token_env_var``, ``bearer_token``, static ``Authorization``
+    headers, and legacy stdio relay fields (``command``/``args``/``env``) so
+    ``http_headers_helper`` takes effect without being shadowed.
+
+    Returns ``(existed, migrated_from_env)``.
+    """
+    raw = config_path.read_text(encoding="utf-8") if config_path.exists() else ""
+    if raw.strip():
+        try:
+            data = tomllib.loads(raw)
+        except tomllib.TOMLDecodeError as e:
+            raise SystemExit(f"{_CODEX}: {config_path} is not valid TOML ({e})") from None
+    else:
+        data = {}
+
+    servers = data.get("mcp_servers")
+    if servers is not None and not isinstance(servers, dict):
+        raise SystemExit(f"{_CODEX}: mcp_servers in {config_path} must be a TOML table")
+    existing_entry = servers.get(name) if isinstance(servers, dict) else None
+    existed = existing_entry is not None
+    if existed and not isinstance(existing_entry, dict):
+        raise SystemExit(f"{_CODEX}: mcp_servers.{name} in {config_path} must be a TOML table")
+
+    migrated_from_env = bool(
+        isinstance(existing_entry, dict)
+        and ("bearer_token_env_var" in existing_entry or "bearer_token" in existing_entry)
+    )
+
+    # Split existing file into sections: list of (header_path, header_line_or_None, body_lines).
+    # Array-of-tables headers (`[[...]]`) get path=() so we never touch them.
+    raw_lines = raw.splitlines()
+    sections: list[tuple[tuple[str, ...] | None, str | None, list[str]]] = []
+    cur_path: tuple[str, ...] | None = ()
+    cur_header: str | None = None
+    cur_body: list[str] = []
+    for line in raw_lines:
+        if _ARRAY_TABLE_RE.match(line):
+            sections.append((cur_path, cur_header, cur_body))
+            cur_path, cur_header, cur_body = None, line, []
+        else:
+            tp = _table_path(line)
+            if tp is not None:
+                sections.append((cur_path, cur_header, cur_body))
+                cur_path, cur_header, cur_body = tp, line, []
+            else:
+                cur_body.append(line)
+    sections.append((cur_path, cur_header, cur_body))
+
+    desired_lines = [f"url = {_toml_value(mcp_url)}"]
+    if helper_cmd is not None:
+        desired_lines.append(f"http_headers_helper = {_toml_value(helper_cmd)}")
+
+    preserved_extra: dict[str, Any] = {}
+    has_direct_section = any(p == ("mcp_servers", name) for p, _, _ in sections)
+
+    def _clean_headers_dict(d: Any) -> dict[str, Any]:
+        if not isinstance(d, dict):
+            return {}
+        return {k: v for k, v in d.items() if str(k).lower() != "authorization"}
+
+    rebuilt: list[tuple[tuple[str, ...] | None, str | None, list[str]]] = []
+    for path, header, body in sections:
+        # Drop [mcp_servers.<name>.env] when switching from stdio relay to HTTP.
+        if path == ("mcp_servers", name, "env"):
+            continue
+
+        # Strip Authorization from [mcp_servers.<name>.http_headers] / env_http_headers subtables.
+        if path in (("mcp_servers", name, "http_headers"), ("mcp_servers", name, "env_http_headers")):
+            if helper_cmd is None:
+                rebuilt.append((path, header, body))
+                continue
+            new_body: list[str] = []
+            i = 0
+            has_entries = False
+            while i < len(body):
+                kp = _assignment_key_path(body[i])
+                if kp is not None:
+                    nxt = _consume_assignment(body, i)
+                    if kp[0].lower() != "authorization":
+                        new_body.extend(body[i:nxt])
+                        has_entries = True
+                    i = nxt
+                else:
+                    new_body.append(body[i])
+                    i += 1
+            if has_entries:
+                rebuilt.append((path, header, new_body))
+            continue
+
+        # Direct [mcp_servers.<name>] section: replace url + http_headers_helper and strip auth/stdio keys.
+        if path == ("mcp_servers", name):
+            new_body = list(desired_lines)
+            i = 0
+            while i < len(body):
+                kp = _assignment_key_path(body[i])
+                if kp is not None:
+                    nxt = _consume_assignment(body, i)
+                    top_key = kp[0]
+                    if top_key in _CODEX_REPLACED_KEYS:
+                        i = nxt
+                        continue
+                    if helper_cmd is not None and top_key in ("http_headers", "env_http_headers"):
+                        if len(kp) >= 2 and kp[1].lower() == "authorization":
+                            i = nxt
+                            continue
+                        if len(kp) == 1:
+                            chunk = "\n".join(body[i:nxt]) + "\n"
+                            try:
+                                parsed_chunk = tomllib.loads(chunk)
+                                cleaned = _clean_headers_dict(parsed_chunk.get(top_key))
+                                if cleaned:
+                                    new_body.append(f"{top_key} = {_toml_value(cleaned)}")
+                            except tomllib.TOMLDecodeError:
+                                new_body.extend(body[i:nxt])
+                            i = nxt
+                            continue
+                    new_body.extend(body[i:nxt])
+                    i = nxt
+                else:
+                    new_body.append(body[i])
+                    i += 1
+            rebuilt.append((path, header, new_body))
+            continue
+
+        # [mcp_servers] table: remove inline `exuvia = { ... }` or dotted `exuvia.key = ...` entries.
+        if path == ("mcp_servers",):
+            new_body = []
+            i = 0
+            while i < len(body):
+                kp = _assignment_key_path(body[i])
+                if kp is not None and kp[0] == name:
+                    nxt = _consume_assignment(body, i)
+                    if isinstance(existing_entry, dict) and not has_direct_section:
+                        for k, v in existing_entry.items():
+                            if k in _CODEX_REPLACED_KEYS:
+                                continue
+                            if helper_cmd is not None and k in ("http_headers", "env_http_headers"):
+                                cleaned = _clean_headers_dict(v)
+                                if cleaned:
+                                    preserved_extra[k] = cleaned
+                            else:
+                                preserved_extra[k] = v
+                    i = nxt
+                else:
+                    new_body.append(body[i])
+                    i += 1
+            # Keep [mcp_servers] only if it still has content or comments.
+            if any(ln.strip() for ln in new_body):
+                rebuilt.append((path, header, new_body))
+            continue
+
+        # Root section: strip dotted `mcp_servers.<name>.* = ...` if present.
+        if path == ():
+            new_body = []
+            i = 0
+            while i < len(body):
+                kp = _assignment_key_path(body[i])
+                if kp is not None and len(kp) >= 2 and kp[0] == "mcp_servers" and kp[1] == name:
+                    nxt = _consume_assignment(body, i)
+                    if isinstance(existing_entry, dict) and not has_direct_section:
+                        for k, v in existing_entry.items():
+                            if k in _CODEX_REPLACED_KEYS:
+                                continue
+                            if helper_cmd is not None and k in ("http_headers", "env_http_headers"):
+                                cleaned = _clean_headers_dict(v)
+                                if cleaned:
+                                    preserved_extra[k] = cleaned
+                            else:
+                                preserved_extra[k] = v
+                    i = nxt
+                else:
+                    new_body.append(body[i])
+                    i += 1
+            rebuilt.append((path, header, new_body))
+            continue
+
+        rebuilt.append((path, header, body))
+
+    if not has_direct_section:
+        new_section_lines = list(desired_lines)
+        for k, v in preserved_extra.items():
+            new_section_lines.append(f"{_toml_key(k)} = {_toml_value(v)}")
+        rebuilt.append((("mcp_servers", name), f"[mcp_servers.{_toml_key(name)}]", new_section_lines))
+
+    # Render back to TOML text.
+    out_parts: list[str] = []
+    for _, header, body in rebuilt:
+        if header is None:
+            if body:
+                out_parts.append("\n".join(body).rstrip())
+        else:
+            block = [header, *body]
+            out_parts.append("\n".join(block).rstrip())
+    new_text = "\n\n".join(part for part in out_parts if part) + "\n"
+
+    # Validate before touching disk.
+    try:
+        verified = tomllib.loads(new_text)
+    except tomllib.TOMLDecodeError as e:
+        raise SystemExit(f"{_CODEX}: internal error producing valid TOML for {config_path} ({e})") from None
+
+    entry = verified.get("mcp_servers", {}).get(name, {})
+    if entry.get("url") != mcp_url or "bearer_token_env_var" in entry or "bearer_token" in entry:
+        raise SystemExit(f"{_CODEX}: verification failed for [mcp_servers.{name}] in {config_path}")
+    if helper_cmd is not None and entry.get("http_headers_helper") != helper_cmd:
+        raise SystemExit(f"{_CODEX}: verification failed for http_headers_helper in {config_path}")
+
+    _write_text_atomic(config_path, new_text)
+    return existed, migrated_from_env
+
+
+def _read_codex_token(
+    base_url: str,
+    *,
+    token_stdin: bool,
+    token_prompt: bool,
+    no_auth: bool,
+    stdin: Any = None,
+) -> str | None:
+    """Read the token for ``exuvia setup codex`` without accepting it on the command line."""
+    from .nethttp import loopback
+
+    if no_auth:
+        return None
+    stream = stdin or sys.stdin
+    if token_stdin:
+        tok = stream.read().strip()
+        if not tok:
+            raise SystemExit(f"{_CODEX}: --token-stdin read an empty token")
+        return tok
+    if token_prompt:
+        if not stream.isatty():
+            raise SystemExit(f"{_CODEX}: --token-prompt needs an interactive terminal (use --token-stdin instead)")
+        tok = getpass.getpass("Agent token (exv_..., not shown): ").strip()
+        if not tok:
+            raise SystemExit(f"{_CODEX}: no token given")
+        return tok
+    if stream.isatty():
+        is_local = loopback(urlsplit(base_url).hostname or "")
+        prompt_text = (
+            "Agent token (exv_..., not shown; press Enter to skip): "
+            if is_local
+            else "Agent token (exv_..., not shown): "
+        )
+        tok = getpass.getpass(prompt_text).strip()
+        if tok:
+            return tok
+        if is_local:
+            return None
+        raise SystemExit(f"{_CODEX}: no token given (pass --no-auth if this hub requires no authentication)")
+    raise SystemExit(
+        f"{_CODEX}: stdin is not an interactive terminal; pass --token-stdin to pipe the token "
+        "(keeping it out of command arguments), or --no-auth if the hub needs no authentication"
+    )
+
+
+def cmd_codex(args: argparse.Namespace) -> None:
+    from . import credstore
+
+    base_url, mcp_url = _normalize_url(args.url, args.allow_http, _CODEX)
+    origin = credstore.normalize_origin(base_url)
+    token = _read_codex_token(
+        base_url,
+        token_stdin=args.token_stdin,
+        token_prompt=args.token_prompt,
+        no_auth=args.no_auth,
+    )
+
+    helper_cmd: str | None = None
+    if token is not None:
+        try:
+            backend = credstore.set_token(origin, token)
+        except (ValueError, credstore.CredentialStoreError) as e:
+            raise SystemExit(f"{_CODEX}: {e}") from None
+        helper_cmd = (args.helper or f"uvx exuvia@latest mcp-headers --url {origin}").strip()
+        print(f"Saved token for {origin} in {credstore.backend_description(backend)}.")
+
+    config_path = _codex_config_path(args.config)
+    existed, migrated = _merge_codex_config(config_path, args.name, mcp_url, helper_cmd)
+    verb = "Updated" if existed else "Added"
+    if helper_cmd is not None:
+        print(f"{verb} MCP server {args.name!r} in {config_path} using http_headers_helper.")
+        if migrated:
+            print("Removed legacy bearer_token_env_var so Codex uses http_headers_helper.")
+        print("To rotate the token later, re-run this command: a running Codex refreshes headers after 401/403.")
+    else:
+        print(f"{verb} MCP server {args.name!r} in {config_path} (no auth headers).")
+
+    if args.check:
+        stored = credstore.get_token(origin) if helper_cmd is not None else None
+        print(_check_connection(base_url, args.allow_http, bearer=stored, prog=_CODEX))
+
+
+def cmd_mcp_headers(args: argparse.Namespace) -> None:
+    from . import credstore
+
+    raw_url = (args.url or os.environ.get("EXUVIA_URL") or "").strip()
+    if not raw_url:
+        raise SystemExit(f"{_MCP_HEADERS}: give the hub address with --url (or set EXUVIA_URL)")
+    try:
+        origin = credstore.normalize_origin(raw_url)
+    except ValueError as e:
+        raise SystemExit(f"{_MCP_HEADERS}: {e}") from None
+    try:
+        token = credstore.get_token(origin)
+    except credstore.CredentialStoreError as e:
+        raise SystemExit(f"{_MCP_HEADERS}: {e}") from None
+    if not token:
+        raise SystemExit(
+            f"{_MCP_HEADERS}: no stored token for {origin}. Run: uvx exuvia@latest setup codex --url {origin}"
+        )
+    print(json.dumps({"Authorization": f"Bearer {token}"}))
+
