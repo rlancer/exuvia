@@ -752,54 +752,88 @@ def _find_node() -> str:
     return node
 
 
+def _lock_file(lock_path: Path):
+    """Cross-process exclusive file lock context manager (POSIX flock / Windows msvcrt)."""
+    import contextlib
+
+    @contextlib.contextmanager
+    def _mgr():
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(lock_path, "a+b") as fh:
+            if os.name == "nt":
+                import msvcrt
+
+                msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+                try:
+                    yield
+                finally:
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+                try:
+                    yield
+                finally:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+    return _mgr()
+
+
 def _find_node_modules_dirs(need_arrow: bool, need_vega: bool) -> list[Path]:
     """Locate a ``node_modules`` folder containing ``esbuild``, ``react``, and ``react-dom``."""
-    candidates: list[Path] = []
-    env_dir = os.environ.get("EXUVIA_EDGE_NODE_MODULES")
-    if env_dir:
-        candidates.append(Path(env_dir).expanduser().resolve())
-    # Repo dev checkout: `<repo>/ui/node_modules`
-    repo_ui = Path(__file__).resolve().parent.parent / "ui" / "node_modules"
-    candidates.append(repo_ui)
-    # User cache dir for installed wheel usage
-    cache_root = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")) / "exuvia" / "publish-view"
-    cache_nm = cache_root / "node_modules"
-    candidates.append(cache_nm)
-
     required = ["esbuild", "react", "react-dom"]
     if need_arrow:
         required.append("apache-arrow")
     if need_vega:
         required.append("vega-embed")
 
-    found: list[Path] = []
-    for nm in candidates:
+    # 1. Explicit override or repo dev checkout (never mutated by publish_view).
+    static_candidates: list[Path] = []
+    env_dir = os.environ.get("EXUVIA_EDGE_NODE_MODULES")
+    if env_dir:
+        static_candidates.append(Path(env_dir).expanduser().resolve())
+    repo_ui = Path(__file__).resolve().parent.parent / "ui" / "node_modules"
+    static_candidates.append(repo_ui)
+    for nm in static_candidates:
         if nm.is_dir() and all((nm / pkg).exists() for pkg in required):
-            found.append(nm)
-    if found:
-        return found
+            return [nm]
 
-    # Bootstrap isolated cache via npm/bun if not found in repo checkout.
-    npm = shutil.which("bun") or shutil.which("npm")
-    if not npm:
-        raise PublishViewError(
-            f"Could not find node_modules with {', '.join(required)} (checked {', '.join(str(c) for c in candidates)}) "
-            "and neither `bun` nor `npm` is installed to bootstrap them."
-        )
-    cache_root.mkdir(parents=True, exist_ok=True)
-    pkg_json = cache_root / "package.json"
-    if not pkg_json.is_file():
-        pkg_json.write_text('{"name":"exuvia-edge-builder","private":true}\n', encoding="utf-8")
-    pkgs = ["esbuild@^0.25", "react@^19", "react-dom@^19"]
-    if need_arrow:
-        pkgs.append("apache-arrow@^21")
-    if need_vega:
-        pkgs.extend(["vega@^6", "vega-lite@^6", "vega-embed@^7"])
-    cmd = [npm, "add", *pkgs] if Path(npm).name == "bun" else [npm, "install", "--no-audit", "--no-fund", *pkgs]
-    res = subprocess.run(cmd, cwd=cache_root, capture_output=True, text=True, check=False)
-    if res.returncode != 0:
-        raise PublishViewError(f"Failed to install view bundler dependencies ({' '.join(cmd)}):\n{res.stderr or res.stdout}")
-    return [cache_nm]
+    # 2. Profile-isolated user cache dir (each feature profile is installed once under an
+    # exclusive file lock and never mutated afterwards, so parallel workers never collide).
+    profile = "-".join(["base", *(["arrow"] if need_arrow else []), *(["vega"] if need_vega else [])])
+    cache_root = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")) / "exuvia" / "publish-view" / profile
+    cache_nm = cache_root / "node_modules"
+    sentinel = cache_root / ".installed.json"
+    if sentinel.is_file() and cache_nm.is_dir() and all((cache_nm / pkg).exists() for pkg in required):
+        return [cache_nm]
+
+    with _lock_file(cache_root / ".install.lock"):
+        if sentinel.is_file() and cache_nm.is_dir() and all((cache_nm / pkg).exists() for pkg in required):
+            return [cache_nm]
+        npm = shutil.which("bun") or shutil.which("npm")
+        if not npm:
+            raise PublishViewError(
+                f"Could not find node_modules with {', '.join(required)} "
+                f"(checked {', '.join(str(c) for c in (*static_candidates, cache_nm))}) "
+                "and neither `bun` nor `npm` is installed to bootstrap them."
+            )
+        cache_root.mkdir(parents=True, exist_ok=True)
+        pkg_json = cache_root / "package.json"
+        if not pkg_json.is_file():
+            pkg_json.write_text('{"name":"exuvia-edge-builder","private":true}\n', encoding="utf-8")
+        pkgs = ["esbuild@^0.25", "react@^19", "react-dom@^19"]
+        if need_arrow:
+            pkgs.append("apache-arrow@^21")
+        if need_vega:
+            pkgs.extend(["vega@^6", "vega-lite@^6", "vega-embed@^7"])
+        cmd = [npm, "add", *pkgs] if Path(npm).name == "bun" else [npm, "install", "--no-audit", "--no-fund", *pkgs]
+        res = subprocess.run(cmd, cwd=cache_root, capture_output=True, text=True, check=False)
+        if res.returncode != 0:
+            raise PublishViewError(f"Failed to install view bundler dependencies ({' '.join(cmd)}):\n{res.stderr or res.stdout}")
+        _atomic_write_bytes(sentinel, _compact_json_bytes({"required": required}))
+        return [cache_nm]
 
 
 def _bundle_view(
