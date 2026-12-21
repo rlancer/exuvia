@@ -1,0 +1,18 @@
+{
+  "name": "NYC Taxi Geo Explorer",
+  "params": {
+    "month": {"type": "str", "default": "2024-01"}
+  },
+  "stages": {
+    "sources": {
+      "title": "Public data",
+      "description": "Zero-auth NYC TLC trips (live view) and WGS84 zone boundaries",
+      "nodes": ["yellow_trips", "taxi_zones"]
+    },
+    "analytics": {
+      "title": "Spatial analytics",
+      "description": "Zone choropleth, hourly borough rhythm, and pickup-dropoff corridors",
+      "nodes": ["zone_stats", "hourly_borough", "top_corridors"]
+    }
+  }
+}

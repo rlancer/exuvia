@@ -55,8 +55,8 @@ _TEMPLATE_PARAM_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _PKG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._\-\[\],<>=!~]{0,119}$")
 
 _ALLOWED_SCHEMES = frozenset({"s3", "https", "http", "hf", "gs", "r2", "az"})
-_ALLOWED_FORMATS = frozenset({"parquet", "csv", "json", "iceberg", "duckdb"})
-_TEMPLATE_FORMATS = frozenset({"parquet", "csv", "json"})
+_ALLOWED_FORMATS = frozenset({"parquet", "csv", "json", "geojson", "iceberg", "duckdb"})
+_TEMPLATE_FORMATS = frozenset({"parquet", "csv", "json", "geojson"})
 _ALLOWED_SECRET_TYPES = frozenset({"s3", "gcs", "r2", "huggingface", "http"})
 _ALLOWED_EXT_REPOS = frozenset({"core", "community", "core_nightly"})
 _ALLOWED_KINDS = frozenset({"declarative", "connector"})
@@ -455,6 +455,7 @@ def _reader_expr(uri_sql: str, fmt: str, options: dict[str, bool | str | int] | 
         "parquet": "read_parquet",
         "csv": "read_csv_auto",
         "json": "read_json_auto",
+        "geojson": "ST_Read",
         "iceberg": "iceberg_scan",
     }.get(fmt)
     if fn is None:
@@ -522,7 +523,8 @@ class DeclarativeCatalogConnector(attach.Connector):
         manifest = self.manifest
         alias_q = _sql_ident(alias)
 
-        # Load extensions (httpfs is implied whenever remote schemes or secrets are declared).
+        # Load extensions (httpfs is implied whenever remote schemes or secrets are declared;
+        # spatial is loaded lazily when a referenced geojson table or ST_* call needs it).
         exts = list(manifest.get("extensions") or [])
         ext_names = {e["name"] for e in exts}
         needs_httpfs = bool(manifest.get("secrets")) or any(
@@ -531,6 +533,17 @@ class DeclarativeCatalogConnector(attach.Connector):
         ) or bool(manifest.get("templates"))
         if needs_httpfs and "httpfs" not in ext_names:
             exts.insert(0, {"name": "httpfs"})
+            ext_names.add("httpfs")
+        referenced_tables = [
+            t
+            for t in manifest.get("tables") or ()
+            if sql is None or _sql_references_table(sql, t["schema"], t["name"])
+        ]
+        needs_spatial = any(t["format"] == "geojson" for t in referenced_tables) or any(
+            tmpl["format"] == "geojson" for tmpl in manifest.get("templates") or ()
+        ) or bool(sql and re.search(r"(?<![a-z0-9_])st_[a-z0-9_]+\s*\(", sql, re.I))
+        if needs_spatial and "spatial" not in ext_names:
+            exts.append({"name": "spatial"})
         for ext in exts:
             ensure_extension(con, ext["name"], ext.get("repo", ""))
 
@@ -587,9 +600,7 @@ class DeclarativeCatalogConnector(attach.Connector):
 
         # Views bind remote footers eagerly in DuckDB, so when SQL text is known,
         # only create views for tables actually referenced by the query.
-        for t in manifest.get("tables") or ():
-            if sql is not None and not _sql_references_table(sql, t["schema"], t["name"]):
-                continue
+        for t in referenced_tables:
             schema_q = ensure_schema(t["schema"])
             name_q = _sql_ident(t["name"])
             if t["format"] == "duckdb":
@@ -980,10 +991,25 @@ def _workspace_env_values(ws: Any) -> dict[str, str]:
 
 
 def _preview_query(con: Any, select_sql: str, limit: int) -> tuple[list[dict[str, str]], list[list[Any]]]:
+    from .geojson import is_geometry_type, wkb_to_geojson
+
     desc = con.execute(f"DESCRIBE {select_sql}").fetchall()
     columns = [{"name": str(r[0]), "type": str(r[1])} for r in desc]
     raw_rows = con.execute(f"SELECT * FROM ({select_sql}) AS _q LIMIT {int(limit)}").fetchall()
-    rows = [[_json_cell(c) for c in row] for row in raw_rows]
+    geom_cols = {i for i, col in enumerate(columns) if is_geometry_type(col["type"])}
+    rows: list[list[Any]] = []
+    for row in raw_rows:
+        out_row: list[Any] = []
+        for idx, c in enumerate(row):
+            if idx in geom_cols and isinstance(c, (bytes, bytearray, memoryview)):
+                try:
+                    g = wkb_to_geojson(c)
+                    out_row.append(f"<{g['type']}>" if isinstance(g, dict) and g.get("type") else _json_cell(c))
+                except ValueError:
+                    out_row.append(_json_cell(c))
+            else:
+                out_row.append(_json_cell(c))
+        rows.append(out_row)
     return columns, rows
 
 

@@ -30,6 +30,7 @@ from urllib.parse import quote
 from starlette.background import BackgroundTask
 from starlette.responses import FileResponse, Response, StreamingResponse
 
+from .geojson import MEDIA_TYPE as GEOJSON_MEDIA_TYPE, GeoJSONError, GeoJSONStream
 from .runner import PARQUET_OPTIONS
 
 if TYPE_CHECKING:
@@ -42,6 +43,7 @@ TABLE_FORMATS: dict[str, tuple[str, str]] = {
     "xlsx": ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx"),
     "parquet": ("application/vnd.apache.parquet", "parquet"),
     "json": ("application/json", "json"),
+    "geojson": (GEOJSON_MEDIA_TYPE, "geojson"),
 }
 # One sheet holds 1,048,576 rows; the header takes one.
 EXCEL_MAX_ROWS = 1_048_575
@@ -93,7 +95,7 @@ def _headers(filename: str) -> dict[str, str]:
 # -- tables ------------------------------------------------------------------
 
 
-def table_response(stream: "ArrowStream", fmt: str, stem: str) -> Response:
+def table_response(stream: "ArrowStream", fmt: str, stem: str, *, geometry: str | None = None) -> Response:
     """The table ``stream`` reads, as a download in ``fmt``. Raises
     ExportError (413) when it has more rows than one Excel sheet holds."""
     fmt = check_format(fmt)
@@ -103,6 +105,12 @@ def table_response(stream: "ArrowStream", fmt: str, stem: str) -> Response:
         return StreamingResponse(_csv(stream), media_type=media, headers=_headers(filename))
     if fmt == "json":
         return StreamingResponse(_json_rows(stream), media_type=media, headers=_headers(filename))
+    if fmt == "geojson":
+        try:
+            gstream = GeoJSONStream(stream, geometry_col=geometry)
+        except GeoJSONError as e:
+            raise ExportError(str(e), status=e.status) from e
+        return StreamingResponse(gstream, media_type=media, headers=_headers(filename))
     path = _temp(ext)
     try:
         if fmt == "parquet":
@@ -115,10 +123,10 @@ def table_response(stream: "ArrowStream", fmt: str, stem: str) -> Response:
     return FileResponse(path, media_type=media, headers=_headers(filename), background=BackgroundTask(path.unlink, missing_ok=True))
 
 
-def json_response(value: Any, stem: str) -> Response:
-    """A JSON output (not a table) as a ``.json`` download."""
+def json_response(value: Any, stem: str, *, media_type: str | None = None, ext: str = "json") -> Response:
+    """A JSON output (not a table) as a ``.json`` (or ``.geojson``) download."""
     body = json.dumps(value, indent=2, default=str, ensure_ascii=False).encode()
-    return Response(body, media_type=TABLE_FORMATS["json"][0], headers=_headers(f"{slug(stem)}.json"))
+    return Response(body, media_type=media_type or TABLE_FORMATS["json"][0], headers=_headers(f"{slug(stem)}.{ext}"))
 
 
 def file_response(path: Path, media: str, filename: str) -> Response:

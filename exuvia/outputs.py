@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any, Callable
 
 from .arrowstream import ArrowStream
 from .artifacts import ArtifactStoreError, artifact_store, direct_read_enabled
+from .geojson import is_geometry_type, wkb_to_geojson
 from .runner import PART_EXT
 
 if TYPE_CHECKING:
@@ -37,15 +38,29 @@ HISTORY_VIEW_LIMIT = 400  # parameter sets unioned into a `<node>__runs` view
 POOL_MAX_DEFAULT = 16
 POOL_REVALIDATE_S = 5.0
 
-# DuckDB catalog functions that inspect connection secrets or cross-connection
-# file caches: blocked from user SQL so credentials and other paths stay hidden.
+# DuckDB catalog and spatial I/O functions that inspect connection secrets,
+# cross-connection file caches, or open local/remote files via GDAL: blocked
+# from user SQL as defense-in-depth alongside enable_external_access = false.
 _FORBIDDEN_FUNCTIONS = frozenset({
     "duckdb_secrets",
     "which_secret",
     "duckdb_secret_types",
     "duckdb_secret_type_parameters",
     "duckdb_external_file_cache",
+    "st_read",
+    "st_read_meta",
+    "st_readosm",
+    "st_readshp",
+    "shapefile_meta",
 })
+
+_SPATIAL_SQL = re.compile(r"(?<![a-z0-9_])st_[a-z0-9_]+\s*\(", re.I)
+
+
+def sql_needs_spatial(sql: str) -> bool:
+    """Whether ``sql`` invokes a DuckDB spatial ``ST_*`` function and needs the
+    sandboxed ``spatial`` extension loaded on the query connection."""
+    return bool(sql and _SPATIAL_SQL.search(sql))
 
 
 def outputs_db(
@@ -56,6 +71,7 @@ def outputs_db(
     until: float | None = None,
     *,
     s3_cfg: dict[str, Any] | None = None,
+    spatial: bool = False,
 ) -> Any:
     """A DuckDB connection with every table output as a view.
 
@@ -83,7 +99,7 @@ def outputs_db(
     does not see runs that came after it.
     """
     cfg = s3_query_config() if s3_cfg is None else s3_cfg
-    con = outputs_connection(s3_cfg=cfg)
+    con = outputs_connection(s3_cfg=cfg, spatial=spatial)
     try:
         files = add_output_views(
             ws, con, params, only=only, pinned=pinned, until=until, allow_direct_s3=cfg is not None
@@ -269,6 +285,17 @@ def json_table(rel: Any, raw: bool, limit: int | None = None, offset: int = 0) -
     if limit is not None:
         page = {"truncated": len(rows) > limit, "limit": limit}
         rows = rows[:limit]
+    geom_cols = [i for i, c in enumerate(columns) if is_geometry_type(c["type"])]
+    if geom_cols and rows:
+        converted = []
+        for r in rows:
+            vals = list(r)
+            for idx in geom_cols:
+                v = vals[idx]
+                if isinstance(v, (bytes, bytearray, memoryview)):
+                    vals[idx] = wkb_to_geojson(v)
+            converted.append(vals)
+        rows = converted
     return {"columns": columns, "rows": rows if raw else jsonable([list(r) for r in rows]), **page}
 
 
@@ -491,7 +518,7 @@ def _fallback_httpfs_dir() -> str:
     return str(candidate)
 
 
-def _try_load_httpfs(ext_dir: str | None) -> tuple[bool, Exception | None]:
+def _try_load_extension(name: str, ext_dir: str | None) -> tuple[bool, Exception | None]:
     import duckdb
 
     cfg: dict[str, Any] = {"autoinstall_known_extensions": False, "autoload_known_extensions": False}
@@ -500,18 +527,22 @@ def _try_load_httpfs(ext_dir: str | None) -> tuple[bool, Exception | None]:
     con = duckdb.connect(config=cfg)
     try:
         try:
-            con.execute("load httpfs")
+            con.execute(f"load {name}")
             return True, None
         except duckdb.Error:
             pass
         try:
-            con.execute("install httpfs")
-            con.execute("load httpfs")
+            con.execute(f"install {name}")
+            con.execute(f"load {name}")
             return True, None
         except duckdb.Error as e:
             return False, e
     finally:
         con.close()
+
+
+def _try_load_httpfs(ext_dir: str | None) -> tuple[bool, Exception | None]:
+    return _try_load_extension("httpfs", ext_dir)
 
 
 def httpfs_available() -> bool:
@@ -550,6 +581,52 @@ def httpfs_available() -> bool:
             )
         _httpfs_ext_dir = None
         _httpfs_ready = False
+        return False
+
+
+_spatial_lock = threading.Lock()
+_spatial_ready: bool | None = None
+_spatial_warned = False
+_spatial_ext_dir: str | None = None
+
+
+def spatial_available() -> bool:
+    """Whether DuckDB's native ``spatial`` extension can be loaded for read-only
+    ``ST_*`` spatial SQL over node outputs. Cached per process; set
+    ``EXUVIA_DUCKDB_SPATIAL=off`` to disable."""
+    if os.environ.get("EXUVIA_DUCKDB_SPATIAL", "").strip().lower() in ("0", "false", "no", "off"):
+        return False
+    global _spatial_ready, _spatial_warned, _spatial_ext_dir
+    with _spatial_lock:
+        if _spatial_ready is not None:
+            return _spatial_ready
+        custom = os.environ.get("EXUVIA_DUCKDB_EXTENSION_DIR", "").strip()
+        candidates: list[str | None] = [custom] if custom else [None]
+        last_err: Exception | None = None
+        for idx in range(2):
+            if idx == 1:
+                if custom:
+                    break
+                try:
+                    candidates.append(_fallback_httpfs_dir())
+                except OSError as e:
+                    last_err = e
+                    break
+            ext_dir = candidates[idx]
+            ok, err = _try_load_extension("spatial", ext_dir)
+            if ok:
+                _spatial_ext_dir = ext_dir
+                _spatial_ready = True
+                return True
+            last_err = err
+        if not _spatial_warned:
+            _spatial_warned = True
+            print(
+                f"exuvia: DuckDB spatial functions unavailable (could not load spatial: {last_err})",
+                file=sys.stderr,
+            )
+        _spatial_ext_dir = None
+        _spatial_ready = False
         return False
 
 
@@ -662,12 +739,17 @@ def reset_readers() -> None:
         entry.retire()
 
 
-def outputs_connection(s3_cfg: dict[str, Any] | None = None) -> Any:
+def outputs_connection(s3_cfg: dict[str, Any] | None = None, *, spatial: bool = False) -> Any:
     """A DuckDB connection for SQL over outputs: no extension installs or
     loads itself (see ``outputs_db``). When ``s3_cfg`` is given, loads
-    ``httpfs`` and configures the S3 secret before the caller locks it."""
+    ``httpfs`` and configures the S3 secret before the caller locks it.
+    When ``spatial`` is True (and available), loads DuckDB's ``spatial``
+    extension so ``ST_*`` geometry functions run inside the locked sandbox
+    (while GDAL file readers stay blocked by ``lock_outputs`` and
+    ``check_user_sql``)."""
     import duckdb
 
+    load_spatial = spatial and spatial_available()
     # async_threads: DuckDB's own pool for I/O it can wait on (remote files),
     # 16 threads per database unless set. Local-only connections need 1;
     # direct S3 connections use a modest pool for parallel range fetches.
@@ -676,18 +758,21 @@ def outputs_connection(s3_cfg: dict[str, Any] | None = None) -> Any:
         "autoload_known_extensions": False,
         "async_threads": 4 if s3_cfg is not None else 1,
     }
-    if s3_cfg is not None and _httpfs_ext_dir:
-        cfg["extension_directory"] = _httpfs_ext_dir
+    ext_dir = (_httpfs_ext_dir if s3_cfg is not None else None) or (_spatial_ext_dir if load_spatial else None)
+    if ext_dir:
+        cfg["extension_directory"] = ext_dir
     limit = os.environ.get("EXUVIA_DUCKDB_MEMORY_LIMIT", "").strip()
     if limit:
         cfg["memory_limit"] = limit
     con = duckdb.connect(config=cfg)
-    if s3_cfg is not None:
-        try:
+    try:
+        if s3_cfg is not None:
             _configure_s3(con, s3_cfg)
-        except BaseException:
-            con.close()
-            raise
+        if load_spatial:
+            con.execute("load spatial")
+    except BaseException:
+        con.close()
+        raise
     return con
 
 

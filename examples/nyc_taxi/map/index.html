@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NYC Taxi Geo Explorer — Exuvia HTTP Data API + MapLibre GL</title>
+  <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <style>
+    :root {
+      --bg: #0f1218;
+      --panel: rgba(17, 21, 29, 0.92);
+      --line: rgba(255, 255, 255, 0.12);
+      --text: #eef1f7;
+      --muted: #98a2b3;
+      --accent: #5fa3ff;
+      --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+      --sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body, #map { margin: 0; padding: 0; width: 100%; height: 100%; background: var(--bg); color: var(--text); font-family: var(--sans); }
+    .hud {
+      position: absolute; top: 14px; left: 14px; z-index: 10;
+      width: 340px; max-height: calc(100vh - 28px); overflow-y: auto;
+      background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+      padding: 14px; backdrop-filter: blur(10px); display: grid; gap: 10px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    }
+    h1 { margin: 0; font-size: 15px; letter-spacing: -0.01em; }
+    .sub { margin: 2px 0 0; font-size: 11.5px; color: var(--muted); }
+    label { display: grid; gap: 4px; font-size: 11px; color: var(--muted); }
+    input, select {
+      width: 100%; padding: 6px 8px; border-radius: 6px;
+      border: 1px solid var(--line); background: rgba(255,255,255,0.05);
+      color: var(--text); font: 12px var(--mono);
+    }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .btns { display: flex; flex-wrap: wrap; gap: 6px; }
+    button {
+      appearance: none; border: 1px solid var(--line); border-radius: 6px;
+      background: rgba(255,255,255,0.06); color: var(--text);
+      padding: 6px 10px; font: 500 12px var(--sans); cursor: pointer;
+    }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #08101c; font-weight: 600; }
+    button.on { background: rgba(95, 163, 255, 0.22); border-color: var(--accent); color: #cde2ff; }
+    .status { font: 11px/1.4 var(--mono); color: var(--muted); background: rgba(0,0,0,0.28); padding: 8px; border-radius: 6px; white-space: pre-wrap; word-break: break-word; }
+    .status.err { color: #ff8e88; border: 1px solid rgba(255, 107, 107, 0.35); }
+    .legend { display: flex; align-items: center; gap: 8px; font: 11px var(--mono); color: var(--muted); }
+    .ramp { flex: 1; height: 8px; border-radius: 4px; background: linear-gradient(90deg, #1d2b44, #1e6b8a, #2daf98, #eeb248, #eb5b45); }
+    .maplibregl-popup-content {
+      background: #141923 !important; color: var(--text) !important;
+      border: 1px solid var(--line); border-radius: 8px !important;
+      padding: 10px 12px !important; font: 12px/1.45 var(--sans);
+    }
+    .maplibregl-popup-tip { border-top-color: #141923 !important; }
+    .pop-title { font-weight: 600; font-size: 13px; margin-bottom: 2px; }
+    .pop-meta { font-size: 11px; color: var(--muted); margin-bottom: 6px; }
+    .pop-grid { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; }
+    .pop-grid strong { font-family: var(--mono); }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <aside class="hud">
+    <div>
+      <h1>NYC Taxi Geo Explorer</h1>
+      <p class="sub">MapLibre GL + Exuvia HTTP API (<code>Accept: application/geo+json</code> + DuckDB <code>ST_*</code>)</p>
+    </div>
+
+    <label>
+      Exuvia server URL
+      <input id="baseUrl" value="http://127.0.0.1:7420" placeholder="http://127.0.0.1:7420" />
+    </label>
+    <div class="row">
+      <label>
+        Hub project ID (optional)
+        <input id="projectId" value="" placeholder="blank = local serve" />
+      </label>
+      <label>
+        Data API key (optional)
+        <input id="apiKey" type="password" value="" placeholder="exd_..." />
+      </label>
+    </div>
+
+    <div class="btns">
+      <button id="loadBtn" class="primary">Load GeoJSON layers</button>
+      <button id="bboxBtn">Query viewport (ST_Intersects)</button>
+    </div>
+
+    <div class="row">
+      <label>
+        Metric
+        <select id="metric">
+          <option value="pickups">Pickups</option>
+          <option value="revenue">Revenue ($)</option>
+          <option value="avg_fare">Avg fare ($)</option>
+          <option value="avg_tip_pct">Avg tip (%)</option>
+        </select>
+      </label>
+      <label>
+        Style
+        <div class="btns" style="margin-top:2px">
+          <button id="mode3d" class="on" type="button">3D Extrude</button>
+          <button id="corridorsToggle" class="on" type="button">Corridors</button>
+        </div>
+      </label>
+    </div>
+
+    <div class="legend">
+      <span>Low</span>
+      <div class="ramp"></div>
+      <span id="legendMax">High</span>
+    </div>
+
+    <div id="status" class="status">Start Exuvia with CORS enabled:
+EXUVIA_CORS_ORIGINS=* exuvia serve examples/nyc_taxi
+Then click "Load GeoJSON layers".</div>
+  </aside>
+
+  <script>
+    const qs = new URLSearchParams(location.search);
+    if (qs.get("base")) document.getElementById("baseUrl").value = qs.get("base");
+    if (qs.get("project")) document.getElementById("projectId").value = qs.get("project");
+    if (qs.get("key")) document.getElementById("apiKey").value = qs.get("key");
+
+    let extrude = true;
+    let showCorridors = true;
+    let lastZones = { type: "FeatureCollection", features: [] };
+    let selectedZoneId = null;
+
+    const map = new maplibregl.Map({
+      container: "map",
+      style: "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json",
+      center: [-73.975, 40.742],
+      zoom: 11.2,
+      pitch: 42,
+      bearing: -16,
+    });
+    map.addControl(new maplibregl.NavigationControl(), "top-right");
+
+    const popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false });
+    const statusEl = document.getElementById("status");
+    const setStatus = (msg, err = false) => {
+      statusEl.textContent = msg;
+      statusEl.className = err ? "status err" : "status";
+    };
+
+    function apiConfig() {
+      const base = document.getElementById("baseUrl").value.replace(/\/+$/, "");
+      const project = document.getElementById("projectId").value.trim();
+      const key = document.getElementById("apiKey").value.trim();
+      const headers = { Accept: "application/geo+json" };
+      if (key) headers.Authorization = `Bearer ${key}`;
+      const isDataApi = Boolean(key || project);
+      return { base, project: project || "nyc_taxi", headers, isDataApi };
+    }
+
+    async function fetchNodeGeoJSON(node) {
+      const { base, project, headers, isDataApi } = apiConfig();
+      const url = isDataApi
+        ? `${base}/api/data/projects/${encodeURIComponent(project)}/nodes/${encodeURIComponent(node)}`
+        : `${base}/api/nodes/${encodeURIComponent(node)}/data`;
+      const res = await fetch(url, { headers });
+      if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+      return { fc: await res.json(), etag: res.headers.get("etag") };
+    }
+
+    async function queryGeoJSON(sql) {
+      const { base, headers, isDataApi } = apiConfig();
+      const url = isDataApi ? `${base}/api/data/query` : `${base}/api/query`;
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ sql }),
+      });
+      if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+      return { fc: await res.json(), etag: res.headers.get("etag") };
+    }
+
+    function colorExpr(metric, maxVal) {
+      const m = Math.max(maxVal, 1);
+      return [
+        "interpolate", ["linear"], ["coalesce", ["get", metric], 0],
+        0, "#1d2b44",
+        m * 0.08, "#1e6b8a",
+        m * 0.25, "#2daf98",
+        m * 0.55, "#eeb248",
+        m, "#eb5b45",
+      ];
+    }
+
+    function updateStyling() {
+      const metric = document.getElementById("metric").value;
+      const vals = lastZones.features.map((f) => Number(f.properties?.[metric]) || 0);
+      const maxVal = Math.max(...vals, 1);
+      document.getElementById("legendMax").textContent =
+        metric === "revenue" ? `$${(maxVal / 1e6).toFixed(2)}M`
+        : metric === "avg_fare" ? `$${maxVal.toFixed(0)}`
+        : metric === "avg_tip_pct" ? `${maxVal.toFixed(1)}%`
+        : Math.round(maxVal).toLocaleString();
+
+      const color = colorExpr(metric, maxVal);
+      if (map.getLayer("zones-fill")) {
+        map.setPaintProperty("zones-fill", "fill-color", color);
+        map.setLayoutProperty("zones-fill", "visibility", extrude ? "none" : "visible");
+      }
+      if (map.getLayer("zones-3d")) {
+        map.setPaintProperty("zones-3d", "fill-extrusion-color", color);
+        map.setPaintProperty("zones-3d", "fill-extrusion-height", [
+          "interpolate", ["linear"], ["coalesce", ["get", metric], 0],
+          0, 15,
+          maxVal, 2600,
+        ]);
+        map.setLayoutProperty("zones-3d", "visibility", extrude ? "visible" : "none");
+      }
+      if (map.getLayer("corridors-line")) {
+        map.setLayoutProperty("corridors-line", "visibility", showCorridors ? "visible" : "none");
+      }
+    }
+
+    function ensureLayers() {
+      if (map.getSource("zones")) return;
+      map.addSource("zones", { type: "geojson", data: lastZones });
+      map.addSource("corridors", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+
+      map.addLayer({
+        id: "zones-fill",
+        type: "fill",
+        source: "zones",
+        layout: { visibility: extrude ? "none" : "visible" },
+        paint: { "fill-color": "#2daf98", "fill-opacity": 0.78 },
+      });
+      map.addLayer({
+        id: "zones-3d",
+        type: "fill-extrusion",
+        source: "zones",
+        layout: { visibility: extrude ? "visible" : "none" },
+        paint: {
+          "fill-extrusion-color": "#2daf98",
+          "fill-extrusion-height": 100,
+          "fill-extrusion-opacity": 0.86,
+        },
+      });
+      map.addLayer({
+        id: "zones-outline",
+        type: "line",
+        source: "zones",
+        paint: { "line-color": "rgba(255,255,255,0.28)", "line-width": 0.7 },
+      });
+      map.addLayer({
+        id: "corridors-line",
+        type: "line",
+        source: "corridors",
+        paint: {
+          "line-color": "#ffe082",
+          "line-width": ["interpolate", ["linear"], ["get", "trips"], 1000, 1.2, 20000, 4.5],
+          "line-opacity": 0.72,
+        },
+      });
+
+      for (const layerId of ["zones-3d", "zones-fill"]) {
+        map.on("mousemove", layerId, (e) => {
+          map.getCanvas().style.cursor = "pointer";
+          const p = e.features?.[0]?.properties;
+          if (!p) return;
+          popup.setLngLat(e.lngLat).setHTML(`
+            <div class="pop-title">${p.zone}</div>
+            <div class="pop-meta">${p.borough} · Zone #${p.location_id}</div>
+            <div class="pop-grid">
+              <span>Pickups</span><strong>${Number(p.pickups).toLocaleString()}</strong>
+              <span>Revenue</span><strong>$${Math.round(Number(p.revenue)).toLocaleString()}</strong>
+              <span>Avg fare</span><strong>$${Number(p.avg_fare).toFixed(2)}</strong>
+              <span>Avg tip</span><strong>${Number(p.avg_tip_pct).toFixed(1)}%</strong>
+            </div>
+          `).addTo(map);
+        });
+        map.on("mouseleave", layerId, () => {
+          map.getCanvas().style.cursor = "";
+          popup.remove();
+        });
+        map.on("click", layerId, (e) => {
+          const id = Number(e.features?.[0]?.properties?.location_id);
+          if (!Number.isFinite(id)) return;
+          selectedZoneId = selectedZoneId === id ? null : id;
+          map.setFilter("corridors-line", selectedZoneId == null ? null : [
+            "any", ["==", ["get", "pu_id"], selectedZoneId], ["==", ["get", "do_id"], selectedZoneId],
+          ]);
+        });
+      }
+    }
+
+    async function loadAll() {
+      const t0 = performance.now();
+      setStatus("Fetching zone_stats & top_corridors as application/geo+json…");
+      try {
+        ensureLayers();
+        const [zonesRes, corrRes] = await Promise.all([
+          fetchNodeGeoJSON("zone_stats"),
+          fetchNodeGeoJSON("top_corridors"),
+        ]);
+        lastZones = zonesRes.fc;
+        map.getSource("zones").setData(zonesRes.fc);
+        map.getSource("corridors").setData(corrRes.fc);
+        selectedZoneId = null;
+        map.setFilter("corridors-line", null);
+        updateStyling();
+        const ms = Math.round(performance.now() - t0);
+        setStatus(
+          `Loaded ${zonesRes.fc.features.length} zone polygons & ${corrRes.fc.features.length} corridors in ${ms} ms` +
+          (zonesRes.etag ? `\nETag: ${zonesRes.etag}` : ""),
+        );
+      } catch (err) {
+        setStatus(`Failed: ${err.message}\nCheck EXUVIA_CORS_ORIGINS=* and that the graph has run.`, true);
+      }
+    }
+
+    async function queryViewport() {
+      const b = map.getBounds();
+      const { project, isDataApi } = apiConfig();
+      const tbl = isDataApi ? `"${project}".zone_stats` : "zone_stats";
+      const sql =
+        `SELECT location_id, borough, zone, pickups, revenue, avg_fare, avg_tip_pct, ` +
+        `ST_SimplifyPreserveTopology(geom, 0.0005) AS geom ` +
+        `FROM ${tbl} ` +
+        `WHERE ST_Intersects(geom, ST_MakeEnvelope(${b.getWest().toFixed(4)}, ${b.getSouth().toFixed(4)}, ${b.getEast().toFixed(4)}, ${b.getNorth().toFixed(4)})) ` +
+        `ORDER BY pickups DESC`;
+      const t0 = performance.now();
+      setStatus("Running DuckDB spatial ST_Intersects query…");
+      try {
+        ensureLayers();
+        const { fc, etag } = await queryGeoJSON(sql);
+        lastZones = fc;
+        map.getSource("zones").setData(fc);
+        updateStyling();
+        const ms = Math.round(performance.now() - t0);
+        setStatus(
+          `ST_Intersects matched ${fc.features.length} zones in ${ms} ms` +
+          (etag ? `\nETag: ${etag}` : "") +
+          `\n\n${sql}`,
+        );
+      } catch (err) {
+        setStatus(`Spatial query failed: ${err.message}`, true);
+      }
+    }
+
+    document.getElementById("loadBtn").addEventListener("click", loadAll);
+    document.getElementById("bboxBtn").addEventListener("click", queryViewport);
+    document.getElementById("metric").addEventListener("change", updateStyling);
+    document.getElementById("mode3d").addEventListener("click", (e) => {
+      extrude = !extrude;
+      e.target.classList.toggle("on", extrude);
+      map.easeTo({ pitch: extrude ? 42 : 0, duration: 350 });
+      updateStyling();
+    });
+    document.getElementById("corridorsToggle").addEventListener("click", (e) => {
+      showCorridors = !showCorridors;
+      e.target.classList.toggle("on", showCorridors);
+      updateStyling();
+    });
+
+    map.on("load", () => {
+      ensureLayers();
+      if (qs.get("autoload") !== "0") loadAll();
+    });
+  </script>
+</body>
+</html>

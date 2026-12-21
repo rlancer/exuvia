@@ -17,9 +17,16 @@ from pydantic import BaseModel, Field
 from . import llm, rowfilter, sqlcatalog
 from .arrowstream import ArrowStream, wants_arrow
 from .exports import ExportError, check_format, file_response, file_stem, json_response, slug, table_response
+from .geojson import (
+    MEDIA_TYPE as GEOJSON_MEDIA_TYPE,
+    GeoJSONError,
+    GeoJSONStream,
+    is_geojson_object,
+    wants_geojson,
+)
 from .http_util import (
-    ARTIFACT_KINDS, ARTIFACT_MEDIA_TYPES, FastJSON, arrow_response, need_partitioned, partition_range, query_params,
-    resolve_params,
+    ARTIFACT_KINDS, ARTIFACT_MEDIA_TYPES, FastJSON, arrow_response, geojson_response, need_partitioned,
+    partition_range, query_params, resolve_params,
 )
 from .outputs import json_limit, say_truncated
 from .routes_base import Ctx, _need
@@ -31,6 +38,7 @@ class QueryReq(BaseModel):
     limit: int | None = Field(None, ge=0)
     offset: int = Field(0, ge=0)
     params: dict[str, Any] | None = None
+    geometry: str | None = None
 
 
 class FilterReq(BaseModel):
@@ -42,8 +50,9 @@ class FilterReq(BaseModel):
 class QueryExport(BaseModel):
     sql: str
     params: dict[str, Any] | None = None
-    format: str = "csv"  # csv | xlsx | parquet | json
+    format: str = "csv"  # csv | xlsx | parquet | json | geojson
     filename: str | None = None  # without the extension; default "query"
+    geometry: str | None = None
 
 
 def _export_format(fmt: str, allow_zip: bool = False) -> str:
@@ -55,9 +64,9 @@ def _export_format(fmt: str, allow_zip: bool = False) -> str:
         raise HTTPException(e.status, str(e)) from e
 
 
-def _table_export(stream: ArrowStream, fmt: str, stem: str) -> Any:
+def _table_export(stream: ArrowStream, fmt: str, stem: str, *, geometry: str | None = None) -> Any:
     try:
-        return table_response(stream, fmt, stem)
+        return table_response(stream, fmt, stem, geometry=geometry)
     except ExportError as e:
         raise HTTPException(e.status, str(e)) from e
 
@@ -77,11 +86,13 @@ def _export_output(
     part: str | None,
     filename: str | None = None,
     partitions: tuple[str | None, str | None] | None = None,
+    geometry: str | None = None,
 ) -> Any:
     """A node's output as a download: a table in ``fmt``; a JSON output as
-    .json; a node with several outputs as the stored zip of all of them
-    (``fmt`` zip) or, with ``part``, one of them like an output of its own.
-    ``partitions`` keeps a range of a partitioned output's partitions."""
+    .json (or .geojson when it is already a GeoJSON object); a node with
+    several outputs as the stored zip of all of them (``fmt`` zip) or, with
+    ``part``, one of them like an output of its own. ``partitions`` keeps a
+    range of a partitioned output's partitions."""
     fmt = _export_format(fmt, allow_zip=True)
     need_partitioned(ws, name, partitions, run_id)
     try:
@@ -92,7 +103,9 @@ def _export_output(
     except PermissionError as e:
         raise HTTPException(403, str(e)) from e
     if stream is not None:
-        return _table_export(stream, fmt, filename or file_stem(name, part, _stream_meta(stream).get("run_params")))
+        return _table_export(
+            stream, fmt, filename or file_stem(name, part, _stream_meta(stream).get("run_params")), geometry=geometry
+        )
     try:
         out = ws.preview(name, limit=0, params=params, run_id=run_id, part=part, partitions=partitions)
     except KeyError as e:
@@ -104,9 +117,12 @@ def _export_output(
         raise HTTPException(404, f"{name}'s output has no rows{' in those partitions' if partitions else ''} yet")
     stem = filename or file_stem(name, part, out.get("run_params"))
     if kind == "json":
+        val = out.get("value")
+        if fmt == "geojson" and is_geojson_object(val):
+            return json_response(val, stem, media_type=GEOJSON_MEDIA_TYPE, ext="geojson")
         if fmt != "json":
             raise HTTPException(400, f"{name}'s output is JSON, not a table: download it as json")
-        return json_response(out.get("value"), stem)
+        return json_response(val, stem)
     if kind == "multi":
         run = ws.store.run(out["run_id"]) if out.get("run_id") else None
         try:
@@ -118,7 +134,7 @@ def _export_output(
         names = ", ".join(p["name"] for p in out.get("parts") or [])
         raise HTTPException(400, f"{name} has several outputs ({names}): pick one with part, or download them all as zip")
     if kind == "table" and fmt == "zip":
-        raise HTTPException(400, "zip is for a node with several outputs: pick csv, xlsx, parquet or json")
+        raise HTTPException(400, "zip is for a node with several outputs: pick csv, xlsx, parquet, json or geojson")
     raise HTTPException(404, f"{name} has no output yet for these parameters")
 
 
@@ -137,15 +153,17 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
         part: str | None = None,
         partitions: str | None = None,
         format: str | None = None,
+        geometry: str | None = None,
         ctx: Ctx = Depends(get_ctx),
     ) -> Any:
         """A node's output. JSON: the first ``limit`` rows (200 unless given,
         5000 at most), with ``limit``, ``truncated`` (more rows follow) and,
         when it is, a ``note`` naming ``/export``, which has every row; a
-        ``format`` (csv, xlsx, parquet, json) answers as ``/export`` does.
-        With ``Accept: application/vnd.apache.arrow.stream`` a
-        table output is an Arrow stream of every row, or of ``limit`` rows
-        when given; an output that is not a table is still answered as JSON.
+        ``format`` (csv, xlsx, parquet, json, geojson) answers as ``/export`` does.
+        With ``Accept: application/vnd.apache.arrow.stream`` a table output is
+        an Arrow stream of every row, or of ``limit`` rows when given; with
+        ``Accept: application/geo+json`` a table with geometry or lon/lat
+        columns streams as an RFC 7946 GeoJSON FeatureCollection.
         A node with several outputs answers ``kind: multi`` and its
         ``parts``; ``part`` picks one, which is then answered like an output
         of its own. For a partitioned output, ``partitions`` (``lo..hi``,
@@ -156,9 +174,10 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
         rng = partition_range(partitions)
         if format is not None:
             # A guess at the whole output (`/data?format=parquet`) gets it, not 200 rows of JSON.
-            return _export_output(ctx.ws, name, format, resolved, run_id, part, None, rng)
+            return _export_output(ctx.ws, name, format, resolved, run_id, part, None, rng, geometry=geometry)
         need_partitioned(ctx.ws, name, rng, run_id)
-        if wants_arrow(request.headers.get("accept")):
+        accept = request.headers.get("accept")
+        if wants_arrow(accept):
             try:
                 stream = ctx.ws.preview_arrow(
                     name, limit=limit, offset=offset, params=resolved, run_id=run_id, part=part, partitions=rng
@@ -167,6 +186,18 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
                 raise HTTPException(403, str(e)) from e
             if stream is not None:
                 return arrow_response(stream)
+        if wants_geojson(accept):
+            try:
+                stream = ctx.ws.preview_arrow(
+                    name, limit=limit, offset=offset, params=resolved, run_id=run_id, part=part, partitions=rng
+                )
+            except PermissionError as e:
+                raise HTTPException(403, str(e)) from e
+            if stream is not None:
+                try:
+                    return geojson_response(GeoJSONStream(stream, geometry_col=geometry))
+                except GeoJSONError as e:
+                    raise HTTPException(e.status, str(e)) from e
         rows = json_limit(limit, 200)
         try:
             res = ctx.ws.preview(
@@ -176,6 +207,8 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
             raise HTTPException(404, str(e.args[0])) from e
         except PermissionError as e:
             raise HTTPException(403, str(e)) from e
+        if wants_geojson(accept) and res.get("kind") == "json" and is_geojson_object(res.get("value")):
+            return FastJSON(res["value"], media_type=GEOJSON_MEDIA_TYPE)
         return FastJSON(say_truncated(res, limit, rows, offset, _export_route(request.url.path)))
 
     def _export_route(data_path: str) -> str | None:
@@ -238,19 +271,20 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
         part: str | None = None,
         filename: str | None = None,
         partitions: str | None = None,
+        geometry: str | None = None,
         ctx: Ctx = Depends(get_ctx),
     ) -> Any:
         """A node's whole output as a file to save: ``format`` csv, xlsx,
-        parquet or json for a table (json only for a JSON output), or zip for
-        every output of a node with several. ``params``, ``run_id`` and
-        ``part`` pick the output as for ``GET /nodes/{name}/data``.
+        parquet, json or geojson for a table (json or geojson for a JSON
+        output), or zip for every output of a node with several. ``params``,
+        ``run_id`` and ``part`` pick the output as for ``GET /nodes/{name}/data``.
         ``filename`` (no extension) names the download; the default is the
         node's name and the run's parameter values. Excel takes at most one
         sheet's 1,048,575 rows: a bigger table is a 413."""
         _need(ctx.ws, name)
         return _export_output(
             ctx.ws, name, format, resolve_params(ctx.ws, query_params(params)), run_id, part, filename,
-            partition_range(partitions),
+            partition_range(partitions), geometry=geometry,
         )
 
     # HEAD as a route of its own: FastAPI names a route of two methods after
@@ -309,20 +343,29 @@ def query_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         """DuckDB SQL over every node's output. JSON: the first ``limit`` rows
         (500 unless given, 5000 at most). With
         ``Accept: application/vnd.apache.arrow.stream``: an Arrow stream of
-        every row, or of ``limit`` rows when given. ``offset`` skips rows
-        first, to read a result a page at a time: each page runs the query
-        again, so pages only agree when its order is fixed (an ORDER BY that
-        leaves no ties, or none at all over one table)."""
+        every row, or of ``limit`` rows when given. With
+        ``Accept: application/geo+json``: an RFC 7946 GeoJSON FeatureCollection
+        (auto-detecting a ``GEOMETRY`` column, a GeoJSON text column, or
+        ``lon``/``lat`` columns). ``offset`` skips rows first, to read a result
+        a page at a time: each page runs the query again, so pages only agree
+        when its order is fixed (an ORDER BY that leaves no ties, or none at
+        all over one table)."""
         try:
-            if wants_arrow(request.headers.get("accept")):
+            accept = request.headers.get("accept")
+            if wants_arrow(accept):
                 return arrow_response(
                     ctx.ws.query_arrow(body.sql, limit=body.limit, params=body.params, offset=body.offset)
                 )
+            if wants_geojson(accept):
+                stream = ctx.ws.query_arrow(body.sql, limit=body.limit, params=body.params, offset=body.offset)
+                return geojson_response(GeoJSONStream(stream, geometry_col=body.geometry))
             rows = json_limit(body.limit, 500)
             res = ctx.ws.query(body.sql, limit=rows, params=body.params, offset=body.offset, raw=True)
             return FastJSON(say_truncated(res, body.limit, rows, body.offset, "POST /api/query/export"))
         except PermissionError as e:
             raise HTTPException(403, str(e)) from e
+        except GeoJSONError as e:
+            raise HTTPException(e.status, str(e)) from e
         except Exception as e:
             raise HTTPException(400, f"{type(e).__name__}: {e}") from e
 
@@ -346,7 +389,7 @@ def query_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
     @r.post("/query/export", response_model=None)
     def query_export(body: QueryExport, ctx: Ctx = Depends(get_ctx)) -> Any:
         """``POST /query``'s whole result as a file to save, in ``format``
-        csv, xlsx, parquet or json; ``filename`` (no extension) names it."""
+        csv, xlsx, parquet, json or geojson; ``filename`` (no extension) names it."""
         fmt = _export_format(body.format)
         try:
             stream = ctx.ws.query_arrow(body.sql, params=body.params)
@@ -354,7 +397,7 @@ def query_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
             raise HTTPException(403, str(e)) from e
         except Exception as e:
             raise HTTPException(400, f"{type(e).__name__}: {e}") from e
-        return _table_export(stream, fmt, body.filename or "query")
+        return _table_export(stream, fmt, body.filename or "query", geometry=body.geometry)
 
     @r.post("/nodes/{name}/filter")
     def filter_from_words(name: str, body: FilterReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:

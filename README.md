@@ -900,7 +900,7 @@ without hand-wiring remote URLs or DuckDB secrets:
 
 | Catalog | Header | Auth & environment | What it reads |
 |---|---|---|---|
-| **Public S3 & Open Data** | `-- attach: open = public_s3` | None | Public Parquet and JSON datasets on S3 and HTTPS (NYC TLC taxi trips, Netflix Top 10 on S3, Overture Maps STAC catalog) plus month macros like `open.nyc_taxi.yellow('2024-02')`. Scoped anonymous S3 secrets never collide with hub credentials; lazy view binding means unreferenced tables incur zero network calls. Run `select * from open._tables` to list every table and template. |
+| **Public S3 & Open Data** | `-- attach: open = public_s3` | None | Public Parquet, CSV, JSON and GeoJSON datasets on S3 and HTTPS (NYC TLC taxi trips, `open.nyc_taxi.zones` lookup, `open.nyc_taxi.zone_geometries` WGS84 polygons, Netflix Top 10 on S3, Overture Maps STAC catalog) plus month macros like `open.nyc_taxi.yellow('2024-02')`. Scoped anonymous S3 secrets never collide with hub credentials; lazy view binding means unreferenced tables incur zero network calls. Run `select * from open._tables` to list every table and template, or try the runnable `examples/nyc_taxi` tutorial. |
 | **Hugging Face Datasets** | `-- attach: hf = huggingface` | None (optional `HF_TOKEN` for gated or private repos) | Parquet, CSV and JSONL datasets streamed over `hf://` through table macros: `hf.parquet(repo, path)`, `hf.csv(repo, path)` and `hf.json(repo, path)` (for example `hf.parquet('stanfordnlp/imdb', 'plain_text/train-00000-of-00001.parquet')`). Run `select * from hf._tables` for examples. |
 | **BigQuery Public Data** | `-- attach: bq = bigquery_public` | `BIGQUERY_BILLING_PROJECT` (or `GOOGLE_CLOUD_PROJECT`; 1 TiB/month free tier) + bundled `bigquery` OAuth plugin (`BIGQUERY_ACCESS_TOKEN`), `BIGQUERY_SERVICE_ACCOUNT_JSON`, or ADC | Google Cloud `bigquery-public-data` via DuckDB's `bigquery` community extension. Use `-- attach: bq = bigquery` (or set `BIGQUERY_PROJECT`) for your own GCP project, with optional `BIGQUERY_DATASET` and `BIGQUERY_LOCATION` (default `US`). In Python nodes, `exuvia.connectors.bigquery.dry_run(sql)` estimates scanned bytes at zero cost and `exuvia.connectors.bigquery.query(sql, max_bytes_billed=...)` enforces a dry-run byte cap (`BIGQUERY_MAX_BYTES_BILLED`, default 1 GiB) before executing. |
 | **Iceberg REST Catalog** | `-- attach: lake = iceberg_rest` | `ICEBERG_ENDPOINT`, `ICEBERG_WAREHOUSE`, optional `ICEBERG_TOKEN` and `ICEBERG_S3_*` (`ENDPOINT`, `REGION`, `KEY_ID`, `SECRET`, `URL_STYLE`, `USE_SSL`) | Any Iceberg REST catalog (Cloudflare R2 Data Catalog, Lakekeeper, Apache Polaris, Tabular, AWS Glue Iceberg REST), attached read-only. |
@@ -6317,8 +6317,12 @@ makes one and picks the projects it reads.
   several replicas a change made on another one shows within 5 seconds.
   Only the projects whose id the SQL mentions are attached, unless the
   request names its `projects`. Send `Accept:
-  application/vnd.apache.arrow.stream` for typed columns and every row (see
-  [Binary data](#binary-data-arrow-and-parquet)).
+  application/vnd.apache.arrow.stream` for typed columns (including GeoArrow
+  `geoarrow.wkb`) and every row, or `Accept: application/geo+json` for an
+  RFC 7946 GeoJSON `FeatureCollection` (see
+  [Binary data](#binary-data-arrow-and-parquet)). DuckDB spatial `ST_*`
+  functions (`ST_Intersects`, `ST_MakeEnvelope`, `ST_SimplifyPreserveTopology`,
+  `ST_Centroid`, `ST_Distance`) run inside the read-only query sandbox.
 - **Limited per key.** A key may have 4 queries and node reads running at
   once (`EXUVIA_DATA_KEY_CONCURRENCY`); one more answers 429 with
   `Retry-After: 1`, so one busy app can't take every core from the others.
@@ -6575,6 +6579,33 @@ df = table.to_pandas()
   `Accept: application/vnd.apache.arrow.stream, application/json` and look at
   the response's `Content-Type`.
 - Buffers are not compressed, so any Arrow library can read the stream.
+  Native DuckDB `GEOMETRY` columns keep their `geoarrow.wkb` Arrow extension
+  metadata for GeoArrow readers (deck.gl, Lonboard, GeoPandas).
+
+**GeoJSON and spatial SQL.** Send `Accept: application/geo+json` to
+`/api/nodes/{name}/data`, `/api/query`, `/api/data/projects/{project}/nodes/{node}`,
+or `GET`/`POST /api/data/query` (or pass `?format=geojson` on `/export`) to
+stream an RFC 7946 `FeatureCollection` directly to MapLibre GL, Leaflet, or
+QGIS. Exuvia auto-detects a native DuckDB `GEOMETRY` column, a GeoJSON text
+column (`geometry`, `geom`, `geojson`), or numeric `lon`/`lat` coordinate pairs
+(override with `?geometry=<col>` or `"geometry"` in the query JSON). Plain JSON
+responses also decode `GEOMETRY` columns into GeoJSON geometry objects instead
+of raw WKB bytes.
+
+DuckDB spatial `ST_*` functions (`ST_Intersects`, `ST_MakeEnvelope`,
+`ST_SimplifyPreserveTopology`, `ST_Centroid`, `ST_Distance`, `ST_AsGeoJSON`)
+load automatically on demand inside read-only query sandboxes while GDAL file
+readers (`ST_Read*`) stay blocked (set `EXUVIA_DUCKDB_SPATIAL=off` to disable).
+See `examples/nyc_taxi` for a complete tutorial with 2.96M NYC Yellow Taxi
+trips, 260 WGS84 taxi zone polygons, an offline workbench choropleth view, and
+a standalone MapLibre GL app.
+
+```bash
+curl -G https://exuvia.example.com/api/data/query \
+  -H "Authorization: Bearer exd_..." \
+  -H "Accept: application/geo+json" \
+  --data-urlencode 'sql=SELECT location_id, zone, pickups, geom FROM "nyc_taxi".zone_stats WHERE ST_Intersects(geom, ST_MakeEnvelope(-74.01, 40.74, -73.96, 40.78))'
+```
 
 **The stored file.** Every output is a file named after its content:
 `artifact_id` in `/api/project` and `/api/nodes/{name}/history`, with

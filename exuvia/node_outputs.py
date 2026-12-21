@@ -1118,6 +1118,7 @@ class NodeOutputsMixin:
         until: float | None = None,
         scope: str = "project",
         post_id: str | None = None,
+        spatial: bool = False,
     ) -> tuple[Any, tuple[Any, ...], dict[str, Any] | None]:
         """A fresh cursor on a bounded, reused locked DuckDB database for
         this exact project, view scope, parameters and output versions."""
@@ -1126,12 +1127,14 @@ class NodeOutputsMixin:
         pid = self.project.root.name
         only_key = tuple(sorted(only)) if only is not None else None
         params_key = json.dumps(resolved, sort_keys=True, default=str)
-        pool_key = ("ws", pid, id(self), scope, only_key, params_key, post_id, s3_cfg is not None)
+        pool_key = ("ws", pid, id(self), scope, only_key, params_key, post_id, s3_cfg is not None, spatial)
         stamp = (id(self), self.bus.version, direct_read_enabled())
         creds_fp = s3_cfg["fingerprint"] if s3_cfg is not None else None
 
         def build() -> tuple[Any, str]:
-            con = outputs.outputs_db(self, resolved, only=only, pinned=pinned, until=until, s3_cfg=s3_cfg)
+            con = outputs.outputs_db(
+                self, resolved, only=only, pinned=pinned, until=until, s3_cfg=s3_cfg, spatial=spatial
+            )
             return con, ""
 
         cur, _ = outputs.outputs_pool().open(
@@ -1159,9 +1162,10 @@ class NodeOutputsMixin:
         scope: str = "project",
         post_id: str | None = None,
     ) -> dict[str, Any]:
+        spatial = outputs.sql_needs_spatial(sql)
         for attempt in range(2):
             cur, pool_key, s3_cfg = self._pooled_cursor(
-                params, only=only, pinned=pinned, until=until, scope=scope, post_id=post_id
+                params, only=only, pinned=pinned, until=until, scope=scope, post_id=post_id, spatial=spatial
             )
             try:
                 cur.execute("begin transaction read only")
@@ -1190,9 +1194,10 @@ class NodeOutputsMixin:
         scope: str = "project",
         post_id: str | None = None,
     ) -> ArrowStream:
+        spatial = outputs.sql_needs_spatial(sql)
         for attempt in range(2):
             cur, pool_key, s3_cfg = self._pooled_cursor(
-                params, only=only, pinned=pinned, until=until, scope=scope, post_id=post_id
+                params, only=only, pinned=pinned, until=until, scope=scope, post_id=post_id, spatial=spatial
             )
             try:
                 cur.execute("begin transaction read only")
