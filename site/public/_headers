@@ -6,3 +6,9 @@
 
 /demos/climate-warming/data/*
   Cache-Control: public, max-age=31536000, immutable
+
+/demos/nyc-taxi/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/demos/nyc-taxi/data/*
+  Cache-Control: public, max-age=31536000, immutable

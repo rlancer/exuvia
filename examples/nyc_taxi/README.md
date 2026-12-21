@@ -2,6 +2,8 @@
 
 A runnable spatial analytics tutorial built on Exuvia's bundled **Public S3 & Open Data** (`public_s3`) catalog — zero credentials required.
 
+> **Live demo:** Try the published static edge build at **[exuvia.run/demos/nyc-taxi/](https://exuvia.run/demos/nyc-taxi/)** — built on GitHub Actions with `exuvia publish-view` and served with zero backend on Cloudflare Workers Static Assets ([how it works](https://exuvia.run/docs/publish-views/#free-scheduled-data-apps-on-cloudflare-workers)).
+
 It combines:
 
 - **~2.96M NYC TLC Yellow Taxi trips** per month queried live with `-- store: view` (bypassing Parquet storage so Exuvia never copies gigabytes of raw trips to disk).
