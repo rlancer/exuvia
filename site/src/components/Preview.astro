@@ -1,10 +1,9 @@
 ---
 import { Image } from "astro:assets";
-import board from "../assets/shots/views.png";
 import type { gallery } from "../lib/examples";
 
 interface Props { item: typeof gallery[number] }
-const { preview, id } = Astro.props.item;
+const { preview, id, image, imageAlt, title } = Astro.props.item;
 ---
 {preview ? (
   <div class="preview">
@@ -28,7 +27,7 @@ const { preview, id } = Astro.props.item;
       </div>
     ))}
   </div>
-) : <Image src={board} widths={[650, 1280]} sizes="(max-width:740px) 90vw, 46vw" alt="Volatility board in the exuvia workbench" />}
+) : image ? <Image src={image} widths={[650, 1280]} sizes="(max-width:740px) 90vw, 46vw" alt={imageAlt ?? title} /> : null}
 <style>
   img, .preview { display: block; width: 100%; height: auto; border-radius: .7rem; border: var(--border-strong); }
   .preview { background: var(--panel); padding: clamp(1.2rem, 3vw, 2rem); font-size: 1rem; }

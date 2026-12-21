@@ -1,3 +1,6 @@
+import type { ImageMetadata } from "astro";
+import climateWarmingShot from "../assets/shots/climate-warming.png";
+import viewsShot from "../assets/shots/views.png";
 import { examples } from "./navigation";
 import type { VideoName } from "./videos";
 
@@ -6,12 +9,33 @@ type Recipe = {
   video: VideoName;
   steps: [string, string, string][];
   prompt: string;
+  repoPath?: string;
+  liveUrl?: string;
+  image?: ImageMetadata;
+  imageAlt?: string;
   preview?: { label: string; value: string; rows: [string, number][] };
 };
 const recipes: Record<keyof typeof examples, Recipe> = {
+  "climate-warming": {
+    summary: "Track 75 years of NOAA warming trends across 5,900+ stations, join onto country polygons and publish the interactive app to the edge.",
+    video: "climate-warming",
+    repoPath: "examples/climate_warming",
+    liveUrl: "/demos/climate-warming/",
+    image: climateWarmingShot,
+    imageAlt: "Global Climate Warming Explorer showing a world warming choropleth, Ed Hawkins warming stripes, and Arctic amplification bars",
+    steps: [
+      ["Ingest NOAA data", "A decade-partitioned Python node downloads homogenized GHCN-Monthly records while a live SQL view scans GHCN-Daily Parquet straight on public S3.", "data-sources"],
+      ["Model and join", "NumPy fits per-station warming slopes and seasonal splits across 5,900+ stations, then DuckDB Spatial joins them onto Natural Earth country polygons.", "nodes"],
+      ["Publish to the edge", "Bundle the React warming-stripes view with exuvia publish-view and serve the whole interactive app as static files with no backend.", "publish-views"],
+    ],
+    prompt: "Open examples/climate_warming in this checkout. Run the graph, open the Global Warming Explorer view and inspect the fastest-warming countries. Then run exuvia publish-view examples/climate_warming warming_explorer --out dist to build a standalone static bundle.",
+  },
   markets: {
     summary: "Rank sectors by volatility, inspect individual stocks and flag moves above a threshold.",
     video: "views",
+    repoPath: "examples/markets",
+    image: viewsShot,
+    imageAlt: "Volatility board in the exuvia workbench",
     steps: [
       ["Generate prices", "The weekday schedule adds synthetic closing prices for eight tickers. The first run fills in the history.", "partitioned-nodes"],
       ["Calculate risk", "Python computes returns and 20-day volatility. A SQL query joins the results to the sector list.", "nodes"],

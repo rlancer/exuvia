@@ -15,6 +15,12 @@ const highlighter = await getHighlighter();
 const player = await videoPlayer(item.video, "(max-width: 800px) 90vw, 40vw");
 ---
 <Explore title={item.title} description={item.summary} section="All examples" parent="/examples/">
+  {item.liveUrl && (
+    <div slot="actions" class="actions">
+      <a class="btn btn-primary" href={url(item.liveUrl)}>Open live app →</a>
+      {item.repoPath && <a class="btn btn-quiet" href={`${GITHUB}/tree/main/${item.repoPath}`}>View source</a>}
+    </div>
+  )}
   <Preview slot="visual" item={item} />
   <div class="wrap">
     <ol>
@@ -24,10 +30,10 @@ const player = await videoPlayer(item.video, "(max-width: 800px) 90vw, 40vw");
     </ol>
     <div class="start">
       <section>
-        {!item.preview && <>
+        {item.repoPath && <>
           <h2>Run the example</h2>
-          <p>From a checkout of <a href={`${GITHUB}/tree/main/examples/markets`}>the exuvia repository</a>, start the workbench with uv.</p>
-          <Fragment set:html={codeFigure(highlighter, "uvx exuvia serve examples/markets", "bash")} />
+          <p>From a checkout of <a href={`${GITHUB}/tree/main/${item.repoPath}`}>the exuvia repository</a>, start the workbench with uv.</p>
+          <Fragment set:html={codeFigure(highlighter, `uvx exuvia serve ${item.repoPath}`, "bash")} />
         </>}
         <h2>Build with an agent</h2>
         <p><a href={url("/get-started/#agent-setup")}>Connect your agent</a> and paste this prompt.</p>
@@ -38,6 +44,7 @@ const player = await videoPlayer(item.video, "(max-width: 800px) 90vw, 40vw");
   </div>
 </Explore>
 <style>
+  .actions { display: flex; flex-wrap: wrap; gap: .9rem; margin-top: 1.7rem; }
   ol, .start { display: grid; gap: 3rem; padding: 3.5rem 0; margin: 0; }
   ol { grid-template-columns: repeat(3,minmax(0,1fr)); list-style: none; counter-reset: step; }
   li::before { display: block; counter-increment: step; content: counter(step, decimal-leading-zero); color: var(--accent); font: 600 1.1rem var(--mono); margin-bottom: 1rem; }
