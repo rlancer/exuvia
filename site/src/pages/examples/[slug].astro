@@ -1,5 +1,7 @@
 ---
 import Explore from "../../layouts/Explore.astro";
+import DeployOwn from "../../components/DeployOwn.astro";
+import Facts from "../../components/Facts.astro";
 import Preview from "../../components/Preview.astro";
 import { gallery } from "../../lib/examples";
 import { codeFigure, getHighlighter } from "../../lib/highlight";
@@ -16,10 +18,14 @@ const player = await videoPlayer(item.video, "(max-width: 800px) 90vw, 40vw");
 ---
 <Explore title={item.title} description={item.summary} section="All examples" parent="/examples/">
   {item.liveUrl && (
-    <div slot="actions" class="actions">
+    <Fragment slot="actions">
+    {item.live && <Facts facts={item.live.facts} />}
+    <div class="actions">
       <a class="btn btn-primary" href={url(item.liveUrl)}>Open live app →</a>
       {item.repoPath && <a class="btn btn-quiet" href={`${GITHUB}/tree/main/${item.repoPath}`}>View source</a>}
+      {item.live && <a class="btn btn-quiet" href="#deploy">Deploy your own</a>}
     </div>
+    </Fragment>
   )}
   <Preview slot="visual" item={item} />
   <div class="wrap">
@@ -28,6 +34,7 @@ const player = await videoPlayer(item.video, "(max-width: 800px) 90vw, 40vw");
         <li><h2>{label}</h2><p>{body}</p><a href={url(`/docs/${doc}/`)}>Read the guide →</a></li>
       ))}
     </ol>
+    {item.live && item.repoPath && <DeployOwn id={item.id} repoPath={item.repoPath} view={item.live.view} />}
     <div class="start">
       <section>
         {item.repoPath && <>
@@ -50,7 +57,7 @@ const player = await videoPlayer(item.video, "(max-width: 800px) 90vw, 40vw");
   li::before { display: block; counter-increment: step; content: counter(step, decimal-leading-zero); color: var(--accent); font: 600 1.1rem var(--mono); margin-bottom: 1rem; }
   h2 { font-size: var(--step-2); margin-bottom: 1rem; }
   p { color: var(--muted); margin-bottom: 1rem; }
-  a { color: var(--accent-hover); }
+  a:not(.btn) { color: var(--accent-hover); }
   .start { grid-template-columns: repeat(2,minmax(0,1fr)); border-top: var(--border); }
   section :global(.code) { margin-bottom: 2rem; }
   section :global(pre) { white-space: pre-wrap; overflow-wrap: anywhere; }

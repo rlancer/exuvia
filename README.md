@@ -9,6 +9,12 @@ standalone apps with auth and sharing built in, and an AI agent (built-in, or
 Claude Code, Cursor or Codex over MCP) reads, writes, runs and visually tests
 the whole app alongside you.
 
+**Live data apps for $0, with no server.** GitHub Actions can run a project's
+pipeline on a schedule and Cloudflare can serve the app it builds, both within
+their free tiers: see
+[Deploy free](#deploy-free-a-live-data-app-with-no-server), or open
+[one that runs this way](https://exuvia.run/demos/climate-warming/).
+
 *exuvia* (n.): the shell a lobster leaves behind when it molts. Every run
 leaves one too: an immutable, content-addressed output you can go back to.
 
@@ -58,6 +64,17 @@ the scheduling and storage of an orchestrator without slow deploy loops:
 | Apps and UI | widgets and HTML built from Python | none (a separate web app) | **views: TypeScript, React and CSS served as standalone apps** |
 | Telling people | export it and send it yourself | an email when a task fails | **email reports with charts and view pictures, a run-by-run timeline, and a Data API** |
 | Storage | `.ipynb` JSON | Python package | **plain Python, SQL and React files, git-friendly** |
+
+There are two ways to ship what you build, from the same project files:
+
+| | **static, for $0** | **a hub** |
+|---|---|---|
+| Runs on | GitHub Actions and Cloudflare, no server | one container on your own infrastructure |
+| Good for | public apps, demos, open data, a page that gets a lot of traffic | internal tools, private data, a team building together |
+| Data is refreshed | on a cron, by rebuilding the app | per node, on a cron, or live when a view opens |
+| Who can open it | anyone with the address | people you share it with, through sign-in |
+| Earlier runs | not kept, unless you add a bucket and a database | every output kept and queryable |
+| Set up | [Deploy free](#deploy-free-a-live-data-app-with-no-server) | [Deploying](#deploying) |
 
 ## Quick start
 
@@ -1804,95 +1821,15 @@ At request time, there is no Python process, no database server, and no backend
 compute — every filter, sort, chart, and map interaction runs in the browser
 over the pre-built assets. See the live
 [Global Climate Warming Explorer](https://exuvia.run/demos/climate-warming/)
-for an example published this way (5 static files, ~376 KiB Brotli cold load,
-refreshed weekly from NOAA).
+for an example published this way (5 static files, about 450 KiB over the
+wire, refreshed weekly from NOAA).
 
 ### Free scheduled data apps on Cloudflare Workers
 
-Because `exuvia publish-view` moves all Python, SQL, and DuckDB work to build
-time, you can host a live, automatically refreshed public data app for **$0**
-by combining two free tiers:
-
-- **GitHub Actions** runs the Exuvia pipeline (`exuvia run`) and builds the
-  static view bundle (`exuvia publish-view`) on push and on a `schedule` cron
-  (free for public repos, or within the monthly free minutes on private repos).
-- **Cloudflare Workers Static Assets** serves the resulting `dist/` directory
-  globally with automatic Brotli/Gzip compression and **$0 egress** — static
-  asset requests do not invoke Worker code or incur bandwidth charges.
-
-1. Add a `wrangler.jsonc` at the root of your project:
-
-```jsonc
-{
-  "name": "my-data-app",
-  "compatibility_date": "2026-11-01",
-  "assets": {
-    "directory": "./dist",
-    "html_handling": "auto-trailing-slash"
-  }
-  // Optional: attach a custom domain on a Cloudflare zone:
-  // "routes": [{ "pattern": "climate.example.com", "custom_domain": true }]
-}
-```
-
-2. Add a workflow (`.github/workflows/deploy.yml`) that runs your graph on a
-   schedule, publishes the view with `--no-precompress` (Cloudflare compresses
-   on the fly), writes a `_headers` file so content-hashed JS and data chunks
-   cache for a year, and deploys with Wrangler:
-
-```yaml
-name: Refresh data & deploy app
-
-on:
-  push:
-    branches: [main]
-  schedule:
-    # Refresh every Monday at 08:00 UTC
-    - cron: "0 8 * * 1"
-  workflow_dispatch:
-
-jobs:
-  publish:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v7
-        with:
-          enable-cache: true
-
-      - name: Run pipeline & bundle static view
-        run: |
-          uvx exuvia run .
-          uvx exuvia publish-view . my_view --out dist --no-precompress
-          cat <<'EOF' > dist/_headers
-          /assets/*
-            Cache-Control: public, max-age=31536000, immutable
-
-          /data/*
-            Cache-Control: public, max-age=31536000, immutable
-          EOF
-
-      - name: Deploy to Cloudflare Workers Static Assets
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx --yes wrangler@4 deploy
-```
-
-Set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` (with **Workers Scripts:
-Edit**, plus **Workers Routes: Edit** and **DNS: Edit** if using
-`custom_domain: true`) in your repository's Actions secrets. Cloudflare's
-default `public, max-age=0, must-revalidate` + `ETag` stays on `index.html` and
-`manifest.json`, so visitors pick up each scheduled data refresh immediately
-while unchanged JS and data chunks stay cached at the edge.
-
-To mount the published view under a subpath of an existing static site (for
-example `https://example.com/demos/my-app/`), publish into
-`<site-dist>/demos/my-app` after the site builds and prefix the `_headers`
-rules with `/demos/my-app/assets/*` and `/demos/my-app/data/*`. All asset URLs
-emitted by `publish-view` are relative (`./assets/...`, `./data/...`), so the
-bundle works at any subpath as long as the directory has a trailing slash
-(`html_handling: "auto-trailing-slash"`).
+GitHub Actions can run the pipeline and `publish-view` on a cron, and
+Cloudflare can serve the result, for $0. The workflow, the Cloudflare
+configuration and what the free tiers leave out are in
+[Deploy free: a live data app with no server](#deploy-free-a-live-data-app-with-no-server).
 
 ### Data-only refreshes and multi-parameter builds
 
@@ -3645,7 +3582,173 @@ Executor protocol (bearer `EXUVIA_EXECUTOR_TOKEN`):
 | `POST /v1/runs/{id}/cancel`, `DELETE /v1/runs/{id}` | cancel / clean up |
 | `GET /healthz` | liveness |
 
+## Deploy free: a live data app with no server
+
+A project can run as a live, automatically refreshed public data app for
+**$0**, with no server to keep. [`exuvia publish-view`](#static--edge-publishing-for-views)
+does all the Python, SQL and DuckDB work when the app is built, so hosting it
+takes two free tiers:
+
+- **GitHub Actions** runs the pipeline (`exuvia run`) and builds the app
+  (`exuvia publish-view`) on every push and on a cron.
+- **Cloudflare Workers Static Assets** serves the built files worldwide,
+  compressed. Requests for static files are free and unlimited, and none of
+  them runs any Worker code.
+
+https://exuvia.run/ is deployed this way, with two apps on it: the
+[Global Climate Warming Explorer](https://exuvia.run/demos/climate-warming/)
+and the [NYC Taxi Geo Explorer](https://exuvia.run/demos/nyc-taxi/).
+
+### Set it up
+
+You need a project with a view, in a GitHub repository of its own
+(`exuvia.json` at its root), and a free Cloudflare account.
+
+**1. Tell Cloudflare what to serve.** Add `wrangler.jsonc` at the root of the
+project. `name` becomes part of the app's address,
+`https://<name>.<your-subdomain>.workers.dev`:
+
+```jsonc file=wrangler.jsonc
+{
+  "name": "my-data-app",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./dist",
+    "html_handling": "auto-trailing-slash"
+  }
+  // Optional: attach a custom domain on a Cloudflare zone:
+  // "routes": [{ "pattern": "climate.example.com", "custom_domain": true }]
+}
+```
+
+**2. Add the workflow.** Put your view's folder name in place of `my_view`,
+and set the cron to how often the data changes:
+
+```yaml file=.github/workflows/deploy.yml
+name: Refresh data and deploy app
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    # Every Monday at 08:17 UTC. GitHub is busiest on the hour.
+    - cron: "17 8 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Run the pipeline and build the app
+        run: |
+          uvx exuvia run .
+          uvx exuvia publish-view . my_view --out dist --no-precompress
+          cat <<'EOF' > dist/_headers
+          /assets/*
+            Cache-Control: public, max-age=31536000, immutable
+
+          /data/*
+            Cache-Control: public, max-age=31536000, immutable
+          EOF
+
+      - name: Deploy to Cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@4 deploy
+```
+
+`--no-precompress` leaves compression to Cloudflare. The `_headers` file lets
+browsers keep the JavaScript and data files for a year: their names change
+with their contents. `index.html` and `manifest.json` keep Cloudflare's
+default (`max-age=0, must-revalidate`), so visitors get each refresh as soon
+as it is deployed.
+
+**3. Add the two secrets.** In Cloudflare, open **Workers & Pages** once, so
+the account has a `workers.dev` subdomain, and make an API token with
+**Workers Scripts: Edit** (plus **Workers Routes: Edit** and **DNS: Edit** for
+a custom domain). In the GitHub repository, under **Settings → Secrets and
+variables → Actions**, save it as `CLOUDFLARE_API_TOKEN`, and the account's ID
+as `CLOUDFLARE_ACCOUNT_ID`. With the GitHub CLI, each asks for its value:
+
+```bash
+gh secret set CLOUDFLARE_API_TOKEN
+gh secret set CLOUDFLARE_ACCOUNT_ID
+```
+
+A key that a node reads from an environment variable is one more Actions
+secret, passed with `env:` on the step that runs the pipeline.
+
+**4. Push to `main`.** The workflow runs the graph, builds the app and
+deploys it; the address is at the end of the deploy step's log. After that it
+refreshes itself on the cron. When a node fails, `exuvia run` exits non-zero
+and the job stops, so the version already live stays up.
+
+### Hand it to your agent
+
+Paste this into Claude Code, Cursor or any coding agent, in the project's
+folder:
+
+```text
+Deploy this exuvia project as a free static data app with GitHub Actions and
+Cloudflare Workers. Follow https://exuvia.run/docs/deploy-free.md.
+
+First run the pipeline and `exuvia publish-view` here, serve the output folder
+and check that the view works. The published app and the data in it will be
+public: tell me which tables that includes, and ask me before you create a
+repository or push. Never ask me to paste the Cloudflare token into this
+chat: tell me where to make it, and have me run `gh secret set` myself.
+```
+
+### What the free tiers leave out
+
+- **The app is public.** Anyone with the address can open it and download the
+  data files behind it. The repository's visibility changes nothing about
+  that. For private data, use a [hub](#deploying) with sign-in.
+- **Each run starts empty.** A GitHub runner keeps nothing between jobs, so
+  every refresh computes the graph from its sources: earlier outputs,
+  [node state](#state-what-a-node-keeps-between-runs) and the partitions of a
+  [partitioned node](#partitioned-nodes-a-history-that-grows-each-run) do not
+  carry over. Keeping them takes a bucket for the outputs
+  (`EXUVIA_ARTIFACT_STORE`, see [Storage](#storage-every-output-kept-as-parquet))
+  and a Postgres database for the records (`EXUVIA_DB`, see
+  [Records](#records-sqlite-postgres-or-your-own-adapter)). The workflow above
+  sets up neither.
+- **One clock for the whole graph.** The workflow's cron decides when data is
+  refreshed. A node's own `schedule` needs a running server.
+- **GitHub's limits.** Standard runners are free for public repositories; a
+  private one uses the plan's included minutes. A scheduled run can start late
+  or be dropped when GitHub is busy, and in a public repository schedules are
+  turned off after 60 days with no activity in it.
+- **Cloudflare's limits.** 25 MiB per file, and 20,000 files per deploy on the
+  free plan.
+
+### Under a path of a site you already have
+
+To mount the published view under a subpath of an existing static site (for
+example `https://example.com/demos/my-app/`), publish into
+`<site-dist>/demos/my-app` after the site builds and prefix the `_headers`
+rules with `/demos/my-app/assets/*` and `/demos/my-app/data/*`. All asset URLs
+emitted by `publish-view` are relative (`./assets/...`, `./data/...`), so the
+bundle works at any subpath as long as the directory has a trailing slash
+(`html_handling: "auto-trailing-slash"`).
+
 ## Deploying
+
+This section is about running a server. To host one public app with none, see
+[Deploy free](#deploy-free-a-live-data-app-with-no-server).
 
 Every release publishes the image to `ghcr.io/rlancer/exuvia` for
 linux/amd64 and linux/arm64, tagged with its version (`0.3.0`), its minor

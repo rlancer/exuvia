@@ -2,11 +2,12 @@
 import { gallery } from "../lib/examples";
 import { url } from "../lib/paths";
 import Preview from "./Preview.astro";
-interface Props { compact?: boolean }
-const { compact } = Astro.props;
+import Facts from "./Facts.astro";
+interface Props { compact?: boolean; items?: typeof gallery }
+const { compact, items = gallery } = Astro.props;
 ---
-<div class:list={["gallery", { compact }]}>
-  {gallery.slice(0, compact ? 3 : undefined).map(item => (
+<div class:list={["gallery", { compact, single: items.length === 1 }]}>
+  {items.slice(0, compact ? 3 : undefined).map(item => (
     <article class="card">
       <a class="media" href={url(`/examples/${item.id}/`)} aria-label={item.title}>
         <Preview item={item} />
@@ -15,6 +16,7 @@ const { compact } = Astro.props;
         <span class="mono">{item.liveUrl ? "Live app · Runnable project" : item.preview ? "Build guide" : "Runnable project"}</span>
         <h2><a href={url(`/examples/${item.id}/`)}>{item.title} →</a></h2>
         <p>{item.summary}</p>
+        {!compact && item.live && <Facts facts={item.live.facts} />}
         {item.liveUrl && <a class="live mono" href={url(item.liveUrl)}>Open live app →</a>}
       </div>
     </article>
@@ -31,15 +33,15 @@ const { compact } = Astro.props;
   .live { display: inline-block; margin-top: 1rem; color: var(--accent-hover); font-size: 1rem; font-weight: 600; text-decoration: none; }
   .live:hover { text-decoration: underline; }
   @media (min-width: 681px) {
-    .gallery:not(.compact) .card:first-child {
+    .single .card {
       display: grid;
       grid-column: 1 / -1;
       grid-template-columns: 1.2fr 1fr;
       gap: 3rem;
       align-items: center;
     }
-    .gallery:not(.compact) .card:first-child h2 { font-size: var(--step-3); }
-    .gallery:not(.compact) .card:first-child span { margin-top: 0; }
+    .single .card h2 { font-size: var(--step-3); }
+    .single .card span { margin-top: 0; }
   }
   @media (min-width: 941px) {
     .compact .card { display: grid; grid-template-rows: subgrid; grid-row: span 2; row-gap: 0; }

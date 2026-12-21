@@ -4,7 +4,7 @@ import { createCssVariablesTheme, createHighlighter, type Highlighter } from "sh
 // so code blocks follow the site palette instead of a bundled editor theme.
 const theme = createCssVariablesTheme({ name: "exuvia", variablePrefix: "--shiki-", fontStyle: true });
 
-const LANGS = ["bash", "python", "sql", "json", "tsx", "css", "javascript", "dockerfile", "toml"] as const;
+const LANGS = ["bash", "python", "sql", "json", "tsx", "css", "javascript", "dockerfile", "toml", "yaml", "jsonc"] as const;
 const ALIASES: Record<string, string> = { js: "javascript", py: "python", sh: "bash", shell: "bash", ts: "tsx" };
 
 let highlighter: Promise<Highlighter> | undefined;
