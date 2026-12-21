@@ -49,6 +49,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from .terminal import is_terminal
+
 _PROJECT_PATH = re.compile(r"^/p/([^/]+)$")
 
 
@@ -290,7 +292,7 @@ def _local_entry(
         if not bearer:
             raise SystemExit("exuvia setup antigravity: --token-stdin read an empty token")
     elif token_prompt:
-        if not stream.isatty():
+        if not is_terminal(stream):
             raise SystemExit(
                 "exuvia setup antigravity: --token-prompt needs an interactive terminal "
                 "(use --token-stdin or EXUVIA_API_TOKEN instead)"
@@ -316,7 +318,7 @@ def _local_entry(
         )
     elif os.environ.get("EXUVIA_API_TOKEN"):
         bearer = os.environ["EXUVIA_API_TOKEN"].strip()
-    elif stream.isatty() and not loopback(urlsplit(base_url).hostname or ""):
+    elif is_terminal(stream) and not loopback(urlsplit(base_url).hostname or ""):
         entered = getpass.getpass("Agent token (exv_..., not shown; press Enter to skip): ").strip()
         if entered:
             bearer = entered
@@ -1111,13 +1113,13 @@ def _read_codex_token(
             raise SystemExit(f"{_CODEX}: --token-stdin read an empty token")
         return tok
     if token_prompt:
-        if not stream.isatty():
+        if not is_terminal(stream):
             raise SystemExit(f"{_CODEX}: --token-prompt needs an interactive terminal (use --token-stdin instead)")
         tok = getpass.getpass("Agent token (exv_..., not shown): ").strip()
         if not tok:
             raise SystemExit(f"{_CODEX}: no token given")
         return tok
-    if stream.isatty():
+    if is_terminal(stream):
         is_local = loopback(urlsplit(base_url).hostname or "")
         prompt_text = (
             "Agent token (exv_..., not shown; press Enter to skip): "

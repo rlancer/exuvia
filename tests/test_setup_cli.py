@@ -368,3 +368,17 @@ def test_setup_claude_validation_and_gitignore(tmp_path):
     r = claude_cli("--cloud", "--url", "https://exuvia.example.com", cwd=repo)
     assert r.returncode == 0, r.stderr
     assert ".mcp.json is ignored by git" in r.stderr
+
+
+def test_the_null_device_is_not_a_terminal():
+    """On Windows NUL is a character device, so isatty() is True for it: a
+    prompt must not take it for a person at a keyboard (#541)."""
+    from exuvia.terminal import is_terminal
+
+    with open(os.devnull) as null:
+        assert not is_terminal(null)
+    r = subprocess.run(
+        [sys.executable, "-c", "import sys; from exuvia.terminal import is_terminal; print(is_terminal(sys.stdin))"],
+        capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60,
+    )
+    assert r.stdout.strip() == "False", r.stderr
