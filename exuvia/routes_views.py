@@ -197,9 +197,16 @@ def view_routes(r: APIRouter, get_ctx: Callable[..., Any], data: Callable[..., A
         """``POST /query`` for a view: the SQL sees only the nodes in the
         view's ``reads`` (plus their ``__runs`` history), and the connection
         cannot open any other file, the network or an extension."""
+        from .geojson import GeoJSONError, GeoJSONStream, wants_geojson
+        from .http_util import geojson_response
+
         try:
-            if wants_arrow(request.headers.get("accept")):
+            accept = request.headers.get("accept")
+            if wants_arrow(accept):
                 return arrow_response(ctx.ws.view_query_arrow(name, body.sql, limit=body.limit, params=body.params))
+            if wants_geojson(accept):
+                stream = ctx.ws.view_query_arrow(name, body.sql, limit=body.limit, params=body.params)
+                return geojson_response(GeoJSONStream(stream, geometry_col=body.geometry))
             rows = json_limit(body.limit, 500)
             return say_truncated(
                 ctx.ws.view_query(name, body.sql, limit=rows, params=body.params), body.limit, rows, 0,
@@ -207,6 +214,8 @@ def view_routes(r: APIRouter, get_ctx: Callable[..., Any], data: Callable[..., A
             )
         except KeyError as e:
             raise HTTPException(404, f"no view {name}") from e
+        except GeoJSONError as e:
+            raise HTTPException(e.status, str(e)) from e
         except Exception as e:
             raise HTTPException(400, f"{type(e).__name__}: {e}") from e
 
@@ -239,6 +248,7 @@ def view_routes(r: APIRouter, get_ctx: Callable[..., Any], data: Callable[..., A
         part: str | None = None,
         filename: str | None = None,
         partitions: str | None = None,
+        geometry: str | None = None,
         ctx: Ctx = Depends(get_ctx),
     ) -> Any:
         """``GET /nodes/{node}/export`` for a view: 403 unless the view reads ``node``."""
@@ -249,7 +259,9 @@ def view_routes(r: APIRouter, get_ctx: Callable[..., Any], data: Callable[..., A
         except PermissionError as e:
             raise HTTPException(403, str(e)) from e
         resolved = resolve_params(ctx.ws, query_params(params))
-        return _export_output(ctx.ws, node, format, resolved, None, part, filename, partition_range(partitions))
+        return _export_output(
+            ctx.ws, node, format, resolved, None, part, filename, partition_range(partitions), geometry=geometry
+        )
 
     @r.post("/views/{name}/query/export", response_model=None)
     def view_query_export(name: str, body: QueryExport, ctx: Ctx = Depends(get_ctx)) -> Any:
@@ -261,7 +273,7 @@ def view_routes(r: APIRouter, get_ctx: Callable[..., Any], data: Callable[..., A
             raise HTTPException(404, f"no view {name}") from e
         except Exception as e:
             raise HTTPException(400, f"{type(e).__name__}: {e}") from e
-        return _table_export(stream, fmt, body.filename or f"{name}-query")
+        return _table_export(stream, fmt, body.filename or f"{name}-query", geometry=body.geometry)
 
 def timeline_routes(r: APIRouter, get_ctx: Callable[..., Any], data: Callable[..., Any]) -> None:
     """Add the timeline's routes to ``r``. ``data`` as for ``view_routes``."""

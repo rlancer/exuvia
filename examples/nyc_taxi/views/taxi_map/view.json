@@ -1,0 +1,7 @@
+{
+  "title": "NYC Taxi Map",
+  "description": "Interactive choropleth map of NYC Yellow Taxi pickups, revenue, fares, tip rates, and top pickup-dropoff corridors.",
+  "runtime": "react",
+  "entry": "App.tsx",
+  "reads": ["zone_stats", "hourly_borough", "top_corridors"]
+}

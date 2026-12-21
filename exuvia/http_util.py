@@ -21,6 +21,7 @@ from starlette.datastructures import Headers
 from starlette.types import Scope
 
 from .arrowstream import MEDIA_TYPE as ARROW_STREAM, ArrowStream
+from .geojson import MEDIA_TYPE as GEOJSON_MEDIA_TYPE
 from .outputs import encode_json
 from .workspace import Workspace
 
@@ -110,6 +111,11 @@ def arrow_response(stream: ArrowStream, headers: dict[str, str] | None = None) -
     """An Arrow stream. The workbench's are never stored (``no-store``):
     ``headers`` replaces that (the data API sends its ETag and caching)."""
     return StreamingResponse(stream, media_type=ARROW_STREAM, headers=headers or {"Cache-Control": "no-store"})
+
+
+def geojson_response(stream: Any, headers: dict[str, str] | None = None) -> StreamingResponse:
+    """A streaming RFC 7946 GeoJSON ``FeatureCollection`` response."""
+    return StreamingResponse(stream, media_type=GEOJSON_MEDIA_TYPE, headers=headers or {"Cache-Control": "no-store"})
 
 
 def query_params(raw: str | None) -> dict[str, Any] | None:

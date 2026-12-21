@@ -1071,6 +1071,10 @@ def _run_sql(
                 attached.attach(alias, source, sql=sql)
             _sql_inputs(con, inputs, scratch_dir, attached=attached, downstream_sql=sql)
             sql = _without_trailing_terminators(sql)
+            if re.search(r"(?<![a-z0-9_])st_[a-z0-9_]+\s*\(", sql, re.I):
+                from exuvia import catalogs
+
+                catalogs.ensure_extension(con, "spatial")
             result = con.sql(sql, params=params) if params else con.sql(sql)
             if result is None:
                 raise TypeError("A SQL node ends with a query: the rows it returns are the node's output.")
