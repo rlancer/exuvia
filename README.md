@@ -1115,7 +1115,8 @@ Manifests never hold credentials. Authenticated declarative catalogs set
 `"auth": "env"` (or `"oauth"`), list their required variables in `env_vars`,
 and reference those variable names inside `secrets` (`type` of `s3`, `gcs`,
 `r2`, `huggingface` or `http`, with `token_env`, `key_id_env` and
-`secret_env` resolved from the run's environment). Supported table formats
+`secret_env` resolved from the run's environment). With `"auth": "none"`
+buckets are read anonymously, whatever AWS credentials the machine has. Supported table formats
 are `parquet`, `csv`, `json` and `iceberg`, with optional DuckDB reader
 `options` (`hive_partitioning`, `union_by_name`, `filename`,
 `binary_as_string`, `ignore_errors`, `header`, `delim`, `compression`).
