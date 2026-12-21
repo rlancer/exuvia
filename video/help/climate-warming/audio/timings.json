@@ -1,0 +1,47 @@
+{
+ "intro": {
+  "duration": 25.678
+ },
+ "publicdata": {
+  "duration": 20.689
+ },
+ "storeview": {
+  "duration": 21.055
+ },
+ "graph": {
+  "duration": 16.588
+ },
+ "polyglot": {
+  "duration": 24.816
+ },
+ "rungraph": {
+  "duration": 16.98
+ },
+ "nodecharts": {
+  "duration": 22.073
+ },
+ "viewopen": {
+  "duration": 22.1
+ },
+ "viewmetrics": {
+  "duration": 20.245
+ },
+ "vieweurope": {
+  "duration": 18.86
+ },
+ "viewworld": {
+  "duration": 19.461
+ },
+ "geoapi": {
+  "duration": 19.357
+ },
+ "globeload": {
+  "duration": 21.264
+ },
+ "globebbox": {
+  "duration": 18.416
+ },
+ "outro": {
+  "duration": 18.024
+ }
+}

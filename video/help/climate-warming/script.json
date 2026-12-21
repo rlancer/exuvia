@@ -1,0 +1,111 @@
+{
+  "title": "Global Climate Warming Explorer",
+  "docs": "data-sources",
+  "voice": "The narration, one segment per beat of video.mjs, in order. `chapter` starts a YouTube chapter there; `pad` is the silence after the line before the next beat may start; a beat also waits for its actions to finish.",
+  "music": false,
+  "tail": 2,
+  "youtube": {
+    "title": "Global Climate Warming Explorer: NOAA S3, DuckDB spatial SQL, Warming Stripes & 3D Globe | exuvia",
+    "description": "Walkthrough of Exuvia's Global Climate Warming Explorer example: zero-credential NOAA GHCN-Daily S3 Parquet and Natural Earth polygons in public_s3, -- store: view live views, decade-partitioned Python ingestion (NOAA GHCN-Monthly v4), vectorized NumPy OLS warming trends, DuckDB spatial ST_Within joins, built-in Vega-Lite node charts, an offline Ed Hawkins Warming Stripes React app, and a standalone MapLibre GL 3D Globe powered by Exuvia's GeoJSON HTTP API and live ST_Intersects viewport queries.\n\nTry it yourself: uvx exuvia serve examples/climate_warming\n\nExample: https://github.com/rlancer/exuvia/tree/main/examples/climate_warming\nData sources docs: https://exuvia.run/docs/data-sources/\nHTTP API docs: https://exuvia.run/docs/http-api/\nhttps://exuvia.run/",
+    "tags": [
+      "exuvia",
+      "duckdb",
+      "duckdb spatial",
+      "noaa",
+      "climate data",
+      "warming stripes",
+      "geojson",
+      "maplibre",
+      "3d globe",
+      "python",
+      "sql",
+      "data pipeline",
+      "data apps",
+      "open data"
+    ]
+  },
+  "segments": [
+    {
+      "id": "intro",
+      "chapter": "Introduction",
+      "pad": 0.5,
+      "text": "Exuvia brings public cloud datasets, polyglot SQL and Python pipelines, spatial analytics, and interactive apps into one project. In this walkthrough we'll explore seventy-five years of NOAA global climate records, inspect built-in node charts, launch an offline Warming Stripes app, and query a spinning MapLibre three-D globe over Exuvia's GeoJSON API."
+    },
+    {
+      "id": "publicdata",
+      "chapter": "Public S3 climate & geo data",
+      "pad": 0.4,
+      "text": "Start in the Data tab under Public S3 and Open Data. Open the climate schema and preview noaa_tmax_2025: more than four point three million daily maximum temperatures streamed straight from NOAA's public S3 Parquet bucket with zero credentials."
+    },
+    {
+      "id": "storeview",
+      "pad": 0.4,
+      "text": "Bypass storage is checked by default, so a view node adds store colon view and pushes filters straight to remote Parquet without copying gigabytes locally. In the geo schema, world_countries loads one hundred seventy-seven Natural Earth polygons directly as WGS84 geometry."
+    },
+    {
+      "id": "graph",
+      "chapter": "Polyglot SQL + Python graph",
+      "pad": 0.4,
+      "text": "Back on the Graph tab, seven nodes span two stages. In Public data, ghcn_monthly is a Python node partitioned by decade and scheduled weekly, using exuvia dot partitions so re-runs only refresh the current decade."
+    },
+    {
+      "id": "polyglot",
+      "pad": 0.4,
+      "text": "Downstream, station_trends reads those partitions lazily via DuckDB and fits vectorized NumPy regressions across nearly six thousand long-running stations. Then country_warming joins stations to country polygons with ST_Within and ST_DWithin alongside live S3 extreme-heat days."
+    },
+    {
+      "id": "rungraph",
+      "chapter": "Run pipeline & node charts",
+      "pad": 0.5,
+      "text": "Click Run stale. Both stages execute end to end: downloading NOAA's homogenized monthly archive, fitting per-station slopes and seasonal splits, spatially joining one hundred seventy-six countries, and building annual warming stripes."
+    },
+    {
+      "id": "nodecharts",
+      "pad": 0.5,
+      "text": "Every analytics node carries a built-in Vega-Lite chart right in its Data tab. Station_trends plots warming rate by latitude, latitude_profile quantifies Arctic amplification above seventy-five degrees north, and warming_stripes charts the global land anomaly from nineteen fifty to today."
+    },
+    {
+      "id": "viewopen",
+      "chapter": "Global Warming Explorer app",
+      "pad": 0.4,
+      "text": "Now open Views and launch Global Warming Explorer as an app. Inside Exuvia's offline sandbox, it queries country_warming with ST_AsGeoJSON and renders the world choropleth, live KPIs, Ed Hawkins warming stripes, and Arctic amplification bars with zero external tile calls."
+    },
+    {
+      "id": "viewmetrics",
+      "pad": 0.4,
+      "text": "Switch metrics across the top. Winter rate highlights surging polar cold-season warming, summer rate tracks warm-season shifts, and Hot days at or above thirty-five degrees Celsius brings in the live twenty twenty-five S3 daily scan across the Sahel, Middle East, and South Asia."
+    },
+    {
+      "id": "vieweurope",
+      "pad": 0.5,
+      "text": "Filter to Europe and turn on Show stations to overlay individual NOAA gauges. Click Finland to inspect its winter warming rate, exact Finnish stations, and nineteen fifty to twenty twenty-six warming stripes; then click Ukraine to compare its two point five degree recent anomaly."
+    },
+    {
+      "id": "viewworld",
+      "pad": 0.5,
+      "text": "Switch back to World and click the United States to view nearly three thousand stations. Then jump to Oceania and click Australia: station_trends flips winter and summer for the Southern Hemisphere automatically, right alongside forty-two hot days and Australia's own warming stripes."
+    },
+    {
+      "id": "geoapi",
+      "chapter": "GeoJSON HTTP API & 3D Globe",
+      "pad": 0.4,
+      "text": "Every spatial table is also available over HTTP. Request country_warming or station_trends with Accept application slash geo plus json, and Exuvia streams standard RFC 7946 FeatureCollections directly from DuckDB."
+    },
+    {
+      "id": "globeload",
+      "pad": 0.4,
+      "text": "Open the standalone MapLibre GL three-D globe included in the example. It streams all one hundred seventy-six country polygons and nearly six thousand weather stations live from Exuvia. Hover any country for its warming stats, switch to live S3 hot days, or toggle flat Mercator and back to three-D globe."
+    },
+    {
+      "id": "globebbox",
+      "pad": 0.5,
+      "text": "Zoom in over Europe and the Arctic and click Query viewport. The globe sends its bounding box to Exuvia's query endpoint, runs DuckDB ST_Intersects in milliseconds, and returns only the countries inside the frame with the fastest-warming country highlighted."
+    },
+    {
+      "id": "outro",
+      "chapter": "Where to go next",
+      "pad": 0.8,
+      "text": "Run uvx exuvia serve examples slash climate_warming from the repo to try the pipeline yourself, tweak live baseline and year parameters, or visit the docs for public data catalogs, spatial SQL, and the GeoJSON HTTP API."
+    }
+  ]
+}
