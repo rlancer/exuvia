@@ -1071,9 +1071,9 @@ def _run_sql(
                 attached.attach(alias, source, sql=sql)
             _sql_inputs(con, inputs, scratch_dir, attached=attached, downstream_sql=sql)
             sql = _without_trailing_terminators(sql)
-            if re.search(r"(?<![a-z0-9_])st_[a-z0-9_]+\s*\(", sql, re.I):
-                from exuvia import catalogs
+            from exuvia import catalogs, outputs
 
+            if outputs.sql_needs_spatial(sql):
                 catalogs.ensure_extension(con, "spatial")
             result = con.sql(sql, params=params) if params else con.sql(sql)
             if result is None:
