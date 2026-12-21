@@ -115,6 +115,13 @@ const PAGES: PageSpec[] = [
     summary: "A cursor, a short work queue or when each item was last fetched, kept by exuvia.state() and saved only when the run succeeds.",
   },
   {
+    slug: "progress",
+    group: "Data pipelines",
+    source: { heading: "Progress: reporting work inside a running node" },
+    title: "Progress",
+    summary: "Report structured in-node progress with exuvia.progress() for views and the workbench, out-of-band across local and remote execution.",
+  },
+  {
     slug: "data-sources",
     group: "Connecting data",
     source: { heading: "Data sources: public catalogs, OAuth and live views" },
