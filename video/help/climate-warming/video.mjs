@@ -90,8 +90,7 @@ export default async function film(s, { stage }) {
     await app.getByText("Public S3 & Open Data").first().waitFor({ timeout: 15000 });
     await s.click(app.getByText("Public S3 & Open Data").first());
     await app.getByText("climate", { exact: true }).first().waitFor({ timeout: 15000 });
-    await s.said("climate schema");
-    await s.click(app.getByText("climate", { exact: true }).first());
+    await s.click(app.getByText("climate", { exact: true }).first(), { on: "climate schema" });
     await app.getByText("open.climate.noaa_tmax_2025").first().waitFor({ timeout: 15000 });
     await s.click(app.getByText("open.climate.noaa_tmax_2025").first());
     await app.getByText(/Showing \d+ sample/).waitFor({ timeout: 45000 });
@@ -102,8 +101,7 @@ export default async function film(s, { stage }) {
     const toggle = app.getByLabel("Bypass storage (-- store: view)");
     await s.hover(toggle, 0.7);
     await s.hover(app.getByRole("button", { name: "Create view node" }), 0.7);
-    await s.said("geo schema");
-    await s.click(app.getByRole("button", { name: "Back" }));
+    await s.click(app.getByRole("button", { name: "Back" }), { on: "geo schema" });
     await app.getByText("open.climate.noaa_tmax_2025").first().waitFor({ timeout: 15000 });
     await s.click(app.getByRole("button", { name: "Back" }));
     await app.getByText("geo", { exact: true }).first().waitFor({ timeout: 15000 });
@@ -119,8 +117,7 @@ export default async function film(s, { stage }) {
     await s.click(top("Graph"));
     await node("ghcn_monthly").waitFor({ timeout: 15000 });
     await s.wait(0.4);
-    await s.said("ghcn_monthly");
-    await s.click(node("ghcn_monthly"), { dx: 0.4, dy: 0.5 });
+    await s.click(node("ghcn_monthly"), { dx: 0.4, dy: 0.5, on: "ghcn_monthly" });
     await app.getByText(/partitioned by decade/).first().waitFor({ timeout: 15000 });
     await s.hover(app.getByText(/partitioned by decade/).first(), 0.9);
     await s.hover(app.locator(".cm-editor").getByText(/exuvia\.partitions/).first(), 0.8);
@@ -130,8 +127,7 @@ export default async function film(s, { stage }) {
     await s.click(node("station_trends"), { dx: 0.4, dy: 0.5 });
     await app.locator(".cm-editor").first().waitFor({ timeout: 15000 });
     await s.wait(0.8);
-    await s.said("country_warming");
-    await s.click(node("country_warming"), { dx: 0.4, dy: 0.5 });
+    await s.click(node("country_warming"), { dx: 0.4, dy: 0.5, on: "country_warming" });
     await app.locator(".cm-editor").getByText(/ST_Within/).first().waitFor({ timeout: 15000 });
     await s.hover(app.locator(".cm-editor").getByText(/ST_Within/).first(), 1.0);
   });
@@ -148,13 +144,11 @@ export default async function film(s, { stage }) {
     await s.click(nodeTab("Data"));
     await app.locator(".vega-embed svg").first().waitFor({ timeout: 20000 });
     await s.wait(1.0);
-    await s.said("latitude_profile");
-    await s.click(node("latitude_profile"), { dx: 0.4, dy: 0.5 });
+    await s.click(node("latitude_profile"), { dx: 0.4, dy: 0.5, on: "latitude_profile" });
     await s.click(nodeTab("Data"));
     await app.locator(".vega-embed svg").first().waitFor({ timeout: 20000 });
     await s.wait(1.2);
-    await s.said("warming_stripes");
-    await s.click(node("warming_stripes"), { dx: 0.4, dy: 0.5 });
+    await s.click(node("warming_stripes"), { dx: 0.4, dy: 0.5, on: "warming_stripes" });
     await s.click(nodeTab("Data"));
     await app.locator(".vega-embed svg").first().waitFor({ timeout: 20000 });
     await s.wait(1.2);
@@ -167,9 +161,8 @@ export default async function film(s, { stage }) {
     await s.click(top("Views"));
     await app.getByRole("button", { name: "Open as an app" }).waitFor({ timeout: 15000 });
     await s.wait(0.4);
-    await s.said("launch Global Warming Explorer");
     const popupPromise = app.context().waitForEvent("page");
-    await s.click(app.getByRole("button", { name: "Open as an app" }));
+    await s.click(app.getByRole("button", { name: "Open as an app" }), { on: "launch Global Warming Explorer" });
     viewApp = await popupPromise;
     await viewApp.waitForLoadState();
     frame = viewApp.frameLocator("iframe").first();
@@ -182,11 +175,9 @@ export default async function film(s, { stage }) {
   await s.beat("viewmetrics", async () => {
     await s.click(frame.getByRole("button", { name: "Winter rate", exact: true }));
     await s.wait(0.6);
-    await s.said("summer rate");
-    await s.click(frame.getByRole("button", { name: "Summer rate", exact: true }));
+    await s.click(frame.getByRole("button", { name: "Summer rate", exact: true }), { on: "summer rate" });
     await s.wait(0.6);
-    await s.said("Hot days");
-    await s.click(frame.getByRole("button", { name: "Hot days ≥35°C", exact: true }));
+    await s.click(frame.getByRole("button", { name: "Hot days ≥35°C", exact: true }), { on: "Hot days" });
     await s.wait(1.2);
     await s.click(frame.getByRole("button", { name: "Warming (°C/dec)", exact: true }));
     await s.wait(0.4);
@@ -197,12 +188,10 @@ export default async function film(s, { stage }) {
     await s.wait(0.5);
     await s.click(frame.getByRole("button", { name: "Show stations", exact: true }));
     await s.wait(0.6);
-    await s.said("Finland");
-    await s.click(frame.locator('path[data-iso="FIN"]').first());
+    await s.click(frame.locator('path[data-iso="FIN"]').first(), { on: "Finland" });
     await frame.getByText("Warming stripes (1950–").waitFor({ timeout: 10000 });
     await s.hover(frame.locator(".stripes-bar").first(), 0.8);
-    await s.said("Ukraine");
-    await s.click(frame.locator('path[data-iso="UKR"]').first());
+    await s.click(frame.locator('path[data-iso="UKR"]').first(), { on: "Ukraine" });
     await s.wait(1.0);
   });
 
@@ -210,11 +199,9 @@ export default async function film(s, { stage }) {
     await s.click(frame.getByRole("button", { name: "Stations: ON", exact: true }));
     await s.click(frame.getByRole("button", { name: "World", exact: true }));
     await s.wait(0.5);
-    await s.said("United States");
-    await s.click(frame.locator('path[data-iso="USA"]').first());
+    await s.click(frame.locator('path[data-iso="USA"]').first(), { on: "United States" });
     await s.hover(frame.locator(".stripes-bar").first(), 0.9);
-    await s.said("Australia");
-    await s.click(frame.getByRole("button", { name: "Oceania", exact: true }));
+    await s.click(frame.getByRole("button", { name: "Oceania", exact: true }), { on: "Australia" });
     await s.wait(0.4);
     await s.click(frame.locator('path[data-iso="AUS"]').first());
     await s.hover(frame.locator(".stripes-bar").first(), 1.0);
@@ -246,13 +233,11 @@ export default async function film(s, { stage }) {
     // Hover Ukraine on the 3D globe to show the crisp country warming popup.
     await s.move(760, 340);
     await s.wait(1.0);
-    await s.said("hot days");
-    await s.point(globePage.locator("#metric"));
+    await s.point(globePage.locator("#metric"), { on: "hot days" });
     await globePage.locator("#metric").selectOption("avg_hot_days_35c");
     await s.wait(0.9);
     await globePage.locator("#metric").selectOption("warming_c_decade");
-    await s.said("Mercator");
-    await s.click(globePage.locator("#globeToggle"));
+    await s.click(globePage.locator("#globeToggle"), { on: "Mercator" });
     await s.wait(0.8);
     await s.click(globePage.locator("#globeToggle"));
     await s.wait(0.6);

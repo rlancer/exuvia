@@ -77,15 +77,13 @@ export default async function film(s, { stage }) {
   await s.beat("history", async () => {
     await s.click(tab("History"));
     await s.wait(0.6);
-    await s.said("how each was made");
-    await s.hover(app.getByText("file on disk").first(), 0.8);
+    await s.hover(app.getByText("file on disk").first(), 0.8, { on: "how each was made" });
   });
   await s.beat("diff", async () => {
     const panel = app.getByRole("tabpanel").last();
     await s.click(panel.getByText(/ago/).nth(1));
     await s.wait(1);
-    await s.said("Versus current");
-    await s.click(app.getByRole("combobox").filter({ hasText: "vs previous" }).first());
+    await s.click(app.getByRole("combobox").filter({ hasText: "vs previous" }).first(), { on: "Versus current" });
     await s.click(app.getByRole("option", { name: /vs current/ }).first());
     await s.wait(1);
   });
@@ -94,8 +92,7 @@ export default async function film(s, { stage }) {
   await s.beat("tag", async () => {
     await s.click(sidePanel("History"));
     await s.click(app.getByText("Tags", { exact: true }).last());
-    await s.said("Tag this version");
-    await s.click(app.getByRole("button", { name: /New tag/ }));
+    await s.click(app.getByRole("button", { name: /New tag/ }), { on: "Tag this version" });
     const dialog = app.getByRole("dialog");
     await s.click(dialog.getByRole("textbox").first());
     await s.type("v1", { cps: 10 });

@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "render": "node tools/render.mjs",
-    "preview": "node tools/render.mjs --serve"
+    "preview": "node tools/render.mjs --serve",
+    "test": "node --test help/tools/studio.test.mjs"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.0",

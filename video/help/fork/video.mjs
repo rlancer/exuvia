@@ -64,13 +64,10 @@ export default async function film(s, { stage }) {
   // ---- a project Ben can only view ------------------------------------------------
   await s.show(ben);
   await s.beat("view", async () => {
-    await s.said("Markets is Ana's");
-    await s.click(ben.getByRole("main").getByRole("link", { name: /^Markets/ }).first());
+    await s.click(ben.getByRole("main").getByRole("link", { name: /^Markets/ }).first(), { on: "Markets is Ana's" });
     await node(ben, "vol_alerts").waitFor();
-    await s.said("not change it");
-    await s.hover(ben.getByText("View only.", { exact: false }).first(), 0.8);
-    await s.said("a lower threshold");
-    await s.hover(node(ben, "vol_alerts"), 1, { dx: 0.3, dy: 0.3 });
+    await s.hover(ben.getByText("View only.", { exact: false }).first(), 0.8, { on: "not change it" });
+    await s.hover(node(ben, "vol_alerts"), 1, { dx: 0.3, dy: 0.3, on: "a lower threshold" });
     await s.said("it needs a copy");
     const menu = ben.getByRole("button", { name: "Markets: project menu" });
     await s.hover(menu, 0.6);
@@ -83,15 +80,12 @@ export default async function film(s, { stage }) {
     await s.click(ben.getByRole("menuitem", { name: /Make a copy/ }).or(ben.getByText("Make a copy…")).first());
     const name = dialog.getByLabel("Name", { exact: true });
     await name.waitFor();
-    await s.said("The name starts");
-    await s.hover(name, 0.8, { dx: 0.2 });
-    await s.said("the id follows");
-    await s.click(name);
+    await s.hover(name, 0.8, { dx: 0.2, on: "The name starts" });
+    await s.click(name, { on: "the id follows" });
     await s.press("Control+a");
     await s.type(NAME, { cps: 14 });
     if ((await dialog.getByLabel("Id", { exact: true }).inputValue()) !== COPY) throw new Error(`the id isn't ${COPY}`);
-    await s.said("keeps this one private");
-    await s.click(dialog.getByRole("combobox", { name: "Who else can open it" }));
+    await s.click(dialog.getByRole("combobox", { name: "Who else can open it" }), { on: "keeps this one private" });
     await s.click(ben.getByRole("option", { name: /^Only me/ }).first());
     await s.wait(0.4);
     await s.click(dialog.getByRole("button", { name: "Copy and open" }));
@@ -101,10 +95,8 @@ export default async function film(s, { stage }) {
   await s.beat("ready", async () => {
     const notes = dialog.getByRole("listitem");
     await notes.first().waitFor();
-    await s.said("Markets reads a secret");
-    await s.hover(notes.filter({ hasText: "MARKET_DATA_KEY" }), 1.6, { dx: 0.3 });
-    await s.said("schedules start paused");
-    await s.hover(notes.filter({ hasText: "paused" }), 1.6, { dx: 0.3 });
+    await s.hover(notes.filter({ hasText: "MARKET_DATA_KEY" }), 1.6, { dx: 0.3, on: "Markets reads a secret" });
+    await s.hover(notes.filter({ hasText: "paused" }), 1.6, { dx: 0.3, on: "schedules start paused" });
     await s.click(dialog.getByRole("button", { name: "Open the copy" }));
   });
 
@@ -113,12 +105,10 @@ export default async function film(s, { stage }) {
     await node(ben, "vol_alerts").waitFor();
     await s.wait(0.6);
     await s.hover(ben.getByRole("button", { name: /^Run stale/ }), 1);
-    await s.said("The nodes");
-    await s.hover(node(ben, "rolling_vol"), 0.6, { dx: 0.3 });
+    await s.hover(node(ben, "rolling_vol"), 0.6, { dx: 0.3, on: "The nodes" });
     await s.hover(top(ben, "Views"), 0.6);
     await s.hover(top(ben, "Docs"), 0.6);
-    await s.said("every node is new");
-    await s.hover(ben.getByText(/^\d+ new$/).first(), 1);
+    await s.hover(ben.getByText(/^\d+ new$/).first(), 1, { on: "every node is new" });
   });
 
   // ---- the secret --------------------------------------------------------------------------
@@ -127,8 +117,7 @@ export default async function film(s, { stage }) {
     const request = ben.getByText(`Set MARKET_DATA_KEY for this copy`).first();
     await request.waitFor();
     await s.hover(request, 1.4);
-    await s.said("Ben sets");
-    await s.click(ben.getByRole("button", { name: "Set it" }).first());
+    await s.click(ben.getByRole("button", { name: "Set it" }).first(), { on: "Ben sets" });
     const env = ben.getByRole("dialog");
     await s.click(env.getByLabel("Value", { exact: true }));
     await s.type(KEY, { cps: 14 });
@@ -146,11 +135,9 @@ export default async function film(s, { stage }) {
     const row = (name) => ben.getByRole("row").filter({ has: ben.getByText(name, { exact: true }) });
     await row("prices").waitFor();
     await s.hover(row("prices").getByText("paused"), 0.8);
-    await s.said("Ben resumes prices");
-    await s.click(row("prices").getByRole("button", { name: "Resume" }));
+    await s.click(row("prices").getByRole("button", { name: "Resume" }), { on: "Ben resumes prices" });
     await row("prices").getByRole("button", { name: "Pause" }).waitFor();
-    await s.said("The alerts can wait");
-    await s.hover(row("vol_alerts").getByText("paused"), 0.8);
+    await s.hover(row("vol_alerts").getByText("paused"), 0.8, { on: "The alerts can wait" });
   });
 
   // ---- a change, and a run --------------------------------------------------------------------
@@ -167,8 +154,7 @@ export default async function film(s, { stage }) {
     await s.said("and save");
     await s.shortcut("Control+s", 900);
     if (!fs.readFileSync(copyFile("nodes/vol_alerts.py"), "utf8").includes("THRESHOLD = 0.30")) throw new Error("the edit didn't land");
-    await s.said("Run stale");
-    await s.click(ben.getByRole("button", { name: /^Run stale/ }));
+    await s.click(ben.getByRole("button", { name: /^Run stale/ }), { on: "Run stale" });
   });
   await s.beat("ran", async () => {
     await s.fast(3, async () => {
@@ -183,8 +169,7 @@ export default async function film(s, { stage }) {
     const masked = ben.getByText(/with key \*\*\*/).first();
     await masked.waitFor();
     await s.hover(masked, 1.4, { dx: 0.6 });
-    await s.said("vol alerts now finds");
-    await s.click(node(ben, "vol_alerts"), { dx: 0.3, dy: 0.3 });
+    await s.click(node(ben, "vol_alerts"), { dx: 0.3, dy: 0.3, on: "vol alerts now finds" });
     await s.click(tab(ben, "Data"));
     await s.wait(1.4);
   });
@@ -198,10 +183,8 @@ export default async function film(s, { stage }) {
     await s.click(tab(ana, "Code"));
     await editor(ana).waitFor();
     await pointAtCode(ana, path.join(stage, "projects", "markets", "nodes", "vol_alerts.py"), "THRESHOLD = 0.40", 60);
-    await s.said("its schedules running");
-    await s.hover(ana.getByText(/^30 18 \* \* 1-5/).first(), 1);
-    await s.said("none of Ben's runs");
-    await s.click(tab(ana, "Runs"));
+    await s.hover(ana.getByText(/^30 18 \* \* 1-5/).first(), 1, { on: "its schedules running" });
+    await s.click(tab(ana, "Runs"), { on: "none of Ben's runs" });
     if (await ana.getByText(/\bben\b/).count()) throw new Error("a run of Ben's shows in Ana's Markets");
     await s.wait(1.2);
   });

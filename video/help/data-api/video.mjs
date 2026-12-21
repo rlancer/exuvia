@@ -98,8 +98,7 @@ export default async function film(s, { stage }) {
     await s.click(ana.getByRole("menuitem", { name: /Data API keys/ }).or(ana.getByText("Data API keys…")).first());
     await s.click(dialog.getByLabel("What the key is for"));
     await s.type("sales dashboard");
-    await s.said("tick the projects");
-    await s.click(dialog.getByLabel("Revenue (revenue)"));
+    await s.click(dialog.getByLabel("Revenue (revenue)"), { on: "tick the projects" });
     await s.click(dialog.getByLabel("CRM (crm)"));
     await s.click(dialog.getByRole("button", { name: "Create key" }));
   });
@@ -108,10 +107,8 @@ export default async function film(s, { stage }) {
     await dialog.getByText("Your new key").waitFor();
     key = (await dialog.getByText(/^exd_\S+$/).first().textContent()).trim();
     await s.hover(dialog.getByText(/^exd_/).first(), 1);
-    await s.said("a curl command");
-    await s.click(dialog.getByRole("tab", { name: "curl" }));
-    await s.said("a prompt");
-    await s.click(dialog.getByRole("tab", { name: /agent/i }));
+    await s.click(dialog.getByRole("tab", { name: "curl" }), { on: "a curl command" });
+    await s.click(dialog.getByRole("tab", { name: /agent/i }), { on: "a prompt" });
     await s.wait(1);
   });
 

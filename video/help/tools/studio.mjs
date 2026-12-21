@@ -24,9 +24,21 @@ const HELP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CURSOR = fs.readFileSync(path.join(HELP, "tools", "cursor.js"), "utf8");
 export const VIEWPORT = { width: 1280, height: 720 };
 export const SCALE = 1.5; // the default: 1280x720 laid out, 1920x1080 recorded, so the app's text reads on a phone. 3 records 4K.
+export const MOVE_MIN_MS = 140;
+export const MOVE_MAX_MS = 380;
+export const MOVE_FPS = 30;
+export const CLICK_BEFORE_MS = 50;
+export const CLICK_HOLD_MS = 45;
+export const CLICK_AFTER_MS = 120;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
-const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+// Cubic ease-out: immediate launch with a smooth settle onto the target.
+export const ease = (t) => 1 - (1 - t) ** 3;
+
+export function moveDuration(distance) {
+  if (distance < 2) return 0;
+  return Math.min(MOVE_MAX_MS, Math.round(MOVE_MIN_MS + distance * 0.24));
+}
 
 export class Studio {
   constructor({ browser, script, timings, frames, scale = SCALE, slow = 1 }) {
@@ -103,6 +115,13 @@ export class Studio {
     return this.timings?.[id]?.duration ?? segment.est ?? segment.text.length / 15.5;
   }
 
+  /** Waits until the video clock reaches `videoSeconds`. */
+  async until(videoSeconds) {
+    while (this.now() < videoSeconds) {
+      await sleep(Math.min(30, (videoSeconds - this.now()) * 1000 * this.factor));
+    }
+  }
+
   /** A narrated step: the line starts now, `fn` acts while it is said, and the beat ends when both are done. */
   async beat(id, fn = async () => {}) {
     const segment = this.segments.get(id);
@@ -115,16 +134,21 @@ export class Studio {
     console.log(`${at.toFixed(1).padStart(6)}s  ${id}`);
     await fn();
     const end = at + duration + (segment.pad ?? 0.6);
-    while (this.now() < end) await sleep(Math.min(50, (end - this.now()) * 1000 * this.factor));
+    await this.until(end);
   }
 
-  /** Wait until the current line reaches `phrase` (estimated from where it sits in the text). */
-  async said(phrase) {
+  /** Estimated video second when `phrase` starts in the current beat's line. */
+  saidAt(phrase) {
+    if (!this.current) throw new Error(`said("${phrase}") called outside a beat`);
     const { at, duration, text } = this.current;
     const index = text.indexOf(phrase);
     if (index < 0) throw new Error(`"${phrase}" is not in: ${text}`);
-    const when = at + (duration * index) / text.length;
-    while (this.now() < when) await sleep(30);
+    return at + (duration * index) / text.length;
+  }
+
+  /** Wait until the current line reaches `phrase` (or `lead` seconds before it). */
+  async said(phrase, { lead = 0 } = {}) {
+    await this.until(this.saidAt(phrase) - lead);
   }
 
   async wait(seconds) {
@@ -238,39 +262,81 @@ export class Studio {
 
   // ---- the hand on the mouse ---------------------------------------------
 
-  async move(x, y, { duration } = {}) {
+  async move(x, y, { duration, on, lead = 0 } = {}) {
     const page = this.page;
     const from = this.pointer.get(page) ?? { x: VIEWPORT.width * 0.6, y: VIEWPORT.height * 0.7 };
     const distance = Math.hypot(x - from.x, y - from.y);
-    const ms = duration ?? Math.min(900, 250 + distance * 0.9);
-    const steps = Math.max(2, Math.round(ms / 16));
+    const ms = duration ?? moveDuration(distance);
+    if (on != null) {
+      await this.until(this.saidAt(on) - lead - ms / 1000);
+    }
     await page.evaluate(() => window.__helpCursorShow?.(true));
-    for (let i = 1; i <= steps; i++) {
-      const t = ease(i / steps);
-      await page.mouse.move(from.x + (x - from.x) * t, from.y + (y - from.y) * t);
-      await this.pause(ms / steps);
+    const wallMs = ms * this.factor;
+    if (wallMs <= 0) {
+      await page.mouse.move(x, y);
+    } else {
+      // Pace steps against a wall-clock target (~30 fps of video time) so Playwright/CDP
+      // IPC latency never compounds on top of `ms`.
+      const start = performance.now();
+      const end = start + wallMs;
+      const stepMs = (1000 / MOVE_FPS) * this.factor;
+      let next = start + stepMs;
+      for (;;) {
+        if (end - next < stepMs * 0.5) next = end;
+        const wait = next - performance.now();
+        if (wait > 0) await sleep(wait);
+        const last = next >= end || performance.now() >= end;
+        const progress = last ? 1 : Math.min(1, (performance.now() - start) / wallMs);
+        const t = ease(progress);
+        await page.mouse.move(from.x + (x - from.x) * t, from.y + (y - from.y) * t);
+        if (last) break;
+        next += stepMs;
+        const now = performance.now();
+        while (next <= now && next < end) next += stepMs;
+      }
     }
     this.pointer.set(page, { x, y });
   }
 
-  async point(locator, { dx = 0.5, dy = 0.5 } = {}) {
+  async point(locator, { dx = 0.5, dy = 0.5, duration, on, lead = 0 } = {}) {
+    const targetAt = on != null ? this.saidAt(on) - lead : null;
     await locator.waitFor({ state: "visible", timeout: 30000 });
+    if (targetAt != null) {
+      // Estimate travel time before scrolling so off-screen targets don't jump early.
+      const preview = await locator.boundingBox();
+      const from = this.pointer.get(this.page) ?? { x: VIEWPORT.width * 0.6, y: VIEWPORT.height * 0.7 };
+      const estDist = preview ? Math.hypot(preview.x + preview.width * dx - from.x, preview.y + preview.height * dy - from.y) : VIEWPORT.width;
+      const estMs = duration ?? moveDuration(estDist);
+      await this.until(targetAt - estMs / 1000);
+    }
     await locator.scrollIntoViewIfNeeded();
     const box = await locator.boundingBox();
-    await this.move(box.x + box.width * dx, box.y + box.height * dy);
+    await this.move(box.x + box.width * dx, box.y + box.height * dy, { duration });
     return box;
   }
 
   async click(locator, options = {}) {
-    await this.point(locator, options);
-    await this.pause(140);
+    const before = options.before ?? CLICK_BEFORE_MS;
+    const hold = options.hold ?? CLICK_HOLD_MS;
+    const after = options.after ?? CLICK_AFTER_MS;
+    const { on, lead = 0 } = options;
+    const targetAt = on != null ? this.saidAt(on) - lead : null;
+    await this.point(locator, {
+      ...options,
+      ...(on != null ? { on, lead: lead + before / 1000 } : {}),
+    });
+    if (targetAt != null) {
+      await this.pause(Math.max(Math.min(before, 20), (targetAt - this.now()) * 1000));
+    } else {
+      await this.pause(before);
+    }
     await this.page.mouse.down();
-    await this.pause(70);
+    await this.pause(hold);
     await this.page.mouse.up();
-    await this.pause(options.after ?? 250);
+    await this.pause(after);
   }
 
-  async hover(locator, seconds = 0.6, options) {
+  async hover(locator, seconds = 0.6, options = {}) {
     await this.point(locator, options);
     await this.wait(seconds);
   }
@@ -361,31 +427,51 @@ export class Studio {
         await this.page.mouse.wheel(0, dy / steps);
         await this.pause(30);
       }
-      await this.pause(200);
+      await this.pause(120);
     }
   }
 
   /** Selects code with the mouse, from (line, col) to (line, col), as a person drags across it. */
-  async selectCode(from, to, editor) {
+  async selectCode(from, to, editor, options = {}) {
+    const before = options.before ?? CLICK_BEFORE_MS;
+    const after = options.after ?? CLICK_AFTER_MS;
+    const { on, lead = 0, duration = 300 } = options;
+    const targetAt = on != null ? this.saidAt(on) - lead : null;
     const a = await this.codeAt(from[0], from[1], editor);
     const b = await this.codeAt(to[0], to[1], editor);
-    await this.move(a.x, a.y);
-    await this.pause(120);
+    await this.move(a.x, a.y, on != null ? { on, lead: lead + before / 1000 } : {});
+    if (targetAt != null) {
+      await this.pause(Math.max(Math.min(before, 20), (targetAt - this.now()) * 1000));
+    } else {
+      await this.pause(before);
+    }
     await this.page.mouse.down();
-    await this.move(b.x, b.y, { duration: 450 });
+    await this.move(b.x, b.y, { duration });
     await this.page.mouse.up();
-    await this.pause(250);
+    await this.pause(after);
   }
 
   /** Clicks in code at (line, col). */
-  async clickCode(line, col, editor) {
+  async clickCode(line, col, editor, options = {}) {
+    const before = options.before ?? CLICK_BEFORE_MS;
+    const hold = options.hold ?? CLICK_HOLD_MS;
+    const after = options.after ?? CLICK_AFTER_MS;
+    const { on, lead = 0, duration } = options;
+    const targetAt = on != null ? this.saidAt(on) - lead : null;
     const a = await this.codeAt(line, col, editor);
-    await this.move(a.x, a.y);
-    await this.pause(120);
+    await this.move(a.x, a.y, {
+      duration,
+      ...(on != null ? { on, lead: lead + before / 1000 } : {}),
+    });
+    if (targetAt != null) {
+      await this.pause(Math.max(Math.min(before, 20), (targetAt - this.now()) * 1000));
+    } else {
+      await this.pause(before);
+    }
     await this.page.mouse.down();
-    await this.pause(60);
+    await this.pause(hold);
     await this.page.mouse.up();
-    await this.pause(200);
+    await this.pause(after);
   }
 
   // ---- terminals ----------------------------------------------------------
