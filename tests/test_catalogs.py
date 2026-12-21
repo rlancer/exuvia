@@ -225,6 +225,57 @@ def test_declarative_catalog_lazy_views_and_templates(tmp_path: Path) -> None:
         srv.shutdown()
 
 
+@pytest.mark.parametrize("auth, signed", [("none", False), ("env", True)])
+def test_a_public_catalog_ignores_ambient_aws_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, auth: str, signed: bool
+) -> None:
+    # A public bucket answers 403 to a key it does not know (#657).
+    (tmp_path / "open").mkdir()
+    pq.write_table(pa.table({"x": [1, 2, 3]}), tmp_path / "open" / "t.parquet")
+    seen: list[str | None] = []
+
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, directory=str(tmp_path), **kwargs)
+
+        def send_head(self) -> Any:
+            seen.append(self.headers.get("Authorization"))
+            return super().send_head()
+
+        def log_message(self, format: str, *args: Any) -> None:
+            pass
+
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAEXAMPLE")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "wrong")
+    monkeypatch.setenv("AWS_SESSION_TOKEN", "stale")
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        manifest = catalogs.validate_catalog({
+            "schema_version": 1, "id": "pub", "name": "Pub", "kind": "declarative", "auth": auth,
+            "secrets": [{
+                "type": "s3", "region": "us-east-1", "scope": "s3://open", "url_style": "path",
+                "use_ssl": False, "endpoint": f"127.0.0.1:{srv.server_address[1]}",
+            }],
+            "tables": [{"schema": "main", "name": "t", "uri": "s3://open/t.parquet", "format": "parquet"}],
+        })
+        con = duckdb.connect()
+        catalogs.DeclarativeCatalogConnector(manifest).attach(con, "pub", sql="select * from pub.t")
+        assert con.execute("select sum(x) from pub.t").fetchall() == [(6,)]
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert seen and all(bool(a) is signed for a in seen)
+
+
+@pytest.mark.parametrize("kind", ["s3", "gcs", "r2"])
+def test_an_anonymous_secret_of_each_bucket_type_is_accepted(kind: str) -> None:
+    con = duckdb.connect()
+    catalogs.ensure_extension(con, "httpfs")
+    catalogs.DeclarativeCatalogConnector._apply_secret(con, "pub", 0, {"type": kind}, anonymous=True)
+    assert con.execute("select count(*) from duckdb_secrets()").fetchall() == [(1,)]
+
+
 def test_bigquery_connector_settings_and_cost_guardrail(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("BIGQUERY_BILLING_PROJECT", raising=False)
     monkeypatch.delenv("BIGQUERY_PROJECT", raising=False)

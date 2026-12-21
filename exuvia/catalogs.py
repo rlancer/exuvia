@@ -551,7 +551,7 @@ class DeclarativeCatalogConnector(attach.Connector):
 
         # Register scoped DuckDB secrets so anonymous public buckets never collide with hub creds.
         for idx, sec in enumerate(manifest.get("secrets") or ()):
-            self._apply_secret(con, alias, idx, sec, env=env)
+            self._apply_secret(con, alias, idx, sec, env=env, anonymous=manifest.get("auth") == "none")
 
         con.execute(f"ATTACH ':memory:' AS {alias_q}")
 
@@ -620,6 +620,7 @@ class DeclarativeCatalogConnector(attach.Connector):
         sec: dict[str, Any],
         *,
         env: Mapping[str, str] | None = None,
+        anonymous: bool = False,
     ) -> None:
         src_env = os.environ if env is None else env
         stype = sec["type"]
@@ -653,6 +654,12 @@ class DeclarativeCatalogConnector(attach.Connector):
             parts.append("SECRET $secret")
             params["key_id"] = key_val
             params["secret"] = sec_val
+        elif anonymous and stype in ("s3", "gcs", "r2"):
+            # A secret that names no key still signs with the AWS_* variables of
+            # the process, and a public bucket answers 403 to a key it does not
+            # know (#657). An empty key sends the request unsigned.
+            parts.append("KEY_ID ''")
+            parts.append("SECRET ''")
 
         if sec.get("region"):
             parts.append(f"REGION {_sql_str(sec['region'])}")
