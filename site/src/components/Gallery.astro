@@ -7,37 +7,43 @@ const { compact } = Astro.props;
 ---
 <div class:list={["gallery", { compact }]}>
   {gallery.slice(0, compact ? 3 : undefined).map(item => (
-    <a href={url(`/examples/${item.id}/`)}>
-      <Preview item={item} />
-      <div>
-        <span class="mono">{item.preview ? "Build guide" : "Runnable project"}</span>
-        <h2>{item.title} →</h2>
+    <article class="card">
+      <a class="media" href={url(`/examples/${item.id}/`)} aria-label={item.title}>
+        <Preview item={item} />
+      </a>
+      <div class="body">
+        <span class="mono">{item.liveUrl ? "Live app · Runnable project" : item.preview ? "Build guide" : "Runnable project"}</span>
+        <h2><a href={url(`/examples/${item.id}/`)}>{item.title} →</a></h2>
         <p>{item.summary}</p>
+        {item.liveUrl && <a class="live mono" href={url(item.liveUrl)}>Open live app →</a>}
       </div>
-    </a>
+    </article>
   ))}
 </div>
 <style>
   .gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3rem 2rem; padding-block: 3rem; }
   .compact { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  a { text-decoration: none; }
-  a:hover h2 { color: var(--accent-hover); }
+  .media, h2 a { text-decoration: none; }
+  .card:hover h2 a { color: var(--accent-hover); }
   span { display: block; margin-block: 1.3rem .6rem; color: var(--accent-hover); font-size: 1rem; }
   h2 { font-size: var(--step-2); }
   p { color: var(--muted); margin-top: .7rem; max-width: 48ch; }
+  .live { display: inline-block; margin-top: 1rem; color: var(--accent-hover); font-size: 1rem; font-weight: 600; text-decoration: none; }
+  .live:hover { text-decoration: underline; }
   @media (min-width: 681px) {
-    .gallery:not(.compact) a:first-child {
+    .gallery:not(.compact) .card:first-child {
       display: grid;
       grid-column: 1 / -1;
       grid-template-columns: 1.2fr 1fr;
       gap: 3rem;
       align-items: center;
     }
-    .gallery:not(.compact) a:first-child h2 { font-size: var(--step-3); }
+    .gallery:not(.compact) .card:first-child h2 { font-size: var(--step-3); }
+    .gallery:not(.compact) .card:first-child span { margin-top: 0; }
   }
   @media (min-width: 941px) {
-    .compact a { display: grid; grid-template-rows: subgrid; grid-row: span 2; row-gap: 0; }
-    .compact a :global(.preview) { display: grid; align-content: center; }
+    .compact .card { display: grid; grid-template-rows: subgrid; grid-row: span 2; row-gap: 0; }
+    .compact .media { display: grid; align-content: center; }
   }
   @media (max-width: 940px) { .compact { grid-template-columns: minmax(0, 1fr); } }
   @media (max-width: 680px) { .gallery { grid-template-columns: minmax(0, 1fr); } }
