@@ -445,6 +445,9 @@ const PAGE_VIDEOS: Record<string, PageVideo[]> = {
   mcp: [
     { video: "own-agent", caption: "Claude Code sets exuvia up from one prompt, builds in the workbench and connects over MCP." },
   ],
+  "data-sources": [
+    { video: "nyc-taxi-geo", caption: "Public S3 & Open Data catalogs, -- store: view, automatic DuckDB spatial SQL, the offline NYC Taxi Map view, and MapLibre GL over GeoJSON." },
+  ],
   canvas: [
     { video: "exploring-data", caption: "A node's data: quick insights, sorting and filtering, the chart, SQL, a filter in plain words and downloads." },
   ],
@@ -480,6 +483,7 @@ const PAGE_VIDEOS: Record<string, PageVideo[]> = {
   ],
   "http-api": [
     { video: "data-api", caption: "A data API key, queries over HTTP, Arrow from Python and caching." },
+    { video: "nyc-taxi-geo", caption: "Streaming RFC 7946 GeoJSON and sandboxed DuckDB ST_Intersects viewport queries into MapLibre GL." },
   ],
 };
 

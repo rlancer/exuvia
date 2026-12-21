@@ -48,6 +48,13 @@ export const VIDEOS = {
     summary: "Claude Code sets exuvia up from one prompt, builds in the workbench and connects over MCP.",
     docs: "agent-setup",
   },
+  "nyc-taxi-geo": {
+    id: "WXc280hYBDI",
+    title: "NYC Taxi Geo Explorer: public data catalogs, DuckDB spatial SQL & GeoJSON API",
+    length: "5:26",
+    summary: "Public S3 & Open Data catalogs, -- store: view, automatic DuckDB spatial SQL, the offline NYC Taxi Map view, and streaming GeoJSON into MapLibre GL.",
+    docs: "data-sources",
+  },
   "exploring-data": {
     id: "GVyz1egg0uM",
     title: "Exploring a node's data",
