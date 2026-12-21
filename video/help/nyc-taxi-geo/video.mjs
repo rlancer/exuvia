@@ -86,8 +86,7 @@ export default async function film(s, { stage }) {
   await s.beat("publicdata", async () => {
     await s.click(top("Data"));
     await app.getByText("Public S3 & Open Data").first().waitFor({ timeout: 15000 });
-    await s.said("Public S3");
-    await s.click(app.getByText("Public S3 & Open Data").first());
+    await s.click(app.getByText("Public S3 & Open Data").first(), { on: "Public S3" });
     await app.getByText("nyc_taxi", { exact: true }).first().waitFor({ timeout: 15000 });
     await s.wait(0.6);
   });
@@ -95,8 +94,7 @@ export default async function film(s, { stage }) {
   await s.beat("previewtrips", async () => {
     await s.click(app.getByText("nyc_taxi", { exact: true }).first());
     await app.getByText("open.nyc_taxi.yellow_2024_01").first().waitFor({ timeout: 15000 });
-    await s.said("preview yellow");
-    await s.click(app.getByText("open.nyc_taxi.yellow_2024_01").first());
+    await s.click(app.getByText("open.nyc_taxi.yellow_2024_01").first(), { on: "preview yellow" });
     await app.getByText(/Showing \d+ sample/).waitFor({ timeout: 45000 });
     await s.hover(app.getByText("tpep_pickup_datetime").first(), 0.8);
   });
@@ -104,8 +102,7 @@ export default async function film(s, { stage }) {
   await s.beat("storeview", async () => {
     const toggle = app.getByLabel("Bypass storage (-- store: view)");
     await s.hover(toggle, 0.7);
-    await s.said("view node");
-    await s.hover(app.getByRole("button", { name: "Create view node" }), 1.0);
+    await s.hover(app.getByRole("button", { name: "Create view node" }), 1.0, { on: "view node" });
   });
 
   await s.beat("previewgeoms", async () => {
@@ -125,8 +122,7 @@ export default async function film(s, { stage }) {
     await s.click(top("Graph"));
     await node("yellow_trips").waitFor({ timeout: 15000 });
     await s.wait(0.5);
-    await s.said("Yellow trips");
-    await s.click(node("yellow_trips"), { dx: 0.4, dy: 0.5 });
+    await s.click(node("yellow_trips"), { dx: 0.4, dy: 0.5, on: "Yellow trips" });
     await app.locator(".cm-editor").first().waitFor({ timeout: 15000 });
     await s.hover(app.locator(".cm-editor").getByText("-- store: view").first(), 0.9);
   });
@@ -135,10 +131,8 @@ export default async function film(s, { stage }) {
     await s.click(node("taxi_zones"), { dx: 0.4, dy: 0.5 });
     await app.locator(".cm-editor").getByText(/ST_SimplifyPreserveTopology/).first().waitFor({ timeout: 15000 });
     await s.hover(app.locator(".cm-editor").getByText(/ST_Union_Agg/).first(), 0.9);
-    await s.said("ST_Centroid");
-    await s.hover(app.locator(".cm-editor").getByText(/ST_Centroid/).first(), 0.8);
-    await s.said("top_corridors");
-    await s.click(node("top_corridors"), { dx: 0.4, dy: 0.5 });
+    await s.hover(app.locator(".cm-editor").getByText(/ST_Centroid/).first(), 0.8, { on: "ST_Centroid" });
+    await s.click(node("top_corridors"), { dx: 0.4, dy: 0.5, on: "top_corridors" });
     await app.locator(".cm-editor").getByText(/ST_MakeLine/).first().waitFor({ timeout: 15000 });
     await s.hover(app.locator(".cm-editor").getByText(/ST_MakeLine/).first(), 1.0);
   });
@@ -180,11 +174,9 @@ export default async function film(s, { stage }) {
   await s.beat("viewmetrics", async () => {
     await s.click(frame.getByRole("button", { name: "Revenue", exact: true }));
     await s.wait(0.6);
-    await s.said("average fare");
-    await s.click(frame.getByRole("button", { name: "Avg fare", exact: true }));
+    await s.click(frame.getByRole("button", { name: "Avg fare", exact: true }), { on: "average fare" });
     await s.wait(0.6);
-    await s.said("average tip");
-    await s.click(frame.getByRole("button", { name: "Avg tip %", exact: true }));
+    await s.click(frame.getByRole("button", { name: "Avg tip %", exact: true }), { on: "average tip" });
     await s.wait(0.7);
     await s.click(frame.getByRole("button", { name: "Revenue", exact: true }));
     await s.wait(0.5);
@@ -193,8 +185,7 @@ export default async function film(s, { stage }) {
   await s.beat("viewborough", async () => {
     await s.click(frame.getByRole("button", { name: "Manhattan", exact: true }));
     await s.wait(0.7);
-    await s.said("Midtown Center");
-    await s.click(frame.locator('path[data-zone="Midtown Center"]').first());
+    await s.click(frame.locator('path[data-zone="Midtown Center"]').first(), { on: "Midtown Center" });
     await frame.getByText("Selected: Midtown Center").waitFor({ timeout: 10000 });
     await s.hover(frame.getByText("Top corridors touching Midtown Center"), 0.8);
     await s.hover(frame.getByText("Hourly pickup rhythm (Manhattan)"), 0.9);
@@ -239,12 +230,10 @@ export default async function film(s, { stage }) {
   await s.beat("map3d", async () => {
     await s.click(mapPage.locator("#mode3d"));
     await s.wait(0.8);
-    await s.said("revenue");
-    await s.point(mapPage.locator("#metric"));
+    await s.point(mapPage.locator("#metric"), { on: "revenue" });
     await mapPage.locator("#metric").selectOption("revenue");
     await s.wait(0.6);
-    await s.said("lift the extrusions");
-    await s.click(mapPage.locator("#mode3d"));
+    await s.click(mapPage.locator("#mode3d"), { on: "lift the extrusions" });
     await s.wait(0.8);
     await s.move(680, 315);
     await s.wait(0.6);

@@ -110,10 +110,8 @@ export default async function film(s, { stage }) {
     }
     await app.locator('.react-flow__node[data-id="moves"]').waitFor();
     await s.show(app);
-    await s.said("fx,");
-    await s.hover(app.locator('.react-flow__node[data-id="fx"]'), 0.8, { dx: 0.5, dy: 0.3 });
-    await s.said("and moves");
-    await s.hover(app.locator('.react-flow__node[data-id="moves"]'), 0.8, { dx: 0.5, dy: 0.3 });
+    await s.hover(app.locator('.react-flow__node[data-id="fx"]'), 0.8, { dx: 0.5, dy: 0.3, on: "fx," });
+    await s.hover(app.locator('.react-flow__node[data-id="moves"]'), 0.8, { dx: 0.5, dy: 0.3, on: "and moves" });
   });
 
   const node = (name) => app.locator(`.react-flow__node[data-id="${name}"]`);
@@ -132,18 +130,14 @@ export default async function film(s, { stage }) {
     await editor().waitFor();
     await s.said("a cron expression");
     await pointAtCode("nodes/fx.py", "schedule=", 40);
-    await s.said("The inspector");
-    await s.hover(app.getByText(/next in/).first(), 1);
-    await s.said("Pause");
-    await s.hover(button("Pause"), 1);
+    await s.hover(app.getByText(/next in/).first(), 1, { on: "The inspector" });
+    await s.hover(button("Pause"), 1, { on: "Pause" });
   });
   await s.beat("schedulepage", async () => {
     await s.click(app.getByRole("tab", { name: "Settings" }));
     await s.click(app.getByRole("button", { name: /Open schedule/ }));
-    await s.said("the nodes a new output");
-    await s.hover(app.getByText("Then runs", { exact: true }), 0.8, { dy: 3 });
-    await s.said("the fires");
-    await s.hover(app.getByText("Coming up", { exact: true }), 0.8, { dy: 3 });
+    await s.hover(app.getByText("Then runs", { exact: true }), 0.8, { dy: 3, on: "the nodes a new output" });
+    await s.hover(app.getByText("Coming up", { exact: true }), 0.8, { dy: 3, on: "the fires" });
   });
 
   // ---- a partitioned node -----------------------------------------------------------
@@ -165,8 +159,7 @@ export default async function film(s, { stage }) {
     await s.wait(0.6);
     await s.click(app.getByRole("tabpanel").getByText(/success/).first());
     await app.getByText(/fetching \d+ days/).first().waitFor({ timeout: 10000 }).catch(() => console.warn("no fetching line seen"));
-    await s.said("That first run");
-    await s.click(tab("Data"));
+    await s.click(tab("Data"), { on: "That first run" });
   });
   await s.beat("again", async () => {
     await s.click(button("Run"));
@@ -198,8 +191,7 @@ export default async function film(s, { stage }) {
   await s.show(app);
   const parameters = () => app.getByRole("button", { name: /^Parameters/ });
   await s.beat("backfill", async () => {
-    await s.said("open Parameters");
-    await s.click(parameters());
+    await s.click(parameters(), { on: "open Parameters" });
     await s.click(app.getByRole("button", { name: "Replay…" }));
     const dialog = app.getByRole("dialog");
     const dates = dialog.getByPlaceholder("Select a date");

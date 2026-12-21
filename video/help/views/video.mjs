@@ -109,10 +109,8 @@ export default async function film(s, { stage }) {
     }
     await node("queue").waitFor();
     await s.show(app);
-    await s.said("Signups is");
-    await s.hover(node("signups"), 1.2, { dx: 0.5, dy: 0.3 });
-    await s.said("Queue is");
-    await s.hover(node("queue"), 1, { dx: 0.5, dy: 0.3 });
+    await s.hover(node("signups"), 1.2, { dx: 0.5, dy: 0.3, on: "Signups is" });
+    await s.hover(node("queue"), 1, { dx: 0.5, dy: 0.3, on: "Queue is" });
   });
 
   // ---- the agent writes it -------------------------------------------------
@@ -171,8 +169,7 @@ export default async function film(s, { stage }) {
   });
   await s.beat("rebuild", async () => {
     await s.click(app.getByRole("tab", { name: "View", exact: true }));
-    await s.said("every save");
-    await s.hover(app.getByRole("tab", { name: /^History/ }).first(), 1);
+    await s.hover(app.getByRole("tab", { name: /^History/ }).first(), 1, { on: "every save" });
   });
   await s.beat("canvas", async () => {
     await s.click(top("Graph"));
@@ -223,8 +220,7 @@ export default async function film(s, { stage }) {
     await standalone.getByRole("button", { name: "Tools" }).waitFor();
     await s.show(standalone);
     await s.wait(1);
-    await s.said("One Tools");
-    await s.click(standalone.getByRole("button", { name: "Tools" }));
+    await s.click(standalone.getByRole("button", { name: "Tools" }), { on: "One Tools" });
     await s.wait(2);
   });
 

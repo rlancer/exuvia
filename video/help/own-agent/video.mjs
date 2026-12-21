@@ -126,8 +126,7 @@ export default async function film(s, { stage }) {
   await s.show(app);
   await s.beat("canvas", async () => {
     await s.hover(node("hello"), 0.6, { dx: 0.3 });
-    await s.said("with hello");
-    await s.click(node("hello"), { dx: 0.3 });
+    await s.click(node("hello"), { dx: 0.3, on: "with hello" });
   });
 
   await s.show(shell.page);
@@ -148,11 +147,9 @@ export default async function film(s, { stage }) {
   if (!sql) throw new Error(`no SQL node in ${fs.readdirSync(path.join(project, "nodes"))}`);
   const target = node(sql.replace(/\.sql$/, ""));
   await s.beat("result", async () => {
-    await s.said("Select the SQL");
-    await s.click(target, { dx: 0.3 });
+    await s.click(target, { dx: 0.3, on: "Select the SQL" });
     await s.click(tab("Code"));
-    await s.said("its output");
-    await s.click(tab("Data"));
+    await s.click(tab("Data"), { on: "its output" });
   });
   await s.show(shell.page);
   await s.beat("nokey", async () => {

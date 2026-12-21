@@ -131,9 +131,12 @@ actions while it is said, and ends when both the line (and its pause) and
 the actions are done. A run or the agent may take longer than the line; the
 picture goes on and the next line waits for it. The moment each beat started
 is written to `out/help/<name>/timeline.json`, and `tools/audio.py` lays each
-voice file there, so the sound follows the picture. `said(phrase)` waits for
-a word of the current line (estimated from where it sits in the text), and
-`fast(4, fn)` plays a long wait four times faster, with a badge saying so.
+voice file there, so the sound follows the picture. `said(phrase, { lead })`
+waits for a word of the current line (estimated from where it sits in the text,
+optionally `lead` seconds ahead), pointer actions (`click`, `hover`, `point`,
+`move`) accept `{ on: phrase }` to glide ahead so the click lands right on the
+spoken word, and `fast(4, fn)` plays a long wait four times faster, with a
+badge saying so.
 
 Everything on screen is real. Commands run in bash with a fresh home folder
 (`/tmp/exuvia-<name>`, so the paths exuvia prints stay short) and uv's own

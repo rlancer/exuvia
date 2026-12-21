@@ -95,13 +95,11 @@ export default async function film(s, { stage }) {
   await s.beat("tab", async () => {
     await s.click(top("Docs"));
     await app.getByRole("heading", { name: "Markets research" }).first().waitFor();
-    await s.said("rendered");
-    await s.hover(app.getByText("Volatility is annualised", { exact: false }).first(), 1.2, { dx: 0.9 });
+    await s.hover(app.getByText("Volatility is annualised", { exact: false }).first(), 1.2, { dx: 0.9, on: "rendered" });
   });
   await s.beat("links", async () => {
     await s.hover(app.getByRole("link", { name: "the volatility board" }), 0.8);
-    await s.said("Click rolling vol");
-    await s.click(app.getByRole("link", { name: "rolling_vol", exact: true }));
+    await s.click(app.getByRole("link", { name: "rolling_vol", exact: true }), { on: "Click rolling vol" });
     await app.locator('.react-flow__node[data-id="rolling_vol"]').waitFor();
     await s.wait(1.2);
   });
@@ -109,10 +107,8 @@ export default async function film(s, { stage }) {
     await s.click(top("Docs"));
     await s.click(list().getByText("The plan", { exact: true }));
     await app.getByRole("heading", { name: "Decisions" }).waitFor();
-    await s.said("Task lists");
-    await s.hover(app.getByText("Data-gap tests on", { exact: false }).first(), 0.8);
-    await s.said("a link to a node");
-    await s.hover(app.getByText("risk_model", { exact: true }).first(), 1.4);
+    await s.hover(app.getByText("Data-gap tests on", { exact: false }).first(), 0.8, { on: "Task lists" });
+    await s.hover(app.getByText("risk_model", { exact: true }).first(), 1.4, { on: "a link to a node" });
   });
 
   // ---- write one ------------------------------------------------------------------
@@ -130,8 +126,7 @@ export default async function film(s, { stage }) {
     await s.click(content, { dx: 0.3, dy: 0.9 });
     await s.press("Control+End");
     await s.type(CAVEATS, { cps: 40 });
-    await s.said("press Create");
-    await s.click(app.getByRole("button", { name: "Create", exact: true }));
+    await s.click(app.getByRole("button", { name: "Create", exact: true }), { on: "press Create" });
     await app.getByText(/Saved, but these links name nothing/).waitFor();
     await s.hover(app.getByText(/Saved, but these links name nothing/), 1);
   });
@@ -169,8 +164,7 @@ export default async function film(s, { stage }) {
     await app.getByText("agent", { exact: true }).first().waitFor();
     await s.wait(0.6);
     await s.hover(app.locator(".cm-editor").getByText(/252/).first(), 1.2);
-    await s.said("restore either");
-    await s.click(app.getByText("load", { exact: true }).first());
+    await s.click(app.getByText("load", { exact: true }).first(), { on: "restore either" });
     await s.hover(app.getByRole("button", { name: /^Restore/ }).first(), 1);
   });
 
@@ -180,8 +174,7 @@ export default async function film(s, { stage }) {
     await s.click(app.getByText("Notebook", { exact: true }).first());
     await app.getByText("README.md", { exact: true }).first().waitFor();
     await s.wait(0.8);
-    await s.said("first stage");
-    await s.hover(app.getByRole("heading", { name: "Ingest" }).first(), 1);
+    await s.hover(app.getByRole("heading", { name: "Ingest" }).first(), 1, { on: "first stage" });
   });
 
   const end = await s.card({ kicker: "exuvia docs", title: "Documents", url: DOCS });

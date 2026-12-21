@@ -67,8 +67,7 @@ export default async function film(s, { stage }) {
 
   await s.beat("run", async () => {
     await s.click(node, { dx: 0.3 });
-    await s.said("run it");
-    await s.click(app.getByRole("button", { name: "Run", exact: true }));
+    await s.click(app.getByRole("button", { name: "Run", exact: true }), { on: "run it" });
     await tab("Data").and(app.locator('[aria-selected="true"]')).waitFor({ timeout: 120000 });
   });
   const table = app.getByRole("tabpanel").last();
@@ -92,8 +91,7 @@ export default async function film(s, { stage }) {
   await s.beat("full", async () => {
     await s.hover(chart, 0.5, { dx: 0.6, dy: 0.4 });
     await s.click(app.getByRole("button", { name: "Full screen" }).first());
-    await s.said("open the rows");
-    await s.click(dlg.getByRole("button", { name: "The rows" }));
+    await s.click(dlg.getByRole("button", { name: "The rows" }), { on: "open the rows" });
   });
 
   // ---- quick insights, sort, filters (full screen) ------------------------------------
@@ -101,13 +99,11 @@ export default async function film(s, { stage }) {
   await s.beat("insights", async () => {
     await s.wait(0.5);
     await s.hover(header("rating"), 1.2, { dy: 3 });
-    await s.said("the smallest");
-    await s.hover(header("fare"), 1.2, { dy: 3.8 });
+    await s.hover(header("fare"), 1.2, { dy: 3.8, on: "the smallest" });
   });
   await s.beat("sort", async () => {
     await s.click(header("fare"));
-    await s.said("again");
-    await s.click(header("fare"));
+    await s.click(header("fare"), { on: "again" });
   });
   const columnFilter = async (column, test, value) => {
     await s.click(dlg.getByRole("button", { name: `Filter ${column}` }));
@@ -179,10 +175,8 @@ export default async function film(s, { stage }) {
   await s.show(app);
   await s.beat("sqleditor", async () => {
     await s.click(dlg.getByRole("button", { name: "Clear" }).first());
-    await s.said("the code button");
-    await s.click(dlg.getByRole("button", { name: "Write a SQL query" }));
-    await s.said("Rides and average");
-    await s.click(dlg.locator(".cm-editor").first());
+    await s.click(dlg.getByRole("button", { name: "Write a SQL query" }), { on: "the code button" });
+    await s.click(dlg.locator(".cm-editor").first(), { on: "Rides and average" });
     await s.shortcut("Control+a", 150);
     // A line at a time, with the editor's completions closed before each Enter: an open list
     // takes the Enter as its pick (it did in a slow 4K take).
@@ -202,8 +196,7 @@ export default async function film(s, { stage }) {
   const promptBox = table.getByRole("searchbox", { name: "Filter the rows with a prompt" }).or(table.getByRole("textbox", { name: "Filter the rows with a prompt" }));
   await s.beat("prompt", async () => {
     await s.click(dlg.getByRole("button", { name: "Close" }));
-    await s.said("a Prompt switch");
-    await s.click(app.getByRole("radio", { name: "Prompt" }));
+    await s.click(app.getByRole("radio", { name: "Prompt" }), { on: "a Prompt switch" });
     await s.click(promptBox);
     await s.type(PROMPT, { cps: 20 });
     await s.press("Enter");

@@ -120,8 +120,7 @@ export default async function film(s, { stage }) {
     const create = app.getByRole("button", { name: "New project" }).last();
     await create.waitFor();
     await s.hover(create, 0.5);
-    await s.said("Make one");
-    await s.click(create);
+    await s.click(create, { on: "Make one" });
     const dialog = app.getByRole("dialog");
     await s.click(dialog.getByPlaceholder("Market research"));
     await s.type("Sales");
@@ -182,8 +181,7 @@ export default async function film(s, { stage }) {
   await s.beat("admin", async () => {
     await s.click(site.getByRole("link", { name: "Admin" }).or(site.getByRole("button", { name: "Admin" })).first());
     await s.wait(0.6);
-    await s.said("Users lists");
-    await s.click(site.getByText("Users", { exact: true }).first());
+    await s.click(site.getByText("Users", { exact: true }).first(), { on: "Users lists" });
     await s.wait(1);
   });
 
