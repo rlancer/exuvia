@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Global Climate Warming Explorer — Exuvia GeoJSON API + MapLibre GL 3D Globe</title>
+  <link rel="icon" href="data:," />
+  <link href="https://unpkg.com/maplibre-gl@5.1.0/dist/maplibre-gl.css" rel="stylesheet" />
+  <script src="https://unpkg.com/maplibre-gl@5.1.0/dist/maplibre-gl.js"></script>
+  <style>
+    :root {
+      --bg: #080d16;
+      --panel: rgba(14, 19, 29, 0.92);
+      --line: rgba(255, 255, 255, 0.12);
+      --text: #eef1f7;
+      --muted: #98a2b3;
+      --accent: #ef6c4d;
+      --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+      --sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body, #map { margin: 0; padding: 0; width: 100%; height: 100%; background: radial-gradient(circle at 55% 45%, #121c30 0%, #070b13 75%); color: var(--text); font-family: var(--sans); }
+    .hud {
+      position: absolute; top: 14px; left: 14px; z-index: 10;
+      width: 352px; max-height: calc(100vh - 28px); overflow-y: auto;
+      background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+      padding: 14px; backdrop-filter: blur(10px); display: grid; gap: 10px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
+    }
+    h1 { margin: 0; font-size: 15px; letter-spacing: -0.01em; }
+    .sub { margin: 2px 0 0; font-size: 11.5px; color: var(--muted); }
+    label { display: grid; gap: 4px; font-size: 11px; color: var(--muted); align-content: start; }
+    input, select {
+      width: 100%; padding: 6px 8px; border-radius: 6px;
+      border: 1px solid var(--line); background: rgba(255,255,255,0.05);
+      color: var(--text); font: 12px var(--mono);
+    }
+    select option { background: #141923; color: #eef1f7; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-items: start; }
+    .btns { display: flex; flex-wrap: wrap; gap: 6px; }
+    .btns.nowrap { flex-wrap: nowrap; }
+    button {
+      appearance: none; border: 1px solid var(--line); border-radius: 6px;
+      background: rgba(255,255,255,0.06); color: var(--text);
+      padding: 6px 10px; font: 500 12px var(--sans); cursor: pointer; white-space: nowrap;
+    }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+    button.on { background: rgba(239, 108, 77, 0.22); border-color: var(--accent); color: #ffd4c9; }
+    .status { font: 11px/1.4 var(--mono); color: var(--muted); background: rgba(0,0,0,0.3); padding: 8px; border-radius: 6px; white-space: pre-wrap; word-break: break-word; }
+    .status.err { color: #ff8e88; border: 1px solid rgba(255, 107, 107, 0.35); }
+    .legend { display: flex; align-items: center; gap: 8px; font: 11px var(--mono); color: var(--muted); }
+    .ramp { flex: 1; height: 8px; border-radius: 4px; background: linear-gradient(90deg, #2166ac, #67a9cf, #e8edf2, #fddb98, #f48c52, #d73027, #7f000f); }
+    .ramp.heat { background: linear-gradient(90deg, #1d2b44, #2a7b88, #e8b948, #e6613e, #99000d); }
+    .maplibregl-popup-content {
+      background: #141923 !important; color: var(--text) !important;
+      border: 1px solid var(--line); border-radius: 8px !important;
+      padding: 10px 12px !important; font: 12px/1.45 var(--sans);
+      min-width: 215px;
+    }
+    .maplibregl-popup-tip { border-top-color: #141923 !important; }
+    .pop-title { font-weight: 600; font-size: 13px; margin-bottom: 2px; }
+    .pop-meta { font-size: 11px; color: var(--muted); margin-bottom: 6px; }
+    .pop-grid { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; }
+    .pop-grid strong { font-family: var(--mono); }
+    .hot { color: #ff7b61; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <aside class="hud">
+    <div>
+      <h1>Global Climate Warming Globe</h1>
+      <p class="sub">MapLibre GL 3D Globe + Exuvia HTTP API (<code>Accept: application/geo+json</code> + DuckDB <code>ST_*</code>)</p>
+    </div>
+
+    <label>
+      Exuvia server URL
+      <input id="baseUrl" value="http://127.0.0.1:7420" placeholder="http://127.0.0.1:7420" />
+    </label>
+    <div class="row">
+      <label>
+        Hub project ID (optional)
+        <input id="projectId" value="" placeholder="local serve" />
+      </label>
+      <label>
+        Data API key (optional)
+        <input id="apiKey" type="password" value="" placeholder="exd_..." />
+      </label>
+    </div>
+
+    <div class="btns">
+      <button id="loadBtn" class="primary">Load GeoJSON layers</button>
+      <button id="bboxBtn">Query viewport (ST_Intersects)</button>
+    </div>
+
+    <div class="row">
+      <label>
+        Metric
+        <select id="metric">
+          <option value="warming_c_decade">Warming (°C / decade)</option>
+          <option value="recent_anomaly_c">Recent 5-yr anomaly (°C)</option>
+          <option value="winter_warming_c_decade">Winter warming (°C / dec)</option>
+          <option value="summer_warming_c_decade">Summer warming (°C / dec)</option>
+          <option value="avg_hot_days_35c">Hot days ≥35°C (live S3)</option>
+        </select>
+      </label>
+      <label>
+        Display
+        <div class="btns nowrap">
+          <button id="globeToggle" class="on" type="button">3D Globe</button>
+          <button id="stationsToggle" class="on" type="button">Stations</button>
+        </div>
+      </label>
+    </div>
+
+    <div class="legend">
+      <span id="legendMin">-0.2°/dec</span>
+      <div id="legendRamp" class="ramp"></div>
+      <span id="legendMax">+0.55°/dec</span>
+    </div>
+
+    <div id="status" class="status">Start Exuvia with CORS enabled:
+EXUVIA_CORS_ORIGINS=* uvx exuvia serve examples/climate_warming
+Then click "Load GeoJSON layers".</div>
+  </aside>
+
+  <script>
+    const qs = new URLSearchParams(location.search);
+    if (qs.get("base")) document.getElementById("baseUrl").value = qs.get("base");
+    if (qs.get("project")) document.getElementById("projectId").value = qs.get("project");
+    if (qs.get("key")) document.getElementById("apiKey").value = qs.get("key");
+
+    let globeMode = true;
+    let showStations = true;
+    let lastCountries = { type: "FeatureCollection", features: [] };
+    let lastStations = { type: "FeatureCollection", features: [] };
+
+    const map = new maplibregl.Map({
+      container: "map",
+      style: "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json",
+      center: [12, 46],
+      zoom: 2.1,
+      pitch: 12,
+    });
+    map.addControl(new maplibregl.NavigationControl(), "top-right");
+
+    map.on("style.load", () => {
+      if (globeMode && typeof map.setProjection === "function") {
+        map.setProjection({ type: "globe" });
+      }
+    });
+
+    const popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false });
+    const statusEl = document.getElementById("status");
+    const setStatus = (msg, err = false) => {
+      statusEl.textContent = msg;
+      statusEl.className = err ? "status err" : "status";
+    };
+
+    function apiConfig() {
+      const base = document.getElementById("baseUrl").value.replace(/\/+$/, "");
+      const project = document.getElementById("projectId").value.trim();
+      const key = document.getElementById("apiKey").value.trim();
+      const headers = { Accept: "application/geo+json" };
+      if (key) headers.Authorization = `Bearer ${key}`;
+      const isDataApi = Boolean(key || project);
+      return { base, project: project || "climate_warming", headers, isDataApi };
+    }
+
+    async function fetchNodeGeoJSON(node) {
+      const { base, project, headers, isDataApi } = apiConfig();
+      const url = isDataApi
+        ? `${base}/api/data/projects/${encodeURIComponent(project)}/nodes/${encodeURIComponent(node)}`
+        : `${base}/api/nodes/${encodeURIComponent(node)}/data`;
+      const res = await fetch(url, { headers });
+      if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+      return { fc: await res.json(), etag: res.headers.get("etag") };
+    }
+
+    async function queryGeoJSON(sql) {
+      const { base, headers, isDataApi } = apiConfig();
+      const url = isDataApi ? `${base}/api/data/query` : `${base}/api/query`;
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ sql }),
+      });
+      if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+      return { fc: await res.json(), etag: res.headers.get("etag") };
+    }
+
+    function countryColorExpr(metric) {
+      if (metric === "avg_hot_days_35c") {
+        return [
+          "case",
+          ["==", ["get", metric], null], "rgba(100,115,135,0.22)",
+          [
+            "interpolate", ["linear"], ["get", metric],
+            0, "#1d2b44",
+            10, "#2a7b88",
+            35, "#e8b948",
+            75, "#e6613e",
+            120, "#99000d",
+          ],
+        ];
+      }
+      if (metric === "recent_anomaly_c") {
+        return [
+          "case",
+          ["==", ["get", metric], null], "rgba(100,115,135,0.22)",
+          [
+            "interpolate", ["linear"], ["get", metric],
+            -0.6, "#2166ac",
+            0.0, "#e8edf2",
+            0.7, "#fddb98",
+            1.4, "#f48c52",
+            2.1, "#d73027",
+            2.6, "#7f000f",
+          ],
+        ];
+      }
+      return [
+        "case",
+        ["==", ["get", metric], null], "rgba(100,115,135,0.22)",
+        [
+          "interpolate", ["linear"], ["get", metric],
+          -0.15, "#2166ac",
+          0.0, "#e8edf2",
+          0.14, "#fddb98",
+          0.26, "#f48c52",
+          0.39, "#d73027",
+          0.5, "#7f000f",
+        ],
+      ];
+    }
+
+    function stationColorExpr(metric) {
+      const field =
+        metric === "recent_anomaly_c"
+          ? "recent_anomaly_c"
+          : metric === "winter_warming_c_decade"
+            ? "winter_slope_c_decade"
+            : metric === "summer_warming_c_decade"
+              ? "summer_slope_c_decade"
+              : "slope_c_decade";
+      if (field === "recent_anomaly_c") {
+        return [
+          "interpolate", ["linear"], ["coalesce", ["get", field], 0],
+          -0.6, "#2166ac",
+          0.0, "#e8edf2",
+          0.8, "#fddb98",
+          1.6, "#f48c52",
+          2.4, "#d73027",
+          3.4, "#7f000f",
+        ];
+      }
+      return [
+        "interpolate", ["linear"], ["coalesce", ["get", field], 0],
+        -0.15, "#2166ac",
+        0.0, "#e8edf2",
+        0.15, "#fddb98",
+        0.28, "#f48c52",
+        0.42, "#d73027",
+        0.6, "#7f000f",
+      ];
+    }
+
+    function fmtRate(v) {
+      if (v == null || !Number.isFinite(Number(v))) return "—";
+      const n = Number(v);
+      return `${n >= 0 ? "+" : ""}${n.toFixed(2)}°/dec`;
+    }
+
+    function fmtAnom(v) {
+      if (v == null || !Number.isFinite(Number(v))) return "—";
+      const n = Number(v);
+      return `${n >= 0 ? "+" : ""}${n.toFixed(2)}°C`;
+    }
+
+    function updateStyling() {
+      const metric = document.getElementById("metric").value;
+      const ramp = document.getElementById("legendRamp");
+      if (metric === "avg_hot_days_35c") {
+        document.getElementById("legendMin").textContent = "0 days";
+        document.getElementById("legendMax").textContent = "120+ d";
+        ramp.className = "ramp heat";
+      } else if (metric === "recent_anomaly_c") {
+        document.getElementById("legendMin").textContent = "-0.6°C";
+        document.getElementById("legendMax").textContent = "+2.6°C";
+        ramp.className = "ramp";
+      } else {
+        document.getElementById("legendMin").textContent = "-0.15°/dec";
+        document.getElementById("legendMax").textContent = "+0.50°/dec";
+        ramp.className = "ramp";
+      }
+      if (map.getLayer("countries-fill")) {
+        map.setPaintProperty("countries-fill", "fill-color", countryColorExpr(metric));
+      }
+      if (map.getLayer("stations-dots")) {
+        map.setPaintProperty("stations-dots", "circle-color", stationColorExpr(metric));
+        map.setLayoutProperty("stations-dots", "visibility", showStations ? "visible" : "none");
+      }
+    }
+
+    function ensureLayers() {
+      if (!map.getSource("countries")) {
+        map.addSource("countries", { type: "geojson", data: lastCountries });
+        map.addLayer({
+          id: "countries-fill",
+          type: "fill",
+          source: "countries",
+          paint: {
+            "fill-color": countryColorExpr("warming_c_decade"),
+            "fill-opacity": 0.78,
+          },
+        });
+        map.addLayer({
+          id: "countries-line",
+          type: "line",
+          source: "countries",
+          paint: { "line-color": "rgba(255,255,255,0.22)", "line-width": 0.75 },
+        });
+        map.on("mousemove", "countries-fill", (e) => {
+          map.getCanvas().style.cursor = "pointer";
+          const p = e.features?.[0]?.properties;
+          if (!p) return;
+          const stns = Number(p.station_count || 0);
+          popup
+            .setLngLat(e.lngLat)
+            .setHTML(`
+              <div class="pop-title">${p.country}</div>
+              <div class="pop-meta">${p.continent} · ${stns ? `${stns} stations` : "No 40-yr stations"}</div>
+              ${stns ? `
+                <div class="pop-grid">
+                  <span>Warming rate</span><strong class="hot">${fmtRate(p.warming_c_decade)}</strong>
+                  <span>Recent 5y anom</span><strong>${fmtAnom(p.recent_anomaly_c)}</strong>
+                  <span>Winter / Summer</span><strong>${fmtRate(p.winter_warming_c_decade)} / ${fmtRate(p.summer_warming_c_decade)}</strong>
+                  <span>Hot days ≥35°C (${p.focus_year || "2025"})</span><strong>${p.avg_hot_days_35c != null ? `${Number(p.avg_hot_days_35c).toFixed(1)} d` : "—"}</strong>
+                </div>` : ""}
+            `)
+            .addTo(map);
+        });
+        map.on("mouseleave", "countries-fill", () => {
+          map.getCanvas().style.cursor = "";
+          popup.remove();
+        });
+      }
+
+      if (!map.getSource("stations")) {
+        map.addSource("stations", { type: "geojson", data: lastStations });
+        map.addLayer({
+          id: "stations-dots",
+          type: "circle",
+          source: "stations",
+          paint: {
+            "circle-radius": ["interpolate", ["linear"], ["zoom"], 1.5, 1.8, 5, 3.6, 8, 6.0],
+            "circle-color": stationColorExpr("warming_c_decade"),
+            "circle-opacity": 0.85,
+            "circle-stroke-color": "rgba(0,0,0,0.65)",
+            "circle-stroke-width": 0.6,
+          },
+        });
+        map.on("mousemove", "stations-dots", (e) => {
+          map.getCanvas().style.cursor = "pointer";
+          const p = e.features?.[0]?.properties;
+          if (!p) return;
+          popup
+            .setLngLat(e.lngLat)
+            .setHTML(`
+              <div class="pop-title">${p.station_name}</div>
+              <div class="pop-meta">${p.station_id} · ${p.years_covered} yrs (${p.first_year}–${p.last_year})</div>
+              <div class="pop-grid">
+                <span>Warming slope</span><strong class="hot">${fmtRate(p.slope_c_decade)}</strong>
+                <span>Recent 5y anom</span><strong>${fmtAnom(p.recent_anomaly_c)}</strong>
+                <span>R² / p-value</span><strong>${Number(p.r_squared).toFixed(2)} / ${Number(p.p_value) < 0.001 ? "<0.001" : Number(p.p_value).toFixed(3)}</strong>
+                <span>Hottest year</span><strong>${p.hottest_year} (${fmtAnom(p.peak_anomaly_c)})</strong>
+              </div>
+            `)
+            .addTo(map);
+        });
+      }
+      updateStyling();
+    }
+
+    async function loadAll() {
+      setStatus("Fetching country_warming & station_trends as GeoJSON…");
+      try {
+        const t0 = performance.now();
+        const [countriesRes, stationsRes] = await Promise.all([
+          fetchNodeGeoJSON("country_warming"),
+          fetchNodeGeoJSON("station_trends"),
+        ]);
+        lastCountries = countriesRes.fc;
+        lastStations = stationsRes.fc;
+        ensureLayers();
+        map.getSource("countries").setData(lastCountries);
+        map.getSource("stations").setData(lastStations);
+        updateStyling();
+        const ms = Math.round(performance.now() - t0);
+        setStatus(
+          `Loaded ${lastCountries.features.length} countries & ${lastStations.features.length.toLocaleString()} weather stations in ${ms} ms` +
+            (countriesRes.etag ? `\nETag: ${countriesRes.etag}` : ""),
+        );
+      } catch (err) {
+        setStatus(`Failed to load GeoJSON:\n${err.message}`, true);
+      }
+    }
+
+    async function queryViewport() {
+      const b = map.getBounds();
+      const minLon = Math.max(-180, Math.min(180, b.getWest())).toFixed(3);
+      const maxLon = Math.max(-180, Math.min(180, b.getEast())).toFixed(3);
+      const minLat = Math.max(-85, Math.min(85, b.getSouth())).toFixed(3);
+      const maxLat = Math.max(-85, Math.min(85, b.getNorth())).toFixed(3);
+      const { project, isDataApi } = apiConfig();
+      const tbl = isDataApi ? `"${project}".country_warming` : "country_warming";
+      const sql = `
+        SELECT iso_a3, country, continent, station_count,
+               warming_c_decade, winter_warming_c_decade, summer_warming_c_decade,
+               recent_anomaly_c, avg_hot_days_35c, focus_year, geom
+        FROM ${tbl}
+        WHERE ST_Intersects(geom, ST_MakeEnvelope(${minLon}, ${minLat}, ${maxLon}, ${maxLat}))
+        ORDER BY warming_c_decade DESC NULLS LAST
+      `.trim();
+      setStatus(`Running live DuckDB ST_Intersects viewport query…\nEnvelope: [${minLon}, ${minLat}, ${maxLon}, ${maxLat}]`);
+      try {
+        const t0 = performance.now();
+        const { fc } = await queryGeoJSON(sql);
+        lastCountries = fc;
+        ensureLayers();
+        map.getSource("countries").setData(lastCountries);
+        updateStyling();
+        const withTrend = fc.features.filter((f) => f.properties?.warming_c_decade != null);
+        const top = withTrend[0]?.properties;
+        const ms = Math.round(performance.now() - t0);
+        setStatus(
+          `ST_Intersects matched ${fc.features.length} countries (${withTrend.length} with 40-yr trends) in ${ms} ms` +
+            (top ? `\nFastest in frame: ${top.country} (${fmtRate(top.warming_c_decade)})` : ""),
+        );
+      } catch (err) {
+        setStatus(`Viewport spatial query failed:\n${err.message}`, true);
+      }
+    }
+
+    document.getElementById("loadBtn").addEventListener("click", loadAll);
+    document.getElementById("bboxBtn").addEventListener("click", queryViewport);
+    document.getElementById("metric").addEventListener("change", updateStyling);
+    document.getElementById("globeToggle").addEventListener("click", (e) => {
+      globeMode = !globeMode;
+      e.currentTarget.classList.toggle("on", globeMode);
+      if (typeof map.setProjection === "function") {
+        map.setProjection({ type: globeMode ? "globe" : "mercator" });
+      }
+    });
+    document.getElementById("stationsToggle").addEventListener("click", (e) => {
+      showStations = !showStations;
+      e.currentTarget.classList.toggle("on", showStations);
+      updateStyling();
+    });
+
+    map.on("load", () => {
+      if (qs.get("autoload") !== "0") loadAll();
+    });
+  </script>
+</body>
+</html>

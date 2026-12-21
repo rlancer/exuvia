@@ -2,7 +2,7 @@
   "schema_version": 1,
   "id": "public_s3",
   "name": "Public S3 & Open Data",
-  "description": "Zero-auth public Parquet & JSON datasets on S3 and HTTPS (NYC TLC taxi trips, Netflix Top 10 on S3, Overture Maps STAC catalog).",
+  "description": "Zero-auth public Parquet, CSV & GeoJSON datasets on S3 and HTTPS (NYC TLC taxi trips, NOAA GHCN-Daily global weather, Natural Earth world countries, Netflix Top 10, Overture Maps STAC).",
   "kind": "declarative",
   "auth": "none",
   "default_alias": "open",
@@ -12,6 +12,11 @@
       "type": "s3",
       "region": "us-east-1",
       "scope": "s3://us-prd-motherduck-open-datasets"
+    },
+    {
+      "type": "s3",
+      "region": "us-east-1",
+      "scope": "s3://noaa-ghcn-pds"
     }
   ],
   "tables": [
@@ -51,6 +56,34 @@
       "description": "NYC TLC taxi zone boundary polygons in WGS84 (263 zones, GEOMETRY EPSG:4326) from NYC Open Data."
     },
     {
+      "schema": "climate",
+      "name": "noaa_tmax_2025",
+      "uri": "s3://noaa-ghcn-pds/parquet/by_year/YEAR=2025/ELEMENT=TMAX/*.parquet",
+      "format": "parquet",
+      "options": {
+        "hive_partitioning": true
+      },
+      "description": "NOAA GHCN-Daily 2025 global daily maximum temperatures on public S3 (~4.3M rows across 13,600+ stations; tenths of °C)."
+    },
+    {
+      "schema": "climate",
+      "name": "noaa_stations",
+      "uri": "https://noaa-ghcn-pds.s3.amazonaws.com/ghcnd-stations.txt",
+      "format": "csv",
+      "options": {
+        "header": false,
+        "delim": "|"
+      },
+      "description": "NOAA GHCN-Daily station metadata fixed-width lines (~133k global weather stations with coordinates, elevation, and names)."
+    },
+    {
+      "schema": "geo",
+      "name": "world_countries",
+      "uri": "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_110m_admin_0_countries.geojson",
+      "format": "geojson",
+      "description": "Natural Earth 110m world country boundary polygons in WGS84 (177 countries, GEOMETRY EPSG:4326, public domain)."
+    },
+    {
       "schema": "geo",
       "name": "overture_releases",
       "uri": "https://stac.overturemaps.org/catalog.json",
@@ -78,6 +111,20 @@
       },
       "format": "parquet",
       "description": "NYC TLC green taxi trips for any month YYYY-MM (e.g. open.nyc_taxi.green('2024-02'))."
+    },
+    {
+      "schema": "climate",
+      "name": "noaa_daily",
+      "uri_template": "s3://noaa-ghcn-pds/parquet/by_year/YEAR={year}/ELEMENT={element}/*.parquet",
+      "params": {
+        "year": "2025",
+        "element": "TMAX"
+      },
+      "format": "parquet",
+      "options": {
+        "hive_partitioning": true
+      },
+      "description": "NOAA GHCN-Daily observations for any year (1763-present) and element (TMAX, TMIN, PRCP, SNOW), e.g. open.climate.noaa_daily('2025', 'TMAX')."
     }
   ],
   "setup_notes": "No credentials required. Attach in any SQL node with `-- attach: open = public_s3`. Unreferenced tables make zero network calls; run `select * from open._tables` to inspect every table and template in this catalog."

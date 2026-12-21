@@ -65,12 +65,13 @@ def sql_needs_spatial(sql: str) -> bool:
         tokens = duckdb.tokenize(sql)
     except duckdb.Error:
         return False
+    raw_bytes = sql.encode("utf-8")
     ident_kinds = (duckdb.token_type.identifier, duckdb.token_type.keyword)
     for i, (pos, kind) in enumerate(tokens):
         if kind not in ident_kinds:
             continue
-        stop = tokens[i + 1][0] if i + 1 < len(tokens) else len(sql)
-        raw = sql[pos:stop].strip()
+        stop = tokens[i + 1][0] if i + 1 < len(tokens) else len(raw_bytes)
+        raw = raw_bytes[pos:stop].decode("utf-8", errors="ignore").strip()
         if len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"':
             raw = raw[1:-1].replace('""', '"')
         if raw.lower().startswith("st_") and len(raw) > 3:
