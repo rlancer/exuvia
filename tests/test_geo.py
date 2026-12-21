@@ -405,3 +405,56 @@ def test_nyc_taxi_example_project_structure():
         views = {v["name"]: v for v in proj["views"]}
         assert "taxi_map" in views
         assert set(views["taxi_map"]["reads"]) == {"zone_stats", "hourly_borough", "top_corridors"}
+
+
+def test_public_s3_manifest_has_climate_and_world_countries():
+    found = {c["id"]: c for c in catalogs.discover_catalogs()}
+    pub = found["public_s3"]
+    tables = {(t["schema"], t["name"]): t for t in pub["tables"]}
+    assert ("climate", "noaa_tmax_2025") in tables
+    assert tables[("climate", "noaa_tmax_2025")]["format"] == "parquet"
+    assert ("climate", "noaa_stations") in tables
+    assert tables[("climate", "noaa_stations")]["format"] == "csv"
+    assert ("geo", "world_countries") in tables
+    assert tables[("geo", "world_countries")]["format"] == "geojson"
+    templates = {(t["schema"], t["name"]): t for t in pub["templates"]}
+    assert ("climate", "noaa_daily") in templates
+    assert set(templates[("climate", "noaa_daily")]["params"]) == {"year", "element"}
+
+
+def test_sql_needs_spatial_handles_multibyte_utf8_prefix():
+    from exuvia import outputs
+
+    sql = "-- Warming anomaly (°C) — 1950–2026\nselect ST_Within(ST_Point(0, 0), geom) from world_countries"
+    assert outputs.sql_needs_spatial(sql) is True
+    assert outputs.sql_needs_spatial("-- °C comment mentioning ST_Point(0,0)\nselect 1 as x") is False
+
+
+def test_climate_warming_example_project_structure():
+    root = Path(__file__).resolve().parent.parent / "examples" / "climate_warming"
+    assert (root / "exuvia.json").is_file()
+    assert (root / "README.md").is_file()
+    assert (root / "globe" / "index.html").is_file()
+    with TestClient(create_app(root)) as client:
+        proj = client.get("/api/project").json()
+        nodes = {n["name"]: n for n in proj["nodes"]}
+        expected = {
+            "world_countries",
+            "ghcn_monthly",
+            "daily_tmax",
+            "station_trends",
+            "country_warming",
+            "warming_stripes",
+            "latitude_profile",
+        }
+        assert expected <= set(nodes)
+        assert nodes["ghcn_monthly"]["partition_by"] == "decade"
+        views = {v["name"]: v for v in proj["views"]}
+        assert "warming_explorer" in views
+        assert set(views["warming_explorer"]["reads"]) == {
+            "country_warming",
+            "station_trends",
+            "warming_stripes",
+            "latitude_profile",
+        }
+
