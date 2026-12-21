@@ -33,6 +33,7 @@ class RunnerClaim(BaseModel):
 class RunnerLog(BaseModel):
     token: str
     text: str = ""
+    progress: dict[str, Any] | None = None
 
 
 class RunnerResult(BaseModel):
@@ -97,7 +98,9 @@ def _runner_routes(
         """What the run printed, and a heartbeat. 410 once the run is no
         longer the runner's (cancelled, or given up on): stop it."""
         try:
-            await asyncio.to_thread(broker.log, job_id, body.token, runner_key() + name_of(request), body.text[:1_000_000])
+            await asyncio.to_thread(
+                broker.log, job_id, body.token, runner_key() + name_of(request), body.text[:1_000_000], body.progress
+            )
         except RunnerError as e:
             raise fail(e) from None
         return {"ok": True}

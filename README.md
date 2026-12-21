@@ -870,6 +870,35 @@ def markets():
   (the project's executor, a remote one, or a runner); outside a run (a
   notebook, a test) `exuvia.state()` is an empty state that is never saved.
 
+## Progress: reporting work inside a running node
+
+When a single node does most of a run's work, it can report structured
+progress directly with `exuvia.progress(...)` instead of printing counters
+to stdout:
+
+```python
+@exuvia.node()
+def ingest():
+    files = list_files()
+    for i, path in enumerate(files, 1):
+        process(path)
+        exuvia.progress(completed=i, total=len(files), unit="files", phase="Parsing")
+    return build_table()
+```
+
+- **`total` is optional** (`total=None` for streaming or unknown totals);
+  `unit` and `phase` are short optional labels.
+- **Shown in views and the workbench.** Views following a `run()` request
+  read the latest update per authorized read node via `tracked.nodeProgress[node]`
+  on `useRun(requestId)`, `runStatus(requestId)`, and `onRun(fn)`, alongside
+  the batch node counts (`tracked.progress`). The workbench displays it on
+  the canvas card, Activity panel, Notebook cell, and Inspector.
+- **Out-of-band, attempt-keyed, and private.** Updates work across local
+  execution, remote executors (`exuvia executor`), and `runs_on` runners;
+  bursts are rate-limited and coalesced automatically, preserved across
+  reconnects, cleared on retry/cancellation/failure/completion, and never
+  leak raw logs or undeclared upstream nodes to views.
+
 ## Data sources: public catalogs, OAuth and live views
 
 External datasets and connected accounts live in one place inside the
@@ -1616,7 +1645,7 @@ export default function App() {
 | `rows(table)` | Arrow rows as plain objects: a wide number (BIGINT, UBIGINT, HUGEINT such as a `sum` over a BIGINT column, DECIMAL) is a number when it is one exactly (an integer within ±2^53, a decimal a double gives back), else a string of its digits (`"18446744073709551615"`), a date column gives `"YYYY-MM-DD"` strings and a timestamp ISO strings (`"2024-09-25T13:05:07.123"`, ending in `Z` when the column has a time zone) |
 | `useView()`, `useDark()` | the view's name, title and reads; whether the page is in dark mode |
 | `useRefreshing(node?)` | true while a node the view reads (or `node`) is being re-run, such as a live node refreshing as the view opened; the hooks keep the data they have until the new output lands |
-| `useRun(requestId)`, `runStatus(id)`, `onRun(fn)`, `waitForRun(id)` | follow a `run()` request by its `requestId` through `queued`, `running`, `succeeded`, `failed` or `cancelled`, with `progress` (`completed`, `total`, `queued`, `running`, `succeeded`, `failed`, `cancelled`), per-read-node `nodes`, `error`, and the `params` submitted when `run()` was called |
+| `useRun(requestId)`, `runStatus(id)`, `onRun(fn)`, `waitForRun(id)` | follow a `run()` request by its `requestId` through `queued`, `running`, `succeeded`, `failed` or `cancelled`, with batch counts in `progress` (`completed`, `total`, `queued`, `running`, `succeeded`, `failed`, `cancelled`), per-read-node `nodes`, latest application progress per running read node in `nodeProgress` (`{completed, total, unit, phase, attempt, updatedAt}` from `exuvia.progress()`), `error`, and the `params` submitted when `run()` was called |
 | `download(node \| {sql}, format, filename?)` | save a read node's whole output (`download("prices", "xlsx")`) or a query's whole result (`download({sql: "select …"}, "csv")`) as a file: `csv`, `xlsx`, `parquet` or `json`, for the parameters the view shows. The frame cannot save files itself, so the page does |
 | `<Link to="doc:backtest">`, `open(to)` | a link out of the view to a project document, a node (`node:risk_model`) or another view (`view:status_board`); `open` also takes `{doc: "backtest"}` and the like. It does what a `[[doc:…]]` link in a document does: the workbench switches to it. In a view shown as an app, another view replaces this one and a node or document opens the workbench there. A plain `<a href>` leads nowhere, since the sandbox may not navigate the page and the frame may not leave its view; `open` rejects when the project has no such thing |
 | `useDoc(name)`, `doc(name)` | a project document's Markdown, `{name, title, text}`, for a document listed in `docs` in the view.json; read when the view opens |

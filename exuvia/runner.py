@@ -1195,6 +1195,12 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
     # What the node kept from its last runs (exuvia.state()); saved by the
     # control plane only if this run succeeds.
     exuvia._runtime["state"] = exuvia.State(spec.get("state") if isinstance(spec.get("state"), dict) else None)
+    progress_writer = None
+    if spec.get("progress_path"):
+        from exuvia.run_progress import ProgressWriter
+
+        progress_writer = ProgressWriter(Path(spec["progress_path"]))
+        exuvia._runtime["progress"] = progress_writer
     partition_by = spec.get("partition_by")
     have: list[str] = list(spec.get("partitions") or [])
     if partition_by:
@@ -1228,58 +1234,62 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
             project_root=root,
             store_mode=header.store,
         )
-    fn = _load_python_node(root, root / spec["path"], spec["node"])
-    hints = _resolve_hints(fn)
-    with tempfile.TemporaryDirectory(prefix="exuvia-py-") as scratch:
-        scratch_dir = Path(scratch)
-        con = _configure_default_duckdb(scratch_dir, memory_limit)
-        try:
-            has_view_inputs = any(i.get("view") for i in spec["inputs"].values())
-            if has_view_inputs and con is not None:
-                from exuvia import attach
+    try:
+        fn = _load_python_node(root, root / spec["path"], spec["node"])
+        hints = _resolve_hints(fn)
+        with tempfile.TemporaryDirectory(prefix="exuvia-py-") as scratch:
+            scratch_dir = Path(scratch)
+            con = _configure_default_duckdb(scratch_dir, memory_limit)
+            try:
+                has_view_inputs = any(i.get("view") for i in spec["inputs"].values())
+                if has_view_inputs and con is not None:
+                    from exuvia import attach
 
-                _project_on_path(root)
-                attached = attach.Attached(con, print, project_root=root)
-                _sql_inputs(con, spec["inputs"], scratch_dir, attached=attached)
-            inputs = {}
-            for dep, i in spec["inputs"].items():
-                if i.get("transitive"):
-                    continue
-                if i.get("view") and con is not None:
-                    rel = con.sql(f'select * from "{dep.replace(chr(34), chr(34) * 2)}"')
-                    target = _table_target(hints.get(dep))
-                    if target == "duckdb":
-                        inputs[dep] = rel
-                    elif target == "pyarrow_table":
-                        inputs[dep] = rel.arrow()
-                    elif target == "pyarrow_reader":
-                        inputs[dep] = rel.record_batch()
-                    elif target == "polars_df":
-                        import polars as pl
+                    _project_on_path(root)
+                    attached = attach.Attached(con, print, project_root=root)
+                    _sql_inputs(con, spec["inputs"], scratch_dir, attached=attached)
+                inputs = {}
+                for dep, i in spec["inputs"].items():
+                    if i.get("transitive"):
+                        continue
+                    if i.get("view") and con is not None:
+                        rel = con.sql(f'select * from "{dep.replace(chr(34), chr(34) * 2)}"')
+                        target = _table_target(hints.get(dep))
+                        if target == "duckdb":
+                            inputs[dep] = rel
+                        elif target == "pyarrow_table":
+                            inputs[dep] = rel.arrow()
+                        elif target == "pyarrow_reader":
+                            inputs[dep] = rel.record_batch()
+                        elif target == "polars_df":
+                            import polars as pl
 
-                        inputs[dep] = pl.from_arrow(rel.arrow())
-                    elif target == "polars_lazy":
-                        import polars as pl
+                            inputs[dep] = pl.from_arrow(rel.arrow())
+                        elif target == "polars_lazy":
+                            import polars as pl
 
-                        inputs[dep] = pl.from_arrow(rel.arrow()).lazy()
+                            inputs[dep] = pl.from_arrow(rel.arrow()).lazy()
+                        else:
+                            inputs[dep] = rel.df()
                     else:
-                        inputs[dep] = rel.df()
-                else:
-                    inputs[dep] = load_artifact(
-                        i.get("path"),
-                        i.get("kind"),
-                        i.get("paths"),
-                        hint=hints.get(dep),
-                        scratch=scratch_dir,
-                        dep=dep,
-                    )
-            value = fn(**_typed_inputs(fn, inputs, hints=hints))
-            if partition_by:
-                _check_partitioned(value, partition_by)
-            saved = save_artifact(value, Path(spec["out_dir"]))
-        finally:
-            if con is not None:
-                _reset_duckdb(con, memory_limit=bool(memory_limit))
+                        inputs[dep] = load_artifact(
+                            i.get("path"),
+                            i.get("kind"),
+                            i.get("paths"),
+                            hint=hints.get(dep),
+                            scratch=scratch_dir,
+                            dep=dep,
+                        )
+                value = fn(**_typed_inputs(fn, inputs, hints=hints))
+                if partition_by:
+                    _check_partitioned(value, partition_by)
+                saved = save_artifact(value, Path(spec["out_dir"]))
+            finally:
+                if con is not None:
+                    _reset_duckdb(con, memory_limit=bool(memory_limit))
+    finally:
+        if progress_writer is not None:
+            progress_writer.close()
     # What the node published with exuvia.post and exuvia.email: kept with
     # the run, only if it succeeds.
     extra = {k: exuvia._runtime[k] for k in ("posts", "emails") if exuvia._runtime.get(k)}

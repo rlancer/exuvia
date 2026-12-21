@@ -19,6 +19,7 @@ import {
   type ParamsState,
   type RequestArgs,
   type ResultOf,
+  type RunNodeProgress,
   type RunNodeStatus,
   type RunOptions,
   type RunOutcome,
@@ -34,6 +35,7 @@ import {
 export type {
   DocText,
   OpenTo,
+  RunNodeProgress,
   RunNodeStatus,
   RunOptions,
   RunOutcome,

@@ -362,6 +362,7 @@ class DesktopRunner:
             state=job.get("state") if isinstance(job.get("state"), dict) else {},
             timeout=job.get("timeout"),
             cancelled=beat.gone.is_set,
+            on_progress=beat.progress,
         )
         beat.cancel = lambda: self.executor.cancel(job["id"])
         res = self.executor.execute(req, beat.write)
@@ -394,16 +395,21 @@ class DesktopRunner:
         )
 
 
+PROGRESS_EVERY_S = 0.25  # how often buffered progress goes to the hub
+
+
 class _Heartbeat:
-    """Sends a held run's log text to the hub every second, and a heartbeat
-    at least every HEARTBEAT_S; sets ``gone`` (and calls ``cancel``) once
-    the hub says the run is no longer this runner's."""
+    """Sends a held run's log text and latest progress to the hub, and a
+    heartbeat at least every HEARTBEAT_S; sets ``gone`` (and calls ``cancel``)
+    once the hub says the run is no longer this runner's."""
 
     def __init__(self, runner: DesktopRunner, jid: str, token: str):
         self.runner, self.jid, self.token = runner, jid, token
         self.gone = threading.Event()
         self.cancel: Callable[[], Any] = lambda: None
         self._buf: list[str] = []
+        self._progress: dict[str, Any] | None = None
+        self._progress_dirty = False
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, daemon=True)
@@ -411,6 +417,11 @@ class _Heartbeat:
     def write(self, text: str) -> None:
         with self._lock:
             self._buf.append(text)
+
+    def progress(self, payload: dict[str, Any]) -> None:
+        with self._lock:
+            self._progress = dict(payload)
+            self._progress_dirty = True
 
     def start(self) -> None:
         self._thread.start()
@@ -422,23 +433,36 @@ class _Heartbeat:
 
     def _loop(self) -> None:
         last = 0.0
-        while not self._stop.wait(LOG_EVERY_S):
+        last_log = 0.0
+        while not self._stop.wait(PROGRESS_EVERY_S):
+            now = time.monotonic()
             with self._lock:
-                pending = bool(self._buf)
-            if pending or time.monotonic() - last >= HEARTBEAT_S:
+                has_log = bool(self._buf)
+                has_progress = self._progress_dirty
+            if has_progress or (has_log and now - last_log >= LOG_EVERY_S) or now - last >= HEARTBEAT_S:
                 self._send()
                 last = time.monotonic()
+                if has_log:
+                    last_log = last
 
     def _send(self) -> None:
         if self.gone.is_set():
             return
         with self._lock:
             text, self._buf = "".join(self._buf), []
+            progress = self._progress if self._progress_dirty else None
+            self._progress_dirty = False
+        body: dict[str, Any] = {"token": self.token, "text": text}
+        if progress is not None:
+            body["progress"] = progress
         try:
-            r = self.runner._call("POST", f"/api/runners/jobs/{self.jid}/log", json={"token": self.token, "text": text})
+            r = self.runner._call("POST", f"/api/runners/jobs/{self.jid}/log", json=body)
         except (ConnectionError, RunnerStop):
             with self._lock:  # keep it for the next try
                 self._buf.insert(0, text)
+                if progress is not None and not self._progress_dirty:
+                    self._progress = progress
+                    self._progress_dirty = True
             return
         if r.status_code in (403, 410):
             self.gone.set()

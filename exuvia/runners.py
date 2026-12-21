@@ -52,6 +52,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .executor import ExecRequest, ExecResult
+from .run_progress import ProgressFn
 
 LogFn = Callable[[str], None]
 EXT = {"table": "parquet", "json": "json", "multi": "zip"}
@@ -143,6 +144,7 @@ class Job:
     spec: dict[str, Any]  # what the runner gets
     out_dir: Path
     on_log: LogFn
+    on_progress: ProgressFn | None = None
     created: float = field(default_factory=time.time)
     state: str = "waiting"  # waiting | claimed | done
     token: str = ""  # the claim: only that runner answers for the job
@@ -203,7 +205,7 @@ class Broker:
             "state": req.state,
             "timeout": req.timeout,
         }
-        job = Job(req.run_id, project, label, req.node, spec, req.out_dir, on_log)
+        job = Job(req.run_id, project, label, req.node, spec, req.out_dir, on_log, on_progress=req.on_progress)
         with self._lock:
             self._jobs[job.id] = job
             online = any(label in r.labels and time.time() - r.seen < ONLINE_S for r in self._runners.values())
@@ -286,8 +288,15 @@ class Broker:
             raise RunnerError(403, f"run {job_id} was claimed by another runner")
         return job
 
-    def log(self, job_id: str, token: str, runner_key: str, text: str) -> None:
-        """A heartbeat, with what the run printed since the last one."""
+    def log(
+        self,
+        job_id: str,
+        token: str,
+        runner_key: str,
+        text: str,
+        progress: dict[str, Any] | None = None,
+    ) -> None:
+        """A heartbeat, with what the run printed and any progress since the last one."""
         with self._lock:
             job = self._held(job_id, token, runner_key)
             job.seen = time.time()
@@ -296,6 +305,8 @@ class Broker:
                 r.seen = job.seen
         if text:
             job.on_log(text)
+        if progress is not None and job.on_progress is not None:
+            job.on_progress(progress)
 
     def _check_output(self, job_id: str, token: str, runner_key: str, kind: str, artifact_id: str) -> Job:
         if kind not in EXT:

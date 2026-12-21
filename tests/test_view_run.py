@@ -249,3 +249,157 @@ def test_view_run_outcomes_tracking_and_upstream_refresh_in_chrome(chrome, tmp_p
     finally:
         server.should_exit = True
         thread.join(10)
+
+
+PROGRESS_VIEW_APP = """
+import { useEffect, useState } from "react";
+import { onRun, run, runStatus, useJson, useRun, useSession, type RunRequest } from "exuvia";
+
+export default function App() {
+  const { actions } = useSession();
+  const data = useJson<{ files: number }>("ingest");
+  const [requestId, setRequestId] = useState<string | null>(null);
+  const tracked = useRun(requestId);
+  const [events, setEvents] = useState<RunRequest[]>([]);
+
+  useEffect(() => onRun((r) => setEvents((prev) => [...prev, r])), []);
+
+  async function start() {
+    const res = await run(["ingest"]);
+    if (res.requestId) setRequestId(res.requestId);
+  }
+
+  const fromStatus = requestId ? runStatus(requestId) : null;
+  return (
+    <div style={{ padding: 16 }}>
+      <button id="btn-run" disabled={!actions.run} onClick={start}>Run</button>
+      <pre id="state">
+        {JSON.stringify({
+          requestId,
+          tracked,
+          fromStatus,
+          eventCount: events.length,
+          data: data.data ?? null,
+        })}
+      </pre>
+    </div>
+  );
+}
+"""
+
+
+@pytest.mark.skipif(not UI.exists(), reason="the UI is not built (python scripts/dev.py ui-build)")
+def test_view_and_workbench_node_progress_in_chrome(chrome, tmp_path, monkeypatch):  # noqa: F811
+    import uvicorn
+
+    from exuvia.server import create_app
+
+    for name in ("EXUVIA_AUTH", "EXUVIA_BROWSER_AUTH", "EXUVIA_DB", "EXUVIA_API_TOKEN", "EXUVIA_EXECUTOR_URL"):
+        monkeypatch.delenv(name, raising=False)
+    root = tmp_path / "prog"
+    (root / "nodes").mkdir(parents=True)
+    gate_dir = tmp_path / "gates"
+    gate_dir.mkdir()
+    (root / "nodes" / "secret_raw.py").write_text(
+        "import exuvia\n\n"
+        "@exuvia.node()\n"
+        "def secret_raw():\n"
+        "    exuvia.progress(completed=10, total=20, unit='secrets', phase='Private upstream')\n"
+        "    return {'raw': 1}\n",
+        encoding="utf-8",
+    )
+    (root / "nodes" / "ingest.py").write_text(
+        "import pathlib, time, exuvia\n\n"
+        "@exuvia.node()\n"
+        "def ingest(secret_raw):\n"
+        "    exuvia.progress(completed=320, total=500, unit='files', phase='Parsing')\n"
+        f"    g = pathlib.Path({str(gate_dir)!r})\n"
+        "    (g / 'reached').write_text('1')\n"
+        "    while not (g / 'release').exists():\n"
+        "        time.sleep(0.05)\n"
+        "    exuvia.progress(completed=500, total=500, unit='files', phase='Done')\n"
+        "    return {'files': 500}\n",
+        encoding="utf-8",
+    )
+    board = root / "views" / "board"
+    board.mkdir(parents=True)
+    # Only `ingest` is in reads; `secret_raw` is an undeclared upstream node.
+    (board / "view.json").write_text(
+        json.dumps({"title": "Ingest", "reads": ["ingest"], "actions": ["run"]}),
+        encoding="utf-8",
+    )
+    (board / "App.tsx").write_text(PROGRESS_VIEW_APP.lstrip(), encoding="utf-8")
+
+    app = create_app(root)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    base = f"http://127.0.0.1:{port}"
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 30
+        while not server.started and time.monotonic() < deadline:
+            time.sleep(0.05)
+        url = view_link(f"{base}/", "board", {})
+        assert url is not None
+        with render._Browser(chrome) as b:
+            page = render._Page(b, 1024, 720, 1)
+            wb = render._Page(b, 1280, 800, 1)
+            try:
+                page.main = page.cmd("Page.navigate", {"url": url})["frameId"]
+                _wait_view_state(page, b, lambda s: s["requestId"] is None)
+
+                _click_iframe_button(page, "btn-run")
+                _wait_dialog(page, b)
+                _click_dialog_button(page, "Run")
+
+                # Wait for intermediate progress before the node finishes.
+                mid = _wait_view_state(
+                    page,
+                    b,
+                    lambda s: s["tracked"] is not None
+                    and s["tracked"]["status"] == "running"
+                    and s["tracked"]["nodeProgress"].get("ingest", {}).get("completed") == 320,
+                    timeout=25.0,
+                )
+                assert mid["tracked"]["nodeProgress"]["ingest"]["total"] == 500
+                assert mid["tracked"]["nodeProgress"]["ingest"]["unit"] == "files"
+                assert mid["tracked"]["nodeProgress"]["ingest"]["phase"] == "Parsing"
+                assert "secret_raw" not in mid["tracked"]["nodeProgress"]
+                assert "secret_raw" not in mid["tracked"]["nodes"]
+                assert mid["fromStatus"]["nodeProgress"]["ingest"]["completed"] == 320
+
+                # Open the workbench while the node is paused at 320/500 and verify progress renders there too.
+                wb.main = wb.cmd("Page.navigate", {"url": f"{base}/"})["frameId"]
+                wb_deadline = time.monotonic() + 20.0
+                wb_text = ""
+                while time.monotonic() < wb_deadline:
+                    b.pump(0.15)
+                    t = wb.eval("document.body ? document.body.innerText : ''")
+                    if isinstance(t, str) and "320 / 500 files" in t:
+                        wb_text = t
+                        break
+                assert "Parsing · 320 / 500 files" in wb_text
+
+                # Release the gate and confirm completion clears nodeProgress and loads output.
+                (gate_dir / "release").write_text("go")
+                done = _wait_view_state(
+                    page,
+                    b,
+                    lambda s: s["tracked"] is not None
+                    and s["tracked"]["status"] == "succeeded"
+                    and s["data"] == {"files": 500},
+                    timeout=25.0,
+                )
+                assert done["tracked"]["nodeProgress"] == {}
+                assert done["tracked"]["progress"]["completed"] == 2
+                assert done["tracked"]["progress"]["total"] == 2
+            finally:
+                wb.close()
+                page.close()
+    finally:
+        server.should_exit = True
+        thread.join(10)
+

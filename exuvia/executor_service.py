@@ -297,6 +297,15 @@ def create_executor_app() -> FastAPI:
         if run_identity is not None and not isinstance(run_identity, dict):
             raise HTTPException(400, "bad run_identity")
         rd.mkdir(parents=True, exist_ok=True)
+        loop = asyncio.get_running_loop()
+        queue: asyncio.Queue[str | None] = asyncio.Queue()
+
+        def sink(text: str) -> None:
+            loop.call_soon_threadsafe(queue.put_nowait, json.dumps({"type": "log", "text": text}) + "\n")
+
+        def on_progress(progress: dict[str, Any]) -> None:
+            loop.call_soon_threadsafe(queue.put_nowait, json.dumps({"type": "progress", "progress": progress}) + "\n")
+
         req = ExecRequest(
             run_id=run_id,
             node=spec["node"],
@@ -312,12 +321,8 @@ def create_executor_app() -> FastAPI:
             state=spec.get("state") if isinstance(spec.get("state"), dict) else {},
             run_identity=run_identity,
             timeout=_timeout(spec.get("timeout")),
+            on_progress=on_progress,
         )
-        loop = asyncio.get_running_loop()
-        queue: asyncio.Queue[str | None] = asyncio.Queue()
-
-        def sink(text: str) -> None:
-            loop.call_soon_threadsafe(queue.put_nowait, json.dumps({"type": "log", "text": text}) + "\n")
 
         # Capped here too, so a runaway node does not stream megabytes to the
         # control plane only for it to drop them.
