@@ -12,15 +12,17 @@ import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { List, ListItem } from "@astryxdesign/core/List";
+import { ProgressBar } from "@astryxdesign/core/ProgressBar";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { Text } from "@astryxdesign/core/Text";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
-import { api, ApiError, type GraphNode, type Post, type RunRow } from "./api";
+import { api, ApiError, type GraphNode, type Post, type RunProgressSnapshot, type RunRow } from "./api";
 import { isSaveConflict, names, savedBy, type PresenceSession, type SaveConflict } from "./presence";
 import { useMe } from "./useMe";
 import { ago, dur, fmtNum, until } from "./util";
+import { formatRunProgress, resolveRunProgress } from "./runProgress";
 import { IconClock, IconPlay, IconRerun, IconSpark, IconTrash, MOD } from "./icons";
 import { failed } from "./toast";
 import { HistoryBrowser } from "./History";
@@ -51,6 +53,8 @@ export function Inspector(props: {
   node: GraphNode;
   nodes: GraphNode[];
   logs: Record<string, string>;
+  /** Live application progress by run_id (`exuvia.progress(...)`). */
+  runProgress?: Record<string, RunProgressSnapshot>;
   /** This node's posts kept: each time a run of it posts, which is after the run has finished. */
   posted?: Posted;
   dark: boolean;
@@ -72,6 +76,7 @@ export function Inspector(props: {
   onEditing?: (editing: boolean) => void;
 }) {
   const { node, logs, posted, dark, onDeleted, onAskAI, onInstall, installing } = props;
+  const runProgress = props.runProgress ?? {};
   // A viewer of a shared project reads the node but changes nothing (sharing.py).
   const { canEdit, canRun } = useAccess();
   const aiEnabled = props.aiEnabled && canEdit;
@@ -304,6 +309,11 @@ export function Inspector(props: {
             <Text type="supporting" weight="medium" xstyle={statusText[statusOf(node.state)]}>
               {node.state}
             </Text>
+            {node.state === "running" && node.progress && (
+              <Text type="supporting" color="secondary" hasTabularNumbers>
+                · {formatRunProgress(node.progress)}
+              </Text>
+            )}
             {node.reason && node.state !== "failed" && node.state !== "error" && (
               <Text type="supporting" color="secondary">
                 · {node.reason}
@@ -361,6 +371,14 @@ export function Inspector(props: {
             </Tooltip>
           )}
         </div>
+        {node.state === "running" && node.progress && node.progress.total != null && node.progress.total > 0 && (
+          <ProgressBar
+            label={`${node.name} progress`}
+            isLabelHidden
+            value={Math.min(node.progress.completed, node.progress.total)}
+            max={node.progress.total}
+          />
+        )}
         <TabList value={tab} onChange={(t) => setTab(t as Tab)} role="tablist" aria-label={`${node.name}: code, data, runs and history`} xstyle={styles.tabs}>
           <Tab
             value="code"
@@ -474,7 +492,7 @@ export function Inspector(props: {
           </div>
         )}
         {tab === "data" && <DataTab node={node} dark={dark} canPrompt={aiEnabled} />}
-        {tab === "runs" && <RunsTab node={node} logs={logs} posted={posted} />}
+        {tab === "runs" && <RunsTab node={node} logs={logs} runProgress={runProgress} posted={posted} />}
         {tab === "history" && (
           <HistoryBrowser
             filter={{ node: node.name }}
@@ -641,7 +659,17 @@ function postedText(posts: Post[]): string {
   return `Posted “${first.trim().slice(0, 80)}”${more}${view}${hidden}`;
 }
 
-function RunsTab({ node, logs, posted }: { node: GraphNode; logs: Record<string, string>; posted?: Posted }) {
+function RunsTab({
+  node,
+  logs,
+  runProgress,
+  posted,
+}: {
+  node: GraphNode;
+  logs: Record<string, string>;
+  runProgress: Record<string, RunProgressSnapshot>;
+  posted?: Posted;
+}) {
   const [runs, setRuns] = useState<RunRow[]>([]);
   const [sel, setSel] = useState<string | null>(null);
   const [detail, setDetail] = useState<RunRow | null>(null);
@@ -687,12 +715,15 @@ function RunsTab({ node, logs, posted }: { node: GraphNode; logs: Record<string,
     );
   const live = sel ? logs[sel] : undefined;
   const isLive = detail && (detail.status === "running" || detail.status === "queued");
+  const detailProgress = detail ? resolveRunProgress(detail, runProgress) : null;
   return (
     <div {...stylex.props(styles.fill)}>
       {/* The runs keep to the top of the pane, so the picked run's log is always in view under them. */}
       <div {...stylex.props(styles.runs)}>
         <List density="compact" hasDividers>
-          {runs.map((r) => (
+          {runs.map((r) => {
+            const rp = resolveRunProgress(r, runProgress);
+            return (
             <ListItem
               key={r.id}
               isSelected={r.id === sel}
@@ -714,6 +745,10 @@ function RunsTab({ node, logs, posted }: { node: GraphNode; logs: Record<string,
                   <Text type="supporting" maxLines={1} xstyle={statusText.error}>
                     {r.error}
                   </Text>
+                ) : rp ? (
+                  <Text type="supporting" color="secondary" hasTabularNumbers maxLines={1}>
+                    {formatRunProgress(rp)}
+                  </Text>
                 ) : posts.get(r.id) ? (
                   <Text type="supporting" color="accent" maxLines={1}>
                     {postedText(posts.get(r.id)!)}
@@ -726,7 +761,8 @@ function RunsTab({ node, logs, posted }: { node: GraphNode; logs: Record<string,
                 </Text>
               }
             />
-          ))}
+            );
+          })}
         </List>
       </div>
       {detail && (
@@ -735,6 +771,11 @@ function RunsTab({ node, logs, posted }: { node: GraphNode; logs: Record<string,
             <Heading level={5} accessibilityLevel={4}>
               Log
             </Heading>
+            {isLive && detailProgress && (
+              <Text type="supporting" color="secondary" hasTabularNumbers maxLines={1}>
+                · {formatRunProgress(detailProgress)}
+              </Text>
+            )}
             <span {...stylex.props(styles.grow)} />
             {detail.status === "success" && detail.artifact_id && node.output_kind && node.output_kind !== "none" && (
               <DownloadMenu

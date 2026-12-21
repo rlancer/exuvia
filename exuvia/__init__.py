@@ -358,6 +358,35 @@ def post(markdown: str, *, view: str | None = None) -> None:
     posts.append({"markdown": markdown, "view": view})
 
 
+def progress(
+    completed: int | float,
+    total: int | float | None = None,
+    unit: str | None = None,
+    phase: str | None = None,
+) -> None:
+    """Report application progress from a running Python node, for views
+    (``useRun``, ``onRun``, ``runStatus``) and the workbench.
+
+    ``completed`` is how much work is done (``>= 0``); ``total`` is the
+    expected total (or ``None`` when unknown). ``unit`` names what is counted
+    (for example ``"files"`` or ``"tickers"``) and ``phase`` is a short
+    optional label for the current step.
+
+    Updates are rate-limited and coalesced automatically, keyed by run and
+    attempt, and cleared on retry, cancellation, failure or completion.
+    Outside a node run (a REPL, a unit test) arguments are validated and
+    nothing else happens.
+    """
+    from .run_progress import normalize
+
+    norm = normalize(completed, total, unit, phase)
+    rt = _runtime
+    if rt is None:
+        return
+    writer = rt.get("progress")
+    if writer is not None:
+        writer.report_normalized(norm)
+
 
 def email(
     to: str | list[str],

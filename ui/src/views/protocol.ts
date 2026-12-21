@@ -191,6 +191,16 @@ export interface RunProgress {
   cancelled: number;
 }
 
+/** Latest application-reported progress for one running authorized node (`exuvia.progress(...)`). */
+export interface RunNodeProgress {
+  completed: number;
+  total: number | null;
+  unit: string | null;
+  phase: string | null;
+  attempt: number;
+  updatedAt: number;
+}
+
 /** Live state of a tracked `run()` request, bound to the parameters it was submitted with. */
 export interface RunRequest {
   id: string;
@@ -200,6 +210,8 @@ export interface RunRequest {
   refresh: boolean;
   progress: RunProgress;
   nodes: Record<string, RunNodeStatus>;
+  /** Latest application progress per authorized read node currently running (`exuvia.progress(...)`). */
+  nodeProgress: Record<string, RunNodeProgress>;
   error: string | null;
   startedAt: number;
   finishedAt: number | null;

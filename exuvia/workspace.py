@@ -66,6 +66,7 @@ from .artifacts import artifact_store
 from .agentwork import AgentWork
 from .events import EventBus
 from .presence import Presence
+from .run_progress import RunProgressTracker
 from . import runners as runners_mod
 from .executor import CappedLog, ExecRequest, ExecResult, LocalExecutor, make_executor
 from .pool import WarmPool
@@ -179,6 +180,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         self.code_saved: Callable[[], None] | None = None
         self._seal_env_vars()
         self.bus = EventBus()
+        # Live per-attempt application progress from exuvia.progress() (progress.py).
+        self.progress = RunProgressTracker()
         # Who has the workbench open, on which node (presence.py).
         self.presence = Presence(self.bus.publish)
         # What an outside agent (MCP) is doing here right now (agentwork.py).
@@ -186,8 +189,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         # sql_tables' last answer, with the (bus version, params) it is for.
         self._sql_tables: tuple[tuple[int, str], list[dict[str, Any]]] | None = None
         self._sql_tables_lock = threading.Lock()
-        # shared_snapshot's last answer: ((bus version, graph, params key), when, snapshot).
-        self._snapshot: tuple[tuple[int, int, str], float, dict[str, Any]] | None = None
+        # shared_snapshot's last answer: ((bus version, progress version, graph, params key), when, snapshot).
+        self._snapshot: tuple[tuple[int, int, int, str], float, dict[str, Any]] | None = None
         self._snapshot_lock = threading.Lock()
         self.graph: Graph = self.project.load()
         self.record_code(origin, author=author[0], author_user=author[1])
@@ -878,6 +881,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             if la and la["status"] == "failed" and (ls is None or la["queued_at"] > ls["queued_at"]):
                 if state != "error":
                     state, reason = "failed", la.get("error")
+            node_progress = None
             if (name, key) in self._inflight:
                 rid = self._inflight[(name, key)]
                 if lr and lr["id"] == rid:
@@ -885,6 +889,10 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 else:
                     run = self.store.run(rid)
                     state = run["status"] if run else "running"
+                if state == "running":
+                    node_progress = self.progress.get(rid)
+            if lr is not None:
+                lr = self.progress.enrich_run(lr)
             sched = None
             if node.schedule:
                 st = sched_state.get(name)
@@ -910,6 +918,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 "state": state,
                 "reason": reason,
                 "last_run": lr,
+                "progress": node_progress,
                 "rows": ls.get("rows") if ls else None,
                 "schema": ls.get("schema") if ls else None,
                 "output_kind": ls.get("kind") if ls else None,
@@ -951,7 +960,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         such as another process's runs). Concurrent asks wait for the one
         computing it. Not to be changed by the caller."""
         resolved = self.resolve_params(params)
-        key = (self.bus.version, id(self.graph), params_key(resolved))
+        key = (self.bus.version, self.progress.version, id(self.graph), params_key(resolved))
         with self._snapshot_lock:
             kept = self._snapshot
             if kept is not None and kept[0] == key and time.monotonic() - kept[1] < SNAPSHOT_SECONDS:
@@ -1555,11 +1564,12 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         run = self.store.run(run_id)
         if run:
             run.pop("log", None)
-            self.bus.publish({"type": "run", "run": run})
+            self.bus.publish({"type": "run", "run": self.progress.enrich_run(run)})
 
     def _finish(
         self, run_id: str, name: str, key: str, *, status: str, error: str | None = None, **fields: Any
     ) -> str:
+        self.progress.finish(run_id)
         self.store.update_run(run_id, status=status, error=error, finished_at=time.time(), **fields)
         self._cancelled.discard(run_id)
         # The node is in flight for as long as any run of it is: when this was
@@ -1748,6 +1758,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
 
         # A retry keeps the first attempt's start time, so the run's duration
         # covers every attempt.
+        run_batch_id = run_rec.get("batch_id") if run_rec else None
+        self.progress.start_attempt(run_id, attempt, node=name, batch_id=run_batch_id)
         started = {"started_at": time.time()} if attempt == 1 else {}
         self.store.update_run(
             run_id, status="running", code_hash=node.code_hash, logic_hash=node.logic_hash, inputs=input_ids, **started
@@ -1781,6 +1793,9 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         def node_log(text: str) -> None:
             capped(redact(text) or "")
 
+        def on_progress(payload: dict[str, Any]) -> None:
+            self.progress.update(run_id, attempt, payload, redact=redact, on_emit=self.bus.publish)
+
         for r in env_rows:
             if not r["readable"] or (r.get("secret") and r.get("value") is None):
                 problem = r.get("problem") or "value is unavailable"
@@ -1807,6 +1822,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             run_identity=identity_payload,
             timeout=node.timeout,
             cancelled=lambda: run_id in self._cancelled,
+            on_progress=on_progress,
         )
         if node.partition_by and full_refresh:
             on_log("exuvia: full refresh: what this run returns becomes the whole output\n")
@@ -1847,6 +1863,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 else:
                     res = await asyncio.to_thread(self.executor.execute, req, node_log)
             finally:
+                self.progress.end_attempt(run_id, attempt)
                 if active_meta is not None:
                     self._clear_active_attempt(run_id, attempt)
                 capped.close()  # the kept tail, where a traceback lands, before anything exuvia adds
@@ -1874,6 +1891,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             if attempt < attempts and run_id not in self._cancelled and res.error != "cancelled":
                 delay = node.retry_delay * 2 ** (attempt - 1)
                 on_log(f"\nexuvia: attempt {attempt} of {attempts} failed: {res.error}. Retrying in {delay:g}s.\n\n")
+                self.progress.end_attempt(run_id, attempt, next_attempt=attempt + 1)
                 self.store.update_run(run_id, status="queued")
                 self._emit_run(run_id)
                 return RETRY
@@ -2239,15 +2257,18 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         self._cancelled.add(run_id)
         waiting = self._retry_waits.get(run_id)
         if waiting is not None:
+            self.progress.finish(run_id)
             loop, wake = waiting
             loop.call_soon_threadsafe(wake.set)
             return True
         entry = self._run_tasks.get(run_id)
         if entry is not None:
+            self.progress.finish(run_id)
             loop, task = entry
             loop.call_soon_threadsafe(self._cancel_on_loop, run_id, task)
             return True
         if self.executor.cancel(run_id) or (self.runners is not None and self.runners.cancel(run_id)):
+            self.progress.finish(run_id)
             return True
         self._cancelled.discard(run_id)
         return False

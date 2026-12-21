@@ -24,6 +24,17 @@ export interface Column {
   rows?: number | null;
 }
 
+/** Live application progress reported by a running Python node (`exuvia.progress(...)`). */
+export interface RunProgressSnapshot {
+  completed: number;
+  total: number | null;
+  unit: string | null;
+  phase: string | null;
+  attempt: number;
+  seq: number;
+  updated_at: number;
+}
+
 export interface RunRow {
   id: string;
   node: string;
@@ -37,6 +48,10 @@ export interface RunRow {
   error?: string | null;
   log?: string;
   artifact_id?: string | null;
+  /** Current or latest attempt number (1-indexed) while running or retrying. */
+  attempt?: number | null;
+  /** Live application progress while running (`exuvia.progress(...)`), null otherwise. */
+  progress?: RunProgressSnapshot | null;
   /** The signed-in person who started it, or whose run cascaded into it. */
   started_by?: string | null;
   /** Delegated schedule: the person who authorized the scheduled run (separate from trigger). */
@@ -386,6 +401,8 @@ export interface GraphNode {
   code_hash: string;
   finished_at: number | null;
   last_run: RunRow | null;
+  /** Live application progress while the node is running (`exuvia.progress(...)`). */
+  progress?: RunProgressSnapshot | null;
   schedule: { cron: string; paused: boolean; next: number | null } | null;
   /** Re-run when a view that depends on it is opened: null when not live, else the seconds an output stays recent enough. */
   live?: number | null;

@@ -145,12 +145,14 @@ describe("run tracking", () => {
       refresh: true,
       progress: { completed: 0, total: 2, queued: 2, running: 0, succeeded: 0, failed: 0, cancelled: 0 },
       nodes: { prices: "queued", rolling_vol: "queued" },
+      nodeProgress: {},
       error: null,
       startedAt: 100,
       finishedAt: null,
     };
     internal.runUpdate(base);
     expect(runStatus("req-42")?.status).toBe("queued");
+    expect(runStatus("req-42")?.nodeProgress).toEqual({});
 
     const waiting = waitForRun("req-42");
     internal.runUpdate({
@@ -158,6 +160,17 @@ describe("run tracking", () => {
       status: "running",
       progress: { completed: 1, total: 2, queued: 0, running: 1, succeeded: 1, failed: 0, cancelled: 0 },
       nodes: { prices: "succeeded", rolling_vol: "running" },
+      nodeProgress: {
+        rolling_vol: { completed: 320, total: 500, unit: "files", phase: "Parsing", attempt: 1, updatedAt: 180 },
+      },
+    });
+    expect(runStatus("req-42")?.nodeProgress.rolling_vol).toEqual({
+      completed: 320,
+      total: 500,
+      unit: "files",
+      phase: "Parsing",
+      attempt: 1,
+      updatedAt: 180,
     });
     // Switching view parameters mid-run does not alter the tracked request's bound params.
     internal.changed([], { params: { as_of: "2026-03-02" }, specs: [] });
@@ -166,6 +179,7 @@ describe("run tracking", () => {
       status: "succeeded",
       progress: { completed: 2, total: 2, queued: 0, running: 0, succeeded: 2, failed: 0, cancelled: 0 },
       nodes: { prices: "succeeded", rolling_vol: "succeeded" },
+      nodeProgress: {},
       finishedAt: 250,
     });
     const done = await waiting;
@@ -173,6 +187,7 @@ describe("run tracking", () => {
     expect(done.status).toBe("succeeded");
     expect(done.params).toEqual({ as_of: "2026-03-01" });
     expect(done.progress.completed).toBe(2);
+    expect(done.nodeProgress).toEqual({});
     expect(seen.map((s) => s.status)).toEqual(["queued", "running", "succeeded"]);
     // Calling waitForRun on an already-terminal request resolves immediately.
     await expect(waitForRun("req-42")).resolves.toMatchObject({ id: "req-42", status: "succeeded" });

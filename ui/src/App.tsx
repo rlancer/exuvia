@@ -17,7 +17,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { percent, ResizeHandle, useResizable } from "@astryxdesign/core/Resizable";
 import { pixel } from "@astryxdesign/core/Resizable/utils";
-import { api, apiUrl, HUB_PROJECT, hubApi, type HubListing, setGraphParams, type Backfill, type CodeRevision, type EnvState, type HelperFile, type PackagesState, type Project, type ViewTask } from "./api";
+import { api, apiUrl, HUB_PROJECT, hubApi, type HubListing, setGraphParams, type Backfill, type CodeRevision, type EnvState, type HelperFile, type PackagesState, type Project, type RunProgressSnapshot, type ViewTask } from "./api";
 import { GraphParams } from "./GraphParams";
 import { useParamChange } from "./views/params";
 import type { Params } from "./views/protocol";
@@ -60,6 +60,7 @@ import { shareProject } from "./share";
 import { dataTables } from "./dataQueries";
 import type { Posted } from "./Inspector";
 import { publishPageEvent } from "./pageEvents";
+import { applyProgressEvent, applyRunLifecycle, resolveNodeProgress } from "./runProgress";
 
 /** `#env` opens the Environment dialog; `#env=<NAME>` on that variable (the
  * link request_secret gives, so a person sets a secret the agent asked for, and
@@ -158,6 +159,7 @@ export function Workbench() {
   const [cfg, setCfg] = useState<{ ai_enabled: boolean; model: string } | null>(null);
   const [selected, setSelected] = useState<string | null>(start.node ?? null);
   const [logs, setLogs] = useState<Record<string, string>>({});
+  const [runProgress, setRunProgress] = useState<Record<string, RunProgressSnapshot>>({});
   // The "timeline" events, per node: a run's posts are kept a moment after the run is seen to finish.
   const [posted, setPosted] = useState<Record<string, Posted>>({});
   const [flash, setFlash] = useState<Record<string, number>>({});
@@ -320,6 +322,12 @@ export function Workbench() {
       // The agent panel follows a turn running elsewhere on this stream, not one of its own (pageEvents.ts).
       publishPageEvent(e);
       if (e.type === "graph" || e.type === "run" || e.type === "timeline" || e.type === "hello") refreshSoon();
+      if (e.type === "run_progress" && typeof e.run_id === "string" && e.progress) {
+        setRunProgress((p) => applyProgressEvent(p, e.run_id, e.progress));
+      }
+      if (e.type === "run" && e.run) {
+        setRunProgress((p) => applyRunLifecycle(p, e.run));
+      }
       if (e.type === "timeline" && e.node) setPosted((p) => ({ ...p, [e.node]: { n: (p[e.node]?.n ?? 0) + 1, run: e.run_id ?? null } }));
       if (e.type === "log") setLogs((l) => ({ ...l, [e.run_id]: (l[e.run_id] ?? "") + e.text }));
       if (e.type === "packages" || e.type === "hello") refreshPkgs();
@@ -334,6 +342,7 @@ export function Workbench() {
         );
       }
       if (e.type === "hello") {
+        setRunProgress({});
         setHello((n) => n + 1);
         if (e.presence) setPresent(othersOf(e.presence));
       }
@@ -377,7 +386,20 @@ export function Workbench() {
     setRerun((r) => (r.includes(node) ? r : [...r, node]));
   };
 
-  const nodes = useMemo(() => project?.nodes ?? [], [project]);
+  const nodes = useMemo(() => {
+    const raw = project?.nodes ?? [];
+    if (!raw.length) return raw;
+    let changed = false;
+    const next = raw.map((n) => {
+      if (n.state !== "running") return n;
+      const p = resolveNodeProgress(n, runProgress);
+      if (p === (n.progress ?? null)) return n;
+      changed = true;
+      return { ...n, progress: p };
+    });
+    return changed ? next : raw;
+  }, [project, runProgress]);
+  const liveProject = useMemo(() => (project && nodes !== project.nodes ? { ...project, nodes } : project), [project, nodes]);
   const layoutKey = project ? movedFrom(`exuvia-graph-layout:${project.id}`, `exuvia-graph-layout:${project.name}`) : null;
   const [layoutKept, setLayoutKept] = usePersisted<Layout | null>(layoutKey, null, layouts);
   const layout: Layout = layoutPicked ?? layoutKept ?? "canvas";
@@ -968,9 +990,9 @@ export function Workbench() {
                   <div {...stylex.props(styles.canvas)}>
                     {layout === "notebook" ? (
                       <Suspense fallback={null}>
-                        {project && (
+                        {liveProject && (
                           <Notebook
-                            project={project}
+                            project={liveProject}
                             selected={selected}
                             flash={flash}
                             dark={dark}
@@ -984,7 +1006,7 @@ export function Workbench() {
                       </Suspense>
                     ) : (
                       <ReactFlowProvider>
-                        {project && <Canvas project={project} selected={selected} flash={flash} dark={dark} onSelect={setSelected} onOpenView={openView} onOpenPosts={(node) => openTimeline({ node, stage: null })} />}
+                        {liveProject && <Canvas project={liveProject} selected={selected} flash={flash} dark={dark} onSelect={setSelected} onOpenView={openView} onOpenPosts={(node) => openTimeline({ node, stage: null })} />}
                       </ReactFlowProvider>
                     )}
                     {/* Only over a canvas with nothing on it: a view's card would sit under the text. */}
@@ -1036,6 +1058,7 @@ export function Workbench() {
                         node={sel}
                         nodes={nodes}
                         logs={logs}
+                        runProgress={runProgress}
                         posted={posted[sel.name]}
                         dark={dark}
                         aiEnabled={aiOn}

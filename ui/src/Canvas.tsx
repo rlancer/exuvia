@@ -25,10 +25,12 @@ import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { IconButton } from "@astryxdesign/core/IconButton";
+import { ProgressBar } from "@astryxdesign/core/ProgressBar";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { movedFrom, usePersisted } from "./ui/usePersisted";
 import type { GraphNode, NodeStage, Project, ProjectView } from "./api";
 import { ago, fmtNum, summary, until } from "./util";
+import { formatRunProgress } from "./runProgress";
 import { IconClock, IconCollapse, IconContents, IconLayers, IconPost, IconUncollapse, IconWindow } from "./icons";
 import { StateDot, statusOf, statusText } from "./ui/state";
 import { hiddenOnBlank, lineage, stageId, visible, worstState, type Item, type Visible } from "./canvasGraph";
@@ -61,6 +63,8 @@ const Card = memo(function Card({ data }: NodeProps<Node<CardData>>) {
   useClock();
   const busy = g.state === "running" || g.state === "queued";
   const status = statusOf(g.state);
+  const prog = g.state === "running" ? g.progress ?? null : null;
+  const hasTotal = prog !== null && prog.total !== null && prog.total > 0;
   return (
     <div key={flash} {...stylex.props(styles.card, selected && styles.selected, flash > 0 && nodeCard.flash, dim && styles.dim)}>
       <span {...stylex.props(nodeCard.stripe, stripeColor[status])} />
@@ -73,6 +77,11 @@ const Card = memo(function Card({ data }: NodeProps<Node<CardData>>) {
         </span>
       </div>
       {g.description ? <div {...stylex.props(styles.desc)}>{summary(g.description)}</div> : null}
+      {prog && (
+        <div {...stylex.props(styles.progress)} title={formatRunProgress(prog)}>
+          {formatRunProgress(prog, { compact: true })}
+        </div>
+      )}
       <div {...stylex.props(styles.meta)}>
         <span {...stylex.props(styles.state, statusText[status])}>{g.state}</span>
         {g.rows != null && <span>{fmtNum(g.rows)} rows</span>}
@@ -102,7 +111,13 @@ const Card = memo(function Card({ data }: NodeProps<Node<CardData>>) {
           </button>
         )}
       </div>
-      {busy && <div {...stylex.props(nodeCard.busyBar)} />}
+      {hasTotal ? (
+        <div {...stylex.props(styles.progressBarWrap)}>
+          <ProgressBar label={`${g.name} progress`} isLabelHidden value={Math.min(prog.completed, prog.total!)} max={prog.total!} />
+        </div>
+      ) : (
+        busy && <div {...stylex.props(nodeCard.busyBar)} />
+      )}
       <Handle type="source" position={Position.Bottom} isConnectable={false} />
     </div>
   );
@@ -651,6 +666,22 @@ const styles = stylex.create({
     paddingInlineEnd: spacingVars["--spacing-2"],
     color: colorVars["--color-text-secondary"],
     fontSize: textSizeVars["--font-size-sm"],
+  },
+  progress: {
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+    paddingBlockStart: spacingVars["--spacing-1"],
+    paddingInlineStart: spacingVars["--spacing-3"],
+    paddingInlineEnd: spacingVars["--spacing-2"],
+    color: colorVars["--color-text-accent"],
+    fontSize: textSizeVars["--font-size-sm"],
+    fontVariantNumeric: "tabular-nums",
+  },
+  progressBarWrap: {
+    paddingBlockEnd: spacingVars["--spacing-1-5"],
+    paddingInlineStart: spacingVars["--spacing-3"],
+    paddingInlineEnd: spacingVars["--spacing-2"],
   },
   meta: {
     display: "flex",

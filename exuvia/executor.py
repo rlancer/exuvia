@@ -33,6 +33,7 @@ from typing import Any, Callable, Protocol
 
 from . import filestamp, packages
 from .pool import WarmPool, kill
+from .run_progress import ProgressFn, ProgressWatcher
 from .project import VIEW_DIR, is_link
 from .runner import DUCKDB_PARQUET
 
@@ -163,6 +164,8 @@ class ExecRequest:
     # plane's view): checked before starting it, so a cancel that arrives
     # while inputs are read or packages install is not lost.
     cancelled: Callable[[], bool] | None = None
+    # Live application progress callback from ``exuvia.progress(...)`` (progress.py).
+    on_progress: ProgressFn | None = None
 
     @property
     def time_limit(self) -> float:
@@ -275,6 +278,7 @@ class LocalExecutor:
             return ExecResult(ok=False, error=f"the packages in {packages.PYPROJECT} could not be installed: {_summary(str(e))}")
         with tempfile.TemporaryDirectory(prefix="exuvia-") as tmp:
             result_path = Path(tmp) / "result.json"
+            progress_path = Path(tmp) / "progress.json"
             spec = {
                 "root": str(req.root),
                 "site": str(site) if site else None,
@@ -300,6 +304,7 @@ class LocalExecutor:
                 "duckdb_memory_limit": os.environ.get("EXUVIA_DUCKDB_MEMORY_LIMIT", "").strip() or None,
                 "out_dir": str(req.out_dir),
                 "result_path": str(result_path),
+                "progress_path": str(progress_path),
             }
             spec_path = Path(tmp) / "spec.json"
             spec_path.write_text(json.dumps(spec), encoding="utf-8")
@@ -310,6 +315,9 @@ class LocalExecutor:
                 proc = self.pool.take()
                 self._procs[req.run_id] = proc
             assert proc.stdin and proc.stdout
+            watcher = ProgressWatcher(progress_path, req.on_progress) if req.on_progress is not None else None
+            if watcher is not None:
+                watcher.start()
             proc.stdin.write(f"{spec_path}\n".encode())
             proc.stdin.close()
             timed_out = threading.Event()
@@ -326,6 +334,8 @@ class LocalExecutor:
                 code = proc.wait()
             finally:
                 timer.cancel()
+                if watcher is not None:
+                    watcher.stop()
                 with self._lock:
                     self._procs.pop(req.run_id, None)
 
@@ -603,6 +613,9 @@ class RemoteExecutor:
                     ev = json.loads(line)
                     if ev["type"] == "log":
                         on_log(ev["text"])
+                    elif ev["type"] == "progress" and req.on_progress is not None:
+                        if isinstance(ev.get("progress"), dict):
+                            req.on_progress(ev["progress"])
                     elif ev["type"] == "result":
                         result = ev["result"]
             if result is None:

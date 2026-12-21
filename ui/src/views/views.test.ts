@@ -574,6 +574,166 @@ describe("actions and the session", () => {
     tracker.stop();
   });
 
+  it("tracks per-node application progress with attempt isolation, reconnects, privacy, and authoritative terminal states", async () => {
+    const updates: RunRequest[] = [];
+    const listeners = new Set<(e: PageEvent) => void>();
+    const emit = (e: PageEvent) => listeners.forEach((l) => l(e));
+    let fetchedRows: Record<string, unknown[]> = {};
+    let clock = 5000;
+    const tracker = new ViewRunTracker({
+      onUpdate: (r) => updates.push(r),
+      subscribeEvents: (fn) => {
+        listeners.add(fn);
+        return () => listeners.delete(fn);
+      },
+      fetchBatch: async (batchId) => (fetchedRows[batchId] ?? []) as never,
+      pollMs: 0,
+      now: () => ++clock,
+    });
+
+    // Two concurrent requests for different parameter sets stay independent; undeclared upstream (`raw`) stays private.
+    tracker.track({
+      requestId: "reqA",
+      batchId: "reqA",
+      runs: { raw: "r_raw_A", ingest: "r_ing_A" },
+      plan: ["raw", "ingest"],
+      readNodes: ["ingest"],
+      params: { as_of: "2026-03-01" },
+      refresh: false,
+    });
+    tracker.track({
+      requestId: "reqB",
+      batchId: "reqB",
+      runs: { ingest: "r_ing_B" },
+      plan: ["ingest"],
+      readNodes: ["ingest"],
+      params: { as_of: "2026-03-02" },
+      refresh: false,
+    });
+
+    // Undeclared upstream `raw` reports progress: MUST NOT leak into nodeProgress or trigger an update.
+    const countBeforeRaw = updates.length;
+    emit({ type: "run", run: { id: "r_raw_A", node: "raw", status: "running", attempt: 1, error: null } });
+    emit({
+      type: "run_progress",
+      run_id: "r_raw_A",
+      node: "raw",
+      attempt: 1,
+      progress: { completed: 50, total: 100, unit: "files", phase: "Secret", attempt: 1, seq: 1, updated_at: 100 },
+    });
+    expect(updates[updates.length - 1].nodeProgress).toEqual({});
+    expect(updates.length).toBe(countBeforeRaw + 1); // only the status transition, not raw's progress
+
+    // Authorized `ingest` in reqA and reqB report independent progress (known total + unknown total).
+    emit({ type: "run", run: { id: "r_ing_A", node: "ingest", status: "running", attempt: 1, error: null } });
+    emit({
+      type: "run_progress",
+      run_id: "r_ing_A",
+      node: "ingest",
+      attempt: 1,
+      progress: { completed: 320, total: 500, unit: "files", phase: "Parsing", attempt: 1, seq: 2, updated_at: 101 },
+    });
+    emit({ type: "run", run: { id: "r_ing_B", node: "ingest", status: "running", attempt: 1, error: null } });
+    emit({
+      type: "run_progress",
+      run_id: "r_ing_B",
+      node: "ingest",
+      attempt: 1,
+      progress: { completed: 12, total: null, unit: "pages", phase: "Streaming", attempt: 1, seq: 1, updated_at: 102 },
+    });
+
+    const latestA = [...updates].reverse().find((u) => u.id === "reqA")!;
+    const latestB = [...updates].reverse().find((u) => u.id === "reqB")!;
+    expect(latestA.nodeProgress).toEqual({
+      ingest: { completed: 320, total: 500, unit: "files", phase: "Parsing", attempt: 1, updatedAt: 101000 },
+    });
+    expect(latestB.nodeProgress).toEqual({
+      ingest: { completed: 12, total: null, unit: "pages", phase: "Streaming", attempt: 1, updatedAt: 102000 },
+    });
+
+    // Out-of-order lower seq for same attempt is ignored.
+    emit({
+      type: "run_progress",
+      run_id: "r_ing_A",
+      node: "ingest",
+      attempt: 1,
+      progress: { completed: 100, total: 500, unit: "files", phase: "Parsing", attempt: 1, seq: 1, updated_at: 100 },
+    });
+    expect([...updates].reverse().find((u) => u.id === "reqA")!.nodeProgress.ingest.completed).toBe(320);
+
+    // Retry on reqA: attempt 1 fails -> queued for attempt 2 clears stale 320 count; late attempt 1 event is ignored.
+    emit({ type: "run", run: { id: "r_ing_A", node: "ingest", status: "queued", attempt: 2, progress: null, error: null } });
+    expect([...updates].reverse().find((u) => u.id === "reqA")!.nodeProgress).toEqual({});
+    emit({
+      type: "run_progress",
+      run_id: "r_ing_A",
+      node: "ingest",
+      attempt: 1,
+      progress: { completed: 499, total: 500, unit: "files", phase: "Stale", attempt: 1, seq: 99, updated_at: 200 },
+    });
+    expect([...updates].reverse().find((u) => u.id === "reqA")!.nodeProgress).toEqual({});
+
+    // Reconnect (`hello`): reqA is now running attempt 2 with 40/500; reqB is preserved at 25 pages.
+    fetchedRows = {
+      reqA: [
+        { id: "r_raw_A", node: "raw", status: "success", error: null },
+        {
+          id: "r_ing_A",
+          node: "ingest",
+          status: "running",
+          attempt: 2,
+          progress: { completed: 40, total: 500, unit: "files", phase: "Retry", attempt: 2, seq: 1, updated_at: 150 },
+          error: null,
+        },
+      ],
+      reqB: [
+        {
+          id: "r_ing_B",
+          node: "ingest",
+          status: "running",
+          attempt: 1,
+          progress: { completed: 25, total: null, unit: "pages", phase: "Streaming", attempt: 1, seq: 3, updated_at: 155 },
+          error: null,
+        },
+      ],
+    };
+    emit({ type: "hello" });
+    await vi.waitFor(() => {
+      const a = [...updates].reverse().find((u) => u.id === "reqA")!;
+      const b = [...updates].reverse().find((u) => u.id === "reqB")!;
+      expect(a.nodeProgress.ingest?.completed).toBe(40);
+      expect(a.nodeProgress.ingest?.attempt).toBe(2);
+      expect(b.nodeProgress.ingest?.completed).toBe(25);
+    });
+
+    // Cancellation on reqB clears progress and ignores any late progress events.
+    emit({ type: "run", run: { id: "r_ing_B", node: "ingest", status: "failed", error: "cancelled" } });
+    emit({
+      type: "run_progress",
+      run_id: "r_ing_B",
+      node: "ingest",
+      attempt: 1,
+      progress: { completed: 99, total: null, unit: "pages", phase: "Late", attempt: 1, seq: 10, updated_at: 300 },
+    });
+    const doneB = [...updates].reverse().find((u) => u.id === "reqB")!;
+    expect(doneB.status).toBe("cancelled");
+    expect(doneB.nodeProgress).toEqual({});
+
+    // Completion on reqA clears progress and ignores late events.
+    emit({ type: "run", run: { id: "r_ing_A", node: "ingest", status: "success", error: null } });
+    emit({
+      type: "run_progress",
+      run_id: "r_ing_A",
+      node: "ingest",
+      attempt: 2,
+      progress: { completed: 500, total: 500, unit: "files", phase: "Late", attempt: 2, seq: 10, updated_at: 301 },
+    });
+    const doneA = [...updates].reverse().find((u) => u.id === "reqA")!;
+    expect(doneA.status).toBe("succeeded");
+    expect(doneA.nodeProgress).toEqual({});
+    tracker.stop();
+  });
+
   it("tells the frame when the session changes, once per change", () => {
     const sent: unknown[] = [];
     const frame = { contentWindow: { postMessage: (m: unknown) => sent.push(m) } } as unknown as HTMLIFrameElement;
