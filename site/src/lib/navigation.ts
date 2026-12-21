@@ -8,6 +8,7 @@ export const products = {
 
 export const examples = {
   "climate-warming": "Global climate warming",
+  "nyc-taxi": "NYC taxi geo explorer",
   markets: "Market volatility monitor",
   operations: "Operations dashboard",
   review: "AI document review",
@@ -30,6 +31,7 @@ export const menus: Menu[] = [
     links: [
       ["All examples", "/examples/"],
       ["Live climate demo", "/demos/climate-warming/"],
+      ["Live NYC taxi demo", "/demos/nyc-taxi/"],
       ...Object.entries(examples).map(([slug, name]): [string, string] => [name, `/examples/${slug}/`]),
     ],
   },
