@@ -41,6 +41,7 @@ from typing import Any, Callable
 from urllib.parse import urlsplit, urlunsplit
 
 from .runners import files_hash
+from .terminal import is_terminal
 
 LOG_EVERY_S = 1.0  # how often buffered log text goes to the hub
 HEARTBEAT_S = 10.0  # at most this long between two calls while a run is held
@@ -215,7 +216,7 @@ class DesktopRunner:
         self.http.headers["X-Exuvia-Runner"] = self.name
         self.where = self.http.where
         self.approvals = Approvals(self.folder)
-        self.interactive = sys.stdin.isatty() and sys.stdout.isatty() if interactive is None else interactive
+        self.interactive = is_terminal(sys.stdin) and is_terminal(sys.stdout) if interactive is None else interactive
         self.out = log
         self.confirm = confirm
         (self.folder / "work").mkdir(parents=True, exist_ok=True)

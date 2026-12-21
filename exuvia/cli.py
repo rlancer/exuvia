@@ -711,10 +711,14 @@ def main() -> None:
 
 def _safe_stdio() -> None:
     """Keep CLI output from crashing with UnicodeEncodeError when stdout or
-    stderr uses a legacy non-UTF-8 code page (e.g. piped Windows cp1252; #559)."""
+    stderr uses a legacy non-UTF-8 code page (e.g. piped Windows cp1252; #559).
+    A pipe there is opened with errors='surrogateescape', not 'strict', and
+    that fails on a character the code page lacks all the same."""
     for stream in (sys.stdout, sys.stderr):
         reconfigure = getattr(stream, "reconfigure", None)
-        if callable(reconfigure) and getattr(stream, "errors", None) == "strict":
+        encoding = (getattr(stream, "encoding", None) or "").lower().replace("-", "").replace("_", "")
+        if (callable(reconfigure) and not encoding.startswith("utf")
+                and getattr(stream, "errors", None) in ("strict", "surrogateescape")):
             try:
                 reconfigure(errors="replace")
             except (OSError, ValueError):

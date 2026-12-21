@@ -36,6 +36,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+from .terminal import is_terminal
+
 ORIGIN = "cli"
 
 
@@ -84,7 +86,7 @@ def read_value(args: argparse.Namespace, stdin: Any = None) -> str:
             raise SystemExit(f"{path} is not a text file: put a binary key in as base64 text") from e
     if args.stdin:
         return stdin.read()
-    if not stdin.isatty():
+    if not is_terminal(stdin):
         raise SystemExit(
             "no terminal to type the value in: run this in your own terminal, or pass --from-file PATH "
             "or --stdin. Never put the value on the command line."
