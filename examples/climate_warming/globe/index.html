@@ -55,14 +55,15 @@
     .maplibregl-popup-content {
       background: #141923 !important; color: var(--text) !important;
       border: 1px solid var(--line); border-radius: 8px !important;
-      padding: 10px 12px !important; font: 12px/1.45 var(--sans);
-      min-width: 215px;
+      padding: 10px 14px !important; font: 12px/1.45 var(--sans);
+      min-width: 260px; max-width: 380px; width: max-content;
     }
     .maplibregl-popup-tip { border-top-color: #141923 !important; }
     .pop-title { font-weight: 600; font-size: 13px; margin-bottom: 2px; }
     .pop-meta { font-size: 11px; color: var(--muted); margin-bottom: 6px; }
-    .pop-grid { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; }
-    .pop-grid strong { font-family: var(--mono); }
+    .pop-grid { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; }
+    .pop-grid span { color: var(--muted); white-space: nowrap; }
+    .pop-grid strong { font-family: var(--mono); text-align: right; white-space: nowrap; }
     .hot { color: #ff7b61; }
   </style>
 </head>
@@ -94,30 +95,26 @@
       <button id="bboxBtn">Query viewport (ST_Intersects)</button>
     </div>
 
-    <div class="row">
-      <label>
-        Metric
-        <select id="metric">
-          <option value="warming_c_decade">Warming (°C / decade)</option>
-          <option value="recent_anomaly_c">Recent 5-yr anomaly (°C)</option>
-          <option value="winter_warming_c_decade">Winter warming (°C / dec)</option>
-          <option value="summer_warming_c_decade">Summer warming (°C / dec)</option>
-          <option value="avg_hot_days_35c">Hot days ≥35°C (live S3)</option>
-        </select>
-      </label>
-      <label>
-        Display
-        <div class="btns nowrap">
-          <button id="globeToggle" class="on" type="button">3D Globe</button>
-          <button id="stationsToggle" class="on" type="button">Stations</button>
-        </div>
-      </label>
+    <label>
+      Metric
+      <select id="metric">
+        <option value="warming_c_decade">Warming (°C / decade)</option>
+        <option value="recent_anomaly_c">Recent 5-yr anomaly (°C)</option>
+        <option value="winter_warming_c_decade">Winter warming (°C / dec)</option>
+        <option value="summer_warming_c_decade">Summer warming (°C / dec)</option>
+        <option value="avg_hot_days_35c">Hot days ≥35°C (live S3)</option>
+      </select>
+    </label>
+
+    <div class="btns nowrap">
+      <button id="globeToggle" class="on" type="button">3D Globe</button>
+      <button id="stationsToggle" class="on" type="button">Stations</button>
     </div>
 
     <div class="legend">
-      <span id="legendMin">-0.2°/dec</span>
+      <span id="legendMin">-0.15°/dec</span>
       <div id="legendRamp" class="ramp"></div>
-      <span id="legendMax">+0.55°/dec</span>
+      <span id="legendMax">+0.50°/dec</span>
     </div>
 
     <div id="status" class="status">Start Exuvia with CORS enabled:
@@ -151,7 +148,7 @@ Then click "Load GeoJSON layers".</div>
       }
     });
 
-    const popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false });
+    const popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, maxWidth: "380px" });
     const statusEl = document.getElementById("status");
     const setStatus = (msg, err = false) => {
       statusEl.textContent = msg;
@@ -236,6 +233,10 @@ Then click "Load GeoJSON layers".</div>
     }
 
     function stationColorExpr(metric) {
+      if (metric === "avg_hot_days_35c") {
+        // Daily hot-day counts are aggregated at country level; keep station pins neutral.
+        return "rgba(255, 244, 224, 0.8)";
+      }
       const field =
         metric === "recent_anomaly_c"
           ? "recent_anomaly_c"
@@ -322,6 +323,10 @@ Then click "Load GeoJSON layers".</div>
           paint: { "line-color": "rgba(255,255,255,0.22)", "line-width": 0.75 },
         });
         map.on("mousemove", "countries-fill", (e) => {
+          if (showStations && map.getLayer("stations-dots")) {
+            const overStation = map.queryRenderedFeatures(e.point, { layers: ["stations-dots"] });
+            if (overStation.length) return;
+          }
           map.getCanvas().style.cursor = "pointer";
           const p = e.features?.[0]?.properties;
           if (!p) return;
@@ -330,7 +335,7 @@ Then click "Load GeoJSON layers".</div>
             .setLngLat(e.lngLat)
             .setHTML(`
               <div class="pop-title">${p.country}</div>
-              <div class="pop-meta">${p.continent} · ${stns ? `${stns} stations` : "No 40-yr stations"}</div>
+              <div class="pop-meta">${p.continent} · ${stns ? `${stns} stations` : "No qualifying stations"}</div>
               ${stns ? `
                 <div class="pop-grid">
                   <span>Warming rate</span><strong class="hot">${fmtRate(p.warming_c_decade)}</strong>
@@ -379,6 +384,10 @@ Then click "Load GeoJSON layers".</div>
             `)
             .addTo(map);
         });
+        map.on("mouseleave", "stations-dots", () => {
+          map.getCanvas().style.cursor = "";
+          popup.remove();
+        });
       }
       updateStyling();
     }
@@ -407,12 +416,35 @@ Then click "Load GeoJSON layers".</div>
       }
     }
 
+    function viewportEnvelopePredicate(bounds) {
+      const rawW = bounds.getWest();
+      const rawE = bounds.getEast();
+      const minLat = Math.max(-85, Math.min(85, bounds.getSouth())).toFixed(3);
+      const maxLat = Math.max(-85, Math.min(85, bounds.getNorth())).toFixed(3);
+      if (rawE - rawW >= 360) {
+        return {
+          where: `ST_Intersects(geom, ST_MakeEnvelope(-180, ${minLat}, 180, ${maxLat}))`,
+          label: `[-180, ${minLat}, 180, ${maxLat}]`,
+        };
+      }
+      // Wrap antimeridian-crossing viewports (e.g. Pacific / zoomed-out globe) into two WGS84 envelopes.
+      const norm = (lon) => ((((lon + 180) % 360) + 360) % 360) - 180;
+      const w = norm(rawW);
+      const e = norm(rawE);
+      if (w <= e) {
+        return {
+          where: `ST_Intersects(geom, ST_MakeEnvelope(${w.toFixed(3)}, ${minLat}, ${e.toFixed(3)}, ${maxLat}))`,
+          label: `[${w.toFixed(3)}, ${minLat}, ${e.toFixed(3)}, ${maxLat}]`,
+        };
+      }
+      return {
+        where: `(ST_Intersects(geom, ST_MakeEnvelope(${w.toFixed(3)}, ${minLat}, 180, ${maxLat})) OR ST_Intersects(geom, ST_MakeEnvelope(-180, ${minLat}, ${e.toFixed(3)}, ${maxLat})))`,
+        label: `[${w.toFixed(3)}..180 ∪ -180..${e.toFixed(3)}, ${minLat}..${maxLat}]`,
+      };
+    }
+
     async function queryViewport() {
-      const b = map.getBounds();
-      const minLon = Math.max(-180, Math.min(180, b.getWest())).toFixed(3);
-      const maxLon = Math.max(-180, Math.min(180, b.getEast())).toFixed(3);
-      const minLat = Math.max(-85, Math.min(85, b.getSouth())).toFixed(3);
-      const maxLat = Math.max(-85, Math.min(85, b.getNorth())).toFixed(3);
+      const { where, label } = viewportEnvelopePredicate(map.getBounds());
       const { project, isDataApi } = apiConfig();
       const tbl = isDataApi ? `"${project}".country_warming` : "country_warming";
       const sql = `
@@ -420,10 +452,10 @@ Then click "Load GeoJSON layers".</div>
                warming_c_decade, winter_warming_c_decade, summer_warming_c_decade,
                recent_anomaly_c, avg_hot_days_35c, focus_year, geom
         FROM ${tbl}
-        WHERE ST_Intersects(geom, ST_MakeEnvelope(${minLon}, ${minLat}, ${maxLon}, ${maxLat}))
+        WHERE ${where}
         ORDER BY warming_c_decade DESC NULLS LAST
       `.trim();
-      setStatus(`Running live DuckDB ST_Intersects viewport query…\nEnvelope: [${minLon}, ${minLat}, ${maxLon}, ${maxLat}]`);
+      setStatus(`Running live DuckDB ST_Intersects viewport query…\nEnvelope: ${label}`);
       try {
         const t0 = performance.now();
         const { fc } = await queryGeoJSON(sql);
@@ -432,11 +464,13 @@ Then click "Load GeoJSON layers".</div>
         map.getSource("countries").setData(lastCountries);
         updateStyling();
         const withTrend = fc.features.filter((f) => f.properties?.warming_c_decade != null);
-        const top = withTrend[0]?.properties;
+        const top =
+          withTrend.find((f) => Number(f.properties?.station_count || 0) >= 3)?.properties ??
+          withTrend[0]?.properties;
         const ms = Math.round(performance.now() - t0);
         setStatus(
-          `ST_Intersects matched ${fc.features.length} countries (${withTrend.length} with 40-yr trends) in ${ms} ms` +
-            (top ? `\nFastest in frame: ${top.country} (${fmtRate(top.warming_c_decade)})` : ""),
+          `ST_Intersects matched ${fc.features.length} countries (${withTrend.length} with warming trends) in ${ms} ms` +
+            (top ? `\nFastest in frame: ${top.country} (${fmtRate(top.warming_c_decade)}, ${top.station_count} stns)` : ""),
         );
       } catch (err) {
         setStatus(`Viewport spatial query failed:\n${err.message}`, true);

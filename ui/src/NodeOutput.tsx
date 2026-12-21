@@ -1116,7 +1116,13 @@ export function NodeChart({
       const cols = d.columns.map((c) => c.name);
       const values = d.rows.map((r) => Object.fromEntries(r.map((v, i) => [cols[i], v])));
       // The chart is drawn on a canvas: it takes the theme's colours as they are now.
-      const [label, rule, strong, ...series] = themeColors(ref.current!, ["--color-text-secondary", "--color-border", "--color-border-emphasized", ...SERIES]);
+      const [primary, label, rule, strong, ...series] = themeColors(ref.current!, [
+        "--color-text-primary",
+        "--color-text-secondary",
+        "--color-border",
+        "--color-border-emphasized",
+        ...SERIES,
+      ]);
       // Linked to a table: a selection on the chart picks the rows it shows.
       const brush = linked ? chartBrush(chart) : null;
       const spec = {
@@ -1134,6 +1140,8 @@ export function NodeChart({
           background: "transparent",
           font: getComputedStyle(ref.current!).fontFamily || "sans-serif",
           view: { stroke: null },
+          title: { color: primary, subtitleColor: label },
+          header: { labelColor: label, titleColor: label },
           axis: { labelColor: label, titleColor: label, gridColor: rule, domainColor: strong, tickColor: strong },
           legend: { labelColor: label, titleColor: label },
           range: { category: series },

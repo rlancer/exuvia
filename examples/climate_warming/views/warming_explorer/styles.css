@@ -1,7 +1,7 @@
 .climate-app {
   max-width: 1280px;
   margin: 0 auto;
-  padding: 12px 18px 20px;
+  padding: 12px 18px 52px;
   display: grid;
   gap: 10px;
 }
@@ -223,7 +223,7 @@ h3 {
 
 .tooltip {
   position: absolute;
-  top: 10px;
+  bottom: 10px;
   left: 10px;
   background: var(--panel);
   border: 1px solid var(--line);
@@ -233,6 +233,13 @@ h3 {
   pointer-events: none;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
   z-index: 4;
+}
+
+.tooltip.top-right {
+  bottom: auto;
+  left: auto;
+  top: 10px;
+  right: 10px;
 }
 
 .tt-title {
@@ -473,5 +480,15 @@ table.rank tbody tr:hover {
   }
   .grid {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 600px) {
+  .tooltip {
+    display: none;
+  }
+  .stripes-meta {
+    flex-wrap: wrap;
+    gap: 4px;
   }
 }

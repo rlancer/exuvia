@@ -2,7 +2,7 @@
 -- across Global (cosine-latitude area-weighted), every continent, and every country.
 -- key: scope, year
 -- params: baseline_start, baseline_end
--- chart: {"title": "Global Land Warming Stripes (1950-present, anomaly vs baseline)", "transform": [{"filter": "datum.scope == 'GLOBAL'"}], "mark": {"type": "bar", "width": {"band": 1}}, "encoding": {"x": {"field": "year", "type": "ordinal", "title": "Year", "axis": {"labelAngle": 0, "values": [1950, 1960, 1970, 1980, 1990, 2000, 2010, 2020, 2025]}}, "y": {"field": "anomaly_c", "type": "quantitative", "title": "Temperature Anomaly (°C)"}, "color": {"field": "anomaly_c", "type": "quantitative", "title": "Anomaly (°C)", "scale": {"scheme": "redblue", "reverse": true, "domain": [-1.2, 1.8]}}, "tooltip": [{"field": "year"}, {"field": "anomaly_c", "format": "+.2f", "title": "Anomaly (°C)"}, {"field": "station_count", "title": "Stations"}]}}
+-- chart: {"title": "Global Land Warming Stripes (1950–present)", "transform": [{"filter": "datum.scope == 'GLOBAL'"}], "mark": {"type": "bar", "width": {"band": 1}}, "encoding": {"x": {"field": "year", "type": "ordinal", "title": "Year", "axis": {"labelAngle": 0, "values": [1950, 1960, 1970, 1980, 1990, 2000, 2010, 2020]}}, "y": {"field": "anomaly_c", "type": "quantitative", "title": "Temperature Anomaly (°C)"}, "color": {"field": "anomaly_c", "type": "quantitative", "title": "Anomaly (°C)", "scale": {"scheme": "redblue", "reverse": true, "domain": [-1.2, 1.8]}}, "tooltip": [{"field": "year"}, {"field": "anomaly_c", "format": "+.2f", "title": "Anomaly (°C)"}, {"field": "station_count", "title": "Stations"}]}}
 with station_country as (
     select
         s.station_id,
@@ -52,9 +52,16 @@ baselines as (
         month,
         avg(temp_c) as base_c
     from monthly
-    where year between cast($baseline_start as integer) and cast($baseline_end as integer)
+    where year between least(cast($baseline_start as integer), cast($baseline_end as integer))
+                   and greatest(cast($baseline_start as integer), cast($baseline_end as integer))
     group by 1, 2
-    having count(*) >= 8
+    having count(*) >= greatest(
+        8,
+        least(
+            15,
+            (abs(cast($baseline_end as integer) - cast($baseline_start as integer)) + 1) // 2
+        )
+    )
 ),
 station_year as (
     select

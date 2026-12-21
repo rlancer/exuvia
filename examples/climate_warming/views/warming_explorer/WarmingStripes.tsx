@@ -12,6 +12,7 @@ export interface StripeRow {
 interface Props {
   series: StripeRow[];
   title: string;
+  baselineLabel: string;
 }
 
 const STRIPE_STOPS: [number, [number, number, number]][] = [
@@ -42,7 +43,7 @@ function stripeColor(anom: number): string {
   return "rgb(103,0,13)";
 }
 
-export function WarmingStripes({ series, title }: Props) {
+export function WarmingStripes({ series, title, baselineLabel }: Props) {
   const [hovered, setHovered] = useState<StripeRow | null>(null);
 
   const sorted = useMemo(
@@ -131,7 +132,7 @@ export function WarmingStripes({ series, title }: Props) {
           </strong>{" "}
           vs. baseline ({active.station_count.toLocaleString()} stations)
         </span>
-        <span>0.0°C = 1961–1990 normal</span>
+        <span>0.0°C = {baselineLabel} normal</span>
       </div>
 
       <svg viewBox={`0 0 ${svgW} ${svgH}`} className="anom-svg" role="img" aria-label={`Annual temperature anomaly chart for ${title}`}>

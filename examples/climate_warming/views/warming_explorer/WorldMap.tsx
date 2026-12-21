@@ -37,6 +37,7 @@ export interface CountryRow {
 export interface StationRow {
   station_id: string;
   station_name: string;
+  iso_a3?: string | null;
   lat: number;
   lon: number;
   elevation_m: number | null;
@@ -60,6 +61,8 @@ interface Props {
   continent: string;
   showStations: boolean;
   selectedIso: string | null;
+  minYears: number;
+  dark: boolean;
   onSelectCountry: (iso: string | null) => void;
   formatMetric: (metric: MetricKey, value: number | null) => string;
 }
@@ -174,6 +177,8 @@ export function WorldMap({
   continent,
   showStations,
   selectedIso,
+  minYears,
+  dark,
   onSelectCountry,
   formatMetric,
 }: Props) {
@@ -245,24 +250,34 @@ export function WorldMap({
     for (let i = 0; i < inBox.length; i += step) {
       const s = inBox[i];
       const [x, y] = project(s.lon, s.lat);
-      const val =
-        metric === "recent_anomaly_c"
-          ? s.recent_anomaly_c
-          : metric === "winter_warming_c_decade"
-            ? s.winter_slope_c_decade
-            : metric === "summer_warming_c_decade"
-              ? s.summer_slope_c_decade
-              : s.slope_c_decade;
-      out.push({ s, x, y, fill: climateColor(metric === "avg_hot_days_35c" ? "warming_c_decade" : metric, val) });
+      if (metric === "avg_hot_days_35c") {
+        // Daily hot-day counts are country-level; use neutral markers so Arctic stations
+        // do not appear hot-colored over 0-day polar polygons.
+        out.push({ s, x, y, fill: dark ? "rgba(255, 244, 224, 0.82)" : "rgba(30, 41, 59, 0.72)" });
+      } else {
+        const val =
+          metric === "recent_anomaly_c"
+            ? s.recent_anomaly_c
+            : metric === "winter_warming_c_decade"
+              ? s.winter_slope_c_decade
+              : metric === "summer_warming_c_decade"
+                ? s.summer_slope_c_decade
+                : s.slope_c_decade;
+        out.push({ s, x, y, fill: climateColor(metric, val) });
+      }
     }
     return out;
-  }, [showStations, stations, bounds, project, metric]);
+  }, [showStations, stations, bounds, project, metric, dark]);
 
   const [legMin, legMax] = legendBounds(metric);
 
   // Graticule lines for Equator and Arctic Circle (66.5N) to highlight polar amplification.
   const [, eqY] = project(0, 0);
   const [, arcticY] = project(0, 66.5);
+
+  const selectedStroke = dark ? "#ffffff" : "#111827";
+  const hoveredStroke = dark ? "#ffd166" : "#b45309";
+  const tooltipPos = continent === "South America" || continent === "Oceania" ? "tooltip top-right" : "tooltip";
 
   return (
     <div className="map-shell">
@@ -277,20 +292,10 @@ export function WorldMap({
       >
         <g pointerEvents="none" opacity={0.35}>
           {eqY > 8 && eqY < HEIGHT - 8 && (
-            <>
-              <line x1={0} x2={WIDTH} y1={eqY} y2={eqY} stroke="var(--line)" strokeDasharray="3 4" />
-              <text x={8} y={eqY - 3} fontSize="9" fill="var(--muted)" fontFamily="var(--mono)">
-                Equator
-              </text>
-            </>
+            <line x1={0} x2={WIDTH} y1={eqY} y2={eqY} stroke="var(--line)" strokeDasharray="3 4" />
           )}
           {arcticY > 10 && arcticY < HEIGHT - 8 && (
-            <>
-              <line x1={0} x2={WIDTH} y1={arcticY} y2={arcticY} stroke="#d6604d" strokeDasharray="4 4" opacity={0.65} />
-              <text x={WIDTH - 8} y={arcticY - 4} fontSize="9" textAnchor="end" fill="#d6604d" fontFamily="var(--mono)">
-                Arctic Circle 66.5°N
-              </text>
-            </>
+            <line x1={0} x2={WIDTH} y1={arcticY} y2={arcticY} stroke="#d6604d" strokeDasharray="4 4" opacity={0.65} />
           )}
         </g>
 
@@ -310,8 +315,8 @@ export function WorldMap({
                 d={d}
                 fill={fill}
                 fillOpacity={inFilter ? (isSelected || isHovered ? 0.98 : 0.88) : 0.35}
-                stroke={isSelected ? "#ffffff" : isHovered ? "#ffd166" : "var(--bg)"}
-                strokeWidth={isSelected ? 1.6 : isHovered ? 1.0 : 0.45}
+                stroke={isSelected ? selectedStroke : isHovered ? hoveredStroke : "var(--bg)"}
+                strokeWidth={isSelected ? 1.8 : isHovered ? 1.15 : 0.45}
                 className="country-poly"
                 onMouseEnter={() => {
                   setHoveredStation(null);
@@ -338,7 +343,7 @@ export function WorldMap({
                 cy={y}
                 r={continent === "World" ? 1.8 : 2.8}
                 fill={fill}
-                stroke="rgba(0,0,0,0.55)"
+                stroke={dark ? "rgba(0,0,0,0.55)" : "rgba(255,255,255,0.65)"}
                 strokeWidth={0.45}
                 opacity={0.9}
                 className="station-dot"
@@ -349,14 +354,51 @@ export function WorldMap({
                 onMouseLeave={() =>
                   setHoveredStation((cur) => (cur?.station_id === s.station_id ? null : cur))
                 }
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (s.iso_a3) onSelectCountry(s.iso_a3 === selectedIso ? null : s.iso_a3);
+                }}
               />
             ))}
           </g>
         )}
+
+        <g pointerEvents="none">
+          {eqY > 8 && eqY < HEIGHT - 8 && (
+            <text
+              x={8}
+              y={eqY - 3}
+              fontSize="9"
+              fill="var(--muted)"
+              stroke="var(--panel-2)"
+              strokeWidth={3}
+              paintOrder="stroke"
+              fontFamily="var(--mono)"
+              opacity={0.85}
+            >
+              Equator
+            </text>
+          )}
+          {arcticY > 12 && arcticY < HEIGHT - 8 && (
+            <text
+              x={8}
+              y={arcticY - 4}
+              fontSize="9"
+              fill={dark ? "#f59e8d" : "#b93822"}
+              stroke="var(--panel-2)"
+              strokeWidth={3}
+              paintOrder="stroke"
+              fontFamily="var(--mono)"
+              opacity={0.95}
+            >
+              Arctic Circle 66.5°N
+            </text>
+          )}
+        </g>
       </svg>
 
       {hoveredStation && (
-        <div className="tooltip">
+        <div className={tooltipPos}>
           <div className="tt-title">{hoveredStation.station_name}</div>
           <div className="tt-sub">
             {hoveredStation.station_id} · {hoveredStation.lat.toFixed(2)}°, {hoveredStation.lon.toFixed(2)}° ·{" "}
@@ -382,13 +424,13 @@ export function WorldMap({
       )}
 
       {!hoveredStation && hoveredCountry && (
-        <div className="tooltip">
+        <div className={tooltipPos}>
           <div className="tt-title">{hoveredCountry.country}</div>
           <div className="tt-sub">
             {hoveredCountry.continent} ·{" "}
             {hoveredCountry.station_count
               ? `${hoveredCountry.station_count} continuous stations`
-              : "No 40-yr station coverage"}
+              : `No ${minYears}-yr station coverage`}
           </div>
           {hoveredCountry.station_count > 0 && (
             <div className="tt-grid">
