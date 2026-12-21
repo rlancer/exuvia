@@ -539,9 +539,11 @@ class DeclarativeCatalogConnector(attach.Connector):
             for t in manifest.get("tables") or ()
             if sql is None or _sql_references_table(sql, t["schema"], t["name"])
         ]
+        from .outputs import sql_needs_spatial
+
         needs_spatial = any(t["format"] == "geojson" for t in referenced_tables) or any(
             tmpl["format"] == "geojson" for tmpl in manifest.get("templates") or ()
-        ) or bool(sql and re.search(r"(?<![a-z0-9_])st_[a-z0-9_]+\s*\(", sql, re.I))
+        ) or bool(sql and sql_needs_spatial(sql))
         if needs_spatial and "spatial" not in ext_names:
             exts.append({"name": "spatial"})
         for ext in exts:

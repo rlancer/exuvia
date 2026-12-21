@@ -54,13 +54,28 @@ _FORBIDDEN_FUNCTIONS = frozenset({
     "shapefile_meta",
 })
 
-_SPATIAL_SQL = re.compile(r"(?<![a-z0-9_])st_[a-z0-9_]+\s*\(", re.I)
-
-
 def sql_needs_spatial(sql: str) -> bool:
     """Whether ``sql`` invokes a DuckDB spatial ``ST_*`` function and needs the
     sandboxed ``spatial`` extension loaded on the query connection."""
-    return bool(sql and _SPATIAL_SQL.search(sql))
+    if not sql or "st_" not in sql.lower():
+        return False
+    import duckdb
+
+    try:
+        tokens = duckdb.tokenize(sql)
+    except duckdb.Error:
+        return False
+    ident_kinds = (duckdb.token_type.identifier, duckdb.token_type.keyword)
+    for i, (pos, kind) in enumerate(tokens):
+        if kind not in ident_kinds:
+            continue
+        stop = tokens[i + 1][0] if i + 1 < len(tokens) else len(sql)
+        raw = sql[pos:stop].strip()
+        if len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"':
+            raw = raw[1:-1].replace('""', '"')
+        if raw.lower().startswith("st_") and len(raw) > 3:
+            return True
+    return False
 
 
 def outputs_db(
