@@ -163,6 +163,13 @@ const PAGES: PageSpec[] = [
     summary: "Your own interface over node outputs, written as front-end code: React and TypeScript files, sandboxed and read-only, with links into the project, actions it can ask for, and the agent checking how it renders.",
   },
   {
+    slug: "publish-views",
+    group: "Building apps",
+    source: { heading: "Static / edge publishing for views" },
+    title: "Static / edge publishing",
+    summary: "Pre-bundle an unmodified view and its content-addressed data into a static/edge directory (or Node 22 Cloud Run target), with data-only refreshes and DuckDB-WASM or origin fallback for dynamic SQL.",
+  },
+  {
     slug: "live-nodes",
     group: "Building apps",
     source: { heading: "Live nodes: current data when a view opens" },

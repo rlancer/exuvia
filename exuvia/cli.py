@@ -6,6 +6,7 @@
     exuvia run [dir] [node...]   run nodes headlessly (CI / cron friendly);
                                  --param as_of=2026-03-02 replays a parameter set
     exuvia status [dir]          print node freshness
+    exuvia publish-view [dir] <view> --out <dir>  build a static/edge bundle for a view
     exuvia mcp [dir | --url URL] the agent's tools for MCP clients (Claude Code, Cursor, ...)
     exuvia tool [name] [--url URL] the same tools from a terminal, one call per command (no MCP needed)
     exuvia setup antigravity --url URL  configure Antigravity (local MCP config, or --cloud repo skill)
@@ -313,6 +314,67 @@ def cmd_status(args: argparse.Namespace) -> None:
         print(f"{s['state']:>8}  {name}" + (f"  ({s['reason']})" if s.get("reason") else ""))
 
 
+def _cli_param_sets(specs: list[str] | None) -> list[dict[str, str]]:
+    """``--param-set a=1,b=2`` (repeatable) -> list of parameter dicts."""
+    out: list[dict[str, str]] = []
+    for raw in specs or []:
+        row: dict[str, str] = {}
+        for item in raw.split(","):
+            item = item.strip()
+            if not item:
+                continue
+            key, sep, value = item.partition("=")
+            if not sep or not key.strip():
+                raise SystemExit(f"--param-set expects k=v[,k2=v2...], got {raw!r}")
+            row[key.strip()] = value.strip()
+        if row:
+            out.append(row)
+    return out
+
+
+def cmd_publish_view(args: argparse.Namespace) -> None:
+    from .view_publish import PublishViewError, publish_view
+
+    root = Path(args.dir).resolve()
+    _load_dotenv(root)
+    out = Path(args.out).resolve() if args.out else (root / "dist" / args.view)
+    try:
+        res = publish_view(
+            root,
+            args.view,
+            out,
+            data_only=args.data_only,
+            server=args.server,
+            query_mode=args.query_mode,
+            origin_url=args.origin_url,
+            duckdb_url=args.duckdb_url,
+            table_format=args.table_format,
+            inline_limit=args.inline_limit,
+            params=_cli_params(args.param),
+            param_sets=_cli_param_sets(args.param_set),
+            all_params=args.all_params,
+            chrome=args.chrome,
+            precompress=args.precompress,
+        )
+    except PublishViewError as e:
+        if args.json:
+            _json_error(str(e))
+        raise SystemExit(str(e)) from e
+
+    if args.json:
+        print(json.dumps(res, indent=2))
+        return
+    mode_tag = "data-only refresh" if res["data_only"] else "published"
+    br_note = f", {res['cold_load_br_bytes'] / 1024:.1f} KiB Brotli" if res["cold_load_br_bytes"] is not None else ""
+    print(
+        f"{mode_tag} {res['view']} -> {res['out']} "
+        f"(query_mode={res['query_mode']}, format={res['format']}, "
+        f"{res['cold_load_requests']} cold-load reqs, {res['cold_load_raw_bytes'] / 1024:.1f} KiB raw{br_note})"
+    )
+    for w in res["warnings"]:
+        print(f"warning: {w}", file=sys.stderr)
+
+
 def cmd_mcp(args: argparse.Namespace) -> None:
     import os
 
@@ -598,6 +660,56 @@ def main() -> None:
     p.add_argument("--json", action="store_true", help="print it as JSON")
     p.add_argument("--param", action="append", metavar="NAME=VALUE", help="status for this parameter set")
     p.set_defaults(fn=cmd_status)
+
+    p = sub.add_parser(
+        "publish-view",
+        help="pre-bundle an unmodified view and its content-addressed data into a portable static/edge directory",
+    )
+    p.add_argument("dir", help="the project folder (e.g. . or examples/climate_warming)")
+    p.add_argument("view", help="the view's name under views/<name>/")
+    p.add_argument("-o", "--out", metavar="DIR", help="output directory (default: <project>/dist/<view>)")
+    p.add_argument(
+        "--data-only", action="store_true",
+        help="refresh content-addressed data artifacts and manifest without rebuilding JS",
+    )
+    p.add_argument(
+        "--server", action="store_true",
+        help="also emit a zero-dependency Node 22 static server (server.mjs + package.json) for Cloud Run --no-build",
+    )
+    p.add_argument(
+        "--query-mode", choices=["auto", "static", "duckdb-wasm", "origin", "hybrid"], default="auto",
+        help="how to handle dynamic useQuery(sql) calls (default: auto)",
+    )
+    p.add_argument(
+        "--origin-url", metavar="URL",
+        help="Exuvia origin URL for edge-cached GET /api/views/{name}/query fallback",
+    )
+    p.add_argument("--duckdb-url", metavar="URL", help="custom DuckDB-WASM ESM bundle URL")
+    p.add_argument(
+        "--format", dest="table_format", choices=["auto", "columnar", "arrow"], default="auto",
+        help="table artifact encoding: auto (compact columnar unless apache-arrow is imported), columnar or arrow",
+    )
+    p.add_argument(
+        "--inline-limit", type=int, default=16384, metavar="BYTES",
+        help="inline data artifacts at or below this byte size directly in index.html (default: 16384; 0 disables)",
+    )
+    p.add_argument("--param", action="append", metavar="NAME=VALUE", help="default parameter override, repeatable")
+    p.add_argument(
+        "--param-set", action="append", metavar="K=V[,K2=V2...]",
+        help="additional parameter combination to pre-export for useParams, repeatable",
+    )
+    p.add_argument(
+        "--all-params", action="store_true",
+        help="export every historical parameter combination stored for the view's read nodes",
+    )
+    p.add_argument(
+        "--chrome", choices=["minimal", "none"], default="minimal",
+        help="minimal floating theme/parameter pill (default) or none",
+    )
+    p.add_argument("--precompress", action="store_true", default=None, help="write .br and .gz sidecars")
+    p.add_argument("--no-precompress", dest="precompress", action="store_false", help="skip .br and .gz sidecars")
+    p.add_argument("--json", action="store_true", help="print a JSON summary")
+    p.set_defaults(fn=cmd_publish_view)
 
     p = sub.add_parser("mcp", help="serve a project's agent tools to MCP clients over stdio")
     p.add_argument("dir", nargs="?", help="project to open in this process (default: .)")

@@ -76,18 +76,65 @@ class PublishMixin:
 
     async def _publish_after(self, run_id: str, name: str, key: str) -> None:
         """After run ``run_id`` stored ``name``'s output: publish it, when the
-        node says where. The node's lock is held by the caller."""
+        node says where, and refresh any statically published views that read
+        this node (data-only refresh without rebuilding JS). The node's lock
+        is held by the caller."""
         node = self.graph.nodes[name]  # type: ignore[attr-defined]
-        if not node.publish:
+        if node.publish:
+            with self._publishing_one():
+                result = await asyncio.to_thread(self._publish_tries, name, key, run_id, False)
+            if not result["ok"]:
+                run = self.store.run(run_id)  # type: ignore[attr-defined]
+                if run is not None:
+                    self._notify_failure(  # type: ignore[attr-defined]
+                        run_id, run={**run, "status": "failed", "error": result["error"]}, event="publish.failed"
+                    )
+        readers = self.graph.readers(name)  # type: ignore[attr-defined]
+        for view_name in readers:
+            view = self.graph.views.get(view_name)  # type: ignore[attr-defined]
+            if not view or not view.publish:
+                continue
+            with self._publishing_one():
+                await asyncio.to_thread(self._refresh_published_view, view_name, view.publish, run_id)
+
+    def _refresh_published_view(self, view_name: str, cfg: dict[str, Any], run_id: str | None) -> None:
+        """Data-only refresh of a view's static publish directory after a read node finishes."""
+        from pathlib import Path
+        from .view_publish import DEFAULT_INLINE_LIMIT, PublishViewError, publish_view
+
+        out = cfg.get("out")
+        if not out:
             return
-        with self._publishing_one():
-            result = await asyncio.to_thread(self._publish_tries, name, key, run_id, False)
-        if not result["ok"]:
-            run = self.store.run(run_id)  # type: ignore[attr-defined]
-            if run is not None:
-                self._notify_failure(  # type: ignore[attr-defined]
-                    run_id, run={**run, "status": "failed", "error": result["error"]}, event="publish.failed"
+        out_path = Path(out)
+        if not out_path.is_absolute():
+            out_path = (self.project.root / out_path).resolve()  # type: ignore[attr-defined]
+        dist_dir = out_path / "dist" if (out_path / "dist" / "index.html").is_file() else out_path
+        if not (dist_dir / "index.html").is_file():
+            return  # Not yet built with `exuvia publish-view`; nothing to data-refresh.
+        try:
+            res = publish_view(
+                self,  # type: ignore[arg-type]
+                view_name,
+                out_path,
+                data_only=True,
+                server=bool(cfg.get("server")) or (out_path / "dist" / "index.html").is_file(),
+                query_mode=str(cfg.get("query_mode") or "auto"),
+                origin_url=cfg.get("origin_url"),
+                duckdb_url=cfg.get("duckdb_url"),
+                table_format=str(cfg.get("format") or "auto"),
+                inline_limit=int(cfg["inline_limit"]) if "inline_limit" in cfg else DEFAULT_INLINE_LIMIT,
+                param_sets=cfg.get("param_sets"),
+                all_params=bool(cfg.get("all_params", False)),
+                chrome=str(cfg.get("chrome") or "minimal"),
+            )
+            if run_id:
+                self.store.append_log(  # type: ignore[attr-defined]
+                    run_id,
+                    f"exuvia: refreshed published view {view_name} at {res['dist']} (data-only)\n",
                 )
+        except (PublishViewError, OSError, ValueError) as e:
+            if run_id:
+                self.store.append_log(run_id, f"exuvia: view publish refresh for {view_name} failed: {e}\n")  # type: ignore[attr-defined]
 
     async def publish_now(self, name: str, key: str, *, full: bool = False) -> dict[str, Any]:
         """Publish ``name``'s current output now (``POST /nodes/{name}/publish``),

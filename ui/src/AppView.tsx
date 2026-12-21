@@ -20,7 +20,8 @@ import { useAccess } from "./Access";
 import { appSearch, appUrl, paramsOf, projectRoot } from "./appMode";
 import { Mark } from "./Brand";
 import { codeGroup, DownloadMenu, viewOutputGroups } from "./Export";
-import { IconCopy, IconExpand, IconMoon, IconPlay, IconShare, IconSliders, IconSun } from "./icons";
+import { IconCopy, IconExpand, IconMoon, IconPlay, IconRerun, IconShare, IconSliders, IconSun } from "./icons";
+import { appUpdateMode, pollIntervalMs } from "./appRefresh";
 import { useColorMode } from "./theme/colorMode";
 import { failed, Toasts } from "./toast";
 import { StateDot, statusOf, statusText } from "./ui/state";
@@ -44,6 +45,7 @@ const ShareDialog = lazy(() => import("./ShareDialog").then((m) => ({ default: m
  */
 export default function AppView(props: { view: string }) {
   const { canRun, access: acc } = useAccess();
+  const updateMode = appUpdateMode(acc);
   const canShare = !!HUB_PROJECT && !!acc?.sharing && !(acc.link && !acc.user);
   const [dark, toggleTheme] = useColorMode();
   const [name, setName] = useState(props.view);
@@ -54,7 +56,7 @@ export default function AppView(props: { view: string }) {
   const [badAddress, setBadAddress] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const [conn, setConn] = useState(true);
-  // An idle tab lets go of the stream and reloads when used again (awake.ts).
+  // An idle tab lets go of the stream (or pauses polling) and reloads when used again (awake.ts).
   const awake = useAwake();
   const slept = useRef(false);
   const [status, setStatus] = useState<FrameStatus>({ phase: "loading" });
@@ -63,13 +65,33 @@ export default function AppView(props: { view: string }) {
   const [sharing, setSharing] = useState(false);
   const [copied, copy] = useCopy();
   const firstLoad = useRef(true);
+  const etagRef = useRef<{ paramsKey: string; tag: string | null }>({ paramsKey: "", tag: null });
+
+  const pollProject = useCallback(async (params: Params, conditional: boolean): Promise<boolean> => {
+    const paramsKey = JSON.stringify(params);
+    const tag = conditional && etagRef.current.paramsKey === paramsKey ? etagRef.current.tag : null;
+    const res = await api.projectPoll(params, tag);
+    etagRef.current = { paramsKey, tag: res.etag };
+    setConn(true);
+    if (!res.changed) return false;
+    setProject(res.project);
+    setLoadErr(null);
+    return true;
+  }, []);
 
   // The project at our parameter set, read again on every graph or run event.
   useEffect(() => {
     let live = true;
-    api.project(overrides ?? {}).then(
-      (p) => {
+    const params = overrides ?? {};
+    const paramsKey = JSON.stringify(params);
+    const tag = overrides !== null && etagRef.current.paramsKey === paramsKey ? etagRef.current.tag : null;
+    api.projectPoll(params, tag).then(
+      (res) => {
         if (!live) return;
+        etagRef.current = { paramsKey, tag: res.etag };
+        setConn(true);
+        if (!res.changed) return;
+        const p = res.project;
         if (overrides === null) {
           const fromAddress = paramsOf(location.search, p.params);
           setOverrides(fromAddress);
@@ -93,7 +115,9 @@ export default function AppView(props: { view: string }) {
     };
   }, [overrides, tick]);
 
+  // Signed-in users keep a real-time SSE stream; anonymous share links avoid holding open sockets.
   useEffect(() => {
+    if (updateMode !== "sse") return;
     if (!awake) {
       slept.current = true;
       return;
@@ -119,7 +143,7 @@ export default function AppView(props: { view: string }) {
       es.close();
       if (pending) clearTimeout(pending);
     };
-  }, [awake]);
+  }, [awake, updateMode]);
 
   // The address says what is shown, so copying it (or reloading) gives the same page.
   useEffect(() => {
@@ -130,11 +154,47 @@ export default function AppView(props: { view: string }) {
   const view = views.find((v) => v.name === name) ?? null;
   const state = useMemo(() => paramsState(project?.params ?? []), [project]);
   const refreshing = useLiveRefresh(view, overrides);
+
+  // Anonymous share-link app views poll GET /api/project with ETag / 304 while awake.
+  useEffect(() => {
+    if (updateMode !== "poll") return;
+    if (!awake) {
+      slept.current = true;
+      return;
+    }
+    let live = true;
+    const check = () => {
+      if (overrides === null) return;
+      pollProject(overrides, true).catch(() => {
+        if (live) setConn(false);
+      });
+    };
+    if (slept.current) {
+      slept.current = false;
+      check();
+    }
+    const timer = window.setInterval(check, pollIntervalMs(refreshing.length));
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+    };
+  }, [awake, updateMode, overrides, refreshing.length, pollProject]);
+
+  const refreshNow = useCallback(async () => {
+    try {
+      await pollProject(overrides ?? {}, true);
+    } catch (e) {
+      setConn(false);
+      failed("Couldn't refresh the view")(e);
+    }
+  }, [overrides, pollProject]);
+
   useEffect(() => {
     if (project) document.title = `${view ? view.title || view.name : name} · ${project.name}`;
   }, [project, view, name]);
 
   const changeParams = useParamChange(overrides, (next, p) => {
+    etagRef.current = { paramsKey: JSON.stringify(next), tag: null };
     setOverrides(next);
     setProject(p);
     setBadAddress(null);
@@ -203,7 +263,11 @@ export default function AppView(props: { view: string }) {
             {view.reason}
           </Text>
         )}
-        {!conn && <Text type="supporting" color="secondary">Reconnecting to the project…</Text>}
+        {!conn && (
+          <Text type="supporting" color="secondary">
+            {updateMode === "poll" ? "Couldn't reach the project — will retry…" : "Reconnecting to the project…"}
+          </Text>
+        )}
       </VStack>
 
       {views.length > 1 && (
@@ -247,6 +311,13 @@ export default function AppView(props: { view: string }) {
 
       <Divider />
       <HStack gap={1} vAlign="center" wrap="wrap">
+        <Button
+          size="sm"
+          icon={<IconRerun />}
+          label="Refresh"
+          tooltip="Check for newer data now"
+          clickAction={refreshNow}
+        />
         <Button
           size="sm"
           icon={<IconCopy />}

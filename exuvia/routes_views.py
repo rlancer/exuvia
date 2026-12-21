@@ -8,13 +8,14 @@ Added to ``project_router`` (server.py) by ``view_routes`` and
 from __future__ import annotations
 
 import asyncio
+import os
 from typing import Any, Callable
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from . import outputs, timeline
+from . import auth, outputs, timeline
 from .arrowstream import MEDIA_TYPE as ARROW_STREAM, wants_arrow
 from .dataapi import volatile as volatile_sql
 from .http_util import (
@@ -416,7 +417,11 @@ def view_routes(
             )
         fp = outputs.outputs_fingerprint(ctx.ws, resolved, only=reads)
         tag = weak_etag("view_query", name, fp, sql, rows, fmt, geometry)
-        cc = PRIVATE_IMMUTABLE if v and v == fp else "private, no-cache"
+        public_cache = os.environ.get("EXUVIA_PUBLIC_VIEW_CACHE", "").lower() in ("1", "true", "yes") and auth.current() is None
+        if v and v == fp:
+            cc = "public, max-age=31536000, immutable" if public_cache else PRIVATE_IMMUTABLE
+        else:
+            cc = "public, no-cache" if public_cache else "private, no-cache"
         headers = {"ETag": tag, "Cache-Control": cc, "Vary": "Accept"}
         if etag_matches(request.headers.get("if-none-match"), tag):
             return Response(status_code=304, headers=headers)

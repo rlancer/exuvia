@@ -268,3 +268,28 @@ def test_response_cache_coalescing_and_bounded_stream():
     body2, rest2 = read_stream_bounded(iter([b"1234", b"5678", b"90"]), 5)
     assert body2 is None and rest2 is not None
     assert b"".join(rest2) == b"1234567890"
+
+
+def test_project_get_etag_and_304(tmp_path):
+    app = create_app(_make_project(tmp_path))
+    with TestClient(app) as client:
+        r1 = client.get("/api/project")
+        assert r1.status_code == 200
+        assert r1.headers["cache-control"] == "private, no-cache"
+        tag1 = r1.headers["etag"]
+        assert tag1
+
+        # Conditional GET returns 304 with empty body when nothing changed.
+        r304 = client.get("/api/project", headers={"if-none-match": tag1})
+        assert r304.status_code == 304
+        assert r304.content == b""
+        assert r304.headers["etag"] == tag1
+
+        # Running nodes changes the project snapshot and invalidates the ETag.
+        _run_all(client)
+        r2 = client.get("/api/project", headers={"if-none-match": tag1})
+        assert r2.status_code == 200
+        tag2 = r2.headers["etag"]
+        assert tag2 and tag2 != tag1
+        assert client.get("/api/project", headers={"if-none-match": tag2}).status_code == 304
+
