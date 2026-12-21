@@ -20,7 +20,7 @@ import path from "node:path";
 import { Lexer, Marked, type Tokens } from "marked";
 import { codeFigure, escapeHtml, getHighlighter } from "./highlight";
 import { absolute, markdownPath, url } from "./paths";
-import { RAW, SITE } from "./project";
+import { GITHUB, RAW, SITE } from "./project";
 import { DEPLOY_TARGETS, EXAMPLE_HOSTNAME } from "./targets";
 import { CHANNEL, VIDEOS, isVideoName, videoList, watchUrl, type VideoName } from "./videos";
 
@@ -638,7 +638,15 @@ const OMITTED: Record<string, string> = {
   License: "shown in the site footer",
 };
 
-export type TocEntry = { id: string; text: string; depth: number };
+/**
+ * A place on a page that can be linked to. The README opens most of its
+ * paragraphs and list items with a few words in bold that name what follows,
+ * so those lead-ins (`lead`) are places too: a long section with no headings
+ * still has an outline, and the search can go to the passage. `level` counts
+ * from 0, the page's own top level. `at` is where it starts in the page's
+ * plain text, so that the search can tell which place a passage is in.
+ */
+export type TocEntry = { id: string; text: string; level: number; lead: boolean; at?: number };
 
 export type DocPage = {
   slug: string;
@@ -647,6 +655,14 @@ export type DocPage = {
   summary: string;
   html: string;
   toc: TocEntry[];
+  /** The pages this one links to, and the pages that link to it, by slug and in the docs' order.
+   * The Videos page is on neither list: it links to every page it has a video of. */
+  linksTo: string[];
+  linkedFrom: string[];
+  /** Minutes to read it, at 220 words a minute. */
+  minutes: number;
+  /** Where its text is edited, on GitHub. */
+  source: string;
   /** Plain text for the search index. */
   text: string;
   /** The page as standalone Markdown for agents, served at /docs/<slug>.md. */
@@ -935,6 +951,68 @@ function inlineText(tokens: Tokens.Generic[] | undefined): string {
     .join("");
 }
 
+type Outlined = Tokens.Generic & { leadId?: string };
+
+/** The words in bold a paragraph or list item opens with, as an outline shows them, or null. */
+function leadText(tokens: Tokens.Generic[] | undefined): string | null {
+  const first = tokens?.[0];
+  if (first?.type === "text" && first.tokens) return leadText(first.tokens as Tokens.Generic[]);
+  if (first?.type === "paragraph") return leadText(first.tokens as Tokens.Generic[]);
+  if (first?.type !== "strong") return null;
+  const text = unescapeHtml(inlineText(first.tokens as Tokens.Generic[]))
+    .replace(/\s+/g, " ")
+    // `exuvia.email(to, subject, …)` is `exuvia.email()` in a list of places.
+    .replace(/^([\w.]+)\(.*\)$/, "$1()")
+    .replace(/[\s.:,;]+$/, "");
+  return text.length > 1 ? text : null;
+}
+
+/**
+ * The page's outline, from its top-level blocks: headings, and the lead-ins
+ * of paragraphs and list items. A lead-in's block is given the id it is
+ * linked by (`leadId`, which the renderer writes out).
+ */
+function outline(tokens: Tokens.Generic[]): TocEntry[] {
+  const depths = tokens.filter((t) => t.type === "heading").map((t) => t.depth as number);
+  const top = depths.length ? Math.min(...depths) : 0;
+  // A heading keeps its id; a lead-in that would share one is numbered.
+  const taken = new Set(tokens.filter((t) => t.type === "heading").map((t) => slugify(inlineText(t.tokens as Tokens.Generic[]))));
+  const toc: TocEntry[] = [];
+  let section = 0;
+  let underLead = false;
+  const lead = (block: Outlined, level: number): boolean => {
+    const text = leadText(block.tokens as Tokens.Generic[]);
+    if (!text) return false;
+    const base = slugify(text) || "part";
+    let id = base;
+    for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
+    taken.add(id);
+    block.leadId = id;
+    toc.push({ id, text, level, lead: true });
+    return true;
+  };
+  for (const token of tokens) {
+    if (token.type === "heading") {
+      const text = inlineText(token.tokens as Tokens.Generic[]);
+      const level = (token.depth as number) - top;
+      if (token.depth <= 4) toc.push({ id: slugify(text), text, level, lead: false });
+      section = level + 1;
+      underLead = false;
+    } else if (token.type === "paragraph") {
+      underLead = lead(token, section) || underLead;
+    } else if (token.type === "list") {
+      for (const item of token.items as Outlined[]) lead(item, underLead ? section + 1 : section);
+    }
+  }
+  return toc;
+}
+
+const unescapeHtml = (text: string) =>
+  text.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+
+/** The empty link beside a lead-in: a `#` drawn by the layout, shown on hover. */
+const pin = (id: string) => `<a class="pin" href="#${id}" aria-hidden="true" tabindex="-1"></a>`;
+
 let cache: Promise<DocPage[]> | undefined;
 
 export function getDocs(): Promise<DocPage[]> {
@@ -996,27 +1074,92 @@ async function build(): Promise<DocPage[]> {
 
   const highlighter = await getHighlighter();
 
-  return sources.map(({ spec, markdown }) => {
-    const toc: TocEntry[] = [];
+  // Videos go in after the screenshots, so a video and a screenshot after
+  // the same paragraph show the video first.
+  const parsed = sources.map(({ spec, markdown }) => {
+    const shown = "heading" in spec.source ? withVideos(spec.slug, withFigures(spec.slug, markdown)) : markdown;
+    const tokens = new Marked({ gfm: true }).lexer(shown);
+    return { spec, markdown, tokens, toc: outline(tokens as Tokens.Generic[]) };
+  });
+
+  // The README names its other sections in quotes (`see "Keys"`), which
+  // PyPI's page can only show as text. Here the quoted name of a page, a
+  // heading or a lead-in is a link to it: on the same page first, then a
+  // page's title, then a heading or lead-in of another page, if only one
+  // page has it.
+  const pageTitles = new Map<string, string>();
+  for (const { slug, title, source } of PAGES) {
+    const heading = "heading" in source ? source.heading : undefined;
+    for (const name of [title, heading]) if (name) pageTitles.set(name, slug);
+  }
+  const places = new Map<string, Set<string>>();
+  for (const { spec, toc } of parsed) {
+    if ("videos" in spec.source) continue;
+    for (const { id, text } of toc) {
+      if (!places.has(text)) places.set(text, new Set());
+      places.get(text)!.add(`/docs/${spec.slug}/#${id}`);
+    }
+  }
+  const quoted = (slug: string, name: string): string | undefined => {
+    const here = [...(places.get(name) ?? [])].filter((at) => at.startsWith(`/docs/${slug}/#`));
+    if (here.length) return here[0];
+    const page = pageTitles.get(name);
+    if (page) return page === slug ? undefined : `/docs/${page}/`;
+    const all = places.get(name);
+    return all?.size === 1 ? [...all][0] : undefined;
+  };
+
+  const pages = parsed.map(({ spec, markdown, tokens, toc }) => {
+    const links = new Set<string>();
+    /** A link to a page of the docs, root-relative, as this page writes it. */
+    const docHref = (target: string) => {
+      const slug = /^\/docs\/([\w-]+)\//.exec(target)?.[1];
+      if (slug && slug !== spec.slug) links.add(slug);
+      return target.startsWith(`/docs/${spec.slug}/#`) ? target.slice(target.indexOf("#")) : url(target);
+    };
+    // Set while a link's or heading's own words are written: no link goes inside one.
+    let inLink = false;
+    const asLink = (write: () => string) => {
+      const was = inLink;
+      inLink = true;
+      const out = write();
+      inLink = was;
+      return out;
+    };
     const marked = new Marked({
       gfm: true,
       renderer: {
         heading(token) {
           const text = inlineText(token.tokens as Tokens.Generic[]);
           const id = slugify(text);
-          // README sections start at h3 (their h2 is the page title), with
-          // h4 under them; the tutorial is its own file and starts at h2.
-          if (token.depth <= 4) toc.push({ id, text, depth: token.depth });
-          const inner = this.parser.parseInline(token.tokens);
+          const inner = asLink(() => this.parser.parseInline(token.tokens));
           return `<h${token.depth} id="${id}"><a class="anchor" href="#${id}">${inner}</a></h${token.depth}>\n`;
         },
         paragraph(token) {
           const videos = videoParagraph(spec.slug, token.raw, (text) => this.parser.parseInline(Lexer.lexInline(text)));
           if (videos) return videos;
           const shot = SHOT_IMAGE.exec(token.raw.trim());
-          if (!shot) return `<p>${this.parser.parseInline(token.tokens)}</p>\n`;
+          if (!shot) {
+            const { leadId } = token as Outlined;
+            const inner = this.parser.parseInline(token.tokens);
+            return leadId ? `<p id="${leadId}" class="lead-in">${pin(leadId)}${inner}</p>\n` : `<p>${inner}</p>\n`;
+          }
           const [, alt, name, caption] = shot;
           return shotFigure(spec.slug, name, escapeHtml(alt), this.parser.parseInline(Lexer.lexInline(caption)));
+        },
+        listitem(item) {
+          const { leadId } = item as Outlined;
+          const inner = this.parser.parse(item.tokens);
+          return leadId ? `<li id="${leadId}" class="lead-in">${pin(leadId)}${inner}</li>\n` : `<li>${inner}</li>\n`;
+        },
+        text(token) {
+          if ("tokens" in token && token.tokens) return this.parser.parseInline(token.tokens);
+          const text = "escaped" in token && token.escaped ? token.text : escapeHtml(token.text);
+          if (inLink) return text;
+          return text.replace(/&quot;([A-Z](?:(?!&quot;)[^]){2,80}?)&quot;/g, (all, name: string) => {
+            const target = quoted(spec.slug, unescapeHtml(name).replace(/\s+/g, " "));
+            return target ? `<a href="${escapeHtml(docHref(target))}">${name}</a>` : all;
+          });
         },
         image(token) {
           if (token.href.startsWith("shot:") || token.href.startsWith("video:")) {
@@ -1042,16 +1185,16 @@ async function build(): Promise<DocPage[]> {
             if (!target) {
               throw new Error(`"${spec.slug}" links to ${href}, which is not on any published docs page.`);
             }
-            href = target.startsWith(`/docs/${spec.slug}/#`) ? target.slice(target.indexOf("#")) : url(target);
+            href = docHref(target);
           } else if (href.startsWith("/docs/")) {
             const slug = /^\/docs\/([\w-]+)\/(#.*)?$/.exec(href)?.[1];
             if (!slug || !PAGES.some((p) => p.slug === slug)) {
               throw new Error(`"${spec.slug}" links to ${href}, which is not a docs page.`);
             }
-            href = url(href);
+            href = docHref(href);
           }
           const external = /^https?:/.test(href);
-          const inner = this.parser.parseInline(token.tokens);
+          const inner = asLink(() => this.parser.parseInline(token.tokens));
           return `<a href="${escapeHtml(href)}"${external ? ' rel="noopener"' : ""}>${inner}</a>`;
         },
         table(token) {
@@ -1064,21 +1207,30 @@ async function build(): Promise<DocPage[]> {
         },
       },
     });
-    // Videos go in after the screenshots, so a video and a screenshot after
-    // the same paragraph show the video first.
-    const shown = "heading" in spec.source ? withVideos(spec.slug, withFigures(spec.slug, markdown)) : markdown;
-    const html = marked.parse(shown, { async: false });
+    const html = marked.parser(tokens);
     const title = spec.title ?? ("heading" in spec.source ? spec.source.heading : spec.slug);
-    const text = html
-      .replace(/<button[^>]*>.*?<\/button>/g, " ")
-      .replace(/<[^>]+>/g, " ")
-      .replace(/&lt;/g, "<")
-      .replace(/&gt;/g, ">")
-      .replace(/&quot;/g, '"')
-      .replace(/&#39;/g, "'")
-      .replace(/&amp;/g, "&")
+    // Each place leaves a mark in the text (a control character, which no page
+    // holds), and the marks are taken out again as their offsets are read.
+    const [head, ...parts] = unescapeHtml(
+      html
+        .replace(/<button[^>]*>.*?<\/button>/g, " ")
+        .replace(/<(?:h[2-4]|p|li) id="([^"]+)"[^>]*>/g, " \u0001$1\u0002")
+        .replace(/<[^>]+>/g, " "),
+    )
       .replace(/\s+/g, " ")
-      .trim();
+      .trim()
+      .split("\u0001");
+    let text = head;
+    for (const part of parts) {
+      const [id, words] = part.split("\u0002");
+      const place = toc.find((t) => t.id === id);
+      if (place) place.at = text.length;
+      text += words.trimStart();
+    }
+    const source =
+      "heading" in spec.source
+        ? `${GITHUB}/blob/main/README.md#${slugify(spec.source.heading)}`
+        : `${GITHUB}/blob/main/site/${"file" in spec.source ? `src/docs/${spec.source.file}` : "src/lib/videos.ts"}`;
     return {
       slug: spec.slug,
       group: spec.group,
@@ -1086,8 +1238,16 @@ async function build(): Promise<DocPage[]> {
       summary: spec.summary,
       html,
       toc,
+      linksTo: PAGES.map((p) => p.slug).filter((slug) => links.has(slug) && slug !== "videos"),
+      linkedFrom: [] as string[],
+      minutes: Math.max(1, Math.round(text.split(" ").length / 220)),
+      source,
       text,
       markdown: agentMarkdown(spec, title, "heading" in spec.source ? withVideos(spec.slug, markdown) : markdown, anchors),
     };
   });
+  for (const page of pages) {
+    page.linkedFrom = pages.filter((p) => p.slug !== "videos" && p.linksTo.includes(page.slug)).map((p) => p.slug);
+  }
+  return pages;
 }

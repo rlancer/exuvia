@@ -7192,7 +7192,11 @@ of the reference: `site/src/lib/docs.ts` maps each section to a page, and the
 site build fails when a section is added, renamed or removed without
 updating that map. The getting-started tutorial is the one hand-written page
 (`site/src/docs/getting-started.md`), and the Videos page is written from the
-list of videos in `site/src/lib/videos.ts`. `/brand/` is the brand page: the name,
+list of videos in `site/src/lib/videos.ts`. The words in bold that open a
+paragraph or a list item become a place on the page, in its outline and in the
+search, and the quoted name of another section (`see "Keys"`) becomes a link to
+it. The links between pages are the graph on the docs' front page
+(`site/src/components/DocsMap.astro`) and the lineage under each page. `/brand/` is the brand page: the name,
 the mark, the colours, the type, the animals and every social card, all read
 from the code that draws them (`site/src/lib/brand.ts`). The app wears the
 same brand: `ui/src/brand.test.ts` fails when its mark (`ui/src/mark.ts`),

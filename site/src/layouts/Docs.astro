@@ -1,8 +1,11 @@
 ---
+import DocsLineage from "../components/DocsLineage.astro";
+import DocsSearch from "../components/DocsSearch.astro";
 import Base from "./Base.astro";
 import { groupCard } from "../lib/cards";
 import { GROUPS, getDocs, type DocPage } from "../lib/docs";
 import { markdownPath, url } from "../lib/paths";
+import { GITHUB } from "../lib/project";
 
 interface Props {
   title: string;
@@ -17,7 +20,11 @@ const index = page ? docs.findIndex((d) => d.slug === page.slug) : -1;
 const prev = index > 0 ? docs[index - 1] : undefined;
 const next = index >= 0 && index < docs.length - 1 ? docs[index + 1] : undefined;
 const toc = page?.toc ?? [];
-const top = toc.length ? Math.min(...toc.map((t) => t.depth)) : 0;
+// Each entry's place under the page's top level, so that the script can show
+// a section's lead-ins only while that section is read.
+let root = -1;
+const outline = toc.map((t, i) => ({ ...t, root: t.level === 0 ? (root = i) : root }));
+const report = page && `${GITHUB}/issues/new?${new URLSearchParams({ title: `Docs: ${page.title}: `, labels: "documentation" })}`;
 const markdown = page ? url(markdownPath(page.slug)) : undefined;
 const icon = (d: string) => `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">${d}</svg>`;
 ---
@@ -30,64 +37,99 @@ const icon = (d: string) => `<svg viewBox="0 0 16 16" width="16" height="16" ari
   kind={page ? "article" : "website"}
 >
   {markdown && <link slot="head" rel="alternate" type="text/markdown" href={markdown} title="This page as Markdown" />}
-  <div class="wrap shell">
-    <aside class="side">
-      <div class="search" data-search data-index={url("/docs/search.json")}>
-        <label class="sr-only" for="docs-search">Search the docs</label>
-        <input id="docs-search" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" />
-        <kbd aria-hidden="true">/</kbd>
-        <ol class="results" data-results hidden></ol>
-      </div>
-      <details class="menu" open>
-        <summary>Docs menu</summary>
-        <nav aria-label="Docs">
-          <a class="home" href={url("/docs/")} aria-current={page ? undefined : "page"}>Overview</a>
-          {
-            GROUPS.map((group) => (
-              <section>
-                <h2>{group}</h2>
-                {docs
-                  .filter((d) => d.group === group)
-                  .map((d) => (
-                    <a href={url(`/docs/${d.slug}/`)} aria-current={d.slug === page?.slug ? "page" : undefined}>
-                      {d.title}
-                    </a>
-                  ))}
-              </section>
-            ))
-          }
-        </nav>
-      </details>
+  <div class="docbar" data-docbar>
+    <div class="wrap">
+      <button type="button" class="for-side" data-sheet="side" aria-expanded="false" aria-controls="docs-side">
+        <Fragment set:html={icon(`<path d="M2.5 4h11M2.5 8h11M2.5 12h7"/>`)} />
+        Pages
+      </button>
+      {toc.length > 1 && (
+        <button type="button" data-sheet="toc" aria-expanded="false" aria-controls="docs-toc">
+          <span class="now" data-now>On this page</span>
+          <Fragment set:html={icon(`<path d="M4.5 6.5 8 10l3.5-3.5"/>`)} />
+        </button>
+      )}
+      <button type="button" class="find" data-search-open aria-label="Search the docs">
+        <Fragment set:html={icon(`<circle cx="7" cy="7" r="4.5"/><path d="M10.4 10.4 14 14"/>`)} />
+      </button>
+    </div>
+  </div>
+  <noscript><style is:inline>.docbar { display: none !important } .shell > .side { display: block !important; position: static !important }</style></noscript>
+  <DocsSearch current={page && { title: page.title, url: url(`/docs/${page.slug}/`) }} />
+  <div class:list={["wrap", "shell", { front: !page }]}>
+    <aside class="side" id="docs-side">
+      <button type="button" class="search" data-search-open>
+        <Fragment set:html={icon(`<circle cx="7" cy="7" r="4.5"/><path d="M10.4 10.4 14 14"/>`)} />
+        <span>Search</span>
+        <span class="chord" aria-hidden="true"><kbd data-mod>Ctrl</kbd><kbd>K</kbd></span>
+      </button>
+      <nav aria-label="Docs">
+        <a class="home" href={url("/docs/")} aria-current={page ? undefined : "page"}>Overview</a>
+        {
+          GROUPS.map((group) => (
+            <details open={group === (page?.group ?? "Start")} data-group={group}>
+              <summary>
+                {group}
+                <Fragment set:html={icon(`<path d="M6.5 4.5 10 8l-3.5 3.5"/>`)} />
+              </summary>
+              {docs
+                .filter((d) => d.group === group)
+                .map((d) => (
+                  <a href={url(`/docs/${d.slug}/`)} aria-current={d.slug === page?.slug ? "page" : undefined}>
+                    {d.title}
+                  </a>
+                ))}
+            </details>
+          ))
+        }
+      </nav>
     </aside>
 
     <article class="doc">
       <slot name="header">
-        <p class="crumb">{page?.group}</p>
+        <p class="crumb">
+          <a href={url("/docs/")}>Docs</a>
+          <span aria-hidden="true">/</span>
+          {page?.group}
+        </p>
         <h1>{title}</h1>
+        <p class="summary">{description}</p>
       </slot>
       {
-        markdown && (
-          <div class="actions" role="group" aria-label="This page for an agent">
+        page && (
+          <div class="actions" role="group" aria-label="This page">
+            <span class="minutes">{page.minutes} min read</span>
             <button type="button" class="action" data-copy-page={markdown}>
               <Fragment set:html={icon(`<path d="M5.5 5.5h8v8h-8z"/><path d="M10.5 5.5v-3h-8v8h3"/>`)} />
               <span data-label>Copy page</span>
             </button>
-            <a class="action" href={markdown}>
-              <Fragment set:html={icon(`<path d="M2 3.5h12v9H2z"/><path d="M4.5 10V6l1.75 2L8 6v4M10.5 6v4M9.25 8.75 10.5 10l1.25-1.25"/>`)} />
-              View as Markdown
-            </a>
-            <a class="action" data-ask="claude" target="_blank" rel="noopener" hidden>
-              Open in Claude <span aria-hidden="true">↗</span>
-            </a>
-            <a class="action" data-ask="chatgpt" target="_blank" rel="noopener" hidden>
-              Open in ChatGPT <span aria-hidden="true">↗</span>
-            </a>
+            <details class="more" data-more>
+              <summary class="action">
+                Use with an agent
+                <Fragment set:html={icon(`<path d="M4.5 6.5 8 10l3.5-3.5"/>`)} />
+              </summary>
+              <div>
+                <a data-ask="claude" target="_blank" rel="noopener" hidden>
+                  <b>Open in Claude</b>
+                  <span>Ask questions about this page</span>
+                </a>
+                <a data-ask="chatgpt" target="_blank" rel="noopener" hidden>
+                  <b>Open in ChatGPT</b>
+                  <span>Ask questions about this page</span>
+                </a>
+                <a href={markdown}>
+                  <b>View as Markdown</b>
+                  <span>The page as an agent reads it</span>
+                </a>
+              </div>
+            </details>
           </div>
         )
       }
-      <div class="prose">
+      <div class={page ? "prose" : "intro"}>
         <slot />
       </div>
+      {page && <DocsLineage page={page} />}
       {
         (prev || next) && (
           <nav class="pager" aria-label="Previous and next page">
@@ -108,6 +150,14 @@ const icon = (d: string) => `<svg viewBox="0 0 16 16" width="16" height="16" ari
           </nav>
         )
       }
+      {
+        page && (
+          <p class="mend">
+            Something wrong or missing? <a href={page.source} rel="noopener">See this page's source</a> or{" "}
+            <a href={report} rel="noopener">report it on GitHub</a>.
+          </p>
+        )
+      }
     </article>
 
     <dialog class="lightbox" data-lightbox aria-label="Screenshot">
@@ -120,185 +170,325 @@ const icon = (d: string) => `<svg viewBox="0 0 16 16" width="16" height="16" ari
       </figure>
     </dialog>
 
-    <aside class="toc">
-      {
-        toc.length > 1 && (
-          <nav aria-label="On this page">
+    {
+      toc.length > 1 && (
+        <aside class="toc" id="docs-toc">
+          <nav aria-label="On this page" data-toc>
             <h2>On this page</h2>
-            {toc.map((t) => (
-              <a href={`#${t.id}`} class:list={{ sub: t.depth > top }}>
+            {outline.map((t) => (
+              <a href={`#${t.id}`} class:list={{ lead: t.lead }} style={t.level ? `--level: ${t.level}` : undefined} data-root={t.root}>
                 {t.text}
               </a>
             ))}
           </nav>
-        )
-      }
-    </aside>
+        </aside>
+      )
+    }
   </div>
 </Base>
 
 <style>
+  /* The docs are wider than the rest of the site, and so are the bar and the
+     footer around them, to keep one left edge. */
+  :global(body:has(.shell)) {
+    --wrap: 98rem;
+  }
+  /* From page to page only the article changes, so only it fades. */
+  @media (prefers-reduced-motion: no-preference) {
+    @view-transition {
+      navigation: auto;
+    }
+    .doc {
+      view-transition-name: doc;
+    }
+    :global(::view-transition-group(*)) {
+      animation-duration: 0.14s;
+    }
+  }
+
   .shell {
     display: grid;
-    grid-template-columns: 14rem minmax(0, 1fr) 13rem;
-    gap: clamp(1.5rem, 4vw, 3.5rem);
+    grid-template-columns: 16.5rem minmax(0, 54rem) 15.5rem;
+    gap: clamp(1.75rem, 3.6vw, 4rem);
     align-items: start;
+    justify-content: space-between;
     padding-block: 2.5rem 5rem;
+  }
+  .shell.front {
+    grid-template-columns: 16.5rem minmax(0, 1fr);
   }
   .side,
   .toc {
     position: sticky;
-    top: 5.5rem;
-    max-height: calc(100vh - 6.5rem);
+    top: 4.35rem;
+    max-height: calc(100vh - 4.35rem);
     overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--line) transparent;
+    /* Room above for the space under the bar, at the sides for focus rings. */
+    margin: -1.25rem -4px 0;
+    padding: 1.25rem 4px 2rem;
     font-size: 1.1rem;
     line-height: 1.35;
   }
-  /* Room for the focus ring inside the scrolling column. */
-  .side {
-    padding: 3px;
-    margin: -3px;
+  kbd {
+    padding: 0 0.35rem;
+    border: 1px solid var(--line-strong);
+    border-radius: 0.25rem;
+    font-size: 0.8rem;
+    line-height: 1.5;
   }
 
-  /* search */
-  .search {
-    position: relative;
-    margin-bottom: 1.5rem;
-  }
-  .search input {
-    width: 100%;
-    padding: 0.45rem 2rem 0.5rem 0.7rem;
-    border: var(--border-strong);
-    border-radius: 0.45rem;
-    background: var(--panel);
-    color: var(--text);
-    font: inherit;
-    appearance: none;
-  }
-  .search input::placeholder {
-    color: var(--muted);
-  }
-  .search kbd {
-    position: absolute;
-    top: 0.5rem;
-    right: 0.5rem;
-    padding: 0 0.4rem;
-    border: 1px solid var(--faint);
-    border-radius: 0.25rem;
-    color: var(--muted);
-    font-size: 0.85rem;
-    line-height: 1.5;
-    pointer-events: none;
-  }
-  .results {
-    display: grid;
-    margin: 0.4rem 0 0;
-    padding: 0;
-    border: var(--border-strong);
-    border-radius: 0.45rem;
-    overflow: hidden;
-    background: var(--panel);
-    list-style: none;
-  }
-  .results[hidden] {
+  /* The bar under the site's own, where a column no longer fits: the pages,
+     this page's outline, and the search. */
+  .docbar {
     display: none;
+    position: sticky;
+    top: calc(4.25rem + 1px);
+    z-index: 40;
+    border-bottom: var(--border);
+    background: var(--bg);
   }
-  .results :global(li + li) {
-    border-top: 1px solid var(--line);
+  .docbar .wrap {
+    display: flex;
+    align-items: center;
+    gap: 1.25rem;
+    height: 3.25rem;
   }
-  .results :global(a) {
-    display: block;
-    padding: 0.45rem 0.6rem;
-    text-decoration: none;
+  .docbar button {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    font-size: 1.05rem;
+    cursor: pointer;
   }
-  .results :global(a:hover),
-  .results :global(a:focus-visible) {
-    background: var(--panel-2);
+  .docbar button[aria-expanded="true"],
+  .docbar button:hover {
+    color: var(--text);
   }
-  .results :global(b) {
-    display: block;
+  .docbar .for-side {
+    display: none;
+    flex: none;
     font-weight: 600;
+    color: var(--text);
   }
-  .results :global(span) {
-    display: block;
-    color: var(--muted);
-    font-size: 0.95rem;
-    line-height: 1.35;
+  .docbar .now {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  .results :global(mark) {
-    background: transparent;
-    color: inherit;
-    text-decoration: underline;
-    text-decoration-thickness: 2px;
+  .docbar .find {
+    flex: none;
+    margin-left: auto;
+    padding-inline: 0.6rem;
+    margin-right: -0.6rem;
   }
-  .results :global(.none) {
-    padding: 0.45rem 0.6rem;
-    color: var(--muted);
+  .docbar :global(svg),
+  .search :global(svg) {
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .docbar button[data-sheet="toc"][aria-expanded="true"] :global(svg) {
+    rotate: 180deg;
   }
 
   /* sidebar */
-  .menu summary {
-    display: none;
+  .search {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    width: 100%;
+    margin-bottom: 1.25rem;
+    padding: 0.5rem 0.6rem 0.5rem 0.75rem;
+    border: var(--border-strong);
+    border-radius: 0.5rem;
+    background: var(--panel);
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .search:hover {
+    border-color: var(--accent);
+    color: var(--text);
+  }
+  .chord {
+    display: flex;
+    gap: 0.2rem;
+    margin-left: auto;
+  }
+  @media (hover: none) {
+    .chord {
+      display: none;
+    }
   }
   .side nav {
     display: grid;
-    gap: 1.25rem;
-  }
-  .side section {
-    display: grid;
-  }
-  .side h2 {
-    margin-bottom: 0.3rem;
-    padding-bottom: 0.2rem;
-    color: var(--faint);
-    font-size: 0.9rem;
-    font-weight: 600;
   }
   .side nav a {
-    padding: 0.22rem 0 0.22rem 0.7rem;
-    border-left: 3px solid transparent;
+    display: block;
+    padding: 0.32rem 0.75rem 0.36rem;
+    border-radius: 0.4rem;
+    color: var(--muted);
     text-decoration: none;
   }
-  .side nav a.home {
-    padding-left: 0;
-    border-left: 0;
+  .side nav a:hover {
+    background: var(--panel);
+    color: var(--text);
+  }
+  .side nav a.home,
+  .side summary {
+    padding: 0.42rem 0.75rem 0.46rem;
+    border-radius: 0.4rem;
+    color: var(--text);
     font-weight: 600;
   }
-  .side nav a:hover {
-    text-decoration: underline;
+  .side summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    list-style: none;
+    cursor: pointer;
+  }
+  .side summary::-webkit-details-marker {
+    display: none;
+  }
+  .side summary:hover {
+    background: var(--panel);
+  }
+  .side summary :global(svg) {
+    flex: none;
+    fill: none;
+    stroke: var(--faint);
+    stroke-width: 1.5;
+    transition: rotate 0.15s;
+  }
+  .side details[open] summary :global(svg) {
+    rotate: 90deg;
+  }
+  /* The open group's pages hang from a line, as nodes do from a stage. */
+  .side details > a {
+    margin-left: 0.75rem;
+    border-left: 1px solid var(--line);
+    border-radius: 0 0.4rem 0.4rem 0;
+  }
+  .side details[open] {
+    padding-bottom: 0.6rem;
   }
   .side nav a[aria-current="page"] {
-    border-left-color: var(--accent);
-    font-weight: 700;
+    background: var(--panel-2);
+    color: var(--text);
+    font-weight: 600;
   }
-  .side nav a.home[aria-current="page"] {
-    text-decoration: underline;
-    text-decoration-color: var(--accent);
-    text-decoration-thickness: 2px;
+  .side details > a[aria-current="page"] {
+    border-left-color: var(--accent);
+    box-shadow: inset 1px 0 0 var(--accent);
   }
 
   /* article */
   .doc {
     min-width: 0;
-    max-width: 46rem;
   }
   .crumb {
+    display: flex;
+    gap: 0.5rem;
+    color: var(--muted);
+    font-size: 1.1rem;
+  }
+  .crumb a {
     color: var(--accent);
+    text-decoration: none;
+  }
+  .crumb a:hover {
+    text-decoration: underline;
+  }
+  .summary {
+    max-width: 46rem;
+    margin-top: 0.8rem;
+    color: var(--muted);
+    font-size: var(--step-1);
+    line-height: 1.45;
   }
   h1 {
     margin-top: 0.15rem;
     font-size: var(--step-3);
   }
-  .prose {
-    margin-top: 1.75rem;
+  .prose,
+  .intro {
+    margin-top: 2.25rem;
+  }
+  /* Text keeps a line that reads well; code, tables and pictures take the
+     whole column. */
+  .prose > :global(:is(p, ul, ol, blockquote, h2, h3, h4)) {
+    max-width: 48rem;
   }
 
   /* The page for an agent: its Markdown, copied or opened, or handed to a chat. */
   .actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.5rem;
-    margin-top: 1rem;
+    align-items: center;
+    gap: 0.6rem;
+    margin-top: 1.25rem;
+  }
+  .minutes {
+    margin-right: 0.4rem;
+    color: var(--muted);
+    font-size: 1rem;
+  }
+  .more {
+    position: relative;
+  }
+  .more summary {
+    list-style: none;
+  }
+  .more summary::-webkit-details-marker {
+    display: none;
+  }
+  .more > div {
+    position: absolute;
+    top: calc(100% + 0.4rem);
+    left: 0;
+    z-index: 5;
+    width: 18rem;
+    padding: 0.4rem;
+    border: var(--border-strong);
+    border-radius: 0.6rem;
+    background: var(--panel);
+    box-shadow: 0 1rem 2.5rem rgb(0 0 0 / 0.45);
+  }
+  .more a {
+    display: block;
+    padding: 0.5rem 0.75rem 0.55rem;
+    border-radius: 0.4rem;
+    font-size: 1.05rem;
+    line-height: 1.35;
+    text-decoration: none;
+  }
+  .more a[hidden] {
+    display: none;
+  }
+  .more a:hover,
+  .more a:focus-visible {
+    background: var(--panel-2);
+  }
+  .more a b {
+    display: block;
+    font-weight: 600;
+  }
+  .more a span {
+    color: var(--muted);
+    font-size: 0.98rem;
   }
   .action {
     display: inline-flex;
@@ -314,9 +504,6 @@ const icon = (d: string) => `<svg viewBox="0 0 16 16" width="16" height="16" ari
     line-height: 1.3;
     text-decoration: none;
     cursor: pointer;
-  }
-  .action[hidden] {
-    display: none;
   }
   .action:hover,
   .action:focus-visible {
@@ -343,7 +530,7 @@ const icon = (d: string) => `<svg viewBox="0 0 16 16" width="16" height="16" ari
   .prose :global(h3),
   .prose :global(h4) {
     margin-top: 2.5rem;
-    scroll-margin-top: 5.5rem;
+    scroll-margin-top: 1rem;
   }
   .prose :global(h2) {
     padding-top: 1.1rem;
@@ -365,6 +552,41 @@ const icon = (d: string) => `<svg viewBox="0 0 16 16" width="16" height="16" ari
   .prose :global(.anchor:hover) {
     text-decoration: underline;
     text-decoration-thickness: 2px;
+  }
+  /* A lead-in: the bold words a paragraph or an item opens with, which the
+     outline and the search link to. Its "#" is in the margin. */
+  .prose :global(.lead-in) {
+    position: relative;
+    /* On top of the page's own scroll-padding, which clears the site's bar. */
+    scroll-margin-top: 1rem;
+  }
+  .prose :global(.pin) {
+    position: absolute;
+    right: 100%;
+    padding-right: 0.5rem;
+    color: var(--accent);
+    font-family: var(--mono);
+    text-decoration: none;
+    opacity: 0;
+  }
+  .prose :global(li > .pin) {
+    padding-right: 1.6rem;
+  }
+  .prose :global(.pin::before) {
+    content: "#";
+  }
+  .prose :global(.lead-in:hover > .pin) {
+    opacity: 1;
+  }
+  /* Where a link has just landed. */
+  .prose :global(:is(.lead-in, h2, h3, h4):target) {
+    animation: land 1.8s ease-out;
+  }
+  @keyframes land {
+    from {
+      background: rgb(111 155 255 / 0.22);
+      box-shadow: 0 0 0 0.4rem rgb(111 155 255 / 0.22);
+    }
   }
   /* Links written in the docs' Markdown carry no class. */
   .prose :global(a:not([class])) {
@@ -561,144 +783,254 @@ const icon = (d: string) => `<svg viewBox="0 0 16 16" width="16" height="16" ari
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 1rem;
-    margin-top: 4rem;
-    padding-top: 1.1rem;
-    border-top: var(--border);
+    margin-top: 1.5rem;
   }
   .pager a {
-    font-family: var(--mono);
-    font-size: 1.2rem;
-    font-weight: 700;
-    line-height: 1.15;
-    letter-spacing: -0.04em;
+    padding: 0.9rem 1.1rem 1rem;
+    border: var(--border);
+    border-radius: 0.7rem;
+    font-size: 1.25rem;
+    font-weight: 600;
+    line-height: 1.3;
     text-decoration: none;
+    transition: border-color 0.15s, background 0.15s;
   }
   .pager a:hover {
-    text-decoration: underline;
-    text-decoration-thickness: 2px;
+    border-color: var(--accent);
+    background: var(--panel);
   }
   .pager a span {
     display: block;
     color: var(--muted);
-    font-family: var(--sans);
     font-size: 1.05rem;
-    letter-spacing: 0;
+    font-weight: 400;
   }
   .pager .fwd {
     text-align: right;
+  }
+  .mend {
+    margin-top: 1.75rem;
+    color: var(--muted);
+    font-size: 1.1rem;
+  }
+  .mend a {
+    color: var(--text);
+    text-decoration-color: var(--accent);
+    text-decoration-thickness: 2px;
   }
 
   /* on this page */
   .toc nav {
     display: grid;
-    gap: 0.4rem;
-    padding-left: 1rem;
-    border-left: var(--border);
+    border-left: 1px solid var(--line);
   }
   .toc h2 {
-    margin-bottom: 0.2rem;
-    color: var(--faint);
-    font-size: 0.9rem;
+    margin-bottom: 0.4rem;
+    padding-left: 1rem;
+    font-size: 1rem;
     font-weight: 600;
+    letter-spacing: -0.02em;
   }
   .toc a {
+    margin-left: -1px;
+    padding: 0.28rem 0 0.32rem calc(1rem + var(--level, 0) * 0.85rem);
+    border-left: 1px solid transparent;
     color: var(--muted);
     font-size: 1rem;
-    line-height: 1.3;
+    line-height: 1.35;
     text-decoration: none;
+    overflow-wrap: anywhere;
   }
   .toc a:hover {
     color: var(--text);
-    text-decoration: underline;
   }
-  .toc a.sub {
-    padding-left: 0.8rem;
+  .toc a[aria-current] {
+    border-left-color: var(--accent);
+    box-shadow: inset 1px 0 0 var(--accent);
+    color: var(--text);
+    font-weight: 600;
+  }
+  /* The script folds the lead-ins of the sections not being read. */
+  .toc a[data-folded] {
+    display: none;
   }
 
   @media (max-width: 1100px) {
-    .shell {
-      grid-template-columns: 13rem minmax(0, 1fr);
+    .shell,
+    .shell.front {
+      grid-template-columns: 15rem minmax(0, 1fr);
+    }
+    .docbar:has([data-sheet="toc"]) {
+      display: block;
+    }
+    .docbar:has([data-sheet="toc"]) ~ .shell .side {
+      top: 7.7rem;
+      max-height: calc(100vh - 7.7rem);
+    }
+    .prose :global(:is(.lead-in, h2, h3, h4)) {
+      scroll-margin-top: 4.25rem;
     }
     .toc {
       display: none;
     }
   }
   @media (max-width: 760px) {
-    .shell {
+    .shell,
+    .shell.front {
       grid-template-columns: minmax(0, 1fr);
-      padding-top: 1.25rem;
+      padding-top: 1.75rem;
+    }
+    .docbar,
+    .docbar .for-side {
+      display: flex;
     }
     .side {
-      position: static;
-      max-height: none;
+      display: none;
     }
-    .menu summary {
+    .side .search {
+      display: none;
+    }
+    .side nav a,
+    .side summary,
+    .toc a {
+      padding-block: 0.55rem;
+    }
+    .prose :global(.pin) {
+      display: none;
+    }
+  }
+  /* A column opened from the bar is a sheet over the page. After the rules
+     that hide it, and heavier. */
+  @media (max-width: 1100px) {
+    .shell > .side[data-open],
+    .shell > .toc[data-open] {
       display: block;
-      padding: 0.45rem 0.7rem;
-      border: var(--border-strong);
-      border-radius: 0.45rem;
-      font-weight: 600;
-      cursor: pointer;
+      position: fixed;
+      inset: calc(7.5rem + 2px) 0 0;
+      z-index: 39;
+      max-height: none;
+      margin: 0;
+      padding: 1rem var(--gutter) 3rem;
+      background: var(--bg);
     }
-    .menu nav {
-      margin-top: 1rem;
+    :global(html:has(.shell > aside[data-open])) {
+      overflow: hidden;
     }
   }
 </style>
 
 <script>
-  import { search as find, type Entry } from "../lib/search";
+  // The outline follows the reading: the entry whose text is at the top of the
+  // window is marked, and only the section being read shows its lead-ins.
+  const toc = document.querySelector<HTMLElement>("[data-toc]");
+  if (toc) {
+    const column = toc.closest<HTMLElement>(".toc")!;
+    const now = document.querySelector<HTMLElement>("[data-now]");
+    const entries = [...toc.querySelectorAll<HTMLAnchorElement>("a")].map((link) => ({
+      link,
+      root: link.dataset.root!,
+      place: document.getElementById(decodeURIComponent(link.hash.slice(1)))!,
+    }));
+    let current: (typeof entries)[number] | null | undefined;
+    const follow = () => {
+      // Just below where a link to a place puts it.
+      const line =
+        parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) +
+        parseFloat(getComputedStyle(entries[0].place).scrollMarginTop) +
+        8;
+      let at: (typeof entries)[number] | null = null;
+      for (const entry of entries) {
+        if (entry.place.getBoundingClientRect().top > line) break;
+        at = entry;
+      }
+      // The last sections are too short to reach the top of the window.
+      const end = document.documentElement.scrollHeight - innerHeight - scrollY < 4;
+      const asked = end && entries.find((e) => e.link.hash === location.hash);
+      if (asked) at = asked;
+      if (at === current) return;
+      current = at;
+      const open = (at ?? entries[0]).root;
+      for (const { link, root } of entries) {
+        link.toggleAttribute("data-folded", link.classList.contains("lead") && link.style.length > 0 && root !== open);
+        link.removeAttribute("aria-current");
+      }
+      at?.link.setAttribute("aria-current", "location");
+      if (now) now.textContent = at ? at.link.textContent!.trim() : "On this page";
+      // Kept in sight by moving the column only, never the page.
+      if (at && column.scrollHeight > column.clientHeight) {
+        const top = at.link.getBoundingClientRect().top - column.getBoundingClientRect().top;
+        if (top < 60 || top > column.clientHeight - 80) column.scrollTop += top - column.clientHeight / 3;
+      }
+    };
+    let waiting = false;
+    const queue = () => {
+      if (waiting) return;
+      waiting = true;
+      requestAnimationFrame(() => {
+        waiting = false;
+        follow();
+      });
+    };
+    addEventListener("scroll", queue, { passive: true });
+    addEventListener("resize", queue);
+    follow();
+  }
 
-  const box = document.querySelector<HTMLElement>("[data-search]");
-  if (box) {
-    const input = box.querySelector("input")!;
-    const list = box.querySelector<HTMLElement>("[data-results]")!;
-    let index: Promise<Entry[]> | undefined;
-    const load = () => (index ??= fetch(box.dataset.index!).then((r) => r.json()));
-
-    const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
-
-    async function search() {
-      const q = input.value.trim();
-      if (q.length < 2) return void (list.hidden = true);
-      const hits = find(await load(), q);
-      list.innerHTML = hits.length
-        ? hits
-            .map((h) => `<li><a href="${h.url}"><b>${h.title}</b><span>${h.detail}</span></a></li>`)
-            .join("")
-        : `<li class="none">Nothing matches "${esc(input.value.trim())}".</li>`;
-      list.hidden = false;
+  // The sidebar: a group the reader opened stays open on the next page.
+  const side = document.querySelector<HTMLElement>(".side")!;
+  const groups = [...side.querySelectorAll<HTMLDetailsElement>("details")];
+  try {
+    const kept: string[] = JSON.parse(sessionStorage.getItem("exuvia-docs-groups") ?? "[]");
+    for (const g of groups) if (kept.includes(g.dataset.group!)) g.open = true;
+    // `toggle` also fires for what was just opened here, which changes nothing.
+    for (const g of groups) {
+      g.addEventListener("toggle", () =>
+        sessionStorage.setItem("exuvia-docs-groups", JSON.stringify(groups.filter((d) => d.open).map((d) => d.dataset.group))),
+      );
     }
+  } catch {
+    // Storage is off: each page opens its own group.
+  }
+  const here = side.querySelector<HTMLElement>('[aria-current="page"]');
+  if (here && here.offsetTop > side.clientHeight - 80) side.scrollTop = here.offsetTop - side.clientHeight / 2;
 
-    input.addEventListener("focus", load, { once: true });
-    input.addEventListener("input", search);
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") {
-        input.value = "";
-        list.hidden = true;
-      }
-      if (e.key === "ArrowDown") {
-        e.preventDefault();
-        list.querySelector("a")?.focus();
-      }
-    });
-    list.addEventListener("keydown", (e) => {
-      const links = [...list.querySelectorAll("a")];
-      const i = links.indexOf(document.activeElement as HTMLAnchorElement);
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        e.preventDefault();
-        const to = i + (e.key === "ArrowDown" ? 1 : -1);
-        (to < 0 ? input : links[Math.min(to, links.length - 1)]).focus();
-      }
-    });
-    document.addEventListener("keydown", (e) => {
-      const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target as HTMLElement).tagName);
-      if (e.key === "/" && !typing && !e.ctrlKey && !e.metaKey) {
-        e.preventDefault();
-        input.focus();
-      }
+  // The bar's two sheets, one open at a time.
+  const sheets = [...document.querySelectorAll<HTMLButtonElement>("[data-sheet]")].map((button) => ({
+    button,
+    panel: document.getElementById(button.getAttribute("aria-controls")!)!,
+  }));
+  const openSheet = (which: HTMLButtonElement | null) => {
+    for (const { button, panel } of sheets) {
+      button.setAttribute("aria-expanded", String(button === which));
+      panel.toggleAttribute("data-open", button === which);
+    }
+  };
+  for (const { button, panel } of sheets) {
+    button.addEventListener("click", () => openSheet(button.getAttribute("aria-expanded") === "true" ? null : button));
+    panel.addEventListener("click", (e) => {
+      if ((e.target as Element).closest("a")) openSheet(null);
     });
   }
+  // A sheet is for a narrow window: a wide one has the columns.
+  for (const width of ["760px", "1100px"]) matchMedia(`(max-width: ${width})`).addEventListener("change", () => openSheet(null));
+
+  // The page's menu closes like one.
+  const more = document.querySelector<HTMLDetailsElement>("[data-more]");
+  document.addEventListener("click", (e) => {
+    const target = e.target as Element;
+    if (more?.open && (!more.contains(target) || target.closest("a"))) more.open = false;
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || document.querySelector("dialog[open]")) return;
+    const sheet = sheets.find(({ button }) => button.getAttribute("aria-expanded") === "true");
+    if (sheet) {
+      openSheet(null);
+      sheet.button.focus();
+    } else if (more?.open) {
+      more.open = false;
+      more.querySelector("summary")!.focus();
+    }
+  });
 
   // "Copy page" copies the page's Markdown twin. The fetch is handed to the
   // clipboard as a promise so Safari still counts it as part of the click.
@@ -792,8 +1124,4 @@ const icon = (d: string) => `<svg viewBox="0 0 16 16" width="16" height="16" ari
       opener = undefined;
     });
   }
-
-  // On a phone the docs menu starts closed so the page content comes first.
-  const menu = document.querySelector<HTMLDetailsElement>(".menu");
-  if (menu && matchMedia("(max-width: 760px)").matches) menu.open = false;
 </script>
