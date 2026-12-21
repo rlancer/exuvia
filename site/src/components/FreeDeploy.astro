@@ -1,0 +1,45 @@
+---
+import { url } from "../lib/paths";
+const steps = [
+  ["Your repo", "Python, SQL and React files. Edit them yourself or with your coding agent."],
+  ["GitHub Actions", "Runs the pipeline on a cron and builds the app from the fresh data."],
+  ["Cloudflare", "Serves the finished app worldwide. No backend and no bandwidth bill."],
+];
+---
+<section class="free" id="free">
+  <div class="wrap">
+    <h2>Live data apps for $0. No server.</h2>
+    <p>
+      Push a project to GitHub and it becomes a public app that refreshes itself, within the free tiers of two services
+      you may already use. This site and both live apps on it run this way.
+    </p>
+    <ol>
+      {steps.map(([name, body]) => <li><h3>{name}</h3><p>{body}</p></li>)}
+    </ol>
+    <div class="actions">
+      <a class="btn btn-primary" href={url("/docs/deploy-free/")}>Deploy for $0</a>
+      <a class="btn btn-quiet" href={url("/demos/climate-warming/")}>Climate app →</a>
+      <a class="btn btn-quiet" href={url("/demos/nyc-taxi/")}>NYC taxi app →</a>
+    </div>
+    <p class="hub">
+      Need sign-in, sharing or every earlier run kept? <a href={url("/docs/deploying/")}>Run the same project on a hub</a>.
+    </p>
+  </div>
+</section>
+<style>
+  .free { padding: clamp(3rem, 6vw, 5rem) 0; border-top: var(--border); background: var(--band); }
+  h2 { font-size: var(--step-3); }
+  p { max-width: 44rem; margin-top: 1.1rem; color: var(--muted); }
+  .wrap > p:not(.hub) { font-size: var(--step-1); line-height: 1.4; }
+  ol { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3rem; margin: 2.5rem 0; padding: 0; list-style: none; }
+  li { position: relative; padding: 1.4rem 1.5rem; border: var(--border-strong); border-radius: .7rem; background: var(--panel); }
+  li + li::before { content: "→"; position: absolute; right: 100%; top: 50%; width: 3rem; translate: 0 -50%; text-align: center; color: var(--accent); font: 700 1.6rem var(--mono); }
+  h3 { font-size: var(--step-1); }
+  li p { margin-top: .6rem; }
+  .actions { display: flex; flex-wrap: wrap; gap: .9rem; }
+  .hub a { color: var(--accent-hover); }
+  @media (max-width: 900px) {
+    ol { grid-template-columns: minmax(0, 1fr); gap: 2.6rem; }
+    li + li::before { content: "↓"; right: auto; left: 0; top: -1.3rem; width: 100%; }
+  }
+</style>

@@ -23,15 +23,16 @@ export const menus: Menu[] = [
     links: [
       ["Platform overview", "/product/"],
       ...Object.entries(products).map(([slug, name]): [string, string] => [name, `/product/${slug}/`]),
+      ["Deploy for $0", "/docs/deploy-free/"],
       ["All features", "/features/"],
     ],
   },
   {
-    label: "Use cases",
+    label: "Examples",
     links: [
       ["All examples", "/examples/"],
-      ["Live climate demo", "/demos/climate-warming/"],
-      ["Live NYC taxi demo", "/demos/nyc-taxi/"],
+      ["Live app: climate warming", "/demos/climate-warming/"],
+      ["Live app: NYC taxi", "/demos/nyc-taxi/"],
       ...Object.entries(examples).map(([slug, name]): [string, string] => [name, `/examples/${slug}/`]),
     ],
   },

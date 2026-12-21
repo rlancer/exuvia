@@ -14,7 +14,7 @@ const about: Record<string, string> = {
   "Building apps": "Explore the graph, create React views and deliver files.",
   "AI and agents": "Work with the built-in agent or connect your coding tools.",
   "Automation and delivery": "Share findings, email reports and publish tables.",
-  "Deployment and administration": "Host a team hub and choose where data lives.",
+  "Deployment and administration": "Host an app for $0, run a team hub and choose where data lives.",
   "Reference": "Look up commands, API calls, execution details and limitations.",
 };
 ---
@@ -53,6 +53,12 @@ const about: Record<string, string> = {
       <a href={url("/docs/views/")}>
         <b>Ship a React data app</b>
         <span>Build sandboxed TypeScript views over node outputs and open them at their own hostname.</span>
+      </a>
+    </li>
+    <li>
+      <a href={url("/docs/deploy-free/")}>
+        <b>Deploy a data app for $0</b>
+        <span>Refresh it with GitHub Actions and serve it from Cloudflare, with no server.</span>
       </a>
     </li>
     <li>
@@ -185,8 +191,12 @@ const about: Record<string, string> = {
   .paths li {
     margin: 0;
   }
+  .paths li:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
   .paths a {
     display: grid;
+    align-content: start;
     gap: 0.25rem;
     height: 100%;
     padding: 0.95rem 1.1rem;

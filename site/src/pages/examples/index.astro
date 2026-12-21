@@ -1,7 +1,26 @@
 ---
 import Explore from "../../layouts/Explore.astro";
 import Gallery from "../../components/Gallery.astro";
+import { groups } from "../../lib/examples";
+import { url } from "../../lib/paths";
 ---
-<Explore title="Example projects" section="Use cases" description="Run the market monitor from the repository or start a project from a build guide. Each guide includes a sample output, a walkthrough and a prompt for your coding agent.">
-  <div class="wrap"><Gallery /></div>
+<Explore title="Examples" description="Open a live app, see the project behind it and deploy your own copy for $0. Or start from a build guide and a prompt for your coding agent.">
+  <div class="wrap">
+    {groups.map(({ title, about, items }) => (
+      <section>
+        <h2>{title}</h2>
+        <p>{about}</p>
+        <Gallery items={items} />
+      </section>
+    ))}
+    <p class="share">Built something with exuvia? <a href={url("/contact/")}>Tell us about it</a>.</p>
+  </div>
 </Explore>
+<style>
+  section { padding-top: 3.5rem; }
+  section + section { border-top: var(--border); }
+  section > h2 { font-size: var(--step-3); }
+  section > p, .share { color: var(--muted); margin-top: .8rem; max-width: 58ch; }
+  .share { padding-bottom: 3.5rem; }
+  a { color: var(--accent-hover); }
+</style>

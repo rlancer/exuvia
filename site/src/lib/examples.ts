@@ -12,6 +12,8 @@ type Recipe = {
   prompt: string;
   repoPath?: string;
   liveUrl?: string;
+  /** A live app's facts, and the view its deploy files publish. */
+  live?: { view: string; facts: [string, string][] };
   image?: ImageMetadata;
   imageAlt?: string;
   preview?: { label: string; value: string; rows: [string, number][] };
@@ -22,12 +24,22 @@ const recipes: Record<keyof typeof examples, Recipe> = {
     video: "climate-warming",
     repoPath: "examples/climate_warming",
     liveUrl: "/demos/climate-warming/",
+    live: {
+      view: "warming_explorer",
+      facts: [
+        ["Data", "NOAA and Natural Earth, open data"],
+        ["Size", "5,900+ stations, 1950 to now"],
+        ["Refresh", "Every Monday, on a cron"],
+        ["Download", "About 450 KiB"],
+        ["Hosting", "$0, no server"],
+      ],
+    },
     image: climateWarmingShot,
     imageAlt: "Global Climate Warming Explorer showing a world warming choropleth, Ed Hawkins warming stripes, and Arctic amplification bars",
     steps: [
       ["Ingest NOAA data", "A decade-partitioned Python node downloads homogenized GHCN-Monthly records while a live SQL view scans GHCN-Daily Parquet straight on public S3.", "data-sources"],
       ["Model and join", "NumPy fits per-station warming slopes and seasonal splits across 5,900+ stations, then DuckDB Spatial joins them onto Natural Earth country polygons.", "nodes"],
-      ["Publish to the edge", "Bundle the React warming-stripes view with exuvia publish-view and serve the whole interactive app as static files with no backend.", "publish-views"],
+      ["Publish to the edge", "Bundle the React warming-stripes view with exuvia publish-view and serve the whole interactive app as static files with no backend.", "deploy-free"],
     ],
     prompt: "Open examples/climate_warming in this checkout. Run the graph, open the Global Warming Explorer view and inspect the fastest-warming countries. Then run exuvia publish-view examples/climate_warming warming_explorer --out dist to build a standalone static bundle.",
   },
@@ -36,12 +48,22 @@ const recipes: Record<keyof typeof examples, Recipe> = {
     video: "nyc-taxi-geo",
     repoPath: "examples/nyc_taxi",
     liveUrl: "/demos/nyc-taxi/",
+    live: {
+      view: "taxi_map",
+      facts: [
+        ["Data", "NYC TLC trip records, open data"],
+        ["Size", "2.9M trips over 260 zones"],
+        ["Refresh", "None: one month, January 2024"],
+        ["Download", "About 180 KiB"],
+        ["Hosting", "$0, no server"],
+      ],
+    },
     image: nycTaxiShot,
     imageAlt: "NYC Yellow Taxi Geo Explorer showing a 260-zone choropleth map, top zones table, and hourly pickup rhythm chart",
     steps: [
       ["Query public Parquet", "Attach the bundled public_s3 catalog and define a zero-copy live SQL view over monthly NYC TLC trip files and WGS84 zone polygons.", "data-sources"],
       ["Aggregate zones & flows", "SQL nodes compute per-zone pickups, revenue, average fares, tip rates, hourly borough rhythms, and top pickup-dropoff corridors.", "nodes"],
-      ["Publish to the edge", "Bundle the React choropleth view with exuvia publish-view into 4 static files and host it on Cloudflare Workers with zero backend.", "publish-views"],
+      ["Publish to the edge", "Bundle the React choropleth view with exuvia publish-view into 4 static files and host it on Cloudflare Workers with zero backend.", "deploy-free"],
     ],
     prompt: "Open examples/nyc_taxi in this checkout. Run the graph, open the NYC Taxi Map view and click a zone to inspect its corridors. Then run exuvia publish-view examples/nyc_taxi taxi_map --out dist to build a standalone static bundle.",
   },
@@ -107,3 +129,10 @@ const recipes: Record<keyof typeof examples, Recipe> = {
 export const gallery = (Object.keys(examples) as (keyof typeof examples)[]).map(id => ({
   id, title: examples[id], ...recipes[id],
 }));
+
+/** The gallery in the order /examples/ shows it: what can be opened, then run, then built. */
+export const groups = [
+  { title: "Live apps", about: "Open one now. Each is a project in the repository, built by GitHub Actions and served by Cloudflare for $0.", items: gallery.filter(item => item.live) },
+  { title: "Run it yourself", about: "A project to open in the workbench on your machine, with synthetic data.", items: gallery.filter(item => item.repoPath && !item.live) },
+  { title: "Build guides", about: "Patterns to build with your coding agent. The previews show sample data.", items: gallery.filter(item => !item.repoPath) },
+];

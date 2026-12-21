@@ -1,0 +1,60 @@
+---
+import { deployFiles } from "../lib/docs";
+import { codeFigure, getHighlighter } from "../lib/highlight";
+import { url } from "../lib/paths";
+import { GITHUB, SITE } from "../lib/project";
+
+/** How to put a copy of a live example on your own accounts, for free. */
+interface Props { id: string; repoPath: string; view: string }
+const { id, repoPath, view } = Astro.props;
+const h = await getHighlighter();
+const name = `my-${id}`;
+const copy = `git clone --depth 1 ${GITHUB}
+cp -r exuvia/${repoPath} ${name}
+cd ${name}
+git init -b main
+printf '.exuvia/\\ndist/\\n.wrangler/\\n' > .gitignore`;
+const push = `gh repo create ${name} --public --source .
+gh secret set CLOUDFLARE_API_TOKEN
+gh secret set CLOUDFLARE_ACCOUNT_ID
+git add . && git commit -m "Deploy ${name}"
+git push -u origin main`;
+const prompt = `Deploy my own copy of the exuvia example ${GITHUB}/tree/main/${repoPath} for free with GitHub Actions and Cloudflare Workers. Follow ${SITE}/docs/deploy-free.md; the view to publish is ${view}. Name the project ${name}. Build it and check the view here first. Ask me before you create a repository or push, and have me set the Cloudflare secrets myself with gh secret set.`;
+---
+<section id="deploy">
+  <h2>Deploy your own for $0</h2>
+  <p>
+    Put a copy on your own GitHub and Cloudflare accounts, then change the data and the view. The app will be public.{" "}
+    <a href={url("/docs/deploy-free/")}>Read the full guide</a> for the Cloudflare token and the free tiers' limits.
+  </p>
+  <div class="ways">
+    <div>
+      <h3>With your agent</h3>
+      <p>Paste this prompt into your coding agent.</p>
+      <Fragment set:html={codeFigure(h, prompt, "text")} />
+    </div>
+    <div>
+      <h3>By hand</h3>
+      <p>1. Copy the project.</p>
+      <Fragment set:html={codeFigure(h, copy, "bash")} />
+      <p>2. Add these two files.</p>
+      {deployFiles(view, name).map(({ file, lang, text }) => (
+        <details><summary class="mono">{file}</summary><Fragment set:html={codeFigure(h, text, lang)} /></details>
+      ))}
+      <p>3. Create the repository, save the two secrets and push. The app's address is at the end of the deploy step's log.</p>
+      <Fragment set:html={codeFigure(h, push, "bash")} />
+    </div>
+  </div>
+</section>
+<style>
+  section { padding: 3.5rem 0; border-top: var(--border); }
+  h2 { font-size: var(--step-3); }
+  h3 { font-size: var(--step-1); margin-bottom: .8rem; }
+  p { color: var(--muted); margin: 1rem 0; max-width: 62ch; }
+  a:not(.btn) { color: var(--accent-hover); }
+  .ways { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3rem; margin-top: 2rem; }
+  summary { cursor: pointer; padding: .4rem 0; font-size: 1.05rem; }
+  details { margin-bottom: .5rem; }
+  .ways > div:first-child :global(pre) { white-space: pre-wrap; overflow-wrap: anywhere; }
+  @media (max-width: 800px) { .ways { grid-template-columns: minmax(0, 1fr); } }
+</style>
