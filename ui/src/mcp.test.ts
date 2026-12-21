@@ -16,6 +16,7 @@ describe("MCP setup for a hub", () => {
     expect(s.url).toBe("https://exuvia.example.com");
     expect(s.endpoint).toBeNull();
     expect(s.codexToken).toBeNull();
+    expect(s.codexHelper).toBeNull();
     expect(s.claude).toBe(
       'claude mcp add exuvia --scope user --env EXUVIA_API_TOKEN_FILE="$HOME/.config/exuvia/exuvia.example.com.token" -- uvx exuvia@latest mcp --url https://exuvia.example.com',
     );
@@ -56,6 +57,7 @@ describe("MCP setup for a hub", () => {
     expect(s.tokenFile).toBeNull();
     expect(s.saveToken).toBeNull();
     expect(s.codexToken).toBeNull();
+    expect(s.codexHelper).toBeNull();
     expect(s.claude).toBe("claude mcp add --transport http --scope user exuvia https://exuvia.example.com/mcp");
     expect(s.codex).toBe("codex mcp add exuvia --url https://exuvia.example.com/mcp");
     expect(JSON.parse(s.json)).toEqual({ mcpServers: { exuvia: { type: "http", url: "https://exuvia.example.com/mcp" } } });
@@ -70,7 +72,7 @@ describe("MCP setup for a hub", () => {
     expect(s.prompt).not.toContain("uvx");
   });
 
-  it("puts a person's agent token in place, so the commands paste as they are", () => {
+  it("puts a person's agent token in place and offers Codex http_headers_helper without putting the secret in config or args", () => {
     const token = "exv_AbC-d_123";
     const s = mcpSetup({ ...base, auth: true, token });
     expect(s.endpoint).toBe("https://exuvia.example.com/mcp");
@@ -80,7 +82,21 @@ describe("MCP setup for a hub", () => {
     expect(s.claude).toBe(
       'claude mcp add --transport http --scope user exuvia https://exuvia.example.com/mcp --header "Authorization: Bearer exv_AbC-d_123"',
     );
-    // Codex takes a bearer token only from an environment variable.
+    // Codex prefers OS credential store + http_headers_helper (no token in command args or config.toml).
+    expect(s.codexHelper).toEqual({
+      token,
+      command: "uvx exuvia@latest setup codex --url https://exuvia.example.com",
+      configToml:
+        '[mcp_servers.exuvia]\nurl = "https://exuvia.example.com/mcp"\nhttp_headers_helper = "uvx exuvia@latest mcp-headers --url https://exuvia.example.com"',
+      envFallback: {
+        posix: "export EXUVIA_API_TOKEN=exv_AbC-d_123",
+        windows: "setx EXUVIA_API_TOKEN exv_AbC-d_123",
+        command: "codex mcp add exuvia --url https://exuvia.example.com/mcp --bearer-token-env-var EXUVIA_API_TOKEN",
+      },
+    });
+    expect(s.codexHelper?.command).not.toContain(token);
+    expect(s.codexHelper?.configToml).not.toContain(token);
+    // Environment variable fallback stays available for automation and older Codex clients.
     expect(s.codex).toBe("codex mcp add exuvia --url https://exuvia.example.com/mcp --bearer-token-env-var EXUVIA_API_TOKEN");
     expect(s.codexToken).toEqual({ posix: "export EXUVIA_API_TOKEN=exv_AbC-d_123", windows: "setx EXUVIA_API_TOKEN exv_AbC-d_123" });
     expect(JSON.parse(s.json)).toEqual({
@@ -102,8 +118,11 @@ describe("MCP setup for a hub", () => {
     expect(s.antigravity.cloudTool).toBe("uvx exuvia@latest tool --url https://exuvia.example.com list_projects");
     expect(s.prompt).toContain(`Authorization: Bearer ${token}`);
     expect(s.prompt).toContain("https://exuvia.example.com/mcp");
+    expect(s.prompt).toContain('http_headers_helper = "uvx exuvia@latest mcp-headers --url https://exuvia.example.com"');
+    expect(s.prompt).toContain("uvx exuvia@latest setup codex --url https://exuvia.example.com");
+    expect(s.prompt).toContain("remove any old `bearer_token_env_var`");
+    expect(s.prompt).toContain("fully quit and relaunch Codex from an updated environment");
     expect(s.prompt).not.toContain("TOKEN_FILE");
-    expect(s.prompt).not.toContain("uvx");
     // A hub with no shared token still needs the person's token.
     expect(mcpSetup({ ...base, auth: false, token }).claude).toContain("Bearer exv_AbC-d_123");
   });

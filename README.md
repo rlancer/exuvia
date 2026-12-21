@@ -5365,16 +5365,23 @@ your token in them:
 
 ```bash
 claude mcp add --transport http --scope user exuvia https://hub.example.com/mcp --header "Authorization: Bearer exv_..."
-codex mcp add exuvia --url https://hub.example.com/mcp --bearer-token-env-var EXUVIA_API_TOKEN
+uvx exuvia@latest setup codex --url https://hub.example.com
 ```
 
 ```json
 {"mcpServers": {"exuvia": {"type": "http", "url": "https://hub.example.com/mcp", "headers": {"Authorization": "Bearer exv_..."}}}}
 ```
 
-Codex reads the token from an environment variable, so set
-`EXUVIA_API_TOKEN` where Codex starts (`export` in your shell profile, or
-`setx` on Windows). Behind a sign-in proxy, the proxy has to let `/mcp` and
+For Codex over HTTP, `exuvia setup codex` stores the token in your OS
+credential store (Windows Credential Manager, macOS Keychain, or Linux
+keyring/private file) keyed to the hub's origin and writes an
+`http_headers_helper` entry (`exuvia mcp-headers`) into
+`~/.codex/config.toml` (removing any legacy `bearer_token_env_var`). Re-run
+it to rotate the token while Codex is running: Codex refreshes headers on
+401/403 without restarting. For automation or older Codex builds,
+`codex mcp add exuvia --url https://hub.example.com/mcp --bearer-token-env-var EXUVIA_API_TOKEN`
+still works — fully quit and relaunch Codex from an updated environment
+whenever `EXUVIA_API_TOKEN` changes. Behind a sign-in proxy, the proxy has to let `/mcp` and
 `/p/<project>/mcp` through without signing in (see "Agent tokens" under
 [auth](#schedules-auth-and-settings)). The endpoint is stateless: every
 request stands alone, so any replica can answer it. It can't ask the client
@@ -5620,6 +5627,8 @@ section named after each one has the details.
 | `exuvia tool [NAME] [INPUT]` | call one of the agent's tools and print its answer, for agents without a working MCP connection: `--url URL` (or `EXUVIA_URL`) or the project in `.`; no `NAME` lists them. `-a KEY=VALUE`, `--schema`, `--json` | When MCP doesn't connect |
 | `exuvia setup antigravity --url URL` | configure Antigravity: merges `exuvia` into `~/.gemini/config/mcp_config.json` (with `--token` / `--token-stdin` / `--token-prompt` / `--token-file`), or with `--cloud` / `--workspace` scaffolds `.agents/skills/exuvia/SKILL.md` for Antigravity Remote Agents and prints the Network secret settings; `--check` verifies the connection | When MCP doesn't connect |
 | `exuvia setup claude --cloud --url URL` | configure Claude Code cloud sessions (claude.ai/code): writes or merges the repository's `.mcp.json` with an HTTP server whose `Authorization` is `Bearer ${EXUVIA_API_TOKEN:-}` (never a literal token), approves it in `.claude/settings.json` when there is one, and prints the steps left in claude.ai/code. `--dir`, `--name`, `--env-var`, `--check` | When MCP doesn't connect |
+| `exuvia setup codex --url URL` | configure Codex (`~/.codex/config.toml`) with a hub-specific token in the OS credential store and `http_headers_helper` (`exuvia mcp-headers`), migrating away from `bearer_token_env_var` so token rotation works without restarting Codex. `--name`, `--config`, `--token-stdin`, `--token-prompt`, `--no-auth`, `--check` | MCP |
+| `exuvia mcp-headers --url URL` | print `{"Authorization": "Bearer <token>"}` from the OS credential store for the hub's origin (Codex `http_headers_helper`) | MCP |
 | `exuvia push NODE FILE [NODE FILE…] --url URL` | upload push nodes' outputs (`.parquet`, `.csv`, `.json`) from the machine that has the data; several are pushed, then cascaded once. Calls `POST <url>/api/nodes/<node>/push`, and `POST <url>/api/cascade` for several (or `--no-cascade`). `--param`, `--note`, `--no-cascade`, `--allow-http` | Push nodes |
 | `exuvia runner --url URL --label LABEL` | take the hub's runs of `runs_on` nodes with that label and run them on this machine, once you approve their code; `exuvia runner approve` approves code waiting for it. `--name`, `--once`, `--allow-http` | Runners |
 | `exuvia cancel RUN_ID --url URL` | stop a queued or running run of a running exuvia (a hub project or `exuvia serve`); sends `EXUVIA_API_TOKEN`. Calls `POST <url>/api/runs/<id>/cancel`. `--allow-http` | Stopping a run |

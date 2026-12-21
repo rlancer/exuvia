@@ -18,7 +18,14 @@ import { tokensApi, type AgentToken } from "./api";
 import { Code } from "./Code";
 import { AppDialog } from "./ui/AppDialog";
 import { useCopy } from "./ui/useCopy";
-import { CONNECT_CLIENTS, mcpSetup, type AntigravitySetup, type ClaudeCloudSetup, type ConnectClient } from "./mcp";
+import {
+  CONNECT_CLIENTS,
+  mcpSetup,
+  type AntigravitySetup,
+  type ClaudeCloudSetup,
+  type CodexHelperSetup,
+  type ConnectClient,
+} from "./mcp";
 import { useMe } from "./useMe";
 import { ago } from "./util";
 
@@ -196,6 +203,72 @@ function ClaudePanel(props: { local: string; cloud: ClaudeCloudSetup; hasToken: 
 }
 
 /**
+ * Codex tab (remote HTTP with a personal token): defaults to the OS credential
+ * store + `http_headers_helper` so rotating a token works without restarting a
+ * running Codex app, while keeping the environment-variable fallback available
+ * for automation and older Codex builds.
+ */
+function CodexPanel(props: { setup: CodexHelperSetup }) {
+  const [mode, setMode] = useState<"helper" | "env">("helper");
+  const { setup } = props;
+  return (
+    <VStack gap={3}>
+      <SegmentedControl
+        size="sm"
+        layout="fill"
+        label="Codex credential mode"
+        value={mode}
+        onChange={(v) => setMode(v === "env" ? "env" : "helper")}
+      >
+        <SegmentedControlItem value="helper" label="Credential store (recommended)" />
+        <SegmentedControlItem value="env" label="Environment variable (fallback)" />
+      </SegmentedControl>
+      {mode === "helper" ? (
+        <VStack gap={2}>
+          <Note>
+            Copy your agent token, then run the setup command and paste it at the hidden prompt. It saves the token in
+            your OS credential store (Windows Credential Manager, macOS Keychain, or Linux keyring) keyed to this hub —
+            never in config files or command arguments — and removes any legacy{" "}
+            <InlineCode>bearer_token_env_var</InlineCode>:
+          </Note>
+          <List hasDividers edge="flush">
+            <SecretField label="Agent token" value={setup.token} />
+          </List>
+          <Code text={setup.command} />
+          <Note>
+            This writes a non-secret <InlineCode>http_headers_helper</InlineCode> entry to{" "}
+            <InlineCode>~/.codex/config.toml</InlineCode>:
+          </Note>
+          <Code text={setup.configToml} />
+          <Note>
+            To rotate the token later while Codex is running, run the same command again. Codex re-runs{" "}
+            <InlineCode>http_headers_helper</InlineCode> after a 401/403 and retries without restarting.
+          </Note>
+        </VStack>
+      ) : (
+        <VStack gap={2}>
+          <Note>
+            For automation or older Codex builds without <InlineCode>http_headers_helper</InlineCode>. On macOS or
+            Linux, add this to your shell profile (<InlineCode>~/.zshrc</InlineCode>, <InlineCode>~/.bashrc</InlineCode>
+            ):
+          </Note>
+          <Code text={setup.envFallback.posix} />
+          <Note>On Windows:</Note>
+          <Code text={setup.envFallback.windows} />
+          <Note>Then add the server:</Note>
+          <Code text={setup.envFallback.command} />
+          <Note>
+            A running Codex desktop app or terminal keeps its startup environment. Whenever you set or rotate{" "}
+            <InlineCode>EXUVIA_API_TOKEN</InlineCode>, fully quit and relaunch Codex from an updated environment so it
+            picks up the new token. Keep your token to yourself, and don&apos;t commit it.
+          </Note>
+        </VStack>
+      )}
+    </VStack>
+  );
+}
+
+/**
  * The MCP setup for the hub. Someone signed in through the sign-in proxy
  * makes an agent token of their own, and every command has it in place, so
  * they copy one and paste it with nothing else to do. Otherwise the hub's
@@ -259,20 +332,10 @@ export function ConnectDialog(props: { auth?: boolean; onClose: () => void }) {
                 <AntigravityPanel setup={setup.antigravity} hasToken={!!made} personal={personal} />
               ) : client === "claude" ? (
                 <ClaudePanel local={setup.claude} cloud={setup.claudeCloud} hasToken={!!made} personal={personal} />
+              ) : client === "codex" && setup.codexHelper ? (
+                <CodexPanel setup={setup.codexHelper} />
               ) : (
                 <>
-                  {client === "codex" && setup.codexToken && (
-                    <>
-                      <Note>
-                        Codex reads the token from the <InlineCode>EXUVIA_API_TOKEN</InlineCode> environment variable. On macOS or Linux, add this to
-                        your shell profile (<InlineCode>~/.zshrc</InlineCode>, <InlineCode>~/.bashrc</InlineCode>) and open a new terminal:
-                      </Note>
-                      <Code text={setup.codexToken.posix} />
-                      <Note>On Windows, run this, then open a new terminal:</Note>
-                      <Code text={setup.codexToken.windows} />
-                      <Note>Then add the server:</Note>
-                    </>
-                  )}
                   <Code text={setup[client]} wrap={client === "prompt"} />
                   <Note>
                     {current.hint}

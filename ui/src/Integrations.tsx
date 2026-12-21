@@ -579,8 +579,8 @@ export function AdminIntegrations() {
       </HStack>
       {items?.length === 0 && (
         <Text color="secondary">
-          No integrations yet. Install a plugin or add an OAuth 2.0 provider so project editors can connect external accounts under Project
-          Settings. For non-OAuth host flows, use <Code>EXUVIA_ACTIONS</Code> with run identity.
+          No integrations yet. Install a plugin or add an OAuth 2.0 provider so project editors can connect external accounts under Data →
+          Connections &amp; OAuth. For non-OAuth host flows, use <Code>EXUVIA_ACTIONS</Code> with run identity.
         </Text>
       )}
       {!!items?.length && (

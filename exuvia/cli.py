@@ -9,6 +9,8 @@
     exuvia mcp [dir | --url URL] the agent's tools for MCP clients (Claude Code, Cursor, ...)
     exuvia tool [name] [--url URL] the same tools from a terminal, one call per command (no MCP needed)
     exuvia setup antigravity --url URL  configure Antigravity (local MCP config, or --cloud repo skill)
+    exuvia setup codex --url URL        configure Codex with OS credential store + http_headers_helper
+    exuvia mcp-headers --url URL        print JSON Authorization header from OS credential store (for Codex)
     exuvia mirror <dest>         the project's code history as git commits; --remote / --github push them; --json
     exuvia push NODE FILE [NODE FILE ...] --url URL  upload push nodes' outputs, then cascade once
     exuvia executor              run nodes for a remote control plane (HTTP service)
@@ -159,8 +161,12 @@ def cmd_serve(args: argparse.Namespace) -> None:
     from .server import create_app
 
     app = create_app(root)
-    print(f"exuvia · {root.name} · http://{args.host}:{args.port}")
-    serving.run(app, args.host, args.port)
+    serving.run(
+        app,
+        args.host,
+        args.port,
+        on_started=lambda port: print(f"exuvia · {root.name} · http://{args.host}:{port}", flush=True),
+    )
 
 
 def cmd_hub(args: argparse.Namespace) -> None:
@@ -177,8 +183,12 @@ def cmd_hub(args: argparse.Namespace) -> None:
     from .server import create_hub_app
 
     app = create_hub_app(root, args.templates or os.environ.get("EXUVIA_TEMPLATES_DIR"))
-    print(f"exuvia hub · {root} · http://{args.host}:{args.port}")
-    serving.run(app, args.host, args.port)
+    serving.run(
+        app,
+        args.host,
+        args.port,
+        on_started=lambda port: print(f"exuvia hub · {root} · http://{args.host}:{port}", flush=True),
+    )
 
 
 def cmd_run(args: argparse.Namespace) -> None:
@@ -511,14 +521,17 @@ def cmd_users(args: argparse.Namespace) -> None:
 def cmd_executor(args: argparse.Namespace) -> None:
     import os
 
-    import uvicorn
-
+    from . import serving
     from .executor_service import create_executor_app
 
     if not os.environ.get("EXUVIA_EXECUTOR_TOKEN") and args.host not in ("127.0.0.1", "localhost"):
         print("warning: EXUVIA_EXECUTOR_TOKEN is not set and the executor is listening beyond localhost", file=sys.stderr)
-    print(f"exuvia executor · http://{args.host}:{args.port}")
-    uvicorn.run(create_executor_app(), host=args.host, port=args.port, log_level="warning")
+    serving.run(
+        create_executor_app(),
+        args.host,
+        args.port,
+        on_started=lambda port: print(f"exuvia executor · http://{args.host}:{port}", flush=True),
+    )
 
 
 def main() -> None:
@@ -685,9 +698,9 @@ def main() -> None:
     _safe_stdio()
     args = ap.parse_args()
     try:
-        if args.cmd != "setup":
+        if args.cmd not in ("setup", "mcp-headers"):
             load_secret_files()
-        if args.cmd not in ("secrets-key", "setup"):
+        if args.cmd not in ("secrets-key", "setup", "mcp-headers"):
             check_secrets_key()
     except SystemExit as e:
         if args.cmd == "mirror" and args.json and isinstance(e.code, str):
