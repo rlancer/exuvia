@@ -45,6 +45,16 @@ export interface RunRow {
   authorized_by_user?: string | null;
 }
 
+/** `POST /api/run`: the targets asked for, the batch created (null when nothing needed running), and its queued run IDs. */
+export interface RunBatchResponse {
+  ok: boolean;
+  targets: string[];
+  params: Record<string, unknown>;
+  batch_id: string | null;
+  run_ids: Record<string, string>;
+  started: string[];
+}
+
 /** Who can view a project's saved outputs, for delegated schedule warnings (#576). */
 export type ScheduleVisibility = {
   shared: boolean;
@@ -389,6 +399,8 @@ export interface GraphNode {
   merge?: boolean;
   /** The last run failed importing something not installed: the package that likely provides it. */
   missing_package?: { module: string; package: string } | null;
+  /** Its output is uploaded with `exuvia push`, never computed here. */
+  push?: boolean;
   /** Its newest post to the timeline from a run exuvia started (`at`, epoch seconds) and how many it has; null: none. */
   posted?: { at: number; count: number } | null;
 }
@@ -1081,13 +1093,18 @@ export const api = {
   // Runs wait for the page's confirmation when the project asks for one (runGate.ts).
   run: (name: string, force = true, fullRefresh = false) =>
     runReq("POST", `/api/nodes/${name}/run`, { force, ...(fullRefresh && { full_refresh: true }), params: graphParamsBody() }),
-  /** Bring `targets` up to date (stale ancestors included) for one parameter set. */
-  runWith: (targets: string[], params: Record<string, unknown>) =>
-    runReq("POST", "/api/run", { targets, force: false, params: Object.keys(params).length ? params : null }),
+  /** Bring `targets` up to date (stale ancestors included) for one parameter set; with `forceUpstream`, re-run fresh targets and their required upstream sources too. */
+  runWith: (targets: string[], params: Record<string, unknown>, opts?: { force?: boolean; forceUpstream?: boolean }) =>
+    runReq<RunBatchResponse>("POST", "/api/run", {
+      targets,
+      force: Boolean(opts?.force || opts?.forceUpstream),
+      ...(opts?.forceUpstream ? { force_upstream: true } : {}),
+      params: Object.keys(params).length ? params : null,
+    }),
   /** Run every stale, new or failed node, at the graph's parameters. */
-  runStale: () => runReq<{ targets: string[] }>("POST", "/api/run", { force: false, params: graphParamsBody() }),
+  runStale: () => runReq<RunBatchResponse>("POST", "/api/run", { force: false, params: graphParamsBody() }),
   /** Run every node, fresh ones too, at the graph's parameters. */
-  runAll: () => runReq<{ targets: string[] }>("POST", "/api/run", { force: true, params: graphParamsBody() }),
+  runAll: () => runReq<RunBatchResponse>("POST", "/api/run", { force: true, params: graphParamsBody() }),
   /** Replay the graph for a list (or date range) of one parameter's values (`POST /api/backfill`). */
   backfill: (b: { param: string; values?: unknown[]; start?: string; end?: string; weekdays?: boolean; targets?: string[] | null; force?: boolean }) =>
     runReq<Backfill>("POST", "/api/backfill", { ...b, params: graphParamsBody() }),
@@ -1120,6 +1137,7 @@ export const api = {
     (await req<{ where: string }>("POST", `/api/nodes/${name}/filter`, { prompt, part: part ?? null, params: graphParamsBody() })).where,
   runs: (name: string) => req<RunRow[]>("GET", `/api/nodes/${name}/runs`),
   recentRuns: () => req<RunRow[]>("GET", "/api/runs"),
+  batchRuns: (batchId: string) => req<RunRow[]>("GET", `/api/runs?batch=${encodeURIComponent(batchId)}`),
   runDetail: (id: string) => req<RunRow>("GET", `/api/runs/${id}`),
   cancel: (id: string) => req("POST", `/api/runs/${id}/cancel`),
   /** `limit` rows of a query's result (500 unless given), from row `offset` on. */

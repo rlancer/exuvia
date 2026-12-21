@@ -28,6 +28,8 @@ import {
   type ParamsState,
   type RequestArgs,
   type ResultOf,
+  type RunRequest,
+  type RunResult,
   type ScriptOutcome,
   type ToFrameBody,
   type ToHost,
@@ -136,13 +138,22 @@ export interface BridgeOptions {
   activated?: () => boolean;
 }
 
+/** Arguments handed to the page's `run` action once the bridge has checked manifest, click, and reads. */
+export interface PageRunRequest {
+  nodes: string[];
+  params: Params;
+  refresh: boolean;
+  /** Why `nodes` is empty when `refresh` is false (still passed to the page so authorization is checked first). */
+  emptyReason?: "already_fresh" | "already_running";
+}
+
 /** The page's side of a view's actions, once the bridge has let one through. */
 export interface PageActions {
   /** Copy the view's address; resolves with it. */
   copyLink: () => Promise<string>;
   share: () => Promise<void>;
-  /** Ask the person to confirm running `nodes` at `params`; resolves with the nodes started (none: they said no, or `nodes` is empty). Rejects when this person may not run. */
-  run: (nodes: string[], params: Params) => Promise<string[]>;
+  /** Ask the person to confirm running `nodes` at `params`; resolves with a distinct outcome and optional requestId. Rejects when this person may not run. */
+  run: (req: PageRunRequest) => Promise<RunResult>;
 }
 
 /**
@@ -163,9 +174,31 @@ export function actionRefusal(view: Pick<ProjectView, "name" | "actions">, kind:
   return (view.actions ?? []).includes(kind) ? null : `View ${view.name} does not declare the action ${kind}: add it to "actions" in view.json.`;
 }
 
-/** What `run()` with no list runs: the read nodes with no output for these parameters, or an out-of-date one, that are not already on their way. */
-export function nodesToRun(view: Pick<ProjectView, "outputs">): string[] {
-  return view.outputs.filter((o) => (o.state !== "fresh" || !o.artifact_id) && o.state !== "running" && o.state !== "queued").map((o) => o.node);
+/**
+ * Pick which read nodes to run for a `run()` call: with `refresh`, every
+ * target (or every read node) runs even when fresh; otherwise only targets
+ * that are missing or stale and not already queued or running.
+ */
+export function selectNodesToRun(
+  view: Pick<ProjectView, "outputs">,
+  asked?: string[],
+  refresh = false,
+): { nodes: string[]; emptyReason?: "already_fresh" | "already_running" } {
+  const targets = asked !== undefined ? [...new Set(asked.map((n) => splitOutput(n).node))] : view.outputs.map((o) => o.node);
+  if (refresh) {
+    return targets.length ? { nodes: targets } : { nodes: [], emptyReason: "already_fresh" };
+  }
+  const byNode = new Map(view.outputs.map((o) => [o.node, o]));
+  const nodes = targets.filter((n) => {
+    const o = byNode.get(n);
+    return !o || ((o.state !== "fresh" || !o.artifact_id) && o.state !== "running" && o.state !== "queued");
+  });
+  if (nodes.length) return { nodes };
+  const anyBusy = targets.some((n) => {
+    const o = byNode.get(n);
+    return o?.state === "running" || o?.state === "queued";
+  });
+  return { nodes: [], emptyReason: anyBusy ? "already_running" : "already_fresh" };
 }
 
 /** A view's files and data from somewhere other than the live view routes (a timeline post, pinned). */
@@ -275,6 +308,11 @@ export class ViewBridge {
     if (nodes.join() === this.refreshing.join()) return;
     this.refreshing = nodes;
     this.post({ type: "refreshing", nodes });
+  }
+
+  /** Push the latest status and progress of a tracked `run()` request to the frame (`useRun`, `onRun`, `waitForRun`). */
+  postRunUpdate(run: RunRequest): void {
+    this.post({ type: "runUpdate", run });
   }
 
   /** Who is looking, or what the view may ask for, changed (`useSession`). */
@@ -400,14 +438,16 @@ export class ViewBridge {
           return null;
         }
         if (source) throw new Error(source.fixed);
-        const asked = (args as RequestArgs["run"]).nodes;
+        const runArgs = args as RequestArgs["run"];
+        const asked = runArgs.nodes;
+        const refresh = Boolean(runArgs.refresh);
         for (const n of asked ?? []) {
           const why = refusal(this.view, n);
           if (why) throw new Error(why);
         }
         // Even with nothing to run, the page says whether this person may: the answer doesn't depend on the data's state.
-        const nodes = asked ? [...new Set(asked.map((n) => splitOutput(n).node))] : nodesToRun(this.view);
-        return { started: await this.opts.act.run(nodes, this.params.params) };
+        const { nodes, emptyReason } = selectNodesToRun(this.view, asked, refresh);
+        return this.opts.act.run({ nodes, params: this.params.params, refresh, emptyReason });
       }
       case "doc": {
         // The document as it is now, also in a timeline post's view: documents are not pinned with it.

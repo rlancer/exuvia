@@ -60,6 +60,8 @@ class RunReq(BaseModel):
 class RunAllReq(BaseModel):
     targets: list[str] | None = None
     force: bool = False
+    # Re-run required non-push upstream ancestors of targets too, even when fresh.
+    force_upstream: bool = False
     params: dict[str, Any] | None = None
     wait: float | None = None
 
@@ -286,26 +288,65 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
     @r.post("/run")
     async def run_all(body: RunAllReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         """Bring the graph (or ``targets``) up to date for one parameter set.
-        Only stale nodes run unless ``force``."""
+        Only stale nodes run unless ``force`` or ``force_upstream``."""
         ws = ctx.ws
         params = resolve_params(ws, body.params)
         if body.targets is None:
             st = ws.status(params)
-            targets = list(st) if body.force else [n for n, s in st.items() if s["state"] in ("stale", "new", "failed")]
+            targets = (
+                list(st)
+                if (body.force or body.force_upstream)
+                else [n for n, s in st.items() if s["state"] in ("stale", "new", "failed")]
+            )
         else:
             targets = body.targets
             for t in targets:
                 _need(ws, t)
         if not targets:
-            return {"ok": True, "targets": targets, "params": params}
-        task = asyncio.create_task(ws.run(targets, params=params, force=set(targets) if body.force else set()))
+            return {"ok": True, "targets": targets, "params": params, "batch_id": None, "run_ids": {}, "started": []}
+        queued: dict[str, str] = {}
+        ready = asyncio.Event()
+
+        def _on_queued(ids: dict[str, str]) -> None:
+            queued.update(ids)
+            ready.set()
+
+        task = ws.spawn(
+            ws.run(
+                targets,
+                params=params,
+                force=set(targets) if (body.force or body.force_upstream) else set(),
+                force_upstream=body.force_upstream,
+                on_queued=_on_queued,
+            )
+        )
+        task.add_done_callback(lambda _: ready.set())
+        await ready.wait()
+        if task.done() and not task.cancelled():
+            exc = task.exception()
+            if exc is not None:
+                if isinstance(exc, KeyError):
+                    raise HTTPException(404, str(exc.args[0])) from exc
+                if isinstance(exc, ValueError):
+                    raise HTTPException(400, str(exc)) from exc
+                raise exc
+        first = ws.store.run(next(iter(queued.values()))) if queued else None
+        batch_id = first["batch_id"] if first else None
+        out: dict[str, Any] = {
+            "ok": True,
+            "targets": targets,
+            "params": params,
+            "batch_id": batch_id,
+            "run_ids": queued,
+            "started": list(queued),
+        }
         if body.wait is None:
-            return {"ok": True, "targets": targets, "params": params}
+            return out
         finals = await _await_run(task, body.wait)
         if finals is None:
-            return {"ok": True, "targets": targets, "params": params, "running": True}
+            return {**out, "running": True}
         ok, report = graph_report(ws, finals)
-        return {"ok": ok, "targets": targets, "params": params, "running": False, **report}
+        return {**out, "ok": ok, "running": False, **report}
 
     @r.post("/run-stale")
     async def run_stale(ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
@@ -553,7 +594,9 @@ def history_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         return ctx.ws.snapshot()
 
     @r.get("/runs")
-    def recent_runs(ctx: Ctx = Depends(get_ctx)) -> list[dict[str, Any]]:
+    def recent_runs(batch: str | None = None, ctx: Ctx = Depends(get_ctx)) -> list[dict[str, Any]]:
+        if batch is not None:
+            return ctx.ws.store.runs_by_batch(batch)
         return ctx.ws.store.recent_runs()
 
     @r.get("/runs/{run_id}")

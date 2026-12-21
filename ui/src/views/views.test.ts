@@ -1,11 +1,13 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { ViewError, compile, createLoader, packageOf, resolveImport, resolvePackageImport } from "./loader";
-import { CHANNEL, NO_ACTIONS, NO_PACKAGES, isToFrame, isToHost, openTarget, type ViewSession } from "./protocol";
-import { ViewBridge, actionRefusal, docOf, frameDocument, nodesToRun, refusal, resolveOutput, splitOutput, type BridgeOptions } from "./host";
+import { CHANNEL, NO_ACTIONS, NO_PACKAGES, isToFrame, isToHost, openTarget, type RunRequest, type ViewSession } from "./protocol";
+import { ViewBridge, actionRefusal, docOf, frameDocument, refusal, resolveOutput, selectNodesToRun, splitOutput, type BridgeOptions, type PageRunRequest } from "./host";
+import { ViewRunTracker, refreshScope, runConfirmCopy } from "./runTracker";
 import { actionUnavailable, displayName, overridesOf, viewSession } from "./frame";
 import { accessState, FULL_ACCESS } from "../Access";
 import { api } from "../api";
+import type { PageEvent } from "../pageEvents";
 import { fileOrder, missingNpmPackage } from "./files";
 
 const SESSION: ViewSession = {
@@ -25,7 +27,12 @@ const opts = (over: Partial<BridgeOptions> = {}): BridgeOptions => ({
   onStatus: () => {},
   open: async () => {},
   session: SESSION,
-  act: { copyLink: async () => SESSION.address, share: async () => {}, run: async (nodes) => nodes },
+  act: {
+    copyLink: async () => SESSION.address,
+    share: async () => {},
+    run: async ({ nodes, params, emptyReason }) =>
+      nodes.length ? { outcome: "started", started: nodes, requestId: "req-1", params } : { outcome: emptyReason ?? "already_fresh", started: [], requestId: null, params },
+  },
   activated: () => true,
   ...over,
 });
@@ -303,10 +310,14 @@ describe("actions and the session", () => {
     expect(req("share", {})).toBe(true);
     expect(req("run", {})).toBe(true);
     expect(req("run", { nodes: ["prices"] })).toBe(true);
+    expect(req("run", { nodes: ["prices"], refresh: true })).toBe(true);
+    expect(req("run", { refresh: true })).toBe(true);
+    expect(req("run", { refresh: "yes" })).toBe(false);
     expect(req("run", { nodes: "prices" })).toBe(false);
     expect(req("run", { nodes: [1] })).toBe(false);
     expect(req("deleteProject", {})).toBe(false);
     expect(isToFrame({ channel: CHANNEL, type: "session", session: SESSION })).toBe(true);
+    expect(isToFrame({ channel: CHANNEL, type: "runUpdate", run: { id: "b1" } })).toBe(true);
   });
 
   it("lets through only the actions a view declares", () => {
@@ -316,16 +327,22 @@ describe("actions and the session", () => {
   });
 
   it("runs, by default, the read nodes that are missing or stale and not on their way", () => {
-    expect(nodesToRun({ outputs })).toEqual(["returns", "vol"]);
+    expect(selectNodesToRun({ outputs }).nodes).toEqual(["returns", "vol"]);
+    expect(selectNodesToRun({ outputs }, ["prices"], false)).toEqual({ nodes: [], emptyReason: "already_fresh" });
+    expect(selectNodesToRun({ outputs }, ["sectors"], false)).toEqual({ nodes: [], emptyReason: "already_running" });
+    expect(selectNodesToRun({ outputs }, ["prices", "prices"], true)).toEqual({ nodes: ["prices"] });
+    expect(selectNodesToRun({ outputs }, undefined, true)).toEqual({ nodes: ["prices", "returns", "vol", "sectors"] });
   });
 
-  it("answers actions only when declared, clicked for, and about nodes the view reads", async () => {
+  it("answers actions only when declared, clicked for, and about nodes the view reads, with distinct run outcomes", async () => {
     const sent: { type: string; id?: number; ok?: boolean; result?: unknown; error?: string }[] = [];
     const frameWindow = { postMessage: (m: never) => sent.push(m) };
     const frame = { contentWindow: frameWindow } as unknown as HTMLIFrameElement;
     const view = { name: "board", reads: ["prices", "returns", "vol", "sectors"], actions: ["copyLink", "run"], outputs } as never;
-    const ran: string[][] = [];
+    const ran: PageRunRequest[] = [];
     let clicked = true;
+    let declineNext = false;
+    let seq = 0;
     const b = new ViewBridge(
       frame,
       view,
@@ -335,10 +352,23 @@ describe("actions and the session", () => {
         act: {
           copyLink: async () => "http://h/?app=board",
           share: async () => {},
-          run: async (nodes, params) => {
-            expect(params).toEqual({ as_of: "2026-11-06" });
-            ran.push(nodes);
-            return nodes;
+          run: async (req) => {
+            expect(req.params).toEqual({ as_of: "2026-11-06" });
+            ran.push(req);
+            if (!req.nodes.length) {
+              return { outcome: req.emptyReason ?? "already_fresh", started: [], requestId: null, params: req.params };
+            }
+            if (declineNext) {
+              declineNext = false;
+              return { outcome: "declined", started: [], requestId: null, params: req.params };
+            }
+            return {
+              outcome: "started",
+              started: req.nodes,
+              requestId: `b${++seq}`,
+              params: req.params,
+              ...(req.refresh ? { refresh: true } : {}),
+            };
           },
         },
         activated: () => clicked,
@@ -352,22 +382,196 @@ describe("actions and the session", () => {
     ask(1, "copyLink", {});
     ask(2, "share", {});
     ask(3, "run", {});
-    ask(4, "run", { nodes: ["prices", "prices"] });
-    ask(5, "run", { nodes: ["universe"] });
-    await vi.waitFor(() => expect(sent).toHaveLength(5));
-    clicked = false;
-    ask(6, "copyLink", {});
+    ask(4, "run", { nodes: ["prices", "prices"] }); // already fresh without refresh
+    ask(5, "run", { nodes: ["prices", "prices"], refresh: true }); // explicit refresh runs even fresh
+    ask(6, "run", { nodes: ["universe"] });
     await vi.waitFor(() => expect(sent).toHaveLength(6));
+    declineNext = true;
+    ask(7, "run", {}); // missing/stale but user declines confirmation
+    ask(8, "run", { nodes: ["sectors"] }); // already running
+    await vi.waitFor(() => expect(sent).toHaveLength(8));
+    clicked = false;
+    ask(9, "copyLink", {});
+    await vi.waitFor(() => expect(sent).toHaveLength(9));
     stop();
     vi.unstubAllGlobals();
     const by = Object.fromEntries(sent.map((m) => [m.id, m]));
     expect(by[1]).toMatchObject({ ok: true, result: "http://h/?app=board" });
     expect(by[2]).toMatchObject({ ok: false, error: expect.stringMatching(/does not declare the action share/) });
-    expect(by[3]).toMatchObject({ ok: true, result: { started: ["returns", "vol"] } });
-    expect(by[4]).toMatchObject({ ok: true, result: { started: ["prices"] } });
-    expect(by[5]).toMatchObject({ ok: false, error: expect.stringMatching(/does not read universe/) });
-    expect(by[6]).toMatchObject({ ok: false, error: expect.stringMatching(/copyLink\(\) needs a click in the view/) });
-    expect(ran).toEqual([["returns", "vol"], ["prices"]]);
+    expect(by[3]).toMatchObject({ ok: true, result: { outcome: "started", started: ["returns", "vol"], requestId: "b1", params: { as_of: "2026-11-06" } } });
+    // Empty-list case 1: already fresh (compatible with callers destructuring `started`).
+    expect(by[4]).toMatchObject({ ok: true, result: { outcome: "already_fresh", started: [], requestId: null, params: { as_of: "2026-11-06" } } });
+    expect(by[5]).toMatchObject({ ok: true, result: { outcome: "started", started: ["prices"], requestId: "b2", refresh: true } });
+    expect(by[6]).toMatchObject({ ok: false, error: expect.stringMatching(/does not read universe/) });
+    // Empty-list case 2: user declined confirmation (distinct from already_fresh).
+    expect(by[7]).toMatchObject({ ok: true, result: { outcome: "declined", started: [], requestId: null, params: { as_of: "2026-11-06" } } });
+    expect(by[8]).toMatchObject({ ok: true, result: { outcome: "already_running", started: [], requestId: null } });
+    expect(by[9]).toMatchObject({ ok: false, error: expect.stringMatching(/copyLink\(\) needs a click in the view/) });
+    expect(ran.map((r) => [r.nodes, r.refresh])).toEqual([
+      [["returns", "vol"], false],
+      [[], false],
+      [["prices"], true],
+      [["returns", "vol"], false],
+      [[], false],
+    ]);
+  });
+
+  it("computes refresh scope excluding push nodes and builds confirmation dialog copy", () => {
+    const graphNodes = [
+      { name: "pushed_feed", deps: [], push: true, state: "fresh" as const },
+      { name: "raw", deps: ["pushed_feed"], push: false, state: "fresh" as const },
+      { name: "prices", deps: ["raw"], push: false, state: "stale" as const },
+      { name: "rolling_vol", deps: ["prices"], push: false, state: "fresh" as const },
+    ];
+    // Refresh includes all runnable upstream sources (even fresh `raw`), excludes push node `pushed_feed`.
+    expect(refreshScope(["rolling_vol"], graphNodes, true)).toEqual({
+      targets: ["rolling_vol"],
+      upstream: ["raw", "prices"],
+    });
+    // Default mode includes only out-of-date upstream sources (`prices`, not fresh `raw`).
+    expect(refreshScope(["rolling_vol"], graphNodes, false)).toEqual({
+      targets: ["rolling_vol"],
+      upstream: ["prices"],
+    });
+    const refreshDialog = runConfirmCopy("Volatility", ["rolling_vol"], ["raw", "prices"], [["as_of", "2026-03-02"]], true);
+    expect(refreshDialog.title).toBe("Refresh rolling_vol?");
+    expect(refreshDialog.actionLabel).toBe("Refresh");
+    expect(refreshDialog.description).toContain("rolling_vol");
+    expect(refreshDialog.description).toContain("upstream sources (raw, prices)");
+    expect(refreshDialog.description).toContain("as_of = 2026-03-02");
+    expect(refreshDialog.description).toContain("even fresh cached outputs");
+
+    const defaultDialog = runConfirmCopy("Volatility", ["rolling_vol"], ["prices"], [], false);
+    expect(defaultDialog.title).toBe("Run rolling_vol?");
+    expect(defaultDialog.actionLabel).toBe("Run");
+    expect(defaultDialog.description).toContain("out-of-date upstream source (prices)");
+  });
+
+  it("tracks a run request through queueing, execution, progress, completion, failure, cancellation, and parameter changes", async () => {
+    const updates: RunRequest[] = [];
+    const listeners = new Set<(e: PageEvent) => void>();
+    const emit = (e: PageEvent) => listeners.forEach((l) => l(e));
+    let fetchedRows: Record<string, { id: string; node: string; status: string; error?: string | null; finished_at?: number | null }[]> = {};
+    let clock = 1000;
+    const tracker = new ViewRunTracker({
+      onUpdate: (r) => updates.push(r),
+      subscribeEvents: (fn) => {
+        listeners.add(fn);
+        return () => listeners.delete(fn);
+      },
+      fetchBatch: async (batchId) => (fetchedRows[batchId] ?? []) as never,
+      pollMs: 0,
+      now: () => ++clock,
+    });
+
+    // 1. Track a 2-step batch (`raw` upstream not in view.reads -> `rolling_vol` in view.reads) at as_of=2026-03-01.
+    const submittedParams: Record<string, unknown> = { as_of: "2026-03-01" };
+    const init = tracker.track({
+      requestId: "b1",
+      batchId: "b1",
+      runs: { raw: "r_raw_1", rolling_vol: "r_vol_1" },
+      plan: ["raw", "rolling_vol"],
+      readNodes: ["rolling_vol"],
+      params: submittedParams,
+      refresh: true,
+    });
+    // Mutating the caller's params object mid-run cannot affect the bound request params.
+    submittedParams.as_of = "2026-03-02";
+    expect(init).toMatchObject({
+      id: "b1",
+      status: "queued",
+      started: ["rolling_vol"],
+      params: { as_of: "2026-03-01" },
+      refresh: true,
+      progress: { completed: 0, total: 2, queued: 2, running: 0, succeeded: 0, failed: 0, cancelled: 0 },
+      nodes: { rolling_vol: "queued" }, // non-read `raw` is not leaked
+      error: null,
+      finishedAt: null,
+    });
+
+    // Another run starts & finishes for a DIFFERENT parameter set (`2026-03-02`): must NOT affect `b1`.
+    emit({ type: "run", run: { id: "r_other", node: "rolling_vol", status: "success", error: null } });
+    expect(updates).toHaveLength(1);
+
+    // `raw` starts and finishes, then `rolling_vol` starts and finishes.
+    emit({ type: "run", run: { id: "r_raw_1", node: "raw", status: "running", error: null } });
+    expect(updates[updates.length - 1]).toMatchObject({
+      id: "b1",
+      status: "running",
+      progress: { completed: 0, total: 2, queued: 1, running: 1, succeeded: 0 },
+      params: { as_of: "2026-03-01" },
+    });
+    emit({ type: "run", run: { id: "r_raw_1", node: "raw", status: "success", error: null } });
+    expect(updates[updates.length - 1]).toMatchObject({
+      id: "b1",
+      status: "running",
+      progress: { completed: 1, total: 2, queued: 1, running: 0, succeeded: 1 },
+    });
+    emit({ type: "run", run: { id: "r_vol_1", node: "rolling_vol", status: "running", error: null } });
+    emit({ type: "run", run: { id: "r_vol_1", node: "rolling_vol", status: "success", error: null } });
+    expect(updates[updates.length - 1]).toMatchObject({
+      id: "b1",
+      status: "succeeded",
+      progress: { completed: 2, total: 2, queued: 0, running: 0, succeeded: 2, failed: 0, cancelled: 0 },
+      nodes: { rolling_vol: "succeeded" },
+      params: { as_of: "2026-03-01" },
+      error: null,
+    });
+    expect(updates[updates.length - 1].finishedAt).not.toBeNull();
+
+    // 2. Failure: upstream fails, downstream skipped -> request status is "failed" with error.
+    tracker.track({
+      requestId: "b2",
+      batchId: "b2",
+      runs: { prices: "r_p2", rolling_vol: "r_v2" },
+      plan: ["prices", "rolling_vol"],
+      readNodes: ["prices", "rolling_vol"],
+      params: { as_of: "2026-03-02" },
+      refresh: false,
+    });
+    emit({ type: "run", run: { id: "r_p2", node: "prices", status: "failed", error: "feed timeout" } });
+    emit({ type: "run", run: { id: "r_v2", node: "rolling_vol", status: "skipped", error: "upstream failed: prices" } });
+    expect(updates[updates.length - 1]).toMatchObject({
+      id: "b2",
+      status: "failed",
+      progress: { completed: 2, total: 2, failed: 2, cancelled: 0 },
+      nodes: { prices: "failed", rolling_vol: "skipped" },
+      error: "feed timeout",
+    });
+
+    // 3. Cancellation: upstream cancelled (`status="failed", error="cancelled"`), downstream skipped -> overall "cancelled".
+    tracker.track({
+      requestId: "b3",
+      batchId: "b3",
+      runs: { prices: "r_p3", rolling_vol: "r_v3" },
+      plan: ["prices", "rolling_vol"],
+      readNodes: ["prices", "rolling_vol"],
+      params: { as_of: "2026-03-03" },
+      refresh: false,
+    });
+    emit({ type: "run", run: { id: "r_p3", node: "prices", status: "failed", error: "cancelled" } });
+    emit({ type: "run", run: { id: "r_v3", node: "rolling_vol", status: "skipped", error: "upstream failed: prices" } });
+    expect(updates[updates.length - 1]).toMatchObject({
+      id: "b3",
+      status: "cancelled",
+      progress: { completed: 2, total: 2, cancelled: 1, failed: 1 },
+      nodes: { prices: "cancelled", rolling_vol: "skipped" },
+      error: null,
+    });
+
+    // 4. Reconnect (`hello`) reconciles a missed fast completion via fetchBatch.
+    fetchedRows = { b4: [{ id: "r_p4", node: "prices", status: "success", error: null }] };
+    tracker.track({
+      requestId: "b4",
+      batchId: "b4",
+      runs: { prices: "r_p4" },
+      plan: ["prices"],
+      readNodes: ["prices"],
+      params: { as_of: "2026-03-04" },
+      refresh: false,
+    });
+    await vi.waitFor(() => expect(updates[updates.length - 1]).toMatchObject({ id: "b4", status: "succeeded" }));
+    tracker.stop();
   });
 
   it("tells the frame when the session changes, once per change", () => {

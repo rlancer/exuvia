@@ -1616,11 +1616,12 @@ export default function App() {
 | `rows(table)` | Arrow rows as plain objects: a wide number (BIGINT, UBIGINT, HUGEINT such as a `sum` over a BIGINT column, DECIMAL) is a number when it is one exactly (an integer within ±2^53, a decimal a double gives back), else a string of its digits (`"18446744073709551615"`), a date column gives `"YYYY-MM-DD"` strings and a timestamp ISO strings (`"2024-09-25T13:05:07.123"`, ending in `Z` when the column has a time zone) |
 | `useView()`, `useDark()` | the view's name, title and reads; whether the page is in dark mode |
 | `useRefreshing(node?)` | true while a node the view reads (or `node`) is being re-run, such as a live node refreshing as the view opened; the hooks keep the data they have until the new output lands |
+| `useRun(requestId)`, `runStatus(id)`, `onRun(fn)`, `waitForRun(id)` | follow a `run()` request by its `requestId` through `queued`, `running`, `succeeded`, `failed` or `cancelled`, with `progress` (`completed`, `total`, `queued`, `running`, `succeeded`, `failed`, `cancelled`), per-read-node `nodes`, `error`, and the `params` submitted when `run()` was called |
 | `download(node \| {sql}, format, filename?)` | save a read node's whole output (`download("prices", "xlsx")`) or a query's whole result (`download({sql: "select …"}, "csv")`) as a file: `csv`, `xlsx`, `parquet` or `json`, for the parameters the view shows. The frame cannot save files itself, so the page does |
 | `<Link to="doc:backtest">`, `open(to)` | a link out of the view to a project document, a node (`node:risk_model`) or another view (`view:status_board`); `open` also takes `{doc: "backtest"}` and the like. It does what a `[[doc:…]]` link in a document does: the workbench switches to it. In a view shown as an app, another view replaces this one and a node or document opens the workbench there. A plain `<a href>` leads nowhere, since the sandbox may not navigate the page and the frame may not leave its view; `open` rejects when the project has no such thing |
 | `useDoc(name)`, `doc(name)` | a project document's Markdown, `{name, title, text}`, for a document listed in `docs` in the view.json; read when the view opens |
 | `useSession()`, `session()` | who is looking and where: `user`, `role`, `link`, `project`, `hub`, `surface`, `address` and `actions` (below) |
-| `copyLink()`, `share()`, `run(nodes?)` | ask the page to copy the view's link, open the Share dialog, or run read nodes once the person confirms; each needs its name in `actions` in the view.json and a click (below) |
+| `copyLink()`, `share()`, `run(nodes?, opts?)` | ask the page to copy the view's link, open the Share dialog, or run read nodes once the person confirms; each needs its name in `actions` in the view.json and a click (below) |
 
 The hooks reload by themselves when an output they read is replaced (a run
 finished, or the parameters changed) and keep the previous data while
@@ -1654,15 +1655,34 @@ person's sake, not a lock: the server decides what each role may do.
 **Actions.** A view asks the page, and the page does it in its own UI:
 
 ```tsx
-import { run, share, useSession } from "exuvia";
+import { useState } from "react";
+import { run, share, useRun, useSession } from "exuvia";
 
 export default function Toolbar() {
   const { user, actions } = useSession();
+  const [note, setNote] = useState<string | null>(null);
+  const [requestId, setRequestId] = useState<string | null>(null);
+  const tracked = useRun(requestId);
+
+  async function trigger(refresh = false) {
+    const res = await run(["rolling_vol"], { refresh });
+    if (res.outcome === "declined") setNote("Cancelled.");
+    else if (res.outcome === "already_fresh") setNote("Already up to date.");
+    else if (res.outcome === "already_running") setNote("Already running.");
+    else {
+      setNote(null);
+      setRequestId(res.requestId);
+    }
+  }
+
   return (
     <div>
       {user && <span>Hi {user.name}</span>}
-      {actions.run && <button onClick={() => run()}>Refresh the data</button>}
+      {actions.run && <button onClick={() => trigger(false)}>Run missing/stale</button>}
+      {actions.run && <button onClick={() => trigger(true)}>Refresh upstream</button>}
       {actions.share && <button onClick={() => share()}>Share</button>}
+      {note && <span>{note}</span>}
+      {tracked && <span>{tracked.status} ({tracked.progress.completed}/{tracked.progress.total})</span>}
     </div>
   );
 }
@@ -1676,7 +1696,7 @@ export default function Toolbar() {
 |---|---|
 | `copyLink()` | copies `address` to the clipboard; resolves with it |
 | `share()` | opens the project's Share dialog, where the person picks who can open it (the dialog offers this view's app address). On a hub that shares projects, for someone signed in |
-| `run(nodes?)` | asks the person, in a dialog, to run `nodes` (each one the view reads) or, with none, the read nodes that are missing or stale, for the parameters the view shows; what they depend on that is out of date runs first. Resolves with `{started}`, empty when they said no or nothing needed running. For editors, and not in a timeline post, which shows one moment |
+| `run(nodes?, opts?)` | asks the person, in a dialog, to run `nodes` (each one the view reads) or, with none, the read nodes that are missing or stale, for the parameters the view shows; what they depend on that is out of date runs first. Pass `{refresh: true}` (or `run({nodes?, refresh: true})`) to re-run declared targets and their required upstream sources even when cached outputs are fresh; the confirmation dialog shows the refresh scope. Resolves with `{outcome, started, requestId, params}`: `outcome` is `"started"`, `"declined"`, `"already_fresh"`, or `"already_running"`; `started` lists the read nodes started (kept for compatibility, empty unless `"started"`); `requestId` identifies the batch when `"started"` (else `null`) and can be followed with `useRun(requestId)`, `runStatus(requestId)`, `onRun(fn)` or `waitForRun(requestId)` through `queued`, `running`, `succeeded`, `failed` and `cancelled` with `progress` and bound `params` (switching parameters mid-run never misattributes completion). For editors, and not in a timeline post, which shows one moment |
 
 Three checks stand between a view and an action. The view must list it in
 `actions` in its view.json, so what a view can do is read from its manifest,
@@ -1700,10 +1720,11 @@ origin is `"null"`, so the origin says nothing):
 | page → frame | `runtime {source}` | the runtime script, evaluated by the bootstrap |
 | frame → page | `ready` | the runtime loaded |
 | page → frame | `load {view, params, dark, refreshing, session}` | the view's files (`{path: source}`), entry, reads, docs and actions, the parameter set, the read nodes being re-run, and who is looking |
-| frame → page | `request {id, method, args}` | `table {node}`, `json {node}`, `query {sql}`, `params {}`, `setParams {params}`, `download {node \| sql, format, filename}`, `doc {name}`, `open {kind, target}`, `copyLink {}`, `share {}`, `run {nodes?}` |
-| page → frame | `response {id, ok, result \| error}` | Arrow IPC bytes for `table`/`query` (transferred, not copied), the value for `json`, `{params, specs}` for the parameter calls |
+| frame → page | `request {id, method, args}` | `table {node}`, `json {node}`, `query {sql}`, `params {}`, `setParams {params}`, `download {node \| sql, format, filename}`, `doc {name}`, `open {kind, target}`, `copyLink {}`, `share {}`, `run {nodes?, refresh?}` |
+| page → frame | `response {id, ok, result \| error}` | Arrow IPC bytes for `table`/`query` (transferred, not copied), the value for `json`, `{params, specs}` for the parameter calls, `{outcome, started, requestId, params}` for `run` |
 | page → frame | `changed {nodes, params}` | outputs the view reads were replaced; driven by `/api/events` |
 | page → frame | `refreshing {nodes}` | the read nodes being re-run now (empty when none) |
+| page → frame | `runUpdate {run}` | live status, progress, per-read-node states, error, and bound params of a tracked `run()` request |
 | page → frame | `theme {dark}` | |
 | page → frame | `session {session}` | who is looking, or what the view may ask for, changed |
 | frame → page | `status {phase}` | `compiled`, `rendered`, or `compile`/`runtime` with `error`, `file`, `stack` |

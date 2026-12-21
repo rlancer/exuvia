@@ -1139,3 +1139,100 @@ def test_a_view_reads_only_its_declared_nodes(tmp_path):
         client.put("/api/views/empty", json={"reads": ["later"]})
         assert client.post("/api/views/empty/query", json={"sql": "select 42"}).json()["rows"] == [[42]]
         assert client.post("/api/views/empty/query", json={"sql": f"select * from read_parquet('{posix}')"}).status_code == 400
+
+
+def test_run_returns_batch_id_runs_and_supports_force_upstream_refresh(tmp_path):
+    """POST /api/run returns batch_id, runs, and started when work is queued,
+    empty runs with batch_id=None when targets are already fresh, and with
+    force_upstream re-runs declared targets and their required non-push
+    upstream sources even when cached outputs are fresh (#642)."""
+    root = tmp_path / "p"
+    (root / "nodes").mkdir(parents=True)
+    (root / "exuvia.json").write_text(
+        json.dumps({"name": "vol", "params": {"as_of": {"type": "date", "default": "2026-03-01"}}}),
+        encoding="utf-8",
+    )
+    counter = root / "count.txt"
+    (root / "nodes" / "pushed_feed.py").write_text(
+        "import exuvia\n\n@exuvia.node(push=True)\ndef pushed_feed():\n    return None\n",
+        encoding="utf-8",
+    )
+    (root / "nodes" / "prices.py").write_text(
+        "import pathlib, exuvia\n\n"
+        "@exuvia.node(params=['as_of'])\n"
+        "def prices(pushed_feed):\n"
+        "    as_of = exuvia.param('as_of')\n"
+        f"    p = pathlib.Path({str(counter)!r})\n"
+        "    n = int(p.read_text()) + 1 if p.exists() else 1\n"
+        "    p.write_text(str(n))\n"
+        "    return {'as_of': str(as_of), 'n': n}\n",
+        encoding="utf-8",
+    )
+    (root / "nodes" / "rolling_vol.py").write_text(
+        "import exuvia\n\n"
+        "@exuvia.node()\n"
+        "def rolling_vol(prices):\n"
+        "    return {'as_of': prices['as_of'], 'vol': prices['n'] * 10}\n",
+        encoding="utf-8",
+    )
+
+    with TestClient(create_app(root)) as client:
+        # Push a value so pushed_feed has output without cascading; push nodes are never executed by /api/run.
+        r = client.post(
+            "/api/nodes/pushed_feed/push",
+            params={"cascade": "false"},
+            content=json.dumps({"ok": True}),
+            headers={"Content-Type": "application/json"},
+        )
+        assert r.status_code == 200, r.text
+
+        # First run: missing outputs -> queues prices and rolling_vol in one batch.
+        r1 = client.post("/api/run", json={"targets": ["rolling_vol"], "params": {"as_of": "2026-03-01"}, "wait": 60})
+        assert r1.status_code == 200, r1.text
+        d1 = r1.json()
+        assert d1["ok"] is True
+        assert d1["batch_id"]
+        assert d1["started"] == ["prices", "rolling_vol"]
+        assert set(d1["run_ids"]) == {"prices", "rolling_vol"}
+        assert d1["runs"] == {"prices": "success", "rolling_vol": "success"}
+        assert counter.read_text() == "1"
+
+        # GET /api/runs?batch=<batch_id> returns only that batch's runs.
+        batch_rows = client.get("/api/runs", params={"batch": d1["batch_id"]}).json()
+        assert [row["node"] for row in batch_rows] == ["prices", "rolling_vol"]
+        assert all(row["batch_id"] == d1["batch_id"] and row["status"] == "success" for row in batch_rows)
+
+        # Second run with default missing/stale mode: already fresh -> nothing queued.
+        r2 = client.post("/api/run", json={"targets": ["rolling_vol"], "params": {"as_of": "2026-03-01"}})
+        assert r2.status_code == 200
+        d2 = r2.json()
+        assert d2["batch_id"] is None
+        assert d2["run_ids"] == {}
+        assert d2["started"] == []
+        assert counter.read_text() == "1"
+
+        # Explicit upstream refresh: re-runs fresh prices and rolling_vol (skipping push node pushed_feed).
+        r3 = client.post(
+            "/api/run",
+            json={
+                "targets": ["rolling_vol"],
+                "force": True,
+                "force_upstream": True,
+                "params": {"as_of": "2026-03-01"},
+                "wait": 60,
+            },
+        )
+        assert r3.status_code == 200, r3.text
+        d3 = r3.json()
+        assert d3["ok"] is True
+        assert d3["batch_id"] and d3["batch_id"] != d1["batch_id"]
+        assert d3["started"] == ["prices", "rolling_vol"]
+        assert "pushed_feed" not in d3["run_ids"]
+        assert d3["run_ids"]["prices"] != d1["run_ids"]["prices"]
+        assert d3["run_ids"]["rolling_vol"] != d1["run_ids"]["rolling_vol"]
+        assert counter.read_text() == "2"
+
+        # Verify updated output reflects the fresh upstream execution.
+        data = client.get("/api/nodes/rolling_vol/data", params={"params": json.dumps({"as_of": "2026-03-01"})}).json()
+        assert data["value"] == {"as_of": "2026-03-01", "vol": 20}
+

@@ -474,6 +474,7 @@ function ViewPane(props: {
           <ViewFrame
             key={view.hash}
             view={view}
+            nodes={props.nodes}
             params={params}
             dark={dark}
             hidden={pane !== "view"}

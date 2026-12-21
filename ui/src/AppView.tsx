@@ -29,6 +29,7 @@ import type { FrameError, FrameStatus } from "./views/host";
 import type { Params } from "./views/protocol";
 import { busy, projectOpener, Refreshing, useLiveRefresh, ViewFrame, ViewOpenContext, ViewPageContext, workbenchLinks, type ViewPage } from "./views/frame";
 import { ParamBar, paramsState, useParamChange } from "./views/params";
+import { publishPageEvent } from "./pageEvents";
 import { useAwake } from "./awake";
 
 const ShareDialog = lazy(() => import("./ShareDialog").then((m) => ({ default: m.ShareDialog })));
@@ -107,6 +108,7 @@ export default function AppView(props: { view: string }) {
     es.onerror = () => setConn(false);
     es.onmessage = (m) => {
       const e = JSON.parse(m.data);
+      publishPageEvent(e);
       if ((e.type === "graph" || e.type === "run" || e.type === "hello") && pending === null)
         pending = window.setTimeout(() => {
           pending = null;
@@ -298,6 +300,7 @@ export default function AppView(props: { view: string }) {
           <ViewFrame
             key={view.name + view.hash}
             view={view}
+            nodes={project.nodes}
             params={state}
             dark={dark}
             hidden={false}

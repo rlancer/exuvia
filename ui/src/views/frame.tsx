@@ -7,14 +7,26 @@ import { Spinner } from "@astryxdesign/core/Spinner";
 import { Text } from "@astryxdesign/core/Text";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { useAccess, type AccessState } from "../Access";
-import { api, HUB_PROJECT, type Project, type ProjectView } from "../api";
+import { api, HUB_PROJECT, type GraphNode, type Project, type ProjectView } from "../api";
 import { appUrl, projectRoot } from "../appMode";
 import type { DocLinkHandlers } from "../Doc";
 import { docNameOf, docPathOf } from "../docLinks";
 import { format, type Route } from "../route";
+import { declined } from "../runGate";
 import { notifyError } from "../toast";
 import { ViewBridge, frameDocument, type FrameStatus, type PageActions, type ViewSource } from "./host";
-import { ACTION_KINDS, type ActionKind, type ConsoleMessage, type OpenKind, type Params, type ParamsState, type Surface, type ViewSession } from "./protocol";
+import {
+  ACTION_KINDS,
+  type ActionKind,
+  type ConsoleMessage,
+  type OpenKind,
+  type Params,
+  type ParamsState,
+  type RunResult,
+  type Surface,
+  type ViewSession,
+} from "./protocol";
+import { ViewRunTracker, cloneParams, refreshScope, runConfirmCopy } from "./runTracker";
 import { logSender, renderId } from "./viewLog";
 
 /*
@@ -192,7 +204,9 @@ export function viewSession(a: {
 interface Asked {
   nodes: string[];
   params: Params;
-  answer: (started: string[]) => void;
+  specs: ParamsState["specs"];
+  refresh: boolean;
+  answer: (result: RunResult) => void;
   fail: (e: Error) => void;
 }
 
@@ -252,6 +266,8 @@ function reporter(name: string, hash: string): { status: (s: FrameStatus) => voi
 /** The sandboxed iframe and its bridge. Remounted when the view's files change. */
 export function ViewFrame(props: {
   view: ProjectView;
+  /** Graph nodes, for showing the refresh scope (upstream sources) in the run confirmation dialog. */
+  nodes?: GraphNode[];
   params: ParamsState;
   dark: boolean;
   /** Kept running but not shown (while the Code pane is open). */
@@ -271,6 +287,7 @@ export function ViewFrame(props: {
 }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const bridge = useRef<ViewBridge | null>(null);
+  const tracker = useRef<ViewRunTracker | null>(null);
   const latest = useRef(props);
   latest.current = props;
   const opener = useRef<ViewOpener>(leave);
@@ -314,16 +331,46 @@ export function ViewFrame(props: {
       if (why || !pg?.share) throw new Error(why ?? "Sharing isn't offered here.");
       pg.share(latest.current.view.name);
     },
-    run: (nodes, params) => {
+    run: ({ nodes, params, refresh, emptyReason }) => {
       const why = actionUnavailable("run", { access: now.current.access, page: now.current.page, pinned: !!latest.current.source, hub: !!HUB_PROJECT });
       if (why) return Promise.reject(new Error(why));
-      if (!nodes.length) return Promise.resolve([]);
+      const bound = cloneParams(params);
+      if (!nodes.length) {
+        return Promise.resolve({
+          outcome: emptyReason ?? "already_fresh",
+          started: [],
+          requestId: null,
+          params: bound,
+          ...(refresh ? { refresh: true } : {}),
+        });
+      }
       if (askedRef.current) return Promise.reject(new Error("The page is already asking about a run this view asked for."));
-      return new Promise<string[]>((answer, fail) => setAsked({ nodes, params, answer, fail }));
+      return new Promise<RunResult>((resolve, reject) => {
+        let settled = false;
+        const answer = (result: RunResult) => {
+          if (settled) return;
+          settled = true;
+          resolve(result);
+        };
+        const fail = (e: Error) => {
+          if (settled) return;
+          settled = true;
+          reject(e);
+        };
+        setAsked({ nodes, params: bound, specs: latest.current.params.specs, refresh, answer, fail });
+      });
     },
   };
   // A run left unanswered when the frame goes: say no for the person.
-  useEffect(() => () => askedRef.current?.answer([]), []);
+  useEffect(
+    () => () => {
+      const cur = askedRef.current;
+      if (cur) {
+        cur.answer({ outcome: "declined", started: [], requestId: null, params: cur.params, ...(cur.refresh ? { refresh: true } : {}) });
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     const p = latest.current;
@@ -345,10 +392,12 @@ export function ViewFrame(props: {
       act: {
         copyLink: () => act.current.copyLink(),
         share: () => act.current.share(),
-        run: (nodes, params) => act.current.run(nodes, params),
+        run: (req) => act.current.run(req),
       },
     });
+    const t = new ViewRunTracker({ onUpdate: (run) => b.postRunUpdate(run) });
     bridge.current = b;
+    tracker.current = t;
     p.onBridge?.(b);
     b.setRefreshing(p.refreshing ?? []);
     const stop = b.start();
@@ -357,8 +406,10 @@ export function ViewFrame(props: {
     ref.current!.srcdoc = frameDocument(p.dark);
     return () => {
       stop();
+      t.stop();
       tell.stop();
       bridge.current = null;
+      tracker.current = null;
     };
   }, []);
 
@@ -369,7 +420,9 @@ export function ViewFrame(props: {
   useEffect(() => bridge.current?.setRefreshing(refreshing ? refreshing.split(",") : []), [refreshing]);
 
   const title = props.view.title || props.view.name;
-  const shownParams = asked ? Object.entries(overridesOf({ params: asked.params, specs: props.params.specs })) : [];
+  const scope = asked ? refreshScope(asked.nodes, props.nodes ?? [], asked.refresh) : null;
+  const shownParams = asked ? Object.entries(overridesOf({ params: asked.params, specs: asked.specs })) : [];
+  const confirm = asked && scope ? runConfirmCopy(title, scope.targets, scope.upstream, shownParams, asked.refresh) : null;
   return (
     <>
       <iframe
@@ -380,29 +433,72 @@ export function ViewFrame(props: {
         referrerPolicy="no-referrer"
         hidden={props.hidden}
       />
-      {asked && (
+      {asked && confirm && (
         <AlertDialog
           isOpen
           onOpenChange={(open) => {
             if (open) return;
-            asked.answer([]);
+            const cur = asked;
+            askedRef.current = null;
             setAsked(null);
+            cur.answer({ outcome: "declined", started: [], requestId: null, params: cur.params, ...(cur.refresh ? { refresh: true } : {}) });
           }}
-          title={asked.nodes.length === 1 ? `Run ${asked.nodes[0]}?` : `Run ${asked.nodes.length} nodes?`}
-          description={
-            `The view ${title} asks to run ${asked.nodes.join(", ")}` +
-            (shownParams.length ? ` for ${shownParams.map(([k, v]) => `${k} = ${String(v)}`).join(", ")}` : "") +
-            ", and what they depend on that is out of date. The runs show in the project's history like any other."
-          }
-          actionLabel="Run"
+          title={confirm.title}
+          description={confirm.description}
+          actionLabel={confirm.actionLabel}
           actionVariant="primary"
           onAction={() => {
+            const cur = asked;
+            askedRef.current = null;
             setAsked(null);
-            api.runWith(asked.nodes, overridesOf({ params: asked.params, specs: props.params.specs })).then(
-              () => asked.answer(asked.nodes),
+            const overrides = overridesOf({ params: cur.params, specs: cur.specs });
+            api.runWith(cur.nodes, overrides, cur.refresh ? { force: true, forceUpstream: true } : undefined).then(
+              (res) => {
+                const submitted = cloneParams(Object.keys(res.params ?? {}).length ? res.params : cur.params);
+                const batchId = res.batch_id;
+                const plan = res.started ?? Object.keys(res.run_ids ?? {});
+                if (!batchId || !plan.length) {
+                  cur.answer({
+                    outcome: "already_fresh",
+                    started: [],
+                    requestId: null,
+                    params: submitted,
+                    ...(cur.refresh ? { refresh: true } : {}),
+                  });
+                  return;
+                }
+                const tracked = tracker.current?.track({
+                  requestId: batchId,
+                  batchId,
+                  runs: res.run_ids,
+                  plan,
+                  readNodes: latest.current.view.reads,
+                  params: submitted,
+                  refresh: cur.refresh,
+                });
+                const readSet = new Set(latest.current.view.reads);
+                const started = tracked ? tracked.started : plan.filter((n) => readSet.has(n));
+                cur.answer({
+                  outcome: "started",
+                  started,
+                  requestId: batchId,
+                  params: submitted,
+                  ...(cur.refresh ? { refresh: true } : {}),
+                });
+              },
               (e: Error) => {
+                if (declined(e)) {
+                  cur.answer({
+                    outcome: "declined",
+                    started: [],
+                    requestId: null,
+                    params: cur.params,
+                    ...(cur.refresh ? { refresh: true } : {}),
+                  });
+                  return;
+                }
                 notifyError("Couldn't start the run", e);
-                asked.fail(e);
+                cur.fail(e);
               },
             );
           }}
