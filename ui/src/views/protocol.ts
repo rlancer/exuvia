@@ -17,6 +17,7 @@
  *   host → iframe   response {id, ok, ...}      the answer (Arrow bytes are transferred)
  *   host → iframe   changed {nodes, params}     outputs the view reads were replaced
  *   host → iframe   refreshing {nodes}          read nodes being re-run (live nodes, as the view opens)
+ *   host → iframe   runUpdate {run}             status and progress of a tracked `run()` request
  *   host → iframe   theme {dark}
  *   host → iframe   session {session}           who is looking, where, and what the view may ask for
  *   iframe → host   status {phase, ...}         compiled / rendered / an error with its file and line
@@ -147,6 +148,63 @@ export interface DocText {
 export type DownloadFormat = "csv" | "xlsx" | "parquet" | "json";
 export const DOWNLOAD_FORMATS: readonly DownloadFormat[] = ["csv", "xlsx", "parquet", "json"];
 
+/** Why `run()` returned: work started, the person declined, everything was already fresh, or a target is already running. */
+export type RunOutcome = "started" | "declined" | "already_fresh" | "already_running";
+
+/** Options for a view's `run()` action. */
+export interface RunOptions {
+  /** Re-run the target(s) and their required upstream sources even when cached outputs are fresh. */
+  refresh?: boolean;
+}
+
+/** Object form for calling `run({ nodes?, refresh? })`. */
+export interface RunRequestOptions extends RunOptions {
+  nodes?: string[];
+}
+
+/** What `run()` resolves with: `started` is kept for compatibility; `outcome` distinguishes declined from already_fresh/already_running. */
+export interface RunResult {
+  outcome: RunOutcome;
+  started: string[];
+  /** Identifier for tracking this request through queueing, execution, and completion; null when nothing started. */
+  requestId: string | null;
+  /** The run parameters this request was submitted for (bound to the request even if the view switches parameters mid-run). */
+  params: Params;
+  /** Whether the request asked to refresh fresh cached outputs and upstream sources. */
+  refresh?: boolean;
+}
+
+/** Overall lifecycle state of a tracked `run()` request. */
+export type RunRequestStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
+
+/** Per-node state inside a tracked `run()` request (for nodes the view reads). */
+export type RunNodeStatus = "queued" | "running" | "succeeded" | "cached" | "failed" | "skipped" | "cancelled";
+
+/** Progress of a tracked `run()` request across all scheduled runs (including required upstream sources). */
+export interface RunProgress {
+  completed: number;
+  total: number;
+  queued: number;
+  running: number;
+  succeeded: number;
+  failed: number;
+  cancelled: number;
+}
+
+/** Live state of a tracked `run()` request, bound to the parameters it was submitted with. */
+export interface RunRequest {
+  id: string;
+  status: RunRequestStatus;
+  started: string[];
+  params: Params;
+  refresh: boolean;
+  progress: RunProgress;
+  nodes: Record<string, RunNodeStatus>;
+  error: string | null;
+  startedAt: number;
+  finishedAt: number | null;
+}
+
 export interface RequestArgs {
   table: { node: string };
   json: { node: string };
@@ -163,8 +221,8 @@ export interface RequestArgs {
   copyLink: Record<string, never>;
   /** Open the project's Share dialog. */
   share: Record<string, never>;
-  /** Run read nodes, after the person confirms: these, or (none given) those missing or stale for the parameters shown. */
-  run: { nodes?: string[] };
+  /** Run read nodes, after the person confirms: these, or (none given) those missing or stale for the parameters shown; with `refresh`, re-run fresh targets and required upstream sources too. */
+  run: { nodes?: string[]; refresh?: boolean };
 }
 
 export interface ParamsState {
@@ -187,8 +245,8 @@ export interface ResultOf {
   /** The address copied. */
   copyLink: string;
   share: null;
-  /** The nodes started; empty when the person said no or there was nothing to run. */
-  run: { started: string[] };
+  /** What became of the run request: distinct outcome, started nodes (kept for compatibility), requestId when work started, and bound params. */
+  run: RunResult;
 }
 
 /** Where a view failed: compiling its files, or while running. */
@@ -268,6 +326,7 @@ export type ToFrame =
   | { channel: typeof CHANNEL; type: "response"; id: number; ok: false; error: string }
   | { channel: typeof CHANNEL; type: "changed"; nodes: string[]; params: ParamsState }
   | { channel: typeof CHANNEL; type: "refreshing"; nodes: string[] }
+  | { channel: typeof CHANNEL; type: "runUpdate"; run: RunRequest }
   | { channel: typeof CHANNEL; type: "theme"; dark: boolean }
   | { channel: typeof CHANNEL; type: "session"; session: ViewSession }
   | { channel: typeof CHANNEL; type: "script"; id: number; steps: ViewStep[] };
@@ -306,7 +365,11 @@ export function isToHost(data: unknown): data is ToHost {
       if (d.method === "query") return typeof a.sql === "string";
       if (d.method === "doc") return typeof a.name === "string";
       if (d.method === "open") return (OPEN_KINDS as readonly unknown[]).includes(a.kind) && typeof a.target === "string";
-      if (d.method === "run") return a.nodes === undefined || (Array.isArray(a.nodes) && a.nodes.every((n) => typeof n === "string"));
+      if (d.method === "run")
+        return (
+          (a.nodes === undefined || (Array.isArray(a.nodes) && a.nodes.every((n) => typeof n === "string"))) &&
+          (a.refresh === undefined || typeof a.refresh === "boolean")
+        );
       if (d.method === "setParams") return typeof a.params === "object" && a.params !== null && !Array.isArray(a.params);
       if (d.method === "download")
         return (
@@ -322,5 +385,5 @@ export function isToHost(data: unknown): data is ToHost {
 }
 
 export function isToFrame(data: unknown): data is ToFrame {
-  return tagged(data) && ["runtime", "load", "response", "changed", "refreshing", "theme", "session", "script"].includes(data.type);
+  return tagged(data) && ["runtime", "load", "response", "changed", "refreshing", "runUpdate", "theme", "session", "script"].includes(data.type);
 }

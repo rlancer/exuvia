@@ -683,6 +683,13 @@ class Store:
         )
         return [_row(r) for r in rows]
 
+    def runs_by_batch(self, batch_id: str) -> list[dict[str, Any]]:
+        rows = self._q(
+            f"select {RUN_COLS} from runs where project=? and batch_id=? order by queued_at asc",
+            (self.scope, batch_id),
+        )
+        return [_row(r) for r in rows]
+
     def last_success(self, node: str, params_key: str = "", *, include_log: bool = True) -> dict[str, Any] | None:
         # The newest is picked by id first: sorting whole rows would carry
         # every candidate's log through the sort (status() asks per node).

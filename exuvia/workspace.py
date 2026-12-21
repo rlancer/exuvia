@@ -1091,6 +1091,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         *,
         params: dict[str, Any] | None = None,
         force: set[str] | None = None,
+        force_upstream: bool = False,
         trigger: str = "manual",
         pull_upstream: bool = True,
         cascade: bool = True,
@@ -1101,6 +1102,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         authorized_for: dict[str, tuple[str, str]] | None = None,
     ) -> dict[str, Any]:
         """Run targets (and stale ancestors) for one parameter set.
+        ``force_upstream`` also re-runs every runnable (non-push) upstream
+        ancestor of ``targets``, even when cached outputs are fresh.
         ``recheck`` are targets to queue even while they are fresh, and to
         check again once what they read has run: they run only if that
         changed their inputs, and are cached otherwise. ``full_refresh``
@@ -1133,7 +1136,13 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         wanted: set[str] = set()
         for t in targets:
             wanted.add(t)
-            if pull_upstream:
+            if force_upstream:
+                anc = {a for a in g.ancestors(t) if not g.nodes[a].push}
+                wanted |= anc
+                force |= anc
+                if not g.nodes[t].push:
+                    force.add(t)
+            elif pull_upstream:
                 wanted |= {a for a in g.ancestors(t) if self._pull(status[a])}
         # A push node's output only comes from a push: nothing here runs it.
         plan = [

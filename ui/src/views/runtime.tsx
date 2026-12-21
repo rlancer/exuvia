@@ -131,7 +131,10 @@ function brief(method: Method, args: unknown): string {
   if (method === "doc") return String(a.name);
   if (method === "open") return `${a.kind}:${a.target}`;
   if (method === "setParams") return cut(JSON.stringify(a.params));
-  if (method === "run") return Array.isArray(a.nodes) ? a.nodes.join(", ") : "";
+  if (method === "run") {
+    const list = Array.isArray(a.nodes) ? a.nodes.join(", ") : "";
+    return a.refresh ? (list ? `${list} (refresh)` : "(refresh)") : list;
+  }
   return "";
 }
 
@@ -264,6 +267,9 @@ window.addEventListener("message", (e: MessageEvent) => {
       break;
     case "refreshing":
       sdk.internal.refreshing(msg.nodes);
+      break;
+    case "runUpdate":
+      sdk.internal.runUpdate(msg.run);
       break;
     case "theme":
       setTheme(msg.dark);
