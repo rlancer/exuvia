@@ -2,6 +2,8 @@
 
 A flagship polyglot SQL + Python + Spatial analytics example built on **NOAA open climate data** and Exuvia's bundled **Public S3 & Open Data** (`public_s3`) catalog — zero credentials required.
 
+> **Live demo:** Try the published static edge build at **[exuvia.run/demos/climate-warming/](https://exuvia.run/demos/climate-warming/)** — built and refreshed weekly on GitHub Actions with `exuvia publish-view` and served with zero backend on Cloudflare Workers Static Assets ([how it works](https://exuvia.run/docs/publish-views/#free-scheduled-data-apps-on-cloudflare-workers)).
+
 It showcases the full Exuvia platform in one project graph:
 
 - **Decade-partitioned Python ingestion (`partition_by="decade"`)**: `ghcn_monthly` downloads NOAA NCEI's official homogenized **GHCN-Monthly v4 (`QCF`)** archive (~27k global stations, 1950–present, updated continuously), parses the fixed-width `.inv` + `.dat` files in DuckDB C++, and uses `exuvia.partitions()` so incremental and weekly scheduled runs refresh only the current decade (`2020`).

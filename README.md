@@ -1782,24 +1782,160 @@ are the same two routes as downloads (see "Downloads").
 
 To serve a view to high or viral traffic without keeping a Python server
 running for every visitor, `exuvia publish-view <project> <view> --out <dir>`
-pre-bundles the unmodified view once against a lightweight standalone `exuvia`
-edge SDK (tree-shaking unused builtins like `vega-embed`, `apache-arrow` and
-Sucrase), exports content-addressed data artifacts and `manifest.json`
-(inlining CSS, favicon, manifest and small tables), and pre-materializes static
-`useQuery(...)` SQL literals. Pass `--data-only` (or set
-`"publish": {"out": "..."}` in `view.json` for automatic post-run refreshes) to
-update data artifacts and the manifest after scheduled runs without rebuilding
-JS. Pass `--server` to emit a zero-dependency Node.js 22 static server
-(`server.mjs` + `package.json`, with pre-compressed Brotli/Gzip and `immutable`
-caching) ready for Cloud Run `--no-build --base-image=nodejs22`, or upload the
-pure-static output directly to GCS + Cloud CDN, Firebase Hosting, or Cloudflare
-R2 + Workers. When a view contains dynamic (non-literal) `useQuery(sql)` calls,
-`--query-mode auto` automatically enables client-side DuckDB-WASM over exported
-Parquet artifacts, or routes dynamic queries to an edge-cached read-only origin
-via `--origin-url`
-(`GET /api/views/{name}/query?v=<outputs_fingerprint>&sql=...`; set
-`EXUVIA_PUBLIC_VIEW_CACHE=1` on a public unauthenticated origin for
-`public, immutable` CDN caching).
+turns an unmodified Exuvia view into a small folder of static files:
+
+```bash
+exuvia run examples/climate_warming
+exuvia publish-view examples/climate_warming warming_explorer --out dist
+```
+
+At build time, `publish-view`:
+
+- Pre-bundles the view once against a lightweight standalone `exuvia` edge SDK,
+  tree-shaking out the workbench UI, Sucrase, and unused builtins like
+  `vega-embed` or `apache-arrow`.
+- Pre-materializes static `useQuery("SELECT ...")` SQL literals in DuckDB and
+  writes content-addressed columnar artifacts (`data/<hash>.col.json`) plus
+  `manifest.json`.
+- Inlines CSS, favicon, the manifest, and small tables (up to `--inline-limit`,
+  default 16 KiB) directly into `index.html` to minimize cold-load requests.
+
+At request time, there is no Python process, no database server, and no backend
+compute — every filter, sort, chart, and map interaction runs in the browser
+over the pre-built assets. See the live
+[Global Climate Warming Explorer](https://exuvia.run/demos/climate-warming/)
+for an example published this way (5 static files, ~376 KiB Brotli cold load,
+refreshed weekly from NOAA).
+
+### Free scheduled data apps on Cloudflare Workers
+
+Because `exuvia publish-view` moves all Python, SQL, and DuckDB work to build
+time, you can host a live, automatically refreshed public data app for **$0**
+by combining two free tiers:
+
+- **GitHub Actions** runs the Exuvia pipeline (`exuvia run`) and builds the
+  static view bundle (`exuvia publish-view`) on push and on a `schedule` cron
+  (free for public repos, or within the monthly free minutes on private repos).
+- **Cloudflare Workers Static Assets** serves the resulting `dist/` directory
+  globally with automatic Brotli/Gzip compression and **$0 egress** — static
+  asset requests do not invoke Worker code or incur bandwidth charges.
+
+1. Add a `wrangler.jsonc` at the root of your project:
+
+```jsonc
+{
+  "name": "my-data-app",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./dist",
+    "html_handling": "auto-trailing-slash"
+  }
+  // Optional: attach a custom domain on a Cloudflare zone:
+  // "routes": [{ "pattern": "climate.example.com", "custom_domain": true }]
+}
+```
+
+2. Add a workflow (`.github/workflows/deploy.yml`) that runs your graph on a
+   schedule, publishes the view with `--no-precompress` (Cloudflare compresses
+   on the fly), writes a `_headers` file so content-hashed JS and data chunks
+   cache for a year, and deploys with Wrangler:
+
+```yaml
+name: Refresh data & deploy app
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    # Refresh every Monday at 08:00 UTC
+    - cron: "0 8 * * 1"
+  workflow_dispatch:
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Run pipeline & bundle static view
+        run: |
+          uvx exuvia run .
+          uvx exuvia publish-view . my_view --out dist --no-precompress
+          cat <<'EOF' > dist/_headers
+          /assets/*
+            Cache-Control: public, max-age=31536000, immutable
+
+          /data/*
+            Cache-Control: public, max-age=31536000, immutable
+          EOF
+
+      - name: Deploy to Cloudflare Workers Static Assets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@4 deploy
+```
+
+Set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` (with **Workers Scripts:
+Edit**, plus **Workers Routes: Edit** and **DNS: Edit** if using
+`custom_domain: true`) in your repository's Actions secrets. Cloudflare's
+default `public, max-age=0, must-revalidate` + `ETag` stays on `index.html` and
+`manifest.json`, so visitors pick up each scheduled data refresh immediately
+while unchanged JS and data chunks stay cached at the edge.
+
+To mount the published view under a subpath of an existing static site (for
+example `https://example.com/demos/my-app/`), publish into
+`<site-dist>/demos/my-app` after the site builds and prefix the `_headers`
+rules with `/demos/my-app/assets/*` and `/demos/my-app/data/*`. All asset URLs
+emitted by `publish-view` are relative (`./assets/...`, `./data/...`), so the
+bundle works at any subpath as long as the directory has a trailing slash
+(`html_handling: "auto-trailing-slash"`).
+
+### Data-only refreshes and multi-parameter builds
+
+- **Data-only refresh (`--data-only`)**: when only node outputs changed and the
+  view's React/CSS files did not, pass `--data-only` to regenerate only the
+  content-addressed data artifacts and `manifest.json` without re-running
+  esbuild.
+- **Automatic post-run publish (`view.json`)**: set
+  `"publish": {"out": "/path/to/dist"}` in `views/<name>/view.json` to have a
+  hub or scheduled run automatically trigger a `--data-only` refresh whenever
+  an upstream node finishes.
+- **Parameterized views (`useParams`)**: pass `--param key=value` to set the
+  default snapshot, repeatable `--param-set k1=v1,k2=v2` to pre-export multiple
+  parameter combinations, or `--all-params` to export every historical
+  parameter set stored for the view's read nodes.
+
+### Dynamic SQL: DuckDB-WASM or an edge-cached origin
+
+When a view builds SQL dynamically from user state (`useQuery(\`SELECT ... WHERE
+region = '${r}'\`)`), `--query-mode auto` detects the non-literal call at build
+time and switches automatically:
+
+- **Client-side DuckDB-WASM (`--query-mode duckdb-wasm`, default for dynamic
+  views)**: exports the view's read tables as Parquet and lazily loads
+  DuckDB-WASM in the browser. Still requires **zero backend** — works directly
+  on Cloudflare Workers Static Assets, GCS, S3, or GitHub Pages.
+- **Origin fallback (`--query-mode origin` or `hybrid` with `--origin-url`)**:
+  keeps static assets on the CDN and routes dynamic SQL queries to a read-only
+  Exuvia origin at
+  `GET /api/views/{name}/query?v=<outputs_fingerprint>&sql=...`. Set
+  `EXUVIA_PUBLIC_VIEW_CACHE=1` on a public unauthenticated origin so query
+  responses return `Cache-Control: public, max-age=31536000, immutable` keyed
+  by the data fingerprint.
+
+### Other hosting targets (Cloud Run, GCS/S3 + CDN, Firebase Hosting)
+
+- **Cloud Run (`--server`)**: pass `--server` to emit a zero-dependency
+  Node.js 22 static server (`server.mjs` + `package.json`, serving
+  pre-compressed `.br`/`.gz` sidecars with `immutable` cache headers) ready for
+  `gcloud run deploy <service> --source <dir> --no-build --base-image=nodejs22 --min-instances=0 --concurrency=1000`.
+- **Any static host**: without `--server`, `<dir>` is plain static files that
+  drop straight onto Cloudflare Pages/R2, GCS + Cloud CDN, S3 + CloudFront,
+  Firebase Hosting, or GitHub Pages.
 
 ## Live nodes: current data when a view opens
 
