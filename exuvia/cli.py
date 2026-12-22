@@ -673,7 +673,7 @@ def main() -> None:
     p.add_argument("-o", "--out", metavar="DIR", help="output directory (default: <project>/dist/<view>)")
     p.add_argument(
         "--data-only", action="store_true",
-        help="refresh content-addressed data artifacts and manifest without rebuilding JS",
+        help="refresh content-addressed data artifacts, the manifest and the page's title and card without rebuilding JS",
     )
     p.add_argument(
         "--server", action="store_true",

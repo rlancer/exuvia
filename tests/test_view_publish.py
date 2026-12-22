@@ -277,7 +277,7 @@ def test_publish_view_arrow_format(tmp_path):
 
 def test_publish_view_data_only_and_post_run_hook(tmp_path):
     out = tmp_path / "published"
-    proj = _make_sample_project(tmp_path / "proj", publish_cfg={"out": str(out), "inline_limit": 512})
+    proj = _make_sample_project(tmp_path / "proj", publish_cfg={"out": str(out), "inline_limit": 512, "public_url": "https://example.com/hub"})
     _run_project(proj)
 
     res1 = publish_view(proj, "demo", out, inline_limit=512)
@@ -319,6 +319,7 @@ def items():
     assert sum2 == sum(i * 2 for i in range(60))
     html = (out / "index.html").read_text(encoding="utf-8")
     assert str(sum2) in html
+    assert _tags(out / "index.html")["og:url"] == "https://example.com/hub/"  # `public_url` in `publish`
 
     # Explicit --data-only CLI refresh also succeeds without touching JS.
     res2 = publish_view(proj, "demo", out, data_only=True, inline_limit=512)
@@ -847,8 +848,8 @@ def test_publish_view_renders_in_chrome_and_origin_fallback(tmp_path, monkeypatc
 
                 # 2. Switch to exported EU parameter set via URL query param
                 await cdp("Page.navigate", {"url": f"http://127.0.0.1:{static_port}/?region=eu"})
-                txt_eu = await wait_text("document.getElementById('summary')?.textContent || ''", "sum=17700")
-                assert "rows=60" in txt_eu
+                txt_eu = await wait_text("document.getElementById('summary')?.textContent || ''", "rows=60 sum=17700")
+                assert "doc=Methodology" in txt_eu
                 assert not errors
 
                 # 3. Dynamic useQuery(sql) view hitting live origin GET /api/views/demo/query

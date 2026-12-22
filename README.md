@@ -1506,12 +1506,8 @@ views/vol_board/
   card 560 by 360 pixels) or `{"width": 800, "height": 400}` (280 to 1600
   wide, 180 to 1200 high). Without it the canvas shows the view as a small
   card under the nodes it reads (see [The canvas](#the-canvas-stages-views-and-activity)).
-- `card` names the picture a link to the view shows in chat apps and on social
-  sites once it is published (`"card": "card.png"`): a `.png`, `.jpg` or
-  `.jpeg` among the view's files. See
-  [The card a link shows](#the-card-a-link-shows).
-- `publish` names the folder of a published copy to keep up to date (see
-  [Data-only refreshes](#data-only-refreshes-and-multi-parameter-builds)).
+- `card` names the picture among its files that a link to the published view
+  shows (see [The card a link shows](#the-card-a-link-shows)).
 - View names follow the node-name rule (snake_case). Files are text with one
   of `.tsx .ts .jsx .js .css .json .html .md .svg`, at most 512 KB each, or
   a picture, font, sound or 3D model (`.png .jpg .jpeg .webp .avif .gif

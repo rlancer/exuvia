@@ -14,9 +14,12 @@ with:
   inlined manifest and tiny artifacts, ``<link rel="preload">`` hints for
   external data files, and compact columnar JSON when ``apache-arrow`` is not
   needed.
+* The ``og:`` and ``twitter:`` tags a link's card is made from (#662): the
+  view's title and description, and the picture ``card`` in ``view.json`` names
+  when ``public_url`` says where the bundle will be served.
 * Data-only refreshes (``data_only=True``) that only write updated
-  content-addressed data files, ``manifest.json``, and the inlined manifest
-  block in ``index.html`` without rebuilding JS.
+  content-addressed data files, ``manifest.json``, the inlined manifest and the
+  title and card in ``index.html`` without rebuilding JS.
 * Dynamic ``useQuery(sql)`` detection (#639) supporting client-side DuckDB-WASM
   over content-addressed Parquet files and/or an edge-cached origin fallback
   via ``GET /api/views/{name}/query?v=<outputs_fingerprint>&sql=...``.
