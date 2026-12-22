@@ -90,7 +90,7 @@ function filmShots(last: number): Shot[] {
     {
       from: stations.said + 3.9,
       over: 2,
-      scene: (t) => ({ lon: 260 + (t - stations.start) * 3, lat: 30, dist: 1.95, y: -2.05, year: last, heat: 0.4, stations: 1, spike: 0.6, fly: 1, decade: 7 * ease(t, stations.said + 7.6, 6.2) }),
+      scene: (t) => ({ lon: 260 + (t - stations.start) * 3, lat: 30, dist: 1.95, y: -2.05, year: last, heat: 0.4, stations: 1, spike: 0.6, fly: 1, decade: 7 * ease(t, stations.said + 7, 5.2) }),
     },
     { from: publish.start - 0.4, over: 1.6, scene: (t) => ({ lon: 20 + (t - publish.start) * 4, lat: 17, dist: 5.2, year: last, ring: 0.9, heat: 0.8, ember: 0.4, dim: 0.3 }) },
     { from: end.start - 0.5, over: 0.1, scene: (t) => ({ lon: 10 + (t - end.start) * 9, lat: mix(26, 15, ease(t, end.start, 7)), dist: mix(6, 6.7, ease(t, end.start, 8)), y: 0.07, year: last, ring: 1, heat: 1, ember: 0.7 }) },
