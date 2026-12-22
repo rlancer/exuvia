@@ -63,6 +63,8 @@ def sky_pack(objects: pd.DataFrame, breakups: pd.DataFrame, countries: pd.DataFr
                 "first_km": pack(km(o["first_km"]), "<u2"),
                 "latest_km": pack(km(o["latest_km"]), "<u2"),
                 "inclination": pack(np.rint(o["inclination"].fillna(60)).clip(0, 180).astype(int), "u1"),
+                # 0 is a circle, 250 falls straight down.
+                "eccentricity": pack(np.rint(o["eccentricity"].fillna(0).clip(0, 1) * 250).astype(int), "u1"),
                 # bits 0-1: kind; bits 2-3: fate; bit 4: still working.
                 "flags": pack(o["kind"].map(KINDS.index) + o["fate"].map(FATES.index) * 4 + o["working"].astype(int) * 16, "u1"),
                 "country": pack(o["state"].map(country), "u1"),

@@ -1,6 +1,6 @@
 {
   "title": "Everything since Sputnik",
-  "description": "Every object tracked in orbit since 1957 as a line of its own: it starts when the object went up, runs as high as it flew, and ends when it came down.",
+  "description": "The sky filling up: the Earth from space with a dot for every tracked object in orbit, from Sputnik in 1957 to today.",
   "runtime": "react",
   "entry": "App.tsx",
   "reads": ["sky_pack", "name_pack", "breakups", "countries", "fleets"]

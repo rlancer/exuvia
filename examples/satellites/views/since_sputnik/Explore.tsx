@@ -1,21 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Show, Sky } from "./data";
-import { DEBRIS, INK, KIND, LEFT, LOST, SATELLITE, UP, count, dateOf, heightAt, known, nameOf, picks, trail, xOfYear } from "./data";
-import type { Engine } from "./engine";
-import { frame } from "./engine";
+import { DEBRIS, KIND, LEFT, LOST, SATELLITE, UP, count, dateOf, isUp, known, nameOf, picks } from "./data";
+import type { Engine, Size } from "./engine";
+import { KIND_COLORS, framed } from "./engine";
 
 export const FIRST_SHOWN = "all";
 const MOST_FOUND = 40;
+const SUN = 55;
 
-/** Everything the chart can be narrowed down to. */
+/** Everything the sky can be narrowed down to. */
 function shows(s: Sky): { group: string; list: Show[] }[] {
   return [
     {
       group: "Kinds",
       list: [
         { key: "all", label: "Everything", test: () => true },
-        { key: "up", label: "Still in orbit", test: (i) => s.fate[i] === UP },
         { key: "satellites", label: "Satellites", test: (i) => s.kind[i] === SATELLITE },
+        { key: "working", label: "Satellites that work today", test: (i) => s.working[i] === 1 },
         { key: "rockets", label: "Rockets and parts", test: (i) => s.kind[i] !== SATELLITE && s.kind[i] !== DEBRIS },
         { key: "debris", label: "Debris", test: (i) => s.kind[i] === DEBRIS },
       ],
@@ -29,8 +30,8 @@ function shows(s: Sky): { group: string; list: Show[] }[] {
   ];
 }
 
-/** The whole chart, to move around in. */
-export function Explore({ engine, s, names, show, onShow, size }: { engine: Engine; s: Sky; names: string[] | null; show: string; onShow: (key: string) => void; size: { w: number; h: number } }) {
+/** The whole sky, to turn, zoom and take back in time. */
+export function Explore({ engine, s, names, show, onShow, size }: { engine: Engine; s: Sky; names: string[] | null; show: string; onShow: (key: string) => void; size: Size }) {
   const groups = useMemo(() => shows(s), [s]);
   const shown = useMemo(() => groups.flatMap((g) => g.list).find((o) => o.key === show) ?? groups[0].list[0], [groups, show]);
   const on = useMemo(() => picks(s, shown.test), [s, shown]);
@@ -45,76 +46,56 @@ export function Explore({ engine, s, names, show, onShow, size }: { engine: Engi
   }, [s, on]);
   const surface = useRef<HTMLDivElement>(null);
   const ring = useRef<HTMLDivElement>(null);
-  const [near, setNear] = useState<{ i: number; x: number } | null>(null);
+  const [near, setNear] = useState(-1);
   const [find, setFind] = useState("");
   const wide = size.w > 820;
-  const box = useMemo<[number, number, number, number]>(() => [xOfYear(1957), -0.2, s.now + 0.03, 4.7], [s]);
-  const part = useMemo<[number, number, number, number]>(() => (wide ? [0.06, 0.09, 0.73, 0.98] : [0.12, 0.1, 0.98, 0.54]), [wide]);
-  const whole = useMemo(() => frame(box, part, size.w / size.h), [box, part, size]);
-  const at = useRef({ cx: whole.cx, cy: whole.cy, zoom: 1 });
+  const middle = useMemo<[number, number]>(() => (wide ? [Math.min(0.42, (size.w - 340) / 2 / size.w), 0.47] : [0.5, 0.27]), [wide, size.w]);
+  const whole = useMemo(() => framed(0.62, size, middle, wide ? Math.min(size.w - 340, size.h * 0.86) : undefined), [size, middle, wide]);
+  const at = useRef({ lon: 20, lat: 22, zoom: 0 });
 
   const place = () => {
     const a = at.current;
-    a.cx = Math.max(box[0], Math.min(box[2], a.zoom === 1 ? whole.cx : a.cx));
-    a.cy = Math.max(box[1], Math.min(box[3], a.zoom === 1 ? whole.cy : a.cy));
-    // Fewer lines on screen are drawn darker, whether by zooming in or by showing less.
-    const few = Math.max(1, (40000 / Math.max(40, tally.all)) ** 0.55);
-    Object.assign(engine.target, { ...whole, cx: a.cx, cy: a.cy, dist: whole.dist / a.zoom, turn: 0, lift: 0, now: s.now + 0.01, ink: Math.min(0.75, 0.02 * few * a.zoom ** 0.55), rest: shown.key === "all" ? 0 : 0.002, depth: 0, dots: 0, ring: 0, grid: 1, lines: near ? 1 : 0, fadeFrom: wide ? -2 : 3, fadeTo: wide ? -1 : 2 });
+    a.lat = Math.max(-88, Math.min(88, a.lat));
+    a.zoom = Math.max(-2.4, Math.min(2.2, a.zoom));
+    // Fewer dots on screen are drawn larger.
+    const few = Math.max(1, Math.min(2.2, (9000 / Math.max(40, tally.up || tally.all)) ** 0.22));
+    Object.assign(engine.target, { ...whole, lon: a.lon, lat: a.lat, high: whole.high - a.zoom, tilt: 0, head: 0, sun: SUN, dot: (wide ? 3.6 : 3) * few * Math.exp(Math.max(-0.35, a.zoom * 0.16)), gain: 1, rest: shown.key === "all" ? 0.2 : 0.05, earth: 0.9, tracks: 1 });
   };
   const placer = useRef(place);
   placer.current = place;
   useEffect(() => {
+    // From wherever the story was, by the short way round.
+    for (const key of ["lon", "sun"] as const) engine.scene[key] += Math.round(((key === "lon" ? at.current.lon : SUN) - engine.scene[key]) / 360) * 360;
+    engine.target.now = s.today;
+    return () => {
+      engine.still = false;
+    };
+  }, [engine, s]);
+  useEffect(() => {
     engine.setPicks(on);
-    setNear(null);
+    setNear((i) => (i >= 0 && on[i] ? i : -1));
   }, [engine, on]);
   useEffect(() => {
-    engine.setLines(near ? [trail(s, near.i, INK[s.kind[near.i]], 4)] : []);
+    engine.setTracks(near < 0 ? [] : [{ object: near, color: KIND_COLORS[s.kind[near]], size: 2.2, alpha: 0.9 }]);
   }, [engine, s, near]);
-  useEffect(() => placer.current(), [engine, whole, near, tally]);
+  useEffect(() => placer.current(), [engine, whole, tally, shown]);
 
   useEffect(() => {
     let raf = 0;
     const step = () => {
       raf = requestAnimationFrame(step);
-      if (!ring.current || !near) return;
-      const p = engine.project(near.x, heightAt(s, near.i, near.x));
-      ring.current.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, -50%)`;
+      if (!ring.current || near < 0) return;
+      const p = engine.find(near);
+      ring.current.style.opacity = p?.visible ? "1" : "0";
+      if (p) ring.current.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, -50%)`;
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, [engine, s, near]);
+  }, [engine, near]);
 
-  const pick = (clientX: number, clientY: number) => {
-    const { x, y } = engine.under(clientX, clientY);
-    const next = engine.under(clientX + 1, clientY + 1);
-    const [px, py] = [next.x - x, y - next.y];
-    let best = -1;
-    let closest = 24;
-    let bestX = x;
-    for (let i = 0; i < s.count; i++) {
-      if (!on[i]) continue;
-      // A line shorter than a fingertip is caught beside its ends as well.
-      const to = s.x1[i] || s.now;
-      const nx = Math.max(s.x0[i], Math.min(to, x));
-      const dx = Math.abs(nx - x) / px;
-      if (dx > closest) continue;
-      const d = Math.hypot(dx, (heightAt(s, i, nx) - y) / py);
-      if (d < closest) {
-        closest = d;
-        best = i;
-        bestX = nx;
-      }
-    }
-    setNear(best < 0 ? null : { i: best, x: bestX });
-  };
-  const middle: [number, number] = [((part[0] + part[2]) / 2) * size.w, ((part[1] + part[3]) / 2) * size.h];
-  const zoom = (by: number, clientX = middle[0], clientY = middle[1]) => {
-    const { x, y } = engine.under(clientX, clientY);
-    const a = at.current;
-    const before = a.zoom;
-    a.zoom = Math.max(1, Math.min(120, before * by));
-    a.cx = x + (a.cx - x) * (before / a.zoom);
-    a.cy = y + (a.cy - y) * (before / a.zoom);
+  const pick = (x: number, y: number) => setNear(engine.nearest(x, y, (i) => on[i] > 0, wide ? 16 : 26));
+  const zoom = (by: number) => {
+    at.current.zoom += by;
     place();
   };
   // React listens for wheels passively, and this one has to keep the page still.
@@ -125,12 +106,13 @@ export function Explore({ engine, s, names, show, onShow, size }: { engine: Engi
     if (!el) return;
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
-      zoomer.current(Math.exp(-e.deltaY * 0.0016), e.clientX, e.clientY);
+      zoomer.current(-e.deltaY * 0.0014);
     };
     el.addEventListener("wheel", wheel, { passive: false });
     return () => el.removeEventListener("wheel", wheel);
   }, []);
   const touches = useRef(new Map<number, { x: number; y: number }>());
+  const dragged = useRef(0);
 
   const found = useMemo(() => {
     const words = find.trim().toLowerCase().split(/[\s-]+/).filter(Boolean);
@@ -155,11 +137,20 @@ export function Explore({ engine, s, names, show, onShow, size }: { engine: Engi
   const go = (i: number) => {
     if (!on[i]) onShow("all");
     setFind("");
-    const [from, to] = [s.x0[i], s.x1[i] || s.now];
-    const x = (from + to) / 2;
-    at.current = { cx: x, cy: heightAt(s, i, x), zoom: Math.max(1, Math.min(60, 2.6 / Math.max(0.04, to - from))) };
+    // What has come down is shown on a day when it was up.
+    if (!isUp(s, i, engine.target.now)) engine.target.now = Math.min(s.today, s.end[i] ? Math.floor((s.start[i] + s.end[i]) / 2) : s.fate[i] === LEFT ? s.start[i] + 1 : s.today);
+    // Round to the side it is on.
+    const above = engine.above(i, engine.target.now);
+    if (above) {
+      const turn = above.lon - 24 - at.current.lon;
+      at.current.lon += turn - Math.round(turn / 360) * 360;
+      at.current.lat = above.lat * 0.5 + 8;
+    }
+    const km = Math.max(s.firstKm[i], s.latestKm[i]);
+    at.current.zoom = Math.max(-2, Math.min(0.4, -Math.log(Math.max(1, km / 4500)) * 0.9));
+    place();
     // After the effects of showing everything, which let go of the last one.
-    setTimeout(() => setNear({ i, x }));
+    setTimeout(() => setNear(i));
   };
 
   return (
@@ -168,42 +159,52 @@ export function Explore({ engine, s, names, show, onShow, size }: { engine: Engi
         ref={surface}
         className="surface"
         role="application"
-        aria-label="The chart. Arrow keys move, plus and minus zoom."
+        aria-label="The Earth and what goes around it. Arrow keys turn it, plus and minus zoom."
         tabIndex={0}
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId);
+          if (!touches.current.size) dragged.current = 0;
           touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-          if (e.pointerType !== "mouse") pick(e.clientX, e.clientY);
+          // Something on the move is hard to hit.
+          engine.still = true;
         }}
         onPointerMove={(e) => {
           const was = touches.current.get(e.pointerId);
-          if (!was) return pick(e.clientX, e.clientY);
+          if (!was) return;
           const other = [...touches.current].find(([id]) => id !== e.pointerId)?.[1];
+          dragged.current += Math.hypot(e.clientX - was.x, e.clientY - was.y);
           if (other) {
             const [d0, d1] = [Math.hypot(was.x - other.x, was.y - other.y), Math.hypot(e.clientX - other.x, e.clientY - other.y)];
-            if (d0 > 12 && d1 > 12) zoom(d1 / d0, (e.clientX + other.x) / 2, (e.clientY + other.y) / 2);
+            if (d0 > 12 && d1 > 12) zoom(Math.log(d1 / d0) * 1.4);
           } else {
-            const [a, b] = [engine.under(was.x, was.y), engine.under(e.clientX, e.clientY)];
-            at.current.cx -= b.x - a.x;
-            at.current.cy -= b.y - a.y;
+            const turn = (0.32 * 800) / size.h / Math.exp(Math.max(0, at.current.zoom) * 0.7);
+            at.current.lon -= (e.clientX - was.x) * turn;
+            at.current.lat += (e.clientY - was.y) * turn;
             place();
           }
           touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
         }}
-        onPointerUp={(e) => touches.current.delete(e.pointerId)}
-        onPointerCancel={(e) => touches.current.delete(e.pointerId)}
+        onPointerUp={(e) => {
+          touches.current.delete(e.pointerId);
+          if (touches.current.size) return;
+          engine.still = false;
+          if (dragged.current < 8) pick(e.clientX, e.clientY);
+        }}
+        onPointerCancel={(e) => {
+          touches.current.delete(e.pointerId);
+          engine.still = false;
+        }}
         onKeyDown={(e) => {
-          const step = 0.6 / at.current.zoom;
-          if (e.key === "+" || e.key === "=") zoom(1.4);
-          else if (e.key === "-") zoom(1 / 1.4);
-          else if (e.key === "ArrowLeft" || e.key === "ArrowRight") at.current.cx += e.key === "ArrowLeft" ? -step : step;
-          else if (e.key === "ArrowUp" || e.key === "ArrowDown") at.current.cy += e.key === "ArrowDown" ? -step : step;
+          if (e.key === "+" || e.key === "=") zoom(0.3);
+          else if (e.key === "-") zoom(-0.3);
+          else if (e.key === "ArrowLeft" || e.key === "ArrowRight") at.current.lon += e.key === "ArrowLeft" ? -12 : 12;
+          else if (e.key === "ArrowUp" || e.key === "ArrowDown") at.current.lat += e.key === "ArrowDown" ? -8 : 8;
           else return;
           place();
           e.preventDefault();
         }}
       />
-      {near && <div ref={ring} className="ring" aria-hidden="true" />}
+      {near >= 0 && <div ref={ring} className="ring" aria-hidden="true" />}
 
       <aside>
         <label>
@@ -221,12 +222,12 @@ export function Explore({ engine, s, names, show, onShow, size }: { engine: Engi
           </select>
         </label>
         <p className="shown">
-          <b>{count(tally.all)}</b> tracked, <b>{count(tally.up)}</b> still in orbit
+          <b>{count(tally.all)}</b> since 1957, <b>{count(tally.up)}</b> in orbit today
         </p>
 
         <label>
           Find by name
-          <input type="search" value={find} placeholder="Hubble, Starlink 1007…" onChange={(e) => setFind(e.target.value)} />
+          <input type="search" value={find} placeholder="Hubble" onChange={(e) => setFind(e.target.value)} />
         </label>
         {found && (
           <ul className="found">
@@ -243,11 +244,11 @@ export function Explore({ engine, s, names, show, onShow, size }: { engine: Engi
         )}
 
         <div className="card" aria-live="polite">
-          {near ? <Card s={s} i={near.i} names={names} /> : <p>{wide ? "Point at a line to see what it is. Scroll to zoom in, drag to move." : "Tap a line to see what it is. Pinch to zoom, drag to move."}</p>}
+          {near >= 0 ? <Card s={s} i={near} names={names} /> : <p>{wide ? "Click a dot to see what it is. Drag to turn the Earth, scroll to zoom." : "Tap a dot to see what it is. Drag to turn the Earth, pinch to zoom."}</p>}
         </div>
         <div className="zoom">
-          <button onClick={() => zoom(1.8)} aria-label="Zoom in">+</button>
-          <button onClick={() => zoom(1 / 1.8)} aria-label="Zoom out">−</button>
+          <button onClick={() => zoom(0.5)} aria-label="Zoom in">+</button>
+          <button onClick={() => zoom(-0.5)} aria-label="Zoom out">−</button>
         </div>
       </aside>
     </div>
