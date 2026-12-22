@@ -241,7 +241,8 @@ node tools/render.mjs --film climate-warming --stills scenes      # out/help/sti
 node tools/render.mjs --film climate-warming --scale 2 --workers 4   # out/help/climate-warming_4k.mp4, .srt and -chapters.txt
 ```
 
-A script in `help/` with a `lead` is a film: `audio.py` lays its lines end
+A script's `voice_id` picks its narrator (Matilda without one; this film has
+George). A script in `help/` with a `lead` is a film: `audio.py` lays its lines end
 to end, and its `music` is the prompt for its own score. `--poster` also
 writes the video's poster for the site.
 

@@ -92,7 +92,7 @@ if (part === "page") {
     fs.createReadStream(file).pipe(response);
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const context = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 2 });
+  const context = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 2, locale: "en-US" });
   // The page's clock is ours: it moves only when `step` is called, so every frame is a sixtieth of a second.
   await context.addInitScript(() => {
     let queue = [];
