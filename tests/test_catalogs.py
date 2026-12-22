@@ -437,9 +437,11 @@ def test_an_invalid_project_catalog_in_a_run_and_over_the_api(tmp_path: Path) ->
 
         # Installing a valid one, or removing the broken one, mends it.
         fixed = _csv_catalog("https://example.com/a.csv", {"comment": "#"})
-        assert client.post("/api/catalogs/install", json={"manifest": fixed}).status_code == 200
+        r = client.post("/api/catalogs/install", json={"manifest": fixed})
+        assert r.status_code == 200 and [i["id"] for i in r.json()["invalid"]] == ["public_s3"]
         assert client.get("/api/catalogs/gcat").json()["source"] == "project"
-        assert client.delete("/api/catalogs/public_s3").status_code == 200
+        r = client.delete("/api/catalogs/public_s3")
+        assert r.status_code == 200 and r.json()["invalid"] == []
         assert client.get("/api/catalogs/public_s3").json()["source"] == "bundled"
         assert client.get("/api/catalogs").json()["invalid"] == []
 
