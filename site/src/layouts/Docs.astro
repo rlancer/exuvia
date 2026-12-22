@@ -83,6 +83,28 @@ const icon = (d: string) => `<svg viewBox="0 0 16 16" width="16" height="16" ari
           ))
         }
       </nav>
+      {/* Before the first paint, so that the menu is as it was left on the page
+           before: the same groups open, scrolled to the same place. The script
+           below keeps both. */}
+      <script is:inline>
+        (() => {
+          const side = document.getElementById("docs-side");
+          const here = side.querySelector('[aria-current="page"]');
+          try {
+            const kept = JSON.parse(sessionStorage.getItem("exuvia-docs-menu"));
+            if (kept) {
+              for (const g of side.querySelectorAll("details")) g.open = kept.open.includes(g.dataset.group) || g.contains(here);
+              side.scrollTop = kept.top;
+            }
+          } catch {
+            // Storage is off: each page opens its own group.
+          }
+          // Reached from elsewhere (the search, a link), the page may be out of sight in the menu.
+          const at = here.getBoundingClientRect();
+          const box = side.getBoundingClientRect();
+          if (box.height && (at.top < box.top || at.bottom > box.bottom)) side.scrollTop += at.top - box.top - box.height / 2;
+        })();
+      </script>
     </aside>
 
     <article class="doc">
@@ -193,6 +215,10 @@ const icon = (d: string) => `<svg viewBox="0 0 16 16" width="16" height="16" ari
   :global(body:has(.shell)) {
     --wrap: 98rem;
   }
+  /* A short page has no scrollbar: its room is kept, so nothing shifts. */
+  :global(html:has(.shell)) {
+    scrollbar-gutter: stable;
+  }
   /* From page to page only the article changes, so only it fades. */
   @media (prefers-reduced-motion: no-preference) {
     @view-transition {
@@ -201,8 +227,18 @@ const icon = (d: string) => `<svg viewBox="0 0 16 16" width="16" height="16" ari
     .doc {
       view-transition-name: doc;
     }
-    :global(::view-transition-group(*)) {
+    :global(::view-transition-group(*)),
+    :global(::view-transition-old(doc)),
+    :global(::view-transition-new(doc)) {
       animation-duration: 0.14s;
+    }
+    /* The bar, the menu and the ground are the same on both pages: the new
+       page's stand at once, with no fade between the two. */
+    :global(::view-transition-old(root)) {
+      display: none;
+    }
+    :global(::view-transition-new(root)) {
+      animation: none;
     }
   }
 
@@ -220,15 +256,17 @@ const icon = (d: string) => `<svg viewBox="0 0 16 16" width="16" height="16" ari
   .side,
   .toc {
     position: sticky;
-    top: 4.35rem;
-    max-height: calc(100vh - 4.35rem);
+    /* Where it stands on an unscrolled page too, so that going to another
+       page from half-way down one does not move it. */
+    top: calc(4.25rem + 1px);
+    max-height: calc(100vh - 4.25rem - 1px);
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
     scrollbar-color: var(--line) transparent;
     /* Room above for the space under the bar, at the sides for focus rings. */
-    margin: -1.25rem -4px 0;
-    padding: 1.25rem 4px 2rem;
+    margin: -2.5rem -4px 0;
+    padding: 2.5rem 4px 2rem;
     font-size: 1.1rem;
     line-height: 1.35;
   }
@@ -864,8 +902,8 @@ const icon = (d: string) => `<svg viewBox="0 0 16 16" width="16" height="16" ari
       display: block;
     }
     .docbar:has([data-sheet="toc"]) ~ .shell .side {
-      top: 7.7rem;
-      max-height: calc(100vh - 7.7rem);
+      top: calc(7.5rem + 2px);
+      max-height: calc(100vh - 7.5rem - 2px);
     }
     .prose :global(:is(.lead-in, h2, h3, h4)) {
       scroll-margin-top: 4.25rem;
@@ -976,23 +1014,16 @@ const icon = (d: string) => `<svg viewBox="0 0 16 16" width="16" height="16" ari
     follow();
   }
 
-  // The sidebar: a group the reader opened stays open on the next page.
+  // The menu as it is left, for the next page to start with (the script beside it).
   const side = document.querySelector<HTMLElement>(".side")!;
-  const groups = [...side.querySelectorAll<HTMLDetailsElement>("details")];
-  try {
-    const kept: string[] = JSON.parse(sessionStorage.getItem("exuvia-docs-groups") ?? "[]");
-    for (const g of groups) if (kept.includes(g.dataset.group!)) g.open = true;
-    // `toggle` also fires for what was just opened here, which changes nothing.
-    for (const g of groups) {
-      g.addEventListener("toggle", () =>
-        sessionStorage.setItem("exuvia-docs-groups", JSON.stringify(groups.filter((d) => d.open).map((d) => d.dataset.group))),
-      );
+  addEventListener("pagehide", () => {
+    const open = [...side.querySelectorAll<HTMLDetailsElement>("details[open]")].map((d) => d.dataset.group);
+    try {
+      sessionStorage.setItem("exuvia-docs-menu", JSON.stringify({ open, top: side.scrollTop }));
+    } catch {
+      // Storage is off: nothing is kept.
     }
-  } catch {
-    // Storage is off: each page opens its own group.
-  }
-  const here = side.querySelector<HTMLElement>('[aria-current="page"]');
-  if (here && here.offsetTop > side.clientHeight - 80) side.scrollTop = here.offsetTop - side.clientHeight / 2;
+  });
 
   // The bar's two sheets, one open at a time.
   const sheets = [...document.querySelectorAll<HTMLButtonElement>("[data-sheet]")].map((button) => ({
