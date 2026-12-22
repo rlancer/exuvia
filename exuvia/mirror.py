@@ -53,6 +53,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import quote
 
+from .project import code_bytes
 from .store import saves
 
 BRANCH = "exuvia"
@@ -282,7 +283,7 @@ def fast_import_stream(
                 text = source(r["hash"])
                 if text is None:
                     raise MirrorError(f"the text of {r['path']} (revision {r['id']}) is missing from the project's records")
-                texts[r["hash"]] = text.encode("utf-8")
+                texts[r["hash"]] = code_bytes(r["path"], text)
             out += b"M 100644 inline " + path + b"\n" + _data(texts[r["hash"]])
         out += b"\n"
     out += b"done\n"

@@ -84,7 +84,7 @@ def test_discovery_lists_good_and_broken_views(tmp_path):
                 "App.tsx": APP,
                 "components/Chart.tsx": "export const Chart = () => null;\n",
                 "styles.css": "div { color: red; }\n",
-                "logo.png": "not part of the view",
+                "logo.psd": "not part of the view",
                 "node_modules/x/index.js": "ignored\n",
             },
             "broken_json": {"view.json": "{not json", "App.tsx": APP},

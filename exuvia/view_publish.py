@@ -47,7 +47,7 @@ from . import outputs
 from .geojson import is_geometry_type, wkb_to_geojson
 from .npm import RUNTIME as RUNTIME_BUILTINS, bare_imports, package_of
 from .outputs import output_parts
-from .project import doc_name, doc_path
+from .project import VIEW_ASSETS, doc_name, doc_path, is_asset
 from .workspace import Workspace, params_key
 
 EDGE_DIR = Path(__file__).parent / "edge_view"
@@ -857,6 +857,7 @@ def _bundle_view(
         "queryMode": query_mode,
         "includeArrow": include_arrow,
         "npmPackages": npm_packages or {},
+        "assetSuffixes": list(VIEW_ASSETS),
     }
     with tempfile.NamedTemporaryFile("w", suffix=".json", encoding="utf-8", delete=False) as tf:
         json.dump(cfg, tf)
@@ -1134,6 +1135,8 @@ def publish_view(
     # Read view sources and analyze imports + static/dynamic SQL
     sources: dict[str, str] = {}
     for rel in view.files:
+        if is_asset(rel):
+            continue  # the bundler copies the ones the view imports
         try:
             sources[rel] = ws.project.read_view_file(view_name, rel)
         except (KeyError, OSError, UnicodeDecodeError):
@@ -1396,6 +1399,7 @@ def publish_view(
         "cold_load_requests": len(cold_files),
         "cold_load_raw_bytes": cold_raw,
         "cold_load_br_bytes": cold_br if do_precompress else None,
+        "assets": bundle_info.get("assets", []) if bundle_info else [],
         "bundled_packages": bundle_info.get("bundledPackages", []) if bundle_info else [],
         "precompressed": do_precompress,
         "warnings": warnings,

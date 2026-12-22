@@ -18,6 +18,8 @@ import { currentVersion, deletedFiles, isDeleted, ORIGIN_LABEL, paths, previousV
 import { language } from "./lang";
 import { ago } from "./util";
 import { useAccess } from "./Access";
+import { isAsset } from "./views/assets";
+import { AssetPreview } from "./ui/AssetPreview";
 import { CodeEditor } from "./ui/CodeEditor";
 import { historyFrame, Note } from "./ui/historyFrame";
 import { TagRail } from "./Tags";
@@ -272,7 +274,19 @@ export function HistoryBrowser(props: {
             )}
           </div>
         )}
-        {sel && ready ? (
+        {sel && ready && isAsset(sel.path) ? (
+          doc || original ? (
+            <AssetPreview
+              key={`${sel.id}:${base?.id ?? "none"}`}
+              path={sel.path}
+              source={doc || original!}
+              before={doc && !same ? original || undefined : undefined}
+              beforeLabel={against === "current" ? "Now" : "Before"}
+            />
+          ) : (
+            <Note>This revision deleted the file.</Note>
+          )
+        ) : sel && ready ? (
           <CodeEditor
             // The merge view reads `original` once: a new pair is a new editor.
             key={`${sel.id}:${base?.id ?? "none"}`}

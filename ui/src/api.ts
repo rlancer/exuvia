@@ -1053,10 +1053,13 @@ export const api = {
   /** Rename the project (its display name; empty: its id). */
   rename: (name: string) => req<Project>("PATCH", "/api/project", { name }),
   view: (name: string) => req<ViewSources>("GET", `/api/views/${name}`),
-  /** Write one file of a view (`App.tsx`, `components/Chart.tsx`, `view.json`); answers the view as listed. */
+  /** Write one file of a view (`App.tsx`, `components/Chart.tsx`, `view.json`; a picture or font from its data: URL); answers the view as listed. */
   saveViewFile: (name: string, path: string, source: string) =>
     req<ProjectView>("PUT", `/api/views/${name}/files/${path.split("/").map(encodeURIComponent).join("/")}`, { source }),
-  /** The text of one file of a view; `path` is relative to the view's folder. */
+  /** Delete one file of a view; its saved versions stay in the history. */
+  deleteViewFile: (name: string, path: string) =>
+    req<ProjectView>("DELETE", `/api/views/${name}/files/${path.split("/").map(encodeURIComponent).join("/")}`),
+  /** The text of one file of a view (a picture's or font's data: URL); `path` is relative to the view's folder. */
   viewFile: async (name: string, path: string) =>
     (await req<{ source: string }>("GET", `/api/views/${name}/files/${path.split("/").map(encodeURIComponent).join("/")}`)).source,
   viewData,

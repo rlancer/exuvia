@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from . import auth
-from .project import NODE_SUFFIXES, VIEW_DIR, _hash
+from .project import NODE_SUFFIXES, VIEW_DIR, _hash, code_text
 from .store import CodeChange, clean_origin
 
 # Project files besides nodes/ whose versions are kept as code revisions.
@@ -76,9 +76,9 @@ class RevisionsMixin:
         files = self._code_files()
         for rel, (node, view, path) in files.items():
             try:
-                text = path.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError):
-                continue  # mid-write or not text; the next reload sees it
+                text = code_text(path, rel)
+            except (OSError, ValueError):
+                continue  # mid-write, not text or too big to keep; the next reload sees it
             digest = _hash(text)
             if latest.get(rel) != digest:
                 changes.append((rel, node, view, digest, text))
@@ -131,8 +131,8 @@ class RevisionsMixin:
         out = {}
         for rel, (_, _, p) in self._code_files().items():
             try:
-                out[rel] = _hash(p.read_text(encoding="utf-8"))
-            except (OSError, UnicodeDecodeError):
+                out[rel] = _hash(code_text(p, rel))
+            except (OSError, ValueError):
                 continue
         return out
 
