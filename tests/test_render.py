@@ -410,6 +410,7 @@ def test_a_picture_with_an_api_token_takes_a_pass_not_the_token(browser, tmp_pat
         assert len(sent) == 1, log
         [m] = sent
         _, html, _ = parts(m["msg"])
+        assert "no picture" not in log, log  # first: it says why there is none (#672)
         [png] = [p.get_content() for p in m["msg"].walk() if p.get_content_type() == "image/png"]
         w, h = size(png)
         assert w == 2 * mail.CONTENT_WIDTH and h >= 2 * 140  # both reads answered
@@ -418,7 +419,6 @@ def test_a_picture_with_an_api_token_takes_a_pass_not_the_token(browser, tmp_pat
         assert list(made) == ["X-Exuvia-Render"]
         token = made["X-Exuvia-Render"]
         email = m["msg"].as_string()
-        assert "no picture" not in log
         for secret_text in (secret, token):
             assert secret_text not in log and secret_text not in email
         # Revoked once the picture was taken.

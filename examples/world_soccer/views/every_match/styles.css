@@ -1,0 +1,571 @@
+:root {
+  --shade: #092617;
+  --turf: #14532d;
+  --chalk: #f5f8ef;
+  --soft: #cfe0cd;
+  --card: #ffdc1a;
+  --ink: #0c1f14;
+}
+html,
+body {
+  background: var(--shade);
+}
+.ground {
+  position: relative;
+  color: var(--chalk);
+  font: 400 18px/1.5 "Libre Franklin", system-ui, sans-serif;
+}
+.ground > canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  opacity: 0;
+  transition: opacity 0.9s;
+}
+.ground.ready > canvas {
+  opacity: 1;
+}
+/* Shade from the stand, for the words to sit in. */
+.shade {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(90deg, rgb(9 38 23 / 0.97) 33%, rgb(9 38 23 / 0) 55%);
+  transition: opacity 0.6s;
+}
+.ground[data-at="hero"] .shade {
+  background: linear-gradient(rgb(9 38 23 / 0.9) 20%, rgb(9 38 23 / 0) 56%);
+}
+.exploring .shade {
+  opacity: 0;
+}
+
+.ground h1,
+.ground h2,
+.ground h3,
+.plate,
+.ground .bug strong,
+.marks span,
+.tally dd {
+  font-family: "Saira", "Arial Narrow", sans-serif;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.ground h1,
+.ground h2 {
+  margin: 0 0 0.4em;
+  font-weight: 800;
+  text-wrap: balance;
+}
+.ground h1 {
+  font-size: clamp(50px, 9.4vw, 164px);
+  font-stretch: 62%;
+  line-height: 0.88;
+  letter-spacing: -0.012em;
+}
+.ground h2 {
+  font-size: clamp(38px, 4.9vw, 78px);
+  font-stretch: 66%;
+  line-height: 0.96;
+}
+.ground h3 {
+  margin: 0 0 0.2em;
+  font-size: 22px;
+  font-weight: 700;
+  font-stretch: 78%;
+  line-height: 1.15;
+}
+.plate {
+  display: inline-block;
+  padding: 0.12em 0.42em 0.2em;
+  font-weight: 700;
+  font-stretch: 78%;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.ground button,
+.ground select {
+  font: inherit;
+  color: inherit;
+}
+.ground button {
+  appearance: none;
+  border: 0;
+  background: var(--turf);
+  padding: 9px 16px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.3;
+  cursor: pointer;
+}
+.ground button.solid {
+  background: var(--chalk);
+  color: var(--ink);
+}
+.ground button.solid:hover {
+  background: var(--card);
+}
+.ground button.big {
+  padding: 14px 24px;
+  font-size: 18px;
+}
+.ground select {
+  appearance: none;
+  max-width: 100%;
+  padding: 10px 44px 10px 16px;
+  border: 2px solid var(--chalk);
+  border-radius: 0;
+  background: var(--shade)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='9'%3E%3Cpath d='M1 1l6 6 6-6' fill='none' stroke='%23f5f8ef' stroke-width='2'/%3E%3C/svg%3E") no-repeat right 15px center;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ground :focus-visible {
+  outline: 3px solid var(--card);
+  outline-offset: 2px;
+}
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.ground > header {
+  position: fixed;
+  z-index: 6;
+  inset: 0 0 auto;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 16px clamp(16px, 3vw, 40px);
+  pointer-events: none;
+}
+.ground > header > * {
+  pointer-events: auto;
+}
+.site {
+  display: flex;
+  align-items: center;
+  gap: 4px 24px;
+  transition: opacity 0.3s;
+}
+.site a {
+  padding: 6px 0;
+  color: var(--chalk);
+  font-size: 15px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.site a:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.site .brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 19px;
+  font-weight: 700;
+}
+/* Reading on, only the button stays; the rest comes back on the way up, or to the keyboard. */
+.away .site:not(:has(:focus-visible)) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Written on the field */
+.marks,
+.ends {
+  position: fixed;
+  z-index: 1;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.marks span,
+.ends .plate,
+.ring {
+  position: absolute;
+  top: 0;
+  left: 0;
+  opacity: 0;
+  white-space: nowrap;
+  will-change: transform;
+}
+.marks span {
+  transition: opacity 0.25s;
+}
+.decade {
+  font-size: 15px;
+  font-weight: 600;
+  font-stretch: 80%;
+  color: rgb(245 248 239 / 0.85);
+  text-shadow: 0 0 4px rgb(9 38 23), 0 0 8px rgb(9 38 23);
+}
+.marks .score {
+  font-size: 14px;
+  font-weight: 600;
+  font-stretch: 85%;
+}
+.marks .board {
+  padding: 8px 14px 9px;
+  background: var(--ink);
+  font-family: "Libre Franklin", system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.35;
+}
+.board b {
+  display: block;
+  font: 700 22px/1.15 "Saira", "Arial Narrow", sans-serif;
+  font-stretch: 78%;
+}
+
+/* The story */
+.ground article,
+.ground .loading {
+  position: relative;
+  z-index: 2;
+  pointer-events: none;
+}
+.ground article :is(a, select, button) {
+  pointer-events: auto;
+}
+.exploring article {
+  visibility: hidden;
+}
+.copy {
+  position: sticky;
+  top: 22vh;
+  width: min(38vw, 560px);
+  margin-left: clamp(16px, 5vw, 90px);
+}
+.copy p {
+  max-width: 30em;
+  margin: 0 0 0.8em;
+  font-size: clamp(17px, 1.3vw, 20px);
+}
+section[data-chapter="hero"] .copy {
+  top: 11vh;
+  width: auto;
+  margin-right: 16px;
+}
+section[data-chapter="hero"] p {
+  max-width: 35em;
+}
+.copy .scroll {
+  color: var(--card);
+  font-weight: 600;
+}
+.crown span {
+  display: block;
+  width: fit-content;
+}
+.crown span:first-child {
+  font-size: 1.9em;
+  line-height: 0.85;
+  margin-bottom: 0.1em;
+}
+section[data-chapter="scores"] h2 span {
+  color: var(--card);
+}
+section[data-chapter="yours"] .copy {
+  top: 14vh;
+}
+.pick select {
+  font-family: "Saira", "Arial Narrow", sans-serif;
+  font-size: 28px;
+  font-stretch: 78%;
+}
+.facts {
+  margin: 1.1em 0;
+  padding: 0;
+  list-style: none;
+}
+.facts li {
+  padding: 0.28em 0;
+}
+.legend {
+  color: var(--soft);
+}
+.copy .legend {
+  font-size: 16px;
+}
+.legend i {
+  display: inline-block;
+  width: 18px;
+  height: 4px;
+  margin: 0 2px 4px 8px;
+  background: var(--chalk);
+}
+.legend .won {
+  background: var(--card);
+}
+.legend .lost {
+  background: #04120b;
+}
+.ground .loading {
+  padding: 11vh clamp(16px, 5vw, 90px);
+}
+
+.made {
+  min-height: 100vh;
+  padding: 18vh clamp(16px, 5vw, 90px) 120px;
+  background: linear-gradient(rgb(9 38 23 / 0), rgb(9 38 23 / 0.94) 16%);
+}
+.made p {
+  max-width: 38em;
+}
+.graph {
+  max-width: 46em;
+  margin: 1.4em 0;
+  padding: 0;
+  list-style: none;
+}
+.graph li {
+  padding: 0.3em 0;
+}
+.graph b {
+  display: inline-block;
+  min-width: 9.6em;
+}
+.made a {
+  color: var(--chalk);
+  text-underline-offset: 4px;
+}
+.made a:hover {
+  color: var(--card);
+}
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  font-weight: 600;
+}
+.quiet {
+  margin-top: 2.4em;
+  color: var(--soft);
+  font-size: 15px;
+}
+
+/* The score in the corner of the broadcast */
+.bug {
+  position: fixed;
+  z-index: 3;
+  left: clamp(16px, 5vw, 90px);
+  bottom: 28px;
+  display: flex;
+  align-items: stretch;
+  background: var(--ink);
+  font-size: 15px;
+  opacity: 0;
+  transition: opacity 0.3s;
+  pointer-events: none;
+}
+.ready[data-at="hero"]:not(.exploring) .bug {
+  opacity: 1;
+}
+.bug strong {
+  padding: 5px 14px;
+  background: var(--card);
+  color: var(--ink);
+  font-size: 26px;
+  font-weight: 800;
+  font-stretch: 78%;
+  line-height: 1.2;
+}
+.bug > span {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-left: 14px;
+}
+.bug .plate {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  min-width: 6em;
+  font-size: 19px;
+}
+.bug[data-held="false"] > span {
+  display: none;
+}
+
+/* Comparing teams */
+.explore .surface {
+  position: fixed;
+  z-index: 2;
+  inset: 0;
+  cursor: crosshair;
+  touch-action: none;
+}
+.surface:focus-visible {
+  outline-offset: -4px;
+}
+.ends {
+  z-index: 3;
+}
+.ends .plate {
+  font-size: 18px;
+}
+.nowrap {
+  white-space: nowrap;
+}
+.ring {
+  position: fixed;
+  z-index: 3;
+  width: 20px;
+  height: 20px;
+  border: 3px solid var(--card);
+  border-radius: 50%;
+  opacity: 1;
+  pointer-events: none;
+}
+.explore aside {
+  position: fixed;
+  z-index: 4;
+  top: 76px;
+  right: 0;
+  bottom: 0;
+  width: 26vw;
+  min-width: 300px;
+  padding: 22px 26px;
+  overflow-y: auto;
+  background: var(--ink);
+  font-size: 16px;
+}
+.explore aside p {
+  margin: 0 0 0.6em;
+}
+.chosen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.ground .chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px 0 0;
+  font-size: 20px;
+}
+.ground .chip:disabled {
+  padding: 0;
+  cursor: default;
+}
+.chosen select {
+  padding-block: 5px;
+}
+.match,
+.pair {
+  margin-top: 26px;
+}
+.match {
+  min-height: 7.4em;
+}
+.tally {
+  display: flex;
+  gap: 26px;
+  margin: 0.4em 0 0.7em;
+}
+.tally dt {
+  color: var(--soft);
+  font-size: 14px;
+}
+.tally dd {
+  margin: 0;
+  font-size: 44px;
+  font-weight: 800;
+  font-stretch: 70%;
+  line-height: 1;
+}
+.zoom {
+  display: flex;
+  gap: 8px;
+  margin-top: 26px;
+}
+.zoom button {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  font-size: 22px;
+}
+.failed {
+  position: relative;
+  z-index: 9;
+  max-width: 40em;
+  padding: 20px;
+}
+
+@media (max-width: 820px) {
+  .ground {
+    font-size: 17px;
+  }
+  .shade {
+    background: linear-gradient(0deg, rgb(9 38 23 / 0.96) 42%, rgb(9 38 23 / 0) 60%);
+  }
+  .copy {
+    top: 53vh;
+    width: auto;
+    margin-inline: 16px;
+  }
+  .copy p {
+    font-size: 17px;
+  }
+  .ground section[data-chapter="hero"] .copy {
+    top: 12vh;
+  }
+  .ground section[data-chapter="yours"] .copy {
+    top: 47vh;
+  }
+  .pick select {
+    font-size: 22px;
+  }
+  .copy .facts {
+    margin: 0.6em 0;
+    font-size: 15px;
+  }
+  .site a:not(.brand) {
+    display: none;
+  }
+  .decade {
+    font-size: 11px;
+  }
+  .marks .score {
+    font-size: 10px;
+  }
+  .board b,
+  .ends .plate {
+    font-size: 17px;
+  }
+  .bug {
+    bottom: 18px;
+    font-size: 13px;
+  }
+  .graph b {
+    display: block;
+  }
+  .explore aside {
+    top: 54vh;
+    left: 0;
+    width: auto;
+    padding: 16px;
+  }
+  .match,
+  .pair {
+    margin-top: 14px;
+  }
+  .match {
+    min-height: 5.6em;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ground *,
+  .ground > canvas {
+    transition: none !important;
+  }
+}

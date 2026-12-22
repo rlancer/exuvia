@@ -1,0 +1,7 @@
+{
+  "title": "Every match since 1872",
+  "description": "All 154 years of international soccer on one field: every match a mark on the grass, every team a line in its own shirt, drawn live in the browser.",
+  "runtime": "react",
+  "entry": "App.tsx",
+  "reads": ["match_pack", "teams", "number_one", "world_cup"]
+}

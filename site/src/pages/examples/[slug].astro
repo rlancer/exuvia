@@ -14,7 +14,7 @@ export function getStaticPaths() {
 }
 const { item } = Astro.props;
 const highlighter = await getHighlighter();
-const player = await videoPlayer(item.video, "(max-width: 800px) 90vw, 40vw");
+const player = item.video && (await videoPlayer(item.video, "(max-width: 800px) 90vw, 40vw"));
 ---
 <Explore title={item.title} description={item.summary} section="All examples" parent="/examples/">
   {item.liveUrl && (
@@ -46,7 +46,7 @@ const player = await videoPlayer(item.video, "(max-width: 800px) 90vw, 40vw");
         <p><a href={url("/get-started/#agent-setup")}>Connect your agent</a> and paste this prompt.</p>
         <Fragment set:html={codeFigure(highlighter, item.prompt, "text")} />
       </section>
-      <section><h2>{VIDEOS[item.video].title}</h2><Fragment set:html={player} /></section>
+      {item.video && <section><h2>{VIDEOS[item.video].title}</h2><Fragment set:html={player} /></section>}
     </div>
   </div>
 </Explore>
