@@ -435,7 +435,8 @@ section[data-chapter="yours"] .copy {
   min-width: 300px;
   padding: 22px 26px;
   overflow-y: auto;
-  background: var(--ink);
+  /* --ink, not quite solid: Chromium cuts the canvas from the wrong end under a solid panel along the bottom. */
+  background: rgb(12 31 20 / 0.98);
   font-size: 16px;
 }
 .explore aside p {
