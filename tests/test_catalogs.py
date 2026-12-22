@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import http.server
 import json
+import os
+import subprocess
+import sys
+import textwrap
 import threading
 from pathlib import Path
 from typing import Any
@@ -227,7 +231,7 @@ def test_declarative_catalog_lazy_views_and_templates(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("auth, signed", [("none", False), ("env", True)])
 def test_a_public_catalog_ignores_ambient_aws_credentials(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, auth: str, signed: bool
+    tmp_path: Path, auth: str, signed: bool
 ) -> None:
     # A public bucket answers 403 to a key it does not know (#657).
     (tmp_path / "open").mkdir()
@@ -245,13 +249,28 @@ def test_a_public_catalog_ignores_ambient_aws_credentials(
         def log_message(self, format: str, *args: Any) -> None:
             pass
 
-    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAEXAMPLE")
-    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "wrong")
-    monkeypatch.setenv("AWS_SESSION_TOKEN", "stale")
+    # In a process of its own: on Windows, httpfs sees the environment as it was
+    # when the process first loaded it, maybe in an earlier test (#670).
+    read = textwrap.dedent("""
+        import json, sys
+        import duckdb
+        from exuvia import catalogs
+
+        manifest = catalogs.validate_catalog(json.loads(sys.argv[1]))
+        con = duckdb.connect()
+        catalogs.DeclarativeCatalogConnector(manifest).attach(con, "pub", sql="select * from pub.t")
+        print(con.execute("select sum(x) from pub.t").fetchall())
+    """)
+    env = {
+        **os.environ,
+        "AWS_ACCESS_KEY_ID": "AKIAEXAMPLE",
+        "AWS_SECRET_ACCESS_KEY": "wrong",
+        "AWS_SESSION_TOKEN": "stale",
+    }
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
-        manifest = catalogs.validate_catalog({
+        manifest = json.dumps({
             "schema_version": 1, "id": "pub", "name": "Pub", "kind": "declarative", "auth": auth,
             "secrets": [{
                 "type": "s3", "region": "us-east-1", "scope": "s3://open", "url_style": "path",
@@ -259,9 +278,11 @@ def test_a_public_catalog_ignores_ambient_aws_credentials(
             }],
             "tables": [{"schema": "main", "name": "t", "uri": "s3://open/t.parquet", "format": "parquet"}],
         })
-        con = duckdb.connect()
-        catalogs.DeclarativeCatalogConnector(manifest).attach(con, "pub", sql="select * from pub.t")
-        assert con.execute("select sum(x) from pub.t").fetchall() == [(6,)]
+        ran = subprocess.run(
+            [sys.executable, "-c", read, manifest], env=env, capture_output=True, text=True, timeout=120
+        )
+        assert ran.returncode == 0, ran.stderr
+        assert ran.stdout.strip() == "[(6,)]"
     finally:
         srv.shutdown()
         srv.server_close()
