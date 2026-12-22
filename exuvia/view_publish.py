@@ -50,7 +50,7 @@ from . import outputs
 from .geojson import is_geometry_type, wkb_to_geojson
 from .npm import RUNTIME as RUNTIME_BUILTINS, bare_imports, package_of
 from .outputs import output_parts
-from .project import VIEW_ASSETS, VIEW_MANIFEST, View, doc_name, doc_path, is_asset
+from .project import VIEW_ASSETS, VIEW_MANIFEST, Project, View, doc_name, doc_path, is_asset
 from .workspace import Workspace, params_key
 
 EDGE_DIR = Path(__file__).parent / "edge_view"
@@ -988,7 +988,7 @@ def _published_address(manifest_path: Path) -> str | None:
         return None
 
 
-def _read_card(ws: Workspace, view: View) -> tuple[bytes, dict[str, Any]] | None:
+def _read_card(project: Project, view: View) -> tuple[bytes, dict[str, Any]] | None:
     """The picture ``card`` in ``view.json`` names: its bytes, and its name in
     the bundle, media type and size. None when the view names none."""
     if not view.card:
@@ -997,7 +997,7 @@ def _read_card(ws: Workspace, view: View) -> tuple[bytes, dict[str, Any]] | None
 
     where = f"{view.path}/{view.card}"
     try:
-        path = ws.project.view_file_path(view.name, view.card)
+        path = project.view_file_path(view.name, view.card)
         data = path.read_bytes()
     except FileNotFoundError:
         raise PublishViewError(f'{where} does not exist ("card" in {view.path}/{VIEW_MANIFEST} names it).') from None
@@ -1249,7 +1249,7 @@ def publish_view(
         public_url = _public_address(public_url)
     elif data_only:
         public_url = _published_address(manifest_path)
-    card = _read_card(ws, view)  # before anything is written: a card that is not there stops the publish
+    card = _read_card(ws.project, view)  # before anything is written: a card that is not there stops the publish
     dist_dir.mkdir(parents=True, exist_ok=True)
     data_dir.mkdir(parents=True, exist_ok=True)
 

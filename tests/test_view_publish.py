@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 
 from exuvia.project import Project
 from exuvia.server import create_app
-from exuvia.view_publish import PublishViewError, analyze_view_sources, publish_view
+from exuvia.view_publish import PublishViewError, _read_card, analyze_view_sources, publish_view
 from exuvia.workspace import Workspace
 from tests.links import link_folder
 
@@ -533,6 +533,19 @@ def test_data_only_keeps_the_address_and_brings_the_card_up_to_date(tmp_path):
     publish_view(root, "board", out, data_only=True, public_url="https://example.com/b")
     tags = _tags(index)
     assert tags["title"] == "New" and "description" not in tags and tags["og:image"].endswith(name)
+
+
+def test_every_demo_on_the_site_has_a_card():
+    repo = Path(__file__).parent.parent
+    workflow = (repo / ".github" / "workflows" / "deploy-site.yml").read_text(encoding="utf-8").replace("\\\n", " ")
+    demos = re.findall(r'publish-view "\$RUNNER_TEMP/(\w+)" (\w+) +--out site/dist/(demos/[\w-]+)([^\n]*)', workflow)
+    assert len(demos) == workflow.count("exuvia publish-view ") == 4
+    for example, view, where, flags in demos:
+        # The production address, and only in the build that is given it.
+        assert f'${{SITE_URL:+--public-url "$SITE_URL/{where}/"}}' in flags
+        p = Project(repo / "examples" / example)
+        _data, card = _read_card(p, p.load().views[view])
+        assert (card["width"], card["height"]) == (1200, 630) and card["bytes"] < 400_000, (example, card)
 
 
 def test_the_node_server_serves_the_card_as_a_picture(tmp_path):
