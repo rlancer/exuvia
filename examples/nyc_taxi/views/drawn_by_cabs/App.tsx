@@ -254,7 +254,7 @@ export default function App() {
           const el = els[n] as HTMLElement;
           const p = !now.exploring && sign.chapters.includes(now.chapter) ? engine.project(...sign.at, sign.top ? engine.topAt(...sign.at) : 0) : null;
           // The first of two that would cover each other stays.
-          const inside = !!p?.visible && p.x > 14 && p.x < engine.w - 130 && p.y > 74 && (p.y > 130 || p.x < engine.w - 330);
+          const inside = !!p?.visible && p.x > 14 && p.x < engine.w - 10 - sign.text.length * 9 && p.y > 74 && (p.y > 130 || p.x < engine.w - 330);
           const free = inside && !taken.some((q) => Math.abs(q.x - p.x) < 150 && Math.abs(q.y - p.y) < 34);
           if (p && free) taken.push(p);
           el.style.opacity = free ? "1" : "0";
