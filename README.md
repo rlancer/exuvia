@@ -3845,8 +3845,9 @@ files with `uvx exuvia setup cloudflare`.
 First run the pipeline and `exuvia publish-view` here, serve the output folder
 and check that the view works. The published app and the data in it will be
 public: tell me which tables that includes, and ask me before you create a
-repository or push, and before you use `--publish`. Never ask me to paste the Cloudflare token into this
-chat: tell me where to make it, and have me run `gh secret set` myself.
+repository or push, and before you use `--publish`. Never ask me to paste the
+Cloudflare token into this chat: tell me where to make it, and have me run
+`gh secret set` myself.
 ```
 
 ### What the free tiers leave out

@@ -81,13 +81,6 @@ jobs:
         run: |
           uvx exuvia run .
           uvx exuvia publish-view . @VIEW@ --out dist --no-precompress
-          cat <<'EOF' > dist/_headers
-          /assets/*
-            Cache-Control: public, max-age=31536000, immutable
-
-          /data/*
-            Cache-Control: public, max-age=31536000, immutable
-          EOF
 
       - name: Deploy to Cloudflare
         env:
