@@ -31,6 +31,7 @@ on:
       - examples/satellites/**
       - examples/nyc_taxi/**
       - exuvia/view_publish.py
+      - exuvia/edge_view/**
       - .github/workflows/deploy-site.yml
   schedule:
     # Weekly Monday refresh so the live climate, soccer, satellite and taxi demos stay current.
@@ -177,6 +178,19 @@ jobs:
               sleep 5
             done
             echo "$url did not answer 200 (last status $code)"; exit 1
+          done
+          # A demo's page can be there a moment before the files it names.
+          for demo in climate-warming world-soccer satellites nyc-taxi; do
+            files=$(grep -ohE '(assets|data)/[A-Za-z0-9._-]+' "dist/demos/$demo/index.html" "dist/demos/$demo/manifest.json" | sort -u)
+            [ -n "$files" ] || { echo "$demo names no files"; exit 1; }
+            for file in $files; do
+              for _ in $(seq 1 24); do
+                code=$(curl -s -o /dev/null -w '%{http_code}' "$PRODUCTION_URL/demos/$demo/$file" || true)
+                [ "$code" = "200" ] && continue 2
+                sleep 5
+              done
+              echo "$demo/$file did not answer 200 (last status $code)"; exit 1
+            done
           done
 
       # The alias is the branch name made DNS-safe, so each branch keeps one

@@ -766,6 +766,60 @@ def test_cli_publish_view_json_and_data_only(tmp_path):
     assert info2["js_file"] == info1["js_file"]
 
 
+@pytest.mark.parametrize("misses", [2, 99])
+def test_a_published_view_asks_again_for_a_file_that_is_not_there_yet(tmp_path, misses):
+    """Right after a deploy the page can be there before its files, and a host may let the browser keep the 404 (#685)."""
+    chrome_bin = os.environ.get("EXUVIA_TEST_CHROME")
+    if not chrome_bin or not Path(chrome_bin).is_file():
+        pytest.skip("EXUVIA_TEST_CHROME is not set")
+
+    import threading
+    from collections import Counter
+    from functools import partial
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+    proj = _make_sample_project(tmp_path / "proj")
+    _run_project(proj, {"region": "us"})
+    out = tmp_path / "out"
+    publish_view(proj, "demo", out, inline_limit=0, precompress=False)
+    asked: Counter[str] = Counter()
+
+    class Late(SimpleHTTPRequestHandler):
+        def do_GET(self):
+            if self.path.startswith("/data/"):
+                asked[self.path] += 1
+                if asked[self.path] <= misses:
+                    self.send_response(404)
+                    self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+            super().do_GET()
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(Late, directory=str(out)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        # Virtual time: the waits between two tries pass at once.
+        page = subprocess.run(
+            [chrome_bin, "--headless=new", "--no-sandbox", "--disable-gpu", f"--user-data-dir={tmp_path / 'chrome-profile'}",
+             "--virtual-time-budget=90000", "--dump-dom", f"http://127.0.0.1:{server.server_port}/"],
+            capture_output=True, text=True, encoding="utf-8", timeout=90,
+        ).stdout
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert asked
+    if misses == 2:
+        assert "rows=60 sum=1770 top=item_59" in page
+        assert set(asked.values()) == {3}
+    else:
+        assert "rows=60" not in page
+        assert max(asked.values()) == 6
+
+
 def test_publish_view_renders_in_chrome_and_origin_fallback(tmp_path, monkeypatch):
     chrome_bin = os.environ.get("EXUVIA_TEST_CHROME")
     if not chrome_bin or not Path(chrome_bin).is_file():
