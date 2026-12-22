@@ -1,6 +1,6 @@
 -- One row per object ever numbered in the satellite catalog: what it is, whose, when it went up and came down, and how high.
 -- key: object_id
--- chart: {"title": "Objects added to the catalog each year", "mark": "bar", "encoding": {"x": {"field": "start_year", "type": "ordinal", "axis": {"values": [1960, 1970, 1980, 1990, 2000, 2010, 2020]}, "title": null}, "y": {"aggregate": "count", "type": "quantitative", "title": "Objects"}, "color": {"field": "kind", "type": "nominal", "title": null, "scale": {"domain": ["satellite", "rocket", "part", "debris"], "range": ["#1f2f9e", "#6f7d92", "#a9b2c0", "#e2401b"]}}}}
+-- chart: {"title": "Objects added to the catalog each year", "mark": "bar", "encoding": {"x": {"field": "start_year", "type": "ordinal", "axis": {"values": [1960, 1970, 1980, 1990, 2000, 2010, 2020]}, "title": null}, "y": {"aggregate": "count", "type": "quantitative", "title": "Objects"}, "color": {"field": "kind", "type": "nominal", "title": null, "scale": {"domain": ["satellite", "rocket", "part", "debris"], "range": ["#7cc4ff", "#8f97a8", "#c3c8d2", "#ff6a3d"]}}}}
 with dated as (
     select
         *,
@@ -39,7 +39,12 @@ select
     -- The average of the lowest and highest point, first and last seen.
     case when f.apogee_km > 0 then round((f.perigee_km + f.apogee_km) / 2, 1) end as first_km,
     case when d.apogee_km > 0 then round((d.perigee_km + d.apogee_km) / 2, 1) end as latest_km,
-    f.inclination
+    f.inclination,
+    -- How stretched the orbit is: 0 is a circle, and at 0.7 the top is ten times as high as the bottom. The latest one, if it is still up.
+    round(case
+        when d.apogee_km > 0 then (d.apogee_km - d.perigee_km) / (d.apogee_km + d.perigee_km + 2 * 6371)
+        when f.apogee_km > 0 then (f.apogee_km - f.perigee_km) / (f.apogee_km + f.perigee_km + 2 * 6371)
+    end, 4) as eccentricity
 from dated d
 left join first_seen f using (object_id)
 where d.days[1] is not null or d.days[2] is not null

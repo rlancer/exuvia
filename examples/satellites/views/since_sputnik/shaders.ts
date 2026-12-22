@@ -1,216 +1,226 @@
-import { CLIMB, EARTH, FALL, GROUND, KM_PER_UNIT, OCTAVE, RING, SCATTER } from "./scale";
+import { ALONG, AROUND, FALL, ROUND } from "./orbits";
 
-const f = (n: number) => (Number.isInteger(n) ? `${n}.0` : String(n));
 const HEAD = `#version 300 es
 precision highp float;
-`;
-const FADE = `
-uniform vec3 uFade; // from, to (0..1 across or down the screen), and 1 for down
-uniform vec2 uScreen;
-float kept(vec2 px) {
-  float at = mix(px.x / uScreen.x, 1.0 - px.y / uScreen.y, uFade.z);
-  float t = clamp((at - uFade.x) / (uFade.y - uFade.x), 0.0, 1.0); // from may be the larger
-  return t * t * (3.0 - 2.0 * t);
-}
-`;
-
-/** Height through time, as data.ts works it out too: the same curve, or the labels would not sit on the lines. */
-const CURVE = `
-uniform float uNow, uEnd, uDepth;
-in vec2 aLife; // start, end (0: none)
-in vec3 aRise; // where it broke off, its first height, its latest
-in vec4 aKind; // kind, fate, lean, random
-in float aPick;
-float heightAt(float t) {
-  float age = t - aLife.x;
-  float span = max((aLife.y > 0.0 ? aLife.y : uEnd) - aLife.x, 1e-5);
-  float y = mix(aRise.x, aRise.y, smoothstep(0.0, ${f(SCATTER)}, age));
-  if (aKind.y == 1.0) return mix(${f(GROUND)}, y, pow(max(1.0 - age / span, 0.0), ${f(FALL)}));
-  if (aKind.y == 3.0) return mix(aRise.y, aRise.z, clamp(age / span, 0.0, 1.0));
-  return mix(y, aRise.z, aKind.x == 0.0 ? smoothstep(0.0, ${f(CLIMB)}, age) : clamp(age / span, 0.0, 1.0));
-}
-vec4 ink(float kind) { return kind == 0.0 ? vec4(1, 0, 0, 0) : kind == 3.0 ? vec4(0, 0, 1, 0) : vec4(0, 1, 0, 0); }
-`;
-
-/** One object: a ribbon along its height through time. */
-export const TRAIL_VS = `${HEAD}
-uniform mat4 uView;
+precision highp int;
+const float PI = 3.14159265;
+uniform vec3 uEye, uRight, uUp, uFront;
 uniform vec2 uShift, uScreen;
-uniform float uWidth, uInk, uRest, uSteps;
-${CURVE}
-out float vAcross;
-out vec4 vInk;
-vec4 place(float s, float from, float to) {
-  // Steps crowd at both ends, where the climbing and the falling is.
-  s = s < 0.5 ? 4.0 * s * s * s : 1.0 - 4.0 * pow(1.0 - s, 3.0);
-  float t = mix(from, to, s);
-  return uView * vec4(t, heightAt(t), aKind.z * uDepth, 1.0);
+/** How much the lens takes in: half the screen's height, one Earth away. */
+uniform float uLens;
+`;
+const CAMERA = `
+vec4 onScreen(vec3 p, out float away) {
+  vec3 d = p - uEye;
+  away = dot(d, uFront);
+  vec2 q = vec2(dot(d, uRight) * uScreen.y / uScreen.x, dot(d, uUp)) / uLens + uShift * away;
+  return away > 0.001 ? vec4(q, 0.0, away) : vec4(3.0, 3.0, 0.0, 1.0);
 }
-void main() {
-  gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-  float strength = mix(uRest, uInk, aPick);
-  float to = min(aLife.y > 0.0 ? aLife.y : uEnd, uNow);
-  if (to <= aLife.x || strength < 0.002) return;
-  float step = float(gl_VertexID / 2) / uSteps;
-  float p0 = aKind.y == 3.0 ? mix(aRise.y, aRise.z, step) : 0.0;
-  vec4 p = place(step, aLife.x, to);
-  float ahead = step < 1.0 ? 0.02 : -0.02;
-  vec4 q = place(step + ahead, aLife.x, to);
-  if (p.w < 0.05) return;
-  vec2 along = (q.xy / max(q.w, 0.05) - p.xy / p.w) * uScreen * sign(ahead);
-  float len = length(along);
-  along = len > 1e-4 ? along / len : vec2(1.0, 0.0);
-  float half_ = uWidth * 0.5 + 0.75;
-  vAcross = float(gl_VertexID % 2) * 2.0 - 1.0;
-  p.xy += uShift * p.w + vec2(-along.y, along.x) * vAcross * half_ / (uScreen * 0.5) * p.w;
-  vAcross *= half_;
-  // What left for good fades out on the way.
-  vInk = ink(aKind.x) * strength * (1.0 - smoothstep(4.2, 5.2, p0));
-  gl_Position = p;
-}`;
-export const TRAIL_FS = `${HEAD}
-uniform float uWidth, uUnit;
-in float vAcross;
-in vec4 vInk;
-out vec4 color;
-void main() { color = vInk * clamp(uWidth * 0.5 + 0.5 - abs(vAcross), 0.0, 1.0) * uUnit; }`;
+/** 1 where the Earth is not in the way. */
+float seen(vec3 p) {
+  vec3 d = p - uEye;
+  float far = length(d);
+  d /= far;
+  float b = dot(uEye, d);
+  float h = b * b - dot(uEye, uEye) + 1.0;
+  if (h < 0.0) return 1.0;
+  float hit = -b - sqrt(h);
+  return hit > 0.0 && hit < far ? 0.0 : 1.0;
+}
+vec3 pointOn(float a, float e, float lean, float node, float arg, float e0) {
+  vec2 f = vec2(a * (cos(e0) - e), a * sqrt(1.0 - e * e) * sin(e0));
+  vec2 q = vec2(f.x * cos(arg) - f.y * sin(arg), f.x * sin(arg) + f.y * cos(arg));
+  return vec3(q.x * cos(node) - q.y * cos(lean) * sin(node), q.y * sin(lean), -(q.x * sin(node) + q.y * cos(lean) * cos(node)));
+}
+`;
 
-/** Where each object in orbit is now: at the end of its line, or around the Earth at its real height. */
+/** Every object as a dot of light on its orbit. */
 export const DOT_VS = `${HEAD}
-uniform mat4 uView;
-uniform vec2 uShift;
-uniform float uRing, uTime, uDot, uDotInk, uRest;
-${CURVE}
-flat out vec4 vInk;
+in vec4 aLife, aOrbit, aMore;
+in vec2 aDice;
+in float aPick;
+/** The day, the moment on the orbits in seconds, how many days count as new, and the last day of the catalog. */
+uniform float uNow, uClock, uFresh, uToday;
+uniform float uDot, uNear, uGain, uRest;
+uniform vec3 uKind[4];
+out vec4 vColor;
 out float vSize;
+${CAMERA}
 void main() {
-  gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-  gl_PointSize = 0.0;
-  if (aKind.y > 1.0 || aLife.x > uNow || (aLife.y > 0.0 && aLife.y <= uNow)) return;
-  float y = heightAt(uNow);
-  float a = 6378.0 + 100.0 * exp2(y / ${f(OCTAVE)});
-  // Kepler: 84.5 minutes at the ground, 24 hours in the belt. Five minutes pass each second.
-  float turn = uTime * 5.0 / (84.5 * pow(a / 6378.0, 1.5));
-  float angle = 6.28318 * fract(aKind.w * 61.7 + turn);
-  float t = clamp(uRing * 1.5 - aKind.w * 0.5, 0.0, 1.0);
-  t = t * t * (3.0 - 2.0 * t);
-  vec3 at = mix(vec3(uNow, y, aKind.z * uDepth), vec3(vec2(${f(RING[0])}, ${f(RING[1])}) + a / ${f(KM_PER_UNIT)} * vec2(cos(angle), sin(angle)), 0.0), t);
-  vec4 p = uView * vec4(at, 1.0);
-  p.xy += uShift * p.w;
-  gl_Position = p;
-  vSize = uDot * mix(1.0, 1.25, t);
-  gl_PointSize = vSize + 1.0;
-  vInk = ink(aKind.x) * uDotInk * mix(uRest > 0.0 ? 1.0 : 0.0, 1.0, max(aPick, t));
+  gl_Position = vec4(3.0, 3.0, 0.0, 1.0);
+  gl_PointSize = 1.0;
+  vColor = vec4(0.0);
+  vSize = 1.0;
+  float age = uNow - aLife.x;
+  float kind = aMore.z, fate = aMore.w, e = aMore.x;
+  float over = aLife.y > 0.0 ? (uNow - aLife.y) / uFresh : 0.0;
+  bool away = fate > 2.5;
+  if (age < 0.0 || over >= 1.0 || (fate > 1.5 && !away) || (away && age > 60.0)) return;
+
+  float share = clamp(age / max(1.0, (aLife.y > 0.0 ? aLife.y : uToday) - aLife.x), 0.0, 1.0);
+  float h = mix(aLife.z, aLife.w, kind < 0.5 ? smoothstep(0.0, 150.0, age) : share);
+  if (fate > 0.5 && fate < 1.5 && e < ${ROUND}) h = aLife.z * pow(1.0 - share, ${FALL});
+  if (away) h = aLife.z + age * 0.4;
+  float m = mod(aOrbit.w + mod(aMore.y * uClock, 2.0 * PI) + aDice.x * PI * smoothstep(0.0, ${ALONG}.0, age), 2.0 * PI);
+  float e0 = m + e * sin(m);
+  if (e > 0.004) for (int k = 0; k < 5; k++) e0 -= (e0 - e * sin(e0) - m) / (1.0 - e * cos(e0));
+  float node = aOrbit.y + aDice.y * PI * smoothstep(0.0, ${AROUND}.0, age);
+  vec3 p = pointOn(1.0 + max(h, 0.012), e, aOrbit.x, node, aOrbit.z, e0);
+
+  // New ones flash, and what comes down burns.
+  float fresh = 1.0 - clamp(age / uFresh, 0.0, 1.0);
+  vec3 color = mix(uKind[int(kind)], vec3(1.0), fresh * 0.75);
+  float light = mix(uRest, uGain, aPick) * (1.0 + 1.3 * fresh) * (away ? 1.0 - age / 60.0 : 1.0);
+  float size = uDot * (1.0 + 0.7 * fresh) * (0.86 + 0.3 * fract(aDice.x * 91.7));
+  if (over > 0.0) {
+    p *= mix(1.0, 1.004 / length(p), min(1.0, over * 1.6));
+    color = mix(vec3(1.0, 0.75, 0.35), vec3(1.0, 0.25, 0.05), over);
+    light *= (1.0 - over) * 1.2;
+  }
+  float d;
+  gl_Position = onScreen(p, d);
+  light *= seen(p);
+  if (light < 0.004) { gl_Position = vec4(3.0, 3.0, 0.0, 1.0); return; }
+  size *= clamp(sqrt(uNear / d), 0.62, 2.4);
+  // Smaller than a pixel is fainter, not smaller.
+  float drawn = max(size, 2.2);
+  gl_PointSize = drawn;
+  vSize = drawn;
+  vColor = vec4(color, min(light, 2.0) * (size / drawn) * (size / drawn));
 }`;
 export const DOT_FS = `${HEAD}
-uniform float uUnit;
-flat in vec4 vInk;
+in vec4 vColor;
 in float vSize;
 out vec4 color;
 void main() {
-  float d = length(gl_PointCoord - 0.5) * (vSize + 1.0);
-  color = vInk * clamp(vSize * 0.5 + 0.5 - d, 0.0, 1.0) * uUnit;
+  float d = length(gl_PointCoord * 2.0 - 1.0);
+  float edge = 1.6 / vSize;
+  float core = 1.0 - smoothstep(0.42 - edge * 0.5, 0.42 + edge, d);
+  float glow = 0.42 * pow(max(0.0, 1.0 - d), 2.0);
+  float a = min(1.0, vColor.a);
+  // The heart of a dot covers what is behind it, and the glow only adds to it.
+  color = vec4(vColor.rgb * (core * a + glow * vColor.a), core * a * 0.75);
 }`;
 
-/** The paper: the air along the bottom, a hairline for every decade and height, or the Earth in the middle of its rings. */
-export const PAPER_VS = `${HEAD}
-uniform mat4 uView;
-uniform vec2 uShift;
-in vec2 aCorner;
-out vec2 vAt;
+/** One orbit as a fine line, brightest just behind the object. */
+export const TRACK_VS = `${HEAD}
+in float aAt;
+uniform float uSteps, uHead, uTail, uSize, uAlpha;
+/** Size, shape and lean; node and argument. */
+uniform vec3 uShape;
+uniform vec2 uTurn;
+uniform vec3 uInk;
+out vec4 vColor;
+${CAMERA}
 void main() {
-  vAt = vec2(aCorner.x > 0.0 ? 40.0 : -60.0, aCorner.y > 0.0 ? 12.0 : -14.0);
-  vec4 p = uView * vec4(vAt, 0.0, 1.0);
-  p.xy += uShift * p.w;
-  gl_Position = p;
+  float behind = aAt / uSteps;
+  vec3 p = pointOn(uShape.x, uShape.y, uShape.z, uTurn.x, uTurn.y, uHead - behind * 2.0 * PI);
+  float d;
+  gl_Position = onScreen(p, d);
+  gl_PointSize = uSize;
+  vColor = vec4(uInk, uAlpha * mix(0.3, 1.0, exp(-behind * uTail)) * mix(0.08, 1.0, seen(p)));
 }`;
-export const PAPER_FS = `${HEAD}
-uniform vec3 uPaper;
-uniform float uGrid, uRing, uEnd;
-uniform float uHeights[9];
-${FADE}
-in vec2 vAt;
+export const TRACK_FS = `${HEAD}
+in vec4 vColor;
 out vec4 color;
-float hair(float d, float px) { return 1.0 - smoothstep(px * 0.5, px * 1.5, abs(d)); }
 void main() {
-  vec3 c = uPaper;
-  vec2 px = fwidth(vAt);
-  float lines = hair(vAt.x - floor(vAt.x + 0.5), px.x) * step(vAt.x, uEnd + 0.4) * step(0.4, vAt.x);
-  for (int i = 0; i < 9; i++) lines = max(lines, hair(vAt.y - uHeights[i], px.y));
-  float flat_ = (1.0 - uRing);
-  c = mix(c, vec3(0.07, 0.1, 0.3), lines * 0.1 * uGrid * flat_ * step(0.0, vAt.y) * (1.0 - smoothstep(0.02, 0.12, max(px.x, px.y))));
-  // The air thins out quickly above the hundred kilometers where space begins.
-  vec3 air = mix(vec3(0.10, 0.33, 0.93), vec3(0.24, 0.56, 1.0), smoothstep(-0.7, 0.0, vAt.y));
-  float thin = vAt.y < 0.0 ? 1.0 : 0.62 * exp(-vAt.y * 9.0);
-  c = mix(c, air, thin * flat_);
-  float r = length(vAt - vec2(${f(RING[0])}, ${f(RING[1])}));
-  float e = fwidth(r);
-  float disc = 1.0 - smoothstep(${f(EARTH)} - e, ${f(EARTH)} + e, r);
-  c = mix(c, mix(vec3(0.10, 0.33, 0.93), vec3(0.24, 0.56, 1.0), smoothstep(0.0, ${f(EARTH)}, r)), disc * uRing);
-  color = vec4(mix(uPaper, c, kept(gl_FragCoord.xy)), 1.0);
+  color = vec4(vColor.rgb * vColor.a, vColor.a) * (1.0 - smoothstep(0.5, 1.0, length(gl_PointCoord * 2.0 - 1.0)));
 }`;
 
-/** The plate printed on the paper: where the lines crowd, the ink deepens, and keeps the color of what there is most of. */
-export const PRINT_VS = `${HEAD}
+/** The brightest stars are dots as well, so that they stay sharp. */
+export const STAR_VS = `${HEAD}
+in vec4 aStar;
+uniform float uScale;
+out float vLight;
+${CAMERA}
+void main() {
+  float d;
+  gl_Position = onScreen(uEye + aStar.xyz * 50.0, d);
+  vLight = aStar.w * seen(uEye + aStar.xyz * 50.0);
+  gl_PointSize = (1.3 + 1.7 * aStar.w) * uScale;
+}`;
+export const STAR_FS = `${HEAD}
+in float vLight;
+out vec4 color;
+void main() {
+  float a = (1.0 - smoothstep(0.2, 1.0, length(gl_PointCoord * 2.0 - 1.0))) * vLight;
+  color = vec4(vec3(0.82, 0.88, 1.0) * a, 0.0);
+}`;
+
+export const SPACE_VS = `${HEAD}
 in vec2 aCorner;
 void main() { gl_Position = vec4(aCorner, 0.0, 1.0); }`;
-export const PRINT_FS = `${HEAD}
-uniform sampler2D uInks;
-uniform float uUnit;
-${FADE}
+/** What is behind the dots: the galaxy, the Earth with its day and night, and the air around it. */
+export const SPACE_FS = `${HEAD}
+uniform sampler2D uDay, uNight, uGalaxy;
+uniform vec3 uSun;
+/** How far each picture has faded in. */
+uniform vec3 uLoaded;
+/** How far the Earth has turned, how bright it is, and how high the eye is. */
+uniform float uTurned, uEarth, uHigh;
 out vec4 color;
+float hash(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
+float noise(float x) { float i = floor(x), f = fract(x); return mix(hash(vec2(i, 3.0)), hash(vec2(i + 1.0, 3.0)), f * f * (3.0 - 2.0 * f)); }
+vec2 around(vec3 n, float turned) { return vec2(fract((atan(-n.z, n.x) - turned) / (2.0 * PI) + 0.5), acos(clamp(n.y, -1.0, 1.0)) / PI); }
+/** The picture's edges meet on the far side of the world, where the step from one pixel to the next must not be the whole width. */
+vec3 wrap(sampler2D t, vec2 uv, float blur) {
+  vec2 dx = dFdx(uv), dy = dFdy(uv);
+  dx.x -= round(dx.x);
+  dy.x -= round(dy.x);
+  return textureGrad(t, uv, dx * blur, dy * blur).rgb;
+}
 void main() {
-  vec3 d = texelFetch(uInks, ivec2(gl_FragCoord.xy), 0).rgb / uUnit;
-  float all = d.r + d.g + d.b;
-  if (all <= 0.0) discard;
-  vec3 w = pow(d, vec3(1.5)) + 1e-9;
-  vec3 c = (w.r * vec3(0.08, 0.16, 0.78) + w.g * vec3(0.43, 0.48, 0.57) + w.b * vec3(0.95, 0.27, 0.10)) / (w.r + w.g + w.b);
-  float a = 1.0 - pow(1.0 + all * 1.4, -0.75);
-  c *= mix(1.0, 0.42, smoothstep(0.80, 1.0, a));
-  a *= kept(gl_FragCoord.xy);
-  color = vec4(c * a, a);
-}`;
+  vec2 q = gl_FragCoord.xy / uScreen * 2.0 - 1.0 - uShift;
+  vec3 ray = normalize(uFront + uLens * (q.x * uScreen.x / uScreen.y * uRight + q.y * uUp));
+  float b = dot(uEye, ray);
+  float c = dot(uEye, uEye) - 1.0;
+  float h = b * b - c;
+  bool hit = h > 0.0 && b < 0.0;
+  // On the ground the picture is another: a dark horizon, and the night above it.
+  float ground = 1.0 - smoothstep(0.002, 0.06, uHigh);
 
-/** A line with a name: a capsule of constant width on screen, so its stretches join round. */
-export const LINE_VS = `${HEAD}
-uniform mat4 uView;
-uniform vec2 uShift, uScreen;
-uniform float uNow, uWidth;
-in vec2 aCorner;
-in vec4 aEnds;
-in vec3 aColor;
-out vec2 vPx;
-flat out vec2 vA;
-flat out vec2 vB;
-flat out vec3 vColor;
-void main() {
-  gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-  vec4 e = aEnds;
-  if (e.x > uNow) return;
-  if (e.z > uNow) e.zw = mix(e.xy, e.zw, (uNow - e.x) / max(e.z - e.x, 1e-6));
-  vec4 a = uView * vec4(e.xy, 0.0, 1.0), b = uView * vec4(e.zw, 0.0, 1.0);
-  if (a.w < 0.05 || b.w < 0.05) return;
-  vA = (a.xy / a.w + uShift) * uScreen * 0.5;
-  vB = (b.xy / b.w + uShift) * uScreen * 0.5;
-  vec2 along = vB - vA;
-  float len = length(along);
-  along = len > 1e-4 ? along / len : vec2(1.0, 0.0);
-  float r = uWidth * 0.5 + 1.0;
-  vPx = mix(vA - along * r, vB + along * r, aCorner.x) + vec2(-along.y, along.x) * r * (aCorner.y * 2.0 - 1.0);
-  vColor = aColor;
-  gl_Position = vec4(vPx / (uScreen * 0.5), 0.0, 1.0);
-}`;
-export const LINE_FS = `${HEAD}
-uniform float uWidth, uAlpha;
-in vec2 vPx;
-flat in vec2 vA;
-flat in vec2 vB;
-flat in vec3 vColor;
-out vec4 color;
-void main() {
-  vec2 ab = vB - vA, ap = vPx - vA;
-  float h = clamp(dot(ap, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
-  float a = (1.0 - smoothstep(-0.7, 0.7, length(ap - ab * h) - uWidth * 0.5)) * uAlpha;
-  if (a <= 0.0) discard;
-  color = vec4(vColor * a, a);
+  vec2 there = around(ray, 0.0);
+  // Taken in both branches, because a step between pixels is only known where all of them take it.
+  vec3 sky = wrap(uGalaxy, there, 1.0) * uLoaded.z;
+  sky = sky * sky * vec3(0.62, 0.66, 0.86) * (1.0 + 0.5 * ground) + vec3(0.004, 0.006, 0.014);
+  vec3 n = normalize(uEye + ray * (hit ? -b - sqrt(h) : max(0.0, -b)));
+  vec2 uv = around(n, uTurned);
+  vec3 day = mix(vec3(0.03, 0.07, 0.17), wrap(uDay, uv, 0.8), uLoaded.x);
+  vec3 night = wrap(uNight, uv, 0.8) * uLoaded.y;
+  float sun = dot(n, uSun);
+  float lit = smoothstep(-0.12, 0.42, sun);
+
+  if (hit) {
+    float face = max(0.0, dot(n, -ray));
+    float rim = pow(1.0 - face, 3.2);
+    vec3 lights = max(vec3(0.0), night - vec3(0.055, 0.05, 0.12)) * vec3(1.9, 1.55, 1.05);
+    vec3 land = day * (0.1 + 0.95 * max(0.0, sun)) * lit * 0.86;
+    // The sun on the water.
+    float wet = smoothstep(0.02, 0.16, day.b - max(day.r, day.g) * 0.75);
+    land += vec3(1.0, 0.86, 0.66) * 0.28 * wet * pow(max(0.0, dot(reflect(ray, n), uSun)), 26.0);
+    vec3 dark = day * vec3(0.016, 0.022, 0.05) + lights * (1.0 - lit);
+    color.rgb = (land + dark) * uEarth;
+    color.rgb += rim * mix(vec3(0.012, 0.03, 0.09), vec3(0.2, 0.46, 0.95), lit) * 0.85;
+    color.rgb = mix(color.rgb, vec3(0.004, 0.007, 0.014), ground);
+  } else {
+    color.rgb = sky;
+    // The air, seen edge on: thick near the ground, gone a little way up.
+    float near = length(uEye + ray * max(0.0, -b)) - 1.0;
+    float air = b < 0.0 ? exp(-near / 0.017) * 0.75 + exp(-near / 0.06) * 0.2 : 0.0;
+    color.rgb += air * (1.0 - ground) * mix(vec3(0.01, 0.025, 0.08), vec3(0.24, 0.52, 1.0), smoothstep(-0.25, 0.5, sun));
+    float up = dot(ray, normalize(uEye));
+    color.rgb += ground * (vec3(0.03, 0.06, 0.12) * exp(-max(0.0, up) * 3.0) + vec3(0.1, 0.075, 0.05) * exp(-max(0.0, up) * 16.0));
+  }
+  if (ground > 0.0) {
+    // Hills.
+    vec3 top = normalize(uEye);
+    vec3 side = normalize(cross(vec3(0.0, 1.0, 0.0), top));
+    float way = atan(dot(ray, side), dot(ray, cross(top, side)));
+    float hill = 0.012 + 0.05 * noise(way * 5.0) + 0.018 * noise(way * 17.0) + 0.005 * noise(way * 61.0);
+    float up = asin(clamp(dot(ray, top), -1.0, 1.0));
+    color.rgb = mix(color.rgb, vec3(0.004, 0.007, 0.014), ground * (1.0 - smoothstep(hill - 0.002, hill + 0.002, up)));
+  }
+  // Dither, or the dark comes out in bands.
+  color.rgb += (hash(gl_FragCoord.xy) - 0.5) / 200.0;
+  color.a = 1.0;
 }`;

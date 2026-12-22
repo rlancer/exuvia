@@ -1,6 +1,6 @@
 -- Satellites by the country or organization that owns them: how many were launched, how many are still up, and the first.
 -- key: state
--- chart: {"title": "Who has launched the most satellites", "transform": [{"filter": "datum.launched >= 100"}], "mark": {"type": "bar", "color": "#1f2f9e"}, "encoding": {"y": {"field": "country", "type": "nominal", "sort": "-x", "title": null}, "x": {"field": "launched", "type": "quantitative", "scale": {"type": "log"}, "title": "Satellites launched (log scale)"}}}
+-- chart: {"title": "Who has launched the most satellites", "transform": [{"filter": "datum.launched >= 100"}], "mark": {"type": "bar", "color": "#7cc4ff"}, "encoding": {"y": {"field": "country", "type": "nominal", "sort": "-x", "title": null}, "x": {"field": "launched", "type": "quantitative", "scale": {"type": "log"}, "title": "Satellites launched (log scale)"}}}
 with names(state, country) as (
     values
     ('US', 'United States'), ('SU', 'Soviet Union'), ('CN', 'China'), ('RU', 'Russia'), ('UK', 'United Kingdom'), ('J', 'Japan'), ('F', 'France'),
