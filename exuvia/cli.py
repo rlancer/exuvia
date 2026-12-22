@@ -131,6 +131,36 @@ def _cli_params(pairs: list[str] | None) -> dict[str, str]:
     return out
 
 
+# What a project's .gitignore keeps out of git: exuvia's state, secrets, uv's environment.
+IGNORED = (".exuvia/", ".env", ".venv/")
+
+
+def _ignore(path: Path) -> None:
+    """Add what is missing of IGNORED to a .gitignore, keeping what is there.
+    The file is only ever appended to, as bytes, so its encoding, its line
+    endings and every rule the person wrote stay. A line that already names
+    an entry counts whatever its spelling (``/.env``, ``.venv/*``), and so
+    does one that un-ignores it (``!.env``): a rule added below would undo
+    that choice."""
+    old = path.read_bytes() if path.exists() else b""
+    lines = old.removeprefix(b"\xef\xbb\xbf").split(b"\n")
+    missing = []
+    for entry in IGNORED:
+        name = re.escape(entry.rstrip("/").encode())
+        # `.env/` is only a folder of that name, so it does not stand for `.env`.
+        tail = rb"(/\*{0,2})?" if entry.endswith("/") else rb""
+        if not any(re.fullmatch(rb"!?(\*\*/|/)?" + name + tail + rb" *\r?", line) for line in lines):
+            missing.append(entry.encode())
+    if not missing:
+        return
+    eol = b"\r\n" if lines[0].endswith(b"\r") else b"\n"
+    start = eol if old and not old.endswith(b"\n") else b""
+    with path.open("ab") as f:
+        f.write(start + b"".join(entry + eol for entry in missing))
+    if old.startswith((b"\xff\xfe", b"\xfe\xff")):  # what `echo x > .gitignore` writes in Windows PowerShell
+        print(f"warning: {path} is UTF-16, which git cannot read: save it as UTF-8, or its own rules ignore nothing")
+
+
 def cmd_init(args: argparse.Namespace) -> None:
     root = Path(args.dir)
     p = Project(root)
@@ -145,7 +175,7 @@ def cmd_init(args: argparse.Namespace) -> None:
         from .packages import PYPROJECT_TEMPLATE, dist_name
 
         pyproject.write_text(PYPROJECT_TEMPLATE.format(name=dist_name(p.root.name)), encoding="utf-8")
-    (root / ".gitignore").write_text(".exuvia/\n.env\n.venv/\n", encoding="utf-8")
+    _ignore(root / ".gitignore")
     print(f"Initialized exuvia project at {p.root}\n  exuvia serve {args.dir}")
 
 
