@@ -56,10 +56,10 @@ export const VIDEOS = {
     docs: "data-sources",
   },
   "climate-warming": {
-    id: "y7mAKxaKEKU",
-    title: "Global Climate Warming Explorer: NOAA S3, DuckDB spatial SQL, Warming Stripes & 3D Globe",
-    length: "5:47",
-    summary: "NOAA public S3 & Natural Earth catalogs, decade-partitioned Python + NumPy OLS modeling, built-in Vega-Lite charts, offline Ed Hawkins Warming Stripes app, and MapLibre GL 3D Globe over GeoJSON.",
+    id: "xoyBmWgw-yk",
+    title: "Every month since 1850: how it was made",
+    length: "1:53",
+    summary: "How NOAA's whole temperature record becomes a globe you can turn: eleven Python and SQL files, a WebGL view with no graphics library, and a page published for $0.",
     docs: "data-sources",
   },
   "exploring-data": {

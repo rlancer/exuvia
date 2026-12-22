@@ -468,7 +468,7 @@ const PAGE_VIDEOS: Record<string, PageVideo[]> = {
   ],
   "data-sources": [
     { video: "nyc-taxi-geo", caption: "Public S3 & Open Data catalogs, -- store: view, automatic DuckDB spatial SQL, the offline NYC Taxi Map view, and MapLibre GL over GeoJSON." },
-    { video: "climate-warming", caption: "NOAA public S3 & Natural Earth catalogs, decade-partitioned Python + SQL modeling, built-in node charts, offline Ed Hawkins Warming Stripes app, and MapLibre GL 3D Globe." },
+    { video: "climate-warming", caption: "NOAA's temperature record since 1850, fetched by eleven Python and SQL files and drawn as a globe on a page with no server." },
   ],
   canvas: [
     { video: "exploring-data", caption: "A node's data: quick insights, sorting and filtering, the chart, SQL, a filter in plain words and downloads." },
@@ -506,7 +506,6 @@ const PAGE_VIDEOS: Record<string, PageVideo[]> = {
   "http-api": [
     { video: "data-api", caption: "A data API key, queries over HTTP, Arrow from Python and caching." },
     { video: "nyc-taxi-geo", caption: "Streaming RFC 7946 GeoJSON and sandboxed DuckDB ST_Intersects viewport queries into MapLibre GL." },
-    { video: "climate-warming", caption: "Streaming country polygons and 5,900+ NOAA weather stations as GeoJSON with live ST_Intersects queries on a 3D Globe." },
   ],
 };
 
