@@ -1,0 +1,511 @@
+---
+// The top of the home page: the sky over the sea (Sea.astro takes over at its
+// bottom edge). A field of dots takes the shape of one live app after another,
+// drawn from the data each app publishes (src/lib/clouds.ts), beside what
+// exuvia is. Drag turns it. The tour stops when someone picks an app, and
+// Pause stops all of it. For someone who asked for less motion nothing moves
+// by itself. Where the dots can't be drawn there is a picture of them.
+import { getImage } from "astro:assets";
+import still from "../assets/clouds/still.webp";
+import facts from "../assets/clouds/clouds.json";
+import { url } from "../lib/paths";
+
+const picture = await getImage({ src: still, format: "webp", quality: 80 });
+const number = (n: number) => n.toLocaleString("en-US");
+const apps = [
+  {
+    cloud: "satellites",
+    name: "Satellites",
+    about: `${number(facts.satellites.in_orbit)} things are in orbit right now. Satellites are blue, debris is orange.`,
+    href: "/demos/satellites/",
+  },
+  {
+    cloud: "climate",
+    name: "Climate",
+    about: `${facts.climate.years} years of the planet’s temperature, one ring a year, from cold blue to hot orange.`,
+    href: "/demos/climate-warming/",
+  },
+  {
+    cloud: "soccer",
+    name: "Soccer",
+    about: `${number(facts.soccer.matches)} men’s internationals. The better the team, the higher up the field. World Cups are gold.`,
+    href: "/demos/world-soccer/",
+  },
+  {
+    cloud: "taxi",
+    name: "NYC taxis",
+    about: `${number(Math.round(facts.taxi.rides / 1e4) * 1e4)} cab rides on one Friday in 2010. The more that began on a corner, the taller it stands.`,
+    href: "/demos/nyc-taxi/",
+  },
+];
+---
+
+<section class="hero" data-sky data-hero data-still={picture.src}>
+  <canvas aria-hidden="true"></canvas>
+  <div class="wrap top">
+    <div class="pitch">
+      <h1>Build and ship data apps with AI.</h1>
+      <p class="lede">
+        Turn Python and SQL into scheduled pipelines, interactive apps and automated reports. Build with your favorite
+        coding agent and run everything on your own infrastructure.
+      </p>
+      <div class="actions">
+        <a class="btn btn-primary" href={url("/get-started/")}>Get started</a>
+        <a class="btn btn-quiet" href="#film">
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 1.5 14 8 3 14.5Z" fill="currentColor" /></svg>
+          Watch video
+        </a>
+      </div>
+      <p class="license">Open source under Apache 2.0, and self-hosted.</p>
+    </div>
+    <div class="stage" data-stage aria-hidden="true"></div>
+  </div>
+  <div class="wrap shelf">
+    <div class="intro">
+      <p>Four live apps built with exuvia, each drawn from its own data and hosted for $0.</p>
+      <button type="button" class="pause" data-pause hidden>Pause</button>
+    </div>
+    <ul>
+      {apps.map(({ cloud, name, about, href }, i) => (
+        <li data-app={cloud} data-on={i === 0 ? "" : undefined}>
+          <button type="button" aria-pressed={i === 0 ? "true" : "false"}>{name}</button>
+          <p>{about}</p>
+          <a href={url(href)}>Open the {name === "NYC taxis" ? "taxi" : name.toLowerCase()} app</a>
+        </li>
+      ))}
+    </ul>
+  </div>
+  <div class="labels" data-labels aria-hidden="true"></div>
+</section>
+
+<script>
+  import { Field, type CloudName } from "../lib/clouds";
+
+  /** Seconds the tour stays with an app, from when it starts to take shape. */
+  const STAY = 11;
+
+  function start(hero: HTMLElement) {
+    const canvas = hero.querySelector("canvas")!;
+    const stage = hero.querySelector<HTMLElement>("[data-stage]")!;
+    const shelf = hero.querySelector<HTMLElement>(".shelf")!;
+    const layer = hero.querySelector<HTMLElement>("[data-labels]")!;
+    const pause = hero.querySelector<HTMLButtonElement>("[data-pause]")!;
+    const items = [...hero.querySelectorAll<HTMLElement>("[data-app]")];
+    const names = items.map((item) => item.dataset.app as CloudName);
+    const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    /** The picture instead: only the first app has one. */
+    const giveUp = () => {
+      hero.dataset.failed = "";
+      canvas.remove(); // one that lost its context is a white sheet
+      items.forEach((item, i) => item.toggleAttribute("data-on", i === 0));
+      stage.style.backgroundImage = `url("${hero.dataset.still}")`;
+      pause.hidden = true;
+      layer.replaceChildren();
+      // With nothing to turn into, an app's name opens it.
+      for (const item of items) item.querySelector("button")!.onclick = () => item.querySelector("a")!.click();
+    };
+    let field: Field;
+    try {
+      field = new Field(canvas, calm);
+    } catch {
+      return giveUp();
+    }
+
+    let [at, spent, ready] = [0, 0, false];
+    let [touring, moving, seen] = [!calm, !calm, true];
+    let last = 0;
+    let frame = 0;
+
+    const again = () => {
+      if (!frame && seen && !document.hidden) frame = requestAnimationFrame(tick);
+    };
+    const pick = async (i: number) => {
+      if ("failed" in hero.dataset) return;
+      at = i;
+      spent = 0;
+      items.forEach((item, k) => {
+        item.toggleAttribute("data-on", k === i);
+        item.querySelector("button")!.setAttribute("aria-pressed", String(k === i));
+        item.style.removeProperty("--spent");
+      });
+      try {
+        await field.show(names[i]);
+        ready = true;
+        again();
+        // The next one is asked for once this one is there.
+        if (touring) field.fetch(names[(i + 1) % names.length]).catch(() => {});
+      } catch {
+        // Nothing to show at all: the picture. Else the field stays as it is, and so does the tour.
+        touring = false;
+        if (!ready) giveUp();
+      }
+    };
+
+    const tags = new Map<string, HTMLElement>();
+    const label = () => {
+      const now = field.labels();
+      for (const [text, tag] of tags) tag.toggleAttribute("data-shown", now.some((l) => l.text === text));
+      for (const { text, x, y } of now) {
+        let tag = tags.get(text);
+        if (!tag) {
+          tag = document.createElement("span");
+          tag.textContent = text;
+          layer.append(tag);
+          tags.set(text, tag);
+          tag.getBoundingClientRect(); // so that it fades in the first time too
+          tag.toggleAttribute("data-shown", true);
+        }
+        const half = tag.offsetWidth / 2 + 8;
+        const inside = Math.max(half, Math.min(hero.clientWidth - half, x));
+        tag.style.transform = `translate(${inside.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
+      }
+    };
+
+    function tick(now: number) {
+      frame = 0;
+      // As long on a slow machine as on a fast one, but no leap after a long stop.
+      const dt = Math.min(0.25, last ? (now - last) / 1000 : 0);
+      last = now;
+      const changing = !field.settled;
+      field.draw(moving || changing ? dt : 0);
+      label();
+      if (touring && moving && ready) {
+        spent += dt;
+        items[at].style.setProperty("--spent", Math.min(1, spent / STAY).toFixed(3));
+        if (spent >= STAY) void pick((at + 1) % names.length);
+      }
+      if (moving || changing) again();
+      else last = 0;
+    }
+
+    const place = () => {
+      const [all, box] = [hero.getBoundingClientRect(), stage.getBoundingClientRect()];
+      field.place(all.width, all.height, { x: box.left - all.left, y: box.top - all.top, w: box.width, h: box.height });
+      again();
+    };
+    new ResizeObserver(place).observe(hero);
+    new IntersectionObserver(([entry]) => {
+      seen = entry.isIntersecting;
+      last = 0;
+      again();
+    }).observe(hero);
+    document.addEventListener("visibilitychange", () => {
+      last = 0;
+      again();
+    });
+    canvas.addEventListener("webglcontextlost", () => {
+      seen = false;
+      giveUp();
+    });
+
+    items.forEach((item, i) =>
+      item.querySelector("button")!.addEventListener("click", () => {
+        touring = false;
+        void pick(i);
+      }),
+    );
+    pause.hidden = calm;
+    pause.addEventListener("click", () => {
+      moving = !moving;
+      if (moving) touring = true;
+      pause.textContent = moving ? "Pause" : "Play";
+      last = 0;
+      again();
+    });
+
+    // Drag to turn it. Up and down still scrolls on a touch screen.
+    let held: { x: number; y: number } | null = null;
+    hero.addEventListener("pointerdown", (e) => {
+      if (e.button || shelf.contains(e.target as Node) || (e.target as Element).closest(".pitch > *")) return;
+      held = { x: e.clientX, y: e.clientY };
+      hero.setPointerCapture(e.pointerId);
+      hero.dataset.held = "";
+      touring = false;
+      items[at].style.removeProperty("--spent");
+    });
+    hero.addEventListener("pointermove", (e) => {
+      if (!held) return;
+      field.drag(e.clientX - held.x, e.pointerType === "touch" ? 0 : e.clientY - held.y);
+      held = { x: e.clientX, y: e.clientY };
+      again();
+    });
+    for (const end of ["pointerup", "pointercancel"])
+      hero.addEventListener(end, () => {
+        held = null;
+        delete hero.dataset.held;
+      });
+
+    place();
+    void pick(0);
+  }
+
+  for (const hero of document.querySelectorAll<HTMLElement>("[data-hero]")) start(hero);
+</script>
+
+<style>
+  .hero {
+    position: relative;
+    display: grid;
+    grid-template-rows: 1fr auto;
+    /* The nav is 4.25rem and a line; the hero is the rest of the first screen. */
+    min-height: clamp(44rem, 100svh - 4.25rem - 1px, 68rem);
+    overflow: hidden;
+    /* Night above, and the last of the light where the water begins. */
+    background: linear-gradient(#04060b 55%, #0a1228 84%, #16275a);
+    cursor: grab;
+    touch-action: pan-y;
+  }
+  .hero[data-held] {
+    cursor: grabbing;
+    user-select: none;
+  }
+  canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    /* Dimmer behind the words. */
+    mask-image: linear-gradient(90deg, rgb(0 0 0 / 0.3) 25%, #000 52%);
+  }
+  .top {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr);
+    gap: 1.5rem;
+    align-items: center;
+  }
+  .pitch {
+    padding-block: 2.5rem;
+  }
+  .pitch > * {
+    width: fit-content;
+    cursor: auto;
+  }
+  h1 {
+    font-size: clamp(2.6rem, 1rem + 4.3vw, 5rem);
+    line-height: 1.02;
+  }
+  .lede {
+    max-width: 34rem;
+    margin-top: 1.5rem;
+    color: #bcc3d3;
+    font-size: var(--step-1);
+    line-height: 1.42;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.9rem;
+    margin-top: 2rem;
+  }
+  .license {
+    margin-top: 1.4rem;
+    color: var(--muted);
+    font-size: 1.1rem;
+  }
+  .stage {
+    align-self: stretch;
+    margin-block: 1.5rem 0.5rem;
+    background: center / contain no-repeat;
+  }
+
+  .hero[data-failed] .stage {
+    mask-image: radial-gradient(closest-side, #000 75%, transparent);
+  }
+
+  .shelf {
+    position: relative;
+    padding-bottom: 2.2rem;
+    cursor: auto;
+  }
+  .intro {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    min-height: 2.4rem;
+    margin-bottom: 0.9rem;
+  }
+  .intro p {
+    font-weight: 600;
+  }
+  .pause {
+    flex: none;
+    min-width: 5rem;
+    padding: 0.3rem 0.8rem;
+    border: var(--border-strong);
+    border-radius: 0.4rem;
+    background: rgb(4 6 11 / 0.6);
+    color: var(--muted);
+    font-size: 1rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .pause:hover {
+    color: var(--text);
+  }
+  ul {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 1.8rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  li {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    padding-top: 0.9rem;
+    border-top: 2px solid rgb(150 170 220 / 0.25);
+  }
+  /* How long the tour has been here, or all of it when someone picked it. */
+  li[data-on]::before {
+    content: "";
+    position: absolute;
+    top: -2px;
+    left: 0;
+    width: 100%;
+    height: 2px;
+    background: var(--accent-hover);
+    transform: scaleX(var(--spent, 1));
+    transform-origin: 0 0;
+  }
+  li button {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: #bcc3d3;
+    font-family: var(--mono);
+    font-size: var(--step-1);
+    font-weight: 700;
+    letter-spacing: -0.04em;
+    word-spacing: -0.2em;
+    cursor: pointer;
+  }
+  /* The whole column picks its app; the link is above that. */
+  li button::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+  }
+  li:hover button,
+  li[data-on] button {
+    color: var(--text);
+  }
+  li p {
+    margin-block: 0.35rem 0.5rem;
+    color: var(--muted);
+    font-size: 1.1rem;
+    line-height: 1.42;
+  }
+  li[data-on] p {
+    color: #d3d8e4;
+  }
+  li a {
+    position: relative;
+    margin-top: auto;
+    color: var(--accent-hover);
+    font-size: 1.1rem;
+    font-weight: 600;
+  }
+
+  .labels {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .labels :global(span) {
+    position: absolute;
+    top: 0;
+    left: 0;
+    padding: 0.05rem 0.4rem;
+    border-radius: 0.3rem;
+    background: rgb(4 6 11 / 0.55);
+    font-size: 1.05rem;
+    font-weight: 600;
+    white-space: nowrap;
+    opacity: 0;
+    transition: opacity 0.4s;
+  }
+  .labels :global(span[data-shown]) {
+    opacity: 1;
+  }
+
+  @media (max-width: 900px) {
+    .hero {
+      min-height: 0;
+    }
+    canvas {
+      mask-image: none;
+    }
+    .top {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0;
+    }
+    .pitch {
+      padding-block: 2.2rem 0;
+    }
+    .stage {
+      height: min(94vw, 34rem);
+      margin-block: 0.5rem;
+    }
+    ul {
+      gap: 1.4rem 1.6rem;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  /* A phone: the four names in a row, and the words of the one that is on. */
+  @media (max-width: 600px) {
+    ul {
+      grid-template-columns: repeat(4, auto);
+      gap: 0 0.9rem;
+      padding-bottom: 8.4rem;
+      position: relative;
+    }
+    li {
+      position: static;
+      padding-top: 0.7rem;
+      border-top: 0;
+    }
+    li button {
+      position: relative;
+      padding-block: 0.4rem;
+      font-size: 1.12rem;
+      white-space: nowrap;
+    }
+    li button::after {
+      inset: auto 0 0;
+      height: 2px;
+      background: rgb(150 170 220 / 0.25);
+    }
+    li[data-on] button::after {
+      background: var(--accent-hover);
+      transform: scaleX(var(--spent, 1));
+      transform-origin: 0 0;
+    }
+    li[data-on]::before {
+      content: none;
+    }
+    li p,
+    li a {
+      position: absolute;
+      left: 0;
+      visibility: hidden;
+    }
+    li p {
+      top: 3.7rem;
+      margin: 0;
+    }
+    li a {
+      bottom: 0;
+      padding-block: 0.4rem;
+    }
+    li[data-on] :is(p, a) {
+      visibility: visible;
+    }
+  }
+</style>

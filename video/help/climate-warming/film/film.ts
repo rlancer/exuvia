@@ -98,7 +98,7 @@ function filmShots(last: number): Shot[] {
   ];
 }
 
-/** The website's loop: the rings grow, then stand. Its last second fades into its first (README). */
+/** The silent loop: the rings grow, then stand. Its last second fades into its first (README). */
 const LOOP = 15;
 const loopShots = (last: number): Shot[] => [
   { from: 0, over: 0, scene: (t) => ({ lon: -60 + t * 8, lat: 20, dist: 5.8, x: 0.3, year: mix(1850, last, line(t, 0, 8)), ring: 1, heat: 1, ember: 0.5 }) },

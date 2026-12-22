@@ -7235,7 +7235,9 @@ photographs the social cards from the site's own `/card/` pages, which exist
 only under `astro dev`. The docs pages show those screenshots without the
 README holding any: `FIGURES` in `site/src/lib/docs.ts` places each one after
 a paragraph of a section, and the build fails when that paragraph or the
-picture is gone. The animals on the landing page are low-poly models built in code
+picture is gone. The dots of the landing page's hero are the live apps' own data:
+`site/tools/clouds.py` makes them from what the apps publish, and the deploy
+from `main` runs it again. The animals on the site are low-poly models built in code
 (`site/src/lib/poly.ts`), with no image or model files. The site is static (`site/dist`). It is built for the
 root of its host unless `SITE_BASE` (for example `/exuvia`) names a sub-path
 to serve it from; every link, asset and the search index follow that base.
