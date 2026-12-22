@@ -1506,6 +1506,12 @@ views/vol_board/
   card 560 by 360 pixels) or `{"width": 800, "height": 400}` (280 to 1600
   wide, 180 to 1200 high). Without it the canvas shows the view as a small
   card under the nodes it reads (see [The canvas](#the-canvas-stages-views-and-activity)).
+- `card` names the picture a link to the view shows in chat apps and on social
+  sites once it is published (`"card": "card.png"`): a `.png`, `.jpg` or
+  `.jpeg` among the view's files. See
+  [The card a link shows](#the-card-a-link-shows).
+- `publish` names the folder of a published copy to keep up to date (see
+  [Data-only refreshes](#data-only-refreshes-and-multi-parameter-builds)).
 - View names follow the node-name rule (snake_case). Files are text with one
   of `.tsx .ts .jsx .js .css .json .html .md .svg`, at most 512 KB each, or
   a picture, font, sound or 3D model (`.png .jpg .jpeg .webp .avif .gif
@@ -1884,6 +1890,40 @@ over the pre-built assets. See the live
 for an example published this way (6 static files, about 750 KiB over the
 wire, refreshed weekly from NOAA).
 
+### The card a link shows
+
+A link to a published view unfurls in chat apps and on social sites with the
+view's `title` and `description` from its `view.json`. For a picture, put one
+in the view's folder, name it in `view.json`, and say where the bundle will be
+served:
+
+```json
+{
+  "title": "Every month since 1850",
+  "card": "card.png"
+}
+```
+
+```bash
+exuvia publish-view . my_view --out dist --public-url https://example.com/my-app/
+```
+
+- **The picture** is a PNG or JPEG. 1200x630 suits every site; WhatsApp shows
+  none of 600 KB or more, and `publish-view` warns about one it would not
+  show. It is copied to `assets/` under a name that holds its content's hash,
+  and the one of an earlier publish is removed. A card that is missing or is
+  not a picture stops the publish with an error that names the file.
+- **`--public-url`** is the address of the folder, with or without the last
+  slash. The sites fetch the picture by its whole address, which the bundle
+  cannot know by itself: without the flag there is no picture (and no
+  `og:url` or canonical link), and `publish-view` says so if the view has a
+  card.
+- **`--data-only`** brings the title, description and picture up to date with
+  `view.json` too, and keeps the address of the publish it refreshes unless
+  `--public-url` gives another. An automatic post-run publish does the same.
+- The sites keep what they fetched for a while, so a changed card can take
+  some days to show on links they have already seen.
+
 ### Free scheduled data apps on Cloudflare Workers
 
 GitHub Actions can run the pipeline and `publish-view` on a cron, and
@@ -1895,8 +1935,8 @@ configuration and what the free tiers leave out are in
 
 - **Data-only refresh (`--data-only`)**: when only node outputs changed and the
   view's React/CSS files did not, pass `--data-only` to regenerate only the
-  content-addressed data artifacts and `manifest.json` without re-running
-  esbuild.
+  content-addressed data artifacts, `manifest.json` and the page's title and
+  [card](#the-card-a-link-shows) without re-running esbuild.
 - **Automatic post-run publish (`view.json`)**: set
   `"publish": {"out": "/path/to/dist"}` in `views/<name>/view.json` to have a
   hub or scheduled run automatically trigger a `--data-only` refresh whenever
@@ -3807,7 +3847,9 @@ example `https://example.com/demos/my-app/`), publish into
 rules with `/demos/my-app/assets/*` and `/demos/my-app/data/*`. All asset URLs
 emitted by `publish-view` are relative (`./assets/...`, `./data/...`), so the
 bundle works at any subpath as long as the directory has a trailing slash
-(`html_handling: "auto-trailing-slash"`).
+(`html_handling: "auto-trailing-slash"`). Only the picture a link shows needs
+the whole address: `--public-url https://example.com/demos/my-app/` (see
+[The card a link shows](#the-card-a-link-shows)).
 
 ## Deploying
 
@@ -5998,7 +6040,7 @@ section named after each one has the details.
 | `exuvia hub DIR` | every project under `DIR` from one process. `--templates DIR`, and the options of `serve` | Hub |
 | `exuvia run [DIR] [NODE…]` | run stale nodes (or the named ones and their stale upstream) without the UI; non-zero exit when one fails. `--force`, `--full-refresh` (rebuild named partitioned nodes from empty), `--param NAME=VALUE` | below |
 | `exuvia status [DIR]` | each node's freshness. `--json`, `--param NAME=VALUE` | below |
-| `exuvia publish-view DIR VIEW --out OUT` | pre-bundle an unmodified view and its content-addressed data into a static/edge directory. `--data-only`, `--server`, `--query-mode auto\|static\|duckdb-wasm\|origin\|hybrid`, `--origin-url URL`, `--format auto\|columnar\|arrow`, `--param`, `--param-set`, `--all-params`, `--json` | Views |
+| `exuvia publish-view DIR VIEW --out OUT` | pre-bundle an unmodified view and its content-addressed data into a static/edge directory. `--data-only`, `--server`, `--query-mode auto\|static\|duckdb-wasm\|origin\|hybrid`, `--origin-url URL`, `--public-url URL`, `--format auto\|columnar\|arrow`, `--param`, `--param-set`, `--all-params`, `--json` | Views |
 | `exuvia backfill [DIR] [NODE…] --param NAME` | replay the graph (or the named nodes) once per value: `--from` / `--to` for a date range (weekdays unless `--every-day`) or `--values A,B`; non-zero exit when a run fails. `--force`, `--with NAME=VALUE` | Run parameters and replays |
 | `exuvia mcp [DIR]` | the agent's tools over MCP on stdio: the project in `DIR`, or `--url URL` to relay to a running server or hub. `--executor URL` | MCP |
 | `exuvia tool [NAME] [INPUT]` | call one of the agent's tools and print its answer, for agents without a working MCP connection: `--url URL` (or `EXUVIA_URL`) or the project in `.`; no `NAME` lists them. `-a KEY=VALUE`, `--schema`, `--json` | When MCP doesn't connect |
