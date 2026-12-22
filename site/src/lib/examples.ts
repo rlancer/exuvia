@@ -1,6 +1,6 @@
 import type { ImageMetadata } from "astro";
 import climateWarmingShot from "../assets/shots/climate-warming.png";
-import nycTaxiShot from "../assets/shots/nyc-taxi.png";
+import nycTaxiShot from "../assets/shots/nyc-taxi.jpg";
 import satellitesShot from "../assets/shots/satellites.jpg";
 import worldSoccerShot from "../assets/shots/world-soccer.jpg";
 import viewsShot from "../assets/shots/views.png";
@@ -92,28 +92,28 @@ const recipes: Record<keyof typeof examples, Recipe> = {
     prompt: "Open examples/satellites in this checkout. Run the graph, open the Everything since Sputnik view and show only the debris of Fengyun 1C. Then run exuvia publish-view examples/satellites since_sputnik --chrome none --out dist to build a standalone static bundle.",
   },
   "nyc-taxi": {
-    summary: "Query 2.9M NYC Yellow Taxi trips directly on public cloud storage, join onto 260 WGS84 taxi zones and ship an interactive choropleth to the edge.",
+    summary: "See New York drawn by nothing but the spots where people got in and out of a cab: scroll through one Friday of 2010 ride by ride, on to Uber and Lyft today, then drop a pin on your own corner.",
     video: "nyc-taxi-geo",
     repoPath: "examples/nyc_taxi",
     liveUrl: "/demos/nyc-taxi/",
     live: {
-      view: "taxi_map",
+      view: "drawn_by_cabs",
       facts: [
         ["Data", "NYC TLC trip records, open data"],
-        ["Size", "2.9M trips over 260 zones"],
-        ["Refresh", "None: one month, January 2024"],
-        ["Download", "About 180 KiB"],
+        ["Size", "27.7M GPS spots, 560,000 rides in one day"],
+        ["Refresh", "Every Monday, on a cron"],
+        ["Download", "About 4.6 MiB, the first picture in 0.8"],
         ["Hosting", "$0, no server"],
       ],
     },
     image: nycTaxiShot,
-    imageAlt: "NYC Yellow Taxi Geo Explorer showing a 260-zone choropleth map, top zones table, and hourly pickup rhythm chart",
+    imageAlt: "Manhattan, Brooklyn and Queens in black ink on taxi yellow, every street made of the spots where taxi rides began or ended",
     steps: [
-      ["Query public Parquet", "Attach the bundled public_s3 catalog and define a zero-copy live SQL view over monthly NYC TLC trip files and WGS84 zone polygons.", "data-sources"],
-      ["Aggregate zones & flows", "SQL nodes compute per-zone pickups, revenue, average fares, tip rates, hourly borough rhythms, and top pickup-dropoff corridors.", "nodes"],
-      ["Publish to the edge", "Bundle the React choropleth view with exuvia publish-view into 4 static files and host it on Cloudflare Workers with zero backend.", "deploy-free"],
+      ["Attach public Parquet", "SQL nodes read the city's trip records from the bundled public_s3 catalog with no credentials: a month of 2010 with exact GPS spots, and the newest Friday with Uber and Lyft.", "data-sources"],
+      ["Draw the city", "Python nodes print 27.7 million spots as ink on paper and learn the way over each river from the cabs that crossed it. SQL nodes count the day in steps of ten minutes.", "nodes"],
+      ["Publish to the edge", "Bundle the React and WebGL view with exuvia publish-view and serve it as static files with no backend.", "deploy-free"],
     ],
-    prompt: "Open examples/nyc_taxi in this checkout. Run the graph, open the NYC Taxi Map view and click a zone to inspect its corridors. Then run exuvia publish-view examples/nyc_taxi taxi_map --out dist to build a standalone static bundle.",
+    prompt: "Open examples/nyc_taxi in this checkout. Run the graph, open the New York, drawn by its cabs view and pick the corner where most rides began after midnight. Then run exuvia publish-view examples/nyc_taxi drawn_by_cabs --chrome none --out dist to build a standalone static bundle.",
   },
   markets: {
     summary: "Rank sectors by volatility, inspect individual stocks and flag moves above a threshold.",
