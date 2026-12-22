@@ -1117,9 +1117,51 @@ and reference those variable names inside `secrets` (`type` of `s3`, `gcs`,
 `r2`, `huggingface` or `http`, with `token_env`, `key_id_env` and
 `secret_env` resolved from the run's environment). With `"auth": "none"`
 buckets are read anonymously, whatever AWS credentials the machine has. Supported table formats
-are `parquet`, `csv`, `json` and `iceberg`, with optional DuckDB reader
+are `parquet`, `csv`, `json`, `geojson` and `iceberg`, with optional DuckDB reader
 `options` (`hive_partitioning`, `union_by_name`, `filename`,
-`binary_as_string`, `ignore_errors`, `header`, `delim`, `compression`).
+`binary_as_string`, `ignore_errors`, `compression`). A `csv` table also takes
+the options that describe the file's layout:
+
+| Option | Value |
+| --- | --- |
+| `header` | whether the first line names the columns |
+| `delim` | what separates the columns: `"\t"` for a tab-separated file |
+| `skip` | how many lines to skip at the top of the file |
+| `comment` | the character that starts a comment line, such as `"#"` |
+| `names` | the column names, as a list, in the file's order |
+| `quote` | the character around a quoted value; `""` for none |
+| `nullstr` | the text that means no value, such as `"NA"`, or a list of them |
+| `all_varchar` | `true` reads every column as text |
+| `types` | DuckDB types for some columns, by name: `{"mass": "DOUBLE"}`. Scalar types only; the other columns are detected |
+
+So a tab-separated file that writes its header and its date as comments
+(`#JCAT`, `Satcat`, `Name`, then `# Updated 2026 Dec 21`) becomes a table
+with named columns:
+
+```json
+{
+  "schema": "main",
+  "name": "satcat",
+  "uri": "https://example.com/satcat.tsv",
+  "format": "csv",
+  "options": {
+    "delim": "\t",
+    "quote": "",
+    "skip": 2,
+    "header": false,
+    "names": ["JCAT", "Satcat", "Name"],
+    "nullstr": "-",
+    "types": {"Satcat": "VARCHAR"}
+  }
+}
+```
+
+A file in `catalogs/` that is not a valid manifest is left out of the list,
+and the others still work. A node that attaches its `id` fails with the
+file's name and what is wrong with it; the file's name stands for the `id`
+when that cannot be read. This holds too when the `id` is that of a bundled or
+host catalog, which is not read in its place. `GET /api/catalogs` and the
+`list_catalogs` tool give the same under `invalid`.
 
 ## Attach: other databases in a SQL node
 
@@ -1464,10 +1506,15 @@ views/vol_board/
   card 560 by 360 pixels) or `{"width": 800, "height": 400}` (280 to 1600
   wide, 180 to 1200 high). Without it the canvas shows the view as a small
   card under the nodes it reads (see [The canvas](#the-canvas-stages-views-and-activity)).
+- `card` names the picture among its files that a link to the published view
+  shows (see [The card a link shows](#the-card-a-link-shows)).
 - View names follow the node-name rule (snake_case). Files are text with one
-  of `.tsx .ts .jsx .js .css .json .html .md .svg`, at most 512 KB each, in
-  plain relative paths (up to 8 levels); other files in the folder are not
-  part of the view and `node_modules/` is ignored.
+  of `.tsx .ts .jsx .js .css .json .html .md .svg`, at most 512 KB each, or
+  a picture, font, sound or 3D model (`.png .jpg .jpeg .webp .avif .gif
+  .woff2 .mp3 .glb`), at most 5 MB each and 20 MB for the view's together,
+  in plain relative paths (up to 8 levels); other files in the folder are not
+  part of the view and `node_modules/` is ignored. A picture over the limit
+  is an error on the view that names the file.
 - Views are read **statically**, like nodes: a missing or broken `view.json`,
   an unknown key, a missing entry file or a `reads` entry naming a node that
   does not exist still lists the view, with a `parse_error`.
@@ -1596,7 +1643,11 @@ and edits them in place, with TypeScript, JSX, CSS and JSON highlighting.
 Ctrl+S (⌘S on a Mac) or **Save** writes the open file
 (`PUT /api/views/{name}/files/{path}`), which versions it like any other edit
 and rebuilds the view; compile errors from the new version show up under the
-editor. Unsaved edits are kept per
+editor. Drop pictures, fonts,
+sounds or 3D models on the tab, or pick them with **Add files**, to add them
+to the view's folder; a picture is shown where a text file has its editor,
+with the line of code that imports it, and **Delete** removes it (History
+brings it back). Unsaved edits are kept per
 file while you move between files, views and the graph, and a file the agent
 or an editor on disk changes reloads unless you have unsaved edits to it.
 The **History** tab (or **History** in the Code tab's bar, which opens it on
@@ -1606,9 +1657,9 @@ under "Execution model").
 
 A view runs in an `<iframe sandbox="allow-scripts">` built from a `srcdoc`:
 an opaque origin, so no cookies, no API token and no access to the page. The
-frame fetches nothing at all: its Content-Security-Policy names no URL
-(`default-src 'none'`, `connect-src 'none'`, images and fonts only from
-`data:`/`blob:`) and lets only its own bootstrap script run (by nonce), plus
+frame fetches nothing at all: its Content-Security-Policy names no address
+(`default-src 'none'`; images, fonts, media and `fetch` only from
+`data:`/`blob:`, bytes the frame already holds) and lets only its own bootstrap script run (by nonce), plus
 code that script evaluates. Nor can its code send the frame to another
 address (`location.href = "https://…"`, which would carry data out in the
 URL): the workbench's own policy (`frame-src 'none'`) lets the frame hold
@@ -1630,6 +1681,13 @@ entry file's `export default` with React 19. A view can import:
   `../lib/format.ts`; `./dir` finds `dir/index.tsx`), never outside its folder;
 - `.css` files (added to the page), `.json` (the parsed value), `.svg` (a
   `data:` URL);
+- its pictures, fonts, sounds and 3D models (`.png .jpg .jpeg .webp .avif
+  .gif .woff2 .mp3 .glb`), each as a URL: `import earth from "./earth.webp"`
+  for an `<img src={earth}>`, a WebGL texture, `new Audio(…)` or
+  `fetch(…)`. A `.css` file names them as `url("./jost.woff2")`, relative to
+  itself. In the workbench the URL is a `data:` URL of the file's bytes; in a
+  published view it is a file of its own (see
+  [Static / edge publishing](#static--edge-publishing-for-views));
 - by bare name, what the runtime ships: `react` (+ `react/jsx-runtime`),
   `react-dom` (+ `/client`), `apache-arrow`, `vega-embed` (Vega-Lite charts)
   and `exuvia`;
@@ -1804,7 +1862,7 @@ turns an unmodified Exuvia view into a small folder of static files:
 
 ```bash
 exuvia run examples/climate_warming
-exuvia publish-view examples/climate_warming warming_explorer --out dist
+exuvia publish-view examples/climate_warming living_planet --out dist
 ```
 
 At build time, `publish-view`:
@@ -1815,15 +1873,52 @@ At build time, `publish-view`:
 - Pre-materializes static `useQuery("SELECT ...")` SQL literals in DuckDB and
   writes content-addressed columnar artifacts (`data/<hash>.col.json`) plus
   `manifest.json`.
+- Writes each picture, font, sound and 3D model the view imports to
+  `assets/` under a name that holds its content's hash
+  (`assets/earth.K3J7Q2ZD.webp`), so it is cached for good.
 - Inlines CSS, favicon, the manifest, and small tables (up to `--inline-limit`,
   default 16 KiB) directly into `index.html` to minimize cold-load requests.
 
 At request time, there is no Python process, no database server, and no backend
 compute — every filter, sort, chart, and map interaction runs in the browser
 over the pre-built assets. See the live
-[Global Climate Warming Explorer](https://exuvia.run/demos/climate-warming/)
-for an example published this way (5 static files, about 450 KiB over the
+[Every month since 1850](https://exuvia.run/demos/climate-warming/)
+for an example published this way (6 static files, about 750 KiB over the
 wire, refreshed weekly from NOAA).
+
+### The card a link shows
+
+A link to a published view unfurls in chat apps and on social sites with the
+view's `title` and `description` from its `view.json`. For a picture, put one
+in the view's folder, name it in `view.json`, and say where the bundle will be
+served:
+
+```json
+{
+  "title": "Every month since 1850",
+  "card": "card.png"
+}
+```
+
+```bash
+exuvia publish-view . my_view --out dist --public-url https://example.com/my-app/
+```
+
+- **The picture** is a PNG or JPEG. 1200x630 suits every site; WhatsApp shows
+  none of 600 KB or more, and `publish-view` warns about one it would not
+  show. It is copied to `assets/` under a name that holds its content's hash,
+  and the one of an earlier publish is removed. A card that is missing or is
+  not a picture stops the publish with an error that names the file.
+- **`--public-url`** is the address of the folder, with or without the last
+  slash. The sites fetch the picture by its whole address, which the bundle
+  cannot know by itself: without the flag there is no picture (and no
+  `og:url` or canonical link), and `publish-view` says so if the view has a
+  card.
+- **`--data-only`** brings the title, description and picture up to date with
+  `view.json` too, and keeps the address of the publish it refreshes unless
+  `--public-url` gives another. An automatic post-run publish does the same.
+- The sites keep what they fetched for a while, so a changed card can take
+  some days to show on links they have already seen.
 
 ### Free scheduled data apps on Cloudflare Workers
 
@@ -1836,8 +1931,10 @@ configuration and what the free tiers leave out are in
 
 - **Data-only refresh (`--data-only`)**: when only node outputs changed and the
   view's React/CSS files did not, pass `--data-only` to regenerate only the
-  content-addressed data artifacts and `manifest.json` without re-running
-  esbuild.
+  content-addressed data artifacts, `manifest.json` and the page's title and
+  [card](#the-card-a-link-shows) without re-running esbuild. It keeps the
+  addresses, query mode and `--chrome` of the publish it refreshes, unless you
+  give others.
 - **Automatic post-run publish (`view.json`)**: set
   `"publish": {"out": "/path/to/dist"}` in `views/<name>/view.json` to have a
   hub or scheduled run automatically trigger a `--data-only` refresh whenever
@@ -2315,7 +2412,7 @@ Grafana with its image renderer. Any of these will do:
 
 For each picture the server opens a fresh browser context, loads the view
 as an app (`?app=<view>` at the run's parameters) and waits until the view
-says it rendered and its queries are answered, then takes the whole view,
+says it rendered, its queries are answered and it has drawn them, then takes the whole view,
 592 pixels wide at twice the resolution and at most 4000 high, without the
 Tools button: about 2 to 3 seconds a view, after the run, on the thread that
 sends the email, so the run never waits. A chart takes a fraction of a
@@ -2333,7 +2430,7 @@ the browser read the view's page and what the view reads, as a share link lets a
 live updates, the view, its npm modules, its outputs and SQL, the
 project's documents, and the re-run of its live nodes), and nothing else. A view that draws nothing
 has no picture: the email goes with its link, and the run's log says the
-view drew nothing. What a view places with `position: absolute` or
+view drew nothing (it is given 3 seconds to start). What a view places with `position: absolute` or
 `fixed` is in the picture too. A DevTools port has no
 password of its own: keep it on a private network, reachable from the
 server only. A view's npm packages come from the server too (see
@@ -2872,7 +2969,11 @@ it at start.
   on), killable timeouts (`EXUVIA_RUN_TIMEOUT`, default 1800 s; per node,
   `timeout=<seconds>`, SQL `-- timeout: 300`). A run that times out fails
   with `timed out after ...`; a runner killed from outside says so (a
-  SIGKILL exuvia did not send is usually the out-of-memory killer). A run's
+  SIGKILL exuvia did not send is usually the out-of-memory killer). A timeout
+  or a stop also ends the processes the node started. A run ends with its
+  node: a process the node leaves running may go on for as long as the run
+  could have taken, but what it prints is no longer kept, so wait for it in
+  the node. A run's
   log is capped (`EXUVIA_MAX_LOG_KB`, default 1024, per attempt): past the
   cap, a marker line says so, the middle is dropped, and the end, where a
   traceback lands, is kept.
@@ -3596,9 +3697,14 @@ takes two free tiers:
   compressed. Requests for static files are free and unlimited, and none of
   them runs any Worker code.
 
-https://exuvia.run/ is deployed this way, with two apps on it: the
-[Global Climate Warming Explorer](https://exuvia.run/demos/climate-warming/)
-and the [NYC Taxi Geo Explorer](https://exuvia.run/demos/nyc-taxi/).
+https://exuvia.run/ is deployed this way, with four apps on it:
+[Every month since 1850](https://exuvia.run/demos/climate-warming/), a 3D globe,
+[Every match since 1872](https://exuvia.run/demos/world-soccer/), 154 years of
+international soccer on one field,
+[Everything since Sputnik](https://exuvia.run/demos/satellites/), the sky filling
+up around the Earth since 1957, and
+[New York, drawn by its cabs](https://exuvia.run/demos/nyc-taxi/), one Friday of
+taxi rides in a city drawn by their GPS spots.
 
 ### Set it up
 
@@ -3690,13 +3796,6 @@ jobs:
         run: |
           uvx exuvia run .
           uvx exuvia publish-view . my_view --out dist --no-precompress
-          cat <<'EOF' > dist/_headers
-          /assets/*
-            Cache-Control: public, max-age=31536000, immutable
-
-          /data/*
-            Cache-Control: public, max-age=31536000, immutable
-          EOF
 
       - name: Deploy to Cloudflare
         env:
@@ -3705,11 +3804,13 @@ jobs:
         run: npx --yes wrangler@4 deploy
 ```
 
-`--no-precompress` leaves compression to Cloudflare. The `_headers` file lets
-browsers keep the JavaScript and data files for a year: their names change
-with their contents. `index.html` and `manifest.json` keep Cloudflare's
-default (`max-age=0, must-revalidate`), so visitors get each refresh as soon
-as it is deployed.
+`--no-precompress` leaves compression to Cloudflare. So is caching: with its
+default (`max-age=0, must-revalidate`) a browser keeps every file and asks
+whether it has changed, so visitors get each refresh as soon as it is
+deployed and download only what is new. Don't add a `_headers` file that
+caches `/assets/*` or `/data/*` for longer: Cloudflare puts those headers on
+a 404 too, and a browser that asks for a file moments before it is there
+keeps the 404 as long.
 
 **3. Add the two secrets.** In Cloudflare, open **Workers & Pages** once, so
 the account has a `workers.dev` subdomain, and make an API token with
@@ -3775,11 +3876,12 @@ chat: tell me where to make it, and have me run `gh secret set` myself.
 
 To mount the published view under a subpath of an existing static site (for
 example `https://example.com/demos/my-app/`), publish into
-`<site-dist>/demos/my-app` after the site builds and prefix the `_headers`
-rules with `/demos/my-app/assets/*` and `/demos/my-app/data/*`. All asset URLs
+`<site-dist>/demos/my-app` after the site builds. All asset URLs
 emitted by `publish-view` are relative (`./assets/...`, `./data/...`), so the
 bundle works at any subpath as long as the directory has a trailing slash
-(`html_handling: "auto-trailing-slash"`).
+(`html_handling: "auto-trailing-slash"`). Only the picture a link shows needs
+the whole address: `--public-url https://example.com/demos/my-app/` (see
+[The card a link shows](#the-card-a-link-shows)).
 
 ## Deploying
 
@@ -4914,10 +5016,16 @@ list.
 Signed-in people connect their own agents with a token of
 their own, so nobody has to handle the shared `EXUVIA_API_TOKEN`. In the
 account menu (the profile icon in the top bar) on a hub, **Connect an
-agent** makes one (name it for where it goes, such as "Claude Code on my laptop") and shows the commands for Claude Code,
-Codex, a JSON `mcpServers` entry or a prompt for any agent, with the token
-already in them: copy one, paste it, done. They connect to the hub's own
-MCP endpoint, `<hub>/mcp`, so nothing is installed. The token (`exv_...`) is
+agent** asks which agent it is for (Claude Code, Codex, Antigravity, any
+other client's JSON, or a prompt for any agent), makes the token, named after
+that agent unless you say otherwise, and lists the steps for it with the
+token already in them. The last step says **Connected** once an agent has
+reached the hub with the token. Agents connect to the hub's own MCP
+endpoint, `<hub>/mcp`, so most need nothing installed. Where a step does run
+exuvia's command line (`uvx exuvia@latest …`: Codex's credential store,
+Antigravity's setup), the dialog has a step before it that installs
+[uv](https://docs.astral.sh/uv/) on macOS, Linux or Windows; exuvia itself
+is never installed by hand. The token (`exv_...`) is
 sent as `Authorization: Bearer` (with `exuvia mcp --url`, through
 `EXUVIA_API_TOKEN` in its environment), and signs the agent in as the person
 who made it, whatever its address: runs and revisions name them, an admin's token is an admin and a
@@ -5970,7 +6078,7 @@ section named after each one has the details.
 | `exuvia hub DIR` | every project under `DIR` from one process. `--templates DIR`, and the options of `serve` | Hub |
 | `exuvia run [DIR] [NODE…]` | run stale nodes (or the named ones and their stale upstream) without the UI; non-zero exit when one fails. `--force`, `--full-refresh` (rebuild named partitioned nodes from empty), `--param NAME=VALUE` | below |
 | `exuvia status [DIR]` | each node's freshness. `--json`, `--param NAME=VALUE` | below |
-| `exuvia publish-view DIR VIEW --out OUT` | pre-bundle an unmodified view and its content-addressed data into a static/edge directory. `--data-only`, `--server`, `--query-mode auto\|static\|duckdb-wasm\|origin\|hybrid`, `--origin-url URL`, `--format auto\|columnar\|arrow`, `--param`, `--param-set`, `--all-params`, `--json` | Views |
+| `exuvia publish-view DIR VIEW --out OUT` | pre-bundle an unmodified view and its content-addressed data into a static/edge directory. `--data-only`, `--server`, `--query-mode auto\|static\|duckdb-wasm\|origin\|hybrid`, `--origin-url URL`, `--public-url URL`, `--format auto\|columnar\|arrow`, `--param`, `--param-set`, `--all-params`, `--json` | Views |
 | `exuvia backfill [DIR] [NODE…] --param NAME` | replay the graph (or the named nodes) once per value: `--from` / `--to` for a date range (weekdays unless `--every-day`) or `--values A,B`; non-zero exit when a run fails. `--force`, `--with NAME=VALUE` | Run parameters and replays |
 | `exuvia mcp [DIR]` | the agent's tools over MCP on stdio: the project in `DIR`, or `--url URL` to relay to a running server or hub. `--executor URL` | MCP |
 | `exuvia tool [NAME] [INPUT]` | call one of the agent's tools and print its answer, for agents without a working MCP connection: `--url URL` (or `EXUVIA_URL`) or the project in `.`; no `NAME` lists them. `-a KEY=VALUE`, `--schema`, `--json` | When MCP doesn't connect |
@@ -6796,7 +6904,7 @@ headlessly or iframe the UI:
 | `GET /api/stages`, `PUT/DELETE /api/stages/{name}` | the graph's stages (see "The canvas") / create or change one (`{"nodes", "title", "description"}`; its nodes move out of any other stage) / remove one, keeping its nodes |
 | `GET /api/views` | every view with its state (`?params=`), as in `/api/project` |
 | `GET/PUT/DELETE /api/views/{name}` | one view with its parsed manifest and every file's source / create it or replace its `view.json` (body: the manifest) / delete the folder |
-| `GET/PUT/DELETE /api/views/{name}/files/{path}` | read / write (`{"source"}`) / delete one file of a view (`App.tsx`, `components/Chart.tsx`). Paths outside the view folder, `..`, absolute paths and other extensions are rejected (400); writes return the view |
+| `GET/PUT/DELETE /api/views/{name}/files/{path}` | read / write (`{"source"}`) / delete one file of a view (`App.tsx`, `components/Chart.tsx`). A picture, font, sound or 3D model's `source` is its bytes as a base64 `data:` URL. Paths outside the view folder, `..`, absolute paths and other extensions are rejected (400); writes return the view |
 | `POST /api/views/{name}/restore` | make a saved version (`{path, hash}`) of one view file current again; brings back a deleted file or view |
 | `GET /api/views/{name}/data/{node}` | `/api/nodes/{node}/data` for a view: 403 unless the view's `reads` lists `node` |
 | `POST /api/views/{name}/refresh` | re-run the live nodes a view depends on, for `{params}` (see "Live nodes"); viewers may call it |
@@ -6823,7 +6931,7 @@ headlessly or iframe the UI:
 | `GET/HEAD /api/artifacts/{node}/{artifact_id}/{part}.parquet` (or `.json`) | one output of a node with several, as a file of its own |
 | `GET /api/nodes/{name}/history` | the node's stored output per parameter set (with the `code_hash` each was computed with) |
 | `GET /api/code/revisions` | saved versions of the code, newest first (`?node=` for one node, `?view=` for one view's files, deleted ones included, `?path=` for one file); each says how it was saved (`origin`), by whom (`author`, with `EXUVIA_AUTH=headers`) and whether it is current. `?after=<revision id>` instead pages through every revision oldest first from the one after it (`?after=` with no id: from the first; `limit` up to 1000), as `exuvia mirror` reads them |
-| `GET /api/code/blobs/{hash}` | the text of one saved version |
+| `GET /api/code/blobs/{hash}` | the text of one saved version (a view's picture or font: its `data:` URL) |
 | `GET /api/code/tags` | every tag, newest first: `name`, `revision`, `message`, `author`, `created_at`, how many `files` it holds and how many of them differ from the code now (`changed_since`) |
 | `POST /api/code/tags` | tag the code as it is now: `{"name", "message"}`, or an earlier save with `"revision"`; 409 when the name is taken |
 | `GET /api/code/tags/{name}` | a tag and every file it holds beside the file now (`status`: `same`, `changed`, `deleted` or `added` since; `hash` is its version at the tag); `?path=` for one file's text at the tag |
@@ -6834,7 +6942,7 @@ headlessly or iframe the UI:
 | `POST /api/nodes/{name}/filter` | the SQL condition that keeps the rows `prompt` describes of a table output (`{prompt, part, params}`; `part` picks one output of a node with several): `{"where": ...}`, written by the configured model from the table's columns, first rows and the values of its text columns that have few, and checked against the table (asked once more with DuckDB's error when it does not run). Filter with it in `POST /api/query`: `select * from <node> where (<where>)`. 400 with no model configured, 422 when the request is not a filter or the condition does not run, 502 when the model fails or takes over a minute. For editors |
 | `POST /api/query` | DuckDB SQL over all outputs (`{sql, limit, offset, params}`): JSON rows, or an Arrow stream (see "Binary data"). JSON holds 500 rows unless `limit` says otherwise, 5,000 at most, and says how it was cut: `limit` (the rows it was cut to) and `truncated` (more rows follow), with a `note` naming `/api/query/export` when they do. `offset` skips rows first, to read a result a page at a time; each page runs the query again, so give it an order that leaves no ties, and for the whole result use `/api/query/export`. It cannot open other files or the network (see "Execution model") |
 | `GET /api/sql/tables`, `GET /api/sql/dictionary` | what the SQL editors complete: the tables `/api/query` reads (`?params=` JSON) with their columns, and DuckDB's functions (signatures and documentation), keywords and types |
-| `GET /api/catalogs`, `GET /api/catalogs/{id}` | discovered data catalog plugins (bundled, `exuvia.catalogs` entry points, `EXUVIA_CATALOGS`, project `catalogs/*.json`) with readiness, missing env vars and attach snippets (see [Data sources](#data-sources-public-catalogs-oauth-and-live-views)) |
+| `GET /api/catalogs`, `GET /api/catalogs/{id}` | discovered data catalog plugins (bundled, `exuvia.catalogs` entry points, `EXUVIA_CATALOGS`, project `catalogs/*.json`) with readiness, missing env vars and attach snippets, and in the list `invalid`: the project's manifests that are not valid (`file`, `id`, `error`) (see [Data sources](#data-sources-public-catalogs-oauth-and-live-views)) |
 | `GET /api/catalogs/{id}/browse` | strictly read-only live catalog explorer (`?schema=`, `?table=`, `?limit=20`, max 100): lists schemas, tables, or a bounded preview with column types, sample rows and `-- store: view` / materialized SQL snippets |
 | `POST /api/catalogs/install`, `DELETE /api/catalogs/{id}` | install (`{"manifest": {...}}`) or remove a project-local declarative JSON catalog under `catalogs/<id>.json` (for editors) |
 | `POST /api/query/export` | the whole result of `{sql, params, format, filename}` as a file to save, in `csv`, `xlsx`, `parquet` or `json` |
@@ -7229,7 +7337,11 @@ of the reference: `site/src/lib/docs.ts` maps each section to a page, and the
 site build fails when a section is added, renamed or removed without
 updating that map. The getting-started tutorial is the one hand-written page
 (`site/src/docs/getting-started.md`), and the Videos page is written from the
-list of videos in `site/src/lib/videos.ts`. `/brand/` is the brand page: the name,
+list of videos in `site/src/lib/videos.ts`. The words in bold that open a
+paragraph or a list item become a place on the page, in its outline and in the
+search, and the quoted name of another section (`see "Keys"`) becomes a link to
+it. The links between pages are the graph on the docs' front page
+(`site/src/components/DocsMap.astro`) and the lineage under each page. `/brand/` is the brand page: the name,
 the mark, the colours, the type, the animals and every social card, all read
 from the code that draws them (`site/src/lib/brand.ts`). The app wears the
 same brand: `ui/src/brand.test.ts` fails when its mark (`ui/src/mark.ts`),
@@ -7245,7 +7357,12 @@ photographs the social cards from the site's own `/card/` pages, which exist
 only under `astro dev`. The docs pages show those screenshots without the
 README holding any: `FIGURES` in `site/src/lib/docs.ts` places each one after
 a paragraph of a section, and the build fails when that paragraph or the
-picture is gone. The animals on the landing page are low-poly models built in code
+picture is gone. The dots of the landing page's hero are the live apps' own data:
+`site/tools/clouds.py` makes them from what the apps publish, and the deploy
+from `main` runs it again. Behind every page but the docs is one canvas in the
+same dots of light (`site/src/components/Sea.astro`, `site/src/lib/lights.ts`):
+the water, the sea floor, and a figure wherever a page has an empty box marked
+`data-figure`. The animals on the site are low-poly models built in code
 (`site/src/lib/poly.ts`), with no image or model files. The site is static (`site/dist`). It is built for the
 root of its host unless `SITE_BASE` (for example `/exuvia`) names a sub-path
 to serve it from; every link, asset and the search index follow that base.

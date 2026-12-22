@@ -267,30 +267,6 @@ const items: { cat: Category; catLabel: string; title: string; href: string; bod
   h2 {
     font-size: 1.55rem;
   }
-  .filters {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.45rem;
-  }
-  [role="tab"] {
-    padding: 0.3rem 0.85rem 0.35rem;
-    border: var(--border-strong);
-    border-radius: 0.45rem;
-    background: transparent;
-    color: var(--text);
-    font-size: 0.98rem;
-    font-weight: 600;
-    cursor: pointer;
-    transition: background 0.12s, border-color 0.12s;
-  }
-  [role="tab"]:hover {
-    background: var(--panel);
-  }
-  [role="tab"][aria-selected="true"] {
-    border-color: var(--accent);
-    background: var(--accent);
-    color: var(--accent-ink);
-  }
 
   .grid {
     display: grid;

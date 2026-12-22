@@ -8,6 +8,7 @@
 
     python tools/audio.py --script help/getting-started/script.json voice     # a help video's narration
     python tools/audio.py --script help/getting-started/script.json --timeline out/help/getting-started/timeline.json mix
+    python tools/audio.py --script help/climate-warming/script.json           # a rendered film in help/: everything, like the overview
 
 Writes audio/voice-<id>.mp3 per segment of script.json, audio/voices.json (the
 text each of those was made from, so a run only pays for lines that changed),
@@ -21,13 +22,16 @@ The narration is ElevenLabs text to speech, the music its music endpoint
 API keys come from the network proxy this runs behind, which adds them to
 requests that carry a placeholder; without that proxy, ELEVENLABS_API_KEY
 and OPENROUTER_API_KEY in the environment are sent instead.
-EXUVIA_VIDEO_VOICE_ID picks the voice (default Matilda),
-EXUVIA_VIDEO_VOICE_MODEL the model (default eleven_v4).
+EXUVIA_VIDEO_VOICE_ID picks the voice (default the script's `voice_id`, or
+Matilda), EXUVIA_VIDEO_VOICE_MODEL the model (default eleven_v4).
 A help video (help/<name>/script.json, see help/tools/record.mjs) uses the
 same voice: --script names its script, its audio/ folder sits beside it, its
 captions go to out/help/<name>.srt (or wherever --captions says), and it has
 no music. --timeline gives the moment each line starts in the recording
-(record.mjs writes it), in place of laying the lines end to end.
+(record.mjs writes it), in place of laying the lines end to end. A script in
+help/ with a `lead` is a film rendered by tools/render.mjs, not a recording:
+its lines are laid end to end like the overview's, and its `music` is the
+prompt for its own.
 
 Standard library and ffmpeg only.
 """
@@ -71,7 +75,6 @@ ELEVENLABS_HEADERS = {
     "xi-api-key": os.environ.get("ELEVENLABS_API_KEY") or os.environ.get("ELEVEN_RAW_API_KEY") or "proxy-injected"
 }
 OPENROUTER_HEADERS = {"Authorization": f"Bearer {os.environ.get('OPENROUTER_API_KEY') or 'proxy-injected'}"}
-VOICE = os.environ.get("EXUVIA_VIDEO_VOICE_ID", "XrExE9yKIg1WjnnlVkGX")  # Matilda
 VOICE_MODEL = os.environ.get("EXUVIA_VIDEO_VOICE_MODEL", "eleven_v4")
 LYRIA = os.environ.get("EXUVIA_VIDEO_MUSIC_MODEL", "google/lyria-3-pro-preview")
 MUSIC_PROMPT = (
@@ -85,7 +88,11 @@ MUSIC_PROMPT = (
 )
 
 script = json.loads(SCRIPT.read_text(encoding="utf-8"))
+VOICE = os.environ.get("EXUVIA_VIDEO_VOICE_ID") or script.get("voice_id", "XrExE9yKIg1WjnnlVkGX")  # Matilda
 WANTS_MUSIC = script.get("music", True)
+if isinstance(WANTS_MUSIC, str):
+    MUSIC_PROMPT = WANTS_MUSIC
+RECORDED = HELP and "lead" not in script
 segments = script["segments"]
 MADE_FROM = AUDIO / "voices.json"
 
@@ -161,8 +168,9 @@ def timeline():
     at, rows = 0.0, []
     for segment in segments:
         length = seconds(AUDIO / f"voice-{segment['id']}.mp3")
-        rows.append({"id": segment["id"], "at": at + script["lead"], "duration": length, "text": segment["text"]})
-        at += script["lead"] + length + segment["pad"]
+        lead = segment.get("lead", script["lead"])
+        rows.append({"id": segment["id"], "at": at + lead, "duration": length, "text": segment["text"]})
+        at += lead + length + segment["pad"]
     return rows, at
 
 
@@ -287,7 +295,7 @@ if dry:
         print("and the music")
     sys.exit(0)
 voice(todo)
-if HELP and not TIMELINE:
+if RECORDED and not TIMELINE:
     # A help video is recorded to these lengths first (help/tools/record.mjs), and mixed from what it recorded.
     write_timings()
     if step == "mix":

@@ -1,0 +1,16 @@
+{
+  "name": "Everything since Sputnik",
+  "stages": {
+    "sources": {
+      "title": "Public data",
+      "description": "Every object numbered in the satellite catalog since 1957, from Jonathan McDowell's GCAT (CC BY 4.0)",
+      "nodes": ["first_seen", "latest"]
+    },
+    "analytics": {
+      "title": "What went up, and what came down",
+      "description": "One row per object, and from it how crowded orbit has been, who launched what and which breakups left the most debris",
+      "nodes": ["objects", "population", "breakups", "countries", "fleets", "sky_pack", "name_pack"]
+    }
+  },
+  "instructions": "Every object tracked in orbit since Sputnik, from GCAT, Jonathan McDowell's General Catalog of Artificial Space Objects (planet4589.org/space/gcat, CC BY 4.0: credit it), attached as the project's own catalog `gcat` (catalogs/gcat.json). `objects` has one row per object with a number in the U.S. satellite catalog. fate is up, down (reentered or landed), lost (no longer tracked, probably still up) or left (went to the Sun, the Moon or a planet). Heights are the average of the lowest and highest point of the orbit: first_km when first recorded, latest_km now, and only objects still up have the second. A Starlink satellite is first recorded at about 300 km and climbs to work at 450 to 550. Debris starts on the day it broke off. Count satellites with kind = 'satellite': most objects are not satellites."
+}

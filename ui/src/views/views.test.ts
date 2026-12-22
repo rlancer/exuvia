@@ -104,6 +104,38 @@ describe("createLoader", () => {
     expect(css).toHaveBeenCalledWith("style.css", "b { color: red; }");
   });
 
+  it("gives a picture's data: URL, and puts fonts and pictures into the CSS that names them", () => {
+    const css = vi.fn();
+    const missing = vi.spyOn(console, "error").mockImplementation(() => {});
+    const png = "data:image/png;base64,AAAA";
+    const font = "data:font/woff2;base64,BBBB";
+    const require = createLoader({
+      files: {
+        "App.tsx": 'import earth from "./img/earth.png";\nimport "./css/main.css";\nexport { earth };',
+        "img/earth.png": png,
+        "jost.woff2": font,
+        "icon.svg": "<svg/>",
+        "css/main.css":
+          '@font-face { src: url("../jost.woff2") format("woff2"); }\n' +
+          "a { background: url( ../img/earth.png?v=1 ), url('../icon.svg'); }\n" +
+          'b { background: url(data:image/png;base64,CC==), url("https://x.test/a.png"), url(#id); }\n' +
+          "/* url(./old.png) */ i { background: url(gone.png) }",
+      },
+      builtins,
+      onCss: css,
+    });
+    expect(require("App.tsx").earth).toBe(png);
+    expect(css).toHaveBeenCalledWith(
+      "css/main.css",
+      `@font-face { src: url("${font}") format("woff2"); }\n` +
+        `a { background: url("${png}"), url("data:image/svg+xml;charset=utf-8,%3Csvg%2F%3E"); }\n` +
+        'b { background: url(data:image/png;base64,CC==), url("https://x.test/a.png"), url(#id); }\n' +
+        "/* url(./old.png) */ i { background: url(gone.png) }",
+    );
+    expect(missing.mock.calls).toEqual([['url("gone.png") in css/main.css names no picture or font of this view.']]);
+    missing.mockRestore();
+  });
+
   it("evaluates each file once and allows cycles", () => {
     const require = createLoader({
       files: {
@@ -207,7 +239,8 @@ describe("host", () => {
     const doc = frameDocument(false, "abc123");
     const csp = /Content-Security-Policy" content="([^"]+)"/.exec(doc)?.[1] ?? "";
     expect(csp).toContain("default-src 'none'");
-    expect(csp).toContain("connect-src 'none'");
+    // Bytes the frame already holds (its pictures, fonts, models), never an address.
+    expect(csp).toContain("connect-src data: blob:;");
     expect(csp).toContain("script-src 'nonce-abc123' 'unsafe-eval'");
     expect(csp).not.toMatch(/https?:|'self'|\*|script-src[^;]*'unsafe-inline'/);
     expect(doc).not.toMatch(/<script[^>]* src=/);

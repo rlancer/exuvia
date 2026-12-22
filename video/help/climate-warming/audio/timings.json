@@ -1,47 +1,35 @@
 {
- "intro": {
-  "duration": 25.678
+ "rings": {
+  "duration": 6.4
  },
- "publicdata": {
-  "duration": 20.689
+ "spiral": {
+  "duration": 3.736
  },
- "storeview": {
-  "duration": 21.055
+ "page": {
+  "duration": 8.699
  },
  "graph": {
-  "duration": 16.588
+  "duration": 9.77
  },
- "polyglot": {
-  "duration": 24.816
+ "grid": {
+  "duration": 8.49
  },
- "rungraph": {
-  "duration": 16.98
+ "maps": {
+  "duration": 7.993
  },
- "nodecharts": {
-  "duration": 22.073
+ "globe": {
+  "duration": 12.199
  },
- "viewopen": {
-  "duration": 22.1
+ "stations": {
+  "duration": 14.132
  },
- "viewmetrics": {
-  "duration": 20.245
+ "publish": {
+  "duration": 11.546
  },
- "vieweurope": {
-  "duration": 18.86
+ "explore": {
+  "duration": 6.374
  },
- "viewworld": {
-  "duration": 19.461
- },
- "geoapi": {
-  "duration": 19.357
- },
- "globeload": {
-  "duration": 21.264
- },
- "globebbox": {
-  "duration": 18.416
- },
- "outro": {
-  "duration": 18.024
+ "end": {
+  "duration": 3.918
  }
 }

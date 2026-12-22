@@ -27,11 +27,14 @@ on:
       - README.md
       - agent/**
       - examples/climate_warming/**
+      - examples/world_soccer/**
+      - examples/satellites/**
       - examples/nyc_taxi/**
       - exuvia/view_publish.py
+      - exuvia/edge_view/**
       - .github/workflows/deploy-site.yml
   schedule:
-    # Weekly Monday refresh so the live NOAA climate warming demo stays current.
+    # Weekly Monday refresh so the live climate, soccer, satellite and taxi demos stay current.
     - cron: "0 8 * * 1"
   workflow_dispatch:
 
@@ -83,6 +86,14 @@ jobs:
           key: publish-view-${{ runner.os }}-${{ hashFiles('exuvia/view_publish.py') }}
           restore-keys: publish-view-${{ runner.os }}-
 
+      # The dots of the home page's hero, from the data the live apps published
+      # last. An app that changed shape, or a moment without the site, leaves
+      # the committed dots in place: fix tools/clouds.py then.
+      - name: Refresh the hero's dots
+        if: github.ref == 'refs/heads/main'
+        continue-on-error: true
+        run: uv run --script tools/clouds.py
+
       # SITE_URL makes the social-card and canonical URLs absolute. Previews
       # are built without it, so they never claim the production address.
       - name: Typecheck + build
@@ -91,20 +102,51 @@ jobs:
         run: bun install --frozen-lockfile && bun run build
 
       # Run flagship example pipelines against live open data and bundle their
-      # React views as pure static edge assets under /demos/.
+      # React views as pure static edge assets under /demos/. With SITE_URL, as
+      # above, their links show each view's card.
       - name: Build live static view demos
         working-directory: .
+        env:
+          SITE_URL: ${{ github.ref == 'refs/heads/main' && env.PRODUCTION_URL || '' }}
         run: |
-          rm -rf "$RUNNER_TEMP/climate_warming" "$RUNNER_TEMP/nyc_taxi"
+          rm -rf "$RUNNER_TEMP/climate_warming" "$RUNNER_TEMP/world_soccer" "$RUNNER_TEMP/satellites" "$RUNNER_TEMP/nyc_taxi"
           cp -r examples/climate_warming "$RUNNER_TEMP/climate_warming"
           uv run --locked --no-dev exuvia run "$RUNNER_TEMP/climate_warming"
-          uv run --locked --no-dev exuvia publish-view "$RUNNER_TEMP/climate_warming" warming_explorer \
+          uv run --locked --no-dev exuvia publish-view "$RUNNER_TEMP/climate_warming" living_planet \
             --out site/dist/demos/climate-warming \
+            ${SITE_URL:+--public-url "$SITE_URL/demos/climate-warming/"} \
+            --chrome none \
+            --no-precompress
+          cp -r examples/world_soccer "$RUNNER_TEMP/world_soccer"
+          uv run --locked --no-dev exuvia run "$RUNNER_TEMP/world_soccer"
+          uv run --locked --no-dev exuvia publish-view "$RUNNER_TEMP/world_soccer" every_match \
+            --out site/dist/demos/world-soccer \
+            ${SITE_URL:+--public-url "$SITE_URL/demos/world-soccer/"} \
+            --chrome none \
+            --no-precompress
+          cp -r examples/satellites "$RUNNER_TEMP/satellites"
+          # The catalog is on one person's server: a moment without it is waited out.
+          for wait in 30 90 0; do
+            uv run --locked --no-dev exuvia run "$RUNNER_TEMP/satellites" && break
+            [ "$wait" = 0 ] && exit 1
+            sleep "$wait"
+          done
+          uv run --locked --no-dev exuvia publish-view "$RUNNER_TEMP/satellites" since_sputnik \
+            --out site/dist/demos/satellites \
+            ${SITE_URL:+--public-url "$SITE_URL/demos/satellites/"} \
+            --chrome none \
             --no-precompress
           cp -r examples/nyc_taxi "$RUNNER_TEMP/nyc_taxi"
-          uv run --locked --no-dev exuvia run "$RUNNER_TEMP/nyc_taxi"
-          uv run --locked --no-dev exuvia publish-view "$RUNNER_TEMP/nyc_taxi" taxi_map \
+          # The city's file server turns away whoever asks too often: waited out too.
+          for wait in 60 120 0; do
+            uv run --locked --no-dev exuvia run "$RUNNER_TEMP/nyc_taxi" && break
+            [ "$wait" = 0 ] && exit 1
+            sleep "$wait"
+          done
+          uv run --locked --no-dev exuvia publish-view "$RUNNER_TEMP/nyc_taxi" drawn_by_cabs \
             --out site/dist/demos/nyc-taxi \
+            ${SITE_URL:+--public-url "$SITE_URL/demos/nyc-taxi/"} \
+            --chrome none \
             --no-precompress
 
       - name: Deploy to production
@@ -121,11 +163,13 @@ jobs:
         if: github.ref == 'refs/heads/main'
         run: |
           echo "Deployed: $PRODUCTION_URL/" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "Live demos: $PRODUCTION_URL/demos/climate-warming/ · $PRODUCTION_URL/demos/nyc-taxi/" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Live demos: $PRODUCTION_URL/demos/climate-warming/ · $PRODUCTION_URL/demos/world-soccer/ · $PRODUCTION_URL/demos/satellites/ · $PRODUCTION_URL/demos/nyc-taxi/" | tee -a "$GITHUB_STEP_SUMMARY"
           # The old address is followed to the page it redirects to.
           for url in \
             "$PRODUCTION_URL/docs/getting-started/" \
             "$PRODUCTION_URL/demos/climate-warming/" \
+            "$PRODUCTION_URL/demos/world-soccer/" \
+            "$PRODUCTION_URL/demos/satellites/" \
             "$PRODUCTION_URL/demos/nyc-taxi/" \
             "https://exuvia.lobster.mp/docs/getting-started/"; do
             for _ in $(seq 1 24); do
@@ -134,6 +178,19 @@ jobs:
               sleep 5
             done
             echo "$url did not answer 200 (last status $code)"; exit 1
+          done
+          # A demo's page can be there a moment before the files it names.
+          for demo in climate-warming world-soccer satellites nyc-taxi; do
+            files=$(grep -ohE '(assets|data)/[A-Za-z0-9._-]+' "dist/demos/$demo/index.html" "dist/demos/$demo/manifest.json" | sort -u)
+            [ -n "$files" ] || { echo "$demo names no files"; exit 1; }
+            for file in $files; do
+              for _ in $(seq 1 24); do
+                code=$(curl -s -o /dev/null -w '%{http_code}' "$PRODUCTION_URL/demos/$demo/$file" || true)
+                [ "$code" = "200" ] && continue 2
+                sleep 5
+              done
+              echo "$demo/$file did not answer 200 (last status $code)"; exit 1
+            done
           done
 
       # The alias is the branch name made DNS-safe, so each branch keeps one

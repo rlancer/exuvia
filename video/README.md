@@ -216,6 +216,46 @@ which start from the hub `deploy-hub` ends with, `deploy-hub/hub.mjs`)
 run `deploy/compose.yaml` for real, so they need a running Docker daemon
 with Compose, and the network to pull the published images.
 
+### A film of a view: `climate-warming`
+
+`help/climate-warming` is not a recording. It is a film like the overview, a
+page that is a pure function of time, and its globe is the demo's own:
+`film/film.ts` imports the engine, shaders, colours and data code of
+`examples/climate_warming/views/living_planet` and moves the camera itself,
+so a change to the view is in the next render. Around the globe it shows real
+footage, which `capture.mjs` takes: the workbench running the graph, and the
+published page's controls and explore mode, filmed on a clock it steps frame
+by frame, so a machine without a graphics card films it smoothly too.
+
+```bash
+# in the repo root: a clean copy of the project, served, for its first run
+cp -r examples/climate_warming /tmp/climate && uv run exuvia serve /tmp/climate --port 7431
+# in video/, while it is served
+node help/climate-warming/capture.mjs run http://127.0.0.1:7431
+# then its published page, from the repo root, and from video/ the rest of the footage (about five minutes)
+uv run exuvia publish-view /tmp/climate living_planet --chrome none --no-precompress --out /tmp/climate-page
+node help/climate-warming/capture.mjs page /tmp/climate-page
+
+python tools/audio.py --script help/climate-warming/script.json   # narration, music and mix, as for the overview
+node tools/render.mjs --film climate-warming --stills scenes      # out/help/stills/
+node tools/render.mjs --film climate-warming --scale 2 --workers 4   # out/help/climate-warming_4k.mp4, .srt and -chapters.txt
+```
+
+A script's `voice_id` picks its narrator (Matilda without one; this film has
+George). A script in `help/` with a `lead` is a film: `audio.py` lays its lines end
+to end, and its `music` is the prompt for its own score. `--poster` also
+writes the video's poster for the site.
+
+The film also has a silent loop, for wherever a moving picture of the globe is
+wanted. Its last second fades into its first:
+
+```bash
+node tools/render.mjs --film climate-warming --clip loop
+ffmpeg -i out/help/climate-warming-loop.mp4 -filter_complex \
+  "[0]split[a][b];[a]trim=1:15,setpts=PTS-STARTPTS[a];[b]trim=0:1,setpts=PTS-STARTPTS[b];[a][b]xfade=duration=1:offset=13,scale=1600:900" \
+  -an -c:v libx264 -preset veryslow -crf 27 -pix_fmt yuv420p -movflags +faststart out/help/climate-warming-seamless.mp4
+```
+
 ### Which machine records which
 
 | Videos | Need | Windows | Linux, macOS | The container |

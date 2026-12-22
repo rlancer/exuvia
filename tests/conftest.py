@@ -17,10 +17,21 @@ time. With an empty pool every run starts its runner on demand, through the
 same `exuvia.runner --warm` path (exuvia/pool.py), so the runner code under
 test is unchanged. The container job in CI (ci.yml) runs the image with the
 real pool.
+
+Runners that say where they hang (#633). When a node's runner goes silent, the
+test's own stack shows only that it waits for the runner. So each runner keeps
+a file of what it is doing, with the stacks of its threads while that goes on
+(pool._stacks_args), and the end of the test output prints the files of
+runners a failed test left unfinished or stuck, and of any stuck for a minute.
+Stacks that differ from one dump to the next are a slow runner, not a hung one.
 """
 
 from collections.abc import MutableMapping
 import os
+from pathlib import Path
+import re
+import shutil
+import tempfile
 
 
 def _strip_ambient_env(env: MutableMapping[str, str] | None = None) -> list[str]:
@@ -33,6 +44,11 @@ def _strip_ambient_env(env: MutableMapping[str, str] | None = None) -> list[str]
 
 
 _strip_ambient_env()
+# An agent's shell may set this. Every runner would then compile pandas, and a
+# node that calls a model all of anthropic (2,800 files), from source again:
+# seconds to minutes each on a busy Windows machine, past the tests' own
+# deadlines (#633).
+os.environ.pop("PYTHONDONTWRITEBYTECODE", None)
 
 from exuvia import pool  # noqa: E402 - strip ambient EXUVIA_* before importing exuvia
 
@@ -44,3 +60,53 @@ def _no_warm_workers(self, cwd, size):
 
 
 pool.WarmPool.__init__ = _no_warm_workers
+
+
+STACKS = "EXUVIA_TEST_RUNNER_STACKS"  # kept by _strip_ambient_env, so xdist's workers use the same folder
+STUCK_S = 60  # shown even when the test passed
+_own_stacks: list[str] = []  # the folder, in the process that made it
+
+
+def pytest_configure(config):
+    if not os.environ.get(STACKS):
+        _own_stacks.append(tempfile.mkdtemp(prefix="exuvia-stacks-"))
+        os.environ[STACKS] = _own_stacks[0]
+
+
+def pytest_unconfigure(config):
+    if _own_stacks:
+        os.environ.pop(STACKS, None)
+        shutil.rmtree(_own_stacks.pop(), ignore_errors=True)
+
+
+def runner_stacks(folder: Path, failed: set[str], after: float) -> list[str]:
+    """What to print of the runners' files: see the top of this file."""
+    out = []
+    for path in sorted(folder.glob("*.txt"), key=lambda p: p.stat().st_mtime):
+        text = path.read_text(encoding="utf-8", errors="replace")
+        # "12:00:00 started for tests/test_a.py::test_b (call)"
+        test = text.partition("\n")[0].partition(" started for ")[2].rpartition(" (")[0]
+        head, *dumps = text.split("Timeout (")
+        unfinished = " done, exiting\n" not in text
+        # faulthandler's own ("0:01:00") come six times as far apart (runner._Stacks)
+        silent = sum(6 if d.startswith("0:") else 1 for d in dumps) * after
+        if silent < STUCK_S and not (test in failed and (dumps or unfinished)):
+            continue
+        if len(dumps) > 2:  # the first and the last say whether it moved; of the rest, what it was doing
+            notes = [line for d in dumps[1:-1] for line in d.splitlines() if re.match(r"\d\d:\d\d:\d\d ", line)]
+            dumps[1:-1] = ["\n".join([f"...) {len(dumps) - 2} more", *notes, ""])]
+        out.append("Timeout (".join([head, *dumps]))
+    return out
+
+
+def pytest_terminal_summary(terminalreporter):
+    if not _own_stacks:  # an xdist worker, or a pytest a test started
+        return
+    failed = {r.nodeid for kind in ("failed", "error") for r in terminalreporter.stats.get(kind, []) if hasattr(r, "nodeid")}
+    shown = runner_stacks(Path(_own_stacks[0]), failed, float(os.environ.get(f"{STACKS}_AFTER", "10")))
+    if shown:
+        terminalreporter.section("node runners that went silent or did not finish (#633)")
+        for text in shown[:20]:
+            terminalreporter.write_line(text)
+        if len(shown) > 20:
+            terminalreporter.write_line(f"... and {len(shown) - 20} more")

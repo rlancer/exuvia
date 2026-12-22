@@ -23,9 +23,12 @@ import signal
 import subprocess
 import sys
 import threading
+import time
+import uuid
 from pathlib import Path
 from typing import Mapping
 
+from . import winjob
 from .artifacts import CREDENTIAL_ENV
 from .llm import NODE_LLM_BASE_URL, NODE_LLM_MODEL
 
@@ -77,8 +80,10 @@ def kill(proc: "subprocess.Popen[bytes]") -> None:
     the runner's output pipe: killing the runner alone leaves the run
     waiting on that pipe for as long as the child lives, which is exactly
     when a timeout or a cancel is needed. Each runner leads a process group
-    of its own (``_spawn``), so the group goes at once. On Windows only the
-    runner is killed."""
+    of its own, or on Windows has a job object (``_spawn``), so all of it
+    goes at once, also when the runner itself has already ended."""
+    if winjob.kill(proc):
+        return
     if sys.platform != "win32":
         try:
             os.killpg(proc.pid, signal.SIGKILL)
@@ -86,6 +91,22 @@ def kill(proc: "subprocess.Popen[bytes]") -> None:
         except (ProcessLookupError, PermissionError):
             pass  # no such group any more, or not one of ours: the runner itself, below
     proc.kill()
+
+
+def _stacks_args() -> list[str]:
+    """For exuvia's own test suite (tests/conftest.py), off otherwise: the
+    file in the folder EXUVIA_TEST_RUNNER_STACKS where a runner notes what it
+    is doing, and its threads' stacks every EXUVIA_TEST_RUNNER_STACKS_AFTER
+    seconds that it goes on doing it (``runner._Stacks``). As arguments: the
+    environment is the node's, and its output is the run's log. The first
+    line is written here, so a runner that never got as far as its own code
+    is seen too."""
+    folder = os.environ.get("EXUVIA_TEST_RUNNER_STACKS")
+    if not folder:
+        return []
+    path = Path(folder) / f"{uuid.uuid4().hex}.txt"
+    path.write_text(f"{time.strftime('%H:%M:%S')} started for {os.environ.get('PYTEST_CURRENT_TEST', '?')}\n", encoding="utf-8")
+    return [str(path), os.environ.get("EXUVIA_TEST_RUNNER_STACKS_AFTER", "10")]
 
 
 class WarmPool:
@@ -112,17 +133,19 @@ class WarmPool:
         env = {**node_environ(), "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}
         flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
         self.cwd.mkdir(parents=True, exist_ok=True)
-        return subprocess.Popen(
-            [sys.executable, "-m", "exuvia.runner", "--warm"],
+        # Its own session (or, on Windows, its own job), so `kill` can end it
+        # with whatever it started. Ctrl-C in the terminal then reaches
+        # exuvia alone, which kills its runners as it closes
+        # (LocalExecutor.close).
+        popen = winjob.popen if sys.platform == "win32" else subprocess.Popen
+        return popen(
+            [sys.executable, "-m", "exuvia.runner", "--warm", *_stacks_args()],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             cwd=self.cwd,
             env=env,
             creationflags=flags,
-            # Its own session, so `kill` can end it with whatever it started.
-            # Ctrl-C in the terminal then reaches exuvia alone, which kills
-            # its runners as it closes (LocalExecutor.close).
             start_new_session=sys.platform != "win32",
         )
 

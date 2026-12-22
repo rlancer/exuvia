@@ -1,0 +1,383 @@
+---
+// The docs' search: a dialog over the page, opened by "/", Ctrl/⌘ K or any
+// element with `data-search-open`. With nothing typed it offers the pages
+// last read and the usual starting points; otherwise it lists what
+// lib/search.ts finds, and last, the question put to Claude with the docs.
+import { url } from "../lib/paths";
+
+interface Props {
+  /** The page being shown, remembered as read. */
+  current?: { title: string; url: string };
+}
+const { current } = Astro.props;
+const starts = [
+  ["Getting started", "The ten-minute tutorial", "/docs/getting-started/"],
+  ["Set up with your agent", "One prompt for Claude Code, Cursor or Codex", "/docs/agent-setup/"],
+  ["Command line", "Every exuvia command", "/docs/command-line/"],
+  ["HTTP API", "Every route", "/docs/http-api/"],
+].map(([title, detail, path]) => ({ title, detail, url: url(path) }));
+---
+
+<dialog
+  class="palette"
+  aria-label="Search the docs"
+  data-palette
+  data-index={url("/docs/search.json")}
+  data-llms={url("/llms.txt")}
+  data-starts={JSON.stringify(starts)}
+  data-current={current && JSON.stringify(current)}
+>
+  <div class="box">
+    <div class="field">
+      <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><circle cx="7" cy="7" r="4.5"></circle><path d="M10.4 10.4 14 14"></path></svg>
+      <input
+        type="text"
+        role="combobox"
+        aria-label="Search the docs"
+        aria-expanded="true"
+        aria-controls="palette-list"
+        aria-autocomplete="list"
+        placeholder="Search nodes, views, settings…"
+        autocomplete="off"
+        autocapitalize="off"
+        spellcheck="false"
+        enterkeyhint="go"
+      />
+      <button type="button" data-palette-close aria-label="Close search"><kbd>esc</kbd></button>
+    </div>
+    <div class="list" id="palette-list" role="listbox" aria-label="Results" data-list></div>
+    <p class="sr-only" role="status" data-count></p>
+    <p class="keys" aria-hidden="true">
+      <span><kbd>↑</kbd><kbd>↓</kbd> move</span>
+      <span><kbd>↵</kbd> open</span>
+      <span class="mod"><kbd data-mod>Ctrl</kbd><kbd>↵</kbd> new tab</span>
+    </p>
+  </div>
+</dialog>
+
+<style>
+  .palette {
+    width: min(44rem, 100vw - 2rem);
+    max-width: none;
+    max-height: none;
+    margin: min(14vh, 8rem) auto auto;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text);
+  }
+  .palette::backdrop {
+    background: rgb(5 6 8 / 0.7);
+    backdrop-filter: blur(3px);
+  }
+  .palette[open] {
+    animation: rise 0.14s ease-out;
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(-0.5rem);
+    }
+  }
+  .box {
+    display: flex;
+    flex-direction: column;
+    max-height: min(38rem, 100dvh - 2 * min(14vh, 8rem));
+    overflow: hidden;
+    border: var(--border-strong);
+    border-radius: 0.8rem;
+    background: var(--panel);
+    box-shadow: 0 2rem 5rem rgb(0 0 0 / 0.6);
+  }
+  .field {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 0.8rem;
+    padding: 0 1rem 0 1.15rem;
+    border-bottom: var(--border);
+  }
+  .field svg {
+    flex: none;
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 1.6;
+    stroke-linecap: round;
+  }
+  .field input {
+    flex: 1;
+    min-width: 0;
+    padding: 1rem 0;
+    border: 0;
+    outline: 0;
+    background: none;
+    color: var(--text);
+    font: inherit;
+  }
+  .field input::placeholder {
+    color: var(--muted);
+  }
+  .field button {
+    padding: 0.4rem 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
+  }
+  kbd {
+    display: inline-block;
+    min-width: 1.6rem;
+    padding: 0.1rem 0.4rem;
+    border: 1px solid var(--line-strong);
+    border-radius: 0.3rem;
+    color: var(--muted);
+    font-size: 0.85rem;
+    line-height: 1.4;
+    text-align: center;
+  }
+  .list {
+    flex: 1;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0.5rem;
+  }
+  .list :global(.head) {
+    padding: 0.6rem 0.75rem 0.3rem;
+    color: var(--muted);
+    font-size: 0.95rem;
+  }
+  .list :global(a) {
+    display: grid;
+    grid-template-columns: 1.25rem minmax(0, 1fr);
+    gap: 0 0.75rem;
+    align-items: baseline;
+    padding: 0.55rem 0.75rem 0.6rem;
+    border-radius: 0.5rem;
+    font-size: 1.1rem;
+    line-height: 1.4;
+    text-decoration: none;
+    scroll-margin-block: 0.5rem;
+  }
+  .list :global(a[aria-selected="true"]) {
+    background: var(--panel-2);
+    box-shadow: inset 2px 0 0 var(--accent);
+  }
+  .list :global(svg) {
+    align-self: center;
+    fill: none;
+    stroke: var(--faint);
+    stroke-width: 1.4;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .list :global(a[aria-selected="true"] svg) {
+    stroke: var(--accent);
+  }
+  .list :global(b) {
+    font-weight: 600;
+  }
+  .list :global(a > span) {
+    grid-column: 2;
+    overflow: hidden;
+    color: var(--muted);
+    font-size: 1rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .list :global(mark) {
+    background: none;
+    color: var(--accent-hover);
+  }
+  .list :global(.none) {
+    padding: 1rem 0.75rem;
+    color: var(--muted);
+  }
+  .keys {
+    display: flex;
+    flex: none;
+    gap: 1.4rem;
+    padding: 0.55rem 1.15rem 0.6rem;
+    border-top: var(--border);
+    color: var(--muted);
+    font-size: 0.95rem;
+  }
+  .keys kbd + kbd {
+    margin-left: 0.25rem;
+  }
+  @media (max-width: 760px) {
+    .palette {
+      width: 100vw;
+      margin: 0;
+    }
+    .box {
+      height: 100dvh;
+      max-height: none;
+      border: 0;
+      border-radius: 0;
+    }
+  }
+  @media (hover: none) {
+    .keys {
+      display: none;
+    }
+  }
+</style>
+
+<script>
+  import { search as find, type Entry } from "../lib/search";
+
+  type Row = { kind: "page" | "place" | "text" | "recent" | "ask"; url: string; title: string; detail: string };
+
+  const RECENT = "exuvia-docs-recent";
+  const recent = (): { title: string; url: string }[] => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(RECENT) ?? "[]");
+      return Array.isArray(saved) ? saved.filter((r) => typeof r?.title === "string" && /^\/(?!\/)/.test(r?.url)) : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const palette = document.querySelector<HTMLDialogElement>("[data-palette]")!;
+  const input = palette.querySelector("input")!;
+  const list = palette.querySelector<HTMLElement>("[data-list]")!;
+  const count = palette.querySelector<HTMLElement>("[data-count]")!;
+  const current: { title: string; url: string } | null = JSON.parse(palette.dataset.current ?? "null");
+  const starts: { title: string; detail: string; url: string }[] = JSON.parse(palette.dataset.starts!);
+
+  const before = recent().filter((r) => r.url !== current?.url);
+  if (current) {
+    try {
+      localStorage.setItem(RECENT, JSON.stringify([current, ...before].slice(0, 6)));
+    } catch {
+      // Storage is off: nothing is remembered.
+    }
+  }
+
+  const mac = /Mac|iPhone|iPad/.test(navigator.userAgent);
+  for (const key of document.querySelectorAll("[data-mod]")) key.textContent = mac ? "⌘" : "Ctrl";
+
+  let index: Promise<Entry[]> | undefined;
+  const load = () =>
+    (index ??= fetch(palette.dataset.index!)
+      .then((r) => {
+        if (!r.ok) throw new Error(String(r.status));
+        return r.json();
+      })
+      .catch((error) => {
+        index = undefined; // The next key press tries again.
+        throw error;
+      }));
+
+  const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+  const ICONS: Record<Row["kind"], string> = {
+    page: `<path d="M3.5 2h6l3 3v9h-9z"/><path d="M9.5 2v3h3"/>`,
+    place: `<path d="M6 2.5 4.5 13.5M11.5 2.5 10 13.5M2.8 6h11M2.2 10h11"/>`,
+    text: `<path d="M2.5 4h11M2.5 8h11M2.5 12h6.5"/>`,
+    recent: `<circle cx="8" cy="8" r="5.7"/><path d="M8 4.8V8l2.2 1.5"/>`,
+    ask: `<path d="M2.5 3h11v8h-6l-3 2.7V11h-2z"/>`,
+  };
+
+  let rows: HTMLAnchorElement[] = [];
+  let at = 0;
+  function select(i: number, scroll = true) {
+    rows[at]?.setAttribute("aria-selected", "false");
+    at = i;
+    const row = rows[at];
+    if (!row) return input.removeAttribute("aria-activedescendant");
+    row.setAttribute("aria-selected", "true");
+    input.setAttribute("aria-activedescendant", row.id);
+    if (scroll) row.scrollIntoView({ block: "nearest" });
+  }
+
+  let n = 0;
+  const row = (r: Row) =>
+    `<a role="option" tabindex="-1" id="palette-${n++}" aria-selected="false" href="${esc(r.url)}"${r.kind === "ask" ? ' target="_blank" rel="noopener"' : ""}>` +
+    `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">${ICONS[r.kind]}</svg><b>${r.title}</b><span>${r.detail}</span></a>`;
+  const head = (words: string) => `<div class="head" role="presentation">${words}</div>`;
+
+  function show(html: string, status = "") {
+    list.innerHTML = html;
+    list.scrollTop = 0;
+    rows = [...list.querySelectorAll("a")];
+    count.textContent = status;
+    at = 0;
+    select(0, false);
+  }
+
+  function ask(q: string): Row {
+    const llms = new URL(palette.dataset.llms!, location.href).href;
+    const prompt = `Using the exuvia docs indexed at ${llms}, answer: ${q}`;
+    return { kind: "ask", url: `https://claude.ai/new?q=${encodeURIComponent(prompt)}`, title: `Ask Claude “${esc(q)}”`, detail: "Opens a chat that reads these docs" };
+  }
+
+  async function update() {
+    n = 0;
+    const q = input.value.trim();
+    if (q.length < 2) {
+      const read = before.slice(0, 4).map((r) => row({ kind: "recent", url: r.url, title: esc(r.title), detail: "Read recently" }));
+      return show(
+        (read.length ? head("Pick up where you left off") + read.join("") : "") +
+          head("Good places to start") +
+          starts.map((s) => row({ kind: "page", url: s.url, title: esc(s.title), detail: esc(s.detail) })).join(""),
+      );
+    }
+    let pages: Entry[];
+    try {
+      pages = await load();
+    } catch {
+      if (input.value.trim() === q) show(`<div class="none">The search could not load. Check your connection and type again.</div>`);
+      return;
+    }
+    // A later key press has already asked for something else.
+    if (input.value.trim() !== q) return;
+    n = 0;
+    const hits = find(pages, q, 14);
+    show(
+      (hits.length ? hits.map(row).join("") : `<div class="none">Nothing in the docs matches “${esc(q)}”.</div>`) + row(ask(q)),
+      hits.length ? `${hits.length} results` : "No results",
+    );
+  }
+
+  function open() {
+    if (palette.open) return;
+    palette.showModal();
+    input.select();
+    void update();
+    load().catch(() => {});
+  }
+
+  for (const button of document.querySelectorAll("[data-search-open]")) button.addEventListener("click", open);
+  input.addEventListener("input", update);
+  input.addEventListener("keydown", (e) => {
+    if (e.isComposing) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (rows.length) select((at + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length);
+    } else if (e.key === "Enter" && rows[at]) {
+      e.preventDefault();
+      if (e.metaKey || e.ctrlKey) window.open(rows[at].href, "_blank", "noopener");
+      else rows[at].click();
+    }
+  });
+  list.addEventListener("pointermove", (e) => {
+    const i = rows.indexOf((e.target as Element).closest("a") as HTMLAnchorElement);
+    if (i >= 0 && i !== at) select(i, false);
+  });
+  palette.addEventListener("click", (e) => {
+    const target = e.target as Element;
+    // The dimmed page around the box, the button, or a result on this very page.
+    if (target === palette || target.closest("[data-palette-close], a")) palette.close();
+  });
+  document.addEventListener("keydown", (e) => {
+    const from = e.target as HTMLElement;
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(from.tagName) || from.isContentEditable;
+    const slash = e.key === "/" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey;
+    const k = e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey;
+    if (!slash && !k) return;
+    // Another dialog (a screenshot at full size) keeps the page to itself.
+    if (document.querySelector("dialog[open]:not([data-palette])")) return;
+    e.preventDefault();
+    if (k && palette.open) palette.close();
+    else open();
+  });
+</script>

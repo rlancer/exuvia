@@ -1,10 +1,12 @@
 ---
 import Explore from "../../layouts/Explore.astro";
+import AppCloud from "../../components/AppCloud.astro";
 import Gallery from "../../components/Gallery.astro";
 import { groups } from "../../lib/examples";
 import { url } from "../../lib/paths";
 ---
 <Explore title="Examples" description="Open a live app, see the project behind it and deploy your own copy for $0. Or start from a build guide and a prompt for your coding agent.">
+  <AppCloud slot="visual" app="taxi" />
   <div class="wrap">
     {groups.map(({ title, about, items }) => (
       <section>

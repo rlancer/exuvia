@@ -2,6 +2,8 @@
 -- Uses -- store: view so Exuvia stores only a 200-row preview sample; downstream
 -- SQL nodes push filters and column projections directly to the remote Parquet file.
 -- attach: open = public_s3
+-- retries: 3
+-- retry_delay: 60
 -- store: view
 -- params: month
 select

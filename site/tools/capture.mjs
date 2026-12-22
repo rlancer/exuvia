@@ -556,16 +556,17 @@ async function cards() {
     await page.waitForTimeout(200);
   };
 
-  const context = await browser.newContext({ viewport: { width: 1200, height: 630 }, deviceScaleFactor: 1 });
+  const context = await browser.newContext({ viewport: { width: 1200, height: 630 }, deviceScaleFactor: 1, reducedMotion: "reduce" });
   const page = await context.newPage();
   await open(page);
   const names = await page.locator("a[data-card]").evaluateAll((links) => links.map((a) => a.dataset.card));
   const lockups = await page.locator("a[data-lockup]").evaluateAll((links) => links.map((a) => a.dataset.lockup));
   for (const name of names) {
     await open(page, name);
-    // A card is flat colour and a few gradients: 256 colours hold it at a fraction of the size.
+    // A card is flat colour and a few gradients: 256 colours hold it at a fraction of the size. The one in
+    // dots of light is all blues, and some sites unfold no picture over 300 KB: it gets fewer.
     const shot = await page.screenshot();
-    await sharp(shot).png({ palette: true, colours: 256, effort: 10 }).toFile(path.join(og, `${name}.png`));
+    await sharp(shot).png({ palette: true, colours: name === "home" ? 16 : 256, effort: 10 }).toFile(path.join(og, `${name}.png`));
   }
   for (const file of await fs.readdir(og)) {
     if (!names.includes(path.basename(file, ".png"))) await fs.rm(path.join(og, file));

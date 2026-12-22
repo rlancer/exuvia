@@ -689,15 +689,16 @@ def test_corrupted_json_get_fails_digest_check_and_never_caches_bad_bytes(tmp_pa
 
 
 def test_direct_s3_uses_writable_extension_dir_under_readonly_home(tmp_path, live_s3, monkeypatch):
-    """When HOME is read-only and has no cached httpfs extension, DuckDB falls
-    back to a writable extension directory instead of disabling direct S3 reads (#619)."""
+    """When DuckDB cannot keep extensions in HOME, it falls back to a writable
+    extension directory instead of disabling direct S3 reads (#619)."""
     import os
     import tempfile
 
+    # `.duckdb` is a plain file, so nobody can make the directory in its place:
+    # a read-only HOME would not stop root (#658).
     ro_home = tmp_path / "ro_home"
     ro_home.mkdir()
-    if os.name != "nt":
-        os.chmod(ro_home, 0o555)
+    (ro_home / ".duckdb").write_text("not a directory", encoding="utf-8")
     fallback_tmp = tmp_path / "tmp"
     fallback_tmp.mkdir()
     monkeypatch.setenv("HOME", str(ro_home))
@@ -728,12 +729,10 @@ def test_direct_s3_uses_writable_extension_dir_under_readonly_home(tmp_path, liv
             assert r["rows"] == [[6]]
             assert not local_parquet.exists()
             assert any(m == "GET" for m, _, _ in live_s3.snapshot_calls())
-            if os.name != "nt":
+            if os.name != "nt":  # DuckDB does not read HOME on Windows
                 assert outputs._httpfs_ext_dir is not None
                 assert str(fallback_tmp) in outputs._httpfs_ext_dir
     finally:
-        if os.name != "nt":
-            os.chmod(ro_home, 0o755)
         outputs.outputs_pool().clear()
         outputs.reset_readers()
         outputs._httpfs_ready = None

@@ -27,13 +27,33 @@
  */
 export type ConnectClient = "prompt" | "claude" | "codex" | "antigravity" | "json";
 
-export const CONNECT_CLIENTS: { id: ConnectClient; label: string; hint: string }[] = [
-  { id: "prompt", label: "Ask your agent", hint: "Paste this into Claude Code, Cursor, Codex, Grok or any coding agent with a terminal: it adds the server itself." },
-  { id: "claude", label: "Claude Code", hint: "Run this in a terminal for Claude Code on your computer, or set up a repo for cloud sessions on claude.ai/code." },
-  { id: "codex", label: "Codex", hint: "Run this in a terminal. The tools are there from your next session." },
-  { id: "antigravity", label: "Antigravity", hint: "Use local MCP config for App / CLI / IDE, or a Network secret and repo skill for Remote Agents." },
-  { id: "json", label: "JSON config", hint: "Add this under mcpServers in your client's MCP config (Cursor, a project's .mcp.json, ...)." },
+/** `agent`: what the steps call it; `tokenName`: what its agent token is named unless the person says otherwise. */
+export const CONNECT_CLIENTS: { id: ConnectClient; label: string; agent: string; tokenName: string }[] = [
+  { id: "prompt", label: "Ask your agent", agent: "agent", tokenName: "My coding agent" },
+  { id: "claude", label: "Claude Code", agent: "Claude Code", tokenName: "Claude Code" },
+  { id: "codex", label: "Codex", agent: "Codex", tokenName: "Codex" },
+  { id: "antigravity", label: "Antigravity", agent: "Antigravity", tokenName: "Antigravity" },
+  { id: "json", label: "Other (JSON)", agent: "agent", tokenName: "MCP client" },
 ];
+
+/** A command as typed in a POSIX shell (macOS, Linux, WSL) and in Windows PowerShell. */
+export interface ShellCommand {
+  posix: string;
+  windows: string;
+}
+
+/** uv's own installers (https://docs.astral.sh/uv/getting-started/installation/). */
+export const INSTALL_UV: ShellCommand = {
+  posix: "curl -LsSf https://astral.sh/uv/install.sh | sh",
+  windows: 'powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"',
+};
+
+/**
+ * Whether a command or config runs exuvia's CLI, and so needs uv on the
+ * machine it is for. Read off the text itself, so what the dialog says to
+ * install can't drift from what it says to run.
+ */
+export const needsUv = (text: string) => /\buvx\b/.test(text);
 
 export interface AntigravitySetup {
   /** Local Antigravity (`~/.gemini/config/mcp_config.json`) snippet. */
@@ -92,8 +112,8 @@ export interface McpSetup {
   codexHelper: CodexHelperSetup | null;
   /** Where the token file goes; null when the hub needs no token, or with an agent token. */
   tokenFile: string | null;
-  /** A shell command that saves the token there (paste it, Enter, Ctrl-D). */
-  saveToken: string | null;
+  /** A command that saves the token there (POSIX: paste it, Enter, Ctrl-D; PowerShell asks for it). */
+  saveToken: ShellCommand | null;
   /** A prompt for any coding agent that sets itself up. */
   prompt: string;
   claude: string;
@@ -145,7 +165,7 @@ export function mcpSetup(o: { origin: string; host: string; auth: boolean; token
   const prompt = [
     `Connect yourself over MCP to the exuvia hub at ${url}, so you have its tools natively from your next session on: every project on it (list_projects, create_project, and each project's tools).`,
     `Add an MCP server named ${server} to your own configuration, with your CLI's own command if it has one, such as \`claude mcp add\` (with --scope user), \`codex mcp add\` or \`grok mcp add\`.`,
-    `The server's command: \`${command.join(" ")}\` (\`pipx run exuvia mcp --url ${url}\` without uv).`,
+    `The server's command: \`${command.join(" ")}\` (\`pipx run exuvia mcp --url ${url}\` without uv). If neither uv nor pipx is installed, ask me before installing uv (https://docs.astral.sh/uv/).`,
     `Set the environment variable EXUVIA_API_TOKEN_FILE to ${tokenFile}: that file holds the hub's API token and only I can read it.`,
     `If it doesn't exist, ask me to create it; never put the token itself in the configuration and never print it.`,
     `Then check that its \`list_projects\` tool answers, and tell me what you added.`,
@@ -164,7 +184,11 @@ export function mcpSetup(o: { origin: string; host: string; auth: boolean; token
     codexToken: null,
     codexHelper: null,
     tokenFile,
-    saveToken: `mkdir -p ~/.config/exuvia && (umask 077 && cat > ${tokenFile})`,
+    saveToken: {
+      posix: `mkdir -p ~/.config/exuvia && (umask 077 && cat > ${tokenFile})`,
+      // A folder in the user's profile is already closed to other users there.
+      windows: `New-Item -ItemType Directory -Force "$HOME/.config/exuvia" | Out-Null; Read-Host "Token" | Set-Content "$HOME${tokenFile.slice(1)}"`,
+    },
     prompt,
     // The name goes first: `--env` takes several values and would swallow it.
     // --scope user: from any folder, not only the one the command ran in.
@@ -213,7 +237,7 @@ function direct(server: string, url: string, host: string, token: string | undef
     ...(token
       ? [
           `Send the header \`${bearer}\` with every request: it is my personal agent token for this hub, so the work is recorded as mine.`,
-          `For Codex over HTTP, prefer \`http_headers_helper = "${codexHelperCmd}"\` in \`~/.codex/config.toml\` (after asking me to run \`${codexSetupCmd}\` to save the token in the OS credential store) and remove any old \`bearer_token_env_var\` so token rotation works without restarting Codex and credentials stay out of config files, command arguments and logs.`,
+          `For Codex over HTTP, prefer \`http_headers_helper = "${codexHelperCmd}"\` in \`~/.codex/config.toml\` (after asking me to run \`${codexSetupCmd}\` to save the token in the OS credential store; both commands need uv, so if \`uvx\` is missing, ask me before installing it from https://docs.astral.sh/uv/) and remove any old \`bearer_token_env_var\` so token rotation works without restarting Codex and credentials stay out of config files, command arguments and logs.`,
           `If your client only takes the token from an environment variable (automation or older Codex: \`--bearer-token-env-var EXUVIA_API_TOKEN\`), tell me to set EXUVIA_API_TOKEN myself and to fully quit and relaunch Codex from an updated environment whenever the token changes.`,
           `Don't print it or put it anywhere else.`,
         ]

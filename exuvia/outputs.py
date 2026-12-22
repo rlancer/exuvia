@@ -61,22 +61,13 @@ def sql_needs_spatial(sql: str) -> bool:
         return False
     import duckdb
 
+    from .sqltokens import tokenize
+
     try:
-        tokens = duckdb.tokenize(sql)
+        names = [t.name for t in tokenize(sql)]
     except duckdb.Error:
         return False
-    raw_bytes = sql.encode("utf-8")
-    ident_kinds = (duckdb.token_type.identifier, duckdb.token_type.keyword)
-    for i, (pos, kind) in enumerate(tokens):
-        if kind not in ident_kinds:
-            continue
-        stop = tokens[i + 1][0] if i + 1 < len(tokens) else len(raw_bytes)
-        raw = raw_bytes[pos:stop].decode("utf-8", errors="ignore").strip()
-        if len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"':
-            raw = raw[1:-1].replace('""', '"')
-        if raw.lower().startswith("st_") and len(raw) > 3:
-            return True
-    return False
+    return any(n.lower().startswith("st_") and len(n) > 3 for n in names if n)
 
 
 def outputs_db(
@@ -388,20 +379,15 @@ def check_user_sql(sql: str) -> None:
     on string literals or comments."""
     import duckdb
 
+    from .sqltokens import tokenize
+
     try:
-        tokens = duckdb.tokenize(sql)
+        names = [t.name for t in tokenize(sql)]
     except duckdb.Error:
         return  # let DuckDB report the syntax error itself
-    ident_kinds = (duckdb.token_type.identifier, duckdb.token_type.keyword)
-    for i, (pos, kind) in enumerate(tokens):
-        if kind not in ident_kinds:
-            continue
-        stop = tokens[i + 1][0] if i + 1 < len(tokens) else len(sql)
-        raw = sql[pos:stop].strip()
-        if len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"':
-            raw = raw[1:-1].replace('""', '"')
-        if raw.lower() in _FORBIDDEN_FUNCTIONS:
-            raise duckdb.PermissionException(f"{raw} is not accessible from queries")
+    for name in names:
+        if name and name.lower() in _FORBIDDEN_FUNCTIONS:
+            raise duckdb.PermissionException(f"{name} is not accessible from queries")
 
 
 def check_read_only_sql(con: Any, sql: str, *, allow_empty: bool = True) -> None:

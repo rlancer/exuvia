@@ -1,17 +1,21 @@
 import type { ImageMetadata } from "astro";
 import climateWarmingShot from "../assets/shots/climate-warming.png";
-import nycTaxiShot from "../assets/shots/nyc-taxi.png";
+import nycTaxiShot from "../assets/shots/nyc-taxi.jpg";
+import satellitesShot from "../assets/shots/satellites.jpg";
+import worldSoccerShot from "../assets/shots/world-soccer.jpg";
 import viewsShot from "../assets/shots/views.png";
 import { examples } from "./navigation";
 import type { VideoName } from "./videos";
 
 type Recipe = {
   summary: string;
-  video: VideoName;
+  video?: VideoName;
   steps: [string, string, string][];
   prompt: string;
   repoPath?: string;
   liveUrl?: string;
+  /** The colour a live app is known by, as red, green and blue: the light its picture gives off. */
+  glow?: string;
   /** A live app's facts, and the view its deploy files publish. */
   live?: { view: string; facts: [string, string][] };
   image?: ImageMetadata;
@@ -20,52 +24,102 @@ type Recipe = {
 };
 const recipes: Record<keyof typeof examples, Recipe> = {
   "climate-warming": {
-    summary: "Track 75 years of NOAA warming trends across 5,900+ stations, join onto country polygons and publish the interactive app to the edge.",
+    summary: "Turn 177 years of NOAA temperature maps into a living 3D globe: scroll through every month since 1850, then click anywhere on Earth for its own history.",
     video: "climate-warming",
     repoPath: "examples/climate_warming",
     liveUrl: "/demos/climate-warming/",
+    glow: "255 106 40",
     live: {
-      view: "warming_explorer",
+      view: "living_planet",
       facts: [
-        ["Data", "NOAA and Natural Earth, open data"],
-        ["Size", "5,900+ stations, 1950 to now"],
+        ["Data", "NOAA, NASA and Natural Earth, open data"],
+        ["Size", "5.5M grid readings since 1850, 5,900+ stations"],
         ["Refresh", "Every Monday, on a cron"],
-        ["Download", "About 450 KiB"],
+        ["Download", "About 750 KiB"],
         ["Hosting", "$0, no server"],
       ],
     },
     image: climateWarmingShot,
-    imageAlt: "Global Climate Warming Explorer showing a world warming choropleth, Ed Hawkins warming stripes, and Arctic amplification bars",
+    imageAlt: "The Earth at night glowing with heat, circled by rings of monthly temperatures from 1850 to now that turn from blue to orange",
     steps: [
-      ["Ingest NOAA data", "A decade-partitioned Python node downloads homogenized GHCN-Monthly records while a live SQL view scans GHCN-Daily Parquet straight on public S3.", "data-sources"],
+      ["Ingest NOAA data", "Python nodes download NOAA's land and ocean grid since 1850 and its homogenized station records, while a live SQL view scans GHCN-Daily Parquet straight on public S3.", "data-sources"],
       ["Model and join", "NumPy fits per-station warming slopes and seasonal splits across 5,900+ stations, then DuckDB Spatial joins them onto Natural Earth country polygons.", "nodes"],
-      ["Publish to the edge", "Bundle the React warming-stripes view with exuvia publish-view and serve the whole interactive app as static files with no backend.", "deploy-free"],
+      ["Publish to the edge", "Bundle the React and WebGL globe with exuvia publish-view and serve the whole interactive app as static files with no backend.", "deploy-free"],
     ],
-    prompt: "Open examples/climate_warming in this checkout. Run the graph, open the Global Warming Explorer view and inspect the fastest-warming countries. Then run exuvia publish-view examples/climate_warming warming_explorer --out dist to build a standalone static bundle.",
+    prompt: "Open examples/climate_warming in this checkout. Run the graph, open the Every month since 1850 view and explore the globe. Then run exuvia publish-view examples/climate_warming living_planet --chrome none --out dist to build a standalone static bundle.",
+  },
+  "world-soccer": {
+    summary: "Put every men's international since 1872 on one soccer field: scroll through 154 years of matches, then pick a team and see how it got where it is.",
+    repoPath: "examples/world_soccer",
+    liveUrl: "/demos/world-soccer/",
+    glow: "52 200 110",
+    live: {
+      view: "every_match",
+      facts: [
+        ["Data", "International results by Mart Jürisoo and contributors, CC0"],
+        ["Size", "50,000+ matches, 337 teams"],
+        ["Refresh", "Every Monday, on a cron"],
+        ["Download", "About 640 KiB"],
+        ["Hosting", "$0, no server"],
+      ],
+    },
+    image: worldSoccerShot,
+    imageAlt: "A soccer field seen from the stand, each stripe of grass a decade, with every international match since 1872 as white dots that spread out toward the present",
+    steps: [
+      ["Attach the results", "A small JSON file makes the public results a data catalog of the project, and one SQL node reads all of them with no credentials.", "data-sources"],
+      ["Rate every team", "A Python node works out both teams' Elo ratings after every match. SQL and Python nodes on top of it find the spells at number one and the World Cup's biggest upsets.", "nodes"],
+      ["Publish to the edge", "Bundle the React and WebGL field with exuvia publish-view and serve it as static files with no backend.", "deploy-free"],
+    ],
+    prompt: "Open examples/world_soccer in this checkout. Run the graph, open the Every match since 1872 view and compare the United States with Mexico. Then run exuvia publish-view examples/world_soccer every_match --chrome none --out dist to build a standalone static bundle.",
+  },
+  satellites: {
+    summary: "Watch the sky fill up around the Earth, from Sputnik alone to more than 34,000 satellites, rockets and pieces of debris, and see what was in orbit on the day you were born.",
+    repoPath: "examples/satellites",
+    liveUrl: "/demos/satellites/",
+    glow: "80 135 255",
+    live: {
+      view: "since_sputnik",
+      facts: [
+        ["Data", "GCAT by Jonathan McDowell, CC BY 4.0"],
+        ["Size", "72,000+ objects since 1957"],
+        ["Refresh", "Every Monday, on a cron"],
+        ["Download", "About 1.2 MiB"],
+        ["Hosting", "$0, no server"],
+      ],
+    },
+    image: satellitesShot,
+    imageAlt: "The Earth from space inside a shell of tens of thousands of dots: blue satellites close in, orange debris around them, and a thin ring far out",
+    steps: [
+      ["Attach the catalog", "A small JSON file makes the public satellite catalog a data catalog of the project, and SQL nodes read it with no credentials.", "data-sources"],
+      ["Work out each life", "SQL nodes turn it into one row per object: what it is, when it went up and came down, and how high it flew. Others find the breakups that left the most debris.", "nodes"],
+      ["Publish to the edge", "Bundle the React and WebGL view with exuvia publish-view and serve it as static files with no backend.", "deploy-free"],
+    ],
+    prompt: "Open examples/satellites in this checkout. Run the graph, open the Everything since Sputnik view and show only the debris of Fengyun 1C. Then run exuvia publish-view examples/satellites since_sputnik --chrome none --out dist to build a standalone static bundle.",
   },
   "nyc-taxi": {
-    summary: "Query 2.9M NYC Yellow Taxi trips directly on public cloud storage, join onto 260 WGS84 taxi zones and ship an interactive choropleth to the edge.",
+    summary: "See New York drawn by nothing but the spots where people got in and out of a cab: scroll through one Friday of 2010 ride by ride, on to Uber and Lyft today, then drop a pin on your own corner.",
     video: "nyc-taxi-geo",
     repoPath: "examples/nyc_taxi",
     liveUrl: "/demos/nyc-taxi/",
+    glow: "255 190 20",
     live: {
-      view: "taxi_map",
+      view: "drawn_by_cabs",
       facts: [
         ["Data", "NYC TLC trip records, open data"],
-        ["Size", "2.9M trips over 260 zones"],
-        ["Refresh", "None: one month, January 2024"],
-        ["Download", "About 180 KiB"],
+        ["Size", "27.7M GPS spots, 560,000 rides in one day"],
+        ["Refresh", "Every Monday, on a cron"],
+        ["Download", "About 4.6 MiB, the first picture in 0.8"],
         ["Hosting", "$0, no server"],
       ],
     },
     image: nycTaxiShot,
-    imageAlt: "NYC Yellow Taxi Geo Explorer showing a 260-zone choropleth map, top zones table, and hourly pickup rhythm chart",
+    imageAlt: "Manhattan, Brooklyn and Queens in black ink on taxi yellow, every street made of the spots where taxi rides began or ended",
     steps: [
-      ["Query public Parquet", "Attach the bundled public_s3 catalog and define a zero-copy live SQL view over monthly NYC TLC trip files and WGS84 zone polygons.", "data-sources"],
-      ["Aggregate zones & flows", "SQL nodes compute per-zone pickups, revenue, average fares, tip rates, hourly borough rhythms, and top pickup-dropoff corridors.", "nodes"],
-      ["Publish to the edge", "Bundle the React choropleth view with exuvia publish-view into 4 static files and host it on Cloudflare Workers with zero backend.", "deploy-free"],
+      ["Attach public Parquet", "SQL nodes read the city's trip records from the bundled public_s3 catalog with no credentials: a month of 2010 with exact GPS spots, and the newest Friday with Uber and Lyft.", "data-sources"],
+      ["Draw the city", "Python nodes print 27.7 million spots as ink on paper and learn the way over each river from the cabs that crossed it. SQL nodes count the day in steps of ten minutes.", "nodes"],
+      ["Publish to the edge", "Bundle the React and WebGL view with exuvia publish-view and serve it as static files with no backend.", "deploy-free"],
     ],
-    prompt: "Open examples/nyc_taxi in this checkout. Run the graph, open the NYC Taxi Map view and click a zone to inspect its corridors. Then run exuvia publish-view examples/nyc_taxi taxi_map --out dist to build a standalone static bundle.",
+    prompt: "Open examples/nyc_taxi in this checkout. Run the graph, open the New York, drawn by its cabs view and pick the corner where most rides began after midnight. Then run exuvia publish-view examples/nyc_taxi drawn_by_cabs --chrome none --out dist to build a standalone static bundle.",
   },
   markets: {
     summary: "Rank sectors by volatility, inspect individual stocks and flag moves above a threshold.",

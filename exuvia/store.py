@@ -1684,13 +1684,13 @@ class Store:
         return [_revision(r) for r in rows]
 
     def code_revision_of(self, digest: str, *, node: str | None = None, path: str | None = None) -> dict[str, Any] | None:
-        """The newest revision of node ``node`` (or of file ``path``) that
-        recorded the content ``digest``; None when none did."""
+        """The newest revision of node ``node`` (or of file ``path``, or of
+        any file) that recorded the content ``digest``; None when none did."""
         column, value = ("node", node) if node is not None else ("path", path)
         rows = self._q(
-            f"select {REVISION_COLUMNS} from code_revisions where project=? and {column}=? and hash=? "
-            "order by saved_at desc, id desc limit 1",
-            (self.scope, value, digest),
+            f"select {REVISION_COLUMNS} from code_revisions where project=? and hash=? "
+            f"{f'and {column}=? ' if value is not None else ''}order by saved_at desc, id desc limit 1",
+            (self.scope, digest, *([value] if value is not None else [])),
         )
         return _revision(rows[0]) if rows else None
 

@@ -84,7 +84,7 @@ def test_discovery_lists_good_and_broken_views(tmp_path):
                 "App.tsx": APP,
                 "components/Chart.tsx": "export const Chart = () => null;\n",
                 "styles.css": "div { color: red; }\n",
-                "logo.png": "not part of the view",
+                "logo.psd": "not part of the view",
                 "node_modules/x/index.js": "ignored\n",
             },
             "broken_json": {"view.json": "{not json", "App.tsx": APP},
@@ -175,6 +175,40 @@ def test_view_actions_name_what_it_may_ask_the_page(tmp_path):
     assert "actions" not in json.loads((root / "views" / "board" / "view.json").read_text())  # none: left out
     with pytest.raises(ValueError, match="`actions` must be"):
         ws.write_view_manifest("board", {"actions": "share"})
+
+
+def test_view_card_names_a_picture_and_an_edit_keeps_it(tmp_path):
+    """`card` names the picture a link to the published view shows. It stays through what the
+    workbench and the agent save, and so does `publish`, which the agent's tool does not take."""
+    root = project(tmp_path, {
+        "board": {"view.json": manifest(card="img/card.png", publish={"out": "dist"}), "App.tsx": APP},
+        "bad": {"view.json": manifest(card="../card.png"), "App.tsx": APP},
+        "plain": {"view.json": manifest(), "App.tsx": APP},
+    })
+    on_disk = lambda: json.loads((root / "views" / "board" / "view.json").read_text())  # noqa: E731
+    agent = Agent(Workspace(root))
+    ws = agent.ws
+    assert ws.graph.views["bad"].parse_error.startswith("`card` must be the path of a picture in the view")
+    assert ws.graph.views["plain"].card is None
+    board = ws.view_info("board")
+    assert board["card"] == "img/card.png" and board["state"] != "error"  # a missing picture stops only a publish
+
+    read = ws.read_view("board")["manifest"]
+    ws.write_view_manifest("board", {**read, "title": "Edited"})
+    assert on_disk()["card"] == "img/card.png" and on_disk()["publish"] == {"out": "dist"}
+    assert call(agent, "write_view", {"name": "board", "title": "By the agent", "reads": ["prices"]})[0]
+    assert on_disk() == {
+        "title": "By the agent", "description": "", "runtime": "react", "entry": "App.tsx", "reads": ["prices"],
+        "card": "img/card.png", "publish": {"out": "dist"},
+    }
+    assert call(agent, "write_view", {"name": "board", "reads": ["prices"], "card": "card.jpg"})[0]
+    assert on_disk()["card"] == "card.jpg"
+    ok, text, _ = call(agent, "write_view", {"name": "board", "card": "card.svg"})
+    assert not ok and "`card` must be" in text and on_disk()["card"] == "card.jpg"
+    assert call(agent, "write_view", {"name": "board", "reads": ["prices"], "card": ""})[0]
+    assert "card" not in on_disk() and on_disk()["publish"] == {"out": "dist"}
+    ws.write_view_manifest("board", {"reads": ["prices"]})
+    assert not {"card", "publish"} & set(on_disk())  # none: left out
 
 
 def test_views_do_not_ship_to_executors(tmp_path):

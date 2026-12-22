@@ -1053,10 +1053,13 @@ export const api = {
   /** Rename the project (its display name; empty: its id). */
   rename: (name: string) => req<Project>("PATCH", "/api/project", { name }),
   view: (name: string) => req<ViewSources>("GET", `/api/views/${name}`),
-  /** Write one file of a view (`App.tsx`, `components/Chart.tsx`, `view.json`); answers the view as listed. */
+  /** Write one file of a view (`App.tsx`, `components/Chart.tsx`, `view.json`; a picture or font from its data: URL); answers the view as listed. */
   saveViewFile: (name: string, path: string, source: string) =>
     req<ProjectView>("PUT", `/api/views/${name}/files/${path.split("/").map(encodeURIComponent).join("/")}`, { source }),
-  /** The text of one file of a view; `path` is relative to the view's folder. */
+  /** Delete one file of a view; its saved versions stay in the history. */
+  deleteViewFile: (name: string, path: string) =>
+    req<ProjectView>("DELETE", `/api/views/${name}/files/${path.split("/").map(encodeURIComponent).join("/")}`),
+  /** The text of one file of a view (a picture's or font's data: URL); `path` is relative to the view's folder. */
   viewFile: async (name: string, path: string) =>
     (await req<{ source: string }>("GET", `/api/views/${name}/files/${path.split("/").map(encodeURIComponent).join("/")}`)).source,
   viewData,
@@ -1248,7 +1251,7 @@ export const api = {
     req<EnvState>("POST", `/api/env/changes/${encodeURIComponent(name)}`, { value }),
   /** Turn down a proposed change (the agent's request_env). */
   declineEnvChange: (name: string) => req<EnvState>("DELETE", `/api/env/changes/${encodeURIComponent(name)}`),
-  catalogs: () => req<{ catalogs: DataCatalog[] }>("GET", "/api/catalogs"),
+  catalogs: () => req<CatalogList>("GET", "/api/catalogs"),
   browseCatalog: (id: string, opts?: { schema?: string; table?: string; limit?: number }) => {
     const q = new URLSearchParams();
     if (opts?.schema) q.set("schema", opts.schema);
@@ -1258,9 +1261,22 @@ export const api = {
     return req<CatalogBrowseResult>("GET", `/api/catalogs/${encodeURIComponent(id)}/browse${qs ? `?${qs}` : ""}`);
   },
   installCatalog: (body: { manifest: Record<string, unknown> }) =>
-    req<{ installed: DataCatalog; catalogs: DataCatalog[] }>("POST", "/api/catalogs/install", body),
-  removeCatalog: (id: string) => req<{ catalogs: DataCatalog[] }>("DELETE", `/api/catalogs/${encodeURIComponent(id)}`),
+    req<CatalogList & { installed: DataCatalog }>("POST", "/api/catalogs/install", body),
+  removeCatalog: (id: string) => req<CatalogList>("DELETE", `/api/catalogs/${encodeURIComponent(id)}`),
 };
+
+/** A file in the project's `catalogs/` that is not a valid manifest, and why. */
+export interface InvalidCatalog {
+  file: string;
+  /** The catalog it means to define; the file's name when that cannot be read. */
+  id: string;
+  error: string;
+}
+
+export interface CatalogList {
+  catalogs: DataCatalog[];
+  invalid: InvalidCatalog[];
+}
 
 export interface CatalogBrowseResult {
   catalog: string;

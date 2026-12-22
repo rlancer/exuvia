@@ -405,6 +405,9 @@ def test_nyc_taxi_example_project_structure():
         views = {v["name"]: v for v in proj["views"]}
         assert "taxi_map" in views
         assert set(views["taxi_map"]["reads"]) == {"zone_stats", "hourly_borough", "top_corridors"}
+        assert "drawn_by_cabs" in views
+        assert set(views["drawn_by_cabs"]["reads"]) == {"city_print", "friday_hours", "ride_counts", "busiest_corners", "friday_pack", "latest_pack"}
+        assert set(views["drawn_by_cabs"]["reads"]) <= node_names
 
 
 def test_public_s3_manifest_has_climate_and_world_countries():
@@ -446,6 +449,10 @@ def test_climate_warming_example_project_structure():
             "country_warming",
             "warming_stripes",
             "latitude_profile",
+            "planet_grid",
+            "planet_monthly",
+            "planet_frames",
+            "station_decades",
         }
         assert expected <= set(nodes)
         assert nodes["ghcn_monthly"]["partition_by"] == "decade"
@@ -456,5 +463,13 @@ def test_climate_warming_example_project_structure():
             "station_trends",
             "warming_stripes",
             "latitude_profile",
+        }
+        assert views["living_planet"]["parse_error"] is None
+        assert set(views["living_planet"]["reads"]) == {
+            "planet_frames",
+            "planet_monthly",
+            "station_trends",
+            "station_decades",
+            "country_warming",
         }
 

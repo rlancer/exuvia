@@ -410,6 +410,7 @@ def test_a_picture_with_an_api_token_takes_a_pass_not_the_token(browser, tmp_pat
         assert len(sent) == 1, log
         [m] = sent
         _, html, _ = parts(m["msg"])
+        assert "no picture" not in log, log  # first: it says why there is none (#672)
         [png] = [p.get_content() for p in m["msg"].walk() if p.get_content_type() == "image/png"]
         w, h = size(png)
         assert w == 2 * mail.CONTENT_WIDTH and h >= 2 * 140  # both reads answered
@@ -418,7 +419,6 @@ def test_a_picture_with_an_api_token_takes_a_pass_not_the_token(browser, tmp_pat
         assert list(made) == ["X-Exuvia-Render"]
         token = made["X-Exuvia-Render"]
         email = m["msg"].as_string()
-        assert "no picture" not in log
         for secret_text in (secret, token):
             assert secret_text not in log and secret_text not in email
         # Revoked once the picture was taken.
@@ -426,6 +426,201 @@ def test_a_picture_with_an_api_token_takes_a_pass_not_the_token(browser, tmp_pat
     finally:
         server.should_exit = True
         thread.join(10)
+
+
+# Views of a project whose `level` is one row, v = 7. BOX: 280 px tall, drawn from what was read.
+BOX = "<div style={{height: Number(rows(DATA)[0].v) * 40, background: 'black'}} />"
+READING = {
+    # Reads twice and draws nothing until both answered.
+    "blank": 'const t = useTable("level"); const q = useQuery("select v from level");\n'
+             "  return t.data && q.data ? " + BOX.replace("DATA", "q.data") + " : null;",
+    # Says that it is loading: a picture of that raises nothing.
+    "loading": 'const t = useTable("level");\n'
+               "  return t.data ? " + BOX.replace("DATA", "t.data") + " : <p>Loading</p>;",
+    # A second read, asked for by what the first one draws.
+    "chained": 'const t = useTable("level");\n  return t.data ? <Then /> : <p>Loading</p>;',
+    # Draws nothing, and reads nothing, until a second after it rendered.
+    "late": "const [on, setOn] = useState(false);\n"
+            "  useEffect(() => { setTimeout(() => setOn(true), 1000); }, []);\n  return on ? <Then /> : null;",
+    # Asks for the same thing for ever, faster than the page goes quiet, and once a frame for its cached table.
+    "polling": "const [n, setN] = useState(0); const [t, setT] = useState<Table | null>(null);\n"
+               '  useEffect(() => { table("level").then((x) => { setT(x); setTimeout(() => setN(n + 1), 16); }); }, [n]);\n'
+               "  return t ? " + BOX.replace("DATA", "t") + " : null;",
+    # Never the same question twice, so none can be told from one the view waits for.
+    "restless": "const [n, setN] = useState(0); const [t, setT] = useState<Table | null>(null);\n"
+                "  useEffect(() => { doc(`none-${n}`).catch(() => setTimeout(() => setN(n + 1), 16)); }, [n]);\n"
+                '  useEffect(() => { table("level").then(setT); }, []);\n'
+                "  return t ? " + BOX.replace("DATA", "t") + " : null;",
+    "plain": "return <div style={{height: 280}}>plain</div>;",
+    "nothing": "return null;",
+}
+APP = """import { useEffect, useState } from "react";
+import { doc, rows, table, useQuery, useTable, type Table } from "exuvia";
+function Then() {
+  const q = useQuery("select v from level");
+  return q.data ? """ + BOX.replace("DATA", "q.data") + """ : <p>Loading</p>;
+}
+export default function App() {
+  %s
+}
+"""
+# Holds the page back around each read of a view, by HOLD ms: before its
+# request leaves, after its answer is in, or both, as a page short of CPU does.
+# No request is in flight meanwhile.
+HELD = """(() => {
+  const real = window.fetch, HOLD = %d, WHEN = %r;
+  const wait = () => new Promise((r) => setTimeout(r, HOLD));
+  window.fetch = async (...a) => {
+    if (!/\\/views\\/[^/]+\\/(data|query)/.test(String(a[0]?.url ?? a[0]))) return real(...a);
+    if (WHEN !== "after") await wait();
+    const r = await real(...a);
+    const body = await r.arrayBuffer();
+    if (WHEN !== "before") await wait();
+    return new Response(body, { status: r.status, headers: r.headers });
+  };
+})()"""
+
+
+@pytest.fixture(scope="module")
+def reading(tmp_path_factory):
+    """A server with the views of READING: ``(shot, answer)``. ``shot(view)``
+    is the size of its picture, in CSS pixels, and how long it took; while
+    ``answer`` is not set, a view's reads are not answered."""
+    import asyncio
+    import json
+    import socket
+    import time
+
+    import httpx
+    import uvicorn
+
+    from exuvia.server import create_app
+    from tests.test_node_email import project
+
+    names = ("EXUVIA_AUTH", "EXUVIA_API_TOKEN", "EXUVIA_BROWSER_AUTH", "EXUVIA_DB", "EXUVIA_PUBLIC_URL")
+    with pytest.MonkeyPatch.context() as mp:
+        for name in names:
+            mp.delenv(name, raising=False)
+        root = project(tmp_path_factory.mktemp("reading") / "p")
+        for name, body in READING.items():
+            folder = root / "views" / name
+            folder.mkdir()
+            (folder / "view.json").write_text(json.dumps({"title": name, "reads": ["level"]}), encoding="utf-8")
+            (folder / "App.tsx").write_text(APP % body, encoding="utf-8")
+        app = create_app(root)
+        answer = threading.Event()
+        answer.set()
+
+        async def served(scope, receive, send):
+            if scope["type"] == "http" and re.search(r"/views/[^/]+/(data|query)", scope["path"]):
+                while not answer.is_set():
+                    await asyncio.sleep(0.01)
+            await app(scope, receive, send)
+
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        base = f"http://127.0.0.1:{port}"
+        server = uvicorn.Server(uvicorn.Config(served, host="127.0.0.1", port=port, log_level="warning"))
+        thread = threading.Thread(target=server.run, daemon=True)
+        thread.start()
+        try:
+            deadline = time.monotonic() + 30
+            while not server.started and time.monotonic() < deadline:
+                time.sleep(0.05)
+            r = httpx.post(f"{base}/api/nodes/level/run", json={"wait": 120}, timeout=150)
+            assert r.status_code == 200, r.text
+
+            def shot(view: str, **kw) -> tuple[tuple[int, int], float]:
+                began = time.monotonic()
+                png = render.render_view(mail.view_link(f"{base}/", view, {}), {}, 400, scale=1, **kw)
+                return size(png), time.monotonic() - began
+
+            yield shot, answer
+        finally:
+            server.should_exit = True
+            thread.join(10)
+
+
+@pytest.fixture
+def held(monkeypatch):
+    """``held(ms, when)``: every page the renderer opens from then on runs HELD."""
+    opened = render._Page.__init__
+
+    def hold(ms: int, when: str) -> None:
+        def init(self, *a, **kw):
+            opened(self, *a, **kw)
+            self.cmd("Page.addScriptToEvaluateOnNewDocument", {"source": HELD % (ms, when)})
+
+        monkeypatch.setattr(render._Page, "__init__", init)
+
+    return hold
+
+
+built = pytest.mark.skipif(not UI.exists(), reason="the UI is not built (python scripts/dev.py ui-build)")
+
+
+@built
+@pytest.mark.parametrize("view", ["blank", "loading", "chained"])
+@pytest.mark.parametrize("when", ["before", "after"])
+def test_a_picture_waits_for_what_the_view_reads(browser, reading, held, view, when):
+    """#672: a page slow to ask, or slow to hand the answer to the view and
+    draw it, has no request in flight meanwhile, for longer than SETTLE. The
+    picture is of the data all the same: not refused as empty, nor of the
+    view's loading state."""
+    shot, _ = reading
+    held(int(render.SETTLE * 1000) + 300, when)
+    assert shot(view)[0] == (400, 280)
+
+
+@built
+def test_a_view_has_its_time_to_draw_a_late_answer(browser, reading, held, monkeypatch):
+    """#672: an answer that lands when the page has asked for nothing new for
+    a while, and is drawn a moment later."""
+    shot, answer = reading
+    held(400, "after")
+    settle = render._Page.settle
+    timers = []
+
+    def settling(self, *a):
+        if not timers:  # the page is looked at every SETTLE seconds at most: land just before the second time
+            timers.append(threading.Timer(2 * render.SETTLE - 0.15, answer.set))
+            timers[0].start()
+        settle(self, *a)
+
+    monkeypatch.setattr(render._Page, "settle", settling)
+    answer.clear()
+    try:
+        assert shot("blank")[0] == (400, 280)
+    finally:
+        answer.set()
+
+
+@built
+def test_a_view_that_starts_late_is_drawn(browser, reading):
+    shot, _ = reading
+    assert shot("late")[0] == (400, 280)
+    assert shot("late", height=300)[0] == (400, 300)
+
+
+@built
+@pytest.mark.parametrize("view", ["polling", "restless"])
+def test_a_view_that_never_stops_asking_gets_its_picture(browser, reading, view):
+    shot, _ = reading
+    took = shot(view)
+    assert took[0] == (400, 280)
+    assert took[1] < render.CALM + 8  # not PAGE_TIMEOUT
+
+
+@built
+def test_a_view_that_draws_nothing_is_refused_soon(browser, reading):
+    import time
+
+    shot, _ = reading
+    began = time.monotonic()
+    with pytest.raises(RuntimeError, match="the view drew nothing"):
+        shot("nothing")
+    assert time.monotonic() - began < render.EMPTY_WAIT + 8  # not PAGE_TIMEOUT
 
 
 def test_the_browser_address_forms():

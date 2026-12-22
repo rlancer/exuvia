@@ -280,6 +280,8 @@ export interface EdgeManifest {
   duckdb?: {
     bundleUrl?: string;
   };
+  /** The address it was published for (`--public-url`), kept for a data-only refresh. */
+  publicUrl?: string;
   generatedAt: string;
   chrome?: "minimal" | "none";
 }
@@ -425,6 +427,24 @@ function resolveAssetUrl(relPath: string): string {
   return relPath;
 }
 
+/** Milliseconds to wait before a file that did not come is asked for again. */
+const WAITS = [0, 2_000, 5_000, 10_000, 20_000];
+
+/** A file of the published view. Right after a deploy the page can be there before its files are, so one that
+ * is missing is asked for again, past the browser's cache: that may hold the "not found" of an earlier visit. */
+async function fetchFile(path: string): Promise<Response> {
+  for (let n = 0; ; n++) {
+    const last = n === WAITS.length;
+    try {
+      const res = await fetch(resolveAssetUrl(path), n ? { cache: "reload" } : undefined);
+      if (last || res.ok || (res.status < 500 && res.status !== 404 && res.status !== 429)) return res;
+    } catch (e) {
+      if (last) throw e;
+    }
+    await new Promise((resolve) => setTimeout(resolve, WAITS[n]));
+  }
+}
+
 function decodeBase64(b64: string): Uint8Array {
   const bin = atob(b64);
   const out = new Uint8Array(bin.length);
@@ -441,7 +461,7 @@ async function loadTableRef(cacheKey: string, ref: EdgeArtifactRef): Promise<Tab
         return new EdgeTable(ref.inline as ColumnarPayload);
       }
       if (!ref.path) throw new Error(`Missing artifact path for ${cacheKey}`);
-      const res = await fetch(resolveAssetUrl(ref.path));
+      const res = await fetchFile(ref.path);
       if (!res.ok) throw new Error(`Failed to fetch ${ref.path}: ${res.status} ${res.statusText}`);
       return new EdgeTable((await res.json()) as ColumnarPayload);
     }
@@ -451,7 +471,7 @@ async function loadTableRef(cacheKey: string, ref: EdgeArtifactRef): Promise<Tab
       }
       if (ref.inlineBase64) return arrowDecoder(decodeBase64(ref.inlineBase64));
       if (!ref.path) throw new Error(`Missing artifact path for ${cacheKey}`);
-      const res = await fetch(resolveAssetUrl(ref.path));
+      const res = await fetchFile(ref.path);
       if (!res.ok) throw new Error(`Failed to fetch ${ref.path}: ${res.status} ${res.statusText}`);
       return arrowDecoder(new Uint8Array(await res.arrayBuffer()));
     }
@@ -468,7 +488,7 @@ async function loadJsonRef<T>(cacheKey: string, ref: EdgeArtifactRef): Promise<T
   const promise = (async (): Promise<T> => {
     if (ref.inline !== undefined) return ref.inline as T;
     if (!ref.path) throw new Error(`Missing artifact path for ${cacheKey}`);
-    const res = await fetch(resolveAssetUrl(ref.path));
+    const res = await fetchFile(ref.path);
     if (!res.ok) throw new Error(`Failed to fetch ${ref.path}: ${res.status} ${res.statusText}`);
     return (await res.json()) as T;
   })();
@@ -569,7 +589,7 @@ export async function doc(name: string): Promise<DocText> {
   if ("text" in entry) return entry;
   const existing = docCache.get(name);
   if (existing) return existing;
-  const p = fetch(resolveAssetUrl(entry.path)).then(async (r) => {
+  const p = fetchFile(entry.path).then(async (r) => {
     if (!r.ok) throw new Error(`Failed to fetch document ${name}: ${r.status}`);
     return (await r.json()) as DocText;
   });

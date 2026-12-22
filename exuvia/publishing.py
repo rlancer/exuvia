@@ -121,11 +121,12 @@ class PublishMixin:
                 query_mode=str(cfg.get("query_mode") or "auto"),
                 origin_url=cfg.get("origin_url"),
                 duckdb_url=cfg.get("duckdb_url"),
+                public_url=cfg.get("public_url"),
                 table_format=str(cfg.get("format") or "auto"),
                 inline_limit=int(cfg["inline_limit"]) if "inline_limit" in cfg else DEFAULT_INLINE_LIMIT,
                 param_sets=cfg.get("param_sets"),
                 all_params=bool(cfg.get("all_params", False)),
-                chrome=str(cfg.get("chrome") or "minimal"),
+                chrome=cfg.get("chrome"),
             )
             if run_id:
                 self.store.append_log(  # type: ignore[attr-defined]

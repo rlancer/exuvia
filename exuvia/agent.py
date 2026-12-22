@@ -32,7 +32,9 @@ from .envvars import EnvError
 from .npm import NpmError
 from .npm import declared as npm_declared
 from .packages import PackagesError, agent_mode, missing_package
-from .project import NODE_NAME, NODE_SUFFIXES, README, VIEW_DIR, _hash, coerce_param, doc_path, doc_summary
+from .project import (
+    NODE_NAME, NODE_SUFFIXES, README, VIEW_DIR, _hash, asset_note, coerce_param, doc_path, doc_summary, is_asset,
+)
 from .report import log_tail, node_report
 from .locks import LOCKED_TOOLS
 from .workspace import VIEW_STEP_ACTIONS, Workspace, acting_as, check_view_steps
@@ -498,7 +500,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "description": (
             "Return one view's state, what a browser saw rendering it (rendered, or a compile or runtime error, "
             "and how many warnings and errors its console holds: read_view_log shows them), and the full source "
-            "of each of its files, view.json first."
+            "of each of its files, view.json first (a picture or font by its type and size)."
         ),
         "input_schema": {
             "type": "object",
@@ -541,6 +543,13 @@ TOOL_SPECS: list[dict[str, Any]] = [
                         '{"width": 560, "height": 360} in pixels; false unpins it'
                     ),
                 },
+                "card": {
+                    "type": "string",
+                    "description": (
+                        "the picture a link to the view shows in chat apps once it is published with `exuvia "
+                        "publish-view`: a .png or .jpg among the view's files, 1200x630. Kept when left out; \"\" for none"
+                    ),
+                },
             },
             "required": ["name"],
             "additionalProperties": False,
@@ -552,7 +561,9 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "handler": "_view_tool",
         "description": (
             "Create or overwrite one file of a view, e.g. `App.tsx` or `components/Chart.tsx` (paths are "
-            "relative to the view folder; .tsx .ts .jsx .js .css .json .html .md .svg, at most 512 KB). "
+            "relative to the view folder; .tsx .ts .jsx .js .css .json .html .md .svg, at most 512 KB). A picture, "
+            "font, sound or 3D model (.png .jpg .jpeg .webp .avif .gif .woff2 .mp3 .glb, at most 5 MB, and 20 MB "
+            "for the view's together) is written from its bytes as a base64 `data:` URL in `source`. "
             "`source` is the complete file: to change part of a file that is there, use edit_view_file. The "
             "result's `browser` says what an open workbench saw rendering this version: a compile or runtime "
             "error, with its message, file and line, is a broken view to fix before you say it is done. "
@@ -1615,9 +1626,9 @@ def rolling_vol(returns):
 - Finish with a short summary of what you changed and what the data shows — a few sentences, not a report. Describe findings factually; you are a research tool and do not give investment advice.
 
 ## Views
-- A view is custom UI over node outputs, kept apart from the pipeline: a folder `views/<name>/` holding a `view.json` manifest (`title`, `description`, `runtime` (only "react"), `entry` (default `App.tsx`), `reads`, `docs`, `actions`, `canvas`) and its source files. Create one with write_view, then write its files with write_view_file. Only write views when the user asks for one.
+- A view is custom UI over node outputs, kept apart from the pipeline: a folder `views/<name>/` holding a `view.json` manifest (`title`, `description`, `runtime` (only "react"), `entry` (default `App.tsx`), `reads`, `docs`, `actions`, `canvas`, `card`) and its source files. Create one with write_view, then write its files with write_view_file. Only write views when the user asks for one.
 - A view only reads: the outputs of the nodes in `reads` and nothing else, and it never runs anything by itself (opening it re-runs the `live` nodes it depends on; a button can ask an editor to confirm a run, `run()` below). Computation belongs in nodes: when a view needs data no node produces, add or change a node and list it in `reads`; make that node live when it should be current each time the view opens.
-- Views show in the Views mode of the UI, in a sandboxed iframe with no network access. The entry file's `export default` is a React component. Imports: the view's own files by relative path (`./Chart`, `./styles.css`, `./data.json`); `react` (19), `react-dom`, `apache-arrow`, `vega-embed` and `exuvia`, which every view has; and the npm packages in the project's `package.json`, {view_packages}. Add an npm package with add_view_packages rather than writing a chart or table library by hand; one that loads tiles, fonts or data from the network will not work. Vega-Lite: `import embed from "vega-embed"` (the default export), and give a chart with `width: "container"` an element that has a width of its own.
+- Views show in the Views mode of the UI, in a sandboxed iframe with no network access. The entry file's `export default` is a React component. Imports: the view's own files by relative path (`./Chart`, `./styles.css`, `./data.json`); its pictures, fonts, sounds and 3D models, as files in its folder: `import earth from "./earth.webp"` gives a URL (for `<img src>`, a WebGL texture, `fetch`), and `url("./jost.woff2")` works in its `.css`, so never paste base64 into a source file; `react` (19), `react-dom`, `apache-arrow`, `vega-embed` and `exuvia`, which every view has; and the npm packages in the project's `package.json`, {view_packages}. Add an npm package with add_view_packages rather than writing a chart or table library by hand; one that loads tiles, fonts or data from the network will not work. Vega-Lite: `import embed from "vega-embed"` (the default export), and give a chart with `width: "container"` an element that has a width of its own.
 - A view's code runs only in a browser, so check what you write before calling it done. `browser` in write_view_file's result (and read_view's, list_views') says whether an open workbench rendered it or hit a compile or runtime error (with file and line: fix it); "not rendered" means nothing is known, so say that rather than that it works. A view that rendered can still draw nothing: read its `console` and read_view_log (Vega warns there about a field it did not find or an encoding it dropped; a temporary `console.log` of your own shows there too). A control a person operates (a brush, a filter, a tab, a button, a sortable table) is untested until interact_view has tried it: a drag that leaves the signal empty, or a filter that sets off no query, is broken. Give elements you will reach a class or a `data-testid`. screenshot_view shows how it looks (an empty chart, overlapping labels, colors lost in dark mode, a phone's width). When there is no open workbench or no render browser, say what is untested and ask the user to look.
 - Data comes from `exuvia`: `useTable(node)` / `useJson(node)` (a read node's current output; `useTable("fit.coefs")` for one output of a node with several), `useQuery(sql)` (DuckDB over the read nodes only, `<node>__runs` for history), each `{data, error, loading}` and reloading when an output changes; `rows(table)` turns an Arrow table into plain objects (a date column becomes `"YYYY-MM-DD"` strings and a timestamp ISO strings, ready for a Vega-Lite `"temporal"` field; a 64-bit integer becomes a number within ±2^53 and a string of digits beyond it, a DECIMAL a number when that keeps its digits at its scale, else a string of digits); `useParams()` gives `[values, setParams, declared]` (setting parameters changes what is shown, it never runs nodes); `useDark()`; `useRefreshing(node?)` (true while a read node is being re-run, e.g. a live node refreshing as the view opened: show a small "updating" note rather than blanking the view); `download(node | {sql}, format)` saves a read node's output or a query's whole result as csv, xlsx, parquet or json. A link out of the view is `<Link to="doc:backtest">method</Link>` (also `node:<name>`, `view:<name>`), or `open("doc:backtest")` from code; a plain `<a href>` does nothing in the sandbox. `useDoc("backtest")` gives the Markdown (`{data: {name, title, text}, error, loading}`) of a document listed in the manifest's `docs`. Style with the page's CSS variables (`var(--text)`, `--muted`, `--line`, `--panel`, `--accent`, `--mono`), which follow light and dark mode.
 - `useSession()` says who is looking and where: `user` (`{id, name}`, null when nobody signed in), `role` (viewer, editor or owner), `link` (a share link let them in), `project` (`{id, name}`), `hub`, `surface` (workbench, app, canvas or timeline), `address` (the view as an app, with its parameters) and `actions` (`{copyLink, share, run}`: whether each would be done here now). Use it to show controls only to someone who can use them, never to hide data: a viewer can read every output anyway. The page does an action in its own UI, only if the manifest's `actions` lists it and only from a click (call it in an event handler, never as the view loads): `copyLink()` copies `address`; `share()` opens the Share dialog; `run(nodes?, {refresh?})` asks the person to confirm running read nodes (none given: those missing or stale; with `{refresh: true}`, declared targets and their required upstream sources even when fresh) for the parameters shown, resolving with `{outcome, started, requestId, params}` (`outcome`: `"started"`, `"declined"`, `"already_fresh"`, or `"already_running"`; follow `requestId` through `queued`, `running`, `succeeded`, `failed`, or `cancelled` with `useRun(requestId)`, `runStatus(id)`, `onRun(fn)`, or `waitForRun(id)`, which stay bound to the submitted `params` and expose batch counts in `progress` plus per-read-node application progress in `nodeProgress[node]`). Add an action only when the user wants that button, and show it only when `useSession().actions.<name>` is true.
@@ -1967,7 +1978,8 @@ class Agent:
         source = ws.code_source(args["hash"])
         if source is None:
             return False, f"no saved version {args['hash']}", {}
-        return True, source, {}
+        rev = ws.store.code_revision_of(args["hash"])
+        return True, _shown(rev["path"], source) if rev else source, {}
 
     def _tool_list_revisions(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
         ws = self.ws
@@ -2399,7 +2411,11 @@ class Agent:
             }
             for c in catalogs.workspace_catalogs(self.ws)
         ]
-        return True, json.dumps({"catalogs": rows}), {}
+        payload: dict[str, Any] = {"catalogs": rows}
+        invalid = catalogs.invalid_project_catalogs(self.ws.project.root)
+        if invalid:  # the project's manifests that are not valid, and why
+            payload["invalid"] = invalid
+        return True, json.dumps(payload), {}
 
     def _tool_describe_catalog(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
         from . import catalogs
@@ -2611,7 +2627,7 @@ class Agent:
                 return True, json.dumps([when(t) for t in tags]), {}
             if name == "read_tag":
                 if args.get("path"):
-                    return True, ws.tag_source(args["name"], args["path"]), {}
+                    return True, _shown(args["path"], ws.tag_source(args["name"], args["path"])), {}
                 tag = ws.code_tag(args["name"])
                 files = [{k: v for k, v in f.items() if k != "saved_at" and v is not None} for f in tag.pop("files")]
                 return True, json.dumps({**when(tag), "files": files}), {}
@@ -2708,12 +2724,19 @@ class Agent:
                 order = sorted(info["sources"], key=lambda f: (f["path"] != "view.json", f["path"]))
                 for f in order:
                     self._saw(("view", view, f["path"]), f["source"])
-                return True, "\n\n".join([head, *(f"--- {f['path']} ---\n{f['source']}" for f in order)]), extra
+                return True, "\n\n".join([head, *(f"--- {f['path']} ---\n{_shown(f['path'], f['source'])}" for f in order)]), extra
             if name == "delete_view":
                 return True, json.dumps(ws.delete_view(view)), {}
             if name == "write_view":
-                keys = ("title", "description", "reads", "docs", "actions", "entry", "runtime", "canvas")
+                keys = ("title", "description", "reads", "docs", "actions", "entry", "runtime", "canvas", "card")
                 manifest = {k: args[k] for k in keys if k in args}
+                # What only a published view uses stays when the call says nothing of it.
+                now = ws.graph.views.get(view)
+                if now and "card" not in args and now.card:
+                    manifest["card"] = now.card
+                if now and now.publish:
+                    manifest["publish"] = now.publish
+                manifest["card"] = manifest.get("card") or None
                 # A title is plain text: a model that escaped it as HTML (`Sign-ups &amp; Queue`) meant `&`.
                 for k in ("title", "description"):
                     if isinstance(manifest.get(k), str):
@@ -2734,6 +2757,8 @@ class Agent:
                     self._saw(key, ws.project.read_view_file(view, path))
             elif name == "edit_view_file":
                 path = args["path"]
+                if is_asset(path):
+                    return False, f"{path} is not text: write_view_file replaces it whole, from a data: URL", extra
                 with ws.editing():  # read and write under one hold
                     before = ws.project.read_view_file(view, path)
                     after, count, error = apply_edit(before, args)
@@ -3269,6 +3294,11 @@ def edit_diff(before: str, after: str, path: str) -> str:
 # and how long a view that rendered is watched for an error that comes later.
 VIEW_RENDER_WAIT = 15.0
 VIEW_SETTLE = 3.0
+
+
+def _shown(path: str, source: str) -> str:
+    """A code file for a model to read: its text, or what a picture or font is."""
+    return asset_note(path, source) if is_asset(path) else source
 
 
 def _browser_note(info: dict[str, Any]) -> str:

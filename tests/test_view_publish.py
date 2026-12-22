@@ -6,9 +6,11 @@ import asyncio
 import gzip
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -18,8 +20,9 @@ from fastapi.testclient import TestClient
 
 from exuvia.project import Project
 from exuvia.server import create_app
-from exuvia.view_publish import PublishViewError, analyze_view_sources, publish_view
+from exuvia.view_publish import PublishViewError, _read_card, analyze_view_sources, publish_view
 from exuvia.workspace import Workspace
+from tests.links import link_folder
 
 
 def _free_port() -> int:
@@ -274,7 +277,7 @@ def test_publish_view_arrow_format(tmp_path):
 
 def test_publish_view_data_only_and_post_run_hook(tmp_path):
     out = tmp_path / "published"
-    proj = _make_sample_project(tmp_path / "proj", publish_cfg={"out": str(out), "inline_limit": 512})
+    proj = _make_sample_project(tmp_path / "proj", publish_cfg={"out": str(out), "inline_limit": 512, "public_url": "https://example.com/hub"})
     _run_project(proj)
 
     res1 = publish_view(proj, "demo", out, inline_limit=512)
@@ -316,11 +319,290 @@ def items():
     assert sum2 == sum(i * 2 for i in range(60))
     html = (out / "index.html").read_text(encoding="utf-8")
     assert str(sum2) in html
+    assert _tags(out / "index.html")["og:url"] == "https://example.com/hub/"  # `public_url` in `publish`
 
     # Explicit --data-only CLI refresh also succeeds without touching JS.
     res2 = publish_view(proj, "demo", out, data_only=True, inline_limit=512)
     assert res2["data_only"] is True
     assert js_path.stat().st_mtime_ns == js_mtime_before
+
+
+
+# -- The card a link shows: og: and twitter: tags (#662) ----------------------
+
+
+JPEG = bytes.fromhex("ffd8ffe000104a46494600010100000100010000ffc0000b08027604b00101110000ffd9")  # a header: 1200x630
+
+
+def _bare_project(root: Path, **manifest) -> Path:
+    """A project whose view reads nothing, so nothing has to run."""
+    p = Project(root)
+    p.write_view_manifest("board", {"title": "Board", **manifest})
+    p.write_view_file("board", "App.tsx", "export default function App() { return <p>hi</p>; }\n")
+    return root
+
+
+def _tags(index: Path) -> dict[str, str]:
+    """The page's title, canonical address and named tags, as a browser reads them."""
+    from html.parser import HTMLParser
+
+    found: dict[str, str] = {}
+
+    class Head(HTMLParser):
+        in_title = False
+
+        def handle_starttag(self, tag, attrs):
+            a = dict(attrs)
+            self.in_title = tag == "title"
+            name = a.get("property") or a.get("name") if tag == "meta" else a.get("rel") if tag == "link" else None
+            if name:
+                assert name not in found or name in ("icon", "preload"), f"{name} twice"
+                found[name] = a.get("content") or a.get("href") or ""
+
+        def handle_data(self, data):
+            if self.in_title:
+                found["title"] = data
+                self.in_title = False
+
+    Head().feed(index.read_text(encoding="utf-8"))
+    return found
+
+
+def _cards(out: Path) -> list[str]:
+    return sorted(p.name for p in (out / "assets").glob("card.*"))
+
+
+def test_a_published_page_has_a_card_with_its_title_and_description(tmp_path):
+    root = _bare_project(tmp_path / "p", title='Q&A "live" <b>', description="Bids & asks,\n\"now\" </head>")
+    res = publish_view(root, "board", tmp_path / "out")
+    tags = _tags(tmp_path / "out" / "index.html")
+    assert tags["title"] == tags["og:title"] == 'Q&A "live" <b>'
+    assert tags["description"] == tags["og:description"] == 'Bids & asks,\n"now" </head>'
+    assert tags["og:type"] == "website" and tags["twitter:card"] == "summary"
+    # Without the page's address, nothing that needs it.
+    assert not {"og:url", "og:image", "canonical"} & set(tags)
+    assert res["card"] is None and res["public_url"] is None and res["warnings"] == []
+
+    publish_view(_bare_project(tmp_path / "plain"), "board", tmp_path / "plain-out")
+    tags = _tags(tmp_path / "plain-out" / "index.html")
+    assert tags["og:title"] == "Board" and "og:description" not in tags and "description" not in tags
+
+
+def test_a_card_picture_is_copied_and_named_by_its_whole_address(tmp_path):
+    from tests.test_view_assets import png
+
+    root, out = _bare_project(tmp_path / "p", card="img/card.png"), tmp_path / "out"
+    img = root / "views" / "board" / "img"
+    img.mkdir()
+    (img / "card.png").write_bytes(png(1200, 630))
+    for given in ("https://example.com/demos/a%20b", " https://example.com/demos/a b/ ", "https://example.com/demos/a b/index.html"):
+        res = publish_view(root, "board", out, public_url=given)
+        assert res["public_url"] == "https://example.com/demos/a%20b/"
+    (name,) = _cards(out)
+    assert (out / "assets" / name).read_bytes() == png(1200, 630)
+    tags = _tags(out / "index.html")
+    assert tags["og:image"] == f"https://example.com/demos/a%20b/assets/{name}" == res["card"]["url"]
+    assert (tags["og:image:type"], tags["og:image:width"], tags["og:image:height"]) == ("image/png", "1200", "630")
+    assert tags["og:image:alt"] == "Board" and tags["twitter:card"] == "summary_large_image"
+    assert tags["og:url"] == tags["canonical"] == "https://example.com/demos/a%20b/"
+    assert res["warnings"] == []
+
+    # Another picture takes its place, served as what it is and not as what it is called.
+    (img / "card.png").write_bytes(JPEG)
+    res = publish_view(root, "board", out, public_url="http://localhost:8080")
+    (now,) = _cards(out)
+    assert now != name and now.endswith(".jpg") and (out / "assets" / now).read_bytes() == JPEG
+    tags = _tags(out / "index.html")
+    assert tags["og:image"] == f"http://localhost:8080/assets/{now}" and tags["og:image:type"] == "image/jpeg"
+    assert (tags["og:image:width"], tags["og:image:height"]) == ("1200", "630")
+
+    # A view that no longer names one leaves none behind.
+    Project(root).write_view_manifest("board", {"title": "Board"})
+    publish_view(root, "board", out, public_url="http://localhost:8080")
+    assert _cards(out) == [] and "og:image" not in _tags(out / "index.html")
+
+
+def test_the_views_own_picture_called_card_is_left_alone(tmp_path):
+    from tests.test_view_assets import png
+
+    root, out = _bare_project(tmp_path / "p", card="card.png"), tmp_path / "out"
+    p = Project(root)
+    (root / "views" / "board" / "card.png").write_bytes(png(1200, 630))
+    p.write_view_file("board", "App.tsx", 'import c from "./card.png";\nexport default function App() { return <img src={c} />; }\n')
+    for data_only in (False, False, True):
+        res = publish_view(root, "board", out, public_url="https://example.com", data_only=data_only)
+        imported = [n for n in _cards(out) if n != Path(res["card"]["file"]).name]
+        assert len(_cards(out)) == 2 and len(imported) == 1
+        assert imported[0] in next((out / "assets").glob("app.*.js")).read_text(encoding="utf-8")
+
+
+def test_a_card_without_the_public_address_says_which_flag_it_needs(tmp_path):
+    from tests.test_view_assets import png
+
+    root, out = _bare_project(tmp_path / "p", card="card.png"), tmp_path / "out"
+    (root / "views" / "board" / "card.png").write_bytes(png(1200, 630))
+    cmd = [sys.executable, "-m", "exuvia", "publish-view", str(root), "board", "--out", str(out)]
+    said = subprocess.run(cmd, capture_output=True, text=True, check=True)
+    assert "views/board/card.png" in said.stderr and "--public-url" in said.stderr
+    assert "og:image" not in _tags(out / "index.html") and len(_cards(out)) == 1
+    res = json.loads(subprocess.run([*cmd, "--json"], capture_output=True, text=True, check=True).stdout)
+    assert "--public-url" in res["warnings"][0] and res["card"]["url"] is None
+    said = subprocess.run([*cmd, "--public-url", "https://example.com/x"], capture_output=True, text=True, check=True)
+    assert said.stderr == "" and "og:image" in _tags(out / "index.html")
+
+
+@pytest.mark.parametrize("url", [
+    "example.com/app", "ftp://example.com/", "https://", "/demos/app/", "https://me:secret@example.com/",
+    "https://example.com/?a=1", "https://example.com/#top", "https://example.com:port/", 'https://exam"ple.com/',
+])
+def test_a_public_url_that_is_not_a_web_address_is_refused(tmp_path, url):
+    root = _bare_project(tmp_path / "p")
+    with pytest.raises(PublishViewError, match="--public-url"):
+        publish_view(root, "board", tmp_path / "out", public_url=url)
+    assert not (tmp_path / "out").exists()
+
+
+def test_a_card_that_is_no_picture_stops_the_publish_and_is_named(tmp_path):
+    from tests.test_view_assets import png
+
+    root, out = _bare_project(tmp_path / "p", card="card.png"), tmp_path / "out"
+    file = root / "views" / "board" / "card.png"
+
+    def refused(match: str) -> None:
+        with pytest.raises(PublishViewError, match=match):
+            publish_view(root, "board", out, public_url="https://example.com")
+        assert not out.exists()
+
+    refused(r"views/board/card\.png does not exist")
+    for data in (b"", b"GIF89a\x01\x00\x01\x00", b"<svg/>", png()[:20], JPEG[:4], JPEG[:22], JPEG[:20] + b"\xff\xc0\x00"):
+        file.write_bytes(data)
+        refused(r"views/board/card\.png .*is not a PNG or JPEG")
+    file.write_bytes(png() + b"\0" * 5 * 1024 * 1024)
+    refused(r"card\.png is 5\.?\d* MB")
+    # One that some sites would not show is published, and said.
+    file.write_bytes(png(1200, 630) + b"\0" * 700_000)
+    (warning,) = publish_view(root, "board", out, public_url="https://example.com")["warnings"]
+    assert "views/board/card.png" in warning and "WhatsApp" in warning
+
+
+def test_a_card_cannot_name_a_file_outside_the_view(tmp_path):
+    from tests.test_view_assets import png
+
+    root = _bare_project(tmp_path / "p")
+    p = Project(root)
+    for bad in ("../card.png", "/etc/card.png", "C:/card.png", "a\\b.png", "card.svg", "card.webp", "card.gif", "card", "", 3, ["card.png"]):
+        with pytest.raises(ValueError, match="`card` must be"):
+            p.write_view_manifest("board", {"card": bad})
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "elsewhere" / "card.png").write_bytes(png(1200, 630))
+    p.write_view_manifest("board", {"card": "img/card.png"})
+    link_folder(root / "views" / "board" / "img", tmp_path / "elsewhere")
+    with pytest.raises(PublishViewError, match="outside"):
+        publish_view(root, "board", tmp_path / "out", public_url="https://example.com")
+    assert not (tmp_path / "out").exists()
+
+
+def test_data_only_keeps_what_the_bundle_was_published_with(tmp_path):
+    """Its JS was built for these: a refresh that said nothing of them turned the
+    floating pill back on, and a page that asks its origin into one that does not."""
+    proj = _make_sample_project(tmp_path / "proj")
+    _run_project(proj)
+    out = tmp_path / "out"
+    kept = ("chrome", "queryMode", "origin", "duckdb")
+
+    def published(**kw):
+        publish_view(proj, "demo", out, **kw)
+        manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+        return {k: manifest.get(k) for k in kept}
+
+    first = published(
+        chrome="none", query_mode="hybrid", origin_url="https://hub.example.com", duckdb_url="https://cdn.example.com/duckdb.mjs",
+    )
+    assert first == {
+        "chrome": "none", "queryMode": "hybrid", "origin": {"url": "https://hub.example.com", "view": "demo"},
+        "duckdb": {"bundleUrl": "https://cdn.example.com/duckdb.mjs"},
+    }
+    assert published(data_only=True) == first
+    assert published(data_only=True, chrome="minimal", origin_url="https://b.example.com") == {
+        **first, "chrome": "minimal", "origin": {"url": "https://b.example.com", "view": "demo"},
+    }
+    # A full publish starts afresh.
+    assert published()["chrome"] == "minimal"
+
+
+def test_data_only_keeps_the_address_and_brings_the_card_up_to_date(tmp_path):
+    from tests.test_view_assets import png
+
+    root, out = _bare_project(tmp_path / "p", card="card.png"), tmp_path / "out"
+    file = root / "views" / "board" / "card.png"
+    file.write_bytes(png(1200, 630))
+    publish_view(root, "board", out, public_url="https://example.com/a/")
+    before = _tags(out / "index.html")
+    res = publish_view(root, "board", out, data_only=True)
+    assert _tags(out / "index.html") == before and res["public_url"] == "https://example.com/a/" and res["warnings"] == []
+
+    file.write_bytes(png(1000, 500))
+    Project(root).write_view_manifest("board", {"title": "New", "card": "card.png"})
+    publish_view(root, "board", out, data_only=True)
+    tags, (name,) = _tags(out / "index.html"), _cards(out)
+    assert tags["og:image"] == f"https://example.com/a/assets/{name}" and tags["og:image:width"] == "1000"
+    assert tags["title"] == tags["og:title"] == "New"
+    publish_view(root, "board", out, data_only=True, public_url="https://example.com/b")
+    assert _tags(out / "index.html")["og:image"] == f"https://example.com/b/assets/{name}"
+
+    # A full publish is what its own flags say.
+    publish_view(root, "board", out)
+    assert "og:url" not in _tags(out / "index.html")
+
+    # A page from before these tags gets them, and nothing twice (_tags checks).
+    index = out / "index.html"
+    html = re.sub(r"<!--EXUVIA_ABOUT_START-->.*?<!--EXUVIA_ABOUT_END-->",
+                  '<title>Old &lt;1&gt;</title>\n<meta name="description" content="Old &quot;one&quot;">', index.read_text(encoding="utf-8"), flags=re.S)
+    index.write_text(html, encoding="utf-8")
+    publish_view(root, "board", out, data_only=True, public_url="https://example.com/b")
+    tags = _tags(index)
+    assert tags["title"] == "New" and "description" not in tags and tags["og:image"].endswith(name)
+
+
+def test_every_demo_on_the_site_has_a_card():
+    repo = Path(__file__).parent.parent
+    workflow = (repo / ".github" / "workflows" / "deploy-site.yml").read_text(encoding="utf-8").replace("\\\n", " ")
+    demos = re.findall(r'publish-view "\$RUNNER_TEMP/(\w+)" (\w+) +--out site/dist/(demos/[\w-]+)([^\n]*)', workflow)
+    assert len(demos) == workflow.count("exuvia publish-view ") == 4
+    for example, view, where, flags in demos:
+        # The production address, and only in the build that is given it.
+        assert f'${{SITE_URL:+--public-url "$SITE_URL/{where}/"}}' in flags
+        p = Project(repo / "examples" / example)
+        _data, card = _read_card(p, p.load().views[view])
+        assert (card["width"], card["height"]) == (1200, 630) and card["bytes"] < 400_000, (example, card)
+
+
+def test_the_node_server_serves_the_card_as_a_picture(tmp_path):
+    from tests.test_view_assets import png
+
+    root, out = _bare_project(tmp_path / "p", card="card.png"), tmp_path / "srv"
+    (root / "views" / "board" / "card.png").write_bytes(png(1200, 630))
+    port = _free_port()
+    res = publish_view(root, "board", out, server=True, public_url=f"http://127.0.0.1:{port}")
+    assert res["precompressed"] and _cards(out / "dist") == [Path(res["card"]["file"]).name]  # no .br or .gz of it
+    proc = subprocess.Popen(
+        [shutil.which("node") or "node", str(out / "server.mjs")], cwd=out, env={**os.environ, "PORT": str(port), "HOST": "127.0.0.1"},
+    )
+    try:
+        deadline = time.monotonic() + 20
+        while True:
+            try:
+                httpx.get(f"http://127.0.0.1:{port}/healthz", timeout=1.0)
+                break
+            except httpx.HTTPError:
+                assert time.monotonic() < deadline, "the server did not start"
+                time.sleep(0.05)
+        r = httpx.get(_tags(out / "dist" / "index.html")["og:image"], headers={"Accept-Encoding": "br, gzip"})
+        assert r.status_code == 200 and r.headers["content-type"] == "image/png" and "content-encoding" not in r.headers
+        assert "immutable" in r.headers["cache-control"] and r.content == png(1200, 630)
+    finally:
+        proc.terminate()
+        proc.wait(timeout=5)
 
 
 # -- Dynamic useQuery(sql) modes (#639) ---------------------------------------
@@ -460,7 +742,6 @@ def test_cli_publish_view_json_and_data_only(tmp_path):
     proj = _make_sample_project(tmp_path / "proj")
     _run_project(proj)
     out = tmp_path / "cli-out"
-    import sys
 
     r1 = subprocess.run(
         [sys.executable, "-m", "exuvia", "publish-view", str(proj), "demo", "--out", str(out), "--server", "--json"],
@@ -483,6 +764,60 @@ def test_cli_publish_view_json_and_data_only(tmp_path):
     assert info2["ok"] is True
     assert info2["data_only"] is True
     assert info2["js_file"] == info1["js_file"]
+
+
+@pytest.mark.parametrize("misses", [2, 99])
+def test_a_published_view_asks_again_for_a_file_that_is_not_there_yet(tmp_path, misses):
+    """Right after a deploy the page can be there before its files, and a host may let the browser keep the 404 (#685)."""
+    chrome_bin = os.environ.get("EXUVIA_TEST_CHROME")
+    if not chrome_bin or not Path(chrome_bin).is_file():
+        pytest.skip("EXUVIA_TEST_CHROME is not set")
+
+    import threading
+    from collections import Counter
+    from functools import partial
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+    proj = _make_sample_project(tmp_path / "proj")
+    _run_project(proj, {"region": "us"})
+    out = tmp_path / "out"
+    publish_view(proj, "demo", out, inline_limit=0, precompress=False)
+    asked: Counter[str] = Counter()
+
+    class Late(SimpleHTTPRequestHandler):
+        def do_GET(self):
+            if self.path.startswith("/data/"):
+                asked[self.path] += 1
+                if asked[self.path] <= misses:
+                    self.send_response(404)
+                    self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+            super().do_GET()
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(Late, directory=str(out)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        # Virtual time: the waits between two tries pass at once.
+        page = subprocess.run(
+            [chrome_bin, "--headless=new", "--no-sandbox", "--disable-gpu", f"--user-data-dir={tmp_path / 'chrome-profile'}",
+             "--virtual-time-budget=90000", "--dump-dom", f"http://127.0.0.1:{server.server_port}/"],
+            capture_output=True, text=True, encoding="utf-8", timeout=90,
+        ).stdout
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert asked
+    if misses == 2:
+        assert "rows=60 sum=1770 top=item_59" in page
+        assert set(asked.values()) == {3}
+    else:
+        assert "rows=60" not in page
+        assert max(asked.values()) == 6
 
 
 def test_publish_view_renders_in_chrome_and_origin_fallback(tmp_path, monkeypatch):
@@ -595,8 +930,8 @@ def test_publish_view_renders_in_chrome_and_origin_fallback(tmp_path, monkeypatc
 
                 # 2. Switch to exported EU parameter set via URL query param
                 await cdp("Page.navigate", {"url": f"http://127.0.0.1:{static_port}/?region=eu"})
-                txt_eu = await wait_text("document.getElementById('summary')?.textContent || ''", "sum=17700")
-                assert "rows=60" in txt_eu
+                txt_eu = await wait_text("document.getElementById('summary')?.textContent || ''", "rows=60 sum=17700")
+                assert "doc=Methodology" in txt_eu
                 assert not errors
 
                 # 3. Dynamic useQuery(sql) view hitting live origin GET /api/views/demo/query

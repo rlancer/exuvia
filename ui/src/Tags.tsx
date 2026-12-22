@@ -21,6 +21,8 @@ import { ago } from "./util";
 import { useAccess } from "./Access";
 import { IconPlus } from "./icons";
 import { AppDialog } from "./ui/AppDialog";
+import { isAsset } from "./views/assets";
+import { AssetPreview } from "./ui/AssetPreview";
 import { CodeEditor } from "./ui/CodeEditor";
 import { historyFrame, Note } from "./ui/historyFrame";
 import { restoreTarget } from "./revisions";
@@ -328,7 +330,15 @@ export function TagBrowser(props: {
               )}
             </div>
           )}
-          {sel && ready ? (
+          {sel && ready && isAsset(sel.path) ? (
+            <AssetPreview
+              key={`${name}:${sel.path}:${sel.hash}:${sel.current_hash}`}
+              path={sel.path}
+              source={(doc || original)!}
+              before={sel.status === "changed" ? original : undefined}
+              beforeLabel="At the tag"
+            />
+          ) : sel && ready ? (
             <CodeEditor
               key={`${name}:${sel.path}:${sel.hash}:${sel.current_hash}`}
               value={sel.status === "deleted" ? original : doc}
