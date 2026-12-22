@@ -22,8 +22,8 @@ The narration is ElevenLabs text to speech, the music its music endpoint
 API keys come from the network proxy this runs behind, which adds them to
 requests that carry a placeholder; without that proxy, ELEVENLABS_API_KEY
 and OPENROUTER_API_KEY in the environment are sent instead.
-EXUVIA_VIDEO_VOICE_ID picks the voice (default Matilda),
-EXUVIA_VIDEO_VOICE_MODEL the model (default eleven_v4).
+EXUVIA_VIDEO_VOICE_ID picks the voice (default the script's `voice_id`, or
+Matilda), EXUVIA_VIDEO_VOICE_MODEL the model (default eleven_v4).
 A help video (help/<name>/script.json, see help/tools/record.mjs) uses the
 same voice: --script names its script, its audio/ folder sits beside it, its
 captions go to out/help/<name>.srt (or wherever --captions says), and it has
@@ -75,7 +75,6 @@ ELEVENLABS_HEADERS = {
     "xi-api-key": os.environ.get("ELEVENLABS_API_KEY") or os.environ.get("ELEVEN_RAW_API_KEY") or "proxy-injected"
 }
 OPENROUTER_HEADERS = {"Authorization": f"Bearer {os.environ.get('OPENROUTER_API_KEY') or 'proxy-injected'}"}
-VOICE = os.environ.get("EXUVIA_VIDEO_VOICE_ID", "XrExE9yKIg1WjnnlVkGX")  # Matilda
 VOICE_MODEL = os.environ.get("EXUVIA_VIDEO_VOICE_MODEL", "eleven_v4")
 LYRIA = os.environ.get("EXUVIA_VIDEO_MUSIC_MODEL", "google/lyria-3-pro-preview")
 MUSIC_PROMPT = (
@@ -89,6 +88,7 @@ MUSIC_PROMPT = (
 )
 
 script = json.loads(SCRIPT.read_text(encoding="utf-8"))
+VOICE = os.environ.get("EXUVIA_VIDEO_VOICE_ID") or script.get("voice_id", "XrExE9yKIg1WjnnlVkGX")  # Matilda
 WANTS_MUSIC = script.get("music", True)
 if isinstance(WANTS_MUSIC, str):
     MUSIC_PROMPT = WANTS_MUSIC

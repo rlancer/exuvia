@@ -330,7 +330,7 @@ async function start() {
     $("#readings strong").textContent = Math.round(readings * ease(t, grid.start + 0.3, 5)).toLocaleString("en-US");
 
     // The globe, layer by layer, and the shader that draws it.
-    const third = globe.said + 7.4;
+    const third = globe.said + 7;
     const steps = [globe.start + 1.4, globe.start + 4.4, third, globe.end];
     [...$("#layers").children].forEach((p, i) => show(p as HTMLElement, during(t, steps[i], steps[i + 1], 0.45), `translateY(${(1 - ease(t, steps[i], 0.7)) * 24}px)`));
     show($("#layers"), 1);
