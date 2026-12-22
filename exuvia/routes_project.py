@@ -519,8 +519,12 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
     @r.get("/catalogs")
     def catalogs_list(ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         """Discovered data catalog plugins (bundled, package entry points, host,
-        and project-local ``catalogs/*.json``) with readiness status."""
-        return {"catalogs": catalogs.workspace_catalogs(ctx.ws)}
+        and project-local ``catalogs/*.json``) with readiness status, and
+        ``invalid``: the project's manifests that are not valid, and why."""
+        return {
+            "catalogs": catalogs.workspace_catalogs(ctx.ws),
+            "invalid": catalogs.invalid_project_catalogs(ctx.ws.project.root),
+        }
 
     @r.get("/catalogs/{cid}")
     def catalog_get(cid: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:

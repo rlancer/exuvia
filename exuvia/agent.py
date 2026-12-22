@@ -2404,7 +2404,11 @@ class Agent:
             }
             for c in catalogs.workspace_catalogs(self.ws)
         ]
-        return True, json.dumps({"catalogs": rows}), {}
+        payload: dict[str, Any] = {"catalogs": rows}
+        invalid = catalogs.invalid_project_catalogs(self.ws.project.root)
+        if invalid:  # the project's manifests that are not valid, and why
+            payload["invalid"] = invalid
+        return True, json.dumps(payload), {}
 
     def _tool_describe_catalog(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
         from . import catalogs

@@ -26,6 +26,9 @@ Discovery order (later entries override earlier ones of the same ``id``):
 2. Installed Python package entry points in group ``exuvia.catalogs``
 3. Host-configured JSON list in ``EXUVIA_CATALOGS``
 4. Project-local manifests in ``<project>/catalogs/*.json``
+
+A project manifest that is not valid is left out of the list, and says why when
+its id is used: it never gives way to an earlier catalog of the same ``id``.
 """
 
 from __future__ import annotations
@@ -851,6 +854,38 @@ def env_catalogs(environ: Mapping[str, str] | None = None) -> list[dict[str, Any
     return out
 
 
+class InvalidCatalog(ValueError):
+    """A project's manifest is not a valid catalog: names the file, and says why."""
+
+
+def _project_catalogs(project_root: Path | None) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+    """The manifests in ``<project>/catalogs/*.json``: the valid ones, and
+    ``{file, id, error}`` for each that is not."""
+    valid: list[dict[str, Any]] = []
+    invalid: list[dict[str, str]] = []
+    if project_root is None:
+        return valid, invalid
+    for path in sorted((Path(project_root) / PROJECT_CATALOGS_DIR).glob("*.json")):
+        cid = path.stem.strip().lower()
+        try:
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+            except (ValueError, RecursionError) as e:
+                raise ValueError(f"It is not JSON that can be read: {e}") from e
+            if isinstance(raw, dict) and _ID_RE.fullmatch(str(raw.get("id") or "").strip().lower()):
+                cid = _check_id(str(raw["id"]))
+            valid.append(validate_catalog(raw, source="project"))
+        except (OSError, ValueError) as e:
+            invalid.append({"file": f"{PROJECT_CATALOGS_DIR}/{path.name}", "id": cid, "error": str(e)})
+    return valid, invalid
+
+
+def invalid_project_catalogs(project_root: Path | None) -> list[dict[str, str]]:
+    """``{file, id, error}`` for each of the project's manifests that is not a
+    valid catalog. ``id`` is the file's name when the manifest's own cannot be read."""
+    return _project_catalogs(project_root)[1]
+
+
 def discover_catalogs(
     project_root: Path | None = None,
     *,
@@ -896,16 +931,8 @@ def discover_catalogs(
         pass
 
     # 4. Project-local manifests (`<project>/catalogs/*.json`)
-    if project_root is not None:
-        cat_dir = Path(project_root) / PROJECT_CATALOGS_DIR
-        if cat_dir.is_dir():
-            for path in sorted(cat_dir.glob("*.json")):
-                try:
-                    raw = json.loads(path.read_text(encoding="utf-8"))
-                    manifest = validate_catalog(raw, source="project")
-                    found[manifest["id"]] = manifest
-                except (OSError, ValueError):
-                    continue
+    for manifest in _project_catalogs(project_root)[0]:
+        found[manifest["id"]] = manifest
 
     return sorted(found.values(), key=lambda m: (m["name"].lower(), m["id"]))
 
@@ -916,11 +943,16 @@ def get_catalog(
     *,
     environ: Mapping[str, str] | None = None,
 ) -> dict[str, Any] | None:
+    """The catalog with this id, or None. Raises :class:`InvalidCatalog` when
+    the project means to define it and its manifest is not valid, rather than
+    quietly reading a bundled or host catalog of the same id instead."""
     clean = _check_id(cid)
-    for m in discover_catalogs(project_root, environ=environ):
-        if m["id"] == clean:
-            return m
-    return None
+    found = next((m for m in discover_catalogs(project_root, environ=environ) if m["id"] == clean), None)
+    if found is None or found["source"] != "project":
+        for bad in invalid_project_catalogs(project_root):
+            if bad["id"] == clean:
+                raise InvalidCatalog(f"{bad['file']} is not a valid data catalog. {bad['error']}")
+    return found
 
 
 def catalog_status(
@@ -976,6 +1008,8 @@ def load_connector(name: str, project_root: Path | None = None) -> attach.Connec
     """Resolve a catalog plugin ``name`` into a DuckDB :class:`attach.Connector`."""
     try:
         manifest = get_catalog(name, project_root)
+    except InvalidCatalog as e:
+        raise attach.AttachError(str(e)) from e
     except ValueError:
         return None
     if manifest is None:

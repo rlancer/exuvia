@@ -364,6 +364,86 @@ def test_csv_options_are_refused_on_other_formats(option: str) -> None:
         catalogs.validate_catalog(_csv_catalog("https://example.com/a", {option: "x"}, format="parquet"))
 
 
+def _manifest_file(root: Path, name: str, content: Any) -> None:
+    (root / "catalogs").mkdir(exist_ok=True)
+    text = content if isinstance(content, str) else json.dumps(content)
+    (root / "catalogs" / name).write_text(text, encoding="utf-8")
+
+
+BAD_OPTION = _csv_catalog("https://example.com/a.csv", {"escape": "x"})
+
+
+def test_an_invalid_project_catalog_says_so_when_a_node_attaches_it(tmp_path: Path) -> None:
+    # #669: the run blamed a missing connector module.
+    good = _csv_catalog("https://example.com/a.csv", {})
+    _manifest_file(tmp_path, "soccer.json", {**BAD_OPTION, "id": "soccer"})
+    _manifest_file(tmp_path, "torn.json", '{"id": "torn",')
+    _manifest_file(tmp_path, "deep.json", "[" * 200_000)
+    _manifest_file(tmp_path, "listed.json", "[]")
+    _manifest_file(tmp_path, "file_name.json", {**BAD_OPTION, "id": "other_id"})
+    _manifest_file(tmp_path, "bad_id.json", {**good, "id": "Not An Id"})
+    _manifest_file(tmp_path, "public_s3.json", {**BAD_OPTION, "id": "public_s3"})
+    _manifest_file(tmp_path, "zz_good.json", {**good, "id": "good"})
+
+    for source, file, why in (
+        ("soccer", "soccer.json", "unsupported reader option 'escape'"),
+        ("torn", "torn.json", "not JSON"),
+        ("deep", "deep.json", "not JSON"),
+        ("listed", "listed.json", "must be a JSON object"),
+        ("other_id", "file_name.json", "unsupported reader option 'escape'"),
+        ("bad_id", "bad_id.json", "Catalog ID must be"),
+        # It never gives way to the bundled catalog it meant to replace.
+        ("public_s3", "public_s3.json", "unsupported reader option 'escape'"),
+    ):
+        with pytest.raises(attach.AttachError) as e:
+            attach.load(source, project_root=tmp_path)
+        assert f"catalogs/{file} is not a valid data catalog" in str(e.value) and why in str(e.value)
+
+    # The others are still there, and an id nobody defines says that.
+    found = {c["id"]: c["source"] for c in catalogs.discover_catalogs(tmp_path)}
+    assert found["good"] == "project" and "huggingface" in found
+    assert isinstance(attach.load("good", project_root=tmp_path), catalogs.DeclarativeCatalogConnector)
+    for unknown in ("nobody", "file_name"):
+        with pytest.raises(attach.AttachError, match=f"no data catalog or connector named '{unknown}'"):
+            attach.load(unknown, project_root=tmp_path)
+
+    # A valid manifest of the same id in the project is the one used.
+    _manifest_file(tmp_path, "soccer_fixed.json", {**good, "id": "soccer"})
+    assert isinstance(attach.load("soccer", project_root=tmp_path), catalogs.DeclarativeCatalogConnector)
+
+
+def test_an_invalid_project_catalog_in_a_run_and_over_the_api(tmp_path: Path) -> None:
+    _manifest_file(tmp_path, "gcat.json", BAD_OPTION)
+    _manifest_file(tmp_path, "public_s3.json", {**BAD_OPTION, "id": "public_s3"})
+    (tmp_path / "nodes").mkdir()
+    (tmp_path / "nodes" / "sats.sql").write_text("-- attach: g = gcat\nselect * from g.satcat\n", encoding="utf-8")
+    why = "catalogs/gcat.json is not a valid data catalog. Table main.satcat: unsupported reader option 'escape'"
+    with TestClient(create_app(tmp_path)) as client:
+        run = client.post("/api/nodes/sats/run", json={"wait": 60}).json()
+        assert not run["ok"] and why in json.dumps(run), run
+
+        listed = client.get("/api/catalogs").json()
+        assert [(i["file"], i["id"]) for i in listed["invalid"]] == [
+            ("catalogs/gcat.json", "gcat"), ("catalogs/public_s3.json", "public_s3"),
+        ]
+        assert any(c["id"] == "huggingface" for c in listed["catalogs"])
+        for path in ("/api/catalogs/gcat", "/api/catalogs/gcat/browse"):
+            r = client.get(path)
+            assert r.status_code == 400 and why in r.json()["detail"], r.text
+        assert client.get("/api/catalogs/public_s3").status_code == 400
+        assert client.get("/api/catalogs/nobody").status_code == 404
+        tool = client.post("/api/tools/list_catalogs", json={}).json()
+        assert "catalogs/gcat.json" in json.dumps(tool)
+
+        # Installing a valid one, or removing the broken one, mends it.
+        fixed = _csv_catalog("https://example.com/a.csv", {"comment": "#"})
+        assert client.post("/api/catalogs/install", json={"manifest": fixed}).status_code == 200
+        assert client.get("/api/catalogs/gcat").json()["source"] == "project"
+        assert client.delete("/api/catalogs/public_s3").status_code == 200
+        assert client.get("/api/catalogs/public_s3").json()["source"] == "bundled"
+        assert client.get("/api/catalogs").json()["invalid"] == []
+
+
 @pytest.mark.parametrize("auth, signed", [("none", False), ("env", True)])
 def test_a_public_catalog_ignores_ambient_aws_credentials(
     tmp_path: Path, auth: str, signed: bool
