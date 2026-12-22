@@ -366,10 +366,12 @@ def cmd_publish_view(args: argparse.Namespace) -> None:
         return
     mode_tag = "data-only refresh" if res["data_only"] else "published"
     br_note = f", {res['cold_load_br_bytes'] / 1024:.1f} KiB Brotli" if res["cold_load_br_bytes"] is not None else ""
+    assets = res["assets"]
+    asset_note = f", {len(assets)} picture, font and other files {sum(a['bytes'] for a in assets) / 1024:.1f} KiB" if assets else ""
     print(
         f"{mode_tag} {res['view']} -> {res['out']} "
         f"(query_mode={res['query_mode']}, format={res['format']}, "
-        f"{res['cold_load_requests']} cold-load reqs, {res['cold_load_raw_bytes'] / 1024:.1f} KiB raw{br_note})"
+        f"{res['cold_load_requests']} cold-load reqs, {res['cold_load_raw_bytes'] / 1024:.1f} KiB raw{br_note}{asset_note})"
     )
     for w in res["warnings"]:
         print(f"warning: {w}", file=sys.stderr)

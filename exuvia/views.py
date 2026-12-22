@@ -16,7 +16,7 @@ from typing import Any
 
 from .npm import bare_imports
 from .outputs import output_parts
-from .project import VIEW_MANIFEST, View
+from .project import VIEW_MANIFEST, View, is_asset
 
 # A view's console as a browser reports it (Workspace.log_view): the levels
 # kept, how many entries of one frame, how long one may be, and how many
@@ -445,15 +445,16 @@ class ViewsMixin:
 
     def read_view(self, name: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         """A view, its parsed manifest (null when ``view.json`` is missing or
-        not JSON) and the source of every file. Raises KeyError / ValueError."""
+        not JSON) and the source of every file (a picture or font's is its
+        data: URL). Raises KeyError / ValueError."""
         self.project.view_dir(name)
         info = self.view_info(name, params)
         sources = []
         for rel in info["files"]:
             try:
                 sources.append({"path": rel, "source": self.project.read_view_file(name, rel)})
-            except (KeyError, OSError, UnicodeDecodeError):
-                continue  # removed or not text since the last reload
+            except (KeyError, OSError, ValueError):
+                continue  # removed, not text or an asset that is too big (the view's parse_error)
         text = next((f["source"] for f in sources if f["path"] == VIEW_MANIFEST), None)
         try:
             manifest = json.loads(text) if text is not None else None
@@ -471,6 +472,8 @@ class ViewsMixin:
             raise KeyError(name)
         sources: dict[str, str] = {}
         for rel in view.files:
+            if is_asset(rel):
+                continue
             try:
                 sources[rel] = self.project.read_view_file(name, rel)
             except (KeyError, OSError, UnicodeDecodeError):

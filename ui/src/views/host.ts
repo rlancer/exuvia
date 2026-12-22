@@ -87,8 +87,9 @@ function nonce(): string {
 /**
  * The iframe document: theme variables and a bootstrap script, nothing else.
  * The frame fetches nothing (a sandboxed frame's opaque origin would not be
- * allowed to reach a local server anyway): its CSP names no URL at all, so
- * a view cannot reach the API, the internet or anything else, and lets only
+ * allowed to reach a local server anyway): its CSP names no address, only
+ * bytes the frame already holds (data: and blob:, the view's own pictures,
+ * fonts, sounds and models), so a view cannot reach the API, the internet or anything else, and lets only
  * the bootstrap (by nonce) and code it evaluates (the runtime, then the
  * view's compiled files) run. `dark`: the page's theme, written on the root
  * so the frame's first paint is already in it (the runtime keeps it in step
@@ -100,8 +101,9 @@ export function frameDocument(dark = false, n = nonce()): string {
     `script-src 'nonce-${n}' 'unsafe-eval'`,
     "style-src 'unsafe-inline'",
     "img-src data: blob:",
-    "font-src data:",
-    "connect-src 'none'",
+    "font-src data: blob:",
+    "media-src data: blob:",
+    "connect-src data: blob:",
     "form-action 'none'",
     "base-uri 'none'",
   ].join("; ");

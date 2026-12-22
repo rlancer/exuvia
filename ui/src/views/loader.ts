@@ -7,6 +7,9 @@
  *    extension may be left out, and `./dir` finds `./dir/index.tsx`;
  *  - `.css` files (injected as a <style>), `.json` (the parsed value) and
  *    `.svg` (a data: URL string);
+ *  - its pictures, fonts, sounds and models (assets.ts), each a data: URL
+ *    string: how the server sends them. A `.css` file names one, or an
+ *    `.svg`, as `url("./jost.woff2")`;
  *  - the packages the runtime ships, by bare name (`BUILTINS` in runtime.tsx);
  *  - the npm packages in the project's package.json, by bare name: the page
  *    sends the modules each is made of (`PackageModules`, from
@@ -15,6 +18,7 @@
  *    their imports of the runtime's packages stay bare and get the same copy.
  */
 import { transform } from "sucrase";
+import { isAsset } from "./assets";
 import { NO_PACKAGES, type PackageModules } from "./protocol";
 
 const CODE = [".tsx", ".ts", ".jsx", ".js"];
@@ -96,6 +100,28 @@ export function resolveImport(from: string, spec: string, files: Record<string, 
   for (const ext of RESOLVE) if (has(base + ext)) return base + ext;
   for (const ext of CODE) if (has(`${base ? base + "/" : ""}index${ext}`)) return `${base ? base + "/" : ""}index${ext}`;
   return null;
+}
+
+const svgUrl = (source: string) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(source)}`;
+
+/** A CSS comment (left alone), or a `url()`: its quote and address, or its bare address. */
+const CSS_URL = /\/\*[\s\S]*?\*\/|url\(\s*(?:(["'])([\s\S]*?)\1|([^\s"')]+))\s*\)/gi;
+
+/** The CSS of view file `path` with each `url()` of a file of the view as its
+ * data: URL. Other addresses stay as they are; `onMissing` hears of a
+ * relative one that names no picture or font of the view. */
+export function inlineUrls(path: string, css: string, files: Record<string, string>, onMissing: (spec: string) => void): string {
+  return css.replace(CSS_URL, (whole: string, _quote: string | undefined, quoted: string | undefined, plain: string | undefined) => {
+    const spec = quoted ?? plain;
+    if (!spec || /^(?:[a-z][a-z0-9+.-]*:|\/|#)/i.test(spec)) return whole;
+    const [name] = spec.split(/[?#]/);
+    // As the bundler of a published view reads it: `jost.woff2` is `./jost.woff2`.
+    const file = resolveImport(path, name.startsWith(".") ? name : `./${name}`, files);
+    if (file && isAsset(file)) return `url("${files[file]}")`;
+    if (file?.endsWith(".svg")) return `url("${svgUrl(files[file])}")`;
+    onMissing(spec);
+    return whole;
+  });
 }
 
 export function isBare(spec: string): boolean {
@@ -199,7 +225,7 @@ export function createLoader({ files, builtins, onCss, packages = NO_PACKAGES }:
     const mod: Module = { exports: {} };
     cache.set(path, mod);
     if (path.endsWith(".css")) {
-      onCss(path, source);
+      onCss(path, pkg ? source : inlineUrls(path, source, files, (spec) => console.error(`url("${spec}") in ${path} names no picture or font of this view.`)));
       return mod.exports;
     }
     if (path.endsWith(".json")) {
@@ -211,7 +237,11 @@ export function createLoader({ files, builtins, onCss, packages = NO_PACKAGES }:
       return mod.exports;
     }
     if (path.endsWith(".svg")) {
-      mod.exports = { __esModule: true, default: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(source)}` };
+      mod.exports = { __esModule: true, default: svgUrl(source) };
+      return mod.exports;
+    }
+    if (!pkg && isAsset(path)) {
+      mod.exports = { __esModule: true, default: source };
       return mod.exports;
     }
     if (!pkg && !CODE.some((ext) => path.endsWith(ext))) throw new ViewError(`Cannot import ${path}.`, path);

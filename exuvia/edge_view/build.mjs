@@ -171,20 +171,27 @@ const result = await esbuild.build({
   },
   nodePaths: nodeModulesDirs,
   plugins: [exuviaPlugin],
+  // A view's pictures, fonts, sounds and models (VIEW_ASSETS in project.py) are
+  // files of their own under assets/, named by their content. The CSS is inlined
+  // in index.html, so its url()s and the script's are both relative to the page.
+  assetNames: "[name].[hash]",
+  publicPath: "./assets",
   loader: {
     ".svg": "dataurl",
-    ".png": "dataurl",
-    ".woff2": "dataurl",
+    ...Object.fromEntries((cfg.assetSuffixes || []).map((ext) => [ext, "file"])),
   },
 });
 
 let jsBytes = Buffer.alloc(0);
 let cssText = "";
+const assets = [];
 for (const out of result.outputFiles || []) {
   if (out.path.endsWith(".js")) {
     jsBytes = Buffer.from(out.contents);
   } else if (out.path.endsWith(".css")) {
     cssText += out.text;
+  } else {
+    assets.push({ name: path.basename(out.path), contents: out.contents });
   }
 }
 
@@ -192,12 +199,18 @@ const jsHash = crypto.createHash("sha256").update(jsBytes).digest("hex").slice(0
 const jsFileName = `app.${jsHash}.js`;
 const jsFullPath = path.join(outAssetsDir, jsFileName);
 
-// Clean older app.*.js bundles in assets dir so stale bundles don't accumulate on rebuild.
+// Clean older app.*.js bundles in assets dir so stale bundles don't accumulate on rebuild,
+// and the assets (named by this script: name.HASH.ext) the view no longer uses.
+const used = new Set(assets.map((a) => a.name));
+const named = (f) => /\.[0-9A-Z]{8}\.[^.]+$/.test(f) && (cfg.assetSuffixes || []).includes(path.extname(f));
 for (const existing of fs.readdirSync(outAssetsDir)) {
   if (/^app\.[0-9a-f]+\.js(\.(br|gz))?$/.test(existing) && existing !== jsFileName) {
     fs.unlinkSync(path.join(outAssetsDir, existing));
+  } else if (named(existing) && !used.has(existing)) {
+    fs.unlinkSync(path.join(outAssetsDir, existing));
   }
 }
+for (const a of assets) fs.writeFileSync(path.join(outAssetsDir, a.name), a.contents);
 fs.writeFileSync(jsFullPath, jsBytes);
 
 const inputs = Object.keys(result.metafile?.inputs || {});
@@ -208,6 +221,7 @@ console.log(
     cssText,
     cssBytes: Buffer.byteLength(cssText, "utf8"),
     inputsCount: inputs.length,
+    assets: assets.map((a) => ({ file: `assets/${a.name}`, bytes: a.contents.length })),
     bundledPackages: [...new Set(inputs.map((p) => {
       const m = p.match(/node_modules\/((?:@[^/]+\/)?[^/]+)/);
       return m ? m[1] : null;

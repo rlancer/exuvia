@@ -1465,9 +1465,12 @@ views/vol_board/
   wide, 180 to 1200 high). Without it the canvas shows the view as a small
   card under the nodes it reads (see [The canvas](#the-canvas-stages-views-and-activity)).
 - View names follow the node-name rule (snake_case). Files are text with one
-  of `.tsx .ts .jsx .js .css .json .html .md .svg`, at most 512 KB each, in
-  plain relative paths (up to 8 levels); other files in the folder are not
-  part of the view and `node_modules/` is ignored.
+  of `.tsx .ts .jsx .js .css .json .html .md .svg`, at most 512 KB each, or
+  a picture, font, sound or 3D model (`.png .jpg .jpeg .webp .avif .gif
+  .woff2 .mp3 .glb`), at most 5 MB each and 20 MB for the view's together,
+  in plain relative paths (up to 8 levels); other files in the folder are not
+  part of the view and `node_modules/` is ignored. A picture over the limit
+  is an error on the view that names the file.
 - Views are read **statically**, like nodes: a missing or broken `view.json`,
   an unknown key, a missing entry file or a `reads` entry naming a node that
   does not exist still lists the view, with a `parse_error`.
@@ -1596,7 +1599,11 @@ and edits them in place, with TypeScript, JSX, CSS and JSON highlighting.
 Ctrl+S (⌘S on a Mac) or **Save** writes the open file
 (`PUT /api/views/{name}/files/{path}`), which versions it like any other edit
 and rebuilds the view; compile errors from the new version show up under the
-editor. Unsaved edits are kept per
+editor. Drop pictures, fonts,
+sounds or 3D models on the tab, or pick them with **Add files**, to add them
+to the view's folder; a picture is shown where a text file has its editor,
+with the line of code that imports it, and **Delete** removes it (History
+brings it back). Unsaved edits are kept per
 file while you move between files, views and the graph, and a file the agent
 or an editor on disk changes reloads unless you have unsaved edits to it.
 The **History** tab (or **History** in the Code tab's bar, which opens it on
@@ -1606,9 +1613,9 @@ under "Execution model").
 
 A view runs in an `<iframe sandbox="allow-scripts">` built from a `srcdoc`:
 an opaque origin, so no cookies, no API token and no access to the page. The
-frame fetches nothing at all: its Content-Security-Policy names no URL
-(`default-src 'none'`, `connect-src 'none'`, images and fonts only from
-`data:`/`blob:`) and lets only its own bootstrap script run (by nonce), plus
+frame fetches nothing at all: its Content-Security-Policy names no address
+(`default-src 'none'`; images, fonts, media and `fetch` only from
+`data:`/`blob:`, bytes the frame already holds) and lets only its own bootstrap script run (by nonce), plus
 code that script evaluates. Nor can its code send the frame to another
 address (`location.href = "https://…"`, which would carry data out in the
 URL): the workbench's own policy (`frame-src 'none'`) lets the frame hold
@@ -1630,6 +1637,13 @@ entry file's `export default` with React 19. A view can import:
   `../lib/format.ts`; `./dir` finds `dir/index.tsx`), never outside its folder;
 - `.css` files (added to the page), `.json` (the parsed value), `.svg` (a
   `data:` URL);
+- its pictures, fonts, sounds and 3D models (`.png .jpg .jpeg .webp .avif
+  .gif .woff2 .mp3 .glb`), each as a URL: `import earth from "./earth.webp"`
+  for an `<img src={earth}>`, a WebGL texture, `new Audio(…)` or
+  `fetch(…)`. A `.css` file names them as `url("./jost.woff2")`, relative to
+  itself. In the workbench the URL is a `data:` URL of the file's bytes; in a
+  published view it is a file of its own (see
+  [Static / edge publishing](#static--edge-publishing-for-views));
 - by bare name, what the runtime ships: `react` (+ `react/jsx-runtime`),
   `react-dom` (+ `/client`), `apache-arrow`, `vega-embed` (Vega-Lite charts)
   and `exuvia`;
@@ -1815,6 +1829,9 @@ At build time, `publish-view`:
 - Pre-materializes static `useQuery("SELECT ...")` SQL literals in DuckDB and
   writes content-addressed columnar artifacts (`data/<hash>.col.json`) plus
   `manifest.json`.
+- Writes each picture, font, sound and 3D model the view imports to
+  `assets/` under a name that holds its content's hash
+  (`assets/earth.K3J7Q2ZD.webp`), so it is cached for good.
 - Inlines CSS, favicon, the manifest, and small tables (up to `--inline-limit`,
   default 16 KiB) directly into `index.html` to minimize cold-load requests.
 
@@ -6764,7 +6781,7 @@ headlessly or iframe the UI:
 | `GET /api/stages`, `PUT/DELETE /api/stages/{name}` | the graph's stages (see "The canvas") / create or change one (`{"nodes", "title", "description"}`; its nodes move out of any other stage) / remove one, keeping its nodes |
 | `GET /api/views` | every view with its state (`?params=`), as in `/api/project` |
 | `GET/PUT/DELETE /api/views/{name}` | one view with its parsed manifest and every file's source / create it or replace its `view.json` (body: the manifest) / delete the folder |
-| `GET/PUT/DELETE /api/views/{name}/files/{path}` | read / write (`{"source"}`) / delete one file of a view (`App.tsx`, `components/Chart.tsx`). Paths outside the view folder, `..`, absolute paths and other extensions are rejected (400); writes return the view |
+| `GET/PUT/DELETE /api/views/{name}/files/{path}` | read / write (`{"source"}`) / delete one file of a view (`App.tsx`, `components/Chart.tsx`). A picture, font, sound or 3D model's `source` is its bytes as a base64 `data:` URL. Paths outside the view folder, `..`, absolute paths and other extensions are rejected (400); writes return the view |
 | `POST /api/views/{name}/restore` | make a saved version (`{path, hash}`) of one view file current again; brings back a deleted file or view |
 | `GET /api/views/{name}/data/{node}` | `/api/nodes/{node}/data` for a view: 403 unless the view's `reads` lists `node` |
 | `POST /api/views/{name}/refresh` | re-run the live nodes a view depends on, for `{params}` (see "Live nodes"); viewers may call it |
@@ -6791,7 +6808,7 @@ headlessly or iframe the UI:
 | `GET/HEAD /api/artifacts/{node}/{artifact_id}/{part}.parquet` (or `.json`) | one output of a node with several, as a file of its own |
 | `GET /api/nodes/{name}/history` | the node's stored output per parameter set (with the `code_hash` each was computed with) |
 | `GET /api/code/revisions` | saved versions of the code, newest first (`?node=` for one node, `?view=` for one view's files, deleted ones included, `?path=` for one file); each says how it was saved (`origin`), by whom (`author`, with `EXUVIA_AUTH=headers`) and whether it is current. `?after=<revision id>` instead pages through every revision oldest first from the one after it (`?after=` with no id: from the first; `limit` up to 1000), as `exuvia mirror` reads them |
-| `GET /api/code/blobs/{hash}` | the text of one saved version |
+| `GET /api/code/blobs/{hash}` | the text of one saved version (a view's picture or font: its `data:` URL) |
 | `GET /api/code/tags` | every tag, newest first: `name`, `revision`, `message`, `author`, `created_at`, how many `files` it holds and how many of them differ from the code now (`changed_since`) |
 | `POST /api/code/tags` | tag the code as it is now: `{"name", "message"}`, or an earlier save with `"revision"`; 409 when the name is taken |
 | `GET /api/code/tags/{name}` | a tag and every file it holds beside the file now (`status`: `same`, `changed`, `deleted` or `added` since; `hash` is its version at the tag); `?path=` for one file's text at the tag |
