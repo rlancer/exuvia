@@ -1117,9 +1117,44 @@ and reference those variable names inside `secrets` (`type` of `s3`, `gcs`,
 `r2`, `huggingface` or `http`, with `token_env`, `key_id_env` and
 `secret_env` resolved from the run's environment). With `"auth": "none"`
 buckets are read anonymously, whatever AWS credentials the machine has. Supported table formats
-are `parquet`, `csv`, `json` and `iceberg`, with optional DuckDB reader
+are `parquet`, `csv`, `json`, `geojson` and `iceberg`, with optional DuckDB reader
 `options` (`hive_partitioning`, `union_by_name`, `filename`,
-`binary_as_string`, `ignore_errors`, `header`, `delim`, `compression`).
+`binary_as_string`, `ignore_errors`, `compression`). A `csv` table also takes
+the options that describe the file's layout:
+
+| Option | Value |
+| --- | --- |
+| `header` | whether the first line names the columns |
+| `delim` | what separates the columns: `"\t"` for a tab-separated file |
+| `skip` | how many lines to skip at the top of the file |
+| `comment` | the character that starts a comment line, such as `"#"` |
+| `names` | the column names, as a list, in the file's order |
+| `quote` | the character around a quoted value; `""` for none |
+| `nullstr` | the text that means no value, such as `"NA"`, or a list of them |
+| `all_varchar` | `true` reads every column as text |
+| `types` | DuckDB types for some columns, by name: `{"mass": "DOUBLE"}`. Scalar types only; the other columns are detected |
+
+So a tab-separated file that writes its header and its date as comments
+(`#JCAT`, `Satcat`, `Name`, then `# Updated 2026 Dec 21`) becomes a table
+with named columns:
+
+```json
+{
+  "schema": "main",
+  "name": "satcat",
+  "uri": "https://example.com/satcat.tsv",
+  "format": "csv",
+  "options": {
+    "delim": "\t",
+    "quote": "",
+    "skip": 2,
+    "header": false,
+    "names": ["JCAT", "Satcat", "Name"],
+    "nullstr": "-",
+    "types": {"Satcat": "VARCHAR"}
+  }
+}
+```
 
 ## Attach: other databases in a SQL node
 

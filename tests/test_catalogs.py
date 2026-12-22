@@ -229,6 +229,141 @@ def test_declarative_catalog_lazy_views_and_templates(tmp_path: Path) -> None:
         srv.shutdown()
 
 
+GCAT = "#JCAT\tSatcat\tName\tMass\n# Updated 2026 Dec 21\nS1\t00001\t8K71 \"A\t7790\nS2\t00002\t-\t84\n"
+
+
+def _csv_catalog(uri: str, options: dict[str, Any], **table: Any) -> dict[str, Any]:
+    return {
+        "id": "gcat",
+        "name": "GCAT",
+        "kind": "declarative",
+        "tables": [{"name": "satcat", "uri": uri, "format": "csv", "options": options, **table}],
+    }
+
+
+def _read_csv_table(url: str, options: dict[str, Any]) -> tuple[list[tuple[str, str]], list[tuple[Any, ...]]]:
+    con = duckdb.connect()
+    try:
+        manifest = catalogs.validate_catalog(_csv_catalog(url, options))
+        catalogs.DeclarativeCatalogConnector(manifest).attach(con, "gcat", sql="select * from gcat.satcat")
+        cur = con.execute("select * from gcat.satcat")
+        return [(c[0], str(c[1])) for c in cur.description], cur.fetchall()
+    finally:
+        con.close()
+
+
+def test_a_csv_whose_header_is_a_comment_gets_its_columns_from_the_manifest(tmp_path: Path) -> None:
+    (tmp_path / "satcat.tsv").write_text(GCAT, encoding="utf-8")
+    srv, base = _serve_dir(tmp_path)
+    url = f"{base}/satcat.tsv"
+    layout = {"delim": "\t", "quote": "", "header": False, "names": ["JCAT", "Satcat", "Name", "Mass"]}
+    try:
+        columns, rows = _read_csv_table(
+            url, {**layout, "skip": 2, "nullstr": ["-", "NA"], "types": {"Satcat": "varchar", "Mass": "decimal(10, 2)"}}
+        )
+        assert columns == [("JCAT", "VARCHAR"), ("Satcat", "VARCHAR"), ("Name", "VARCHAR"), ("Mass", "DECIMAL(10,2)")]
+        assert [(r[1], r[2], str(r[3])) for r in rows] == [("00001", '8K71 "A', "7790.00"), ("00002", None, "84.00")]
+
+        columns, rows = _read_csv_table(url, {**layout, "comment": "#", "all_varchar": True})
+        assert {t for _, t in columns} == {"VARCHAR"}
+        assert rows == [("S1", "00001", '8K71 "A', "7790"), ("S2", "00002", "-", "84")]
+        assert _read_csv_table(url, {**layout, "comment": "#", "nullstr": "-"})[1][1][2] is None
+
+        # A template's own parameter may have the name of an option.
+        manifest = catalogs.validate_catalog({
+            "id": "gcat", "name": "GCAT", "kind": "declarative",
+            "templates": [{
+                "name": "cat", "uri_template": f"{base}/{{names}}.tsv", "params": {"names": "satcat", "skip": "9"},
+                "format": "csv", "options": {**layout, "skip": 2},
+            }],
+        })
+        con = duckdb.connect()
+        catalogs.DeclarativeCatalogConnector(manifest).attach(con, "gcat")
+        assert con.execute("select JCAT from gcat.cat('satcat')").fetchall() == [("S1",), ("S2",)]
+    finally:
+        srv.shutdown()
+
+
+HOSTILE = "x'); create table pwned as select 1; --"
+
+
+def test_hostile_reader_options_stay_inside_their_literals(tmp_path: Path) -> None:
+    (tmp_path / "t.csv").write_text(f"a,b\n1,{HOSTILE}\n", encoding="utf-8")
+    srv, base = _serve_dir(tmp_path)
+    try:
+        for options in (
+            {"names": [HOSTILE, "b']) --"], "header": True},
+            {"names": [HOSTILE, 'b"}'], "header": True, "types": {HOSTILE: "BIGINT", 'b"}': "VARCHAR"}},
+            {"nullstr": HOSTILE},
+            {"nullstr": ["'", HOSTILE]},
+            {"quote": "'"},
+            {"comment": "'", "quote": ""},
+            {"delim": "')--"},
+            {"compression": HOSTILE},
+        ):
+            manifest = catalogs.validate_catalog(_csv_catalog(f"{base}/t.csv", options))
+            con = duckdb.connect()
+            try:
+                catalogs.DeclarativeCatalogConnector(manifest).attach(con, "c", sql="select * from c.satcat")
+                cur = con.execute("select * from c.satcat")
+                if "names" in options:
+                    assert [c[0] for c in cur.description] == options["names"]
+                if "nullstr" in options:
+                    assert cur.fetchall() == [(1, None)]
+            except duckdb.Error as e:
+                # Refused by the CSV reader for what it says, not a syntax error in our SQL.
+                assert "compression" in options and "Parser Error" not in str(e), (options, e)
+            assert con.execute("select count(*) from duckdb_tables() where table_name = 'pwned'").fetchone() == (0,)
+            con.close()
+    finally:
+        srv.shutdown()
+
+
+@pytest.mark.parametrize(
+    "options, message",
+    [
+        ({"types": {"a": "BIGINT'); drop table x; --"}}, "not a type column 'a' can have"),
+        ({"types": {"a": "DECIMAL(40,2)"}}, "not a type"),
+        ({"types": {"a": "DECIMAL(4,5)"}}, "not a type"),
+        ({"types": {"a": 5}}, "not a type"),
+        ({"types": {}}, "1 to 1000"),
+        ({"types": ["VARCHAR"]}, "JSON object"),
+        ({"types": {"a": "INT", "A": "INT"}}, "twice"),
+        ({"names": "a"}, "list of"),
+        ({"names": []}, "list of"),
+        ({"names": ["a"] * 1001}, "1 to 1000"),
+        ({"names": ["a", "A"]}, "twice"),
+        ({"names": ["a", " "]}, "column name is"),
+        ({"names": ["a\nb"]}, "column name is"),
+        ({"names": ["a", 1]}, "column name is"),
+        ({"names": ["a" * 129]}, "column name is"),
+        ({"skip": True}, "number of lines"),
+        ({"skip": -1}, "number of lines"),
+        ({"skip": "2"}, "number of lines"),
+        ({"comment": "##"}, "one ASCII character"),
+        ({"comment": "é"}, "one ASCII character"),
+        ({"quote": "\n"}, "one ASCII character"),
+        ({"quote": False}, "one ASCII character"),
+        ({"all_varchar": "true"}, "true or false"),
+        ({"nullstr": []}, "1 to 20"),
+        ({"nullstr": ["a", 1]}, "at most 64 characters"),
+        ({"nullstr": 0}, "at most 64 characters"),
+        ({"delim": "a\0"}, "at most 64 characters"),
+        ({"escape": "x"}, "unsupported reader option 'escape'"),
+    ],
+)
+def test_a_bad_reader_option_is_refused_by_name(options: dict[str, Any], message: str) -> None:
+    with pytest.raises(ValueError, match=message) as e:
+        catalogs.validate_catalog(_csv_catalog("https://example.com/a.csv", options))
+    assert str(e.value).startswith("Table main.satcat: ") and next(iter(options)) in str(e.value)
+
+
+@pytest.mark.parametrize("option", sorted(catalogs._CSV_READER_OPTIONS))
+def test_csv_options_are_refused_on_other_formats(option: str) -> None:
+    with pytest.raises(ValueError, match=f"'{option}' is for csv files, and this one's format is parquet"):
+        catalogs.validate_catalog(_csv_catalog("https://example.com/a", {option: "x"}, format="parquet"))
+
+
 @pytest.mark.parametrize("auth, signed", [("none", False), ("env", True)])
 def test_a_public_catalog_ignores_ambient_aws_credentials(
     tmp_path: Path, auth: str, signed: bool
