@@ -2931,7 +2931,11 @@ it at start.
   on), killable timeouts (`EXUVIA_RUN_TIMEOUT`, default 1800 s; per node,
   `timeout=<seconds>`, SQL `-- timeout: 300`). A run that times out fails
   with `timed out after ...`; a runner killed from outside says so (a
-  SIGKILL exuvia did not send is usually the out-of-memory killer). A run's
+  SIGKILL exuvia did not send is usually the out-of-memory killer). A timeout
+  or a stop also ends the processes the node started. A run ends with its
+  node: a process the node leaves running may go on for as long as the run
+  could have taken, but what it prints is no longer kept, so wait for it in
+  the node. A run's
   log is capped (`EXUVIA_MAX_LOG_KB`, default 1024, per attempt): past the
   cap, a marker line says so, the middle is dropped, and the end, where a
   traceback lands, is kept.
