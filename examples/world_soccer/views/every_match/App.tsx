@@ -368,7 +368,7 @@ export default function App() {
         if (t < 0.02 && scene.now > 2) scene.now = 0;
       }
       const at = Math.min(scene.now, r.end);
-      const y = yearOf(at);
+      const y = yearOf(Math.max(at, r.x[0]));
       if (y !== shownYear) {
         shownYear = y;
         for (const el of [year.current, crownYear.current]) if (el) el.textContent = String(y);
