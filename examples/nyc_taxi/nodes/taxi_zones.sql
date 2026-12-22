@@ -1,6 +1,8 @@
 -- Official NYC TLC Taxi Zone polygons (WGS84 EPSG:4326) with lookup metadata and centroids.
 -- Unions multi-part island zones (e.g. Liberty/Ellis/Governors Island) so every location_id is unique.
 -- attach: open = public_s3
+-- retries: 3
+-- retry_delay: 60
 -- key: location_id
 with merged as (
     select
