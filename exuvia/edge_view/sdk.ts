@@ -280,6 +280,8 @@ export interface EdgeManifest {
   duckdb?: {
     bundleUrl?: string;
   };
+  /** The address it was published for (`--public-url`), kept for a data-only refresh. */
+  publicUrl?: string;
   generatedAt: string;
   chrome?: "minimal" | "none";
 }

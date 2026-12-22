@@ -44,6 +44,10 @@ SKIP_DIRS = {"__pycache__", "node_modules"}
 # Per-run cap on stored/streamed log text; 0 turns the cap off.
 MAX_LOG_BYTES = int(os.environ.get("EXUVIA_MAX_LOG_KB", "1024")) * 1024
 
+# How long a run waits, once its runner has ended, for output from a process
+# the node started and left running; counted from the last thing printed.
+LEFTOVER_S = 5.0
+
 LogFn = Callable[[str], None]
 
 
@@ -220,6 +224,74 @@ class Executor(Protocol):
 
 
 # -- local ------------------------------------------------------------------
+class _Output:
+    """Reads a runner's output on a thread of its own, a line at a time, into
+    ``on_log``. The pipe ends only when every process that holds it has
+    ended, and what a node starts holds it too: a run that read to the end
+    would wait for a process its node had left running, however long."""
+
+    def __init__(self, stream: Any, on_log: LogFn, on_error: Callable[[], None]):
+        self._stream = stream
+        self._on_log: LogFn | None = on_log
+        self._on_error = on_error
+        self._error: BaseException | None = None
+        self._rest = bytearray()  # an unfinished line
+        self._lock = threading.Lock()
+        self._quiet_since: float | None = time.monotonic()  # None: handling output now
+        self.thread = threading.Thread(target=self._read, daemon=True)
+        self.thread.start()
+
+    def _read(self) -> None:
+        with self._stream:
+            while chunk := self._stream.read1(65536):
+                if self._on_log is None:
+                    continue  # nobody listens any more: keep nothing
+                self._quiet_since = None
+                with self._lock:
+                    end = chunk.rfind(b"\n") + 1
+                    if end:
+                        self._emit(bytes(self._rest) + chunk[:end])
+                        self._rest.clear()
+                    self._rest += chunk[end:]
+                self._quiet_since = time.monotonic()
+        with self._lock:
+            self._emit(bytes(self._rest))
+
+    def _emit(self, data: bytes) -> None:
+        for raw in io.BytesIO(data):  # one line a call: that is what gets redacted
+            if self._on_log is None:
+                return
+            try:
+                self._on_log(raw.decode("utf-8", errors="replace"))
+            except BaseException as e:  # noqa: BLE001 - raised again on the run's own thread, by finish()
+                self._error, self._on_log = e, None
+                self._on_error()
+
+    def finish(self) -> bool:
+        """Call once the runner has ended: wait for the rest of its output.
+        False when something else still holds the pipe and has been quiet
+        for LEFTOVER_S; nothing goes to ``on_log`` after that, but the pipe
+        is still read, so the process is not held up."""
+        ended = time.monotonic()
+        while True:
+            quiet = self._quiet_since
+            wait = LEFTOVER_S if quiet is None else max(quiet, ended) + LEFTOVER_S - time.monotonic()
+            if wait <= 0:
+                break
+            self.thread.join(wait)
+            if not self.thread.is_alive():
+                break
+        left = self.thread.is_alive()
+        with self._lock:
+            if left:
+                self._emit(bytes(self._rest))
+            self._rest.clear()
+            self._on_log = None
+        if self._error is not None:
+            raise self._error
+        return not left
+
+
 class LocalExecutor:
     def __init__(
         self, cwd: Path, workers: int, packages_dir: Path | None = None, pool: WarmPool | None = None,
@@ -237,6 +309,7 @@ class LocalExecutor:
         # Workspace): installs through it show up in the workbench.
         self.packages: packages.Packages | None = None
         self._procs: dict[str, Any] = {}
+        self._left: set[Any] = set()  # runners that ended and left something running
         self._starting: set[str] = set()  # runs in execute() whose process has not started yet
         self._cancelled: set[str] = set()
         self._lock = threading.Lock()
@@ -247,7 +320,9 @@ class LocalExecutor:
 
     def close(self) -> None:
         """Stop this executor's runs, and its own pool (a shared one stays)."""
-        for p in list(self._procs.values()):
+        with self._lock:
+            procs = [*self._procs.values(), *self._left]
+        for p in procs:
             kill(p)
         if self._owns_pool:
             self.pool.close()
@@ -327,13 +402,23 @@ class LocalExecutor:
                 kill(proc)
 
             timer = threading.Timer(req.time_limit, time_up)
+            timer.daemon = True
             timer.start()
+            left = False
+            output = _Output(proc.stdout, on_log, on_error=lambda: kill(proc))
             try:
-                for raw in iter(proc.stdout.readline, b""):
-                    on_log(raw.decode("utf-8", errors="replace"))
                 code = proc.wait()
+                late = timed_out.is_set()  # not when only what the node left running is stopped below
+                left = not output.finish()
+                if left:
+                    self._leave(proc, output, timer)
+                    on_log(
+                        "\nexuvia: the runner has ended, but a process the node started is still running, and what it "
+                        "prints from now on is not kept: wait for it in the node\n"
+                    )
             finally:
-                timer.cancel()
+                if not left:
+                    timer.cancel()
                 if watcher is not None:
                     watcher.stop()
                 with self._lock:
@@ -341,7 +426,7 @@ class LocalExecutor:
 
             if req.run_id in self._cancelled:
                 return ExecResult(ok=False, error="cancelled")
-            if timed_out.is_set():
+            if late:
                 why = "the node's timeout" if req.timeout else "EXUVIA_RUN_TIMEOUT; set timeout= on the node to change it"
                 error = f"timed out after {req.time_limit:g}s ({why})"
                 on_log(f"\nexuvia: {error}: the attempt was stopped\n")
@@ -361,6 +446,20 @@ class LocalExecutor:
                         )
                 return ExecResult(ok=False, error=exit_reason(code))
             return ExecResult.from_runner(json.loads(result_path.read_text(encoding="utf-8")))
+
+    def _leave(self, proc: Any, output: _Output, timer: threading.Timer) -> None:
+        """The run is over, what its node started is not: it may go on, up to
+        the time the run had (``timer`` ends it) or until this executor closes."""
+        with self._lock:
+            self._left.add(proc)
+
+        def gone() -> None:
+            output.thread.join()
+            timer.cancel()
+            with self._lock:
+                self._left.discard(proc)
+
+        threading.Thread(target=gone, daemon=True).start()
 
     def cancel(self, run_id: str) -> bool:
         """Stop a run: kill its process, or keep it from starting while its

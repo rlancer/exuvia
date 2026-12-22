@@ -1117,9 +1117,51 @@ and reference those variable names inside `secrets` (`type` of `s3`, `gcs`,
 `r2`, `huggingface` or `http`, with `token_env`, `key_id_env` and
 `secret_env` resolved from the run's environment). With `"auth": "none"`
 buckets are read anonymously, whatever AWS credentials the machine has. Supported table formats
-are `parquet`, `csv`, `json` and `iceberg`, with optional DuckDB reader
+are `parquet`, `csv`, `json`, `geojson` and `iceberg`, with optional DuckDB reader
 `options` (`hive_partitioning`, `union_by_name`, `filename`,
-`binary_as_string`, `ignore_errors`, `header`, `delim`, `compression`).
+`binary_as_string`, `ignore_errors`, `compression`). A `csv` table also takes
+the options that describe the file's layout:
+
+| Option | Value |
+| --- | --- |
+| `header` | whether the first line names the columns |
+| `delim` | what separates the columns: `"\t"` for a tab-separated file |
+| `skip` | how many lines to skip at the top of the file |
+| `comment` | the character that starts a comment line, such as `"#"` |
+| `names` | the column names, as a list, in the file's order |
+| `quote` | the character around a quoted value; `""` for none |
+| `nullstr` | the text that means no value, such as `"NA"`, or a list of them |
+| `all_varchar` | `true` reads every column as text |
+| `types` | DuckDB types for some columns, by name: `{"mass": "DOUBLE"}`. Scalar types only; the other columns are detected |
+
+So a tab-separated file that writes its header and its date as comments
+(`#JCAT`, `Satcat`, `Name`, then `# Updated 2026 Dec 21`) becomes a table
+with named columns:
+
+```json
+{
+  "schema": "main",
+  "name": "satcat",
+  "uri": "https://example.com/satcat.tsv",
+  "format": "csv",
+  "options": {
+    "delim": "\t",
+    "quote": "",
+    "skip": 2,
+    "header": false,
+    "names": ["JCAT", "Satcat", "Name"],
+    "nullstr": "-",
+    "types": {"Satcat": "VARCHAR"}
+  }
+}
+```
+
+A file in `catalogs/` that is not a valid manifest is left out of the list,
+and the others still work. A node that attaches its `id` fails with the
+file's name and what is wrong with it; the file's name stands for the `id`
+when that cannot be read. This holds too when the `id` is that of a bundled or
+host catalog, which is not read in its place. `GET /api/catalogs` and the
+`list_catalogs` tool give the same under `invalid`.
 
 ## Attach: other databases in a SQL node
 
@@ -1464,6 +1506,8 @@ views/vol_board/
   card 560 by 360 pixels) or `{"width": 800, "height": 400}` (280 to 1600
   wide, 180 to 1200 high). Without it the canvas shows the view as a small
   card under the nodes it reads (see [The canvas](#the-canvas-stages-views-and-activity)).
+- `card` names the picture among its files that a link to the published view
+  shows (see [The card a link shows](#the-card-a-link-shows)).
 - View names follow the node-name rule (snake_case). Files are text with one
   of `.tsx .ts .jsx .js .css .json .html .md .svg`, at most 512 KB each, or
   a picture, font, sound or 3D model (`.png .jpg .jpeg .webp .avif .gif
@@ -1842,6 +1886,40 @@ over the pre-built assets. See the live
 for an example published this way (6 static files, about 750 KiB over the
 wire, refreshed weekly from NOAA).
 
+### The card a link shows
+
+A link to a published view unfurls in chat apps and on social sites with the
+view's `title` and `description` from its `view.json`. For a picture, put one
+in the view's folder, name it in `view.json`, and say where the bundle will be
+served:
+
+```json
+{
+  "title": "Every month since 1850",
+  "card": "card.png"
+}
+```
+
+```bash
+exuvia publish-view . my_view --out dist --public-url https://example.com/my-app/
+```
+
+- **The picture** is a PNG or JPEG. 1200x630 suits every site; WhatsApp shows
+  none of 600 KB or more, and `publish-view` warns about one it would not
+  show. It is copied to `assets/` under a name that holds its content's hash,
+  and the one of an earlier publish is removed. A card that is missing or is
+  not a picture stops the publish with an error that names the file.
+- **`--public-url`** is the address of the folder, with or without the last
+  slash. The sites fetch the picture by its whole address, which the bundle
+  cannot know by itself: without the flag there is no picture (and no
+  `og:url` or canonical link), and `publish-view` says so if the view has a
+  card.
+- **`--data-only`** brings the title, description and picture up to date with
+  `view.json` too, and keeps the address of the publish it refreshes unless
+  `--public-url` gives another. An automatic post-run publish does the same.
+- The sites keep what they fetched for a while, so a changed card can take
+  some days to show on links they have already seen.
+
 ### Free scheduled data apps on Cloudflare Workers
 
 GitHub Actions can run the pipeline and `publish-view` on a cron, and
@@ -1853,8 +1931,10 @@ configuration and what the free tiers leave out are in
 
 - **Data-only refresh (`--data-only`)**: when only node outputs changed and the
   view's React/CSS files did not, pass `--data-only` to regenerate only the
-  content-addressed data artifacts and `manifest.json` without re-running
-  esbuild.
+  content-addressed data artifacts, `manifest.json` and the page's title and
+  [card](#the-card-a-link-shows) without re-running esbuild. It keeps the
+  addresses, query mode and `--chrome` of the publish it refreshes, unless you
+  give others.
 - **Automatic post-run publish (`view.json`)**: set
   `"publish": {"out": "/path/to/dist"}` in `views/<name>/view.json` to have a
   hub or scheduled run automatically trigger a `--data-only` refresh whenever
@@ -2332,7 +2412,7 @@ Grafana with its image renderer. Any of these will do:
 
 For each picture the server opens a fresh browser context, loads the view
 as an app (`?app=<view>` at the run's parameters) and waits until the view
-says it rendered and its queries are answered, then takes the whole view,
+says it rendered, its queries are answered and it has drawn them, then takes the whole view,
 592 pixels wide at twice the resolution and at most 4000 high, without the
 Tools button: about 2 to 3 seconds a view, after the run, on the thread that
 sends the email, so the run never waits. A chart takes a fraction of a
@@ -2350,7 +2430,7 @@ the browser read the view's page and what the view reads, as a share link lets a
 live updates, the view, its npm modules, its outputs and SQL, the
 project's documents, and the re-run of its live nodes), and nothing else. A view that draws nothing
 has no picture: the email goes with its link, and the run's log says the
-view drew nothing. What a view places with `position: absolute` or
+view drew nothing (it is given 3 seconds to start). What a view places with `position: absolute` or
 `fixed` is in the picture too. A DevTools port has no
 password of its own: keep it on a private network, reachable from the
 server only. A view's npm packages come from the server too (see
@@ -2889,7 +2969,11 @@ it at start.
   on), killable timeouts (`EXUVIA_RUN_TIMEOUT`, default 1800 s; per node,
   `timeout=<seconds>`, SQL `-- timeout: 300`). A run that times out fails
   with `timed out after ...`; a runner killed from outside says so (a
-  SIGKILL exuvia did not send is usually the out-of-memory killer). A run's
+  SIGKILL exuvia did not send is usually the out-of-memory killer). A timeout
+  or a stop also ends the processes the node started. A run ends with its
+  node: a process the node leaves running may go on for as long as the run
+  could have taken, but what it prints is no longer kept, so wait for it in
+  the node. A run's
   log is capped (`EXUVIA_MAX_LOG_KB`, default 1024, per attempt): past the
   cap, a marker line says so, the middle is dropped, and the end, where a
   traceback lands, is kept.
@@ -3766,7 +3850,9 @@ example `https://example.com/demos/my-app/`), publish into
 rules with `/demos/my-app/assets/*` and `/demos/my-app/data/*`. All asset URLs
 emitted by `publish-view` are relative (`./assets/...`, `./data/...`), so the
 bundle works at any subpath as long as the directory has a trailing slash
-(`html_handling: "auto-trailing-slash"`).
+(`html_handling: "auto-trailing-slash"`). Only the picture a link shows needs
+the whole address: `--public-url https://example.com/demos/my-app/` (see
+[The card a link shows](#the-card-a-link-shows)).
 
 ## Deploying
 
@@ -5957,7 +6043,7 @@ section named after each one has the details.
 | `exuvia hub DIR` | every project under `DIR` from one process. `--templates DIR`, and the options of `serve` | Hub |
 | `exuvia run [DIR] [NODE…]` | run stale nodes (or the named ones and their stale upstream) without the UI; non-zero exit when one fails. `--force`, `--full-refresh` (rebuild named partitioned nodes from empty), `--param NAME=VALUE` | below |
 | `exuvia status [DIR]` | each node's freshness. `--json`, `--param NAME=VALUE` | below |
-| `exuvia publish-view DIR VIEW --out OUT` | pre-bundle an unmodified view and its content-addressed data into a static/edge directory. `--data-only`, `--server`, `--query-mode auto\|static\|duckdb-wasm\|origin\|hybrid`, `--origin-url URL`, `--format auto\|columnar\|arrow`, `--param`, `--param-set`, `--all-params`, `--json` | Views |
+| `exuvia publish-view DIR VIEW --out OUT` | pre-bundle an unmodified view and its content-addressed data into a static/edge directory. `--data-only`, `--server`, `--query-mode auto\|static\|duckdb-wasm\|origin\|hybrid`, `--origin-url URL`, `--public-url URL`, `--format auto\|columnar\|arrow`, `--param`, `--param-set`, `--all-params`, `--json` | Views |
 | `exuvia backfill [DIR] [NODE…] --param NAME` | replay the graph (or the named nodes) once per value: `--from` / `--to` for a date range (weekdays unless `--every-day`) or `--values A,B`; non-zero exit when a run fails. `--force`, `--with NAME=VALUE` | Run parameters and replays |
 | `exuvia mcp [DIR]` | the agent's tools over MCP on stdio: the project in `DIR`, or `--url URL` to relay to a running server or hub. `--executor URL` | MCP |
 | `exuvia tool [NAME] [INPUT]` | call one of the agent's tools and print its answer, for agents without a working MCP connection: `--url URL` (or `EXUVIA_URL`) or the project in `.`; no `NAME` lists them. `-a KEY=VALUE`, `--schema`, `--json` | When MCP doesn't connect |
@@ -6820,7 +6906,7 @@ headlessly or iframe the UI:
 | `POST /api/nodes/{name}/filter` | the SQL condition that keeps the rows `prompt` describes of a table output (`{prompt, part, params}`; `part` picks one output of a node with several): `{"where": ...}`, written by the configured model from the table's columns, first rows and the values of its text columns that have few, and checked against the table (asked once more with DuckDB's error when it does not run). Filter with it in `POST /api/query`: `select * from <node> where (<where>)`. 400 with no model configured, 422 when the request is not a filter or the condition does not run, 502 when the model fails or takes over a minute. For editors |
 | `POST /api/query` | DuckDB SQL over all outputs (`{sql, limit, offset, params}`): JSON rows, or an Arrow stream (see "Binary data"). JSON holds 500 rows unless `limit` says otherwise, 5,000 at most, and says how it was cut: `limit` (the rows it was cut to) and `truncated` (more rows follow), with a `note` naming `/api/query/export` when they do. `offset` skips rows first, to read a result a page at a time; each page runs the query again, so give it an order that leaves no ties, and for the whole result use `/api/query/export`. It cannot open other files or the network (see "Execution model") |
 | `GET /api/sql/tables`, `GET /api/sql/dictionary` | what the SQL editors complete: the tables `/api/query` reads (`?params=` JSON) with their columns, and DuckDB's functions (signatures and documentation), keywords and types |
-| `GET /api/catalogs`, `GET /api/catalogs/{id}` | discovered data catalog plugins (bundled, `exuvia.catalogs` entry points, `EXUVIA_CATALOGS`, project `catalogs/*.json`) with readiness, missing env vars and attach snippets (see [Data sources](#data-sources-public-catalogs-oauth-and-live-views)) |
+| `GET /api/catalogs`, `GET /api/catalogs/{id}` | discovered data catalog plugins (bundled, `exuvia.catalogs` entry points, `EXUVIA_CATALOGS`, project `catalogs/*.json`) with readiness, missing env vars and attach snippets, and in the list `invalid`: the project's manifests that are not valid (`file`, `id`, `error`) (see [Data sources](#data-sources-public-catalogs-oauth-and-live-views)) |
 | `GET /api/catalogs/{id}/browse` | strictly read-only live catalog explorer (`?schema=`, `?table=`, `?limit=20`, max 100): lists schemas, tables, or a bounded preview with column types, sample rows and `-- store: view` / materialized SQL snippets |
 | `POST /api/catalogs/install`, `DELETE /api/catalogs/{id}` | install (`{"manifest": {...}}`) or remove a project-local declarative JSON catalog under `catalogs/<id>.json` (for editors) |
 | `POST /api/query/export` | the whole result of `{sql, params, format, filename}` as a file to save, in `csv`, `xlsx`, `parquet` or `json` |

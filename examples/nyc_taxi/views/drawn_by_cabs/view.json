@@ -3,5 +3,6 @@
   "description": "A month of taxi GPS as a print of the city, one Friday of 2010 driving through it ride by ride, and the same night today with Uber and Lyft.",
   "runtime": "react",
   "entry": "App.tsx",
+  "card": "card.png",
   "reads": ["city_print", "friday_pack", "friday_hours", "busiest_corners", "ride_counts", "latest_pack"]
 }

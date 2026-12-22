@@ -83,7 +83,10 @@ VIEW_ENTRY_SUFFIXES = (".tsx", ".ts", ".jsx", ".js")
 VIEW_FILE_MAX_BYTES = 512 * 1024
 VIEW_ASSET_MAX_BYTES = 5 * 1024 * 1024  # one asset
 VIEW_ASSETS_MAX_BYTES = 20 * 1024 * 1024  # all of one view's
-VIEW_MANIFEST_KEYS = ("title", "description", "runtime", "entry", "reads", "docs", "actions", "canvas", "publish")
+VIEW_MANIFEST_KEYS = ("title", "description", "runtime", "entry", "reads", "docs", "actions", "canvas", "card", "publish")
+# The picture a link to the published view unfurls with (`card` in view.json):
+# the types every chat app and social site shows.
+VIEW_CARD_SUFFIXES = (".png", ".jpg", ".jpeg")
 # What a view may ask the page to do (`actions` in view.json), by the name of
 # the `exuvia` function that asks. The page does each in its own UI, after a
 # click in the view, and only for someone allowed to.
@@ -197,6 +200,8 @@ class View:
     # Pinned on the canvas: rendered live in a card of this size. None: the
     # canvas shows it as a small card under the nodes it reads.
     canvas: dict[str, int] | None = None
+    # The picture among its files that a link to it unfurls with, once published.
+    card: str | None = None
     # Static/edge publish target config for automatic post-run data-only refreshes.
     publish: dict[str, Any] | None = None
     files: list[str] = field(default_factory=list)
@@ -868,6 +873,7 @@ class Project:
             view.docs = clean["docs"]
             view.actions = clean["actions"]
             view.canvas = clean["canvas"]
+            view.card = clean["card"]
             view.publish = clean["publish"]
         if not errors and view.entry not in view.files:
             errors.append(f"Entry file {view.entry} does not exist.")
@@ -931,6 +937,8 @@ class Project:
             del clean["canvas"]  # not pinned: leave the key out of the file
         elif clean["canvas"] == VIEW_CANVAS_DEFAULT:
             clean["canvas"] = True
+        if clean["card"] is None:
+            del clean["card"]  # no picture for its links: leave the key out of the file
         if clean["publish"] is None:
             del clean["publish"]  # no static publish target: leave the key out of the file
         p = self.view_file_path(name, VIEW_MANIFEST)
@@ -1681,6 +1689,7 @@ def check_view_manifest(raw: Any) -> tuple[dict[str, Any], list[str]]:
         "docs": [],
         "actions": [],
         "canvas": None,
+        "card": None,
         "publish": None,
     }
     if not isinstance(raw, dict):
@@ -1743,6 +1752,17 @@ def check_view_manifest(raw: Any) -> tuple[dict[str, Any], list[str]]:
             clean["canvas"] = view_canvas(canvas)
         except ValueError as e:
             problems.append(str(e))
+    card = raw.get("card")
+    if card is not None:
+        try:
+            if not isinstance(card, str) or not card.endswith(VIEW_CARD_SUFFIXES):
+                raise ValueError
+            _view_parts(card)
+            clean["card"] = card
+        except ValueError:
+            problems.append(
+                f"`card` must be the path of a picture in the view ending in {', '.join(VIEW_CARD_SUFFIXES)}, e.g. card.png."
+            )
     pub = raw.get("publish")
     if pub is not None:
         if isinstance(pub, dict) and isinstance(pub.get("out"), str) and pub["out"].strip():

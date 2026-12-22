@@ -543,6 +543,13 @@ TOOL_SPECS: list[dict[str, Any]] = [
                         '{"width": 560, "height": 360} in pixels; false unpins it'
                     ),
                 },
+                "card": {
+                    "type": "string",
+                    "description": (
+                        "the picture a link to the view shows in chat apps once it is published with `exuvia "
+                        "publish-view`: a .png or .jpg among the view's files, 1200x630. Kept when left out; \"\" for none"
+                    ),
+                },
             },
             "required": ["name"],
             "additionalProperties": False,
@@ -1619,7 +1626,7 @@ def rolling_vol(returns):
 - Finish with a short summary of what you changed and what the data shows — a few sentences, not a report. Describe findings factually; you are a research tool and do not give investment advice.
 
 ## Views
-- A view is custom UI over node outputs, kept apart from the pipeline: a folder `views/<name>/` holding a `view.json` manifest (`title`, `description`, `runtime` (only "react"), `entry` (default `App.tsx`), `reads`, `docs`, `actions`, `canvas`) and its source files. Create one with write_view, then write its files with write_view_file. Only write views when the user asks for one.
+- A view is custom UI over node outputs, kept apart from the pipeline: a folder `views/<name>/` holding a `view.json` manifest (`title`, `description`, `runtime` (only "react"), `entry` (default `App.tsx`), `reads`, `docs`, `actions`, `canvas`, `card`) and its source files. Create one with write_view, then write its files with write_view_file. Only write views when the user asks for one.
 - A view only reads: the outputs of the nodes in `reads` and nothing else, and it never runs anything by itself (opening it re-runs the `live` nodes it depends on; a button can ask an editor to confirm a run, `run()` below). Computation belongs in nodes: when a view needs data no node produces, add or change a node and list it in `reads`; make that node live when it should be current each time the view opens.
 - Views show in the Views mode of the UI, in a sandboxed iframe with no network access. The entry file's `export default` is a React component. Imports: the view's own files by relative path (`./Chart`, `./styles.css`, `./data.json`); its pictures, fonts, sounds and 3D models, as files in its folder: `import earth from "./earth.webp"` gives a URL (for `<img src>`, a WebGL texture, `fetch`), and `url("./jost.woff2")` works in its `.css`, so never paste base64 into a source file; `react` (19), `react-dom`, `apache-arrow`, `vega-embed` and `exuvia`, which every view has; and the npm packages in the project's `package.json`, {view_packages}. Add an npm package with add_view_packages rather than writing a chart or table library by hand; one that loads tiles, fonts or data from the network will not work. Vega-Lite: `import embed from "vega-embed"` (the default export), and give a chart with `width: "container"` an element that has a width of its own.
 - A view's code runs only in a browser, so check what you write before calling it done. `browser` in write_view_file's result (and read_view's, list_views') says whether an open workbench rendered it or hit a compile or runtime error (with file and line: fix it); "not rendered" means nothing is known, so say that rather than that it works. A view that rendered can still draw nothing: read its `console` and read_view_log (Vega warns there about a field it did not find or an encoding it dropped; a temporary `console.log` of your own shows there too). A control a person operates (a brush, a filter, a tab, a button, a sortable table) is untested until interact_view has tried it: a drag that leaves the signal empty, or a filter that sets off no query, is broken. Give elements you will reach a class or a `data-testid`. screenshot_view shows how it looks (an empty chart, overlapping labels, colors lost in dark mode, a phone's width). When there is no open workbench or no render browser, say what is untested and ask the user to look.
@@ -2404,7 +2411,11 @@ class Agent:
             }
             for c in catalogs.workspace_catalogs(self.ws)
         ]
-        return True, json.dumps({"catalogs": rows}), {}
+        payload: dict[str, Any] = {"catalogs": rows}
+        invalid = catalogs.invalid_project_catalogs(self.ws.project.root)
+        if invalid:  # the project's manifests that are not valid, and why
+            payload["invalid"] = invalid
+        return True, json.dumps(payload), {}
 
     def _tool_describe_catalog(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
         from . import catalogs
@@ -2717,8 +2728,15 @@ class Agent:
             if name == "delete_view":
                 return True, json.dumps(ws.delete_view(view)), {}
             if name == "write_view":
-                keys = ("title", "description", "reads", "docs", "actions", "entry", "runtime", "canvas")
+                keys = ("title", "description", "reads", "docs", "actions", "entry", "runtime", "canvas", "card")
                 manifest = {k: args[k] for k in keys if k in args}
+                # What only a published view uses stays when the call says nothing of it.
+                now = ws.graph.views.get(view)
+                if now and "card" not in args and now.card:
+                    manifest["card"] = now.card
+                if now and now.publish:
+                    manifest["publish"] = now.publish
+                manifest["card"] = manifest.get("card") or None
                 # A title is plain text: a model that escaped it as HTML (`Sign-ups &amp; Queue`) meant `&`.
                 for k in ("title", "description"):
                     if isinstance(manifest.get(k), str):

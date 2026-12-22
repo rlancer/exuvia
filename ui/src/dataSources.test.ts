@@ -1,6 +1,8 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { DataCatalog, ProjectIntegration } from "./api";
-import { mergeDataSources } from "./DataSources";
+import type { DataCatalog, InvalidCatalog, ProjectIntegration } from "./api";
+import { mergeDataSources, SourcesOverviewPane } from "./DataSources";
 
 function catalog(overrides: Partial<DataCatalog>): DataCatalog {
   return {
@@ -89,5 +91,41 @@ describe("mergeDataSources", () => {
     expect(merged[0].state).toBe("failed");
     expect(merged[0].broken).toBe(true);
     expect(merged[0].statusLabel).toBe("Needs reconnect");
+  });
+});
+
+describe("SourcesOverviewPane", () => {
+  const drawn = (invalid: InvalidCatalog[]) =>
+    renderToStaticMarkup(
+      createElement(SourcesOverviewPane, {
+        publicSources: mergeDataSources([catalog({})], []),
+        connectedSources: [],
+        invalid,
+        loading: false,
+        canEdit: true,
+        connecting: null,
+        onSelect: () => {},
+        onConnect: () => {},
+        onInstall: () => {},
+      }),
+    );
+
+  it("names each catalog file that is not valid and says why, beside the ones that are", () => {
+    const html = drawn([
+      { file: "catalogs/broken.json", id: "broken", error: "It is not JSON that can be read: Expecting value" },
+      { file: "catalogs/public_s3.json", id: "public_s3", error: "Catalog name is required." },
+    ]);
+    expect(html).toContain("2 catalog files are not valid");
+    for (const text of ["catalogs/broken.json", "Expecting value", "catalogs/public_s3.json", "Catalog name is required."]) {
+      expect(html).toContain(text);
+    }
+    expect(html).toContain("Public S3 &amp; Open Data");
+    expect(drawn([{ file: "catalogs/broken.json", id: "broken", error: "No." }])).toContain("A catalog file is not valid");
+  });
+
+  it("says nothing of invalid files when there are none", () => {
+    const html = drawn([]);
+    expect(html).toContain("Public S3 &amp; Open Data");
+    expect(html).not.toContain("not valid");
   });
 });

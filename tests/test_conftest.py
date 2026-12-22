@@ -60,6 +60,7 @@ def test_conftest_import_strips_ambient_env_before_exuvia_import():
         "EXUVIA_AUTH": "headers",
         "EXUVIA_DB": "postgresql://127.0.0.1:1/nope",
         "EXUVIA_RUN_TIMEOUT": "42",
+        "PYTHONDONTWRITEBYTECODE": "1",
         "EXUVIA_TEST_CHROME": "/fake/chrome",
         PG_TEST_VAR: "postgresql://postgres:ci@127.0.0.1:5432/postgres",
     }
@@ -68,6 +69,8 @@ def test_conftest_import_strips_ambient_env_before_exuvia_import():
         "for k in ('EXUVIA_API_TOKEN', 'EXUVIA_AUTH', 'EXUVIA_DB', 'EXUVIA_RUN_TIMEOUT'):\n"
         "    assert k not in os.environ, k\n"
         "assert exuvia.executor.RUN_TIMEOUT_S == 1800\n"
+        "from exuvia.pool import node_environ\n"
+        "assert 'PYTHONDONTWRITEBYTECODE' not in node_environ()\n"  # runners keep their bytecode
         "assert os.environ['EXUVIA_TEST_CHROME'] == '/fake/chrome'\n"
         f"assert os.environ[{PG_TEST_VAR!r}] == 'postgresql://postgres:ci@127.0.0.1:5432/postgres'\n"
     )

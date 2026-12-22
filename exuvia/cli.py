@@ -131,6 +131,36 @@ def _cli_params(pairs: list[str] | None) -> dict[str, str]:
     return out
 
 
+# What a project's .gitignore keeps out of git: exuvia's state, secrets, uv's environment.
+IGNORED = (".exuvia/", ".env", ".venv/")
+
+
+def _ignore(path: Path) -> None:
+    """Add what is missing of IGNORED to a .gitignore, keeping what is there.
+    The file is only ever appended to, as bytes, so its encoding, its line
+    endings and every rule the person wrote stay. A line that already names
+    an entry counts whatever its spelling (``/.env``, ``.venv/*``), and so
+    does one that un-ignores it (``!.env``): a rule added below would undo
+    that choice."""
+    old = path.read_bytes() if path.exists() else b""
+    lines = old.removeprefix(b"\xef\xbb\xbf").split(b"\n")
+    missing = []
+    for entry in IGNORED:
+        name = re.escape(entry.rstrip("/").encode())
+        # `.env/` is only a folder of that name, so it does not stand for `.env`.
+        tail = rb"(/\*{0,2})?" if entry.endswith("/") else rb""
+        if not any(re.fullmatch(rb"!?(\*\*/|/)?" + name + tail + rb" *\r?", line) for line in lines):
+            missing.append(entry.encode())
+    if not missing:
+        return
+    eol = b"\r\n" if lines[0].endswith(b"\r") else b"\n"
+    start = eol if old and not old.endswith(b"\n") else b""
+    with path.open("ab") as f:
+        f.write(start + b"".join(entry + eol for entry in missing))
+    if old.startswith((b"\xff\xfe", b"\xfe\xff")):  # what `echo x > .gitignore` writes in Windows PowerShell
+        print(f"warning: {path} is UTF-16, which git cannot read: save it as UTF-8, or its own rules ignore nothing")
+
+
 def cmd_init(args: argparse.Namespace) -> None:
     root = Path(args.dir)
     p = Project(root)
@@ -145,7 +175,7 @@ def cmd_init(args: argparse.Namespace) -> None:
         from .packages import PYPROJECT_TEMPLATE, dist_name
 
         pyproject.write_text(PYPROJECT_TEMPLATE.format(name=dist_name(p.root.name)), encoding="utf-8")
-    (root / ".gitignore").write_text(".exuvia/\n.env\n.venv/\n", encoding="utf-8")
+    _ignore(root / ".gitignore")
     print(f"Initialized exuvia project at {p.root}\n  exuvia serve {args.dir}")
 
 
@@ -348,6 +378,7 @@ def cmd_publish_view(args: argparse.Namespace) -> None:
             query_mode=args.query_mode,
             origin_url=args.origin_url,
             duckdb_url=args.duckdb_url,
+            public_url=args.public_url,
             table_format=args.table_format,
             inline_limit=args.inline_limit,
             params=_cli_params(args.param),
@@ -672,7 +703,7 @@ def main() -> None:
     p.add_argument("-o", "--out", metavar="DIR", help="output directory (default: <project>/dist/<view>)")
     p.add_argument(
         "--data-only", action="store_true",
-        help="refresh content-addressed data artifacts and manifest without rebuilding JS",
+        help="refresh content-addressed data artifacts, the manifest and the page's title and card without rebuilding JS",
     )
     p.add_argument(
         "--server", action="store_true",
@@ -687,6 +718,11 @@ def main() -> None:
         help="Exuvia origin URL for edge-cached GET /api/views/{name}/query fallback",
     )
     p.add_argument("--duckdb-url", metavar="URL", help="custom DuckDB-WASM ESM bundle URL")
+    p.add_argument(
+        "--public-url", metavar="URL",
+        help="the address the bundle will be served at (https://example.com/app/): the picture named by \"card\" in "
+        "view.json shows in chat apps and social sites only with it. --data-only keeps the one published before",
+    )
     p.add_argument(
         "--format", dest="table_format", choices=["auto", "columnar", "arrow"], default="auto",
         help="table artifact encoding: auto (compact columnar unless apache-arrow is imported), columnar or arrow",
@@ -705,8 +741,8 @@ def main() -> None:
         help="export every historical parameter combination stored for the view's read nodes",
     )
     p.add_argument(
-        "--chrome", choices=["minimal", "none"], default="minimal",
-        help="minimal floating theme/parameter pill (default) or none",
+        "--chrome", choices=["minimal", "none"],
+        help="minimal floating theme/parameter pill (default) or none. --data-only keeps the one published before",
     )
     p.add_argument("--precompress", action="store_true", default=None, help="write .br and .gz sidecars")
     p.add_argument("--no-precompress", dest="precompress", action="store_false", help="skip .br and .gz sidecars")
