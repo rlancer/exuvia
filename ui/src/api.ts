@@ -1251,7 +1251,7 @@ export const api = {
     req<EnvState>("POST", `/api/env/changes/${encodeURIComponent(name)}`, { value }),
   /** Turn down a proposed change (the agent's request_env). */
   declineEnvChange: (name: string) => req<EnvState>("DELETE", `/api/env/changes/${encodeURIComponent(name)}`),
-  catalogs: () => req<{ catalogs: DataCatalog[] }>("GET", "/api/catalogs"),
+  catalogs: () => req<CatalogList>("GET", "/api/catalogs"),
   browseCatalog: (id: string, opts?: { schema?: string; table?: string; limit?: number }) => {
     const q = new URLSearchParams();
     if (opts?.schema) q.set("schema", opts.schema);
@@ -1261,9 +1261,22 @@ export const api = {
     return req<CatalogBrowseResult>("GET", `/api/catalogs/${encodeURIComponent(id)}/browse${qs ? `?${qs}` : ""}`);
   },
   installCatalog: (body: { manifest: Record<string, unknown> }) =>
-    req<{ installed: DataCatalog; catalogs: DataCatalog[] }>("POST", "/api/catalogs/install", body),
-  removeCatalog: (id: string) => req<{ catalogs: DataCatalog[] }>("DELETE", `/api/catalogs/${encodeURIComponent(id)}`),
+    req<CatalogList & { installed: DataCatalog }>("POST", "/api/catalogs/install", body),
+  removeCatalog: (id: string) => req<CatalogList>("DELETE", `/api/catalogs/${encodeURIComponent(id)}`),
 };
+
+/** A file in the project's `catalogs/` that is not a valid manifest, and why. */
+export interface InvalidCatalog {
+  file: string;
+  /** The catalog it means to define; the file's name when that cannot be read. */
+  id: string;
+  error: string;
+}
+
+export interface CatalogList {
+  catalogs: DataCatalog[];
+  invalid: InvalidCatalog[];
+}
 
 export interface CatalogBrowseResult {
   catalog: string;

@@ -378,6 +378,7 @@ def cmd_publish_view(args: argparse.Namespace) -> None:
             query_mode=args.query_mode,
             origin_url=args.origin_url,
             duckdb_url=args.duckdb_url,
+            public_url=args.public_url,
             table_format=args.table_format,
             inline_limit=args.inline_limit,
             params=_cli_params(args.param),
@@ -702,7 +703,7 @@ def main() -> None:
     p.add_argument("-o", "--out", metavar="DIR", help="output directory (default: <project>/dist/<view>)")
     p.add_argument(
         "--data-only", action="store_true",
-        help="refresh content-addressed data artifacts and manifest without rebuilding JS",
+        help="refresh content-addressed data artifacts, the manifest and the page's title and card without rebuilding JS",
     )
     p.add_argument(
         "--server", action="store_true",
@@ -717,6 +718,11 @@ def main() -> None:
         help="Exuvia origin URL for edge-cached GET /api/views/{name}/query fallback",
     )
     p.add_argument("--duckdb-url", metavar="URL", help="custom DuckDB-WASM ESM bundle URL")
+    p.add_argument(
+        "--public-url", metavar="URL",
+        help="the address the bundle will be served at (https://example.com/app/): the picture named by \"card\" in "
+        "view.json shows in chat apps and social sites only with it. --data-only keeps the one published before",
+    )
     p.add_argument(
         "--format", dest="table_format", choices=["auto", "columnar", "arrow"], default="auto",
         help="table artifact encoding: auto (compact columnar unless apache-arrow is imported), columnar or arrow",
