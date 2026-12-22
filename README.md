@@ -3708,12 +3708,43 @@ taxi rides in a city drawn by their GPS spots.
 
 ### Set it up
 
-You need a project with a view, in a GitHub repository of its own
-(`exuvia.json` at its root), and a free Cloudflare account.
+You need a project with a view, a GitHub account and a free Cloudflare
+account. In the project's folder:
 
-**1. Tell Cloudflare what to serve.** Add `wrangler.jsonc` at the root of the
-project. `name` becomes part of the app's address,
-`https://<name>.<your-subdomain>.workers.dev`:
+```bash
+uvx exuvia setup cloudflare
+```
+
+It writes the two files below and adds what a deploy leaves behind to
+`.gitignore`, then prints the steps left. It deploys nothing, and it never
+overwrites a file of yours unless you pass `--force`. `--view` says which view
+to publish when the project has several, `--cron` when to refresh the data (in
+UTC), and `--name` the app's name on Cloudflare. For a project in a subfolder
+of its repository, the workflow goes at the repository's root and works in
+that folder.
+
+**From a folder on your machine to a live app in one command.** With
+[git](https://git-scm.com) and the [GitHub CLI](https://cli.github.com)
+signed in, `--publish` does steps 3 and 4 too:
+
+```bash
+uvx exuvia setup cloudflare --publish
+```
+
+It shows what will be pushed and asks first, because the app becomes public.
+Then it makes the GitHub repository when the project has none (private unless
+you pass `--public-repo`; `--repo OWNER/NAME` names it), has you paste the two
+Cloudflare values into the GitHub CLI's own prompt, commits and pushes. It
+stops at a file that looks like a secret, such as `.env.production`. In a
+repository you already have, it commits only the files it wrote, and pushes
+from the default branch only. When a step fails, run it again: what is done is
+skipped. Without a terminal, pass `--yes` and set `CLOUDFLARE_API_TOKEN` and
+`CLOUDFLARE_ACCOUNT_ID` in the environment.
+
+**1. What Cloudflare serves.** `wrangler.jsonc`, at the root of the project.
+`name` becomes part of the app's address,
+`https://<name>.<your-subdomain>.workers.dev`, and a deploy replaces any
+Worker of that name in your account:
 
 ```jsonc file=wrangler.jsonc
 {
@@ -3728,8 +3759,8 @@ project. `name` becomes part of the app's address,
 }
 ```
 
-**2. Add the workflow.** Put your view's folder name in place of `my_view`,
-and set the cron to how often the data changes:
+**2. The workflow.** `my_view` is the view's folder name. Set the cron to how
+often the data changes:
 
 ```yaml file=.github/workflows/deploy.yml
 name: Refresh data and deploy app
@@ -3757,6 +3788,9 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+          cache-dependency-glob: |
+            **/pyproject.toml
+            **/wrangler.jsonc
 
       - name: Run the pipeline and build the app
         run: |
@@ -3805,13 +3839,15 @@ folder:
 
 ```text
 Deploy this exuvia project as a free static data app with GitHub Actions and
-Cloudflare Workers. Follow https://exuvia.run/docs/deploy-free.md.
+Cloudflare Workers. Follow https://exuvia.run/docs/deploy-free.md: write the
+files with `uvx exuvia setup cloudflare`.
 
 First run the pipeline and `exuvia publish-view` here, serve the output folder
 and check that the view works. The published app and the data in it will be
 public: tell me which tables that includes, and ask me before you create a
-repository or push. Never ask me to paste the Cloudflare token into this
-chat: tell me where to make it, and have me run `gh secret set` myself.
+repository or push, and before you use `--publish`. Never ask me to paste the
+Cloudflare token into this chat: tell me where to make it, and have me run
+`gh secret set` myself.
 ```
 
 ### What the free tiers leave out
@@ -6050,6 +6086,7 @@ section named after each one has the details.
 | `exuvia setup antigravity --url URL` | configure Antigravity: merges `exuvia` into `~/.gemini/config/mcp_config.json` (with `--token` / `--token-stdin` / `--token-prompt` / `--token-file`), or with `--cloud` / `--workspace` scaffolds `.agents/skills/exuvia/SKILL.md` for Antigravity Remote Agents and prints the Network secret settings; `--check` verifies the connection | When MCP doesn't connect |
 | `exuvia setup claude --cloud --url URL` | configure Claude Code cloud sessions (claude.ai/code): writes or merges the repository's `.mcp.json` with an HTTP server whose `Authorization` is `Bearer ${EXUVIA_API_TOKEN:-}` (never a literal token), approves it in `.claude/settings.json` when there is one, and prints the steps left in claude.ai/code. `--dir`, `--name`, `--env-var`, `--check` | When MCP doesn't connect |
 | `exuvia setup codex --url URL` | configure Codex (`~/.codex/config.toml`) with a hub-specific token in the OS credential store and `http_headers_helper` (`exuvia mcp-headers`), migrating away from `bearer_token_env_var` so token rotation works without restarting Codex. `--name`, `--config`, `--token-stdin`, `--token-prompt`, `--no-auth`, `--check` | MCP |
+| `exuvia setup cloudflare [DIR]` | write the GitHub Actions workflow and `wrangler.jsonc` that host a view as a free public app. `--publish` also makes the GitHub repository, saves the secrets and pushes. `--view`, `--name`, `--cron`, `--force`, `--repo`, `--public-repo`, `--yes` | Deploy free |
 | `exuvia mcp-headers --url URL` | print `{"Authorization": "Bearer <token>"}` from the OS credential store for the hub's origin (Codex `http_headers_helper`) | MCP |
 | `exuvia push NODE FILE [NODE FILE…] --url URL` | upload push nodes' outputs (`.parquet`, `.csv`, `.json`) from the machine that has the data; several are pushed, then cascaded once. Calls `POST <url>/api/nodes/<node>/push`, and `POST <url>/api/cascade` for several (or `--no-cascade`). `--param`, `--note`, `--no-cascade`, `--allow-http` | Push nodes |
 | `exuvia runner --url URL --label LABEL` | take the hub's runs of `runs_on` nodes with that label and run them on this machine, once you approve their code; `exuvia runner approve` approves code waiting for it. `--name`, `--once`, `--allow-http` | Runners |
