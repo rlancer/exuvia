@@ -28,6 +28,7 @@ import { ViewError, createLoader, whereOf } from "./loader";
 import { consoleText } from "./console";
 import { runSteps } from "./script";
 import { onBundledVegaLite } from "./vegaSchema";
+import { createAwaited } from "./awaited";
 import * as sdk from "./sdk";
 
 /** A module object an `import x from` / `import * as x from` both work with. */
@@ -121,6 +122,15 @@ const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Err
 const REQUESTS_KEPT = 200;
 let requests: RequestSeen[] = [];
 
+/**
+ * Whether the view has what it asked for and has had its time to draw it:
+ * what the renderer of its picture asks this frame (exuvia/render.py), since
+ * the page's network is quiet both before a request leaves and while its
+ * answer is on its way here, read and drawn.
+ */
+const awaited = createAwaited();
+(window as unknown as { exuviaDrawn: () => boolean }).exuviaDrawn = awaited.drawn;
+
 /** What a request is for, in a few words: the node, the SQL, the parameters. */
 function brief(method: Method, args: unknown): string {
   const a = (args ?? {}) as Record<string, unknown>;
@@ -142,6 +152,7 @@ function request<M extends Method>(method: M, args: RequestArgs[M]): Promise<Res
   const id = ++seq;
   const seen: RequestSeen = { method, what: brief(method, args), ms: Math.round(performance.now()) };
   requests = [...requests.slice(-(REQUESTS_KEPT - 1)), seen];
+  awaited.asked(id, method, args);
   return new Promise<ResultOf[M]>((resolve, reject) => {
     pending.set(id, { resolve: resolve as (v: unknown) => void, reject, seen });
     window.parent.postMessage({ channel: CHANNEL, type: "request", id, method, args }, "*");
@@ -192,7 +203,10 @@ class Boundary extends React.Component<{ children: React.ReactNode }, { error: E
 }
 
 function Rendered({ children }: { children: React.ReactNode }) {
-  React.useEffect(() => post({ type: "status", phase: "rendered" }), []);
+  React.useEffect(() => {
+    awaited.rendered();
+    post({ type: "status", phase: "rendered" });
+  }, []);
   return <>{children}</>;
 }
 
@@ -252,6 +266,7 @@ window.addEventListener("message", (e: MessageEvent) => {
       const p = pending.get(msg.id);
       if (!p) return;
       pending.delete(msg.id);
+      awaited.answered(msg.id, msg.ok);
       if (msg.ok) p.resolve(msg.result);
       else {
         p.seen.error = msg.error;
@@ -263,6 +278,7 @@ window.addEventListener("message", (e: MessageEvent) => {
       void script(msg.id, msg.steps);
       break;
     case "changed":
+      awaited.changed();
       sdk.internal.changed(msg.nodes, msg.params);
       break;
     case "refreshing":
