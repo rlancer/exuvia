@@ -51,9 +51,15 @@ if (args.includes("--serve")) {
   await new Promise(() => {});
 }
 
-const browser = await launch(film_name ? { args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] } : {});
+// A film with a WebGL globe gets a browser per page: a browser draws all its pages' WebGL in one process, one at a time.
+const browsers = [];
+async function browser() {
+  if (!browsers.length || film_name) browsers.push(await launch(film_name ? { args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] } : {}));
+  return browsers.at(-1);
+}
+const close = () => Promise.all(browsers.map((b) => b.close()));
 async function open() {
-  const context = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: scale });
+  const context = await (await browser()).newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: scale });
   const page = await context.newPage();
   page.on("pageerror", (error) => console.error("page error:", error.message));
   await page.goto(`${page_url}?render`);
@@ -90,7 +96,7 @@ if (args.includes("--stills")) {
     : flag("stills").split(",").map(Number);
   for (const t of wanted) fs.writeFileSync(path.join(dir, `${t.toFixed(2).padStart(6, "0")}.png`), await shot(t));
   console.log(JSON.stringify(film.scenes, null, 1));
-  await browser.close();
+  await close();
   server.close();
   process.exit(0);
 }
@@ -143,7 +149,7 @@ await Promise.all(
     }
   }),
 );
-await browser.close();
+await close();
 server.close();
 
 const list = path.join(partsDir, "parts.txt");
