@@ -405,6 +405,9 @@ def test_nyc_taxi_example_project_structure():
         views = {v["name"]: v for v in proj["views"]}
         assert "taxi_map" in views
         assert set(views["taxi_map"]["reads"]) == {"zone_stats", "hourly_borough", "top_corridors"}
+        assert "drawn_by_cabs" in views
+        assert set(views["drawn_by_cabs"]["reads"]) == {"city_print", "friday_hours", "ride_counts", "busiest_corners", "friday_pack", "latest_pack"}
+        assert set(views["drawn_by_cabs"]["reads"]) <= node_names
 
 
 def test_public_s3_manifest_has_climate_and_world_countries():

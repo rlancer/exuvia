@@ -10,7 +10,7 @@ export const examples = {
   "climate-warming": "Global climate warming",
   "world-soccer": "International soccer since 1872",
   satellites: "Everything in orbit since 1957",
-  "nyc-taxi": "NYC taxi geo explorer",
+  "nyc-taxi": "New York, drawn by its cabs",
   markets: "Market volatility monitor",
   operations: "Operations dashboard",
   review: "AI document review",

@@ -33,7 +33,7 @@ on:
       - exuvia/view_publish.py
       - .github/workflows/deploy-site.yml
   schedule:
-    # Weekly Monday refresh so the live climate, soccer and satellite demos stay current.
+    # Weekly Monday refresh so the live climate, soccer, satellite and taxi demos stay current.
     - cron: "0 8 * * 1"
   workflow_dispatch:
 
@@ -128,10 +128,16 @@ jobs:
             --chrome none \
             --no-precompress
           cp -r examples/nyc_taxi "$RUNNER_TEMP/nyc_taxi"
-          uv run --locked --no-dev exuvia run "$RUNNER_TEMP/nyc_taxi"
-          uv run --locked --no-dev exuvia publish-view "$RUNNER_TEMP/nyc_taxi" taxi_map \
+          # The city's file server turns away whoever asks too often: waited out too.
+          for wait in 60 120 0; do
+            uv run --locked --no-dev exuvia run "$RUNNER_TEMP/nyc_taxi" && break
+            [ "$wait" = 0 ] && exit 1
+            sleep "$wait"
+          done
+          uv run --locked --no-dev exuvia publish-view "$RUNNER_TEMP/nyc_taxi" drawn_by_cabs \
             --out site/dist/demos/nyc-taxi \
             ${SITE_URL:+--public-url "$SITE_URL/demos/nyc-taxi/"} \
+            --chrome none \
             --no-precompress
 
       - name: Deploy to production
