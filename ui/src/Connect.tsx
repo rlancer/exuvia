@@ -365,7 +365,10 @@ function clientSteps(o: {
             <List hasDividers edge="flush">
               <Field label="Agent token" value={helper.token} />
             </List>
-            <Note>The token goes into your system&apos;s credential store, never into a config file or your shell history.</Note>
+            <Note>
+              The token goes into your system&apos;s credential store (a file only you can read where there is none), never into Codex&apos;s config
+              or your shell history.
+            </Note>
             <More label="What it writes, and changing the token later">
               <Note>
                 This entry in <InlineCode>~/.codex/config.toml</InlineCode>, with no secret in it:
