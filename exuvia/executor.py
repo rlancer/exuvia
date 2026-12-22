@@ -244,6 +244,8 @@ class _Output:
     def _read(self) -> None:
         with self._stream:
             while chunk := self._stream.read1(65536):
+                if self._on_log is None:
+                    continue  # nobody listens any more: keep nothing
                 self._quiet_since = None
                 with self._lock:
                     end = chunk.rfind(b"\n") + 1

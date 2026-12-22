@@ -23,6 +23,7 @@ test's own stack shows only that it waits for the runner. So each runner keeps
 a file of what it is doing, with the stacks of its threads while that goes on
 (pool._stacks_args), and the end of the test output prints the files of
 runners a failed test left unfinished or stuck, and of any stuck for a minute.
+Stacks that differ from one dump to the next are a slow runner, not a hung one.
 """
 
 from collections.abc import MutableMapping
@@ -43,6 +44,11 @@ def _strip_ambient_env(env: MutableMapping[str, str] | None = None) -> list[str]
 
 
 _strip_ambient_env()
+# An agent's shell may set this. Every runner would then compile pandas, and a
+# node that calls a model all of anthropic (2,800 files), from source again:
+# seconds to minutes each on a busy Windows machine, past the tests' own
+# deadlines (#633).
+os.environ.pop("PYTHONDONTWRITEBYTECODE", None)
 
 from exuvia import pool  # noqa: E402 - strip ambient EXUVIA_* before importing exuvia
 
