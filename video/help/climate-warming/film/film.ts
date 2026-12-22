@@ -16,6 +16,7 @@ import { Engine } from "../../../../examples/climate_warming/views/living_planet
 import { MARK } from "../../../../examples/climate_warming/views/living_planet/mark";
 import { GLOBAL_GAIN, heatCss, heatText } from "../../../../examples/climate_warming/views/living_planet/ramp";
 import { GLOBE_FS } from "../../../../examples/climate_warming/views/living_planet/shaders";
+import { FAHRENHEIT } from "../../../../examples/climate_warming/views/living_planet/units";
 
 import script from "../script.json";
 import timings from "../audio/timings.json";
@@ -163,7 +164,7 @@ function plot(climate: Climate): string {
     const y = PLOT.floor - ((climate.firstShape.get(b) ?? 0) / ACROSS) * row;
     path += `L${plotX(b * BIN)},${y}L${plotX((b + 1) * BIN)},${y}`;
   }
-  const ticks = [-2, -1, 0, 1, 2, 3, 4, 5].map((v) => `<text x="${plotX(v)}" y="${PLOT.floor + 42}" text-anchor="middle">${v ? signed(v, 0) : 0}${v === 5 ? " °C" : ""}</text>`).join("");
+  const ticks = FAHRENHEIT.ticks.map((v, i, all) => `<text x="${plotX(v * FAHRENHEIT.degree)}" y="${PLOT.floor + 42}" text-anchor="middle">${v ? signed(v, 0) : 0}${i === all.length - 1 ? " °F" : ""}</text>`).join("");
   return (
     `<path d="${path}"/><line x1="${PLOT.left}" x2="${PLOT.right}" y1="${PLOT.floor + 4}" y2="${PLOT.floor + 4}"/>` +
     `<line class="normal" x1="${plotX(0)}" x2="${plotX(0)}" y1="${PLOT.top - 20}" y2="${PLOT.floor}"/>` +
@@ -317,10 +318,10 @@ async function start() {
     const year = $("#year");
     show(year, Math.max(during(t, 0.8, page.start + 0.2, 0.7), during(t, globe.start + 4.2, globe.end, 0.6)));
     $("#year strong").textContent = String(climate.firstYear + index);
-    $("#year span").textContent = `${signed(degrees, 2)} °C`;
+    $("#year span").textContent = FAHRENHEIT.change(degrees, 2);
     $("#year span").style.color = heatText(degrees * GLOBAL_GAIN);
     const mark15 = engine.project(engine.ringPoint(climate.months.length - (climate.months.length % 12) + 122, 1.8));
-    show($("#limit"), during(t, spiral.start + 1.8, page.start - 0.3, 0.4) * (scene.stand > 0.9 ? 1 : 0), `translate(${mark15.x}px, ${mark15.y}px) translate(-50%, -135%)`);
+    show($("#limit"), during(t, spiral.start + 1.8, page.start - 0.3, 0.4) * (scene.stand > 0.9 ? 1 : 0), `translate(${mark15.x}px, ${mark15.y}px) translate(-50%, calc(-135% - 62px))`);
     show($("#title"), during(t, 1, spiral.start + 0.2, 0.9));
 
     // One file, and what it brings in.
@@ -330,7 +331,7 @@ async function start() {
     $("#readings strong").textContent = Math.round(readings * ease(t, grid.start + 0.3, 5)).toLocaleString("en-US");
 
     // The globe, layer by layer, and the shader that draws it.
-    const third = globe.said + 7.4;
+    const third = globe.said + 7;
     const steps = [globe.start + 1.4, globe.start + 4.4, third, globe.end];
     [...$("#layers").children].forEach((p, i) => show(p as HTMLElement, during(t, steps[i], steps[i + 1], 0.45), `translateY(${(1 - ease(t, steps[i], 0.7)) * 24}px)`));
     show($("#layers"), 1);

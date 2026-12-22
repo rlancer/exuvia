@@ -66,6 +66,7 @@ Open **Views → Every month since 1850** (this is the view published at [exuvia
 | `engine.ts`, `shaders.ts` | the renderer: eases every number towards the scene it is given |
 | `ramp.ts` | the one colour scale the globe, rings, stations and charts share |
 | `data.ts` | node outputs into typed arrays, and what the copy counts from them |
+| `units.ts` | °F or °C: what the reader picked, or what their browser's region uses |
 | `mark.ts` | exuvia's mark, for the bar that leads back to exuvia.run and steps aside as you scroll |
 | `earth.json`, `font.css` | relief, city lights and coastline as one WebP, and the typeface; made by `tools/earth_assets.py` |
 

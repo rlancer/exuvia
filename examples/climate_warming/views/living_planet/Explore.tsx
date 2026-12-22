@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Climate, Country } from "./data";
-import { countryAt, mean, nearestStations, outlines, placeName, seriesAt, signed, stationName } from "./data";
+import { countryAt, mean, nearestStations, outlines, placeName, seriesAt, stationName } from "./data";
 import type { Engine, Scene } from "./engine";
 import { toVec } from "./engine";
 import { heatCss, heatText } from "./ramp";
+import type { Units } from "./units";
 
 export type Layer = "heat" | "stations" | "rings" | "spiral";
 const LAYERS: { key: Layer; label: string; scene: Partial<Scene> }[] = [
@@ -18,7 +19,7 @@ export interface Place {
   lat: number;
 }
 
-function Bars({ values, first }: { values: number[]; first: number }) {
+function Bars({ values, first, units }: { values: number[]; first: number; units: Units }) {
   const [at, setAt] = useState<number | null>(null);
   const top = Math.max(1, ...values);
   const low = Math.min(-0.5, ...values);
@@ -31,7 +32,7 @@ function Bars({ values, first }: { values: number[]; first: number }) {
         viewBox={`0 0 ${values.length} ${H}`}
         preserveAspectRatio="none"
         role="img"
-        aria-label={`Yearly temperature here from ${first} to ${first + values.length - 1}, from ${signed(Math.min(...values))} to ${signed(Math.max(...values))} degrees`}
+        aria-label={`Yearly temperature here from ${first} to ${first + values.length - 1}, from ${units.change(Math.min(...values))} to ${units.change(Math.max(...values))}`}
         onPointerMove={(e) => {
           const box = e.currentTarget.getBoundingClientRect();
           setAt(Math.max(0, Math.min(values.length - 1, Math.floor(((e.clientX - box.left) / box.width) * values.length))));
@@ -46,7 +47,7 @@ function Bars({ values, first }: { values: number[]; first: number }) {
       <figcaption>
         <span>{first}</span>
         <b>
-          {first + shown}: {signed(values[shown])} °C
+          {first + shown}: {units.change(values[shown])}
         </b>
         <span>{first + values.length - 1}</span>
       </figcaption>
@@ -54,7 +55,7 @@ function Bars({ values, first }: { values: number[]; first: number }) {
   );
 }
 
-function PlaceCard({ place, climate, country, onClose }: { place: Place; climate: Climate; country: Country | null; onClose: () => void }) {
+function PlaceCard({ place, climate, units, country, onClose }: { place: Place; climate: Climate; units: Units; country: Country | null; onClose: () => void }) {
   const series = useMemo(() => seriesAt(climate, place.lon, place.lat), [climate, place]);
   const near = useMemo(() => nearestStations(climate, place.lon, place.lat), [climate, place]);
   const now = mean(series, series.length - 10);
@@ -69,14 +70,14 @@ function PlaceCard({ place, climate, country, onClose }: { place: Place; climate
       <h3>{country?.country ?? "Open water"}</h3>
       <p className="quiet">{placeName(place.lat, place.lon)}, and the 5° cell around it</p>
       <p className="figure" style={{ color: heatText(now) }}>
-        {signed(now)} °C
+        {units.change(now)}
       </p>
       <p>
         the last ten years against 1850–1900
         {now <= 0.05 ? ", one of the few places that has not warmed." : ratio >= 1.15 ? `, ${ratio.toFixed(1)} times the planet’s rise.` : ratio <= 0.85 ? `, ${Math.round(ratio * 100)}% of the planet’s rise.` : ", about the same as the planet as a whole."}{" "}
         Its hottest year was {hottest}.
       </p>
-      <Bars values={series} first={climate.firstYear} />
+      <Bars values={series} first={climate.firstYear} units={units} />
       {near.length > 0 && (
         <>
           <h4>Nearest long-running stations</h4>
@@ -84,9 +85,9 @@ function PlaceCard({ place, climate, country, onClose }: { place: Place; climate
             {near.map(({ row, km }) => (
               <li key={row.name + row.lat}>
                 <span>
-                  {stationName(row.name)} <i>{Math.round(km)} km</i>
+                  {stationName(row.name)} <i>{units.distance(km)}</i>
                 </span>
-                <b>{signed(row.trend, 2)} °C a decade</b>
+                <b>{units.change(row.trend, 2)} a decade</b>
               </li>
             ))}
           </ul>
@@ -94,7 +95,7 @@ function PlaceCard({ place, climate, country, onClose }: { place: Place; climate
       )}
       {country?.avg_hot_days_35c != null && country.peak_tmax_c != null && (
         <p className="quiet">
-          In {country.focus_year}, stations in {country.country} averaged {country.avg_hot_days_35c.toFixed(0)} days at 35 °C or more, and peaked at {country.peak_tmax_c.toFixed(1)} °C.
+          In {country.focus_year}, stations in {country.country} averaged {country.avg_hot_days_35c.toFixed(0)} {Math.round(country.avg_hot_days_35c) === 1 ? "day" : "days"} at {units.reading(35)} or more, and peaked at {units.reading(country.peak_tmax_c, 1)}.
         </p>
       )}
     </aside>
@@ -104,6 +105,7 @@ function PlaceCard({ place, climate, country, onClose }: { place: Place; climate
 export function Explore({
   engine,
   climate,
+  units,
   countries,
   stage,
   start,
@@ -114,6 +116,7 @@ export function Explore({
 }: {
   engine: Engine;
   climate: Climate;
+  units: Units;
   countries: Country[];
   stage: HTMLElement;
   start: Place | null;
@@ -213,7 +216,7 @@ export function Explore({
         hovered = c;
         if (!at) return setTip(null);
         const v = mean(seriesAt(climate, at.lon, at.lat), climate.years - 10);
-        setTip({ x: e.clientX, y: e.clientY, text: `${c?.country ?? "Open water"}  ${signed(v)} °C` });
+        setTip({ x: e.clientX, y: e.clientY, text: `${c?.country ?? "Open water"}  ${units.change(v)}` });
         return;
       }
       const dx = e.clientX - was.x;
@@ -264,7 +267,7 @@ export function Explore({
       stage.removeEventListener("pointerleave", leave);
       stage.removeEventListener("wheel", wheel);
     };
-  }, [engine, stage, countries, climate]);
+  }, [engine, stage, countries, climate, units]);
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -317,7 +320,7 @@ export function Explore({
         </datalist>
       </div>
       {place ? (
-        <PlaceCard place={place} climate={climate} country={country} onClose={() => setPlace(null)} />
+        <PlaceCard place={place} climate={climate} units={units} country={country} onClose={() => setPlace(null)} />
       ) : (
         <p className="hint">Drag to turn, scroll to come closer, click anywhere for its history.</p>
       )}

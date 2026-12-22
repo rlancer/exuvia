@@ -339,6 +339,23 @@ body {
   border-radius: 2px;
   background: var(--ramp);
 }
+.planet .units {
+  display: flex;
+  pointer-events: auto;
+}
+.planet .units button {
+  min-height: 32px;
+  padding: 0 7px;
+  border-color: transparent;
+  background: none;
+  font-size: inherit;
+  color: var(--soft);
+}
+.planet .units button[aria-pressed="true"] {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 5px;
+}
 
 .planet .ring-labels {
   position: fixed;

@@ -1,7 +1,8 @@
 {
   "title": "Every month since 1850: how it was made",
   "docs": "data-sources",
-  "voice": "The narration, one segment per scene of film/film.ts, in order. `lead` is the picture before the line, `pad` the silence after it; `chapter` starts a YouTube chapter there.",
+  "voice": "The narration, one segment per scene of film/film.ts, in order. `lead` is the picture before the line, `pad` the silence after it; `chapter` starts a YouTube chapter there. `voice_id` is George, a British storyteller.",
+  "voice_id": "JBFqnCBsd6RMkjVDRZzb",
   "music": "A {seconds} second instrumental score for a short film about 177 years of the Earth's temperature. It opens almost bare: a low sustained synth drone and slow, glassy single notes. A steady ticking pulse and warm analog arpeggio enter by ten seconds and build with patient momentum, deep sub bass and light electronic percussion; awe and curiosity, not doom. It leaves room for a narrator throughout, opens wide in the last fifteen seconds and ends on one clean, resolved chord at about {seconds} seconds. Modern, cinematic, minimal. Instrumental only, no vocals.",
   "youtube": {
     "title": "How we built a living globe of every month since 1850 | exuvia",

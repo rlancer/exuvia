@@ -8,6 +8,7 @@ import { Explore, type Place } from "./Explore";
 import { MARK } from "./mark";
 import { GLOBAL_GAIN, heatCss, heatText } from "./ramp";
 import { Sound } from "./sound";
+import { CELSIUS, FAHRENHEIT, keepUnits, preferredUnits, type Units } from "./units";
 import earth from "./earth.json";
 import "./font.css";
 import "./styles.css";
@@ -74,7 +75,7 @@ function Stripes({ climate }: { climate: Climate }) {
 const PLOT = { min: -2, max: 5.7 };
 
 /** Axis, normal and the 1950s outline for the stations' histogram; the dots themselves are the engine's. */
-function ShiftFrame({ climate, size }: { climate: Climate; size: Size }) {
+function ShiftFrame({ climate, size, units }: { climate: Climate; size: Size; units: Units }) {
   const { left, right, floor, top } = plotBox(size);
   const x = (v: number) => left + ((v - PLOT.min) / (PLOT.max - PLOT.min)) * (right - left);
   const row = (floor - top) / climate.tallest;
@@ -91,10 +92,10 @@ function ShiftFrame({ climate, size }: { climate: Climate; size: Size }) {
       <text x={x(0) - 8} y={top + 4} textAnchor="end">
         their own normal
       </text>
-      {[-2, -1, 0, 1, 2, 3, 4, 5].map((v) => (
-        <text key={v} x={x(v)} y={floor + 22} textAnchor="middle">
+      {units.ticks.map((v, i) => (
+        <text key={v} x={x(v * units.degree)} y={floor + 22} textAnchor="middle">
           {v === 0 ? "0" : signed(v, 0)}
-          {v === 5 ? " °C" : ""}
+          {i === units.ticks.length - 1 ? ` ${units.name}` : ""}
         </text>
       ))}
     </svg>
@@ -159,6 +160,7 @@ export default function App() {
   /** The way back to exuvia steps aside while the story is read, and returns on the way up. */
   const [away, setAway] = useState(false);
   const [born, setBorn] = useState(1990);
+  const [units, setUnits] = useState(preferredUnits);
   const startPlace = useRef<Place | null>(null);
   const live = useRef({ chapter, explore, playing, heroAt: 0 });
   live.current.explore = explore;
@@ -267,7 +269,7 @@ export default function App() {
         if (slider.current && now.playing) slider.current.value = String(climate.firstYear + y);
         if (year.current) year.current.textContent = String(climate.firstYear + y);
         if (degrees.current) {
-          degrees.current.textContent = `${signed(v, 2)} °C`;
+          degrees.current.textContent = units.change(v, 2);
           degrees.current.style.color = heatText(v * GLOBAL_GAIN);
         }
         sound.current?.note(v);
@@ -287,7 +289,7 @@ export default function App() {
     return () => {
       engine.onFrame = null;
     };
-  }, [engine, climate]);
+  }, [engine, climate, units]);
 
   useEffect(() => {
     if (engine && climate) engine.setSince(changeSince(climate, born));
@@ -417,7 +419,7 @@ export default function App() {
             </span>
           ))}
           <span className="strong" data-month={climate.months.length - (climate.months.length % 12) + 122} data-anomaly="1.8" data-stand="1">
-            1.5 °C
+            {units.limit}
           </span>
           <span data-month="6" data-anomaly="0.35" data-stand="1">
             {climate.firstYear}
@@ -437,7 +439,7 @@ export default function App() {
           <Copy at="wobble" tall={2.4}>
             <h2>For a century, it wobbles</h2>
             <p>
-              Warm years and cold years come and go, and they cancel out. By 1950 the planet is {signed(facts.at1950, 2)} °C from where it began: a hundred years, and almost nothing to show for it.
+              Warm years and cold years come and go, and they cancel out. By 1950 the planet is {units.change(facts.at1950, 2)} from where it began: a hundred years, and almost nothing to show for it.
             </p>
           </Copy>
           <Copy at="climb" tall={3}>
@@ -457,7 +459,7 @@ export default function App() {
             <h2>Stand the rings on end</h2>
             <p>Now height is time, and distance from the axis is heat. The months climb, and the circle opens.</p>
             <p>
-              The thin line at the top is 1.5 °C, the long-term limit in the Paris Agreement. {count(facts.over)} single months have crossed it, all since {facts.firstOver}.
+              The thin line at the top is {units.limitText}, the long-term limit in the Paris Agreement. {count(facts.over)} single months have crossed it, all since {facts.firstOver}.
             </p>
           </Copy>
           <Copy at="stations" tall={2}>
@@ -468,7 +470,7 @@ export default function App() {
           <Copy at="arctic" tall={1.8}>
             <h2>The top of the world goes first</h2>
             <p>
-              North of 65° the last ten years average {signed(facts.arctic)} °C, {(facts.arctic / facts.recent).toFixed(1)} times the planet’s {signed(facts.recent)}. White ice reflects sunlight. The dark water under it does not.
+              North of 65° the last ten years average {units.change(facts.arctic)}, {(facts.arctic / facts.recent).toFixed(1)} times the planet’s {units.change(facts.recent)}. White ice reflects sunlight. The dark water under it does not.
             </p>
           </Copy>
           <Copy at="shift" tall={5} wide>
@@ -486,7 +488,7 @@ export default function App() {
               <input type="range" min={1930} max={climate.lastYear - 14} value={born} onChange={(e) => setBorn(+e.target.value)} />
             </label>
             <p>
-              Since then the planet has warmed <b style={{ color: heatText(life.rise * GLOBAL_GAIN) }}>{life.rise.toFixed(1)} °C</b>. That is {life.share >= 0.995 ? "all" : `${Math.round(life.share * 100)}%`} of the warming since {climate.firstYear}, and you were here for {life.hot === 20 ? "all 20 hottest years" : `${life.hot} of the 20 hottest years`}.
+              Since then the planet has warmed <b style={{ color: heatText(life.rise * GLOBAL_GAIN) }}>{units.change(life.rise).slice(1)}</b>. That is {life.share >= 0.995 ? "all" : `${Math.round(life.share * 100)}%`} of the warming since {climate.firstYear}, and you were here for {life.hot === 20 ? "all 20 hottest years" : `${life.hot} of the 20 hottest years`}.
             </p>
             <p>The globe now shows how much each place has changed in your lifetime.</p>
           </Copy>
@@ -535,7 +537,7 @@ export default function App() {
         </div>
       )}
 
-      {climate && chapter === "shift" && !explore && engine && <ShiftFrame climate={climate} size={size} />}
+      {climate && chapter === "shift" && !explore && engine && <ShiftFrame climate={climate} size={size} units={units} />}
 
       {climate && (
         <footer>
@@ -550,12 +552,19 @@ export default function App() {
               <input ref={slider} type="range" aria-label="Year" min={climate.firstYear} max={climate.lastYear} step={1} defaultValue={climate.lastYear} onInput={(e) => setYear(+e.currentTarget.value)} />
             )}
           </div>
-          <Key global={chapter === "rings" || chapter === "stand"} />
+          <Key
+            global={chapter === "rings" || chapter === "stand"}
+            units={units}
+            onUnits={(u) => {
+              keepUnits(u);
+              setUnits(u);
+            }}
+          />
         </footer>
       )}
 
       {explore && engine && climate && root.current && (
-        <Explore engine={engine} climate={climate} countries={countries} stage={root.current} start={startPlace.current} onYear={setYear} playing={playing} onPlay={togglePlay} onClose={close} />
+        <Explore engine={engine} climate={climate} units={units} countries={countries} stage={root.current} start={startPlace.current} onYear={setYear} playing={playing} onPlay={togglePlay} onClose={close} />
       )}
       {noGl && <p className="failed">The globe needs WebGL2, which this browser would not start. The story and the timeline still work. ({noGl})</p>}
     </main>
@@ -563,15 +572,22 @@ export default function App() {
 }
 
 /** What the colours mean, on the scale of what is being shown. */
-function Key({ global }: { global: boolean }) {
-  const [from, to] = global ? [-0.5, 2] : [-2, 6];
-  const gain = global ? GLOBAL_GAIN : 1;
+function Key({ global, units, onUnits }: { global: boolean; units: Units; onUnits: (units: Units) => void }) {
+  const [from, to] = global ? units.globalScale : units.scale;
+  const gain = (global ? GLOBAL_GAIN : 1) * units.degree;
   const stops = Array.from({ length: 17 }, (_, i) => heatCss((from + ((to - from) * i) / 16) * gain, 0.02));
   return (
     <div className="key" style={{ "--ramp": `linear-gradient(90deg, ${stops.join(",")})` } as CSSProperties}>
-      <span>{signed(from, global ? 1 : 0)}</span>
+      <span>{signed(from, from % 1 ? 1 : 0)}</span>
       <i />
-      <span>{signed(to, 0)} °C</span>
+      <span>{signed(to, 0)}</span>
+      <div className="units" role="group" aria-label="Degrees in">
+        {[FAHRENHEIT, CELSIUS].map((u) => (
+          <button key={u.name} aria-pressed={u === units} onClick={() => onUnits(u)}>
+            {u.name}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
