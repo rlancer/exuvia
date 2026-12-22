@@ -978,16 +978,13 @@ def _without_trailing_terminators(sql: str) -> str:
     and fails on them when it reads that relation again."""
     import duckdb
 
-    tokens = duckdb.tokenize(sql)
+    from .sqltokens import tokenize
+
+    tokens = tokenize(sql)
     end = len(tokens)
-    while end:
-        pos, kind = tokens[end - 1]
-        stop = tokens[end][0] if end < len(tokens) else len(sql)
-        if kind == duckdb.token_type.comment or set(sql[pos:stop].strip()) == {";"}:
-            end -= 1
-        else:
-            break
-    return sql[: tokens[end][0]] if end < len(tokens) else sql
+    while end and (tokens[end - 1].kind == duckdb.token_type.comment or set(tokens[end - 1].text) == {";"}):
+        end -= 1
+    return sql[: tokens[end].start] if end < len(tokens) else sql
 
 
 def _project_on_path(root: Path) -> None:

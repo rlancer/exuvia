@@ -624,9 +624,35 @@ def ensure_extension(con: Any, name: str, repo: str = "") -> None:
         con.execute(f"LOAD {name}")
 
 
-def _sql_references_table(sql: str, schema: str, name: str) -> bool:
-    """True when ``sql`` mentions the table identifier ``name``."""
-    return bool(re.search(rf"\b{re.escape(name)}\b", sql, re.I))
+# With these a statement may read a table whose name is not written out after
+# the catalog's: a query in a string, or names looked up in the catalog.
+_INDIRECT = frozenset({"query", "query_table", "use", "search_path", "schema"})
+
+
+def _sql_references_table(sql: str, alias: str, schema: str, name: str) -> bool:
+    """Whether ``sql`` may read the table ``schema.name`` of the catalog
+    attached as ``alias``: it is written after its schema or the catalog
+    (``alias.schema.name``, ``alias.name``), not just a word in a comment, a
+    string, or the name of a column. Errs on the side of yes: a table that is
+    not there fails the query, one too many only costs a request."""
+    import duckdb
+
+    from .sqltokens import tokenize
+
+    def anywhere() -> bool:
+        return bool(re.search(rf"\b{re.escape(name)}\b", sql, re.I))
+
+    try:
+        tokens = [t for t in tokenize(sql) if t.kind != duckdb.token_type.comment]
+    except duckdb.Error:
+        return anywhere()
+    names = [(t.name or "").lower() for t in tokens]
+    if not _INDIRECT.isdisjoint(names):
+        return anywhere()
+    before = {alias.lower(), schema.lower()}
+    return any(
+        n == name.lower() and i >= 2 and tokens[i - 1].text == "." and names[i - 2] in before for i, n in enumerate(names)
+    )
 
 
 class DeclarativeCatalogConnector(attach.Connector):
@@ -660,7 +686,7 @@ class DeclarativeCatalogConnector(attach.Connector):
         referenced_tables = [
             t
             for t in manifest.get("tables") or ()
-            if sql is None or _sql_references_table(sql, t["schema"], t["name"])
+            if sql is None or _sql_references_table(sql, alias, t["schema"], t["name"])
         ]
         from .outputs import sql_needs_spatial
 

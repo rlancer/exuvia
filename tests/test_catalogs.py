@@ -229,6 +229,56 @@ def test_declarative_catalog_lazy_views_and_templates(tmp_path: Path) -> None:
         srv.shutdown()
 
 
+@pytest.mark.parametrize(
+    "sql, reads",
+    [
+        # #682: only a word in a comment, a string or the name of something else.
+        ("-- One month, by neighborhood zones.\nselect * from open.nyc_taxi.yellow_2024_01", False),
+        ("select /* open.nyc_taxi.zones */ 'open.nyc_taxi.zones' as s from open.nyc_taxi.yellow", False),
+        ("select t.zones, zones as n from open.nyc_taxi.yellow(m := 1) t", False),
+        ("with zones as (select 1 as x) select zones.x from zones", False),
+        ("select * from open.nyc_taxi.zones_2024", False),
+        ("select * from other.sales.zones", False),
+        # Read, however it is written.
+        ("select 'é' as x from open.nyc_taxi.zones", True),
+        ("from OPEN.Nyc_Taxi.ZONES -- the lot", True),
+        ('select * from "open" . "nyc_taxi" /* here */ . "zones" z', True),
+        ("select * from open.zones", True),
+        ("select * from open.nyc_taxi.yellow y join open.nyc_taxi.zones z using (id)", True),
+        ("select (select max(id) from open.nyc_taxi.zones)", True),
+        # The name is not written out after the catalog's: a mention is enough.
+        ("select * from query_table('open.nyc_taxi.zones')", True),
+        ("select * from query('from open.nyc_taxi.zones')", True),
+        ("use open.nyc_taxi; from zones", True),
+        ("set search_path = 'open.nyc_taxi'; from zones", True),
+        ("select * from query_table('open.nyc_taxi.yellow')", False),
+    ],
+)
+def test_a_catalog_table_is_only_touched_where_the_sql_reads_it(sql: str, reads: bool) -> None:
+    assert catalogs._sql_references_table(sql, "open", "nyc_taxi", "zones") is reads
+
+
+def test_a_table_named_in_a_comment_is_not_fetched(tmp_path: Path) -> None:
+    pq.write_table(pa.table({"x": [1, 2]}), tmp_path / "yellow.parquet")
+    srv, base = _serve_dir(tmp_path)
+    try:
+        manifest = catalogs.validate_catalog({
+            "id": "taxi", "name": "Taxi", "kind": "declarative",
+            "tables": [
+                {"schema": "nyc", "name": "yellow", "uri": f"{base}/yellow.parquet", "format": "parquet"},
+                {"schema": "nyc", "name": "zones", "uri": f"{base}/missing.csv", "format": "csv"},
+            ],
+        })
+        con = duckdb.connect()
+        sql = "-- by neighborhood zones\nselect sum(x) as zones from open.nyc.yellow"
+        catalogs.DeclarativeCatalogConnector(manifest).attach(con, "open", sql=sql)
+        assert con.execute(sql).fetchall() == [(3,)]
+        with pytest.raises(duckdb.Error):
+            catalogs.DeclarativeCatalogConnector(manifest).attach(con, "b", sql="from b.nyc.zones")
+    finally:
+        srv.shutdown()
+
+
 GCAT = "#JCAT\tSatcat\tName\tMass\n# Updated 2026 Dec 21\nS1\t00001\t8K71 \"A\t7790\nS2\t00002\t-\t84\n"
 
 
