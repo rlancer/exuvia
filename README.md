@@ -2374,7 +2374,7 @@ Grafana with its image renderer. Any of these will do:
 
 For each picture the server opens a fresh browser context, loads the view
 as an app (`?app=<view>` at the run's parameters) and waits until the view
-says it rendered and its queries are answered, then takes the whole view,
+says it rendered, its queries are answered and it has drawn them, then takes the whole view,
 592 pixels wide at twice the resolution and at most 4000 high, without the
 Tools button: about 2 to 3 seconds a view, after the run, on the thread that
 sends the email, so the run never waits. A chart takes a fraction of a
@@ -2392,7 +2392,7 @@ the browser read the view's page and what the view reads, as a share link lets a
 live updates, the view, its npm modules, its outputs and SQL, the
 project's documents, and the re-run of its live nodes), and nothing else. A view that draws nothing
 has no picture: the email goes with its link, and the run's log says the
-view drew nothing. What a view places with `position: absolute` or
+view drew nothing (it is given 3 seconds to start). What a view places with `position: absolute` or
 `fixed` is in the picture too. A DevTools port has no
 password of its own: keep it on a private network, reachable from the
 server only. A view's npm packages come from the server too (see
