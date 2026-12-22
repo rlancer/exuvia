@@ -52,7 +52,6 @@ type PageSpec = {
  * block is a prompt the landing page offers to copy, and whose ```text file=…
  * block is the steps that prompt has the agent fetch from this site. */
 const AGENT_SETUP = "Set up with your agent";
-const DEPLOY_FREE = "Deploy free: a live data app with no server";
 const DEPLOY = { heading: "Deploying", subheading: "Hand it to an agent" };
 
 const PAGES: PageSpec[] = [
@@ -227,7 +226,7 @@ const PAGES: PageSpec[] = [
   {
     slug: "deploy-free",
     group: "Deployment and administration",
-    source: { heading: DEPLOY_FREE },
+    source: { heading: "Deploy free: a live data app with no server" },
     title: "Deploy free",
     summary: "Host a live, scheduled data app for $0 with no server: GitHub Actions runs the pipeline, Cloudflare serves the app. The two files, the two secrets, and what the free tiers leave out.",
   },
@@ -745,26 +744,6 @@ export function agentDeployPrompt(): string {
     );
   }
   return prompt;
-}
-
-/**
- * The two files that deploy a project for free, read from the README so an
- * example's page shows the same ones, with its own view and app name in them.
- */
-export function deployFiles(view: string, name: string): { file: string; lang: string; text: string }[] {
-  const blocks = [
-    { file: "wrangler.jsonc", lang: "jsonc", from: '"my-data-app"', to: `"${name}"` },
-    { file: ".github/workflows/deploy.yml", lang: "yaml", from: " my_view ", to: ` ${view} ` },
-  ];
-  return blocks.map(({ file, lang, from, to }) => {
-    const open = `\n\`\`\`${lang} file=${file}\n`;
-    const [, rest] = readmeText(DEPLOY_FREE).split(open);
-    const text = rest?.split("\n```")[0];
-    if (!text?.includes(from)) {
-      throw new Error(`README.md "## ${DEPLOY_FREE}" must have a \`\`\`${lang} file=${file} block with ${from.trim()} in it.`);
-    }
-    return { file, lang, text: text.replace(from, to) };
-  });
 }
 
 export type AgentFile = { path: string; text: string };

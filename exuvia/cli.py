@@ -11,6 +11,7 @@
     exuvia tool [name] [--url URL] the same tools from a terminal, one call per command (no MCP needed)
     exuvia setup antigravity --url URL  configure Antigravity (local MCP config, or --cloud repo skill)
     exuvia setup codex --url URL        configure Codex with OS credential store + http_headers_helper
+    exuvia setup cloudflare [dir]       write the files that deploy a view with GitHub Actions + Cloudflare
     exuvia mcp-headers --url URL        print JSON Authorization header from OS credential store (for Codex)
     exuvia mirror <dest>         the project's code history as git commits; --remote / --github push them; --json
     exuvia push NODE FILE [NODE FILE ...] --url URL  upload push nodes' outputs, then cascade once

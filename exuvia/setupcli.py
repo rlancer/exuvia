@@ -57,9 +57,13 @@ _PROJECT_PATH = re.compile(r"^/p/([^/]+)$")
 def add_parser(sub: Any) -> None:
     p = sub.add_parser(
         "setup",
-        help="configure coding agents (Antigravity local MCP or Remote Agents skill, Claude Code cloud sessions)",
+        help="configure coding agents (Antigravity, Claude Code cloud sessions, Codex), or a free Cloudflare deploy",
     )
     setup = p.add_subparsers(dest="setup_target", required=True)
+
+    from .setup_cloudflare import add_parser as add_cloudflare_parser
+
+    add_cloudflare_parser(setup)
 
     q = setup.add_parser(
         "antigravity",
