@@ -74,18 +74,54 @@ body {
   justify-content: space-between;
   align-items: center;
   padding: 18px clamp(16px, 3vw, 40px) 34px;
-  background: linear-gradient(rgb(4 6 11 / 0.95) 35%, transparent);
   pointer-events: none;
+}
+.planet > header::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: linear-gradient(rgb(4 6 11 / 0.95) 35%, transparent);
 }
 .planet > header > * {
   pointer-events: auto;
 }
-.planet > header a {
-  color: var(--ink);
+.planet .site {
+  display: flex;
+  align-items: center;
+  gap: 4px 24px;
+}
+.planet .site a {
+  padding: 6px 0;
+  color: var(--soft);
   text-decoration: none;
+  font-size: 15px;
+  font-weight: 600;
+}
+.planet .site a:hover {
+  color: var(--ink);
+}
+.planet .site .brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
   font-weight: 700;
   font-stretch: 112%;
   font-size: 19px;
+}
+/* Reading on, only the two buttons stay; the rest comes back on the way up, or to the keyboard. */
+.planet > header::before,
+.planet .site {
+  transition: opacity 0.35s, transform 0.35s;
+}
+.planet > header.away:not(:has(.site :focus-visible))::before {
+  opacity: 0;
+}
+.planet > header.away .site:not(:has(:focus-visible)) {
+  opacity: 0;
+  transform: translateY(-10px);
+  pointer-events: none;
 }
 .planet nav {
   display: flex;
@@ -615,6 +651,21 @@ body {
   .planet .key i {
     width: 60px;
   }
+  .planet .site .brand {
+    gap: 5px;
+    font-size: 17px;
+  }
+  .planet .site a:not(.brand) {
+    position: absolute;
+    top: 62px;
+    left: 16px;
+  }
+  .planet .site a:last-child {
+    left: 156px;
+  }
+  .planet.exploring .site a:not(.brand) {
+    display: none;
+  }
   .planet .deck {
     top: 70px;
     right: 16px;
@@ -652,6 +703,10 @@ body {
   .planet .pin::after,
   .planet .plot {
     animation: none;
+  }
+  .planet > header::before,
+  .planet .site {
+    transition: none;
   }
 }
 /* A frame too short for both, such as the workbench's: the story keeps the room. */

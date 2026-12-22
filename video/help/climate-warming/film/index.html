@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Every month since 1850: how it was made</title>
+    <link rel="stylesheet" href="/examples/climate_warming/views/living_planet/font.css" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div id="stage">
+      <div id="window">
+        <div id="screen">
+          <canvas id="planet"></canvas>
+          <img id="controls" src="../shots/controls.png" alt="" />
+          <img id="explore" alt="" />
+          <img id="run" alt="" />
+        </div>
+        <div id="bar"><i></i><i></i><i></i><span id="address"></span></div>
+      </div>
+
+      <canvas id="maps" width="3840" height="2160"></canvas>
+      <div id="shade"></div>
+
+      <div id="year"><strong></strong><span></span></div>
+      <div id="limit">1.5 °C</div>
+
+      <pre id="code"></pre>
+      <div id="readings"><strong></strong><span>readings of land and sea</span></div>
+      <pre id="glsl"></pre>
+      <div id="layers"><p>Mountains and city lights</p><p>177 maps of heat</p><p>No graphics library</p></div>
+      <svg id="plot"></svg>
+      <h2 id="shift"></h2>
+
+      <div id="publish">
+        <pre></pre>
+        <ol>
+          <li><b>GitHub Actions</b>runs the graph every Monday</li>
+          <li><b>Static files</b>six requests to open the page</li>
+          <li><b>Cloudflare</b>serves them worldwide</li>
+        </ol>
+        <strong>$0</strong>
+      </div>
+
+      <div id="pointer"><svg viewBox="0 0 24 24" width="44" height="44"><path d="M4 2v18l5-4.6 3.2 7 3.3-1.5-3.2-6.9H19z" fill="#fff" stroke="#000" stroke-width="1.3" stroke-linejoin="round" /></svg><i></i></div>
+
+      <div id="title"><h1>Every month since 1850</h1></div>
+      <div id="end">
+        <h1>Every month since 1850</h1>
+        <p id="brand"></p>
+        <p id="link">exuvia.run/demos/climate-warming</p>
+      </div>
+      <div id="black"></div>
+    </div>
+    <script type="module" src="../shots/film.js"></script>
+  </body>
+</html>

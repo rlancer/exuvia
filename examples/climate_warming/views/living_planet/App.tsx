@@ -5,6 +5,7 @@ import { ACROSS, BIN, DECADES, MONTH_NAMES, around, build, changeSince, loadEart
 import type { Scene } from "./engine";
 import { Engine } from "./engine";
 import { Explore, type Place } from "./Explore";
+import { MARK } from "./mark";
 import { GLOBAL_GAIN, heatCss, heatText } from "./ramp";
 import { Sound } from "./sound";
 import earth from "./earth.json";
@@ -155,6 +156,8 @@ export default function App() {
   const [explore, setExplore] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [loud, setLoud] = useState(false);
+  /** The way back to exuvia steps aside while the story is read, and returns on the way up. */
+  const [away, setAway] = useState(false);
   const [born, setBorn] = useState(1990);
   const startPlace = useRef<Place | null>(null);
   const live = useRef({ chapter, explore, playing, heroAt: 0 });
@@ -204,8 +207,13 @@ export default function App() {
       const el = s.querySelector<HTMLElement>(".copy");
       return el ? [{ el, rest: parseFloat(getComputedStyle(el).top) }] : [];
     });
+    let was = scrollY;
     const read = () => {
       if (live.current.explore) return;
+      if (Math.abs(scrollY - was) > 6 || scrollY < 40) {
+        setAway(scrollY > was && scrollY >= 40);
+        was = scrollY;
+      }
       const middle = innerHeight / 2;
       // Text is there while it rests, and fades as it comes and goes.
       for (const { el, rest } of copies) {
@@ -366,8 +374,29 @@ export default function App() {
     <main ref={root} className={`planet${explore ? " exploring" : ""}${engine ? " ready" : ""}`} data-at={chapter}>
       <canvas ref={canvas} aria-label="The Earth, coloured by how much each place has warmed" role="img" />
 
-      <header>
-        <a href="https://exuvia.run/">exuvia</a>
+      <header className={away && !explore && chapter !== "made" ? "away" : undefined}>
+        <div className="site">
+          <a className="brand" href="https://exuvia.run/">
+            <svg viewBox="0 0 32 32" width="26" height="26" strokeWidth="0.6" strokeLinejoin="round" aria-hidden="true">
+              {MARK.map(([d, tone]) => (
+                <path key={d} d={d} fill={tone} stroke={tone} />
+              ))}
+            </svg>
+            exuvia
+          </a>
+          {climate && !explore && (
+            <a
+              href="#made"
+              onClick={(e) => {
+                e.preventDefault();
+                document.getElementById("made")?.scrollIntoView();
+              }}
+            >
+              How it was made
+            </a>
+          )}
+          <a href="https://exuvia.run/examples/climate-warming/">Build your own</a>
+        </div>
         <nav>
           <button onClick={toggleSound} aria-pressed={loud}>
             {loud ? "Sound on" : "Sound off"}
@@ -468,7 +497,7 @@ export default function App() {
               Explore the globe
             </button>
           </Copy>
-          <section data-chapter="made" className="made">
+          <section id="made" data-chapter="made" className="made">
             <h2>This page has no server</h2>
             <p>
               It is an exuvia project: eleven Python and SQL files that fetch the public record, and a React view that draws it. Every Monday a free GitHub Action runs the files and publishes the result as static pages. The globe is WebGL written for this page, with no graphics library.
