@@ -4981,10 +4981,16 @@ list.
 Signed-in people connect their own agents with a token of
 their own, so nobody has to handle the shared `EXUVIA_API_TOKEN`. In the
 account menu (the profile icon in the top bar) on a hub, **Connect an
-agent** makes one (name it for where it goes, such as "Claude Code on my laptop") and shows the commands for Claude Code,
-Codex, a JSON `mcpServers` entry or a prompt for any agent, with the token
-already in them: copy one, paste it, done. They connect to the hub's own
-MCP endpoint, `<hub>/mcp`, so nothing is installed. The token (`exv_...`) is
+agent** asks which agent it is for (Claude Code, Codex, Antigravity, any
+other client's JSON, or a prompt for any agent), makes the token, named after
+that agent unless you say otherwise, and lists the steps for it with the
+token already in them. The last step says **Connected** once an agent has
+reached the hub with the token. Agents connect to the hub's own MCP
+endpoint, `<hub>/mcp`, so most need nothing installed. Where a step does run
+exuvia's command line (`uvx exuvia@latest …`: Codex's credential store,
+Antigravity's setup), the dialog has a step before it that installs
+[uv](https://docs.astral.sh/uv/) on macOS, Linux or Windows; exuvia itself
+is never installed by hand. The token (`exv_...`) is
 sent as `Authorization: Bearer` (with `exuvia mcp --url`, through
 `EXUVIA_API_TOKEN` in its environment), and signs the agent in as the person
 who made it, whatever its address: runs and revisions name them, an admin's token is an admin and a
