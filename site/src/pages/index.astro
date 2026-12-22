@@ -8,6 +8,7 @@ import { url } from "../lib/paths";
 import { videoPlayer } from "../lib/videos";
 import { copyButton } from "../lib/highlight";
 import ConnectorStrip from "../components/ConnectorStrip.astro";
+import FeaturedApp from "../components/FeaturedApp.astro";
 import FreeDeploy from "../components/FreeDeploy.astro";
 import Gallery from "../components/Gallery.astro";
 const film = await videoPlayer("exuvia-overview", "(max-width: 900px) 94vw, 52rem");
@@ -50,6 +51,7 @@ const film = await videoPlayer("exuvia-overview", "(max-width: 900px) 94vw, 52re
     </div>
   </section>
 
+  <FeaturedApp />
   <FreeDeploy />
   <ConnectorStrip />
   <Workbench />
