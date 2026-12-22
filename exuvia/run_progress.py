@@ -34,6 +34,8 @@ MAX_UNIT_LEN = 32
 MAX_PHASE_LEN = 120
 EMIT_INTERVAL_S = 0.1
 POLL_INTERVAL_S = 0.08
+RETRY_S = 0.02  # a write that found the file in use is tried again this soon
+CLOSE_WAIT_S = 1.0  # and for this long at most once the node is done
 MAX_TRACKED_RUNS = 1000
 
 ProgressFn = Callable[[dict[str, Any]], None]
@@ -100,16 +102,23 @@ def parse_payload(raw: Any) -> dict[str, Any] | None:
 
 class ProgressWriter:
     """Subprocess-side writer that coalesces rapid ``exuvia.progress()`` calls
-    and writes the latest snapshot atomically to ``path``."""
+    and writes the latest snapshot atomically to ``path``.
+
+    Every write takes the newest report there is, one write at a time, so a
+    slow one never puts an older snapshot over a newer one. On Windows the
+    file cannot be replaced while someone reads it: that write is tried again
+    shortly, so the last report always arrives."""
 
     def __init__(self, path: Path, *, min_interval: float = EMIT_INTERVAL_S):
         self.path = Path(path)
         self.min_interval = max(0.0, min_interval)
-        self._lock = threading.Lock()
+        self._lock = threading.Lock()  # the fields below; never held during a write
+        self._writing = threading.Lock()  # one write at a time; taken before _lock
         self._seq = 0
         self._last_flush = 0.0
         self._last_meta: tuple[Any, Any, Any] | None = None
-        self._pending: dict[str, Any] | None = None
+        self._latest: dict[str, Any] | None = None
+        self._written = 0  # the seq of the snapshot in the file
         self._timer: threading.Timer | None = None
         self._closed = False
 
@@ -123,12 +132,11 @@ class ProgressWriter:
         self.report_normalized(normalize(completed, total, unit, phase))
 
     def report_normalized(self, norm: dict[str, Any]) -> None:
-        to_write: dict[str, Any] | None = None
         with self._lock:
             if self._closed:
                 return
             self._seq += 1
-            payload = {**norm, "seq": self._seq, "updated_at": time.time()}
+            self._latest = {**norm, "seq": self._seq, "updated_at": time.time()}
             meta = (norm["total"], norm["unit"], norm["phase"])
             now = time.monotonic()
             done = norm["total"] is not None and norm["completed"] >= norm["total"]
@@ -144,51 +152,65 @@ class ProgressWriter:
                 if self._timer is not None:
                     self._timer.cancel()
                     self._timer = None
-                self._pending = None
                 self._last_flush = now
-                to_write = payload
             else:
-                self._pending = payload
-                if self._timer is None:
-                    delay = max(0.01, self.min_interval - (now - self._last_flush))
-                    t = threading.Timer(delay, self._flush_pending)
-                    t.daemon = True
-                    self._timer = t
-                    t.start()
-        if to_write is not None:
-            self._write_atomic(to_write)
+                self._flush_in(max(0.01, self.min_interval - (now - self._last_flush)))
+        if immediate:
+            self._flush()
 
-    def _flush_pending(self) -> None:
-        to_write: dict[str, Any] | None = None
+    def _flush_in(self, delay: float) -> None:
+        """Flush after ``delay`` unless a flush is already due. Call with ``_lock`` held."""
+        if self._timer is None and not self._closed:
+            t = threading.Timer(delay, self._trailing_flush)
+            t.daemon = True
+            self._timer = t
+            t.start()
+
+    def _trailing_flush(self) -> None:
         with self._lock:
             self._timer = None
-            if self._closed or self._pending is None:
+            if self._closed:
                 return
-            to_write = self._pending
-            self._pending = None
             self._last_flush = time.monotonic()
-        self._write_atomic(to_write)
+        self._flush()
 
-    def _write_atomic(self, payload: dict[str, Any]) -> None:
+    def _flush(self) -> bool:
+        """Write the newest report if the file does not have it. False when
+        it could not be written yet; unless closed, it is tried again."""
+        with self._writing:
+            with self._lock:
+                payload = self._latest
+            if payload is None or payload["seq"] <= self._written:
+                return True
+            if self._write_atomic(payload):
+                self._written = payload["seq"]
+                return True
+        with self._lock:
+            self._flush_in(RETRY_S)
+        return False
+
+    def _write_atomic(self, payload: dict[str, Any]) -> bool:
+        """False when the file is in use (Windows). Any other failure is
+        final: progress is never worth failing a node for."""
         tmp = self.path.with_name(f".{self.path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         try:
             tmp.write_text(json.dumps(payload), encoding="utf-8")
             os.replace(tmp, self.path)
-        except OSError:
+        except OSError as e:
             with suppress(OSError):
                 tmp.unlink(missing_ok=True)
+            return not isinstance(e, PermissionError)
+        return True
 
     def close(self) -> None:
-        to_write: dict[str, Any] | None = None
         with self._lock:
             self._closed = True
             if self._timer is not None:
                 self._timer.cancel()
                 self._timer = None
-            to_write = self._pending
-            self._pending = None
-        if to_write is not None:
-            self._write_atomic(to_write)
+        deadline = time.monotonic() + CLOSE_WAIT_S
+        while not self._flush() and time.monotonic() < deadline:
+            time.sleep(0.01)
 
 
 class ProgressWatcher:

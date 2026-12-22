@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import socket
 import threading
 import time
@@ -17,6 +18,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import exuvia
+from exuvia import run_progress
 from exuvia.desktop import DesktopRunner
 from exuvia.executor import RemoteExecutor
 from exuvia.executor_service import create_executor_app
@@ -84,39 +86,137 @@ def test_progress_api_validation_and_repl_noop(capsys: pytest.CaptureFixture[str
     assert norm["phase"].endswith("…")
 
 
-def test_progress_writer_coalescing_and_trailing_flush(tmp_path: Path) -> None:
+def _read_progress(path: Path) -> dict[str, Any] | None:
+    """The snapshot in the file; None while it is being replaced (Windows)."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except PermissionError:
+        return None
+
+
+def _wait_progress(path: Path, **want: Any) -> dict[str, Any]:
+    def _poll() -> dict[str, Any] | None:
+        data = _read_progress(path)
+        return data if data and want.items() <= data.items() else None
+
+    return _wait_until(_poll, interval=0.01)
+
+
+def test_progress_writer_coalescing_and_immediate_writes(tmp_path: Path) -> None:
+    # An interval no burst outlasts, however busy the machine: nothing below
+    # is written by the trailing timer.
     path = tmp_path / "progress.json"
-    writer = ProgressWriter(path, min_interval=0.12)
+    writer = ProgressWriter(path, min_interval=600)
     try:
         # First update writes immediately.
         writer.report(1, 500, unit="files", phase="Scan")
-        data = json.loads(path.read_text(encoding="utf-8"))
-        assert data["completed"] == 1
-        assert data["seq"] == 1
+        _wait_progress(path, completed=1, seq=1)
 
-        # Rapid burst within min_interval is coalesced, then trailing flush writes the latest value.
+        # A rapid burst within min_interval is coalesced.
         for i in range(2, 151):
             writer.report(i, 500, unit="files", phase="Scan")
-        time.sleep(0.22)
-        data = json.loads(path.read_text(encoding="utf-8"))
-        assert data["completed"] == 150
-        assert data["seq"] == 150
+        _wait_progress(path, completed=1, seq=1)
 
         # Phase change flushes immediately.
         writer.report(150, 500, unit="files", phase="Index")
-        data = json.loads(path.read_text(encoding="utf-8"))
-        assert data["phase"] == "Index"
+        _wait_progress(path, completed=150, seq=151, phase="Index")
 
         # Reaching total flushes immediately.
         writer.report(500, 500, unit="files", phase="Index")
-        data = json.loads(path.read_text(encoding="utf-8"))
-        assert data["completed"] == 500
+        _wait_progress(path, completed=500, seq=152)
+
+        # What is still held back when the node ends is written then.
+        writer.report(499, 500, unit="files", phase="Index")
+        _wait_progress(path, completed=500, seq=152)
+    finally:
+        writer.close()
+    _wait_progress(path, completed=499, seq=153)
+
+
+def test_progress_writer_trailing_flush(tmp_path: Path) -> None:
+    path = tmp_path / "progress.json"
+    writer = ProgressWriter(path, min_interval=0.12)
+    try:
+        for i in range(1, 151):
+            writer.report(i, 500, unit="files", phase="Scan")
+        # Nothing more is reported: the timer brings the last value, whenever it gets to run.
+        _wait_progress(path, completed=150, seq=150)
     finally:
         writer.close()
 
 
+def test_progress_writer_never_puts_an_older_snapshot_over_a_newer_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The timer's write is held up while the node reports that it is done."""
+    path = tmp_path / "progress.json"
+    writer = ProgressWriter(path, min_interval=0.05)
+    replacing, go_on = threading.Event(), threading.Event()
+    real_replace = os.replace
+
+    def slow_in_the_timer(src: Any, dst: Any) -> None:
+        if threading.current_thread() in timers:
+            replacing.set()
+            go_on.wait(30)
+        real_replace(src, dst)
+
+    timers: list[threading.Thread] = []
+    real_timer = threading.Timer
+
+    def timer(*args: Any) -> threading.Timer:
+        timers.append(real_timer(*args))
+        return timers[-1]  # type: ignore[return-value]
+
+    monkeypatch.setattr(run_progress.threading, "Timer", timer)
+    monkeypatch.setattr(run_progress.os, "replace", slow_in_the_timer)
+    while not replacing.is_set():  # until the second of two reports is left to the timer
+        writer.report(1, 500)
+        writer.report(2, 500)
+        replacing.wait(2)
+    done = threading.Thread(target=lambda: writer.report(500, 500))
+    done.start()
+    done.join(0.5)
+    go_on.set()
+    done.join(30)
+    for t in timers:
+        t.join(30)
+    assert _wait_until(lambda: _read_progress(path))["completed"] == 500
+    writer.close()
+
+
+def test_progress_writer_tries_again_when_the_file_is_in_use(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """On Windows a file someone is reading cannot be replaced; the last
+    report must not be lost to the hub's own read of the one before."""
+    path = tmp_path / "progress.json"
+    writer = ProgressWriter(path, min_interval=600)
+    writer.report(1, 500)
+    in_use = threading.Event()
+    in_use.set()
+    refused = threading.Event()
+    real_replace = os.replace
+
+    def replace(src: Any, dst: Any) -> None:
+        if in_use.is_set():
+            refused.set()
+            raise PermissionError(5, "Access is denied")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(run_progress.os, "replace", replace)
+    writer.report(500, 500)
+    assert refused.is_set()
+    in_use.clear()
+    _wait_progress(path, completed=500, seq=2)
+
+    in_use.set()
+    writer.report(1, 500, phase="Again")
+    threading.Timer(0.1, in_use.clear).start()
+    writer.close()  # waits for the file rather than dropping the last report
+    _wait_progress(path, completed=1, seq=3)
+
+
 def test_run_progress_tracker_invariants() -> None:
-    tracker = RunProgressTracker(min_interval=0.12)
+    # An interval the burst below cannot outlast, however busy the machine.
+    tracker = RunProgressTracker(min_interval=600)
     emitted: list[dict[str, Any]] = []
 
     tracker.start_attempt("r1", 1, node="ingest", batch_id="b1")
@@ -138,7 +238,7 @@ def test_run_progress_tracker_invariants() -> None:
     assert emitted[0]["type"] == "run_progress"
     assert emitted[0]["attempt"] == 1
 
-    # Burst is coalesced; latest is stored immediately for reconnects and emitted on trailing flush.
+    # Burst is coalesced; latest is stored immediately for reconnects.
     for i in range(11, 51):
         tracker.update(
             "r1",
@@ -148,9 +248,8 @@ def test_run_progress_tracker_invariants() -> None:
         )
     latest = tracker.get("r1")
     assert latest is not None and latest["completed"] == 50
-    time.sleep(0.2)
-    assert emitted[-1]["progress"]["completed"] == 50
-    assert len(emitted) < 10  # coalesced, not 41 separate broadcasts
+    # The first, then the change of phase that started the burst: not 41 separate broadcasts.
+    assert [e["progress"]["completed"] for e in emitted] == [10, 11]
 
     # Out-of-order lower seq is rejected.
     assert tracker.update("r1", 1, {"completed": 5, "total": 100, "seq": 2}, on_emit=emitted.append) is None
@@ -177,6 +276,16 @@ def test_run_progress_tracker_invariants() -> None:
     assert tracker.update("r1", 2, {"completed": 100, "total": 100, "seq": 5}, on_emit=emitted.append) is None
     tracker.start_attempt("r1", 3, node="ingest", batch_id="b1")
     assert tracker.update("r1", 3, {"completed": 1, "total": 100, "seq": 1}, on_emit=emitted.append) is None
+
+
+def test_run_progress_tracker_trailing_flush() -> None:
+    tracker = RunProgressTracker(min_interval=0.12)
+    emitted: list[dict[str, Any]] = []
+    tracker.start_attempt("r1", 1, node="ingest")
+    for i in range(1, 51):
+        tracker.update("r1", 1, {"completed": i, "total": 100, "seq": i}, on_emit=emitted.append)
+    # Nothing more arrives: the timer broadcasts the last value, whenever it gets to run.
+    _wait_until(lambda: emitted[-1]["progress"]["completed"] == 50, interval=0.01)
 
 
 def test_local_execution_progress_sse_api_and_clean_logs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
