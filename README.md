@@ -3596,10 +3596,12 @@ takes two free tiers:
   compressed. Requests for static files are free and unlimited, and none of
   them runs any Worker code.
 
-https://exuvia.run/ is deployed this way, with three apps on it:
+https://exuvia.run/ is deployed this way, with four apps on it:
 [Every month since 1850](https://exuvia.run/demos/climate-warming/), a 3D globe,
 [Every match since 1872](https://exuvia.run/demos/world-soccer/), 154 years of
-international soccer on one field, and the
+international soccer on one field,
+[Everything since Sputnik](https://exuvia.run/demos/satellites/), every object
+tracked in orbit as a line of its own, and the
 [NYC Taxi Geo Explorer](https://exuvia.run/demos/nyc-taxi/).
 
 ### Set it up

@@ -13,6 +13,12 @@
 /demos/world-soccer/data/*
   Cache-Control: public, max-age=31536000, immutable
 
+/demos/satellites/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/demos/satellites/data/*
+  Cache-Control: public, max-age=31536000, immutable
+
 /demos/nyc-taxi/assets/*
   Cache-Control: public, max-age=31536000, immutable
 

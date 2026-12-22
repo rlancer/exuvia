@@ -17,6 +17,7 @@ const STATIC_PAGES = [
   ...Object.keys(examples).map(slug => `/examples/${slug}/`),
   "/demos/climate-warming/",
   "/demos/world-soccer/",
+  "/demos/satellites/",
   "/demos/nyc-taxi/",
   "/compare/",
   "/changelog/",
