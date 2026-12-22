@@ -19,8 +19,8 @@ captions are drawn by the page in the site's colours and typefaces.
 
 The sound comes from ElevenLabs (`tools/audio.py`): the narration from its
 text to speech (the Matilda voice, `eleven_v4`), one file per segment of
-`script.json`, and the music from its music endpoint, with Google's Lyria
-through OpenRouter as the fallback if the account has no music. Each scene
+`script.json`, and the music from its music endpoint, or from Google's Lyria
+through OpenRouter when `audio.py music --lyria` asks for it. Each scene
 lasts as long as its line takes to say, so the narration is generated first
 and the picture follows it. `said(id, phrase)` in `main.js` puts a moment of
 a scene on a word of its line.
@@ -29,10 +29,10 @@ a scene on a word of its line.
 
 Needs ffmpeg on the PATH and Chrome or Edge (or `CHROME_PATH` naming a
 Chromium). The sound needs network access to `api.elevenlabs.io` (and
-`openrouter.ai` for the fallback) through a proxy that adds the API keys:
+`openrouter.ai` for `--lyria`) through a proxy that adds the API keys:
 `audio.py` sends a placeholder for it to replace. Without that proxy, put
 the keys in the environment (`ELEVENLABS_API_KEY`, and `OPENROUTER_API_KEY`
-for the fallback) and `audio.py` sends those. The narration is billed by
+for `--lyria`) and `audio.py` sends those. The narration is billed by
 the character, about 1,600 for the whole script.
 
 ```bash
@@ -49,8 +49,9 @@ node tools/render.mjs --fps 60           # out/exuvia-overview.mp4
 - `node tools/render.mjs --stills 3,17.5,60` writes single frames to
   `out/stills/`, and `--stills scenes` two per scene.
 - `python tools/audio.py` only voices the segments that have no file yet or
-  whose text changed since theirs was made (`audio/voices.json` keeps the
-  text each was made from), so editing one line pays for one line.
+  whose text or voice changed since theirs was made (`audio/voices.json` keeps
+  what each was made from), so editing one line pays for one line. No mix is
+  made from lines that no longer match the script.
   `voice nodes run` voices those segments again whatever they say; `music`
   makes new music; `mix` only mixes. Render again afterwards: the scene
   lengths follow `audio/timings.json`.
@@ -245,6 +246,13 @@ A script's `voice_id` picks its narrator (Matilda without one; this film has
 George). A script in `help/` with a `lead` is a film: `audio.py` lays its lines end
 to end, and its `music` is the prompt for its own score. `--poster` also
 writes the video's poster for the site.
+
+With `one_take` the whole narration is read in one request and cut apart at the
+silences between the lines, so the voice doesn't shift from line to line;
+changing one line voices them all again. `music_at` is when the music starts, in
+seconds. The published film keeps the picture that `audio/timings.json` was
+written for: its later narration was laid at the same starts with `--timeline`,
+so making the narration again moves the scenes by a few tenths of a second.
 
 The film also has a silent loop, for wherever a moving picture of the globe is
 wanted. Its last second fades into its first:
