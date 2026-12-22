@@ -14,22 +14,8 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { useToast } from "@astryxdesign/core/Toast";
 import { VStack } from "@astryxdesign/core/VStack";
 import { integrationApi, type AdminIntegration, type IntegrationPlugin } from "./api";
-import { failed } from "./toast";
+import { failed, useCopyToast } from "./toast";
 import { AppDialog } from "./ui/AppDialog";
-
-function useCopyText() {
-  const showToast = useToast();
-  return (text: string, label: string) => {
-    void navigator.clipboard
-      ?.writeText(text)
-      .then(() => {
-        void showToast({ body: `${label} copied`, type: "info", isAutoHide: true, autoHideDuration: 3000 });
-      })
-      .catch(() => {
-        void showToast({ body: `Could not copy ${label.toLowerCase()}`, type: "error", isAutoHide: true, autoHideDuration: 3000 });
-      });
-  };
-}
 
 // ---------------------------------------------------------------------------
 // Admin Panel: configure hub OAuth 2.0 integrations
@@ -45,7 +31,7 @@ function IntegrationForm({
   onSave: (action: () => Promise<AdminIntegration[]>) => void;
   onClose: () => void;
 }) {
-  const copyText = useCopyText();
+  const copyText = useCopyToast();
   const cfg = existing?.config ?? {};
   const [id, setId] = useState(existing?.id ?? "");
   const [name, setName] = useState(existing?.name ?? "");
@@ -243,7 +229,7 @@ function InstallPluginDialog({
   onInstalled: (items: AdminIntegration[], message: string) => void;
   onClose: () => void;
 }) {
-  const copyText = useCopyText();
+  const copyText = useCopyToast();
   const [plugins, setPlugins] = useState<IntegrationPlugin[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [manifestUrl, setManifestUrl] = useState("");
@@ -538,7 +524,7 @@ function InstallPluginDialog({
 
 export function AdminIntegrations() {
   const showToast = useToast();
-  const copyText = useCopyText();
+  const copyText = useCopyToast();
   const [items, setItems] = useState<AdminIntegration[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<AdminIntegration | "new" | null>(null);

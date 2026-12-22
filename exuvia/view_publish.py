@@ -14,9 +14,12 @@ with:
   inlined manifest and tiny artifacts, ``<link rel="preload">`` hints for
   external data files, and compact columnar JSON when ``apache-arrow`` is not
   needed.
+* The ``og:`` and ``twitter:`` tags a link's card is made from (#662): the
+  view's title and description, and the picture ``card`` in ``view.json`` names
+  when ``public_url`` says where the bundle will be served.
 * Data-only refreshes (``data_only=True``) that only write updated
-  content-addressed data files, ``manifest.json``, and the inlined manifest
-  block in ``index.html`` without rebuilding JS.
+  content-addressed data files, ``manifest.json``, the inlined manifest and the
+  title and card in ``index.html`` without rebuilding JS.
 * Dynamic ``useQuery(sql)`` detection (#639) supporting client-side DuckDB-WASM
   over content-addressed Parquet files and/or an edge-cached origin fallback
   via ``GET /api/views/{name}/query?v=<outputs_fingerprint>&sql=...``.
@@ -33,21 +36,24 @@ import datetime
 import decimal
 import gzip
 import hashlib
+import html
 import json
 import math
 import os
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote, urlsplit
 
 from . import outputs
 from .geojson import is_geometry_type, wkb_to_geojson
 from .npm import RUNTIME as RUNTIME_BUILTINS, bare_imports, package_of
 from .outputs import output_parts
-from .project import doc_name, doc_path
+from .project import VIEW_ASSETS, VIEW_MANIFEST, Project, View, doc_name, doc_path, is_asset
 from .workspace import Workspace, params_key
 
 EDGE_DIR = Path(__file__).parent / "edge_view"
@@ -56,6 +62,8 @@ MANIFEST_START = "<!--EXUVIA_MANIFEST_START-->"
 MANIFEST_END = "<!--EXUVIA_MANIFEST_END-->"
 PRELOAD_START = "<!--EXUVIA_PRELOAD_START-->"
 PRELOAD_END = "<!--EXUVIA_PRELOAD_END-->"
+ABOUT_START = "<!--EXUVIA_ABOUT_START-->"
+ABOUT_END = "<!--EXUVIA_ABOUT_END-->"
 
 # Matches ui/src/views/host.ts BASE_CSS plus tiny corner chrome styles.
 EDGE_BASE_CSS = (
@@ -857,6 +865,7 @@ def _bundle_view(
         "queryMode": query_mode,
         "includeArrow": include_arrow,
         "npmPackages": npm_packages or {},
+        "assetSuffixes": list(VIEW_ASSETS),
     }
     with tempfile.NamedTemporaryFile("w", suffix=".json", encoding="utf-8", delete=False) as tf:
         json.dump(cfg, tf)
@@ -952,33 +961,136 @@ def _build_preload_tags(manifest: dict[str, Any]) -> str:
     return "".join(tags)
 
 
+def _public_address(url: str) -> str:
+    """``--public-url`` as the bundle's own address, ending in a slash: its
+    files are named relative to it."""
+    try:
+        parts = urlsplit(url.strip())
+        parts.port  # noqa: B018 - raises ValueError when it is not a number
+    except ValueError:
+        parts = urlsplit("")
+    if (
+        parts.scheme not in ("http", "https")
+        or not parts.hostname
+        or not re.fullmatch(r"[\w.:\[\]-]+", parts.netloc)  # no user:password@
+        or parts.query
+        or parts.fragment
+    ):
+        raise PublishViewError(
+            f"--public-url is the address the bundle will be served at, e.g. https://example.com/app/, not {url!r}."
+        )
+    path = quote(parts.path, safe="/%:@!$&'()*+,;=~").removesuffix("/index.html").rstrip("/")
+    return f"{parts.scheme}://{parts.netloc}{path}/"
+
+
+def _published_manifest(manifest_path: Path) -> dict[str, Any]:
+    """The manifest of the bundle that is there; empty when none can be read."""
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return manifest if isinstance(manifest, dict) else {}
+
+
+def _read_card(project: Project, view: View) -> tuple[bytes, dict[str, Any]] | None:
+    """The picture ``card`` in ``view.json`` names: its bytes, and its name in
+    the bundle, media type and size. None when the view names none."""
+    if not view.card:
+        return None
+    from .mail import _image_size, _image_type
+
+    where = f"{view.path}/{view.card}"
+    try:
+        path = project.view_file_path(view.name, view.card)
+        data = path.read_bytes()
+    except FileNotFoundError:
+        raise PublishViewError(f'{where} does not exist ("card" in {view.path}/{VIEW_MANIFEST} names it).') from None
+    except (OSError, ValueError) as e:
+        raise PublishViewError(f'{where} ("card" in {view.path}/{VIEW_MANIFEST}) cannot be read: {e}') from e
+    ext = {"image/png": ".png", "image/jpeg": ".jpg"}.get(_image_type(data) or "")
+    try:
+        width, height = (_image_size(data) if ext else None) or (0, 0)
+    except struct.error:  # cut off in the middle of its header
+        width = height = 0
+    if not ext or not width or not height:
+        raise PublishViewError(f'{where} ("card" in {view.path}/{VIEW_MANIFEST}) is not a PNG or JPEG picture.')
+    # Named by what it is, so a JPEG called .png is served as the JPEG it is.
+    name = f"card.{hashlib.sha256(data).hexdigest()[:16]}{ext}"
+    return data, {
+        "file": f"assets/{name}", "type": _image_type(data), "width": width, "height": height, "bytes": len(data),
+    }
+
+
+def _whatsapp_shows(card: dict[str, Any]) -> bool:
+    """Whether the picture is within the tightest published limits of the big
+    sites (developers.facebook.com/docs/whatsapp/link-previews)."""
+    return card["bytes"] < 600_000 and card["width"] >= 300 and card["width"] <= 4 * card["height"]
+
+
+def _write_card(assets_dir: Path, card: tuple[bytes, dict[str, Any]] | None) -> None:
+    """Put the card's picture in the bundle."""
+    if card:
+        target = assets_dir / Path(card[1]["file"]).name
+        if not target.is_file() or target.read_bytes() != card[0]:
+            _atomic_write_bytes(target, card[0])
+
+
+def _drop_old_cards(assets_dir: Path, card: tuple[bytes, dict[str, Any]] | None) -> None:
+    """Remove the pictures of earlier publishes (``_read_card``'s names, not the bundler's)."""
+    keep = Path(card[1]["file"]).name if card else None
+    for p in assets_dir.glob("card.*"):
+        if re.fullmatch(r"card\.[0-9a-f]{16}\.(png|jpg)", p.name) and p.name != keep:
+            p.unlink(missing_ok=True)
+
+
+def _about_tags(title: str, description: str, public_url: str | None, card: dict[str, Any] | None) -> str:
+    """What the page says of itself: its title, and the tags chat apps and
+    social sites make a link's card from. The picture is there only with
+    ``public_url``: its address has to be absolute."""
+
+    def meta(kind: str, name: str, value: Any) -> str:
+        return f'<meta {kind}="{name}" content="{html.escape(str(value))}">'
+
+    tags = [f"<title>{html.escape(title)}</title>"]
+    if description:
+        tags.append(meta("name", "description", description))
+    if public_url:
+        tags.append(f'<link rel="canonical" href="{html.escape(public_url)}">')
+    tags += [meta("property", "og:type", "website"), meta("property", "og:title", title)]
+    if description:
+        tags.append(meta("property", "og:description", description))
+    if public_url:
+        tags.append(meta("property", "og:url", public_url))
+    if public_url and card:
+        tags += [
+            meta("property", "og:image", public_url + card["file"]),
+            meta("property", "og:image:type", card["type"]),
+            meta("property", "og:image:width", card["width"]),
+            meta("property", "og:image:height", card["height"]),
+            meta("property", "og:image:alt", title),
+        ]
+    tags.append(meta("name", "twitter:card", "summary_large_image" if public_url and card else "summary"))
+    return ABOUT_START + "\n".join(tags) + ABOUT_END
+
+
 def _render_index_html(
     *,
-    title: str,
-    description: str,
+    about: str,
     js_file: str,
     view_css: str,
     manifest: dict[str, Any],
 ) -> str:
-    safe_title = (
-        title.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
-    )
-    safe_desc = (
-        description.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
-    )
     css = EDGE_BASE_CSS + ("\n" + view_css if view_css else "")
     css_safe = css.replace("</style", "<\\/style")
     preloads = _build_preload_tags(manifest)
     manifest_json = _escape_script_json(manifest)
-    meta_desc = f'<meta name="description" content="{safe_desc}">' if safe_desc else ""
     return (
         "<!doctype html>\n"
         '<html lang="en">\n'
         "<head>\n"
         '<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width,initial-scale=1">\n'
-        f"<title>{safe_title}</title>\n"
-        f"{meta_desc}\n"
+        f"{about}\n"
         f'<link rel="icon" href="{EDGE_FAVICON_DATA_URI}">\n'
         f"<script>{THEME_BOOT_SCRIPT}</script>\n"
         f'<link rel="modulepreload" href="./{js_file}">\n'
@@ -994,8 +1106,9 @@ def _render_index_html(
     )
 
 
-def _patch_index_html(index_path: Path, manifest: dict[str, Any]) -> None:
-    """Update only the inlined manifest and preload tags inside an existing ``index.html``."""
+def _patch_index_html(index_path: Path, manifest: dict[str, Any], about: str) -> None:
+    """Update only the inlined manifest, the preload tags and what the page
+    says of itself inside an existing ``index.html``."""
     html = index_path.read_text(encoding="utf-8")
     if MANIFEST_START not in html or MANIFEST_END not in html:
         raise PublishViewError(
@@ -1021,6 +1134,10 @@ def _patch_index_html(index_path: Path, manifest: dict[str, Any]) -> None:
             count=1,
             flags=re.DOTALL,
         )
+    # A page built before these tags were marked has its title and description alone.
+    marked = re.escape(ABOUT_START) + r".*?" + re.escape(ABOUT_END)
+    plain = r'<title>[^<]*</title>(?:\n<meta name="description" content="[^"]*">)?'
+    html = re.sub(marked if ABOUT_START in html else plain, lambda _m: about, html, count=1, flags=re.DOTALL)
     _atomic_write_bytes(index_path, html.encode("utf-8"))
 
 
@@ -1093,24 +1210,28 @@ def publish_view(
     query_mode: str = "auto",
     origin_url: str | None = None,
     duckdb_url: str | None = None,
+    public_url: str | None = None,
     table_format: str = "auto",
     inline_limit: int = DEFAULT_INLINE_LIMIT,
     params: dict[str, Any] | None = None,
     param_sets: list[dict[str, Any]] | None = None,
     all_params: bool = False,
-    chrome: str = "minimal",
+    chrome: str | None = None,
     precompress: bool | None = None,
 ) -> dict[str, Any]:
     """Publish ``view_name`` from ``project_or_ws`` into ``out_dir``.
 
     Returns a summary dict with output paths, bundle/data byte sizes,
-    detected query mode, and warnings.
+    detected query mode, and warnings. ``public_url`` is the address the
+    bundle will be served at. ``chrome`` is ``minimal`` unless given. A
+    ``data_only`` refresh keeps the addresses, query mode and chrome of the
+    publish it refreshes where none are given: its JS was built for them.
     """
     if query_mode not in ("auto", "static", "duckdb-wasm", "origin", "hybrid"):
         raise PublishViewError(f"Unknown query_mode {query_mode!r}: choose auto, static, duckdb-wasm, origin or hybrid.")
     if table_format not in ("auto", "columnar", "arrow"):
         raise PublishViewError(f"Unknown format {table_format!r}: choose auto, columnar or arrow.")
-    if chrome not in ("minimal", "none"):
+    if chrome not in (None, "minimal", "none"):
         raise PublishViewError(f"Unknown chrome {chrome!r}: choose minimal or none.")
 
     ws = project_or_ws if isinstance(project_or_ws, Workspace) else Workspace(Path(project_or_ws).resolve())
@@ -1128,12 +1249,27 @@ def publish_view(
     dist_dir = (out_root / "dist") if server else out_root
     assets_dir = dist_dir / "assets"
     data_dir = dist_dir / "data"
+    manifest_path = dist_dir / "manifest.json"
+    if public_url:
+        public_url = _public_address(public_url)
+    if data_only:
+        before = _published_manifest(manifest_path)
+        public_url = public_url or before.get("publicUrl")
+        origin_url = origin_url or (before.get("origin") or {}).get("url")
+        duckdb_url = duckdb_url or (before.get("duckdb") or {}).get("bundleUrl")
+        chrome = chrome or before.get("chrome")
+        if query_mode == "auto":
+            query_mode = before.get("queryMode") or "auto"
+    chrome = chrome or "minimal"
+    card = _read_card(ws.project, view)  # before anything is written: a card that is not there stops the publish
     dist_dir.mkdir(parents=True, exist_ok=True)
     data_dir.mkdir(parents=True, exist_ok=True)
 
     # Read view sources and analyze imports + static/dynamic SQL
     sources: dict[str, str] = {}
     for rel in view.files:
+        if is_asset(rel):
+            continue  # the bundler copies the ones the view imports
         try:
             sources[rel] = ws.project.read_view_file(view_name, rel)
         except (KeyError, OSError, UnicodeDecodeError):
@@ -1157,6 +1293,18 @@ def publish_view(
         warnings.append(
             f"Detected {len(analysis.dynamic_queries)} dynamic useQuery/query call(s) ({sites}) while query_mode=static; "
             "those queries will fail at runtime unless re-published with --query-mode duckdb-wasm or --origin-url."
+        )
+
+    if card and not public_url:
+        warnings.append(
+            f"Links to the page will show no picture: {view.path}/{view.card} is in the bundle, but its address has to "
+            "be absolute. Give the address the bundle will be served at with --public-url."
+        )
+    elif card and not _whatsapp_shows(card[1]):
+        warnings.append(
+            f"{view.path}/{view.card} is {card[1]['width']}x{card[1]['height']} and {card[1]['bytes'] / 1024:.0f} KB: "
+            "WhatsApp shows a link's picture only under 600 KB, at least 300 pixels wide and at most 4 times as wide as "
+            "high. 1200x630 suits every site."
         )
 
     eff_format = "arrow" if (table_format == "arrow" or (table_format == "auto" and analysis.uses_arrow)) else "columnar"
@@ -1303,18 +1451,21 @@ def publish_view(
         manifest["origin"] = {"url": origin_url.rstrip("/"), "view": view.name}
     if duckdb_url:
         manifest["duckdb"] = {"bundleUrl": duckdb_url}
+    if public_url:
+        manifest["publicUrl"] = public_url
 
     # Write manifest.json atomically
     manifest_bytes = _compact_json_bytes(manifest)
-    manifest_path = dist_dir / "manifest.json"
     _atomic_write_bytes(manifest_path, manifest_bytes)
 
     index_path = dist_dir / "index.html"
     bundle_info: dict[str, Any] | None = None
+    about = _about_tags(view.title or view.name, view.description or "", public_url, card[1] if card else None)
+    _write_card(assets_dir, card)
     if data_only:
         if not index_path.is_file():
             raise PublishViewError(f"{index_path} does not exist; run a full publish before --data-only.")
-        _patch_index_html(index_path, manifest)
+        _patch_index_html(index_path, manifest, about)
     else:
         npm_pkgs: dict[str, Any] | None = None
         if analysis.external_packages:
@@ -1332,13 +1483,13 @@ def publish_view(
             npm_packages=npm_pkgs,
         )
         html = _render_index_html(
-            title=view.title or view.name,
-            description=view.description or "",
+            about=about,
             js_file=bundle_info["jsFile"],
             view_css=bundle_info.get("cssText") or "",
             manifest=manifest,
         )
         _atomic_write_bytes(index_path, html.encode("utf-8"))
+    _drop_old_cards(assets_dir, card)
 
     if server:
         _emit_server_files(out_root, view.name)
@@ -1396,7 +1547,10 @@ def publish_view(
         "cold_load_requests": len(cold_files),
         "cold_load_raw_bytes": cold_raw,
         "cold_load_br_bytes": cold_br if do_precompress else None,
+        "assets": bundle_info.get("assets", []) if bundle_info else [],
         "bundled_packages": bundle_info.get("bundledPackages", []) if bundle_info else [],
+        "public_url": public_url,
+        "card": {**card[1], "url": public_url + card[1]["file"] if public_url else None} if card else None,
         "precompressed": do_precompress,
         "warnings": warnings,
         "compression": {Path(k).name: v for k, v in compression_stats.items()},

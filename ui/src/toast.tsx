@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useToast } from "@astryxdesign/core/Toast";
 import { declined } from "./runGate";
+import { copyText } from "./ui/useCopy";
 
 // Errors are raised from anywhere (a promise's catch, outside React); the
 // page's one <Toasts /> shows them with Astryx's toast.
@@ -30,4 +31,18 @@ export function Toasts() {
     };
   }, [showToast]);
   return null;
+}
+
+/** Copy text to the clipboard and say in a toast whether it was; `label` names what was copied. */
+export function useCopyToast() {
+  const showToast = useToast();
+  return async (text: string, label: string) => {
+    const done = await copyText(text);
+    void showToast({
+      body: done ? `${label} copied` : `Could not copy ${label.toLowerCase()}`,
+      type: done ? "info" : "error",
+      isAutoHide: true,
+      autoHideDuration: 3000,
+    });
+  };
 }

@@ -5,7 +5,7 @@
 // animals from src/lib/poly.ts and the cards from src/lib/cards.ts.
 import Base from "../../layouts/Base.astro";
 import Mark from "../../components/Mark.astro";
-import { ANIMAL_FILES, APP_PALETTE, MARK_FILES, SIGNALS, WATER_PALETTE, inkOn, type Swatch } from "../../lib/brand";
+import { ANIMAL_FILES, APP_PALETTE, MARK_FILES, NIGHT_PALETTE, SIGNALS, inkOn, type Swatch } from "../../lib/brand";
 import { CARD, LOCKUPS, getCard, getCards } from "../../lib/cards";
 import { copyButton } from "../../lib/highlight";
 import { url } from "../../lib/paths";
@@ -39,7 +39,7 @@ const words = [
 
 const grounds = [
   { name: "On the app's grounds", note: "In its facets", bg: APP_PALETTE[0].value, dots: true },
-  { name: "Under water", note: "In its facets", bg: WATER_PALETTE[0].value, water: true },
+  { name: "At night", note: "In its facets", bg: NIGHT_PALETTE[0].value, water: true },
   { name: "On a light ground", note: "In its facets, the name in Canvas", bg: "#f3f1ea" },
   { name: "With one ink", note: "One shape, the colour of the name", bg: "#2b2d33", flat: true },
 ];
@@ -285,8 +285,8 @@ const pictureOf = (file: string) => url(`/brand/${file}`);
         <header class="say">
           <h2>Colour</h2>
           <p>
-            exuvia is dark, and it wears the app's own greys so that a screenshot looks like part of the page. There
-            is one accent, the lobster's blue. Green and amber are states of a node, and appear only where a node is
+            exuvia is dark. The site is night, and what matters on it is drawn in light: dots of it, in the shape of
+            the data an app publishes or of an animal. There is one accent, the lobster's blue. Green and amber are states of a node, and appear only where a node is
             shown. Select a value to copy it.
           </p>
         </header>
@@ -310,15 +310,14 @@ const pictureOf = (file: string) => url(`/brand/${file}`);
         {
           [
             {
-              title: "The workbench",
-              about: "The app's dark theme. The docs and this page wear it, to match the app they describe.",
-              palette: APP_PALETTE,
+              title: "The site",
+              about: "Night, with the blue of the water in its greys.",
+              palette: NIGHT_PALETTE,
             },
             {
-              title: "The water",
-              about:
-                "The landing page has the sea behind it and takes its colours from the water: the same roles, with the greys leaned to navy.",
-              palette: WATER_PALETTE,
+              title: "The workbench",
+              about: "The app's dark theme: the same roles in plain greys, so that the colour on the screen is the data's.",
+              palette: APP_PALETTE,
             },
           ].map((group) => (
             <>
@@ -422,7 +421,7 @@ const pictureOf = (file: string) => url(`/brand/${file}`);
           </div>
           <div>
             <dt>Facets, never curves</dt>
-            <dd>Everything in the sea is flat-sided, down to the six-sided bubbles. They are not drawn to one scale.</dd>
+            <dd>As a solid each is flat facets. Behind a page the same model is dots of light. They are not drawn to one scale.</dd>
           </div>
         </dl>
       </div>
@@ -561,9 +560,6 @@ const pictureOf = (file: string) => url(`/brand/${file}`);
     padding: clamp(3rem, 7vw, 5rem) 0;
     border-top: var(--border);
     scroll-margin-top: 4rem;
-  }
-  section:nth-of-type(even) {
-    background: var(--band);
   }
   h2 {
     font-size: var(--step-3);

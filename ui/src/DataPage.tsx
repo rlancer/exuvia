@@ -154,6 +154,13 @@ export default function DataPage(props: {
               label={<Text maxLines={1}>{s.name}</Text>}
             />
           ))}
+          {ds.invalid.length > 0 && (
+            <ListItem
+              onClick={() => props.onSource("")}
+              startContent={<StateDot state="failed" label="Not valid" />}
+              label={<Text maxLines={1}>{ds.invalid.length === 1 ? "1 invalid file" : `${ds.invalid.length} invalid files`}</Text>}
+            />
+          )}
         </List>
 
         <div {...stylex.props(styles.listHead)}>
@@ -220,6 +227,7 @@ export default function DataPage(props: {
             <SourcesOverviewPane
               publicSources={ds.publicSources}
               connectedSources={ds.connectedSources}
+              invalid={ds.invalid}
               loading={ds.loading}
               canEdit={props.canEdit}
               connecting={ds.connecting}

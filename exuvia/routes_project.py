@@ -519,8 +519,15 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
     @r.get("/catalogs")
     def catalogs_list(ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         """Discovered data catalog plugins (bundled, package entry points, host,
-        and project-local ``catalogs/*.json``) with readiness status."""
-        return {"catalogs": catalogs.workspace_catalogs(ctx.ws)}
+        and project-local ``catalogs/*.json``) with readiness status, and
+        ``invalid``: the project's manifests that are not valid, and why."""
+        return catalog_list(ctx.ws)
+
+    def catalog_list(ws: Workspace) -> dict[str, Any]:
+        return {
+            "catalogs": catalogs.workspace_catalogs(ws),
+            "invalid": catalogs.invalid_project_catalogs(ws.project.root),
+        }
 
     @r.get("/catalogs/{cid}")
     def catalog_get(cid: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
@@ -565,10 +572,7 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
                 installed = catalogs.install_project_catalog(ctx.ws.project.root, body.manifest)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
-        return {
-            "installed": catalogs.workspace_catalog(ctx.ws, installed["id"]),
-            "catalogs": catalogs.workspace_catalogs(ctx.ws),
-        }
+        return {"installed": catalogs.workspace_catalog(ctx.ws, installed["id"]), **catalog_list(ctx.ws)}
 
     @r.delete("/catalogs/{cid}")
     def catalog_delete(cid: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
@@ -580,4 +584,4 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
             raise HTTPException(400, str(e)) from e
         if not removed:
             raise HTTPException(404, f"No project-installed catalog named {cid!r}.")
-        return {"catalogs": catalogs.workspace_catalogs(ctx.ws)}
+        return catalog_list(ctx.ws)

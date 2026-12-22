@@ -69,6 +69,7 @@ Open **Views → Every month since 1850** (this is the view published at [exuvia
 | `units.ts` | °F or °C: what the reader picked, or what their browser's region uses |
 | `mark.ts` | exuvia's mark, for the bar that leads back to exuvia.run and steps aside as you scroll |
 | `earth.json`, `font.css` | relief, city lights and coastline as one WebP, and the typeface; made by `tools/earth_assets.py` |
+| `card.png` | the picture a link to the published view shows (`card` in `view.json`) |
 
 Every number in the text is computed from the data when the page opens, so a weekly refresh keeps it true.
 

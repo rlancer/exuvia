@@ -167,7 +167,10 @@ def load(name: str, project_root: Any = None) -> Connector:
             raise
         eps = [ep for ep in importlib.metadata.entry_points(group=CONNECTOR_ENTRY_POINT_GROUP) if ep.name == name]
         if not eps:
-            raise
+            raise AttachError(
+                f"there is no data catalog or connector named {name!r} "
+                f"(a project's own catalog is {catalogs.PROJECT_CATALOGS_DIR}/{name}.json)"
+            ) from None
         loaded = eps[0].load()
         if isinstance(loaded, type) and issubclass(loaded, Connector):
             found = loaded()

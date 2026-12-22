@@ -5,6 +5,7 @@ import { GITHUB, PYPI } from "../lib/project";
 ---
 
 <footer class="reverse">
+  <div class="bed" data-bed aria-hidden="true"></div>
   <div class="wrap grid">
     <div class="about">
       <a class="brand" href={url("/")}><Mark size={22} /><span>exuvia</span></a>
@@ -20,6 +21,8 @@ import { GITHUB, PYPI } from "../lib/project";
       <a href={url("/connectors/")}>Connectors</a>
       <a href={url("/examples/")}>Examples</a>
       <a href={url("/demos/climate-warming/")}>Live climate demo</a>
+      <a href={url("/demos/world-soccer/")}>Live soccer demo</a>
+      <a href={url("/demos/satellites/")}>Live satellites demo</a>
       <a href={url("/demos/nyc-taxi/")}>Live NYC taxi demo</a>
       <a href={url("/compare/")}>Comparisons</a>
       <a href={url("/changelog/")}>Changelog</a>
@@ -65,6 +68,18 @@ import { GITHUB, PYPI } from "../lib/project";
     border-top: 1px solid var(--line);
     color: var(--muted);
     font-size: 1.1rem;
+  }
+  /* Every page but the docs ends on the sea floor (Sea.astro draws it). */
+  .bed {
+    display: none;
+    height: clamp(17rem, 30vw, 27rem);
+  }
+  :global(body:has(.sea)) footer {
+    padding-top: 0;
+    border-top: 0;
+  }
+  :global(body:has(.sea)) .bed {
+    display: block;
   }
   .grid {
     display: grid;

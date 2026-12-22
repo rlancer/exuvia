@@ -14,6 +14,7 @@ import { docNameOf, docPathOf } from "../docLinks";
 import { format, type Route } from "../route";
 import { declined } from "../runGate";
 import { notifyError } from "../toast";
+import { copyText } from "../ui/useCopy";
 import { ViewBridge, frameDocument, type FrameStatus, type PageActions, type ViewSource } from "./host";
 import {
   ACTION_KINDS,
@@ -322,7 +323,7 @@ export function ViewFrame(props: {
   act.current = {
     copyLink: async () => {
       const { address } = now.current.session;
-      await navigator.clipboard.writeText(address);
+      if (!(await copyText(address))) throw new Error(`The browser did not let the page copy its link: ${address}`);
       return address;
     },
     share: async () => {

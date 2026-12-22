@@ -23,13 +23,15 @@ import {
   HUB_PROJECT,
   integrationApi,
   type CatalogBrowseResult,
+  type CatalogList,
   type DataCatalog,
+  type InvalidCatalog,
   type ProjectIntegration,
 } from "./api";
 import { IconChevronLeft, IconCopy, IconLayers, IconPlug, IconPlus } from "./icons";
 import { runIntegrationConnect } from "./integrationRunner";
 import { DataTable } from "./NodeOutput";
-import { failed } from "./toast";
+import { failed, useCopyToast } from "./toast";
 import { AppDialog } from "./ui/AppDialog";
 import { StateDot } from "./ui/state";
 
@@ -128,20 +130,6 @@ export function mergeDataSources(catalogs: DataCatalog[], integrations: ProjectI
   return out.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
 }
 
-function useCopySnippet() {
-  const showToast = useToast();
-  return (text: string, label: string) => {
-    void navigator.clipboard
-      ?.writeText(text)
-      .then(() => {
-        void showToast({ body: `${label} copied`, type: "info", isAutoHide: true, autoHideDuration: 3000 });
-      })
-      .catch(() => {
-        void showToast({ body: `Could not copy ${label.toLowerCase()}`, type: "error", isAutoHide: true, autoHideDuration: 3000 });
-      });
-  };
-}
-
 function suggestNodeName(schema: string | undefined, table: string | undefined): string {
   const raw = `${schema ?? ""}_${table ?? ""}`
     .toLowerCase()
@@ -168,10 +156,12 @@ function integrationDetail(it: ProjectIntegration, connectingId: string | null, 
   return it.description || `Sets os.environ["${it.env_var}"]`;
 }
 
+const NO_CATALOGS: CatalogList = { catalogs: [], invalid: [] };
+
 /** Shared hook loading both project data catalogs and hub OAuth integrations. */
 export function useDataSources(refreshKey?: unknown, onEnvChanged?: () => void) {
   const showToast = useToast();
-  const [catalogs, setCatalogs] = useState<DataCatalog[]>([]);
+  const [{ catalogs, invalid }, setCatalogs] = useState<CatalogList>(NO_CATALOGS);
   const [integrations, setIntegrations] = useState<ProjectIntegration[]>([]);
   const [loading, setLoading] = useState(true);
   const [connecting, setConnecting] = useState<string | null>(null);
@@ -180,10 +170,7 @@ export function useDataSources(refreshKey?: unknown, onEnvChanged?: () => void) 
   const reload = useCallback(() => {
     let alive = true;
     setLoading(true);
-    const catReq = api.catalogs().then(
-      (res) => res.catalogs,
-      () => [] as DataCatalog[],
-    );
+    const catReq = api.catalogs().catch(() => NO_CATALOGS);
     const intReq = HUB_PROJECT
       ? integrationApi.project().then(
           (list) => list,
@@ -216,7 +203,7 @@ export function useDataSources(refreshKey?: unknown, onEnvChanged?: () => void) 
       onEnvChanged?.();
       api
         .catalogs()
-        .then((res) => setCatalogs(res.catalogs))
+        .then(setCatalogs)
         .catch(() => {});
       void showToast({ body: `Connected ${item.name}`, type: "info", isAutoHide: true, autoHideDuration: 4000 });
     } catch (e) {
@@ -235,7 +222,7 @@ export function useDataSources(refreshKey?: unknown, onEnvChanged?: () => void) 
       onEnvChanged?.();
       api
         .catalogs()
-        .then((res) => setCatalogs(res.catalogs))
+        .then(setCatalogs)
         .catch(() => {});
       void showToast({ body: `Disconnected ${item.name}`, type: "info", isAutoHide: true, autoHideDuration: 4000 });
     } catch (e) {
@@ -248,7 +235,7 @@ export function useDataSources(refreshKey?: unknown, onEnvChanged?: () => void) 
   const removeCatalog = async (cat: DataCatalog) => {
     try {
       const res = await api.removeCatalog(cat.id);
-      setCatalogs(res.catalogs);
+      setCatalogs(res);
       void showToast({ body: `Removed catalog ${cat.name}`, type: "info", isAutoHide: true, autoHideDuration: 3000 });
       return true;
     } catch (e) {
@@ -261,6 +248,7 @@ export function useDataSources(refreshKey?: unknown, onEnvChanged?: () => void) 
     sources,
     publicSources,
     connectedSources,
+    invalid,
     loading,
     connecting,
     statusMsg,
@@ -276,7 +264,7 @@ export function InstallCatalogDialog({
   onInstalled,
   onClose,
 }: {
-  onInstalled: (items: DataCatalog[], installedId: string, message: string) => void;
+  onInstalled: (list: CatalogList, installedId: string, message: string) => void;
   onClose: () => void;
 }) {
   const [manifestJson, setManifestJson] = useState("");
@@ -299,7 +287,7 @@ export function InstallCatalogDialog({
     setBusy(true);
     try {
       const res = await api.installCatalog({ manifest: parsed as Record<string, unknown> });
-      onInstalled(res.catalogs, res.installed.id, `Installed catalog ${res.installed.name}`);
+      onInstalled(res, res.installed.id, `Installed catalog ${res.installed.name}`);
     } catch (e) {
       failed("Could not install catalog manifest")(e);
     } finally {
@@ -340,10 +328,37 @@ export function InstallCatalogDialog({
   );
 }
 
+/** The files in the project's `catalogs/` that are not valid manifests, each with why. */
+function InvalidCatalogs({ files }: { files: InvalidCatalog[] }) {
+  return (
+    <Banner
+      status="warning"
+      title={files.length === 1 ? "A catalog file is not valid" : `${files.length} catalog files are not valid`}
+      description="Until a file is fixed, a SQL node that attaches its catalog fails."
+      collapsible={false}
+    >
+      <List hasDividers density="compact">
+        {files.map((f) => (
+          <ListItem
+            key={f.file}
+            label={<Code xstyle={styles.wrap}>{f.file}</Code>}
+            description={
+              <Text type="supporting" color="secondary" xstyle={styles.wrap}>
+                {f.error}
+              </Text>
+            }
+          />
+        ))}
+      </List>
+    </Banner>
+  );
+}
+
 /** Full-width overview of Public data catalogs and Connected / OAuth sources inside the Data tab. */
 export function SourcesOverviewPane({
   publicSources,
   connectedSources,
+  invalid,
   loading,
   canEdit,
   connecting,
@@ -353,6 +368,7 @@ export function SourcesOverviewPane({
 }: {
   publicSources: DataSourceItem[];
   connectedSources: DataSourceItem[];
+  invalid: InvalidCatalog[];
   loading: boolean;
   canEdit: boolean;
   connecting: string | null;
@@ -392,6 +408,7 @@ export function SourcesOverviewPane({
                   Open S3, Hugging Face, and custom declarative catalogs ready to browse and attach with zero credentials.
                 </Text>
               </VStack>
+              {invalid.length > 0 && <InvalidCatalogs files={invalid} />}
               {publicSources.length > 0 ? (
                 <List hasDividers>
                   {publicSources.map((s) => (
@@ -517,7 +534,7 @@ export function SourceExplorerPane({
   onRemoveCatalog: (cat: DataCatalog) => Promise<boolean>;
   onNodeMade: (name: string) => void;
 }) {
-  const copy = useCopySnippet();
+  const copy = useCopyToast();
   const showToast = useToast();
   const catalog = source.catalog;
   const integration = source.integration;
@@ -796,7 +813,7 @@ export function SourceExplorerPane({
                 />
               )}
 
-              {error && <Banner status="error" title="Could not load catalog" description={error} />}
+              {error && <Banner status="error" title="Could not load catalog" description={<span {...stylex.props(styles.wrap)}>{error}</span>} />}
 
               {loading && (
                 <HStack gap={2} vAlign="center">
@@ -1159,6 +1176,7 @@ const styles = stylex.create({
     paddingInline: spacingVars["--spacing-4"],
   },
   maxWidth: { maxWidth: "1080px" },
+  wrap: { overflowWrap: "anywhere" }, // a file name or a message holds words longer than a phone is wide
   previewWrap: {
     maxHeight: "260px",
     overflow: "auto",

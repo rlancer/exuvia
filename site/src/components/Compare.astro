@@ -1,5 +1,5 @@
 ---
-// A comparison table whose last column is exuvia, drawn as one dark panel.
+// A comparison table whose last column is exuvia, the one that is lit.
 interface Props {
   /** What the table compares, for assistive technology. */
   label: string;
@@ -68,10 +68,10 @@ const us = (i: number) => (i === columns.length - 1 ? "us" : undefined);
   .compare td {
     color: var(--muted);
   }
-  /* The exuvia column stands out as one dark panel. */
+  /* The exuvia column is the one with a light on it. */
   .compare .us {
-    border-bottom-color: var(--line);
-    background: var(--bg-deep);
+    border-bottom-color: rgb(111 155 255 / 0.18);
+    background: rgb(70 115 255 / 0.13);
     color: var(--text);
   }
   .compare thead .us {

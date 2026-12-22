@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import http.server
 import json
+import os
+import subprocess
+import sys
+import textwrap
 import threading
 from pathlib import Path
 from typing import Any
@@ -225,9 +229,276 @@ def test_declarative_catalog_lazy_views_and_templates(tmp_path: Path) -> None:
         srv.shutdown()
 
 
+@pytest.mark.parametrize(
+    "sql, reads",
+    [
+        # #682: only a word in a comment, a string or the name of something else.
+        ("-- One month, by neighborhood zones.\nselect * from open.nyc_taxi.yellow_2024_01", False),
+        ("select /* open.nyc_taxi.zones */ 'open.nyc_taxi.zones' as s from open.nyc_taxi.yellow", False),
+        ("select t.zones, zones as n from open.nyc_taxi.yellow(m := 1) t", False),
+        ("with zones as (select 1 as x) select zones.x from zones", False),
+        ("select * from open.nyc_taxi.zones_2024", False),
+        ("select * from other.sales.zones", False),
+        # Read, however it is written.
+        ("select 'é' as x from open.nyc_taxi.zones", True),
+        ("from OPEN.Nyc_Taxi.ZONES -- the lot", True),
+        ('select * from "open" . "nyc_taxi" /* here */ . "zones" z', True),
+        ("select * from open.zones", True),
+        ("select * from open.nyc_taxi.yellow y join open.nyc_taxi.zones z using (id)", True),
+        ("select (select max(id) from open.nyc_taxi.zones)", True),
+        # The name is not written out after the catalog's: a mention is enough.
+        ("select * from query_table('open.nyc_taxi.zones')", True),
+        ("select * from query('from open.nyc_taxi.zones')", True),
+        ("use open.nyc_taxi; from zones", True),
+        ("set search_path = 'open.nyc_taxi'; from zones", True),
+        ("select * from query_table('open.nyc_taxi.yellow')", False),
+    ],
+)
+def test_a_catalog_table_is_only_touched_where_the_sql_reads_it(sql: str, reads: bool) -> None:
+    assert catalogs._sql_references_table(sql, "open", "nyc_taxi", "zones") is reads
+
+
+def test_a_table_named_in_a_comment_is_not_fetched(tmp_path: Path) -> None:
+    pq.write_table(pa.table({"x": [1, 2]}), tmp_path / "yellow.parquet")
+    srv, base = _serve_dir(tmp_path)
+    try:
+        manifest = catalogs.validate_catalog({
+            "id": "taxi", "name": "Taxi", "kind": "declarative",
+            "tables": [
+                {"schema": "nyc", "name": "yellow", "uri": f"{base}/yellow.parquet", "format": "parquet"},
+                {"schema": "nyc", "name": "zones", "uri": f"{base}/missing.csv", "format": "csv"},
+            ],
+        })
+        con = duckdb.connect()
+        sql = "-- by neighborhood zones\nselect sum(x) as zones from open.nyc.yellow"
+        catalogs.DeclarativeCatalogConnector(manifest).attach(con, "open", sql=sql)
+        assert con.execute(sql).fetchall() == [(3,)]
+        with pytest.raises(duckdb.Error):
+            catalogs.DeclarativeCatalogConnector(manifest).attach(con, "b", sql="from b.nyc.zones")
+    finally:
+        srv.shutdown()
+
+
+GCAT = "#JCAT\tSatcat\tName\tMass\n# Updated 2026 Dec 21\nS1\t00001\t8K71 \"A\t7790\nS2\t00002\t-\t84\n"
+
+
+def _csv_catalog(uri: str, options: dict[str, Any], **table: Any) -> dict[str, Any]:
+    return {
+        "id": "gcat",
+        "name": "GCAT",
+        "kind": "declarative",
+        "tables": [{"name": "satcat", "uri": uri, "format": "csv", "options": options, **table}],
+    }
+
+
+def _read_csv_table(url: str, options: dict[str, Any]) -> tuple[list[tuple[str, str]], list[tuple[Any, ...]]]:
+    con = duckdb.connect()
+    try:
+        manifest = catalogs.validate_catalog(_csv_catalog(url, options))
+        catalogs.DeclarativeCatalogConnector(manifest).attach(con, "gcat", sql="select * from gcat.satcat")
+        cur = con.execute("select * from gcat.satcat")
+        return [(c[0], str(c[1])) for c in cur.description], cur.fetchall()
+    finally:
+        con.close()
+
+
+def test_a_csv_whose_header_is_a_comment_gets_its_columns_from_the_manifest(tmp_path: Path) -> None:
+    (tmp_path / "satcat.tsv").write_text(GCAT, encoding="utf-8")
+    srv, base = _serve_dir(tmp_path)
+    url = f"{base}/satcat.tsv"
+    layout = {"delim": "\t", "quote": "", "header": False, "names": ["JCAT", "Satcat", "Name", "Mass"]}
+    try:
+        columns, rows = _read_csv_table(
+            url, {**layout, "skip": 2, "nullstr": ["-", "NA"], "types": {"Satcat": "varchar", "Mass": "decimal(10, 2)"}}
+        )
+        assert columns == [("JCAT", "VARCHAR"), ("Satcat", "VARCHAR"), ("Name", "VARCHAR"), ("Mass", "DECIMAL(10,2)")]
+        assert [(r[1], r[2], str(r[3])) for r in rows] == [("00001", '8K71 "A', "7790.00"), ("00002", None, "84.00")]
+
+        columns, rows = _read_csv_table(url, {**layout, "comment": "#", "all_varchar": True})
+        assert {t for _, t in columns} == {"VARCHAR"}
+        assert rows == [("S1", "00001", '8K71 "A', "7790"), ("S2", "00002", "-", "84")]
+        assert _read_csv_table(url, {**layout, "comment": "#", "nullstr": "-"})[1][1][2] is None
+
+        # A template's own parameter may have the name of an option.
+        manifest = catalogs.validate_catalog({
+            "id": "gcat", "name": "GCAT", "kind": "declarative",
+            "templates": [{
+                "name": "cat", "uri_template": f"{base}/{{names}}.tsv", "params": {"names": "satcat", "skip": "9"},
+                "format": "csv", "options": {**layout, "skip": 2},
+            }],
+        })
+        con = duckdb.connect()
+        catalogs.DeclarativeCatalogConnector(manifest).attach(con, "gcat")
+        assert con.execute("select JCAT from gcat.cat('satcat')").fetchall() == [("S1",), ("S2",)]
+    finally:
+        srv.shutdown()
+
+
+HOSTILE = "x'); create table pwned as select 1; --"
+
+
+def test_hostile_reader_options_stay_inside_their_literals(tmp_path: Path) -> None:
+    (tmp_path / "t.csv").write_text(f"a,b\n1,{HOSTILE}\n", encoding="utf-8")
+    srv, base = _serve_dir(tmp_path)
+    try:
+        for options in (
+            {"names": [HOSTILE, "b']) --"], "header": True},
+            {"names": [HOSTILE, 'b"}'], "header": True, "types": {HOSTILE: "BIGINT", 'b"}': "VARCHAR"}},
+            {"nullstr": HOSTILE},
+            {"nullstr": ["'", HOSTILE]},
+            {"quote": "'"},
+            {"comment": "'", "quote": ""},
+            {"delim": "')--"},
+            {"compression": HOSTILE},
+        ):
+            manifest = catalogs.validate_catalog(_csv_catalog(f"{base}/t.csv", options))
+            con = duckdb.connect()
+            try:
+                catalogs.DeclarativeCatalogConnector(manifest).attach(con, "c", sql="select * from c.satcat")
+                cur = con.execute("select * from c.satcat")
+                if "names" in options:
+                    assert [c[0] for c in cur.description] == options["names"]
+                if "nullstr" in options:
+                    assert cur.fetchall() == [(1, None)]
+            except duckdb.Error as e:
+                # Refused by the CSV reader for what it says, not a syntax error in our SQL.
+                assert "compression" in options and "Parser Error" not in str(e), (options, e)
+            assert con.execute("select count(*) from duckdb_tables() where table_name = 'pwned'").fetchone() == (0,)
+            con.close()
+    finally:
+        srv.shutdown()
+
+
+@pytest.mark.parametrize(
+    "options, message",
+    [
+        ({"types": {"a": "BIGINT'); drop table x; --"}}, "not a type column 'a' can have"),
+        ({"types": {"a": "DECIMAL(40,2)"}}, "not a type"),
+        ({"types": {"a": "DECIMAL(4,5)"}}, "not a type"),
+        ({"types": {"a": 5}}, "not a type"),
+        ({"types": {}}, "1 to 1000"),
+        ({"types": ["VARCHAR"]}, "JSON object"),
+        ({"types": {"a": "INT", "A": "INT"}}, "twice"),
+        ({"names": "a"}, "list of"),
+        ({"names": []}, "list of"),
+        ({"names": ["a"] * 1001}, "1 to 1000"),
+        ({"names": ["a", "A"]}, "twice"),
+        ({"names": ["a", " "]}, "column name is"),
+        ({"names": ["a\nb"]}, "column name is"),
+        ({"names": ["a", 1]}, "column name is"),
+        ({"names": ["a" * 129]}, "column name is"),
+        ({"skip": True}, "number of lines"),
+        ({"skip": -1}, "number of lines"),
+        ({"skip": "2"}, "number of lines"),
+        ({"comment": "##"}, "one ASCII character"),
+        ({"comment": "é"}, "one ASCII character"),
+        ({"quote": "\n"}, "one ASCII character"),
+        ({"quote": False}, "one ASCII character"),
+        ({"all_varchar": "true"}, "true or false"),
+        ({"nullstr": []}, "1 to 20"),
+        ({"nullstr": ["a", 1]}, "at most 64 characters"),
+        ({"nullstr": 0}, "at most 64 characters"),
+        ({"delim": "a\0"}, "at most 64 characters"),
+        ({"escape": "x"}, "unsupported reader option 'escape'"),
+    ],
+)
+def test_a_bad_reader_option_is_refused_by_name(options: dict[str, Any], message: str) -> None:
+    with pytest.raises(ValueError, match=message) as e:
+        catalogs.validate_catalog(_csv_catalog("https://example.com/a.csv", options))
+    assert str(e.value).startswith("Table main.satcat: ") and next(iter(options)) in str(e.value)
+
+
+@pytest.mark.parametrize("option", sorted(catalogs._CSV_READER_OPTIONS))
+def test_csv_options_are_refused_on_other_formats(option: str) -> None:
+    with pytest.raises(ValueError, match=f"'{option}' is for csv files, and this one's format is parquet"):
+        catalogs.validate_catalog(_csv_catalog("https://example.com/a", {option: "x"}, format="parquet"))
+
+
+def _manifest_file(root: Path, name: str, content: Any) -> None:
+    (root / "catalogs").mkdir(exist_ok=True)
+    text = content if isinstance(content, str) else json.dumps(content)
+    (root / "catalogs" / name).write_text(text, encoding="utf-8")
+
+
+BAD_OPTION = _csv_catalog("https://example.com/a.csv", {"escape": "x"})
+
+
+def test_an_invalid_project_catalog_says_so_when_a_node_attaches_it(tmp_path: Path) -> None:
+    # #669: the run blamed a missing connector module.
+    good = _csv_catalog("https://example.com/a.csv", {})
+    _manifest_file(tmp_path, "soccer.json", {**BAD_OPTION, "id": "soccer"})
+    _manifest_file(tmp_path, "torn.json", '{"id": "torn",')
+    _manifest_file(tmp_path, "deep.json", "[" * 200_000)
+    _manifest_file(tmp_path, "listed.json", "[]")
+    _manifest_file(tmp_path, "file_name.json", {**BAD_OPTION, "id": "other_id"})
+    _manifest_file(tmp_path, "bad_id.json", {**good, "id": "Not An Id"})
+    _manifest_file(tmp_path, "public_s3.json", {**BAD_OPTION, "id": "public_s3"})
+    _manifest_file(tmp_path, "zz_good.json", {**good, "id": "good"})
+
+    for source, file, why in (
+        ("soccer", "soccer.json", "unsupported reader option 'escape'"),
+        ("torn", "torn.json", "not JSON"),
+        ("deep", "deep.json", "not JSON"),
+        ("listed", "listed.json", "must be a JSON object"),
+        ("other_id", "file_name.json", "unsupported reader option 'escape'"),
+        ("bad_id", "bad_id.json", "Catalog ID must be"),
+        # It never gives way to the bundled catalog it meant to replace.
+        ("public_s3", "public_s3.json", "unsupported reader option 'escape'"),
+    ):
+        with pytest.raises(attach.AttachError) as e:
+            attach.load(source, project_root=tmp_path)
+        assert f"catalogs/{file} is not a valid data catalog" in str(e.value) and why in str(e.value)
+
+    # The others are still there, and an id nobody defines says that.
+    found = {c["id"]: c["source"] for c in catalogs.discover_catalogs(tmp_path)}
+    assert found["good"] == "project" and "huggingface" in found
+    assert isinstance(attach.load("good", project_root=tmp_path), catalogs.DeclarativeCatalogConnector)
+    for unknown in ("nobody", "file_name"):
+        with pytest.raises(attach.AttachError, match=f"no data catalog or connector named '{unknown}'"):
+            attach.load(unknown, project_root=tmp_path)
+
+    # A valid manifest of the same id in the project is the one used.
+    _manifest_file(tmp_path, "soccer_fixed.json", {**good, "id": "soccer"})
+    assert isinstance(attach.load("soccer", project_root=tmp_path), catalogs.DeclarativeCatalogConnector)
+
+
+def test_an_invalid_project_catalog_in_a_run_and_over_the_api(tmp_path: Path) -> None:
+    _manifest_file(tmp_path, "gcat.json", BAD_OPTION)
+    _manifest_file(tmp_path, "public_s3.json", {**BAD_OPTION, "id": "public_s3"})
+    (tmp_path / "nodes").mkdir()
+    (tmp_path / "nodes" / "sats.sql").write_text("-- attach: g = gcat\nselect * from g.satcat\n", encoding="utf-8")
+    why = "catalogs/gcat.json is not a valid data catalog. Table main.satcat: unsupported reader option 'escape'"
+    with TestClient(create_app(tmp_path)) as client:
+        run = client.post("/api/nodes/sats/run", json={"wait": 60}).json()
+        assert not run["ok"] and why in json.dumps(run), run
+
+        listed = client.get("/api/catalogs").json()
+        assert [(i["file"], i["id"]) for i in listed["invalid"]] == [
+            ("catalogs/gcat.json", "gcat"), ("catalogs/public_s3.json", "public_s3"),
+        ]
+        assert any(c["id"] == "huggingface" for c in listed["catalogs"])
+        for path in ("/api/catalogs/gcat", "/api/catalogs/gcat/browse"):
+            r = client.get(path)
+            assert r.status_code == 400 and why in r.json()["detail"], r.text
+        assert client.get("/api/catalogs/public_s3").status_code == 400
+        assert client.get("/api/catalogs/nobody").status_code == 404
+        tool = client.post("/api/tools/list_catalogs", json={}).json()
+        assert "catalogs/gcat.json" in json.dumps(tool)
+
+        # Installing a valid one, or removing the broken one, mends it.
+        fixed = _csv_catalog("https://example.com/a.csv", {"comment": "#"})
+        r = client.post("/api/catalogs/install", json={"manifest": fixed})
+        assert r.status_code == 200 and [i["id"] for i in r.json()["invalid"]] == ["public_s3"]
+        assert client.get("/api/catalogs/gcat").json()["source"] == "project"
+        r = client.delete("/api/catalogs/public_s3")
+        assert r.status_code == 200 and r.json()["invalid"] == []
+        assert client.get("/api/catalogs/public_s3").json()["source"] == "bundled"
+        assert client.get("/api/catalogs").json()["invalid"] == []
+
+
 @pytest.mark.parametrize("auth, signed", [("none", False), ("env", True)])
 def test_a_public_catalog_ignores_ambient_aws_credentials(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, auth: str, signed: bool
+    tmp_path: Path, auth: str, signed: bool
 ) -> None:
     # A public bucket answers 403 to a key it does not know (#657).
     (tmp_path / "open").mkdir()
@@ -245,13 +516,28 @@ def test_a_public_catalog_ignores_ambient_aws_credentials(
         def log_message(self, format: str, *args: Any) -> None:
             pass
 
-    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAEXAMPLE")
-    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "wrong")
-    monkeypatch.setenv("AWS_SESSION_TOKEN", "stale")
+    # In a process of its own: on Windows, httpfs sees the environment as it was
+    # when the process first loaded it, maybe in an earlier test (#670).
+    read = textwrap.dedent("""
+        import json, sys
+        import duckdb
+        from exuvia import catalogs
+
+        manifest = catalogs.validate_catalog(json.loads(sys.argv[1]))
+        con = duckdb.connect()
+        catalogs.DeclarativeCatalogConnector(manifest).attach(con, "pub", sql="select * from pub.t")
+        print(con.execute("select sum(x) from pub.t").fetchall())
+    """)
+    env = {
+        **os.environ,
+        "AWS_ACCESS_KEY_ID": "AKIAEXAMPLE",
+        "AWS_SECRET_ACCESS_KEY": "wrong",
+        "AWS_SESSION_TOKEN": "stale",
+    }
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
-        manifest = catalogs.validate_catalog({
+        manifest = json.dumps({
             "schema_version": 1, "id": "pub", "name": "Pub", "kind": "declarative", "auth": auth,
             "secrets": [{
                 "type": "s3", "region": "us-east-1", "scope": "s3://open", "url_style": "path",
@@ -259,9 +545,11 @@ def test_a_public_catalog_ignores_ambient_aws_credentials(
             }],
             "tables": [{"schema": "main", "name": "t", "uri": "s3://open/t.parquet", "format": "parquet"}],
         })
-        con = duckdb.connect()
-        catalogs.DeclarativeCatalogConnector(manifest).attach(con, "pub", sql="select * from pub.t")
-        assert con.execute("select sum(x) from pub.t").fetchall() == [(6,)]
+        ran = subprocess.run(
+            [sys.executable, "-c", read, manifest], env=env, capture_output=True, text=True, timeout=120
+        )
+        assert ran.returncode == 0, ran.stderr
+        assert ran.stdout.strip() == "[(6,)]"
     finally:
         srv.shutdown()
         srv.server_close()

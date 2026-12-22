@@ -978,16 +978,13 @@ def _without_trailing_terminators(sql: str) -> str:
     and fails on them when it reads that relation again."""
     import duckdb
 
-    tokens = duckdb.tokenize(sql)
+    from .sqltokens import tokenize
+
+    tokens = tokenize(sql)
     end = len(tokens)
-    while end:
-        pos, kind = tokens[end - 1]
-        stop = tokens[end][0] if end < len(tokens) else len(sql)
-        if kind == duckdb.token_type.comment or set(sql[pos:stop].strip()) == {";"}:
-            end -= 1
-        else:
-            break
-    return sql[: tokens[end][0]] if end < len(tokens) else sql
+    while end and (tokens[end - 1].kind == duckdb.token_type.comment or set(tokens[end - 1].text) == {";"}):
+        end -= 1
+    return sql[: tokens[end].start] if end < len(tokens) else sql
 
 
 def _project_on_path(root: Path) -> None:
@@ -1416,17 +1413,83 @@ def _peak_rss_mb() -> int | None:
     return int(round(rss / (1024 * 1024) if sys.platform == "darwin" else rss / 1024))
 
 
+class _Stacks:
+    """For exuvia's own test suite (pool._stacks_args): a file that says what
+    this runner is doing (``doing``) and, for as long as it goes on doing it,
+    the stacks of all its threads every ``after`` seconds.
+
+    They are taken by a thread that holds the GIL, not by faulthandler's
+    timer: that one reads the frames of threads as they run, which crashes a
+    busy process now and then (an access violation, seen while pandas was
+    being imported on Python 3.14). Faulthandler is only there for when this
+    thread cannot run for six times as long: something keeps the GIL, so
+    nothing runs."""
+
+    def __init__(self, path: str, after: float):
+        import faulthandler
+        import threading
+        import time
+
+        self._faulthandler, self._threading, self._time = faulthandler, threading, time  # no import while it watches
+        self._file = open(path, "a", encoding="utf-8")
+        self._after = after
+        self._since = time.monotonic()
+        threading.Thread(target=self._watch, name="exuvia stacks", daemon=True).start()
+
+    def doing(self, what: str) -> None:
+        self._since = self._time.monotonic()
+        self._write(f"{self._time.strftime('%H:%M:%S')} {what}\n")
+
+    def _write(self, text: str) -> None:
+        self._file.write(text)
+        self._file.flush()
+
+    def _watch(self) -> None:
+        while True:
+            self._faulthandler.dump_traceback_later(self._after * 6, repeat=True, file=self._file)
+            wait = self._since + self._after - self._time.monotonic()
+            if wait > 0:
+                self._time.sleep(wait)
+                continue
+            self._since = self._time.monotonic()
+            self._write(self._dump())
+
+    def _dump(self) -> str:
+        """Written as faulthandler writes them: no source lines, which would have to be read."""
+        out = [f"Timeout ({self._after:g} s)!"]
+        for ident, frame in sys._current_frames().items():
+            if ident == self._threading.get_ident():
+                continue
+            thread = self._threading._active.get(ident)  # not enumerate(): its lock may be what hangs
+            out.append(f"Thread {ident:#x} [{thread.name if thread else '?'}] (most recent call first):")
+            f: Any = frame
+            while f is not None:
+                out.append(f'  File "{f.f_code.co_filename}", line {f.f_lineno} in {f.f_code.co_name}')
+                f = f.f_back
+        return "\n".join(out) + "\n"
+
+
+def _nothing(what: str) -> None:
+    pass
+
+
 def main() -> None:
     """``runner <spec.json>`` runs immediately. ``runner --warm`` pre-imports
     the heavy data libraries, then blocks until the parent writes a spec path
     to stdin, runs that one node, and exits — a single-use, pre-warmed worker.
     """
+    doing = _nothing
     if sys.argv[1] == "--warm":
+        if len(sys.argv) > 3:
+            doing = _Stacks(sys.argv[2], float(sys.argv[3])).doing
+            del sys.argv[2:]
         for mod in WARM_IMPORTS:
+            doing(f"importing {mod}")
             try:
                 importlib.import_module(mod)
             except ImportError:
                 pass
+        doing("waiting for its spec (a warm runner may wait for long)")
         line = sys.stdin.readline().strip()
         if not line:  # parent shut down the pool
             return
@@ -1434,6 +1497,7 @@ def main() -> None:
     else:
         spec_path = sys.argv[1]
     spec = json.loads(Path(spec_path).read_text(encoding="utf-8"))
+    doing(f"running the node {spec['node']}")
     try:
         result = {"ok": True, **execute(spec)}
     except BaseException as e:  # noqa: BLE001 — report everything to the parent
@@ -1447,6 +1511,7 @@ def main() -> None:
         if peak >= PEAK_RSS_LOG_MB:
             print(f"exuvia: peak memory {peak} MB", flush=True)
     Path(spec["result_path"]).write_text(json.dumps(result), encoding="utf-8")
+    doing("done, exiting")
 
 
 if __name__ == "__main__":

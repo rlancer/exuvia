@@ -26,6 +26,9 @@ Discovery order (later entries override earlier ones of the same ``id``):
 2. Installed Python package entry points in group ``exuvia.catalogs``
 3. Host-configured JSON list in ``EXUVIA_CATALOGS``
 4. Project-local manifests in ``<project>/catalogs/*.json``
+
+A project manifest that is not valid is left out of the list, and says why when
+its id is used: it never gives way to an earlier catalog of the same ``id``.
 """
 
 from __future__ import annotations
@@ -68,11 +71,34 @@ _ALLOWED_READER_OPTIONS = frozenset(
         "filename",
         "binary_as_string",
         "ignore_errors",
+        "compression",
         "header",
         "delim",
-        "compression",
+        "skip",
+        "comment",
+        "names",
+        "quote",
+        "nullstr",
+        "all_varchar",
+        "types",
     }
 )
+# Of those, the ones only DuckDB's CSV reader takes.
+_CSV_READER_OPTIONS = frozenset(
+    {"header", "delim", "skip", "comment", "names", "quote", "nullstr", "all_varchar", "types"}
+)
+# What a CSV column may be read as (``types``): DuckDB's scalar types and their usual aliases.
+_ALLOWED_COLUMN_TYPES = frozenset(
+    {
+        "BOOLEAN", "BOOL", "TINYINT", "SMALLINT", "INTEGER", "INT", "BIGINT", "HUGEINT",
+        "UTINYINT", "USMALLINT", "UINTEGER", "UBIGINT", "UHUGEINT",
+        "FLOAT", "REAL", "DOUBLE", "DECIMAL", "NUMERIC",
+        "VARCHAR", "TEXT", "STRING", "CHAR", "BLOB", "BIT", "UUID", "JSON",
+        "DATE", "TIME", "INTERVAL", "DATETIME", "TIMESTAMP", "TIMESTAMPTZ",
+        "TIMESTAMP WITH TIME ZONE", "TIMESTAMP_S", "TIMESTAMP_MS", "TIMESTAMP_NS",
+    }
+)
+_DECIMAL_RE = re.compile(r"(DECIMAL|NUMERIC) ?\( ?([0-9]{1,2}) ?(?:, ?([0-9]{1,2}) ?)?\)")
 
 MAX_NAME = 80
 MAX_DESCRIPTION = 400
@@ -85,6 +111,10 @@ MAX_ENV_VARS = 20
 MAX_SAMPLE_TABLES = 50
 MAX_MANIFEST_BYTES = 192 * 1024
 MAX_HOST_CATALOGS = 50
+MAX_CSV_COLUMNS = 1000
+MAX_COLUMN_NAME = 128
+MAX_NULL_STRINGS = 20
+MAX_CSV_SKIP = 1_000_000
 HTTP_TIMEOUT = 15.0
 
 
@@ -121,23 +151,107 @@ def _check_uri(uri: str, *, allow_placeholders: bool = False) -> str:
     return val
 
 
-def _check_reader_options(raw: Any) -> dict[str, bool | str | int]:
+def _check_option_text(key: str, value: Any) -> str:
+    if not isinstance(value, str) or len(value) > 64 or any(c in value for c in "\n\r\0"):
+        raise ValueError(f"Reader option {key!r} must be a string of at most 64 characters, on one line.")
+    return value
+
+
+def _check_column_name(key: str, value: Any) -> str:
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or len(value) > MAX_COLUMN_NAME
+        or any(ord(c) < 32 or ord(c) == 127 for c in value)
+    ):
+        raise ValueError(
+            f"Reader option {key!r}: a column name is 1 to {MAX_COLUMN_NAME} characters on one line, not {value!r}."
+        )
+    return value
+
+
+def _check_column_type(column: str, value: Any) -> str:
+    """A column's DuckDB type, one of a fixed list: never free SQL."""
+    name = " ".join(value.upper().split()) if isinstance(value, str) else ""
+    if name in _ALLOWED_COLUMN_TYPES:
+        return name
+    m = _DECIMAL_RE.fullmatch(name)
+    if m:
+        width, scale = int(m.group(2)), int(m.group(3) or 0)
+        if 1 <= width <= 38 and scale <= width:
+            return f"DECIMAL({width},{scale})"
+    raise ValueError(
+        f"Reader option 'types': {value!r} is not a type column {column!r} can have. "
+        "Use a DuckDB scalar type, such as VARCHAR, BIGINT, DOUBLE, DECIMAL(18,3), DATE or TIMESTAMP."
+    )
+
+
+def _check_distinct(key: str, columns: list[str]) -> None:
+    seen: set[str] = set()
+    for column in columns:
+        if column.lower() in seen:
+            raise ValueError(f"Reader option {key!r} has column {column!r} twice (upper and lower case are the same).")
+        seen.add(column.lower())
+
+
+def _check_reader_option(key: str, value: Any) -> Any:
+    if key == "skip":
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= MAX_CSV_SKIP:
+            raise ValueError(f"Reader option 'skip' must be a number of lines, 0 to {MAX_CSV_SKIP}.")
+        return value
+    if key == "all_varchar":
+        if not isinstance(value, bool):
+            raise ValueError("Reader option 'all_varchar' must be true or false.")
+        return value
+    if key in ("comment", "quote"):
+        if not isinstance(value, str) or len(value) > 1 or not value.isascii() or value in ("\n", "\r", "\0"):
+            raise ValueError(f"Reader option {key!r} must be one ASCII character, or an empty string for none.")
+        return value
+    if key == "nullstr":
+        if not isinstance(value, list):
+            return _check_option_text(key, value)
+        if not 1 <= len(value) <= MAX_NULL_STRINGS:
+            raise ValueError(f"Reader option 'nullstr' must be a string or a list of 1 to {MAX_NULL_STRINGS} strings.")
+        return [_check_option_text(key, v) for v in value]
+    if key == "names":
+        if not isinstance(value, list) or not 1 <= len(value) <= MAX_CSV_COLUMNS:
+            raise ValueError(f"Reader option 'names' must be a list of 1 to {MAX_CSV_COLUMNS} column names.")
+        names = [_check_column_name(key, v) for v in value]
+        _check_distinct(key, names)
+        return names
+    if key == "types":
+        if not isinstance(value, dict) or not 1 <= len(value) <= MAX_CSV_COLUMNS:
+            raise ValueError(
+                f"Reader option 'types' must be a JSON object of 1 to {MAX_CSV_COLUMNS} column names and their types."
+            )
+        types = {_check_column_name(key, k): _check_column_type(k, v) for k, v in value.items()}
+        _check_distinct(key, list(types))
+        return types
+    if isinstance(value, (bool, int)):
+        return value
+    if isinstance(value, str):
+        return _check_option_text(key, value)
+    raise ValueError(f"Reader option {key!r} must be a boolean, integer, or short string.")
+
+
+def _check_reader_options(raw: Any, fmt: str, where: str) -> dict[str, Any]:
+    """The reader ``options`` of the table or template ``where``, checked for its format."""
     if raw is None:
         return {}
     if not isinstance(raw, dict):
-        raise ValueError("Table reader options must be a JSON object.")
-    out: dict[str, bool | str | int] = {}
+        raise ValueError(f"{where}: reader options must be a JSON object.")
+    out: dict[str, Any] = {}
     for k, v in raw.items():
-        if not isinstance(k, str) or k not in _ALLOWED_READER_OPTIONS:
-            raise ValueError(f"Unsupported reader option {k!r}.")
-        if isinstance(v, bool):
-            out[k] = v
-        elif isinstance(v, int):
-            out[k] = v
-        elif isinstance(v, str) and len(v) <= 64 and "\n" not in v and "\r" not in v:
-            out[k] = v
-        else:
-            raise ValueError(f"Reader option {k!r} must be a boolean, integer, or short string.")
+        if k not in _ALLOWED_READER_OPTIONS:
+            raise ValueError(
+                f"{where}: unsupported reader option {k!r}. The options are {', '.join(sorted(_ALLOWED_READER_OPTIONS))}."
+            )
+        if k in _CSV_READER_OPTIONS and fmt != "csv":
+            raise ValueError(f"{where}: reader option {k!r} is for csv files, and this one's format is {fmt}.")
+        try:
+            out[k] = _check_reader_option(k, v)
+        except ValueError as e:
+            raise ValueError(f"{where}: {e}") from None
     return out
 
 
@@ -232,7 +346,7 @@ def _check_tables(raw: Any) -> list[dict[str, Any]]:
         if fmt not in _ALLOWED_FORMATS:
             raise ValueError(f"Unsupported table format {fmt!r} for {schema}.{name}.")
         desc = str(item.get("description") or "").strip()[:MAX_DESCRIPTION]
-        opts = _check_reader_options(item.get("options"))
+        opts = _check_reader_options(item.get("options"), fmt, f"Table {schema}.{name}")
         entry: dict[str, Any] = {"schema": schema, "name": name, "uri": uri, "format": fmt}
         if desc:
             entry["description"] = desc
@@ -281,7 +395,7 @@ def _check_templates(raw: Any) -> list[dict[str, Any]]:
         if fmt not in _TEMPLATE_FORMATS:
             raise ValueError(f"Unsupported template format {fmt!r} for {schema}.{name}.")
         desc = str(item.get("description") or "").strip()[:MAX_DESCRIPTION]
-        opts = _check_reader_options(item.get("options"))
+        opts = _check_reader_options(item.get("options"), fmt, f"Template {schema}.{name}")
         entry: dict[str, Any] = {
             "schema": schema,
             "name": name,
@@ -450,7 +564,20 @@ def validate_catalog(raw: Any, *, source: str | None = None) -> dict[str, Any]:
     return out
 
 
-def _reader_expr(uri_sql: str, fmt: str, options: dict[str, bool | str | int] | None = None) -> str:
+def _sql_value(value: Any) -> str:
+    """A reader option's value as a SQL literal, every string in it quoted."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, list):
+        return "[" + ", ".join(_sql_value(v) for v in value) + "]"
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{_sql_str(k)}: {_sql_value(v)}" for k, v in value.items()) + "}"
+    return _sql_str(value)
+
+
+def _reader_expr(uri_sql: str, fmt: str, options: dict[str, Any] | None = None) -> str:
     fn = {
         "parquet": "read_parquet",
         "csv": "read_csv_auto",
@@ -461,13 +588,9 @@ def _reader_expr(uri_sql: str, fmt: str, options: dict[str, bool | str | int] | 
     if fn is None:
         raise ValueError(f"Unsupported reader format {fmt!r}.")
     args = [uri_sql]
-    for k, v in sorted((options or {}).items()):
-        if isinstance(v, bool):
-            args.append(f"{k} = {'true' if v else 'false'}")
-        elif isinstance(v, int):
-            args.append(f"{k} = {v}")
-        else:
-            args.append(f"{k} = {_sql_str(v)}")
+    # `:=`, not `=`: in a template's macro, `skip = 1` would read a parameter
+    # of the template named `skip`.
+    args += [f"{k} := {_sql_value(v)}" for k, v in sorted((options or {}).items())]
     return f"SELECT * FROM {fn}({', '.join(args)})"
 
 
@@ -501,9 +624,35 @@ def ensure_extension(con: Any, name: str, repo: str = "") -> None:
         con.execute(f"LOAD {name}")
 
 
-def _sql_references_table(sql: str, schema: str, name: str) -> bool:
-    """True when ``sql`` mentions the table identifier ``name``."""
-    return bool(re.search(rf"\b{re.escape(name)}\b", sql, re.I))
+# With these a statement may read a table whose name is not written out after
+# the catalog's: a query in a string, or names looked up in the catalog.
+_INDIRECT = frozenset({"query", "query_table", "use", "search_path", "schema"})
+
+
+def _sql_references_table(sql: str, alias: str, schema: str, name: str) -> bool:
+    """Whether ``sql`` may read the table ``schema.name`` of the catalog
+    attached as ``alias``: it is written after its schema or the catalog
+    (``alias.schema.name``, ``alias.name``), not just a word in a comment, a
+    string, or the name of a column. Errs on the side of yes: a table that is
+    not there fails the query, one too many only costs a request."""
+    import duckdb
+
+    from .sqltokens import tokenize
+
+    def anywhere() -> bool:
+        return bool(re.search(rf"\b{re.escape(name)}\b", sql, re.I))
+
+    try:
+        tokens = [t for t in tokenize(sql) if t.kind != duckdb.token_type.comment]
+    except duckdb.Error:
+        return anywhere()
+    names = [(t.name or "").lower() for t in tokens]
+    if not _INDIRECT.isdisjoint(names):
+        return anywhere()
+    before = {alias.lower(), schema.lower()}
+    return any(
+        n == name.lower() and i >= 2 and tokens[i - 1].text == "." and names[i - 2] in before for i, n in enumerate(names)
+    )
 
 
 class DeclarativeCatalogConnector(attach.Connector):
@@ -537,7 +686,7 @@ class DeclarativeCatalogConnector(attach.Connector):
         referenced_tables = [
             t
             for t in manifest.get("tables") or ()
-            if sql is None or _sql_references_table(sql, t["schema"], t["name"])
+            if sql is None or _sql_references_table(sql, alias, t["schema"], t["name"])
         ]
         from .outputs import sql_needs_spatial
 
@@ -731,6 +880,38 @@ def env_catalogs(environ: Mapping[str, str] | None = None) -> list[dict[str, Any
     return out
 
 
+class InvalidCatalog(ValueError):
+    """A project's manifest is not a valid catalog: names the file, and says why."""
+
+
+def _project_catalogs(project_root: Path | None) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+    """The manifests in ``<project>/catalogs/*.json``: the valid ones, and
+    ``{file, id, error}`` for each that is not."""
+    valid: list[dict[str, Any]] = []
+    invalid: list[dict[str, str]] = []
+    if project_root is None:
+        return valid, invalid
+    for path in sorted((Path(project_root) / PROJECT_CATALOGS_DIR).glob("*.json")):
+        cid = path.stem.strip().lower()
+        try:
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+            except (ValueError, RecursionError) as e:
+                raise ValueError(f"It is not JSON that can be read: {e}") from e
+            if isinstance(raw, dict) and _ID_RE.fullmatch(str(raw.get("id") or "").strip().lower()):
+                cid = _check_id(str(raw["id"]))
+            valid.append(validate_catalog(raw, source="project"))
+        except (OSError, ValueError) as e:
+            invalid.append({"file": f"{PROJECT_CATALOGS_DIR}/{path.name}", "id": cid, "error": str(e)})
+    return valid, invalid
+
+
+def invalid_project_catalogs(project_root: Path | None) -> list[dict[str, str]]:
+    """``{file, id, error}`` for each of the project's manifests that is not a
+    valid catalog. ``id`` is the file's name when the manifest's own cannot be read."""
+    return _project_catalogs(project_root)[1]
+
+
 def discover_catalogs(
     project_root: Path | None = None,
     *,
@@ -776,16 +957,8 @@ def discover_catalogs(
         pass
 
     # 4. Project-local manifests (`<project>/catalogs/*.json`)
-    if project_root is not None:
-        cat_dir = Path(project_root) / PROJECT_CATALOGS_DIR
-        if cat_dir.is_dir():
-            for path in sorted(cat_dir.glob("*.json")):
-                try:
-                    raw = json.loads(path.read_text(encoding="utf-8"))
-                    manifest = validate_catalog(raw, source="project")
-                    found[manifest["id"]] = manifest
-                except (OSError, ValueError):
-                    continue
+    for manifest in _project_catalogs(project_root)[0]:
+        found[manifest["id"]] = manifest
 
     return sorted(found.values(), key=lambda m: (m["name"].lower(), m["id"]))
 
@@ -796,11 +969,16 @@ def get_catalog(
     *,
     environ: Mapping[str, str] | None = None,
 ) -> dict[str, Any] | None:
+    """The catalog with this id, or None. Raises :class:`InvalidCatalog` when
+    the project means to define it and its manifest is not valid, rather than
+    quietly reading a bundled or host catalog of the same id instead."""
     clean = _check_id(cid)
-    for m in discover_catalogs(project_root, environ=environ):
-        if m["id"] == clean:
-            return m
-    return None
+    found = next((m for m in discover_catalogs(project_root, environ=environ) if m["id"] == clean), None)
+    if found is None or found["source"] != "project":
+        for bad in invalid_project_catalogs(project_root):
+            if bad["id"] == clean:
+                raise InvalidCatalog(f"{bad['file']} is not a valid data catalog. {bad['error']}")
+    return found
 
 
 def catalog_status(
@@ -856,6 +1034,8 @@ def load_connector(name: str, project_root: Path | None = None) -> attach.Connec
     """Resolve a catalog plugin ``name`` into a DuckDB :class:`attach.Connector`."""
     try:
         manifest = get_catalog(name, project_root)
+    except InvalidCatalog as e:
+        raise attach.AttachError(str(e)) from e
     except ValueError:
         return None
     if manifest is None:

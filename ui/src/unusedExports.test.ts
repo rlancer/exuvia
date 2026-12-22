@@ -25,7 +25,13 @@ const OUTSIDE = [
 function unusedExports(): string[] {
   const read = ts.readConfigFile(path.join(ROOT, "tsconfig.json"), ts.sys.readFile);
   const cfg = ts.parseJsonConfigFileContent(read.config, ts.sys, ROOT);
-  const program = ts.createProgram(cfg.fileNames, cfg.options);
+  // Our own modules alone: who uses an export shows in them, and reading and
+  // checking every package's typings took most of a minute on a busy machine.
+  const options: ts.CompilerOptions = { ...cfg.options, noLib: true, types: [] };
+  const host = ts.createCompilerHost(options);
+  host.resolveModuleNameLiterals = (specs, from) =>
+    specs.map((s) => (s.text.startsWith(".") ? ts.resolveModuleName(s.text, from, options, host) : { resolvedModule: undefined }));
+  const program = ts.createProgram(cfg.fileNames, options, host);
   const checker = program.getTypeChecker();
   const isTest = (f: string) => /\.test\.tsx?$/.test(f);
   const ours = program.getSourceFiles().filter((f) => !f.isDeclarationFile && !f.fileName.includes("/node_modules/"));
