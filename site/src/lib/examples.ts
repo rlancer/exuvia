@@ -1,6 +1,7 @@
 import type { ImageMetadata } from "astro";
 import climateWarmingShot from "../assets/shots/climate-warming.png";
 import nycTaxiShot from "../assets/shots/nyc-taxi.png";
+import satellitesShot from "../assets/shots/satellites.jpg";
 import worldSoccerShot from "../assets/shots/world-soccer.jpg";
 import viewsShot from "../assets/shots/views.png";
 import { examples } from "./navigation";
@@ -66,6 +67,29 @@ const recipes: Record<keyof typeof examples, Recipe> = {
       ["Publish to the edge", "Bundle the React and WebGL field with exuvia publish-view and serve it as static files with no backend.", "deploy-free"],
     ],
     prompt: "Open examples/world_soccer in this checkout. Run the graph, open the Every match since 1872 view and compare the United States with Mexico. Then run exuvia publish-view examples/world_soccer every_match --chrome none --out dist to build a standalone static bundle.",
+  },
+  satellites: {
+    summary: "Draw every object tracked in orbit since Sputnik as a line at its real height, watch satellites, rockets and debris pile up, and see what was overhead on the day you were born.",
+    repoPath: "examples/satellites",
+    liveUrl: "/demos/satellites/",
+    live: {
+      view: "since_sputnik",
+      facts: [
+        ["Data", "GCAT by Jonathan McDowell, CC BY 4.0"],
+        ["Size", "72,000+ objects since 1957"],
+        ["Refresh", "Every Monday, on a cron"],
+        ["Download", "About 620 KiB"],
+        ["Hosting", "$0, no server"],
+      ],
+    },
+    image: satellitesShot,
+    imageAlt: "Tens of thousands of thin lines rising from a blue band of air: red debris, blue satellites and gray rockets, from 1957 at the back to the present at the front",
+    steps: [
+      ["Attach the catalog", "A small JSON file makes the public satellite catalog a data catalog of the project, and SQL nodes read it with no credentials.", "data-sources"],
+      ["Work out each life", "SQL nodes turn it into one row per object: what it is, when it went up and came down, and how high it flew. Others find the breakups that left the most debris.", "nodes"],
+      ["Publish to the edge", "Bundle the React and WebGL chart with exuvia publish-view and serve it as static files with no backend.", "deploy-free"],
+    ],
+    prompt: "Open examples/satellites in this checkout. Run the graph, open the Everything since Sputnik view and show only the debris of Fengyun 1C. Then run exuvia publish-view examples/satellites since_sputnik --chrome none --out dist to build a standalone static bundle.",
   },
   "nyc-taxi": {
     summary: "Query 2.9M NYC Yellow Taxi trips directly on public cloud storage, join onto 260 WGS84 taxi zones and ship an interactive choropleth to the edge.",

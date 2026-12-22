@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "id": "gcat",
+  "name": "General Catalog of Artificial Space Objects",
+  "description": "Every object tracked in orbit since Sputnik: GCAT, kept by Jonathan McDowell at planet4589.org/space/gcat (CC BY 4.0).",
+  "kind": "declarative",
+  "auth": "none",
+  "default_alias": "gcat",
+  "extensions": ["httpfs"],
+  "tables": [
+    {
+      "schema": "lines",
+      "name": "satcat",
+      "uri": "https://planet4589.org/space/gcat/tsv/cat/satcat.tsv",
+      "format": "csv",
+      "options": { "header": false, "delim": "|" },
+      "description": "Objects 1 to 69999 as first recorded: name, launch, parent, size, orbit. One whole tab-separated line per row, in column0."
+    },
+    {
+      "schema": "lines",
+      "name": "satcat100k",
+      "uri": "https://planet4589.org/space/gcat/tsv/cat/satcat100k.tsv",
+      "format": "csv",
+      "options": { "header": false, "delim": "|" },
+      "description": "Objects from 100000 on, in the same columns as satcat."
+    },
+    {
+      "schema": "lines",
+      "name": "satcat270k",
+      "uri": "https://planet4589.org/space/gcat/tsv/cat/satcat270k.tsv",
+      "format": "csv",
+      "options": { "header": false, "delim": "|" },
+      "description": "Debris numbered from 270000 on, in the same columns as satcat."
+    },
+    {
+      "schema": "lines",
+      "name": "currentcat",
+      "uri": "https://planet4589.org/space/gcat/tsv/derived/currentcat.tsv",
+      "format": "csv",
+      "options": { "header": false, "delim": "|" },
+      "description": "What became of every object, and the latest orbit of those still up. One whole tab-separated line per row, in column0."
+    }
+  ],
+  "setup_notes": "No credentials required. Attach in any SQL node with `-- attach: gcat = gcat`. The files are tab-separated with their header and update time on lines that start with #, so each line is read whole: split column0 on a tab, as nodes/first_seen.sql does."
+}

@@ -1,0 +1,7 @@
+{
+  "title": "Everything since Sputnik",
+  "description": "Every object tracked in orbit since 1957 as a line of its own: it starts when the object went up, runs as high as it flew, and ends when it came down.",
+  "runtime": "react",
+  "entry": "App.tsx",
+  "reads": ["sky_pack", "name_pack", "breakups", "countries", "fleets"]
+}
