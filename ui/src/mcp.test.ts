@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CONNECT_CLIENTS, hostSlug, mcpSetup } from "./mcp";
+import { CONNECT_CLIENTS, hostSlug, mcpSetup, needsUv } from "./mcp";
 
 const base = { origin: "https://exuvia.example.com", host: "exuvia.example.com" };
 
@@ -44,7 +44,12 @@ describe("MCP setup for a hub", () => {
     });
     expect(s.antigravity.cloudCommand).toBe("uvx exuvia@latest setup antigravity --cloud --url https://exuvia.example.com");
     expect(s.antigravity.cloudTool).toBe("uvx exuvia@latest tool --url https://exuvia.example.com list_projects");
-    expect(s.saveToken).toBe("mkdir -p ~/.config/exuvia && (umask 077 && cat > ~/.config/exuvia/exuvia.example.com.token)");
+    expect(s.saveToken).toEqual({
+      posix: "mkdir -p ~/.config/exuvia && (umask 077 && cat > ~/.config/exuvia/exuvia.example.com.token)",
+      windows:
+        'New-Item -ItemType Directory -Force "$HOME/.config/exuvia" | Out-Null; Read-Host "Token" | Set-Content "$HOME/.config/exuvia/exuvia.example.com.token"',
+    });
+    expect(s.prompt).toContain("ask me before installing uv");
     expect(s.prompt).toContain("every project on it");
     expect(s.prompt).toContain("EXUVIA_API_TOKEN_FILE to ~/.config/exuvia/exuvia.example.com.token");
     expect(s.prompt).toContain("never print it");
@@ -155,6 +160,20 @@ describe("MCP setup for a hub", () => {
       expect(JSON.parse(c.mcpJson)).toEqual(cloudJson({}));
       expect(c.envVar).toBeNull();
     });
+  });
+
+  it("says uv is needed exactly where exuvia's own command line runs", () => {
+    const own = mcpSetup({ ...base, auth: true, token: "exv_AbC-d_123" });
+    // Straight to the hub: nothing on the machine but the agent.
+    for (const text of [own.claude, own.json, own.claudeCloud.mcpJson, own.antigravity.localConfig, own.codexHelper!.envFallback.command])
+      expect(needsUv(text)).toBe(false);
+    for (const text of [own.codexHelper!.command, own.antigravity.localCommand, own.antigravity.cloudCommand, own.claudeCloud.command])
+      expect(needsUv(text)).toBe(true);
+    // The shared token comes from a file, which only the relay reads.
+    const shared = mcpSetup({ ...base, auth: true });
+    for (const text of [shared.claude, shared.codex, shared.json, shared.antigravity.localConfig]) expect(needsUv(text)).toBe(true);
+    const open = mcpSetup({ ...base, auth: false });
+    for (const text of [open.claude, open.codex, open.json]) expect(needsUv(text)).toBe(false);
   });
 
   it("only takes agent tokens, which need no quoting", () => {
