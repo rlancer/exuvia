@@ -500,6 +500,7 @@ export default function App() {
             </button>
           </Copy>
           <section id="made" data-chapter="made" className="made">
+            <Film />
             <h2>This page has no server</h2>
             <p>
               It is an exuvia project: eleven Python and SQL files that fetch the public record, and a React view that draws it. Every Monday a free GitHub Action runs the files and publishes the result as static pages. The globe is WebGL written for this page, with no graphics library.
@@ -568,6 +569,35 @@ export default function App() {
       )}
       {noGl && <p className="failed">The globe needs WebGL2, which this browser would not start. The story and the timeline still work. ({noGl})</p>}
     </main>
+  );
+}
+
+const FILM = "xyVGri4ct10";
+/** The film of how it was made. Nothing is asked of YouTube's player until it is played. */
+function Film() {
+  const [playing, setPlaying] = useState(false);
+  if (playing) return <iframe className="film" src={`https://www.youtube-nocookie.com/embed/${FILM}?autoplay=1&rel=0`} title="How it was made" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" referrerPolicy="strict-origin-when-cross-origin" allowFullScreen />;
+  return (
+    <a
+      className="film"
+      href={`https://youtu.be/${FILM}`}
+      target="_blank"
+      rel="noreferrer"
+      onClick={(e) => {
+        // The workbench's sandbox has no room for a player: there the link opens YouTube.
+        if (window.parent !== window || e.ctrlKey || e.metaKey || e.shiftKey) return;
+        e.preventDefault();
+        setPlaying(true);
+      }}
+    >
+      <img src={`https://i.ytimg.com/vi/${FILM}/maxresdefault.jpg`} alt="" loading="lazy" onError={(e) => (e.currentTarget.hidden = true)} />
+      <span>
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+          <path d="M6 3.5v17l14-8.5z" fill="currentColor" />
+        </svg>
+        Watch how it was made <i>1:53</i>
+      </span>
+    </a>
   );
 }
 
