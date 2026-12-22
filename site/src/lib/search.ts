@@ -6,10 +6,11 @@
  * weighs more than one most of them do: in "copy a project", `copy` decides.
  */
 
-export type Entry = { url: string; title: string; group: string; headings: { id: string; text: string }[]; text: string };
+export type Entry = { url: string; title: string; group: string; headings: { id: string; text: string; at?: number; lead?: boolean }[]; text: string };
 
-/** A result; `title` and `detail` are HTML, with the matched words marked. */
-export type Hit = { score: number; url: string; title: string; detail: string };
+/** A result; `title` and `detail` are HTML, with the matched words marked. `kind` is what it goes to:
+ * a page by its title, a place on one, or a page by its text. */
+export type Hit = { kind: "page" | "place" | "text"; score: number; url: string; title: string; detail: string };
 
 const STOPWORDS = new Set(
   "a an and are as at be by can do does for from how i in is it me my of on or the this that to we what when where which with you your".split(" "),
@@ -77,23 +78,30 @@ export function search(pages: Entry[], query: string, limit = 8): Hit[] {
   const hits: (Hit & { density: number })[] = [];
   for (const page of pages) {
     if (share(page.title) === 1) {
-      hits.push({ score: 3 + exact(page.title), density: 0, url: page.url, title: mark(page.title, words), detail: esc(page.group) });
+      hits.push({ kind: "page", score: 3 + exact(page.title), density: 0, url: page.url, title: mark(page.title, words), detail: esc(page.group) });
     }
     for (const h of page.headings) {
       if (share(h.text) === 1) {
-        hits.push({ score: 2 + exact(h.text), density: 0, url: `${page.url}#${h.id}`, title: mark(h.text, words), detail: esc(page.title) });
+        // A heading before a paragraph's lead-in.
+        hits.push({ kind: "place", score: (h.lead ? 1.6 : 2) + exact(h.text), density: 0, url: `${page.url}#${h.id}`, title: mark(h.text, words), detail: esc(page.title) });
       }
     }
     // The text counts when it holds the words that decide: most of the query's
     // weight, not only a word every page uses.
     const s = share(page.text);
     if (s >= 0.5) {
+      const found = snippet(page.text, patterns, weights);
+      // The passage's own place on the page, unless that is listed already.
+      const place = page.headings.findLast((h) => h.at !== undefined && h.at <= found.at);
+      const link = place ? `${page.url}#${place.id}` : page.url;
+      if (hits.some((h) => h.url === link)) continue;
       hits.push({
+        kind: "text",
         score: s + exact(page.text),
         density: density(page.text),
-        url: page.url,
-        title: esc(page.title),
-        detail: mark(snippet(page.text, patterns, weights), words),
+        url: link,
+        title: esc(place ? `${page.title}: ${place.text}` : page.title),
+        detail: mark(found.text, words),
       });
     }
   }
@@ -104,7 +112,7 @@ export function search(pages: Entry[], query: string, limit = 8): Hit[] {
 }
 
 /** About 100 characters around the place where the most of the query's weight is close together. */
-function snippet(text: string, patterns: RegExp[], weights: number[]): string {
+function snippet(text: string, patterns: RegExp[], weights: number[]): { at: number; text: string } {
   const near = 80;
   let best = { at: 0, score: -1 };
   patterns.forEach((p, i) => {
@@ -118,5 +126,5 @@ function snippet(text: string, patterns: RegExp[], weights: number[]): string {
     }
   });
   const from = Math.max(0, best.at - 40);
-  return (from ? "…" : "") + text.slice(from, best.at + 60).trim() + "…";
+  return { at: best.at, text: (from ? "…" : "") + text.slice(from, best.at + 60).trim() + "…" };
 }

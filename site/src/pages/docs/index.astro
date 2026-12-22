@@ -1,360 +1,354 @@
 ---
+import type { ImageMetadata } from "astro";
+import { Image } from "astro:assets";
+import DocsMap from "../../components/DocsMap.astro";
 import Docs from "../../layouts/Docs.astro";
-import { GROUPS, getDocs } from "../../lib/docs";
+import { getDocs } from "../../lib/docs";
 import { url } from "../../lib/paths";
 import { videoList } from "../../lib/videos";
 
 const docs = await getDocs();
 const start = docs[0];
 const titles = new Map(docs.map((d) => [d.slug, d.title]));
-const videos = docs.find((d) => d.slug === "videos")!;
-const about: Record<string, string> = {
-  "Data pipelines": "Write Python and SQL, schedule runs and manage incremental updates.",
-  "Connecting data": "Browse public data catalogs, connect databases and OAuth accounts, push desktop data and manage secrets.",
-  "Building apps": "Explore the graph, create React views and deliver files.",
-  "AI and agents": "Work with the built-in agent or connect your coding tools.",
-  "Automation and delivery": "Share findings, email reports and publish tables.",
-  "Deployment and administration": "Host an app for $0, run a team hub and choose where data lives.",
-  "Reference": "Look up commands, API calls, execution details and limitations.",
-};
+const posters = import.meta.glob<{ default: ImageMetadata }>("../../assets/videos/*.jpg", { eager: true });
+const goals = [
+  ["Set up with your agent", "Paste one prompt into Claude Code, Cursor or Codex.", "/docs/agent-setup/"],
+  ["Ship a React data app", "Build a view over your outputs and open it at its own address.", "/docs/views/"],
+  ["Deploy for $0", "GitHub Actions refreshes it, Cloudflare serves it, no server.", "/docs/deploy-free/"],
+  ["Run a team hub", "Compose, Swarm or Kubernetes, with sign-in and S3 storage.", "/docs/deploying/"],
+  ["Query over the Data API", "Read-only keys and DuckDB SQL from your own apps.", "/docs/hub/#data-api-read-only-keys-for-your-own-apps"],
+];
 ---
 
 <Docs title="Documentation" description="Guides and reference for exuvia: nodes, schedules, the agent, views, deployment and the HTTP API.">
   <Fragment slot="header">
     <h1>exuvia documentation</h1>
     <p class="lede">
-      exuvia is an open-source AI data app development platform: plain Python and SQL pipelines, Parquet outputs kept
-      in your own bucket, React views shipped as standalone apps, and AI agents that build on the graph with you.
-      Start with the tutorial, then use the rest as reference.
+      Build data apps from plain Python and SQL, keep every output as Parquet, and ship React views, with an AI agent
+      working on the graph beside you.
     </p>
-    <p class="agents">
-      For agents: every page is also plain Markdown (add <code>.md</code> to its address, as in
-      <a href={url("/docs/nodes.md")}><code>/docs/nodes.md</code></a>). <a href={url("/llms.txt")}><code>llms.txt</code></a>
-      indexes them and <a href={url("/llms-full.txt")}><code>llms-full.txt</code></a> has them all in one file.
-    </p>
+    <button type="button" class="ask" data-search-open>
+      <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><circle cx="7" cy="7" r="4.5"></circle><path d="M10.4 10.4 14 14"></path></svg>
+      <span>What are you looking for?</span>
+      <span class="chord" aria-hidden="true"><kbd data-mod>Ctrl</kbd><kbd>K</kbd></span>
+    </button>
   </Fragment>
 
-  <a class="first" href={url(`/docs/${start.slug}/`)}>
-    <span>
+  <div class="begin">
+    <a class="first" href={url(`/docs/${start.slug}/`)}>
       <b>{start.title}</b>
-      {start.summary} About ten minutes.
-    </span>
-    <span class="go">Start the tutorial</span>
-  </a>
+      <span>{start.summary} About ten minutes.</span>
+      <svg class="sketch" viewBox="0 0 340 74" aria-hidden="true">
+        <path d="M84 37H128M212 37H256"></path>
+        {["hello", "squares", "summary"].map((name, i) => (
+          <g transform={`translate(${i * 128} 0)`}>
+            <rect x="0.75" y="20.75" width="83" height="33" rx="6"></rect>
+            <text x="42" y="41.5" text-anchor="middle">{name}</text>
+          </g>
+        ))}
+      </svg>
+      <span class="go">Start the tutorial</span>
+    </a>
+    <ul class="goals" aria-label="Common starting points">
+      {
+        goals.map(([title, detail, path]) => (
+          <li>
+            <a href={url(path)}>
+              <b>{title}</b>
+              <span>{detail}</span>
+            </a>
+          </li>
+        ))
+      }
+    </ul>
+  </div>
 
-  <ul class="paths" aria-label="Common starting points">
-    <li>
-      <a href={url("/docs/agent-setup/")}>
-        <b>Set up with your agent</b>
-        <span>Paste one prompt into Claude Code, Cursor or Codex to install, start and connect over MCP.</span>
-      </a>
-    </li>
-    <li>
-      <a href={url("/docs/views/")}>
-        <b>Ship a React data app</b>
-        <span>Build sandboxed TypeScript views over node outputs and open them at their own hostname.</span>
-      </a>
-    </li>
-    <li>
-      <a href={url("/docs/deploy-free/")}>
-        <b>Deploy a data app for $0</b>
-        <span>Refresh it with GitHub Actions and serve it from Cloudflare, with no server.</span>
-      </a>
-    </li>
-    <li>
-      <a href={url("/docs/deploying/")}>
-        <b>Deploy a team hub</b>
-        <span>Run Compose, Swarm or Kubernetes with native OIDC sign-in, isolated executors and S3/R2 storage.</span>
-      </a>
-    </li>
-    <li>
-      <a href={url("/docs/hub/#data-api-read-only-keys-for-your-own-apps")}>
-        <b>Query over the Data API</b>
-        <span>Create scoped read-only keys to run DuckDB SQL across projects in JSON, Arrow or Parquet.</span>
-      </a>
-    </li>
-  </ul>
+  <section class="part" aria-labelledby="map-title">
+    <h2 id="map-title">Every page<span class="wide">, as a graph</span></h2>
+    <p class="wide">Each page is a node, and each link between two pages is a wire. <span class="hint">Point at one to see its lineage.</span></p>
+    <DocsMap />
+  </section>
 
-  {
-    GROUPS.filter((g) => g !== "Start").map((group) => (
-      <section class="group">
-        <h2>{group}</h2>
-        <p class="about">{about[group]}</p>
-        <ul>
-          {docs
-            .filter((d) => d.group === group)
-            .map((d) => (
-              <li>
-                <a href={url(`/docs/${d.slug}/`)}>{d.title}</a>
-                <span>{d.summary}</span>
-              </li>
-            ))}
-        </ul>
-      </section>
-    ))
-  }
-
-  <section class="group" id="videos">
-    <h2><a href={url(`/docs/${videos.slug}/`)}>Videos</a></h2>
-    <p class="about">
-      Short walkthroughs recorded in the real app. <a href={url(`/docs/${videos.slug}/`)}>The Videos page</a> plays
-      them all, and each also plays on the page it covers.
+  <section class="part" id="videos">
+    <h2>Videos</h2>
+    <p>
+      Short walkthroughs recorded in the real app. <a href={url("/docs/videos/")}>Watch them all on one page</a>, or each
+      on the page it covers.
     </p>
     <ul class="videos">
       {
         videoList().map(([name, video]) => (
           <li>
-            <a href={url(`/docs/${videos.slug}/#${name}`)}>
-              <span class="play" aria-hidden="true">
-                <svg viewBox="0 0 24 24" width="16" height="16"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor" /></svg>
+            <a href={url(`/docs/videos/#${name}`)}>
+              <span class="poster">
+                <Image src={posters[`../../assets/videos/${name}.jpg`].default} alt="" width={480} loading="lazy" />
+                <span class="length">{video.length}</span>
               </span>
-              <span class="text">
-                <b>{video.title}</b>
-                <span class="where">
-                  <span class="length">{video.length}</span> ·{" "}
-                  {video.docs ? `${titles.get(video.docs)!.replace(/^The /, "")} page` : "overview"}
-                </span>
-              </span>
+              <b>{video.title}</b>
+              <span class="where">{video.docs ? titles.get(video.docs) : "Overview"}</span>
             </a>
           </li>
         ))
       }
     </ul>
   </section>
+
+  <section class="part agents">
+    <h2>Reading these docs as an agent?</h2>
+    <p>
+      Every page is also plain Markdown: add <code>.md</code> to its address, as in{" "}
+      <a href={url("/docs/nodes.md")}><code>/docs/nodes.md</code></a>.{" "}
+      <a href={url("/llms.txt")}><code>llms.txt</code></a> indexes them, and{" "}
+      <a href={url("/llms-full.txt")}><code>llms-full.txt</code></a> has them all in one file.
+    </p>
+  </section>
 </Docs>
 
 <style>
   .lede {
+    max-width: 48rem;
     margin-top: 0.9rem;
     color: var(--muted);
     font-size: var(--step-1);
-    line-height: 1.4;
+    line-height: 1.45;
   }
-  .agents {
-    margin-top: 0.9rem;
-    color: var(--muted);
-    font-size: 1.05rem;
-  }
-  .agents a {
-    text-decoration-color: var(--accent);
-    text-decoration-thickness: 2px;
-  }
-  .agents code {
-    padding: 0.08em 0.3em;
-    border-radius: 0.25rem;
-    background: var(--panel-2);
-  }
-  /* The tutorial is the one thing to do first, so it gets the one dark panel. */
-  .first {
+  .ask {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: 1rem 2rem;
-    padding: 1.3rem 1.5rem 1.4rem;
-    border: var(--border);
-    border-radius: 0.6rem;
-    background: var(--bg-deep);
-    color: var(--muted);
-    text-decoration: none;
-  }
-  .first span:first-child {
-    flex: 1 1 18rem;
-  }
-  .first b {
-    display: block;
-    color: var(--text);
-    font-family: var(--mono);
-    font-size: var(--step-2);
-    font-weight: 700;
-    line-height: 1.1;
-    letter-spacing: -0.045em;
-  }
-  .go {
-    padding: 0.5rem 1rem 0.55rem;
-    border-radius: 0.5rem;
-    background: var(--accent);
-    color: var(--accent-ink);
-    font-weight: 600;
-  }
-  .first:hover .go {
-    background: var(--accent-hover);
-  }
-  .paths {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.75rem;
-    margin: 1rem 0 0;
-    padding: 0;
-    list-style: none;
-  }
-  .paths li {
-    margin: 0;
-  }
-  .paths li:last-child:nth-child(odd) {
-    grid-column: 1 / -1;
-  }
-  .paths a {
-    display: grid;
-    align-content: start;
-    gap: 0.25rem;
-    height: 100%;
-    padding: 0.95rem 1.1rem;
-    border: var(--border);
-    border-radius: 0.6rem;
+    gap: 0.85rem;
+    width: 100%;
+    max-width: 48rem;
+    margin-top: 1.75rem;
+    padding: 0.9rem 1rem 0.9rem 1.15rem;
+    border: var(--border-strong);
+    border-radius: 0.7rem;
     background: var(--panel);
     color: var(--muted);
-    font-size: 1rem;
-    line-height: 1.45;
-    text-decoration: none;
+    text-align: left;
+    cursor: pointer;
     transition: border-color 0.15s, background 0.15s;
   }
-  .paths a:hover,
-  .paths a:focus-visible {
+  .ask:hover {
     border-color: var(--accent);
     background: var(--panel-2);
   }
-  .paths b {
-    color: var(--text);
-    font-family: var(--mono);
-    font-size: 1.05rem;
-    font-weight: 700;
-    letter-spacing: -0.03em;
+  .ask svg {
+    flex: none;
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 1.6;
+    stroke-linecap: round;
   }
-  @media (max-width: 600px) {
-    .paths {
-      grid-template-columns: minmax(0, 1fr);
+  .chord {
+    display: flex;
+    gap: 0.25rem;
+    margin-left: auto;
+  }
+  kbd {
+    padding: 0.1rem 0.45rem;
+    border: 1px solid var(--line-strong);
+    border-radius: 0.3rem;
+    font-size: 0.9rem;
+    line-height: 1.4;
+  }
+  @media (hover: none) {
+    .chord,
+    .hint {
+      display: none;
     }
   }
-  /* `section` is here for weight: the docs layout spaces every child of the
-     article, and without it the two rules tie and the build's order decides. */
-  section.group {
-    margin-top: 2.75rem;
+
+  /* On a phone the map is a list (DocsMap.astro), and there is no keyboard. */
+  @media (max-width: 700px) {
+    .chord,
+    .wide {
+      display: none;
+    }
+    #map-title {
+      margin-bottom: 1.25rem;
+    }
   }
-  .group h2 a {
-    color: inherit;
-    text-decoration: none;
-  }
-  .group h2 a:hover {
-    text-decoration: underline;
-    text-decoration-color: var(--accent);
-    text-decoration-thickness: 2px;
-  }
-  .about a {
-    color: var(--text);
-    text-decoration-color: var(--accent);
-    text-decoration-thickness: 2px;
-  }
-  .group h2 {
-    margin-top: 0;
-    padding-top: 0;
-    border-top: 0;
-    font-size: var(--step-2);
-  }
-  .about {
-    margin-top: 0.3rem;
-    color: var(--muted);
-  }
-  .group ul {
-    margin: 1rem 0 0;
-    padding: 0;
-    border-top: var(--border);
-    list-style: none;
-  }
-  .group li {
+
+  /* The tutorial is the one thing to do first, so it gets the one solid panel. */
+  .begin {
     display: grid;
-    grid-template-columns: 11rem minmax(0, 1fr);
-    gap: 0.25rem 1.5rem;
-    margin: 0;
-    padding: 0.6rem 0;
-    border-bottom: 1px solid var(--line);
+    grid-template-columns: minmax(0, 5fr) minmax(0, 8fr);
+    gap: 1rem 2.5rem;
   }
-  .group li a {
-    color: var(--text);
-    font-weight: 600;
-    text-decoration-color: var(--accent);
-    text-decoration-thickness: 2px;
-  }
-  .group li span {
-    color: var(--muted);
-  }
-  /* The videos are tiles with a play button, so the section reads as videos
-     and stands out from the lists of pages above it. Each tile goes to its
-     video on the Videos page. */
-  .group ul.videos {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.85rem;
-    margin-top: 1.25rem;
-    border-top: 0;
-  }
-  .videos li {
-    display: block;
-    padding: 0;
-    border-bottom: 0;
-  }
-  .group .videos a {
-    display: flex;
-    align-items: center;
-    gap: 1rem;
-    height: 100%;
-    padding: 1rem 1.15rem;
-    border: var(--border);
-    border-radius: 0.65rem;
-    background: var(--panel);
-    color: var(--muted);
-    font-weight: 400;
-    text-decoration: none;
-    transition: border-color 0.15s, background 0.15s;
-  }
-  /* .group .videos for weight over `.group li span`. */
-  .group .videos .play {
-    display: flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    width: 2.85rem;
-    height: 2.85rem;
-    border-radius: 50%;
-    background: var(--accent);
-    color: var(--accent-ink);
-    transition: background 0.15s;
-  }
-  .play svg {
-    margin-left: 2px;
-  }
-  .group .videos .text {
+  .first {
     display: flex;
     flex-direction: column;
-    gap: 0.2rem;
-    min-width: 0;
+    align-items: flex-start;
+    gap: 0.6rem;
+    padding: 1.5rem;
+    border-radius: 0.8rem;
+    background: var(--accent);
+    color: var(--accent-ink);
+    text-decoration: none;
+    transition: background 0.15s;
   }
-  .group .videos b {
-    color: var(--text);
-    font-size: 1.18rem;
-    font-weight: 600;
-    line-height: 1.3;
-  }
-  .group .videos .where {
-    font-size: 1rem;
-  }
-  .group .videos .length {
-    color: var(--muted);
-    font-family: var(--mono);
-  }
-  .group .videos a:hover,
-  .group .videos a:focus-visible {
-    border-color: var(--line-strong);
-    background: var(--panel-2);
-  }
-  .group .videos a:hover .play,
-  .group .videos a:focus-visible .play {
+  .first:hover {
     background: var(--accent-hover);
   }
-  @media (max-width: 560px) {
-    .group li,
-    .group ul.videos {
+  .first b {
+    font-family: var(--mono);
+    font-size: var(--step-2);
+    line-height: 1.1;
+    letter-spacing: -0.045em;
+  }
+  .first span {
+    font-size: 1.15rem;
+    line-height: 1.45;
+  }
+  /* The graph the tutorial builds. */
+  .sketch {
+    width: 100%;
+    max-width: 24rem;
+    margin-block: auto;
+    fill: none;
+    stroke: var(--accent-ink);
+    stroke-width: 1.5;
+  }
+  .sketch text {
+    fill: var(--accent-ink);
+    stroke: none;
+    font-family: var(--mono);
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .first .go {
+    padding: 0.5rem 1rem 0.55rem;
+    border-radius: 0.5rem;
+    background: var(--accent-ink);
+    color: var(--text);
+    font-weight: 600;
+  }
+  .goals {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .goals li {
+    margin: 0;
+    border-bottom: var(--border);
+  }
+  .goals li:first-child {
+    border-top: var(--border);
+  }
+  .goals a {
+    display: grid;
+    grid-template-columns: 15rem minmax(0, 1fr);
+    gap: 0.1rem 1.25rem;
+    align-items: baseline;
+    padding: 0.72rem 0.5rem 0.78rem;
+    text-decoration: none;
+    transition: background 0.15s;
+  }
+  .goals a:hover {
+    background: var(--panel);
+  }
+  .goals a:hover b {
+    color: var(--accent-hover);
+  }
+  .goals b {
+    font-weight: 600;
+  }
+  .goals span {
+    color: var(--muted);
+    font-size: 1.1rem;
+    line-height: 1.4;
+  }
+
+  .part {
+    margin-top: 4.5rem;
+  }
+  .part > h2 {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    font-size: var(--step-2);
+  }
+  .part > p {
+    max-width: 48rem;
+    margin: 0.4rem 0 1.4rem;
+    color: var(--muted);
+  }
+  .part > p a {
+    color: var(--text);
+    text-decoration-color: var(--accent);
+    text-decoration-thickness: 2px;
+  }
+  .videos {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+    gap: 1.75rem 1.25rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .videos li {
+    margin: 0;
+  }
+  .videos a {
+    display: block;
+    text-decoration: none;
+  }
+  .poster {
+    position: relative;
+    display: block;
+    overflow: hidden;
+    aspect-ratio: 16 / 9;
+    margin-bottom: 0.65rem;
+    border: var(--border-strong);
+    border-radius: 0.55rem;
+    transition: border-color 0.15s;
+  }
+  .videos a:hover .poster {
+    border-color: var(--accent);
+  }
+  .poster img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .length {
+    position: absolute;
+    right: 0.45rem;
+    bottom: 0.45rem;
+    padding: 0.05rem 0.4rem;
+    border-radius: 0.3rem;
+    background: rgb(5 6 8 / 0.85);
+    font-family: var(--mono);
+    font-size: 0.9rem;
+  }
+  .videos b {
+    display: -webkit-box;
+    overflow: hidden;
+    font-size: 1.1rem;
+    font-weight: 600;
+    line-height: 1.35;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+  .where {
+    color: var(--muted);
+    font-size: 1rem;
+  }
+  @media (max-width: 1000px) {
+    .begin {
       grid-template-columns: minmax(0, 1fr);
+      gap: 1.25rem;
+    }
+  }
+  @media (max-width: 560px) {
+    .goals a {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .videos {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1.25rem 0.9rem;
     }
   }
 </style>
