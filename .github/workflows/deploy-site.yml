@@ -109,40 +109,44 @@ jobs:
         env:
           SITE_URL: ${{ github.ref == 'refs/heads/main' && env.PRODUCTION_URL || '' }}
         run: |
+          # Run a copy of an example. Its data is on someone else's server, and a
+          # moment without it is waited out: a run after the first computes only
+          # what is still missing. The waits are in seconds.
+          run_example() {
+            local project="$RUNNER_TEMP/$1" wait
+            shift
+            for wait in "$@" 0; do
+              uv run --locked --no-dev exuvia run "$project" && return 0
+              [ "$wait" = 0 ] && return 1
+              echo "$project: trying again in ${wait}s"
+              sleep "$wait"
+            done
+          }
           rm -rf "$RUNNER_TEMP/climate_warming" "$RUNNER_TEMP/world_soccer" "$RUNNER_TEMP/satellites" "$RUNNER_TEMP/nyc_taxi"
           cp -r examples/climate_warming "$RUNNER_TEMP/climate_warming"
-          uv run --locked --no-dev exuvia run "$RUNNER_TEMP/climate_warming"
+          run_example climate_warming 30 90
           uv run --locked --no-dev exuvia publish-view "$RUNNER_TEMP/climate_warming" living_planet \
             --out site/dist/demos/climate-warming \
             ${SITE_URL:+--public-url "$SITE_URL/demos/climate-warming/"} \
             --chrome none \
             --no-precompress
           cp -r examples/world_soccer "$RUNNER_TEMP/world_soccer"
-          uv run --locked --no-dev exuvia run "$RUNNER_TEMP/world_soccer"
+          run_example world_soccer 30 90
           uv run --locked --no-dev exuvia publish-view "$RUNNER_TEMP/world_soccer" every_match \
             --out site/dist/demos/world-soccer \
             ${SITE_URL:+--public-url "$SITE_URL/demos/world-soccer/"} \
             --chrome none \
             --no-precompress
           cp -r examples/satellites "$RUNNER_TEMP/satellites"
-          # The catalog is on one person's server: a moment without it is waited out.
-          for wait in 30 90 0; do
-            uv run --locked --no-dev exuvia run "$RUNNER_TEMP/satellites" && break
-            [ "$wait" = 0 ] && exit 1
-            sleep "$wait"
-          done
+          run_example satellites 30 90
           uv run --locked --no-dev exuvia publish-view "$RUNNER_TEMP/satellites" since_sputnik \
             --out site/dist/demos/satellites \
             ${SITE_URL:+--public-url "$SITE_URL/demos/satellites/"} \
             --chrome none \
             --no-precompress
           cp -r examples/nyc_taxi "$RUNNER_TEMP/nyc_taxi"
-          # The city's file server turns away whoever asks too often: waited out too.
-          for wait in 60 120 0; do
-            uv run --locked --no-dev exuvia run "$RUNNER_TEMP/nyc_taxi" && break
-            [ "$wait" = 0 ] && exit 1
-            sleep "$wait"
-          done
+          # The city's file server turns away whoever asks too often: longer waits.
+          run_example nyc_taxi 60 120
           uv run --locked --no-dev exuvia publish-view "$RUNNER_TEMP/nyc_taxi" drawn_by_cabs \
             --out site/dist/demos/nyc-taxi \
             ${SITE_URL:+--public-url "$SITE_URL/demos/nyc-taxi/"} \
