@@ -1803,7 +1803,7 @@ turns an unmodified Exuvia view into a small folder of static files:
 
 ```bash
 exuvia run examples/climate_warming
-exuvia publish-view examples/climate_warming warming_explorer --out dist
+exuvia publish-view examples/climate_warming living_planet --out dist
 ```
 
 At build time, `publish-view`:
@@ -1820,8 +1820,8 @@ At build time, `publish-view`:
 At request time, there is no Python process, no database server, and no backend
 compute — every filter, sort, chart, and map interaction runs in the browser
 over the pre-built assets. See the live
-[Global Climate Warming Explorer](https://exuvia.run/demos/climate-warming/)
-for an example published this way (5 static files, about 450 KiB over the
+[Every month since 1850](https://exuvia.run/demos/climate-warming/)
+for an example published this way (6 static files, about 750 KiB over the
 wire, refreshed weekly from NOAA).
 
 ### Free scheduled data apps on Cloudflare Workers
@@ -3596,7 +3596,7 @@ takes two free tiers:
   them runs any Worker code.
 
 https://exuvia.run/ is deployed this way, with two apps on it: the
-[Global Climate Warming Explorer](https://exuvia.run/demos/climate-warming/)
+[Every month since 1850](https://exuvia.run/demos/climate-warming/), a 3D globe,
 and the [NYC Taxi Geo Explorer](https://exuvia.run/demos/nyc-taxi/).
 
 ### Set it up

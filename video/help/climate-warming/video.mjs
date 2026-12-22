@@ -135,7 +135,7 @@ export default async function film(s, { stage }) {
   // ---- 3. Run pipeline & built-in Vega-Lite node charts ---------------------------
   await s.beat("rungraph", async () => {
     await s.click(app.getByRole("button", { name: /Run stale/ }).first());
-    await app.getByText("7 fresh").waitFor({ timeout: 180000 });
+    await app.getByText("11 fresh").waitFor({ timeout: 180000 });
     await s.wait(0.8);
   });
 
@@ -159,6 +159,8 @@ export default async function film(s, { stage }) {
   let frame;
   await s.beat("viewopen", async () => {
     await s.click(top("Views"));
+    // The project has two views; this film is of the dashboard.
+    await s.click(app.getByText("Global Warming Explorer").first());
     await app.getByRole("button", { name: "Open as an app" }).waitFor({ timeout: 15000 });
     await s.wait(0.4);
     const popupPromise = app.context().waitForEvent("page");

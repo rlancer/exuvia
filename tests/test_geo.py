@@ -446,6 +446,10 @@ def test_climate_warming_example_project_structure():
             "country_warming",
             "warming_stripes",
             "latitude_profile",
+            "planet_grid",
+            "planet_monthly",
+            "planet_frames",
+            "station_decades",
         }
         assert expected <= set(nodes)
         assert nodes["ghcn_monthly"]["partition_by"] == "decade"
@@ -456,5 +460,13 @@ def test_climate_warming_example_project_structure():
             "station_trends",
             "warming_stripes",
             "latitude_profile",
+        }
+        assert views["living_planet"]["parse_error"] is None
+        assert set(views["living_planet"]["reads"]) == {
+            "planet_frames",
+            "planet_monthly",
+            "station_trends",
+            "station_decades",
+            "country_warming",
         }
 
