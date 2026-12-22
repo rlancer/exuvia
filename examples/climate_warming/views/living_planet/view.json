@@ -1,0 +1,7 @@
+{
+  "title": "Every month since 1850",
+  "description": "The whole planet's temperature on a globe you can turn: 177 years of NOAA maps, one ring per year, and every long-running weather station, drawn live in the browser.",
+  "runtime": "react",
+  "entry": "App.tsx",
+  "reads": ["planet_frames", "planet_monthly", "station_trends", "station_decades", "country_warming"]
+}

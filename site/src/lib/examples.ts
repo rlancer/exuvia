@@ -20,28 +20,28 @@ type Recipe = {
 };
 const recipes: Record<keyof typeof examples, Recipe> = {
   "climate-warming": {
-    summary: "Track 75 years of NOAA warming trends across 5,900+ stations, join onto country polygons and publish the interactive app to the edge.",
+    summary: "Turn 177 years of NOAA temperature maps into a living 3D globe: scroll through every month since 1850, then click anywhere on Earth for its own history.",
     video: "climate-warming",
     repoPath: "examples/climate_warming",
     liveUrl: "/demos/climate-warming/",
     live: {
-      view: "warming_explorer",
+      view: "living_planet",
       facts: [
-        ["Data", "NOAA and Natural Earth, open data"],
-        ["Size", "5,900+ stations, 1950 to now"],
+        ["Data", "NOAA, NASA and Natural Earth, open data"],
+        ["Size", "5.5M grid readings since 1850, 5,900+ stations"],
         ["Refresh", "Every Monday, on a cron"],
-        ["Download", "About 450 KiB"],
+        ["Download", "About 750 KiB"],
         ["Hosting", "$0, no server"],
       ],
     },
     image: climateWarmingShot,
-    imageAlt: "Global Climate Warming Explorer showing a world warming choropleth, Ed Hawkins warming stripes, and Arctic amplification bars",
+    imageAlt: "The Earth at night glowing with heat, circled by rings of monthly temperatures from 1850 to now that turn from blue to orange",
     steps: [
-      ["Ingest NOAA data", "A decade-partitioned Python node downloads homogenized GHCN-Monthly records while a live SQL view scans GHCN-Daily Parquet straight on public S3.", "data-sources"],
+      ["Ingest NOAA data", "Python nodes download NOAA's land and ocean grid since 1850 and its homogenized station records, while a live SQL view scans GHCN-Daily Parquet straight on public S3.", "data-sources"],
       ["Model and join", "NumPy fits per-station warming slopes and seasonal splits across 5,900+ stations, then DuckDB Spatial joins them onto Natural Earth country polygons.", "nodes"],
-      ["Publish to the edge", "Bundle the React warming-stripes view with exuvia publish-view and serve the whole interactive app as static files with no backend.", "deploy-free"],
+      ["Publish to the edge", "Bundle the React and WebGL globe with exuvia publish-view and serve the whole interactive app as static files with no backend.", "deploy-free"],
     ],
-    prompt: "Open examples/climate_warming in this checkout. Run the graph, open the Global Warming Explorer view and inspect the fastest-warming countries. Then run exuvia publish-view examples/climate_warming warming_explorer --out dist to build a standalone static bundle.",
+    prompt: "Open examples/climate_warming in this checkout. Run the graph, open the Every month since 1850 view and explore the globe. Then run exuvia publish-view examples/climate_warming living_planet --chrome none --out dist to build a standalone static bundle.",
   },
   "nyc-taxi": {
     summary: "Query 2.9M NYC Yellow Taxi trips directly on public cloud storage, join onto 260 WGS84 taxi zones and ship an interactive choropleth to the edge.",

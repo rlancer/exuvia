@@ -98,8 +98,9 @@ jobs:
           rm -rf "$RUNNER_TEMP/climate_warming" "$RUNNER_TEMP/nyc_taxi"
           cp -r examples/climate_warming "$RUNNER_TEMP/climate_warming"
           uv run --locked --no-dev exuvia run "$RUNNER_TEMP/climate_warming"
-          uv run --locked --no-dev exuvia publish-view "$RUNNER_TEMP/climate_warming" warming_explorer \
+          uv run --locked --no-dev exuvia publish-view "$RUNNER_TEMP/climate_warming" living_planet \
             --out site/dist/demos/climate-warming \
+            --chrome none \
             --no-precompress
           cp -r examples/nyc_taxi "$RUNNER_TEMP/nyc_taxi"
           uv run --locked --no-dev exuvia run "$RUNNER_TEMP/nyc_taxi"
