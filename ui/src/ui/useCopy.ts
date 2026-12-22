@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
  * open dialog, if there is one: a modal makes the rest of the page inert, so
  * a selection outside it copies nothing.
  */
-async function copyText(text: string): Promise<boolean> {
+export async function copyText(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
     return true;
