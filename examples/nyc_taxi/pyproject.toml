@@ -1,0 +1,7 @@
+[project]
+name = "nyc-taxi"
+version = "0.1.0"
+requires-python = ">=3.11"
+# What the nodes import beyond what exuvia brings: Pillow writes the print of the
+# city as a picture, and SciPy finds the way through it.
+dependencies = ["pillow>=11", "scipy>=1.14"]

@@ -1,53 +1,67 @@
-# NYC Taxi Geo Explorer
+# New York, drawn by its cabs
 
-A runnable spatial analytics tutorial built on Exuvia's bundled **Public S3 & Open Data** (`public_s3`) catalog — zero credentials required.
+A city drawn by nothing but the spots where people got in and out of yellow cabs, and one Friday of 2010 driven through it, ride by ride. SQL and Python nodes and a React view, with no credentials to set up.
 
-> **Live demo:** Try the published static edge build at **[exuvia.run/demos/nyc-taxi/](https://exuvia.run/demos/nyc-taxi/)** — built on GitHub Actions with `exuvia publish-view` and served with zero backend on Cloudflare Workers Static Assets ([how it works](https://exuvia.run/docs/deploy-free/)).
+> **Live demo:** **[exuvia.run/demos/nyc-taxi/](https://exuvia.run/demos/nyc-taxi/)**, built and refreshed every Monday on GitHub Actions with `exuvia publish-view` and served as static files with no backend ([how it works](https://exuvia.run/docs/deploy-free/)).
 
-It combines:
+The project also has a map of one month by taxi zone, and shows how to query it [as GeoJSON over HTTP](#query-geojson-and-spatial-sql-over-the-http-api).
 
-- **~2.96M NYC TLC Yellow Taxi trips** per month queried live with `-- store: view` (bypassing Parquet storage so Exuvia never copies gigabytes of raw trips to disk).
-- **260 official NYC TLC Taxi Zone polygons** (WGS84 `EPSG:4326`) joined from NYC Open Data (`open.nyc_taxi.zone_geometries`) and TLC's zone lookup table (`open.nyc_taxi.zones`).
-- **A built-in Exuvia View** (`views/taxi_map`) that renders an interactive vector choropleth and corridor arc map completely offline inside the workbench sandbox.
-- **Native Geo HTTP API & MapLibre GL app** (`map/index.html`) streaming RFC 7946 `application/geo+json` and running live DuckDB spatial `ST_Intersects` / `ST_MakeEnvelope` viewport queries over HTTP.
-
-## 1. Run the project in the workbench
+## Run it
 
 From a checkout of the `exuvia` repository:
 
 ```bash
+uvx exuvia run examples/nyc_taxi
 uvx exuvia serve examples/nyc_taxi
 ```
 
-Open [http://127.0.0.1:7420](http://127.0.0.1:7420) and click **Run** (or run from the CLI first):
+Then open [http://127.0.0.1:7420](http://127.0.0.1:7420) and **Views → New York, drawn by its cabs**. A run reads a few hundred MB from the city's public files and takes a minute or so.
 
-```bash
-uvx exuvia run examples/nyc_taxi
-```
+| Stage | Node | Kind | What it does |
+|---|---|---|---|
+| **Public data** | `gps_rides` | SQL | Every yellow cab ride of October 2010, with the exact spots where it began and ended. |
+| | `latest_rides` | Python | The newest Friday the city has published: yellow cabs, Uber and Lyft. |
+| | `ride_counts` | Python | How many rides each month had since 2009, from the ends of the files, without reading a ride. |
+| | `yellow_trips` | SQL | One month of rides with zones, as a live view (`-- store: view`): nothing is copied. |
+| | `taxi_zones` | SQL | The city's taxi zones, with their polygons simplified. |
+| **One Friday in 2010** | `city_print` | Python | 27.7 million spots as two pictures, ink on paper. |
+| | `friday_rides` | SQL | One day from 5 a.m. to 5 a.m., ride by ride, in meters from Midtown. |
+| | `friday_hours` | SQL | That day in steps of ten minutes: rides, fares, speed. |
+| | `busiest_corners` | SQL | The squares of 100 m where most rides began, by day and by night. |
+| | `crossings` | Python | The way over each river, along the roads with the most spots. |
+| | `friday_pack` | Python | All of it packed into one small row for the view. |
+| **The latest Friday** | `zone_spots`, `zone_squares` | SQL | Which streets of a zone cabs stopped on in 2010, and which zone a square is in. |
+| | `latest_pack` | Python | One in four rides of the latest Friday, packed for the view. |
+| **Zone map** | `zone_stats` | SQL | Pickups, revenue, fares and tips by zone, with its polygon. |
+| | `hourly_borough` | SQL | Rides and tips by hour and borough. |
+| | `top_corridors` | SQL | The 100 busiest pairs of zones, as lines. |
 
-Five nodes run in order across two stages:
+Two run parameters change what is shown. `friday` is the day the story drives through, any of 2010, and its month draws the city. `month` is the month of the zone map, any since 2011. The words of the story are about October 15, 2010; its numbers come from the data on load.
 
-| Stage | Node | What it does |
-|---|---|---|
-| **Public data** | `yellow_trips` | `-- attach: open = public_s3` + `-- store: view` + `-- params: month` (`2024-01`). Stores only a 200-row preview sample; downstream nodes push filters and column projections directly to CloudFront Parquet. |
-| **Public data** | `taxi_zones` | Joins `open.nyc_taxi.zone_geometries` (GeoJSON via DuckDB `ST_Read`) with `open.nyc_taxi.zones` (CSV), unions multi-part island zones (`ST_Union_Agg`), simplifies polygons (`ST_SimplifyPreserveTopology`), and computes centroids (`ST_Centroid`). |
-| **Spatial analytics** | `zone_stats` | Aggregates pickups, dropoffs, revenue, average fare, distance, and card tip rate per zone while keeping the native `GEOMETRY` polygon column. |
-| **Spatial analytics** | `hourly_borough` | Computes 24-hour pickup rhythm and tip rates by NYC borough. |
-| **Spatial analytics** | `top_corridors` | Top 100 pickup-to-dropoff zone pairs with WGS84 `LineString` geometries (`ST_MakeLine`). |
+## The view
 
-Try switching the **`month`** run parameter (for example `2024-02` or `2024-03`) in the workbench to replay another month's ~3M trips without changing a line of SQL.
+`views/drawn_by_cabs` is React and WebGL2 written for the view, with no map and no npm packages, so it also runs in the workbench's sandbox with no network.
 
-## 2. Explore the built-in NYC Taxi Map view
+- **There is no map in it.** Streets, avenues, bridges and airports are where the spots are.
+- **Scrolling runs the meter** through one Friday, one thing to a chapter: the airport runs at 5 a.m., the morning rush at 8.8 miles an hour, towers as tall as the rides that begin under them, the afternoon hour when cabs vanish because the drivers change shifts, and the night, when the towers move downtown.
+- **Then the years go by**, 2009 to today, with cabs in yellow and Uber and Lyft in blue, and stop at the latest Friday.
+- **Pick a corner** puts a pin anywhere and shows when people hailed a cab there, where they went, and every one of those rides. The time can be dragged or played. The address keeps the pin (`#at=40.7257,-73.9920`), so it can be linked to.
 
-Open **Views → NYC Taxi Map** in the workbench:
+`tools/fonts.py` makes the two typefaces. What it makes is committed, so you only run it to change something.
 
-- Switch between **Pickups**, **Revenue**, **Avg fare**, and **Avg tip %**.
-- Filter by borough (**Manhattan**, **Queens**, **Brooklyn**, **Bronx**, **Staten Island**, **EWR**) to auto-zoom the vector choropleth.
-- Click any taxi zone to inspect its stats and highlight its top pickup/dropoff corridors.
+### What is measured, and what is drawn in
 
-Because built-in Exuvia views run inside an offline sandbox (`connect-src 'none'`), `views/taxi_map` projects the GeoJSON zone polygons directly in SVG with zero external tile requests.
+- When and where a ride of 2010 began and ended is in the data. The way between is not. In Manhattan it is drawn along an avenue and then a street, and across the water along the roads with the most spots.
+- About 3% of the rides had no usable GPS fix, or left the area drawn. They count in the totals and are not drawn.
+- The city's files have exact spots for 2009 and 2010 only. On the latest Friday a ride has a zone, and its light is put on a street in that zone where cabs stopped in 2010.
+- Uber and Lyft have files of their own since February 2019. Before that they are among the other for-hire cars, so the blue line has those in it.
+- Some of October 2010 is missing from the city's files: its first three days have the rides of only one of two meter companies.
 
-## 3. Query GeoJSON & run spatial SQL over the HTTP API
+## The zone map
+
+**Views → NYC Taxi Map** is a smaller view, on the `month` parameter. Switch between pickups, revenue, average fare and average tip, pick a borough, and click a zone for its numbers and its busiest pairs. It draws the polygons as SVG, with no tiles from anywhere.
+
+## Query GeoJSON and spatial SQL over the HTTP API
 
 Exuvia's project HTTP API (`/api/...`) and Hub Data API (`/api/data/...`) both support:
 
@@ -93,7 +107,7 @@ curl -G https://hub.example.com/api/data/query \
   --data-urlencode 'sql=SELECT location_id, zone, pickups, geom FROM "nyc_taxi".zone_stats WHERE ST_Intersects(geom, ST_MakeEnvelope(-74.01, 40.74, -73.96, 40.78))'
 ```
 
-## 4. Open the standalone MapLibre GL 3D map
+## A MapLibre GL map on that API
 
 To combine Exuvia's GeoJSON & spatial SQL API with live MapLibre GL basemap tiles and 3D zone extrusions:
 
@@ -114,3 +128,7 @@ To combine Exuvia's GeoJSON & spatial SQL API with live MapLibre GL basemap tile
    - Click any zone to filter the **Top 100 Corridors** overlay.
    - Pan/zoom anywhere in NYC and click **Query viewport (`ST_Intersects`)** to run a live DuckDB spatial bounding-box query against Exuvia's HTTP API.
    - To point it at a deployed hub instead of local `serve`, fill in the hub URL, project ID (`nyc_taxi`), and a read-only Data API key (`exd_...`).
+
+## The data
+
+[Trip records](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page) of the NYC Taxi & Limousine Commission, and the [taxi zones](https://data.cityofnewyork.us/Transportation/NYC-Taxi-Zones/8meu-9t5y) from NYC Open Data. The commission did not create the trip data and does not vouch for its accuracy: the companies that run the meters and the apps hand it in. The typefaces are Overpass and Overpass Mono, under the SIL Open Font License 1.1.
