@@ -6,6 +6,7 @@ import { KIND_COLORS, framed } from "./engine";
 
 export const FIRST_SHOWN = "all";
 const MOST_FOUND = 40;
+const SUN = 55;
 
 /** Everything the sky can be narrowed down to. */
 function shows(s: Sky): { group: string; list: Show[] }[] {
@@ -58,13 +59,13 @@ export function Explore({ engine, s, names, show, onShow, size }: { engine: Engi
     a.zoom = Math.max(-2.4, Math.min(2.2, a.zoom));
     // Fewer dots on screen are drawn larger.
     const few = Math.max(1, Math.min(2.2, (9000 / Math.max(40, tally.up || tally.all)) ** 0.22));
-    Object.assign(engine.target, { ...whole, lon: a.lon, lat: a.lat, high: whole.high - a.zoom, tilt: 0, head: 0, sun: 80, dot: (wide ? 3.6 : 3) * few * Math.exp(Math.max(-0.35, a.zoom * 0.16)), gain: 1, rest: shown.key === "all" ? 0.2 : 0.05, earth: 0.9, tracks: 1 });
+    Object.assign(engine.target, { ...whole, lon: a.lon, lat: a.lat, high: whole.high - a.zoom, tilt: 0, head: 0, sun: SUN, dot: (wide ? 3.6 : 3) * few * Math.exp(Math.max(-0.35, a.zoom * 0.16)), gain: 1, rest: shown.key === "all" ? 0.2 : 0.05, earth: 0.9, tracks: 1 });
   };
   const placer = useRef(place);
   placer.current = place;
   useEffect(() => {
     // From wherever the story was, by the short way round.
-    for (const key of ["lon", "sun"] as const) engine.scene[key] += Math.round(((key === "lon" ? at.current.lon : 80) - engine.scene[key]) / 360) * 360;
+    for (const key of ["lon", "sun"] as const) engine.scene[key] += Math.round(((key === "lon" ? at.current.lon : SUN) - engine.scene[key]) / 360) * 360;
     engine.target.now = s.today;
     return () => {
       engine.still = false;
@@ -138,6 +139,13 @@ export function Explore({ engine, s, names, show, onShow, size }: { engine: Engi
     setFind("");
     // What has come down is shown on a day when it was up.
     if (!isUp(s, i, engine.target.now)) engine.target.now = Math.min(s.today, s.end[i] ? Math.floor((s.start[i] + s.end[i]) / 2) : s.fate[i] === LEFT ? s.start[i] + 1 : s.today);
+    // Round to the side it is on.
+    const above = engine.above(i, engine.target.now);
+    if (above) {
+      const turn = above.lon - 24 - at.current.lon;
+      at.current.lon += turn - Math.round(turn / 360) * 360;
+      at.current.lat = above.lat * 0.5 + 8;
+    }
     const km = Math.max(s.firstKm[i], s.latestKm[i]);
     at.current.zoom = Math.max(-2, Math.min(0.4, -Math.log(Math.max(1, km / 4500)) * 0.9));
     place();
@@ -219,7 +227,7 @@ export function Explore({ engine, s, names, show, onShow, size }: { engine: Engi
 
         <label>
           Find by name
-          <input type="search" value={find} placeholder="Hubble, Starlink 1007…" onChange={(e) => setFind(e.target.value)} />
+          <input type="search" value={find} placeholder="Hubble" onChange={(e) => setFind(e.target.value)} />
         </label>
         {found && (
           <ul className="found">

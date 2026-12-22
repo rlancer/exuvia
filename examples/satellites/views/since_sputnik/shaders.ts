@@ -41,7 +41,7 @@ in vec2 aDice;
 in float aPick;
 /** The day, the moment on the orbits in seconds, how many days count as new, and the last day of the catalog. */
 uniform float uNow, uClock, uFresh, uToday;
-uniform float uDot, uNear, uGain, uRest;
+uniform float uDot, uNear, uGain, uRest, uHigh;
 uniform vec3 uKind[4];
 out vec4 vColor;
 out float vSize;
@@ -80,6 +80,8 @@ void main() {
   float d;
   gl_Position = onScreen(p, d);
   light *= seen(p);
+  // Behind the hills.
+  if (uHigh < 0.01) light *= smoothstep(0.05, 0.08, dot(normalize(p - uEye), normalize(uEye)));
   if (light < 0.004) { gl_Position = vec4(3.0, 3.0, 0.0, 1.0); return; }
   size *= clamp(sqrt(uNear / d), 0.62, 2.4);
   // Smaller than a pixel is fainter, not smaller.
@@ -130,13 +132,13 @@ void main() {
 /** The brightest stars are dots as well, so that they stay sharp. */
 export const STAR_VS = `${HEAD}
 in vec4 aStar;
-uniform float uScale;
+uniform float uScale, uShine;
 out float vLight;
 ${CAMERA}
 void main() {
   float d;
   gl_Position = onScreen(uEye + aStar.xyz * 50.0, d);
-  vLight = aStar.w * seen(uEye + aStar.xyz * 50.0);
+  vLight = aStar.w * uShine * seen(uEye + aStar.xyz * 50.0);
   gl_PointSize = (1.3 + 1.7 * aStar.w) * uScale;
 }`;
 export const STAR_FS = `${HEAD}
@@ -182,7 +184,8 @@ void main() {
   vec2 there = around(ray, 0.0);
   // Taken in both branches, because a step between pixels is only known where all of them take it.
   vec3 sky = wrap(uGalaxy, there, 1.0) * uLoaded.z;
-  sky = sky * sky * vec3(0.62, 0.66, 0.86) * (1.0 + 0.5 * ground) + vec3(0.004, 0.006, 0.014);
+  sky = mix(vec3(dot(sky, vec3(0.33))), sky, 0.45);
+  sky = sky * vec3(0.8, 0.88, 1.1) * mix(0.2, 0.42, ground) + vec3(0.004, 0.006, 0.014);
   vec3 n = normalize(uEye + ray * (hit ? -b - sqrt(h) : max(0.0, -b)));
   vec2 uv = around(n, uTurned);
   vec3 day = mix(vec3(0.03, 0.07, 0.17), wrap(uDay, uv, 0.8), uLoaded.x);
@@ -193,11 +196,11 @@ void main() {
   if (hit) {
     float face = max(0.0, dot(n, -ray));
     float rim = pow(1.0 - face, 3.2);
-    vec3 lights = max(vec3(0.0), night - vec3(0.055, 0.05, 0.12)) * vec3(1.9, 1.55, 1.05);
+    vec3 lights = max(vec3(0.0), night - vec3(0.055, 0.05, 0.12)) * vec3(3.0, 2.3, 1.45);
     vec3 land = day * (0.1 + 0.95 * max(0.0, sun)) * lit * 0.86;
     // The sun on the water.
     float wet = smoothstep(0.02, 0.16, day.b - max(day.r, day.g) * 0.75);
-    land += vec3(1.0, 0.86, 0.66) * 0.28 * wet * pow(max(0.0, dot(reflect(ray, n), uSun)), 26.0);
+    land += vec3(1.0, 0.86, 0.66) * 0.13 * wet * pow(max(0.0, dot(reflect(ray, n), uSun)), 18.0);
     vec3 dark = day * vec3(0.016, 0.022, 0.05) + lights * (1.0 - lit);
     color.rgb = (land + dark) * uEarth;
     color.rgb += rim * mix(vec3(0.012, 0.03, 0.09), vec3(0.2, 0.46, 0.95), lit) * 0.85;
@@ -215,7 +218,8 @@ void main() {
     // Hills.
     vec3 top = normalize(uEye);
     vec3 side = normalize(cross(vec3(0.0, 1.0, 0.0), top));
-    float way = atan(dot(ray, side), dot(ray, cross(top, side)));
+    // Its ends meet in the north, behind the camera.
+    float way = atan(dot(ray, side), dot(ray, cross(side, top)));
     float hill = 0.012 + 0.05 * noise(way * 5.0) + 0.018 * noise(way * 17.0) + 0.005 * noise(way * 61.0);
     float up = asin(clamp(dot(ray, top), -1.0, 1.0));
     color.rgb = mix(color.rgb, vec3(0.004, 0.007, 0.014), ground * (1.0 - smoothstep(hill - 0.002, hill + 0.002, up)));

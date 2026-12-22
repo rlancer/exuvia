@@ -84,7 +84,7 @@ export class Engine {
   /** Scenes change at once instead of moving, and nothing flies. */
   readonly calm: boolean;
   /** Seconds of flight since the page opened. */
-  clock = 40_000;
+  clock = 84_000;
   /** Where things are is made up, so it can stand still while someone looks for one. */
   still = false;
   onFrame: ((scene: Scene, dt: number) => void) | null = null;
@@ -175,6 +175,14 @@ export class Engine {
     return orbitAt(this.objects, i, this.scene.now, this.clock, this.today);
   }
 
+  /** What an object is above on a day, in the camera's degrees. */
+  above(i: number, day: number): { lon: number; lat: number } | null {
+    const orbit = orbitAt(this.objects, i, day, this.clock, this.today);
+    if (!orbit) return null;
+    const [x, y, z] = pointOn(orbit, orbit.e0, [0, 0, 0]);
+    return { lon: Math.atan2(-z, x) / RAD, lat: Math.asin(y / Math.hypot(x, y, z)) / RAD };
+  }
+
   /** Where an object is on the page, in CSS pixels, or null if it is not up. */
   find(i: number, spare: Vec = [0, 0, 0]): Place | null {
     const orbit = this.orbitOf(i);
@@ -210,21 +218,30 @@ export class Engine {
     return best;
   }
 
-  /** How many objects are above the horizon of someone standing under the camera. */
-  overhead(): number {
+  /**
+   * How many objects are above the horizon of someone standing under the camera. Counting takes a dozen calls,
+   * one a frame, so that no frame waits for it: until the last of them this is null.
+   */
+  overhead(): number | null {
     const { lon, lat, now } = this.scene;
     const [a, l] = [lon * RAD, lat * RAD];
     const top: Vec = [Math.cos(l) * Math.cos(a), Math.sin(l), -Math.cos(l) * Math.sin(a)];
     const p: Vec = [0, 0, 0];
-    let n = 0;
-    for (let i = 0; i < this.objects.length / FLOATS; i++) {
-      const orbit = orbitAt(this.objects, i, now, this.clock, this.today);
-      if (!orbit || this.objects[i * FLOATS + 11] > 1) continue;
+    const all = this.objects.length / FLOATS;
+    const to = Math.min(all, this.counted + Math.ceil(all / 12));
+    for (; this.counted < to; this.counted++) {
+      const orbit = orbitAt(this.objects, this.counted, now, this.clock, this.today);
+      if (!orbit || this.objects[this.counted * FLOATS + 11] > 1) continue;
       pointOn(orbit, orbit.e0, p);
-      if (p[0] * top[0] + p[1] * top[1] + p[2] * top[2] > 1) n++;
+      if (p[0] * top[0] + p[1] * top[1] + p[2] * top[2] > 1) this.tallied++;
     }
-    return n;
+    if (to < all) return null;
+    const found = this.tallied;
+    this.counted = this.tallied = 0;
+    return found;
   }
+  private counted = 0;
+  private tallied = 0;
 
   private tick = (time: number) => {
     this.raf = requestAnimationFrame(this.tick);
@@ -309,6 +326,8 @@ export class Engine {
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     at = this.use("star", W, H);
     gl.uniform1f(at("uScale"), this.scale);
+    // On the ground, dots and stars are easy to take for each other.
+    gl.uniform1f(at("uShine"), Math.exp(scene.high) < 0.05 ? 0.45 : 1);
     gl.drawArrays(gl.POINTS, 0, this.stars);
 
     if (scene.tracks > 0.01 && this.tracks.length) {
@@ -337,6 +356,7 @@ export class Engine {
     // A dot over the middle of the Earth is its real size; on the ground, one that is straight up.
     gl.uniform1f(at("uNear"), Math.max(0.12, Math.exp(scene.high)));
     gl.uniform1f(at("uGain"), scene.gain);
+    gl.uniform1f(at("uHigh"), Math.exp(scene.high));
     gl.uniform1f(at("uRest"), scene.rest);
     gl.uniform3fv(at("uKind[0]"), KIND_COLORS.flat());
     gl.drawArrays(gl.POINTS, 0, this.objects.length / FLOATS);
@@ -437,7 +457,7 @@ function starfield(): Float32Array {
     const y = next() * 2 - 1;
     const a = next() * Math.PI * 2;
     const r = Math.sqrt(1 - y * y);
-    out.set([r * Math.cos(a), y, r * Math.sin(a), 0.16 + 0.84 * next() ** 9], i);
+    out.set([r * Math.cos(a), y, r * Math.sin(a), 0.3 + 0.7 * next() ** 7], i);
   }
   return out;
 }

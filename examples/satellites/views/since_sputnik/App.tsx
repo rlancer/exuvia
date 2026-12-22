@@ -39,15 +39,15 @@ function shot(chapter: Chapter, p: number, s: Sky, born: number, size: Size): Pa
   const dot = size.w > 820 ? 3.4 : 2.7;
   switch (chapter) {
     case "hero":
-      return { ...framed(0.66, size), lon: 20, lat: 20, sun: 78, dot };
+      return { ...framed(0.66, size), lon: 20, lat: 20, sun: 56, dot: dot * 1.15 };
     case "first":
-      return { ...framed(0.74, size), lon: 40, lat: 24, sun: 100, now: days(SPUTNIK + 1, dayOf("1957-11-28")), dot: dot * 3, gain: 1.3, tracks: 1 };
+      return { ...framed(0.74, size), lon: 40, lat: 24, sun: 100, now: days(SPUTNIK + 1, dayOf("1957-11-02")), dot: dot * 5, gain: 1.3, tracks: 1 };
     case "start":
-      return { ...framed(0.6, size), lon: 70, lat: 20, sun: 125, now: days(dayOf("1958-03-18"), BLAST - 1), dot: dot * 2.1, gain: 1.2, tracks: 0.7 };
+      return { ...framed(0.6, size), lon: 70, lat: 20, sun: 125, now: days(dayOf("1958-03-18"), BLAST - 1), dot: dot * 2.8, gain: 1.2, tracks: 0.7 };
     case "blast":
       return { ...framed(0.7, size), lon: 100, lat: 30, sun: 150, now: p < 0.3 ? days(BLAST, BLAST + 40, 0.02, 0.3) : days(BLAST + 40, BLAST + 1300, 0.3, 0.86), dot: dot * 1.8, gain: 1.2, rest: 0.4 };
     case "belt":
-      return { ...framed(0.125, size), lon: 130, lat: 24, sun: 185, now: days(dayOf("1964-08-19"), dayOf("1992-01-01")), dot: dot * 0.95, gain: 1.15, rest: 0.3, tracks: 0.5 };
+      return { ...framed(0.14, size), lon: 130, lat: 26, sun: 185, now: days(dayOf("1964-08-19"), dayOf("1992-01-01")), dot: dot * 1.6, gain: 1.3, rest: 0.22, tracks: 0.35 };
     case "junk":
       return { ...framed(0.62, size), lon: 165, lat: 16, sun: 215, now: days(dayOf("1992-01-01"), dayOf("2000-01-01"), 0, 0.4), dot: dot * 1.15, gain: 1, rest: 0.25 };
     case "missile":
@@ -55,11 +55,11 @@ function shot(chapter: Chapter, p: number, s: Sky, born: number, size: Size): Pa
     case "flood":
       return { ...framed(0.7, size), lon: 235, lat: 22, sun: 290, now: days(dayOf("2017-01-01"), s.today, 0.04, 0.66), dot: dot * 1.05, gain: 1, rest: 0.22 };
     case "ground":
-      return { high: -7.6, lon: 260, lat: 40, tilt: 90 + (size.w > 820 ? 33 : 42), head: 180, lens: size.w > 820 ? 74 : 88, sx: 0, sy: 0, sun: 85, now: days(SPUTNIK + 1, s.today, 0.3, 0.8), dot: dot * 1.15, gain: 1 };
+      return { high: -7.6, lon: 260, lat: 40, tilt: 90 + (size.w > 820 ? 21 : 34), head: 180, lens: size.w > 820 ? 74 : 88, sx: 0, sy: 0, sun: 85, now: days(SPUTNIK + 1, s.today, 0.3, 0.8), dot: dot * 2, gain: 1.2 };
     case "yours":
-      return { ...framed(0.66, size), lon: 290, lat: 18, sun: 345, now: Math.max(0, born), dot: dot * 1.1, gain: 1 };
+      return { ...framed(0.66, size), lon: 290, lat: 18, sun: 345, now: born, dot: dot * 1.1, gain: 1 };
     case "made":
-      return { ...framed(1.25, size, size.w > 820 ? [0.9, 0.75] : [0.5, 0.95]), lon: 310, lat: 14, sun: 400, now: s.today, dot, gain: 0.7 };
+      return { ...framed(1.25, size, size.w > 820 ? [0.9, 0.75] : [0.5, 0.95]), lon: 310, lat: 14, sun: 375, now: s.today, dot, gain: 0.7 };
   }
 }
 
@@ -120,7 +120,6 @@ export default function App() {
   const live = useRef({ chapter, exploring: false, heroAt: 0, growing: -1, playing: false });
   live.current.exploring = explore !== null;
   live.current.playing = playing;
-  const wide = size.w > 820;
   const bornDay = s ? Math.min(s.today, dayOf(born)) : 0;
   const mine = useMemo(() => (s && bornDay >= 0 ? birthday(s, bornDay) : null), [s, bornDay]);
 
@@ -221,7 +220,8 @@ export default function App() {
       { key: "ablestar", chapter: "blast", text: "The rocket stage", object: piece(story.ablestar), until: BLAST + 12 },
       { key: "belt", chapter: "belt", text: "35,786 km up", point: pointOn(BELT, ((130 - 62) * Math.PI) / 180, [0, 0, 0]) },
       { key: "fengyun", chapter: "missile", text: "Fengyun 1C", object: piece(story.fengyun), until: MISSILE + 12 },
-      { key: "crash", chapter: "missile", text: "Two satellites collide", object: piece(story.kosmos), until: CRASH + 12 },
+      { key: "kosmos", chapter: "missile", text: "Kosmos 2251", object: piece(story.kosmos), until: CRASH + 30 },
+      { key: "iridium", chapter: "missile", text: "Iridium 33", object: piece(story.iridium), until: CRASH + 30 },
     ];
   }, [s, story, vanguard]);
 
@@ -240,7 +240,6 @@ export default function App() {
   // What changes on every frame is written straight to the page.
   useEffect(() => {
     if (!engine || !s) return;
-    let looked = 0;
     engine.onFrame = (scene, dt) => {
       const now = live.current;
       if (!now.exploring && now.chapter === "hero") {
@@ -259,10 +258,9 @@ export default function App() {
         if (engine.target.now >= s.today) setPlaying(false);
       }
       move.current?.(scene.now);
-      looked += dt;
-      if (now.chapter === "ground" && overhead.current && (looked > 0.4 || !overhead.current.textContent)) {
-        looked = 0;
-        overhead.current.textContent = count(engine.overhead());
+      if (now.chapter === "ground" && overhead.current) {
+        const found = engine.overhead();
+        if (found !== null) overhead.current.textContent = count(found);
       }
       const els = labelsAt.current?.children;
       if (els)
@@ -347,7 +345,7 @@ export default function App() {
         <article aria-hidden={explore !== null} inert={explore !== null}>
           <Copy at="hero" tall={1.6}>
             <h1>Everything since Sputnik</h1>
-            <p>Every dot is something people put in orbit that is big enough to track. There were two in 1957. Now there are {count(s.inOrbit[s.today])}.</p>
+            <p>Every dot is something people put in orbit that is big enough to track. In October 1957 there were two. Now there are {count(s.inOrbit[s.today])}.</p>
             <p className="key">
               <span className="satellites">Satellites</span> <span className="rockets">Rockets and parts</span> <span className="debris">Debris</span>
             </p>
@@ -373,7 +371,7 @@ export default function App() {
           <Copy at="belt" tall={2.8}>
             <h2>Far out, a ring forms</h2>
             <p>At 35,786 km, a satellite takes exactly a day to go around, so it hangs over one spot on the ground. TV and weather satellites are parked there.</p>
-            <p>Nothing falls from that high. The ring now has {count(t.beltUp)} objects in it, and many stopped working long ago.</p>
+            <p>There is no air that high to bring anything down. The ring now has {count(t.beltUp)} objects in it, and many stopped working long ago.</p>
           </Copy>
           <Copy at="junk" tall={2.6}>
             <h2>Most of it is junk</h2>

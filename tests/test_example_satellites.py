@@ -93,6 +93,8 @@ def test_what_became_of_each_object(tmp_path):
     assert objects["S00002"]["end_date"] == "1958-01-04"
     assert objects["S00040"]["end_date"] == objects["S00040"]["start_date"] == "1970-01-20"
     assert objects["S00002"]["first_km"] == 577 and objects["S00005"]["latest_km"] == 2225
+    # The latest orbit if there is one, or else the first: (3800 - 650) / (3800 + 650 + 12742), and 724 / (1154 + 12742).
+    assert objects["S00005"]["eccentricity"] == 0.1832 and objects["S00002"]["eccentricity"] == 0.0521
 
     (breakup,) = breakups
     assert (breakup["name"], breakup["pieces"], breakup["still_up"]) == ("FY-1C", 120, 100)
@@ -111,6 +113,7 @@ def test_what_became_of_each_object(tmp_path):
     assert start.tolist() == [days(o["start_date"]) for o in order]
     assert column("lasted", "<u2").tolist() == [max(1, days(o["end_date"]) - days(o["start_date"])) if o["fate"] == "down" else 0 for o in order]
     assert column("first_km", "<u2").tolist() == [round(o["first_km"] or 0) for o in order]
+    assert column("eccentricity", "u1").tolist() == [round((o["eccentricity"] or 0) * 250) for o in order]
     flags = column("flags", "u1")
     assert (flags & 3).tolist() == [["satellite", "rocket", "part", "debris"].index(o["kind"]) for o in order]
     assert (flags >> 2 & 3).tolist() == [["up", "down", "lost", "left"].index(o["fate"]) for o in order]

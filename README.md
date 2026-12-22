@@ -3617,8 +3617,8 @@ https://exuvia.run/ is deployed this way, with four apps on it:
 [Every month since 1850](https://exuvia.run/demos/climate-warming/), a 3D globe,
 [Every match since 1872](https://exuvia.run/demos/world-soccer/), 154 years of
 international soccer on one field,
-[Everything since Sputnik](https://exuvia.run/demos/satellites/), every object
-tracked in orbit as a line of its own, and the
+[Everything since Sputnik](https://exuvia.run/demos/satellites/), the sky filling
+up around the Earth since 1957, and the
 [NYC Taxi Geo Explorer](https://exuvia.run/demos/nyc-taxi/).
 
 ### Set it up

@@ -43,19 +43,21 @@ export function Timeline({ s, move, stops, on, onStop, onDay, playing, onPlay }:
   const lit = useRef<SVGRectElement>(null);
   const range = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    let shown = -1;
+    let shown = NaN;
     move.current = (now) => {
-      const day = Math.max(from, Math.min(s.today, Math.round(now)));
+      // A birthday can be long before the first of them.
+      const day = Math.min(s.today, Math.round(now));
       if (day === shown) return;
       shown = day;
-      const x = place(day);
+      const x = Math.max(0, place(day));
+      const n = s.inOrbit[day] ?? 0;
       year.current!.textContent = String(yearOf(day));
-      up.current!.textContent = count(s.inOrbit[day]);
+      up.current!.textContent = count(n);
       head.current!.style.left = `${x}%`;
       lit.current!.setAttribute("width", String(x));
       if (range.current) {
         range.current.value = String(day);
-        range.current.setAttribute("aria-valuetext", `${dateOf(day)}: ${count(s.inOrbit[day])} objects in orbit`);
+        range.current.setAttribute("aria-valuetext", `${dateOf(day)}: ${count(n)} objects in orbit`);
       }
     };
     return () => {
