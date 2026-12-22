@@ -130,11 +130,14 @@ const initialSectors = [
 <style>
   .tank {
     margin: 0;
-    border: var(--border-strong);
+    position: relative;
+    border: 1px solid rgb(111 155 255 / 0.3);
     border-radius: 0.75rem;
     overflow: hidden;
-    background: var(--bg);
-    box-shadow: 0 24px 60px -28px rgb(0 0 0 / 0.7);
+    /* Glass: the water is behind it. */
+    background: rgb(5 8 16 / 0.72);
+    backdrop-filter: blur(14px);
+    box-shadow: 0 0 6rem -2rem rgb(70 115 255 / 0.55);
   }
   .tank-bar {
     display: flex;
@@ -216,21 +219,22 @@ const initialSectors = [
   }
   .edges path {
     fill: none;
-    stroke: #55585f;
+    stroke: #4d5f8e;
     stroke-width: 1.5;
   }
   .edges path[data-kind="view"] {
-    stroke: color-mix(in srgb, var(--accent) 55%, #55585f);
+    stroke: color-mix(in srgb, var(--accent) 55%, #4d5f8e);
     stroke-dasharray: 5 4;
   }
   .edges marker path {
-    fill: #55585f;
+    fill: #4d5f8e;
     stroke: none;
   }
   .edges #tip-view path {
-    fill: color-mix(in srgb, var(--accent) 70%, #55585f);
+    fill: color-mix(in srgb, var(--accent) 70%, #4d5f8e);
   }
   .edges :global(path[data-live]) {
+    filter: drop-shadow(0 0 5px var(--running));
     stroke: var(--running);
     stroke-width: 2.5;
     stroke-dasharray: 6 5;
@@ -269,6 +273,7 @@ const initialSectors = [
   }
   .gnode[data-state="fresh"] .band {
     background: var(--fresh);
+    box-shadow: 0 0 0.9rem 0.1rem color-mix(in srgb, var(--fresh) 55%, transparent);
   }
   .gnode[data-state="stale"] .band,
   .gnode[data-state="running"] .band {
@@ -484,7 +489,7 @@ const initialSectors = [
     min-height: 6.8rem;
     padding: 0.75rem 1.1rem;
     border-top: var(--border);
-    background: var(--bg-deep);
+    background: rgb(3 5 10 / 0.6);
     color: var(--faint);
     font-size: 0.92rem;
     line-height: 1.5;

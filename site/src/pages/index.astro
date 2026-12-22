@@ -2,7 +2,6 @@
 import Base from "../layouts/Base.astro";
 import Hero from "../components/Hero.astro";
 import HeroGraph from "../components/HeroGraph.astro";
-import Sea from "../components/Sea.astro";
 import Workbench from "../components/Workbench.astro";
 import { url } from "../lib/paths";
 import { videoPlayer } from "../lib/videos";
@@ -18,10 +17,10 @@ const film = await videoPlayer("exuvia-overview", "(max-width: 900px) 94vw, 52re
   description="Build, schedule and ship internal data apps with AI. Plain Python and SQL nodes, Parquet outputs kept in your own bucket, React views served as standalone apps, and AI agents that build, run and test the whole stack alongside you."
   current="home"
 >
-  <Sea />
   <Hero />
   <section class="graph">
     <div class="wrap">
+      <div class="molt" data-figure="molt" aria-hidden="true"></div>
       <header>
         <h2>Every app is a graph of plain files</h2>
         <p>
@@ -111,13 +110,33 @@ const film = await videoPlayer("exuvia-overview", "(max-width: 900px) 94vw, 52re
 <style>
   /* ---- graph -------------------------------------------------------------- */
   .graph {
-    padding: clamp(5rem, 10vw, 8rem) 0 clamp(3.5rem, 7vw, 5.5rem);
+    /* The swell runs out to the horizon in the space above. */
+    padding: clamp(11rem, 21vw, 19rem) 0 clamp(4rem, 8vw, 7rem);
+  }
+  :global([data-unlit]) .graph {
+    padding-top: clamp(5rem, 10vw, 8rem);
+    background: linear-gradient(#16275a, transparent 42rem);
+  }
+  .graph .wrap {
+    position: relative;
+  }
+  /* The word's meaning, drawn: beside the words, and it may spill past them. */
+  .molt {
+    position: absolute;
+    top: -7rem;
+    right: -3rem;
+    width: 54%;
+    height: 36rem;
   }
   .graph header {
-    margin-bottom: clamp(2rem, 4vw, 3rem);
+    position: relative;
+    margin-bottom: clamp(2.5rem, 5vw, 4.5rem);
+  }
+  section.graph > .wrap > header {
+    max-width: 36rem;
   }
   .graph header p {
-    color: var(--muted);
+    color: var(--soft);
   }
   .graph header .meaning {
     font-size: var(--step-0);
@@ -210,14 +229,23 @@ const film = await videoPlayer("exuvia-overview", "(max-width: 900px) 94vw, 52re
     text-decoration-color: var(--accent);
     text-decoration-thickness: 2px;
   }
-  .build { padding-block: clamp(3rem, 6vw, 5rem); }
+  @media (max-width: 900px) {
+    .molt {
+      position: static;
+      width: 100%;
+      height: min(74vw, 24rem);
+      margin-bottom: 2rem;
+    }
+  }
+  .build { padding-block: clamp(4rem, 8vw, 7rem); }
+  /* The last thing to do, over the sea floor. */
+  #get-started { padding-bottom: 0; }
+  #get-started h2 { font-size: var(--step-4); }
   .build > a { color: var(--accent-hover); }
 
   /* ---- film --------------------------------------------------------------- */
   .film {
-    padding: clamp(3.5rem, 8vw, 6rem) 0;
-    border-top: var(--border);
-    background: var(--band);
+    padding: clamp(4rem, 8vw, 7rem) 0;
   }
   .film-grid {
     display: grid;
@@ -226,7 +254,7 @@ const film = await videoPlayer("exuvia-overview", "(max-width: 900px) 94vw, 52re
     align-items: center;
   }
   .film header p {
-    color: var(--muted);
+    color: var(--soft);
   }
   .film header .film-next {
     font-size: var(--step-0);

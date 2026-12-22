@@ -7,11 +7,13 @@ interface Props {
   description: string;
   section?: string;
   parent?: string;
+  /** What Sea.astro draws beside the title: see data-figure there. */
+  figure?: string;
 }
-const { title, description, section, parent } = Astro.props;
+const { title, description, section, parent, figure } = Astro.props;
 ---
 <Base title={`${title} | exuvia`} description={description}>
-  <header class:list={["intro", { split: Astro.slots.has("visual") }]}>
+  <header class:list={["intro", { split: Astro.slots.has("visual"), drawn: figure }]}>
     <div class="wrap">
       <div>
         {section && (parent ? <a class="eyebrow" href={url(parent)}>← {section}</a> : <span class="eyebrow">{section}</span>)}
@@ -20,6 +22,7 @@ const { title, description, section, parent } = Astro.props;
         <slot name="actions" />
       </div>
       <slot name="visual" />
+      {figure && <div class="figure" data-figure={figure} aria-hidden="true"></div>}
     </div>
   </header>
   <slot />
@@ -34,9 +37,17 @@ const { title, description, section, parent } = Astro.props;
 
 <style>
   .intro {
-    background: linear-gradient(120deg, #16274b88, transparent 80%);
-    padding-block: clamp(3rem, 7vw, 6rem);
-    border-bottom: var(--border);
+    padding-block: clamp(3rem, 7vw, 6.5rem);
+  }
+  .drawn .wrap {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    gap: clamp(1.5rem, 4vw, 4rem);
+    align-items: center;
+  }
+  .figure {
+    height: clamp(17rem, 29vw, 27rem);
+    margin-block: -3rem;
   }
   .split .wrap {
     display: grid;
@@ -52,18 +63,21 @@ const { title, description, section, parent } = Astro.props;
     text-decoration: none;
   }
   a.eyebrow:hover { text-decoration: underline; }
-  h1 { font-size: var(--step-4); line-height: 1.08; overflow-wrap: anywhere; }
-  p { max-width: 58ch; color: var(--muted); margin-top: 1.4rem; font-size: var(--step-1); }
+  h1 { font-size: var(--step-4); line-height: 1.02; overflow-wrap: anywhere; }
+  .split h1 { font-size: clamp(2.6rem, 1rem + 3.4vw, 4.1rem); }
+  .intro p { max-width: 34rem; color: var(--soft); line-height: 1.42; margin-top: 1.4rem; font-size: var(--step-1); }
   .next {
     display: flex;
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 1.5rem;
-    padding-block: 4rem;
-    border-top: var(--border);
+    margin-top: 3rem;
+    padding-top: 2.2rem;
+    border-top: 2px solid var(--shelf);
   }
   @media (max-width: 850px) {
-    .split .wrap { grid-template-columns: minmax(0, 1fr); }
+    .split .wrap, .drawn .wrap { grid-template-columns: minmax(0, 1fr); }
+    .figure { height: min(62vw, 20rem); margin-block: 0; }
   }
 </style>

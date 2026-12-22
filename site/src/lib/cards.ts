@@ -81,7 +81,7 @@ export async function getCards(): Promise<Card[]> {
       page: "/",
       label: "Home page",
       animal: "Homarus",
-      alt: "A low-poly blue lobster under water, with the outlines of older shelled animals adrift behind it.",
+      alt: "A lobster drawn in dots of blue light, in dark water over a sea floor drawn the same way.",
     },
     {
       name: "docs",

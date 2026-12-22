@@ -30,6 +30,7 @@ const { preview, id, image, imageAlt, title } = Astro.props.item;
 ) : image ? <Image src={image} widths={[650, 1280]} sizes="(max-width:740px) 90vw, 46vw" alt={imageAlt ?? title} /> : null}
 <style>
   img, .preview { display: block; width: 100%; height: auto; border-radius: .7rem; border: var(--border-strong); }
+  img { aspect-ratio: 1440 / 900; object-fit: cover; border-color: rgb(var(--app, 111 155 255) / .4); }
   .preview { background: var(--panel); padding: clamp(1.2rem, 3vw, 2rem); font-size: 1rem; }
   .label { display: flex; justify-content: space-between; gap: .5rem; color: var(--muted); }
   .label span { font-size: .9rem; }

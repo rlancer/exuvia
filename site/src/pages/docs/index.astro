@@ -169,7 +169,7 @@ const goals = [
     }
   }
 
-  /* The tutorial is the one thing to do first, so it gets the one solid panel. */
+  /* The tutorial is the one thing to do first, so it is where the light comes from. */
   .begin {
     display: grid;
     grid-template-columns: minmax(0, 5fr) minmax(0, 8fr);
@@ -181,14 +181,15 @@ const goals = [
     align-items: flex-start;
     gap: 0.6rem;
     padding: 1.5rem;
+    border: 1px solid rgb(111 155 255 / 0.4);
     border-radius: 0.8rem;
-    background: var(--accent);
-    color: var(--accent-ink);
+    background: radial-gradient(120% 130% at 50% 115%, #2c52b8, #16275a 45%, #0a1228);
     text-decoration: none;
-    transition: background 0.15s;
+    transition: box-shadow 0.2s, border-color 0.2s;
   }
   .first:hover {
-    background: var(--accent-hover);
+    border-color: var(--accent-hover);
+    box-shadow: 0 0 4rem -1rem rgb(111 155 255 / 0.6);
   }
   .first b {
     font-family: var(--mono);
@@ -197,6 +198,7 @@ const goals = [
     letter-spacing: -0.045em;
   }
   .first span {
+    color: #d3d8e4;
     font-size: 1.15rem;
     line-height: 1.45;
   }
@@ -206,11 +208,11 @@ const goals = [
     max-width: 24rem;
     margin-block: auto;
     fill: none;
-    stroke: var(--accent-ink);
+    stroke: var(--accent-hover);
     stroke-width: 1.5;
   }
   .sketch text {
-    fill: var(--accent-ink);
+    fill: var(--text);
     stroke: none;
     font-family: var(--mono);
     font-size: 13px;
@@ -219,8 +221,8 @@ const goals = [
   .first .go {
     padding: 0.5rem 1rem 0.55rem;
     border-radius: 0.5rem;
-    background: var(--accent-ink);
-    color: var(--text);
+    background: var(--accent);
+    color: var(--accent-ink);
     font-weight: 600;
   }
   .goals {

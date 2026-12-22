@@ -11,9 +11,9 @@
 // /card/<lockup>/ is the mark beside the name on nothing at all, which the
 // same command saves as a see-through PNG in public/brand/.
 import "../../styles/global.css";
-import CardSea from "../../components/CardSea.astro";
 import Mark from "../../components/Mark.astro";
-import { APP_PALETTE, LOBSTER, SIGNALS } from "../../lib/brand";
+import Sea from "../../components/Sea.astro";
+import { LOBSTER, NIGHT_PALETTE, SIGNALS } from "../../lib/brand";
 import { CARD, LOCKUPS, getCards, type Card, type Lockup } from "../../lib/cards";
 import { url } from "../../lib/paths";
 import { STAGES } from "../../lib/poly";
@@ -45,7 +45,7 @@ function whole(name: string) {
   const wide = shell(name, { fit: ROOM.width }, 2);
   return wide.height <= ROOM.height ? wide.svg : shell(name, { fit: (ROOM.width * ROOM.height) / wide.height }, 2).svg;
 }
-const swatches = [...SIGNALS, ...APP_PALETTE.filter((s) => ["--text", "--muted", "--line-strong", "--panel-2", "--bg-deep"].includes(s.token))];
+const swatches = [...SIGNALS, ...NIGHT_PALETTE.filter((s) => ["--text", "--muted", "--line-strong", "--panel-2", "--bg-deep"].includes(s.token))];
 ---
 
 <!doctype html>
@@ -69,8 +69,15 @@ const swatches = [...SIGNALS, ...APP_PALETTE.filter((s) => ["--text", "--muted",
     {
       card && (
         <>
-        {card.look === "sea" && <CardSea />}
-        {card.look === "sea" && <div class="art" set:html={lobster(44)} />}
+        {
+          card.look === "sea" && (
+            <>
+              <Sea />
+              <div class="light" data-figure="Homarus" />
+              <div class="floor" data-bed />
+            </>
+          )
+        }
         {
           card.look === "docs" && (
             <div class="art molts">
@@ -143,12 +150,22 @@ const swatches = [...SIGNALS, ...APP_PALETTE.filter((s) => ["--text", "--muted",
     height: 630px;
     overflow: hidden;
   }
+  /* The home page's card: the lobster in lights, over the sea floor. */
+  .card .light {
+    position: absolute;
+    inset: 40px 130px 130px;
+  }
+  .card .floor {
+    position: absolute;
+    inset: auto 0 -40px;
+    height: 300px;
+  }
   .card .art svg {
     display: block;
     max-width: none;
   }
 
-  /* The docs' cards are on the app's canvas, in the app's palette. */
+  /* The docs' cards are the animals in outline, at night. */
   .card .molts {
     display: grid;
     justify-items: center;

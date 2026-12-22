@@ -1,0 +1,100 @@
+---
+// One live app's data as the hero draws it (src/lib/clouds.ts), standing by
+// itself. Dragging turns it.
+import type { CloudName } from "../lib/clouds";
+
+interface Props {
+  app: CloudName;
+}
+---
+
+<div class="cloud" data-cloud={Astro.props.app} aria-hidden="true"><canvas></canvas></div>
+
+<script>
+  import { Field, type CloudName } from "../lib/clouds";
+
+  for (const box of document.querySelectorAll<HTMLElement>("[data-cloud]")) {
+    const canvas = box.querySelector("canvas")!;
+    const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let field: Field;
+    try {
+      field = new Field(canvas, calm);
+    } catch {
+      // It only decorates: without WebGL 2 its place stays empty.
+      continue;
+    }
+    let [frame, last, seen, there, held] = [0, 0, true, false, NaN];
+    const tick = (now: number) => {
+      frame = 0;
+      field.draw(last ? Math.min(0.25, (now - last) / 1000) : 0);
+      last = now;
+      if (!calm) again();
+    };
+    const again = () => {
+      if (!frame && there && seen && !document.hidden) frame = requestAnimationFrame(tick);
+    };
+    const wake = () => {
+      last = 0;
+      again();
+    };
+    new ResizeObserver(() => {
+      // The canvas is wider than its box, for what the dots throw off.
+      const [w, h, side] = [canvas.clientWidth, canvas.clientHeight, (canvas.clientWidth - box.clientWidth) / 2];
+      field.place(w, h, { x: side, y: 0, w: box.clientWidth, h });
+      again();
+    }).observe(canvas);
+    new IntersectionObserver(([entry]) => {
+      seen = entry.isIntersecting;
+      wake();
+    }).observe(box);
+    document.addEventListener("visibilitychange", wake);
+    canvas.addEventListener("webglcontextlost", () => {
+      there = false;
+      canvas.remove();
+    });
+    box.addEventListener("pointerdown", (e) => {
+      if (e.button) return;
+      held = e.clientX;
+      box.setPointerCapture(e.pointerId);
+    });
+    box.addEventListener("pointermove", (e) => {
+      if (Number.isNaN(held)) return;
+      field.drag(e.clientX - held, 0);
+      held = e.clientX;
+      again();
+    });
+    for (const end of ["pointerup", "pointercancel"]) box.addEventListener(end, () => (held = NaN));
+    field.show(box.dataset.cloud as CloudName).then(
+      () => {
+        there = true;
+        again();
+      },
+      () => {},
+    );
+  }
+</script>
+
+<style>
+  .cloud {
+    position: relative;
+    height: clamp(17rem, 34vw, 32rem);
+    margin-block: -3rem;
+    cursor: grab;
+    touch-action: pan-y;
+  }
+  .cloud:active {
+    cursor: grabbing;
+  }
+  canvas {
+    position: absolute;
+    inset: 0 -12%;
+    width: 124%;
+    height: 100%;
+  }
+  @media (max-width: 850px) {
+    .cloud {
+      height: min(80vw, 24rem);
+      margin-block: 0;
+    }
+  }
+</style>
