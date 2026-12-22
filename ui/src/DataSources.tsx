@@ -31,7 +31,7 @@ import {
 import { IconChevronLeft, IconCopy, IconLayers, IconPlug, IconPlus } from "./icons";
 import { runIntegrationConnect } from "./integrationRunner";
 import { DataTable } from "./NodeOutput";
-import { failed } from "./toast";
+import { failed, useCopyToast } from "./toast";
 import { AppDialog } from "./ui/AppDialog";
 import { StateDot } from "./ui/state";
 
@@ -128,20 +128,6 @@ export function mergeDataSources(catalogs: DataCatalog[], integrations: ProjectI
 
   const rank = (s: DataSourceItem) => (s.broken ? 0 : s.state === "ready" ? 1 : 2);
   return out.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
-}
-
-function useCopySnippet() {
-  const showToast = useToast();
-  return (text: string, label: string) => {
-    void navigator.clipboard
-      ?.writeText(text)
-      .then(() => {
-        void showToast({ body: `${label} copied`, type: "info", isAutoHide: true, autoHideDuration: 3000 });
-      })
-      .catch(() => {
-        void showToast({ body: `Could not copy ${label.toLowerCase()}`, type: "error", isAutoHide: true, autoHideDuration: 3000 });
-      });
-  };
 }
 
 function suggestNodeName(schema: string | undefined, table: string | undefined): string {
@@ -548,7 +534,7 @@ export function SourceExplorerPane({
   onRemoveCatalog: (cat: DataCatalog) => Promise<boolean>;
   onNodeMade: (name: string) => void;
 }) {
-  const copy = useCopySnippet();
+  const copy = useCopyToast();
   const showToast = useToast();
   const catalog = source.catalog;
   const integration = source.integration;
