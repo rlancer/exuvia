@@ -27,11 +27,12 @@ on:
       - README.md
       - agent/**
       - examples/climate_warming/**
+      - examples/world_soccer/**
       - examples/nyc_taxi/**
       - exuvia/view_publish.py
       - .github/workflows/deploy-site.yml
   schedule:
-    # Weekly Monday refresh so the live NOAA climate warming demo stays current.
+    # Weekly Monday refresh so the live climate and soccer demos stay current.
     - cron: "0 8 * * 1"
   workflow_dispatch:
 
@@ -95,11 +96,17 @@ jobs:
       - name: Build live static view demos
         working-directory: .
         run: |
-          rm -rf "$RUNNER_TEMP/climate_warming" "$RUNNER_TEMP/nyc_taxi"
+          rm -rf "$RUNNER_TEMP/climate_warming" "$RUNNER_TEMP/world_soccer" "$RUNNER_TEMP/nyc_taxi"
           cp -r examples/climate_warming "$RUNNER_TEMP/climate_warming"
           uv run --locked --no-dev exuvia run "$RUNNER_TEMP/climate_warming"
           uv run --locked --no-dev exuvia publish-view "$RUNNER_TEMP/climate_warming" living_planet \
             --out site/dist/demos/climate-warming \
+            --chrome none \
+            --no-precompress
+          cp -r examples/world_soccer "$RUNNER_TEMP/world_soccer"
+          uv run --locked --no-dev exuvia run "$RUNNER_TEMP/world_soccer"
+          uv run --locked --no-dev exuvia publish-view "$RUNNER_TEMP/world_soccer" every_match \
+            --out site/dist/demos/world-soccer \
             --chrome none \
             --no-precompress
           cp -r examples/nyc_taxi "$RUNNER_TEMP/nyc_taxi"
@@ -122,11 +129,12 @@ jobs:
         if: github.ref == 'refs/heads/main'
         run: |
           echo "Deployed: $PRODUCTION_URL/" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "Live demos: $PRODUCTION_URL/demos/climate-warming/ · $PRODUCTION_URL/demos/nyc-taxi/" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Live demos: $PRODUCTION_URL/demos/climate-warming/ · $PRODUCTION_URL/demos/world-soccer/ · $PRODUCTION_URL/demos/nyc-taxi/" | tee -a "$GITHUB_STEP_SUMMARY"
           # The old address is followed to the page it redirects to.
           for url in \
             "$PRODUCTION_URL/docs/getting-started/" \
             "$PRODUCTION_URL/demos/climate-warming/" \
+            "$PRODUCTION_URL/demos/world-soccer/" \
             "$PRODUCTION_URL/demos/nyc-taxi/" \
             "https://exuvia.lobster.mp/docs/getting-started/"; do
             for _ in $(seq 1 24); do

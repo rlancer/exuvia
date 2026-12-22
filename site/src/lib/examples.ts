@@ -1,13 +1,14 @@
 import type { ImageMetadata } from "astro";
 import climateWarmingShot from "../assets/shots/climate-warming.png";
 import nycTaxiShot from "../assets/shots/nyc-taxi.png";
+import worldSoccerShot from "../assets/shots/world-soccer.jpg";
 import viewsShot from "../assets/shots/views.png";
 import { examples } from "./navigation";
 import type { VideoName } from "./videos";
 
 type Recipe = {
   summary: string;
-  video: VideoName;
+  video?: VideoName;
   steps: [string, string, string][];
   prompt: string;
   repoPath?: string;
@@ -42,6 +43,29 @@ const recipes: Record<keyof typeof examples, Recipe> = {
       ["Publish to the edge", "Bundle the React and WebGL globe with exuvia publish-view and serve the whole interactive app as static files with no backend.", "deploy-free"],
     ],
     prompt: "Open examples/climate_warming in this checkout. Run the graph, open the Every month since 1850 view and explore the globe. Then run exuvia publish-view examples/climate_warming living_planet --chrome none --out dist to build a standalone static bundle.",
+  },
+  "world-soccer": {
+    summary: "Put every men's international since 1872 on one soccer field: scroll through 154 years of matches, then pick a team and see how it got where it is.",
+    repoPath: "examples/world_soccer",
+    liveUrl: "/demos/world-soccer/",
+    live: {
+      view: "every_match",
+      facts: [
+        ["Data", "International results by Mart Jürisoo and contributors, CC0"],
+        ["Size", "50,000+ matches, 337 teams"],
+        ["Refresh", "Every Monday, on a cron"],
+        ["Download", "About 640 KiB"],
+        ["Hosting", "$0, no server"],
+      ],
+    },
+    image: worldSoccerShot,
+    imageAlt: "A soccer field seen from the stand, each stripe of grass a decade, with every international match since 1872 as white dots that spread out toward the present",
+    steps: [
+      ["Attach the results", "A small JSON file makes the public results a data catalog of the project, and one SQL node reads all of them with no credentials.", "data-sources"],
+      ["Rate every team", "A Python node works out both teams' Elo ratings after every match. SQL and Python nodes on top of it find the spells at number one and the World Cup's biggest upsets.", "nodes"],
+      ["Publish to the edge", "Bundle the React and WebGL field with exuvia publish-view and serve it as static files with no backend.", "deploy-free"],
+    ],
+    prompt: "Open examples/world_soccer in this checkout. Run the graph, open the Every match since 1872 view and compare the United States with Mexico. Then run exuvia publish-view examples/world_soccer every_match --chrome none --out dist to build a standalone static bundle.",
   },
   "nyc-taxi": {
     summary: "Query 2.9M NYC Yellow Taxi trips directly on public cloud storage, join onto 260 WGS84 taxi zones and ship an interactive choropleth to the edge.",

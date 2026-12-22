@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "id": "soccer",
+  "name": "International soccer results",
+  "description": "Every men's full international since 1872, its penalty shootouts and its recorded goalscorers, kept by Mart Jürisoo and contributors (CC0).",
+  "kind": "declarative",
+  "auth": "none",
+  "default_alias": "soccer",
+  "extensions": ["httpfs"],
+  "tables": [
+    {
+      "schema": "intl",
+      "name": "results",
+      "uri": "https://raw.githubusercontent.com/martj42/international_results/master/results.csv",
+      "format": "csv",
+      "options": { "header": true },
+      "description": "One row per match since 1872-11-30: date, teams, score after extra time, tournament, city, country, neutral ground."
+    },
+    {
+      "schema": "intl",
+      "name": "shootouts",
+      "uri": "https://raw.githubusercontent.com/martj42/international_results/master/shootouts.csv",
+      "format": "csv",
+      "options": { "header": true },
+      "description": "Who won each penalty shootout."
+    },
+    {
+      "schema": "intl",
+      "name": "goalscorers",
+      "uri": "https://raw.githubusercontent.com/martj42/international_results/master/goalscorers.csv",
+      "format": "csv",
+      "options": { "header": true },
+      "description": "Goals with scorer and minute. Complete for World Cups, partial for most other matches."
+    }
+  ],
+  "setup_notes": "No credentials required. Attach in any SQL node with `-- attach: soccer = soccer`."
+}

@@ -11,7 +11,7 @@ const steps = [
     <h2>Live data apps for $0. No server.</h2>
     <p>
       Push a project to GitHub and it becomes a public app that refreshes itself, within the free tiers of two services
-      you may already use. This site and both live apps on it run this way.
+      you may already use. This site and all three live apps on it run this way.
     </p>
     <ol>
       {steps.map(([name, body]) => <li><h3>{name}</h3><p>{body}</p></li>)}
@@ -19,6 +19,7 @@ const steps = [
     <div class="actions">
       <a class="btn btn-primary" href={url("/docs/deploy-free/")}>Deploy for $0</a>
       <a class="btn btn-quiet" href={url("/demos/climate-warming/")}>Climate app →</a>
+      <a class="btn btn-quiet" href={url("/demos/world-soccer/")}>Soccer app →</a>
       <a class="btn btn-quiet" href={url("/demos/nyc-taxi/")}>NYC taxi app →</a>
     </div>
     <p class="hub">

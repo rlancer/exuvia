@@ -1,0 +1,33 @@
+{
+  "name": "Every international since 1872",
+  "params": {
+    "home_advantage": {
+      "type": "number",
+      "default": 100,
+      "description": "Rating points a team is worth extra at home (the World Football Elo Ratings use 100)"
+    },
+    "settled_after": {
+      "type": "number",
+      "default": 10,
+      "description": "Matches a team must have played before it can be number one"
+    },
+    "idle_years": {
+      "type": "number",
+      "default": 8,
+      "description": "Years without a match after which a team no longer holds a place at the top (long enough for two World Wars)"
+    }
+  },
+  "stages": {
+    "sources": {
+      "title": "Public data",
+      "description": "Every men's full international since 1872, from a community-kept CC0 record",
+      "nodes": ["matches"]
+    },
+    "analytics": {
+      "title": "Ratings and records",
+      "description": "An Elo rating after every match, and what it says about teams, spells at number one, World Cup upsets and scorelines",
+      "nodes": ["ratings", "teams", "number_one", "world_cup", "scorelines", "match_pack"]
+    }
+  },
+  "instructions": "Every men's full international since 1872, from github.com/martj42/international_results (CC0), attached as the project's own catalog `soccer` (catalogs/soccer.json). Say soccer, not football. Teams go by their present name, so Germany includes West Germany and Russia the Soviet Union, and some are not FIFA members. Ratings are Elo ratings computed in ratings.py with every team starting at 1500: compare teams of the same time with them, and be careful across eras. winner_expected in world_cup is an expected share of the points, not a probability of winning: a draw counts half."
+}
