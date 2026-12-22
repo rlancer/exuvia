@@ -14,6 +14,8 @@ type Recipe = {
   prompt: string;
   repoPath?: string;
   liveUrl?: string;
+  /** The colour a live app is known by, as red, green and blue: the light its picture gives off. */
+  glow?: string;
   /** A live app's facts, and the view its deploy files publish. */
   live?: { view: string; facts: [string, string][] };
   image?: ImageMetadata;
@@ -26,6 +28,7 @@ const recipes: Record<keyof typeof examples, Recipe> = {
     video: "climate-warming",
     repoPath: "examples/climate_warming",
     liveUrl: "/demos/climate-warming/",
+    glow: "255 106 40",
     live: {
       view: "living_planet",
       facts: [
@@ -49,6 +52,7 @@ const recipes: Record<keyof typeof examples, Recipe> = {
     summary: "Put every men's international since 1872 on one soccer field: scroll through 154 years of matches, then pick a team and see how it got where it is.",
     repoPath: "examples/world_soccer",
     liveUrl: "/demos/world-soccer/",
+    glow: "52 200 110",
     live: {
       view: "every_match",
       facts: [
@@ -72,6 +76,7 @@ const recipes: Record<keyof typeof examples, Recipe> = {
     summary: "Watch the sky fill up around the Earth, from Sputnik alone to more than 34,000 satellites, rockets and pieces of debris, and see what was in orbit on the day you were born.",
     repoPath: "examples/satellites",
     liveUrl: "/demos/satellites/",
+    glow: "80 135 255",
     live: {
       view: "since_sputnik",
       facts: [
@@ -96,6 +101,7 @@ const recipes: Record<keyof typeof examples, Recipe> = {
     video: "nyc-taxi-geo",
     repoPath: "examples/nyc_taxi",
     liveUrl: "/demos/nyc-taxi/",
+    glow: "255 190 20",
     live: {
       view: "drawn_by_cabs",
       facts: [

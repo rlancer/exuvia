@@ -65,7 +65,7 @@ function tokens(selector: string): Record<string, string> {
 }
 
 const APP = tokens(":root");
-const WATER = { ...APP, ...tokens("body:has(.sea)") };
+const NIGHT = { ...APP, ...tokens("body") };
 
 export type Swatch = { token: string; name: string; value: string; job: string };
 
@@ -77,9 +77,9 @@ function swatches(from: Record<string, string>, rows: [token: string, name: stri
   });
 }
 
-/** The app's own palette: the docs, and every screenshot of the workbench. */
+/** The app's own palette: the workbench, and every screenshot of it. */
 export const APP_PALETTE = swatches(APP, [
-  ["--bg", "Canvas", "The ground of every page, dotted like the app's canvas."],
+  ["--bg", "Canvas", "The ground of the app, dotted where a graph stands on it."],
   ["--bg-deep", "Deep", "One step down: code, and the bands that set a section apart."],
   ["--panel", "Panel", "A panel on the canvas."],
   ["--panel-2", "Raised", "A panel that is raised or pointed at."],
@@ -97,11 +97,11 @@ export const SIGNALS = swatches(APP, [
   ["--stale", "Amber", "A node that needs a run. It is a state, and is never used as decoration."],
 ]);
 
-/** The landing page's palette: the same roles, with the greys leaned to navy. */
-export const WATER_PALETTE = swatches(WATER, [
-  ["--bg", "Water", "The ground of the landing page, under the sea drawn on it."],
-  ["--bg-deep", "Deep water", "Code, and the bands that set a section apart."],
-  ["--panel", "Panel", "A panel in the water."],
+/** The site's palette: the same roles, at night. */
+export const NIGHT_PALETTE = swatches(NIGHT, [
+  ["--bg", "Night", "The ground of every page of the site."],
+  ["--bg-deep", "Deep", "One step down: code, and the ground under a picture."],
+  ["--panel", "Panel", "A panel: menus, fields, the few things that need a box."],
   ["--panel-2", "Raised", "A panel that is raised or pointed at."],
   ["--line", "Line", "The quiet border."],
   ["--line-strong", "Strong line", "Borders of controls."],

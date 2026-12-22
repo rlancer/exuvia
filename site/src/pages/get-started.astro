@@ -263,30 +263,6 @@ const steps = [
   .handoff-panel[hidden] {
     display: none;
   }
-  .tablist {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-  }
-  [role="tab"] {
-    padding: 0.3rem 0.9rem 0.35rem;
-    border: var(--border-strong);
-    border-radius: 0.45rem;
-    background: transparent;
-    color: var(--text);
-    font-size: 1rem;
-    font-weight: 600;
-    cursor: pointer;
-    transition: background 0.12s, border-color 0.12s;
-  }
-  [role="tab"]:hover {
-    background: var(--panel);
-  }
-  [role="tab"][aria-selected="true"] {
-    border-color: var(--accent);
-    background: var(--accent);
-    color: var(--accent-ink);
-  }
   .handoff p {
     margin-top: 0.5rem;
     color: var(--muted);

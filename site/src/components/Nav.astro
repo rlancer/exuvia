@@ -9,11 +9,11 @@ interface Props {
 }
 const { current } = Astro.props;
 
-// On a page with the sea behind it (src/components/Sea.astro) the bar is the
-// top of the water: blue glass at the surface that darkens on the way down,
-// with a gauge that reads how deep the page has been scrolled. Anywhere else
-// it is the plain dark bar, and the gauge is not shown. The same goes for as
-// long as the page over the water (data-sky, the hero) is under the bar.
+// On the page that dives (src/components/Sea.astro) the bar is the top of the
+// water: blue glass at the surface that darkens on the way down, with a gauge
+// that reads how deep the page has been scrolled. Anywhere else it is the
+// plain dark bar, and the gauge is not shown. The same goes for as long as the
+// page over the water (data-sky, the hero) is under the bar.
 ---
 
 <header class="nav">
@@ -61,14 +61,11 @@ const { current } = Astro.props;
     top: 0;
     z-index: 50;
     /* How far down the page is, from 0 at the surface to 1 in the dark. The
-       script below keeps it; a page with no sea is always at 1. */
+       script below keeps it; a page that does not dive is always at 1. */
     --deep: 1;
     border-bottom: 1px solid color-mix(in srgb, rgb(111 155 255 / 0.45), var(--line) calc(var(--deep) * 100%));
     background: color-mix(in srgb, rgb(20 34 76 / 0.5), var(--bar) calc(var(--deep) * 100%));
     backdrop-filter: blur(10px) saturate(1.4);
-  }
-  :global(body:has(.sea):not(:has([data-sky]))) .nav {
-    --deep: 0;
   }
   .bar {
     display: flex;
@@ -108,7 +105,7 @@ const { current } = Astro.props;
     line-height: 1.2;
     white-space: nowrap;
   }
-  :global(body:has(.sea)) .gauge {
+  :global(body:has(.sea[data-dive])) .gauge {
     display: inline-flex;
     transition: opacity 0.3s;
   }
@@ -128,10 +125,12 @@ const { current } = Astro.props;
   nav a {
     text-decoration: none;
   }
-  nav a:hover,
-  nav a[aria-current] {
-    text-decoration: underline;
-    text-decoration-thickness: 2px;
+  nav a:hover {
+    color: var(--accent-hover);
+  }
+  /* Where you are is lit, as in the hero's row of apps. */
+  nav > a[aria-current] {
+    box-shadow: 0 0.35rem 0 -0.15rem var(--bg), 0 0.5rem 0 -0.15rem var(--accent-hover);
   }
   .toggle {
     display: none;
@@ -194,7 +193,7 @@ const { current } = Astro.props;
     font-size: 1rem;
   }
   @media (max-width: 1020px) {
-    :global(body:has(.sea)) .gauge { display: none; }
+    :global(body:has(.sea[data-dive])) .gauge { display: none; }
   }
   @media (max-width: 870px) {
     .toggle { display: block; margin-left: auto; }
@@ -257,7 +256,7 @@ const { current } = Astro.props;
 
   // Only a page with the sea has anything to follow.
   const bar = document.querySelector<HTMLElement>(".nav");
-  if (bar && document.querySelector(".sea")) {
+  if (bar && document.querySelector(".sea[data-dive]")) {
     const reading = bar.querySelector<HTMLElement>("[data-gauge] span")!;
     // The bottom of the page is 480 m down, about as deep as lobsters are found.
     const FLOOR = 480;
