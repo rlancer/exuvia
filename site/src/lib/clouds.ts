@@ -33,7 +33,7 @@ const POSES: Record<CloudName, Pose> = {
   satellites: { scale: 0.66, tilt: 0.38, yaw: -0.25, spin: 0.045, lift: 0, globe: 0.985, glow: [0.24, 0.42, 1] },
   climate: { scale: 0.47, tilt: 0.44, yaw: -0.6, spin: 0.07, lift: 0, globe: 0.985, glow: [0.95, 0.3, 0.1] },
   soccer: { scale: 0.4, tilt: 0.8, yaw: -0.1, sway: 0.13, lift: 0.02, globe: 0, glow: [0, 0, 0] },
-  taxi: { scale: 0.5, tilt: 0.72, yaw: 0.2, sway: 0.35, lift: -0.12, globe: 0, glow: [0, 0, 0] },
+  taxi: { scale: 0.47, tilt: 0.76, yaw: -0.12, sway: 0.3, lift: -0.14, globe: 0, glow: [0, 0, 0] },
 };
 const AWAY = 6;
 /** Seconds for one cloud to turn into the next. */

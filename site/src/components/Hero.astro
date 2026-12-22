@@ -34,7 +34,7 @@ const apps = [
   {
     cloud: "taxi",
     name: "NYC taxis",
-    about: `${(facts.taxi.trips / 1e6).toFixed(1)} million yellow cab trips in one month. Each dot is ${facts.taxi.trips_per_dot} pickups.`,
+    about: `${number(Math.round(facts.taxi.rides / 1e4) * 1e4)} cab rides on one Friday in 2010. The more that began on a corner, the taller it stands.`,
     href: "/demos/nyc-taxi/",
   },
 ];
@@ -97,6 +97,8 @@ const apps = [
     /** The picture instead: only the first app has one. */
     const giveUp = () => {
       hero.dataset.failed = "";
+      canvas.remove(); // one that lost its context is a white sheet
+      items.forEach((item, i) => item.toggleAttribute("data-on", i === 0));
       stage.style.backgroundImage = `url("${hero.dataset.still}")`;
       pause.hidden = true;
       layer.replaceChildren();
@@ -119,6 +121,7 @@ const apps = [
       if (!frame && seen && !document.hidden) frame = requestAnimationFrame(tick);
     };
     const pick = async (i: number) => {
+      if ("failed" in hero.dataset) return;
       at = i;
       spent = 0;
       items.forEach((item, k) => {

@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["numpy==2.3.5", "shapely==2.1.2"]
+# dependencies = ["numpy==2.3.5", "pillow==12.0.0", "shapely==2.1.2"]
 # ///
 """The dots of the home page's hero, from the data the live apps publish.
 
@@ -9,7 +9,10 @@
 Reads each app under /demos/ the way its own page does (manifest.json and the
 files it names) and writes one cloud of DOTS dots per app to
 src/assets/clouds/, with what the page needs to draw them in clouds.json.
-src/lib/clouds.ts reads both. The same data gives the same files.
+src/lib/clouds.ts reads both. The same data gives the same files. The site's
+deploy runs this on main (.github/workflows/deploy-site.yml), so the hero is as
+fresh as the apps; when it fails there, the committed files are used. Run it by
+hand when an app's data or a pose changes, and look at the page.
 
 A cloud is gzip over byte planes: x, y and z as unsigned 16-bit (all the high
 bytes, then all the low ones) over -reach..reach, one byte of tone (a row of
@@ -23,6 +26,7 @@ from __future__ import annotations
 
 import base64
 import gzip
+import io
 import json
 import sys
 import urllib.request
@@ -31,12 +35,14 @@ from pathlib import Path
 
 import numpy as np
 import shapely
+from PIL import Image
 
 SITE = sys.argv[1].rstrip("/") if len(sys.argv) > 1 else "https://exuvia.run"
 OUT = Path(__file__).resolve().parent.parent / "src" / "assets" / "clouds"
 DOTS = 30_000
 TAU = 2 * np.pi
 rng = np.random.default_rng(1957)
+FILES: dict[str, bytes] = {}
 
 
 # -- reading an app --------------------------------------------------------------
@@ -101,7 +107,7 @@ def along(lines: list[np.ndarray], count: int) -> np.ndarray:
     return starts[i] + (ends[i] - starts[i]) * t[:, None]
 
 
-def write(name: str, points: np.ndarray, tones: np.ndarray, palette: list, axes: np.ndarray | None = None, **facts) -> dict:
+def cloud(name: str, points: np.ndarray, tones: np.ndarray, palette: list, axes: np.ndarray | None = None, **facts) -> dict:
     if len(points) != DOTS or len(tones) != DOTS:
         raise SystemExit(f"{name} has {len(points)} dots, expected {DOTS}")
     order = np.argsort(points[:, 0], kind="stable")
@@ -113,7 +119,7 @@ def write(name: str, points: np.ndarray, tones: np.ndarray, palette: list, axes:
     if axes is not None:
         planes += [np.rint(axes[order][:, k] * 127).astype(np.int8) for k in range(3)]
     packed = gzip.compress(b"".join(p.tobytes() for p in planes), 9, mtime=0)
-    (OUT / f"{name}.bin").write_bytes(packed)
+    FILES[f"{name}.bin"] = packed
     print(f"{name}: {len(packed) / 1024:.0f} KiB, reach {reach}, {facts}")
     return {"reach": reach, "orbits": axes is not None, "palette": palette, **facts}
 
@@ -165,7 +171,7 @@ def satellites(app: App, land: shapely.Geometry) -> dict:
     lon, lat = spread(ground * 5)
     dry = np.flatnonzero(shapely.contains_xy(land, lon, lat))
     dry = np.sort(rng.choice(dry, ground, replace=False))
-    return write(
+    return cloud(
         "satellites",
         np.concatenate([flying, on_globe(lon[dry], lat[dry])]),
         np.concatenate([kind, np.full(ground, 4)]),
@@ -225,7 +231,7 @@ def climate(app: App, land: shapely.Geometry) -> dict:
     here = (cell(y0, x0) * (1 - fx) + cell(y0, x0 + 1) * fx) * (1 - fy) + (
         cell(y0 + 1, x0) * (1 - fx) + cell(y0 + 1, x0 + 1) * fx
     ) * fy
-    return write(
+    return cloud(
         "climate",
         np.concatenate([on_globe(lon, lat), rings]),
         np.concatenate([tone(here), tone(value[i] * GLOBAL_GAIN)]),
@@ -278,7 +284,7 @@ def soccer(app: App) -> dict:
     best = int(np.argmax(rating))
     team = teams[np.concatenate([home, away])[best]]
     when = np.datetime64("1872-01-01") + np.tile(day, 2)[best]
-    return write(
+    return cloud(
         "soccer",
         np.concatenate([dots, painted]),
         np.concatenate([gold[pick].astype(int), np.full(chalk, 2)]),
@@ -293,75 +299,95 @@ def soccer(app: App) -> dict:
     )
 
 
-TRIPS = 120  # trips to a dot
-# The ramp of the app (views/taxi_map/Choropleth.tsx).
-TAXI = [(0, (29, 43, 68)), (0.25, (30, 107, 138)), (0.55, (45, 175, 152)), (0.8, (238, 178, 72)), (1, (235, 91, 69))]
+RIDES = 40  # rides to a dot
+
+
+def halves(text: str) -> np.ndarray:
+    """Two bytes a number, all the low ones first (examples/nyc_taxi/lib/packing.py)."""
+    low, high = unpack(text, "u1").reshape(2, -1).astype(int)
+    return low | high << 8
+
+
+def swings(text: str) -> np.ndarray:
+    step = halves(text)
+    return np.cumsum(np.where(step & 1, -(step + 1) // 2, step // 2))
 
 
 def taxi(app: App) -> dict:
-    zones = app.query("geom") if "zone_stats" not in app.sets["tables"] else app.table("zone_stats")
-    shapes = [shapely.make_valid(shapely.from_geojson(g if isinstance(g, str) else json.dumps(g))) for g in zones["geom"]]
-    pickups = np.array(zones["pickups"], dtype=float)
-    west, south, east, north = shapely.total_bounds(shapes)
-    squeeze = np.cos(np.radians(40.7))
-    scale = 4.3 / ((east - west) * squeeze)
-    mid = ((west + east) / 2, (south + north) / 2)
-    flat = lambda p: np.stack([(p[:, 0] - mid[0]) * squeeze, -(p[:, 1] - mid[1])], axis=1) * scale  # noqa: E731
+    day = {k: v[0] for k, v in app.table("friday_pack").items()}
+    prints = app.table("city_print")
+    city = {k: v[prints["print"].index("city")] for k, v in prints.items()}
+    # Seen from across the East River: x runs uptown along the avenues, 29 degrees off north, and z crosstown.
+    sin, cos = np.sin(np.radians(29)), np.cos(np.radians(29))
+    turned = lambda x, y: (x * sin + y * cos, x * cos - y * sin)  # noqa: E731
+    down, up, hudson, queens = -8_000, 10_500, -3_600, 7_900  # meters from Midtown
+    scale = 4.6 / (up - down)
+    flat = lambda u, v: ((u - (down + up) / 2) * scale, (v - (hudson + queens) / 2) * scale)  # noqa: E731
 
-    # A zone is as tall as it is busy for its size, less steeply than in proportion: Midtown would be off the screen.
-    area = shapely.area(shapes) * squeeze * scale**2
-    tall = (pickups / area) ** 0.55
-    tall = tall / tall.max() * 1.5
-    ramp = (np.log1p(pickups) / np.log1p(pickups.max())) ** 2.2
-    counts = np.rint(pickups / TRIPS).astype(int)
-    points, tones = [], []
-    for shape, count, top, hot in zip(shapes, counts, tall, ramp, strict=True):
-        x0, y0, x1, y1 = shape.bounds
-        inside = np.empty((0, 2))
-        while len(inside) < count:
-            tries = rng.uniform((x0, y0), (x1, y1), (count * 4 + 16, 2))
-            inside = np.concatenate([inside, tries[shapely.contains_xy(shape, tries[:, 0], tries[:, 1])]])
-        spot = flat(inside[:count]) if count else np.empty((0, 2))
-        points.append(np.stack([spot[:, 0], rng.uniform(0, 1, count) * top, spot[:, 1]], axis=1))
-        # Dots add up, so the more crowded a zone is, the dimmer each of its dots.
-        tones.append(np.full(count, round(hot * 23) * 10 + round(top / 1.5 * 9)))
-    trips = int(counts.sum())
-    # The shore, without the slivers between neighboring zones and the smallest islands.
-    city = shapely.buffer(shapely.union_all(shapely.buffer(shapes, 8e-4)), -8e-4)
-    rings = [ring for part in shapely.get_parts(city) for ring in (part.exterior, *part.interiors)]
-    shore = along([flat(shapely.get_coordinates(ring)) for ring in rings if ring.length > 0.06], DOTS - trips)
-    points.append(np.stack([shore[:, 0], np.zeros(len(shore)), shore[:, 1]], axis=1))
-    tones.append(np.full(len(shore), 240))
+    # Towers: every square of 150 m is as tall as the rides that began in it, less steeply than in proportion.
+    x, y = turned(
+        day["west"] + swings(day["from_x"]) * day["step"] + rng.uniform(-5, 5, int(day["rides"])),
+        day["south"] + swings(day["from_y"]) * day["step"] + rng.uniform(-5, 5, int(day["rides"])),
+    )
+    inside = (x > down) & (x < up) & (y > hudson) & (y < queens)
+    x, y = x[inside], y[inside]
+    side = 150
+    _, first, where, many = np.unique((x // side) * 1_000 + y // side, return_index=True, return_inverse=True, return_counts=True)
+    cx, cy = ((np.floor(v[first] / side) + 0.5) * side for v in (x, y))
+    order = np.lexsort((rng.random(len(x)), where))
+    pick = order[RIDES // 2 :: RIDES]
+    tall = (many / many.max()) ** 0.62 * 1.45
+    share = rng.uniform(0, 1, len(pick))
+    height = tall[where[pick]] * share
+    tx, tz = flat(*(np.floor(v[pick] / side) * side + rng.uniform(0.12, 0.88, len(pick)) * side for v in (x, y)))
+    towers = np.stack([tx, height + 0.01, tz], axis=1)
 
-    def tower(zone: str, text: str) -> dict:
-        i = zones["zone"].index(zone)
-        x, z = flat(np.array([[zones["lon"][i], zones["lat"][i]]]))[0]
-        return anchor(text, x, tall[i] + 0.06, z)
+    # The ground: the spots where people got in and out, as the app prints them.
+    ink = np.asarray(Image.open(io.BytesIO(base64.b64decode(city["webp"]))).convert("L"), dtype=float)
+    meters = city["wide_m"] / ink.shape[1]
+    j, i = np.indices(ink.shape)
+    gx, gy = turned(city["west"] + (i + 0.5) * meters, city["north"] - (j + 0.5) * meters)
+    weight = np.where((gx > down) & (gx < up) & (gy > hudson) & (gy < queens) & (ink > 45), ink**1.6, 0).ravel()
+    ground = rng.choice(ink.size, DOTS - len(pick), replace=False, p=weight / weight.sum())
+    sx, sz = flat(gx.ravel()[ground], gy.ravel()[ground])
+    streets = np.stack([sx, np.zeros(len(ground)), sz], axis=1)
 
-    at = [s[0] for s in TAXI]
-    hues = [[np.interp(k / 23, at, [stop[1][c] for stop in TAXI]) for c in range(3)] for k in range(24)]
-    palette = [[*(round(float(c) * (1 - 0.87 * (k / 9) ** 0.6)) for c in hue), 1.1] for hue in hues for k in range(10)]
-    return write(
+    def top(text: str, lat: float, lon: float, within: float) -> dict:
+        """A label over the tallest tower near a place."""
+        px, py = turned((lon + 73.98) * 84333, (lat - 40.75) * 111050)
+        k = int(np.argmax(np.where(np.hypot(cx - px, cy - py) < within, tall, -1)))
+        ax, az = flat(cx[k], cy[k])
+        return anchor(text, ax, tall[k] + 0.05, az)
+
+    glow = [[255, 206, 40], [255, 224, 120]]
+    # Dots add up, so the more crowded a tower is, the dimmer each of its dots.
+    crowd = np.rint(tall[where[pick]] / 1.45 * 9).astype(int)
+    palette = [[*(round(c * 0.72 * (1 - 0.7 * (k / 9) ** 0.7)) for c in glow[k > 6]), 1.15] for k in range(10)]
+    return cloud(
         "taxi",
-        np.concatenate(points),
-        np.concatenate(tones),
-        [*palette, [66, 88, 140, 0.9]],
-        trips=int(pickups.sum()),
-        trips_per_dot=TRIPS,
-        labels=[tower("Midtown Center", "Midtown"), tower("JFK Airport", "JFK"), tower("LaGuardia Airport", "LaGuardia")],
+        np.concatenate([towers, streets]),
+        np.concatenate([crowd, np.full(len(ground), 10)]),
+        [*palette, [120, 86, 22, 0.9]],
+        rides=int(day["rides"]),
+        rides_per_dot=RIDES,
+        friday=day["friday"],
+        labels=[top("Penn Station", 40.7505, -73.9925, 500), top("LaGuardia", 40.7735, -73.8715, 1_500)],
     )
 
 
 def main() -> None:
-    OUT.mkdir(parents=True, exist_ok=True)
     with ThreadPoolExecutor(4) as pool:
         sky, warm, ball, cab = pool.map(App, ["satellites", "climate-warming", "world-soccer", "nyc-taxi"])
     countries = warm.query("ST_AsGeoJSON")["geom"]
     land = shapely.union_all([shapely.make_valid(shapely.from_geojson(g)) for g in countries if g])
     shapely.prepare(land)
     clouds = {"satellites": satellites(sky, land), "climate": climate(warm, land), "soccer": soccer(ball), "taxi": taxi(cab)}
-    lines = ",\n".join(f"{json.dumps(name)}: {json.dumps(cloud, separators=(',', ':'))}" for name, cloud in clouds.items())
-    (OUT / "clouds.json").write_text(f"{{\n{lines}\n}}\n", encoding="utf-8", newline="\n")
+    lines = ",\n".join(f"{json.dumps(name)}: {json.dumps(facts, separators=(',', ':'))}" for name, facts in clouds.items())
+    FILES["clouds.json"] = f"{{\n{lines}\n}}\n".encode()
+    # All of them or none: an app that has changed shape stops this before anything is written.
+    OUT.mkdir(parents=True, exist_ok=True)
+    for name, data in FILES.items():
+        (OUT / name).write_bytes(data)
 
 
 main()
