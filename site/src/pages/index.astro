@@ -1,14 +1,13 @@
 ---
 import Base from "../layouts/Base.astro";
+import Hero from "../components/Hero.astro";
 import HeroGraph from "../components/HeroGraph.astro";
-import PolyMolts from "../components/PolyMolts.astro";
 import Sea from "../components/Sea.astro";
 import Workbench from "../components/Workbench.astro";
 import { url } from "../lib/paths";
 import { videoPlayer } from "../lib/videos";
 import { copyButton } from "../lib/highlight";
 import ConnectorStrip from "../components/ConnectorStrip.astro";
-import FeaturedApp from "../components/FeaturedApp.astro";
 import FreeDeploy from "../components/FreeDeploy.astro";
 import Gallery from "../components/Gallery.astro";
 const film = await videoPlayer("exuvia-overview", "(max-width: 900px) 94vw, 52rem");
@@ -20,38 +19,24 @@ const film = await videoPlayer("exuvia-overview", "(max-width: 900px) 94vw, 52re
   current="home"
 >
   <Sea />
-  <section class="hero">
-    <div class="wrap hero-top">
-      <div class="pitch">
-        <h1>Build and ship data apps with AI.</h1>
-        <p class="lede">
-          Turn Python and SQL into scheduled pipelines, interactive apps and automated reports.
-          Build with your favorite coding agent and run everything on your own infrastructure.
-        </p>
-        <div class="actions">
-          <a class="btn btn-primary" href={url("/get-started/")}>Get started</a>
-          <a class="btn btn-quiet" href={url("/demos/climate-warming/")}>Live demo →</a>
-          <a class="btn btn-quiet" href="#film">
-            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 1.5 14 8 3 14.5Z" fill="currentColor" /></svg>
-            Watch video
-          </a>
-        </div>
-        <p class="facts mono">Open source · Apache 2.0 · Self-hosted</p>
-      </div>
-      <figure class="specimen">
-        <PolyMolts />
-        <figcaption>
-          <dfn>exuvia</dfn>, <i>noun.</i> The shell a lobster leaves behind when it molts. Every run of a node
-          leaves one too: an output you can go back to.
-        </figcaption>
-      </figure>
-    </div>
+  <Hero />
+  <section class="graph">
     <div class="wrap">
+      <header>
+        <h2>Every app is a graph of plain files</h2>
+        <p>
+          Each step is one Python or SQL file. Change one, or let new data arrive, and exuvia knows which steps are out
+          of date and runs only those. Try it on this one.
+        </p>
+        <p class="meaning">
+          <dfn>exuvia</dfn>, <i>noun.</i> The shell a lobster leaves behind when it molts. Every run of a step leaves
+          one too: an output you can go back to.
+        </p>
+      </header>
       <HeroGraph />
     </div>
   </section>
 
-  <FeaturedApp />
   <FreeDeploy />
   <ConnectorStrip />
   <Workbench />
@@ -124,27 +109,25 @@ const film = await videoPlayer("exuvia-overview", "(max-width: 900px) 94vw, 52re
 </script>
 
 <style>
-  /* ---- hero --------------------------------------------------------------- */
-  .hero {
-    padding: clamp(2rem, 5vw, 3.75rem) 0 clamp(3.5rem, 7vw, 5.5rem);
+  /* ---- graph -------------------------------------------------------------- */
+  .graph {
+    padding: clamp(5rem, 10vw, 8rem) 0 clamp(3.5rem, 7vw, 5.5rem);
   }
-  .hero-top {
-    display: grid;
-    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-    gap: clamp(1.5rem, 5vw, 4rem);
-    align-items: center;
-    margin-bottom: clamp(2.5rem, 5vw, 3.5rem);
+  .graph header {
+    margin-bottom: clamp(2rem, 4vw, 3rem);
   }
-  h1 {
-    font-size: var(--step-4);
-    line-height: 1.06;
-  }
-  .lede {
-    max-width: 36rem;
-    margin-top: 1.5rem;
+  .graph header p {
     color: var(--muted);
-    font-size: var(--step-1);
-    line-height: 1.42;
+  }
+  .graph header .meaning {
+    font-size: var(--step-0);
+  }
+  .meaning dfn {
+    color: var(--accent);
+    font-family: var(--mono);
+    font-style: normal;
+    font-weight: 700;
+    letter-spacing: -0.04em;
   }
   .actions {
     display: flex;
@@ -227,31 +210,8 @@ const film = await videoPlayer("exuvia-overview", "(max-width: 900px) 94vw, 52re
     text-decoration-color: var(--accent);
     text-decoration-thickness: 2px;
   }
-  .facts {
-    color: var(--muted);
-    font-size: 1rem;
-    margin-top: 1.4rem;
-  }
   .build { padding-block: clamp(3rem, 6vw, 5rem); }
   .build > a { color: var(--accent-hover); }
-  .specimen {
-    margin: 0;
-  }
-  .specimen figcaption {
-    margin-top: 1rem;
-    padding-top: 0.75rem;
-    border-top: var(--border);
-    color: var(--muted);
-    line-height: 1.4;
-  }
-  .specimen dfn {
-    color: var(--accent);
-    font-family: var(--mono);
-    font-size: 1.25rem;
-    font-style: normal;
-    font-weight: 700;
-    letter-spacing: -0.04em;
-  }
 
   /* ---- film --------------------------------------------------------------- */
   .film {
@@ -293,14 +253,5 @@ const film = await videoPlayer("exuvia-overview", "(max-width: 900px) 94vw, 52re
     margin-top: 1.1rem;
     font-size: var(--step-1);
     line-height: 1.4;
-  }
-
-  @media (max-width: 900px) {
-    .hero-top {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .specimen {
-      max-width: 28rem;
-    }
   }
 </style>

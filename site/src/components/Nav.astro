@@ -12,7 +12,8 @@ const { current } = Astro.props;
 // On a page with the sea behind it (src/components/Sea.astro) the bar is the
 // top of the water: blue glass at the surface that darkens on the way down,
 // with a gauge that reads how deep the page has been scrolled. Anywhere else
-// it is the plain dark bar, and the gauge is not shown.
+// it is the plain dark bar, and the gauge is not shown. The same goes for as
+// long as the page over the water (data-sky, the hero) is under the bar.
 ---
 
 <header class="nav">
@@ -66,7 +67,7 @@ const { current } = Astro.props;
     background: color-mix(in srgb, rgb(20 34 76 / 0.5), var(--bar) calc(var(--deep) * 100%));
     backdrop-filter: blur(10px) saturate(1.4);
   }
-  :global(body:has(.sea)) .nav {
+  :global(body:has(.sea):not(:has([data-sky]))) .nav {
     --deep: 0;
   }
   .bar {
@@ -109,6 +110,10 @@ const { current } = Astro.props;
   }
   :global(body:has(.sea)) .gauge {
     display: inline-flex;
+    transition: opacity 0.3s;
+  }
+  .nav[data-dry] .gauge {
+    opacity: 0;
   }
   .gauge path {
     fill: var(--running);
@@ -256,15 +261,20 @@ const { current } = Astro.props;
     const reading = bar.querySelector<HTMLElement>("[data-gauge] span")!;
     // The bottom of the page is 480 m down, about as deep as lobsters are found.
     const FLOOR = 480;
+    const sky = document.querySelector<HTMLElement>("[data-sky]");
     const smooth = (t: number) => t * t * (3 - 2 * t);
 
     let waiting = false;
     const follow = () => {
       waiting = false;
       const reach = Math.max(1, document.documentElement.scrollHeight - innerHeight);
-      const depth = Math.min(1, Math.max(0, scrollY / reach));
+      // The water starts where the hero ends, and the bar turns blue as it goes in.
+      const line = sky ? sky.offsetTop + sky.offsetHeight - bar.offsetHeight : 0;
+      const depth = Math.min(1, Math.max(0, (scrollY - line) / Math.max(1, reach - line)));
+      const wet = sky ? Math.min(1, Math.max(0, (scrollY - line) / 80 + 1)) : 1;
+      bar.toggleAttribute("data-dry", wet === 0);
       // The light goes at the same rate as the water's does.
-      bar.style.setProperty("--deep", smooth(Math.min(1, depth * 2.4)).toFixed(3));
+      bar.style.setProperty("--deep", (1 - wet * (1 - smooth(Math.min(1, depth * 2.4)))).toFixed(3));
       const metres = Math.round(depth * FLOOR);
       reading.textContent = metres <= 0 ? "surface" : metres >= FLOOR ? "sea floor" : `${metres} m`;
 
