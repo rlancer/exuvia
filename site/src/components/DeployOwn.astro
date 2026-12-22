@@ -1,5 +1,4 @@
 ---
-import { deployFiles } from "../lib/docs";
 import { codeFigure, getHighlighter } from "../lib/highlight";
 import { url } from "../lib/paths";
 import { GITHUB, SITE } from "../lib/project";
@@ -12,14 +11,9 @@ const name = `my-${id}`;
 const copy = `git clone --depth 1 ${GITHUB}
 cp -r exuvia/${repoPath} ${name}
 cd ${name}
-git init -b main
-printf '.exuvia/\\ndist/\\n.wrangler/\\n' > .gitignore`;
-const push = `gh repo create ${name} --public --source .
-gh secret set CLOUDFLARE_API_TOKEN
-gh secret set CLOUDFLARE_ACCOUNT_ID
-git add . && git commit -m "Deploy ${name}"
-git push -u origin main`;
-const prompt = `Deploy my own copy of the exuvia example ${GITHUB}/tree/main/${repoPath} for free with GitHub Actions and Cloudflare Workers. Follow ${SITE}/docs/deploy-free.md; the view to publish is ${view}. Name the project ${name}. Build it and check the view here first. Ask me before you create a repository or push, and have me set the Cloudflare secrets myself with gh secret set.`;
+git init -b main`;
+const setup = `uvx exuvia setup cloudflare --view ${view} --publish`;
+const prompt = `Deploy my own copy of the exuvia example ${GITHUB}/tree/main/${repoPath} for free with GitHub Actions and Cloudflare Workers. Follow ${SITE}/docs/deploy-free.md; write the files with \`uvx exuvia setup cloudflare --view ${view}\`. Name the project ${name}. Build it and check the view here first. Ask me before you create a repository or push, and have me set the Cloudflare secrets myself with gh secret set.`;
 ---
 <section id="deploy">
   <h2>Deploy your own for $0</h2>
@@ -37,12 +31,12 @@ const prompt = `Deploy my own copy of the exuvia example ${GITHUB}/tree/main/${r
       <h3>By hand</h3>
       <p>1. Copy the project.</p>
       <Fragment set:html={codeFigure(h, copy, "bash")} />
-      <p>2. Add these two files.</p>
-      {deployFiles(view, name).map(({ file, lang, text }) => (
-        <details><summary class="mono">{file}</summary><Fragment set:html={codeFigure(h, text, lang)} /></details>
-      ))}
-      <p>3. Create the repository, save the two secrets and push. The app's address is at the end of the deploy step's log.</p>
-      <Fragment set:html={codeFigure(h, push, "bash")} />
+      <p>
+        2. Publish it. This needs the <a href="https://cli.github.com" rel="noopener">GitHub CLI</a>. It shows what it
+        will push and asks first, then makes the repository, asks for your Cloudflare token and account ID, and pushes.
+      </p>
+      <Fragment set:html={codeFigure(h, setup, "bash")} />
+      <p>The app's address is at the end of the deploy step's log on GitHub.</p>
     </div>
   </div>
 </section>
@@ -53,8 +47,6 @@ const prompt = `Deploy my own copy of the exuvia example ${GITHUB}/tree/main/${r
   p { color: var(--muted); margin: 1rem 0; max-width: 62ch; }
   a:not(.btn) { color: var(--accent-hover); }
   .ways { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3rem; margin-top: 2rem; }
-  summary { cursor: pointer; padding: .4rem 0; font-size: 1.05rem; }
-  details { margin-bottom: .5rem; }
   .ways > div:first-child :global(pre) { white-space: pre-wrap; overflow-wrap: anywhere; }
   @media (max-width: 800px) { .ways { grid-template-columns: minmax(0, 1fr); } }
 </style>
