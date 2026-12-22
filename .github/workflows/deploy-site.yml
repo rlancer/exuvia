@@ -85,6 +85,14 @@ jobs:
           key: publish-view-${{ runner.os }}-${{ hashFiles('exuvia/view_publish.py') }}
           restore-keys: publish-view-${{ runner.os }}-
 
+      # The dots of the home page's hero, from the data the live apps published
+      # last. An app that changed shape, or a moment without the site, leaves
+      # the committed dots in place: fix tools/clouds.py then.
+      - name: Refresh the hero's dots
+        if: github.ref == 'refs/heads/main'
+        continue-on-error: true
+        run: uv run --script tools/clouds.py
+
       # SITE_URL makes the social-card and canonical URLs absolute. Previews
       # are built without it, so they never claim the production address.
       - name: Typecheck + build

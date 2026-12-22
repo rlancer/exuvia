@@ -111,7 +111,7 @@ export const WATER_PALETTE = swatches(WATER, [
   ["--accent-hover", "Light blue", "The accent when it is pointed at."],
 ]);
 
-/** The lobster's facets in shadow (components/PolyMolts.astro). */
+/** The lobster in ink, and its facets in shadow. */
 export const LOBSTER = { ink: APP["--running"], shade: "#1c2c5e" };
 
 /** Black or white, whichever reads on `hex`. */

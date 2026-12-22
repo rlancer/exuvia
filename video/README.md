@@ -246,14 +246,14 @@ George). A script in `help/` with a `lead` is a film: `audio.py` lays its lines 
 to end, and its `music` is the prompt for its own score. `--poster` also
 writes the video's poster for the site.
 
-The home page's loop is a clip of the same film. Its last second fades into
-its first:
+The film also has a silent loop, for wherever a moving picture of the globe is
+wanted. Its last second fades into its first:
 
 ```bash
 node tools/render.mjs --film climate-warming --clip loop
 ffmpeg -i out/help/climate-warming-loop.mp4 -filter_complex \
   "[0]split[a][b];[a]trim=1:15,setpts=PTS-STARTPTS[a];[b]trim=0:1,setpts=PTS-STARTPTS[b];[a][b]xfade=duration=1:offset=13,scale=1600:900" \
-  -an -c:v libx264 -preset veryslow -crf 27 -pix_fmt yuv420p -movflags +faststart ../site/src/assets/loops/climate-warming.mp4
+  -an -c:v libx264 -preset veryslow -crf 27 -pix_fmt yuv420p -movflags +faststart out/help/climate-warming-seamless.mp4
 ```
 
 ### Which machine records which
