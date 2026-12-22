@@ -64,6 +64,21 @@ def test_writes_the_files_and_says_what_is_left(tmp_path, monkeypatch, capsys) -
     assert snapshot(root) == before and "wrote" not in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(
+    "before, did, after",
+    [
+        (None, "wrote", b".exuvia/\n.env\ndist/\n.wrangler/\n"),
+        (b"a\r\n.env", "updated", b"a\r\n.env\r\n.exuvia/\r\ndist/\r\n.wrangler/\r\n"),
+    ],
+)
+def test_gitignore_line_endings_are_kept(tmp_path, before, did, after) -> None:
+    path = tmp_path / ".gitignore"
+    if before is not None:
+        path.write_bytes(before)
+    assert cf._ignore(path) == did and path.read_bytes() == after
+    assert cf._ignore(path) == "unchanged" and path.read_bytes() == after
+
+
 def test_never_overwrites_without_force(tmp_path, monkeypatch) -> None:
     root = project(tmp_path / "app", "board")
     (root / "wrangler.jsonc").write_text("{}", encoding="utf-8")
@@ -174,7 +189,7 @@ def test_publish_makes_the_repository_saves_the_secrets_and_pushes(tmp_path, mon
     files = pushed(github)
     assert ".github/workflows/deploy.yml" in files and "views/board/view.json" in files and ".env" not in files
     out = capsys.readouterr().out
-    assert "https://github.com/me/sales/actions" in out and "cf-token" not in out
+    assert "first deploy is starting: https://github.com/me/sales/actions" in out and "cf-token" not in out
 
     # Again: the repository and the secrets are there, and someone's unfinished work is not swept up.
     (root / "nodes" / "draft.py").write_text("x", encoding="utf-8")
@@ -184,6 +199,20 @@ def test_publish_makes_the_repository_saves_the_secrets_and_pushes(tmp_path, mon
     assert "nodes/draft.py" not in pushed(github)
     log = subprocess.run(["git", "-C", str(github / "repo.git"), "log", "--oneline", "main"], capture_output=True, text=True)
     assert len(log.stdout.splitlines()) == 2
+    out = capsys.readouterr().out
+    assert "deploy is starting" in out and "first" not in out
+
+    # With nothing to push no deploy starts, so it neither asks nor says that one is running.
+    monkeypatch.setattr("builtins.input", lambda prompt: pytest.fail("asked"))
+    run(monkeypatch, str(root), "--publish", "--yes", "--cron", "5 6 * * *")
+    out = capsys.readouterr().out
+    assert "Already published" in out and "gh workflow run deploy.yml -R github.com/me/sales --ref main" in out
+    assert "is starting" not in out and "will push" not in out
+
+    # A secret that has gone missing is saved again all the same.
+    (github / "secrets/CLOUDFLARE_API_TOKEN").unlink()
+    run(monkeypatch, str(root), "--publish", "--yes", "--cron", "5 6 * * *")
+    assert (github / "secrets/CLOUDFLARE_API_TOKEN").read_text() == "cf-token"
 
 
 def test_publish_does_nothing_without_a_yes(tmp_path, monkeypatch, github) -> None:

@@ -73,6 +73,9 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+          cache-dependency-glob: |
+            **/pyproject.toml
+            **/wrangler.jsonc
 
       - name: Run the pipeline and build the app
         run: |
@@ -197,15 +200,18 @@ def _env_names(root: Path) -> list[str]:
     return [n for n in names if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", n)]
 
 
-def _ignore(path: Path) -> bool:
-    """Add what a deploy leaves behind to .gitignore, keeping what is there. True when it changed."""
-    text = path.read_text(encoding="utf-8") if path.exists() else ""
+def _ignore(path: Path) -> str:
+    """Add what a deploy leaves behind to .gitignore, keeping what is there and its line endings. Says what it did."""
+    there = path.exists()
+    text = path.read_bytes().decode("utf-8") if there else ""
+    eol = "\r\n" if "\r\n" in text else "\n"
     have = {line.strip().strip("/") for line in text.splitlines()}
     missing = [line for line in IGNORED if line.strip("/") not in have]
-    if missing:
-        path.write_text(text + ("\n" if text and not text.endswith("\n") else "") + "\n".join(missing) + "\n",
-                        encoding="utf-8")
-    return bool(missing)
+    if not missing:
+        return "unchanged"
+    text += eol if text and not text.endswith("\n") else ""
+    path.write_bytes((text + "".join(line + eol for line in missing)).encode("utf-8"))
+    return "updated" if there else "wrote"
 
 
 # What a first push should not carry: these are asked about by name, not ignored in silence.
@@ -244,7 +250,9 @@ def _changes(repo: Path) -> list[str]:
 class _Publish:
     """The steps after the files: look at everything first, then ask, then act."""
 
-    def __init__(self, args: argparse.Namespace, repo: Path, *, is_repo: bool, origin: str, branch: str, name: str) -> None:
+    def __init__(self, args: argparse.Namespace, repo: Path, *, is_repo: bool, origin: str, branch: str, name: str,
+                 flow: str) -> None:
+        self.flow = flow
         self.repo, self.is_repo, self.branch = repo, is_repo, branch
         for tool, where in (("git", "https://git-scm.com"), ("gh", "https://cli.github.com")):
             if not shutil.which(tool):
@@ -292,6 +300,16 @@ class _Publish:
             if risky:
                 raise _stop(f"{', '.join(risky)} would go to GitHub and may hold a secret: add it to .gitignore "
                             "(and `git rm --cached` it if it is committed), then run this again. Nothing was published")
+        # Empty when origin has no such branch yet: a first push that never got through.
+        ahead = _git(self.repo, "rev-list", "--count", f"origin/{self.branch}..HEAD") if self.slug else ""
+        if not files and ahead == "0":
+            # Nothing to push starts no deploy, so don't ask, and don't say one is running.
+            for name in self.missing:
+                self._secret(name)
+            print(f"\nAlready published: {self.slug} has everything, so there is nothing to push and no deploy started.\n"
+                  f"To deploy again now: gh workflow run {self.flow} -R {self.slug} --ref {self.branch}")
+            return
+        first = not self.slug
         if self.slug:
             print(f"\nThis will push {self.branch} to {self.slug} ({self.visibility}).")
         else:
@@ -301,7 +319,6 @@ class _Publish:
             print(f"  {p}")
         if len(files) > 15:
             print(f"  ... and {len(files) - 15} more")
-        ahead = _git(self.repo, "rev-list", "--count", f"origin/{self.branch}..HEAD") if self.slug else ""
         if ahead not in ("", "0"):
             print(f"Commits you have not pushed yet go too: {ahead}.")
         print(f"The push deploys {view} as a public app.")
@@ -320,7 +337,7 @@ class _Publish:
             self._secret(name)
         _run(["git", "push", "-u", "origin", self.branch], self.repo,
              hint="If it says the token has no `workflow` scope: `gh auth refresh -s workflow`.")
-        print(f"\nPushed. The first deploy is running: https://{self.slug}/actions\n"
+        print(f"\nPushed. The {'first ' if first else ''}deploy is starting: https://{self.slug}/actions\n"
               "The app's address is at the end of its deploy step's log.")
 
     def _secret(self, name: str) -> None:
@@ -378,7 +395,10 @@ def cmd_cloudflare(args: argparse.Namespace) -> None:
 
     if not args.publish and (args.repo or args.public_repo or args.yes):
         raise _stop("--repo, --public-repo and --yes go with --publish")
-    publish = _Publish(args, repo, is_repo=bool(top), origin=origin, branch=branch, name=name) if args.publish else None
+    publish = (
+        _Publish(args, repo, is_repo=bool(top), origin=origin, branch=branch, name=name, flow=flow.name)
+        if args.publish else None
+    )
 
     for path, text in files.items():
         fresh = not path.exists() or path in differ
@@ -387,7 +407,7 @@ def cmd_cloudflare(args: argparse.Namespace) -> None:
             path.write_text(text, encoding="utf-8", newline="\n")
         print(f"{'wrote' if fresh else 'unchanged'}  {path.relative_to(repo).as_posix()}")
     ignore = root / ".gitignore"
-    print(f"{'updated' if _ignore(ignore) else 'unchanged'}  {ignore.relative_to(repo).as_posix()}")
+    print(f"{_ignore(ignore)}  {ignore.relative_to(repo).as_posix()}")
 
     reads = _reads(project, view)
     data = f" ({', '.join(reads)})" if reads else ""

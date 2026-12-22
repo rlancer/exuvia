@@ -3682,6 +3682,9 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+          cache-dependency-glob: |
+            **/pyproject.toml
+            **/wrangler.jsonc
 
       - name: Run the pipeline and build the app
         run: |
