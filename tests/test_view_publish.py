@@ -502,6 +502,34 @@ def test_a_card_cannot_name_a_file_outside_the_view(tmp_path):
     assert not (tmp_path / "out").exists()
 
 
+def test_data_only_keeps_what_the_bundle_was_published_with(tmp_path):
+    """Its JS was built for these: a refresh that said nothing of them turned the
+    floating pill back on, and a page that asks its origin into one that does not."""
+    proj = _make_sample_project(tmp_path / "proj")
+    _run_project(proj)
+    out = tmp_path / "out"
+    kept = ("chrome", "queryMode", "origin", "duckdb")
+
+    def published(**kw):
+        publish_view(proj, "demo", out, **kw)
+        manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+        return {k: manifest.get(k) for k in kept}
+
+    first = published(
+        chrome="none", query_mode="hybrid", origin_url="https://hub.example.com", duckdb_url="https://cdn.example.com/duckdb.mjs",
+    )
+    assert first == {
+        "chrome": "none", "queryMode": "hybrid", "origin": {"url": "https://hub.example.com", "view": "demo"},
+        "duckdb": {"bundleUrl": "https://cdn.example.com/duckdb.mjs"},
+    }
+    assert published(data_only=True) == first
+    assert published(data_only=True, chrome="minimal", origin_url="https://b.example.com") == {
+        **first, "chrome": "minimal", "origin": {"url": "https://b.example.com", "view": "demo"},
+    }
+    # A full publish starts afresh.
+    assert published()["chrome"] == "minimal"
+
+
 def test_data_only_keeps_the_address_and_brings_the_card_up_to_date(tmp_path):
     from tests.test_view_assets import png
 

@@ -741,8 +741,8 @@ def main() -> None:
         help="export every historical parameter combination stored for the view's read nodes",
     )
     p.add_argument(
-        "--chrome", choices=["minimal", "none"], default="minimal",
-        help="minimal floating theme/parameter pill (default) or none",
+        "--chrome", choices=["minimal", "none"],
+        help="minimal floating theme/parameter pill (default) or none. --data-only keeps the one published before",
     )
     p.add_argument("--precompress", action="store_true", default=None, help="write .br and .gz sidecars")
     p.add_argument("--no-precompress", dest="precompress", action="store_false", help="skip .br and .gz sidecars")

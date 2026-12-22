@@ -983,12 +983,13 @@ def _public_address(url: str) -> str:
     return f"{parts.scheme}://{parts.netloc}{path}/"
 
 
-def _published_address(manifest_path: Path) -> str | None:
-    """The ``--public-url`` the bundle there was last published with."""
+def _published_manifest(manifest_path: Path) -> dict[str, Any]:
+    """The manifest of the bundle that is there; empty when none can be read."""
     try:
-        return json.loads(manifest_path.read_text(encoding="utf-8")).get("publicUrl")
-    except (OSError, ValueError, AttributeError):
-        return None
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return manifest if isinstance(manifest, dict) else {}
 
 
 def _read_card(project: Project, view: View) -> tuple[bytes, dict[str, Any]] | None:
@@ -1215,21 +1216,22 @@ def publish_view(
     params: dict[str, Any] | None = None,
     param_sets: list[dict[str, Any]] | None = None,
     all_params: bool = False,
-    chrome: str = "minimal",
+    chrome: str | None = None,
     precompress: bool | None = None,
 ) -> dict[str, Any]:
     """Publish ``view_name`` from ``project_or_ws`` into ``out_dir``.
 
     Returns a summary dict with output paths, bundle/data byte sizes,
     detected query mode, and warnings. ``public_url`` is the address the
-    bundle will be served at; a ``data_only`` refresh without one keeps the
-    address of the publish it refreshes.
+    bundle will be served at. ``chrome`` is ``minimal`` unless given. A
+    ``data_only`` refresh keeps the addresses, query mode and chrome of the
+    publish it refreshes where none are given: its JS was built for them.
     """
     if query_mode not in ("auto", "static", "duckdb-wasm", "origin", "hybrid"):
         raise PublishViewError(f"Unknown query_mode {query_mode!r}: choose auto, static, duckdb-wasm, origin or hybrid.")
     if table_format not in ("auto", "columnar", "arrow"):
         raise PublishViewError(f"Unknown format {table_format!r}: choose auto, columnar or arrow.")
-    if chrome not in ("minimal", "none"):
+    if chrome not in (None, "minimal", "none"):
         raise PublishViewError(f"Unknown chrome {chrome!r}: choose minimal or none.")
 
     ws = project_or_ws if isinstance(project_or_ws, Workspace) else Workspace(Path(project_or_ws).resolve())
@@ -1250,8 +1252,15 @@ def publish_view(
     manifest_path = dist_dir / "manifest.json"
     if public_url:
         public_url = _public_address(public_url)
-    elif data_only:
-        public_url = _published_address(manifest_path)
+    if data_only:
+        before = _published_manifest(manifest_path)
+        public_url = public_url or before.get("publicUrl")
+        origin_url = origin_url or (before.get("origin") or {}).get("url")
+        duckdb_url = duckdb_url or (before.get("duckdb") or {}).get("bundleUrl")
+        chrome = chrome or before.get("chrome")
+        if query_mode == "auto":
+            query_mode = before.get("queryMode") or "auto"
+    chrome = chrome or "minimal"
     card = _read_card(ws.project, view)  # before anything is written: a card that is not there stops the publish
     dist_dir.mkdir(parents=True, exist_ok=True)
     data_dir.mkdir(parents=True, exist_ok=True)

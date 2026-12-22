@@ -1932,7 +1932,9 @@ configuration and what the free tiers leave out are in
 - **Data-only refresh (`--data-only`)**: when only node outputs changed and the
   view's React/CSS files did not, pass `--data-only` to regenerate only the
   content-addressed data artifacts, `manifest.json` and the page's title and
-  [card](#the-card-a-link-shows) without re-running esbuild.
+  [card](#the-card-a-link-shows) without re-running esbuild. It keeps the
+  addresses, query mode and `--chrome` of the publish it refreshes, unless you
+  give others.
 - **Automatic post-run publish (`view.json`)**: set
   `"publish": {"out": "/path/to/dist"}` in `views/<name>/view.json` to have a
   hub or scheduled run automatically trigger a `--data-only` refresh whenever
