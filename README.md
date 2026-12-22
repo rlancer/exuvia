@@ -3678,13 +3678,6 @@ jobs:
         run: |
           uvx exuvia run .
           uvx exuvia publish-view . my_view --out dist --no-precompress
-          cat <<'EOF' > dist/_headers
-          /assets/*
-            Cache-Control: public, max-age=31536000, immutable
-
-          /data/*
-            Cache-Control: public, max-age=31536000, immutable
-          EOF
 
       - name: Deploy to Cloudflare
         env:
@@ -3693,11 +3686,13 @@ jobs:
         run: npx --yes wrangler@4 deploy
 ```
 
-`--no-precompress` leaves compression to Cloudflare. The `_headers` file lets
-browsers keep the JavaScript and data files for a year: their names change
-with their contents. `index.html` and `manifest.json` keep Cloudflare's
-default (`max-age=0, must-revalidate`), so visitors get each refresh as soon
-as it is deployed.
+`--no-precompress` leaves compression to Cloudflare. So is caching: with its
+default (`max-age=0, must-revalidate`) a browser keeps every file and asks
+whether it has changed, so visitors get each refresh as soon as it is
+deployed and download only what is new. Don't add a `_headers` file that
+caches `/assets/*` or `/data/*` for longer: Cloudflare puts those headers on
+a 404 too, and a browser that asks for a file moments before it is there
+keeps the 404 as long.
 
 **3. Add the two secrets.** In Cloudflare, open **Workers & Pages** once, so
 the account has a `workers.dev` subdomain, and make an API token with
@@ -3762,8 +3757,7 @@ chat: tell me where to make it, and have me run `gh secret set` myself.
 
 To mount the published view under a subpath of an existing static site (for
 example `https://example.com/demos/my-app/`), publish into
-`<site-dist>/demos/my-app` after the site builds and prefix the `_headers`
-rules with `/demos/my-app/assets/*` and `/demos/my-app/data/*`. All asset URLs
+`<site-dist>/demos/my-app` after the site builds. All asset URLs
 emitted by `publish-view` are relative (`./assets/...`, `./data/...`), so the
 bundle works at any subpath as long as the directory has a trailing slash
 (`html_handling: "auto-trailing-slash"`).
