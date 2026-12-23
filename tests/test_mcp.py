@@ -338,7 +338,7 @@ def test_a_hub_url_relays_to_every_project(hub_served):
     assert hint["list_projects"] and hint["get_group"] and hint["read_node"] and hint["guide"]
     assert not hint["create_project"] and not hint["delete_group"] and not hint["write_node"]
     assert "project" not in tools["docs"].input_schema["properties"]  # about exuvia, not a project
-    assert not seen["docs"].is_error and text(seen["docs"]).startswith("### Kerberos")
+    assert not seen["docs"].is_error and text(seen["docs"]).startswith("## Kerberos")
     assert "no projects yet" in seen["instructions"]
     assert json.loads(seen["empty"])["projects"] == []
 

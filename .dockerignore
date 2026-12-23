@@ -9,3 +9,4 @@ tests
 examples
 .pytest_cache
 deploy
+docs/design

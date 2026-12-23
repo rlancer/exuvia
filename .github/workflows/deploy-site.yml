@@ -9,10 +9,10 @@ name: Deploy exuvia site
 #              on workers.dev (in the job summary) that takes no production
 #              traffic. It needs the Worker to exist, i.e. one deploy from
 #              main first.
-# The docs pages are generated from README.md, so the README is a build
-# input: the build fails when a README section has no page mapping
-# (site/src/lib/docs.ts), and when agent/ (the agent files the README's
-# prompts fetch from GitHub) differs from what the README makes. This job is the site's typecheck + build check as well as its deploy.
+# The docs pages are generated from docs/*.md, so docs/ is a build
+# input: the build fails when a file in docs/ has no page mapping
+# (site/src/lib/docs.ts), and when agent/ (the agent files the docs'
+# prompts fetch from GitHub) differs from what the docs make. This job is the site's typecheck + build check as well as its deploy.
 #
 # Secrets (environments `production` and `development`):
 #   CLOUDFLARE_ACCOUNT_ID  the account that owns both zones
@@ -24,6 +24,7 @@ on:
   push:
     paths:
       - site/**
+      - docs/*.md
       - README.md
       - agent/**
       - examples/climate_warming/**

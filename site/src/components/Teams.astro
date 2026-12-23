@@ -7,6 +7,7 @@ import dataKeys from "../assets/shots/data-keys.png";
 import hub from "../assets/shots/hub.png";
 import { codeFigure, getHighlighter } from "../lib/highlight";
 import { url } from "../lib/paths";
+import Compare from "./Compare.astro";
 import Shot from "./Shot.astro";
 
 const h = await getHighlighter();
@@ -17,6 +18,17 @@ echo "EXUVIA_API_TOKEN=$(openssl rand -hex 16)" > .env
 docker compose up -d --wait --pull always`,
   "bash",
 );
+
+/** What becomes of each part of an app that runs as a service of its own. */
+const moves = [
+  ["The code that loads its data", "A node: a Python function or a SQL file. It runs on a schedule, and its output is kept as Parquet."],
+  ["The cache", "Nothing to keep. The output is on disk or in your bucket, and a view asks for the rows it shows."],
+  ["The pages", "A view, written in React. Give your coding agent the old code and have it write the view over MCP."],
+  ["The Dockerfile", "Nothing. The hub is the one service, and a view can have an address of its own on it."],
+  ["The login and the list of users", "The Share dialog: people and groups who can view or edit, and links that expire."],
+  ["The passwords it needs", "Secrets of the project, or of its group when several apps use the same ones."],
+  ["The repository", "The project’s history: every save with its author, a diff and a way back. The hub can copy it to git."],
+];
 
 const run = [
   ["Sign-in you already have", "Okta, Entra, Google, Keycloak or Auth0 over OIDC, or the headers of the SSO proxy in front of the hub.", "/docs/deploying/#schedules-auth-and-settings"],
@@ -47,6 +59,21 @@ const run = [
       slot="620px"
       alt="The hub's home page for one person: the project they worked on last, then Customer churn, Credit risk and Markets, each with its node count, its owner and who can open it."
     />
+  </div>
+</section>
+
+<section id="move">
+  <div class="wrap">
+    <h2>Move an app you already run</h2>
+    <p>
+      Most internal data apps are the same few parts: something that loads data, a cache, some pages, a Dockerfile and
+      a list of who may come in. On a hub most of them go away.
+    </p>
+    <Compare label="Where each part of an app goes on a hub" columns={["On a hub"]} rows={moves} />
+    <p>
+      A view reads and never writes. An app that changes a database, or isn’t Python underneath, stays a service, and can
+      read a hub’s outputs over the Data API.
+    </p>
   </div>
 </section>
 
