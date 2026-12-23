@@ -72,6 +72,26 @@ class CascadeReq(BaseModel):
     wait: float | None = None
 
 
+class RetractReq(BaseModel):
+    keys: list[dict[str, Any]]
+    upsert_parquet_b64: str | None = None
+    params: dict[str, Any] | None = None
+    note: str | None = None
+    cascade: bool = True
+
+
+class PushBatchCreateReq(BaseModel):
+    nodes: list[str]
+    params: dict[str, Any] | None = None
+    note: str | None = None
+    idempotency_key: str | None = None
+
+
+class PushBatchCommitReq(BaseModel):
+    cascade: bool = True
+    wait: float | None = None
+
+
 class BackfillReq(BaseModel):
     param: str
     values: list[Any] | None = None
@@ -183,6 +203,16 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         ctx.ws.store.set_node_state(name, body.state, updated_by=auth.current_id())
         return node_state(name, ctx)
 
+    def _require_push_nodes(request: Request, nodes: list[str]) -> None:
+        allowed = getattr(request.state, "publisher_nodes", None)
+        if allowed is None:
+            return
+        denied = [n for n in nodes if n not in allowed]
+        if denied:
+            raise HTTPException(
+                403, f"you do not have permission to push to node(s): {', '.join(denied)}"
+            )
+
     @r.post("/nodes/{name}/push")
     async def push_node(
         name: str,
@@ -191,17 +221,15 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         params: str | None = None,
         note: str | None = None,
         cascade: bool = True,
+        retract: str | None = None,
         ctx: Ctx = Depends(get_ctx),
     ) -> dict[str, Any]:
         """Upload a push node's output (pushing.py): the body is a parquet
         file or a JSON value, ``params`` a JSON object of run parameters,
-        ``note`` a line for the run's log. Recorded as a run triggered
-        ``push``; new output cascades downstream, unless ``cascade=false``:
-        then nothing downstream runs until ``POST /api/cascade`` names this
-        node with the others pushed alongside it. ``cascade`` in the answer
-        lists the nodes downstream it started, ``up_to_date`` and
-        ``already_running`` those it left alone, as ``POST /api/cascade``."""
+        ``note`` a line for the run's log, and optional ``retract`` a JSON
+        array of ``{partition_col, key_col}`` objects on a keyed merge node."""
         ws = ctx.ws
+        _require_push_nodes(request, [name])
         _need(ws, name)
         # A page on another site can POST a form or a no-cors fetch here
         # without asking first; only those can't send another content type.
@@ -221,6 +249,15 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
             raise HTTPException(400, "params must be a JSON object, e.g. {\"as_of\": \"2026-11-20\"}") from e
         if values is not None and not isinstance(values, dict):
             raise HTTPException(400, "params must be a JSON object, e.g. {\"as_of\": \"2026-11-20\"}")
+        retract_keys: list[dict[str, Any]] | None = None
+        if retract is not None:
+            try:
+                parsed_retract = json.loads(retract)
+            except ValueError as e:
+                raise HTTPException(400, f"retract must be a JSON list of key objects: {e}") from e
+            if not isinstance(parsed_retract, list):
+                raise HTTPException(400, "retract must be a JSON list of key objects")
+            retract_keys = parsed_retract
         limit = max_bytes()
         fd, tmp = tempfile.mkstemp(dir=ws.project.state_dir, prefix="push-", suffix=f".{fmt}")
         try:
@@ -235,7 +272,8 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
                 raise HTTPException(400, "nothing was sent: the body is the data to push")
             try:
                 run = await ws.push(
-                    name, Path(tmp), fmt, params=values, note=(note or "")[:500] or None, cascade=cascade
+                    name, Path(tmp), fmt, params=values, note=(note or "")[:500] or None,
+                    cascade=cascade, retract=retract_keys,
                 )
             except KeyError as e:
                 raise HTTPException(404, str(e.args[0])) from e
@@ -247,13 +285,203 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         if run.get("status") != "success":
             raise HTTPException(422, f"the pushed data could not be read: {run.get('error')} (run {run.get('id')})")
         run.pop("log", None)
+        receipt = run.get("receipt")
         return {
-            "ok": True, "run": run, "cascade": run.pop("cascade", []),
+            "ok": True, "run": run, "receipt": receipt, "cascade": run.pop("cascade", []),
             "up_to_date": run.pop("up_to_date", []), "already_running": run.pop("already_running", {}),
         }
 
+    @r.post("/nodes/{name}/retract")
+    async def retract_node(
+        name: str,
+        body: RetractReq,
+        request: Request,
+        ctx: Ctx = Depends(get_ctx),
+    ) -> dict[str, Any]:
+        """Explicitly retract keyed rows (optionally combined with a Parquet
+        upsert) on a keyed ``merge=True`` push node (#741)."""
+        import base64
+
+        ws = ctx.ws
+        _require_push_nodes(request, [name])
+        _need(ws, name)
+        tmp: str | None = None
+        try:
+            data_path: Path | None = None
+            fmt: str | None = None
+            if body.upsert_parquet_b64 is not None:
+                try:
+                    raw = base64.b64decode(body.upsert_parquet_b64, validate=True)
+                except ValueError as e:
+                    raise HTTPException(400, f"invalid base64 upsert_parquet_b64: {e}") from e
+                if len(raw) > max_bytes():
+                    raise HTTPException(413, f"the upload is over {max_bytes() // (1024 * 1024)} MB (EXUVIA_PUSH_MAX_MB)")
+                fd, tmp = tempfile.mkstemp(dir=ws.project.state_dir, prefix="push-retract-", suffix=".parquet")
+                with os.fdopen(fd, "wb") as f:
+                    f.write(raw)
+                data_path, fmt = Path(tmp), "parquet"
+            try:
+                run = await ws.push(
+                    name, data_path, fmt, params=body.params,
+                    note=(body.note or "")[:500] or None,
+                    cascade=body.cascade, retract=body.keys,
+                )
+            except KeyError as e:
+                raise HTTPException(404, str(e.args[0])) from e
+            except ValueError as e:
+                raise HTTPException(400, str(e)) from e
+        finally:
+            if tmp is not None:
+                with suppress(OSError):
+                    os.unlink(tmp)
+        if run.get("status") != "success":
+            raise HTTPException(422, f"retraction failed: {run.get('error')} (run {run.get('id')})")
+        run.pop("log", None)
+        receipt = run.get("receipt")
+        return {
+            "ok": True, "run": run, "receipt": receipt, "cascade": run.pop("cascade", []),
+            "up_to_date": run.pop("up_to_date", []), "already_running": run.pop("already_running", {}),
+        }
+
+    @r.post("/push-batches", status_code=201)
+    def push_batch_create(
+        body: PushBatchCreateReq,
+        request: Request,
+        ctx: Ctx = Depends(get_ctx),
+    ) -> dict[str, Any]:
+        """Start an opt-in atomic multi-node push batch (#743), validating all
+        targets and publisher permissions before staging any upload."""
+        ws = ctx.ws
+        nodes = list(dict.fromkeys(body.nodes))
+        if not nodes:
+            raise HTTPException(400, "name at least one push node for the batch")
+        _require_push_nodes(request, nodes)
+        for n in nodes:
+            _need(ws, n)
+        try:
+            return ws.create_push_batch(
+                nodes,
+                params=body.params,
+                note=(body.note or "")[:500] or None,
+                idempotency_key=body.idempotency_key,
+            )
+        except KeyError as e:
+            raise HTTPException(404, str(e.args[0])) from e
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @r.post("/push-batches/{batch_id}/nodes/{name}")
+    async def push_batch_stage(
+        batch_id: str,
+        name: str,
+        request: Request,
+        format: str | None = None,
+        retract: str | None = None,
+        ctx: Ctx = Depends(get_ctx),
+    ) -> dict[str, Any]:
+        """Stage one node's upload into an open atomic push batch (#743)."""
+        from .keys import KeyViolation
+        from .partitioned import PartitionError
+        from .pushing import SchemaViolation, UnreadablePush
+
+        ws = ctx.ws
+        batch = ws.store.push_batch(batch_id)
+        if batch is None:
+            raise HTTPException(404, f"no push batch {batch_id}")
+        _require_push_nodes(request, list(dict.fromkeys([*batch["nodes"], name])))
+        _need(ws, name)
+        ct = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
+        if ct in ("", "text/plain", "application/x-www-form-urlencoded", "multipart/form-data"):
+            raise HTTPException(
+                415, "send the data with Content-Type: application/vnd.apache.parquet or application/json "
+                "(or application/octet-stream and ?format=parquet|json)",
+            )
+        try:
+            fmt = format_of(format, request.headers.get("content-type"))
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        retract_keys: list[dict[str, Any]] | None = None
+        if retract is not None:
+            try:
+                parsed_retract = json.loads(retract)
+            except ValueError as e:
+                raise HTTPException(400, f"retract must be a JSON list of key objects: {e}") from e
+            if not isinstance(parsed_retract, list):
+                raise HTTPException(400, "retract must be a JSON list of key objects")
+            retract_keys = parsed_retract
+        limit = max_bytes()
+        fd, tmp = tempfile.mkstemp(dir=ws.project.state_dir, prefix="push-stage-", suffix=f".{fmt}")
+        try:
+            size = 0
+            with os.fdopen(fd, "wb") as f:
+                async for chunk in request.stream():
+                    size += len(chunk)
+                    if size > limit:
+                        raise HTTPException(413, f"the upload is over {limit // (1024 * 1024)} MB (EXUVIA_PUSH_MAX_MB)")
+                    f.write(chunk)
+            if not size:
+                raise HTTPException(400, "nothing was sent: the body is the data to stage")
+            try:
+                return await ws.stage_push_batch_node(batch_id, name, Path(tmp), fmt, retract=retract_keys)
+            except KeyError as e:
+                raise HTTPException(404, str(e.args[0])) from e
+            except RuntimeError as e:
+                raise HTTPException(409, str(e)) from e
+            except (UnreadablePush, SchemaViolation, PartitionError, KeyViolation) as e:
+                raise HTTPException(422, f"the staged data for {name} could not be accepted: {e}") from e
+            except ValueError as e:
+                raise HTTPException(400, str(e)) from e
+        finally:
+            with suppress(OSError):
+                os.unlink(tmp)
+
+    @r.post("/push-batches/{batch_id}/commit")
+    async def push_batch_commit(
+        batch_id: str,
+        body: PushBatchCommitReq,
+        request: Request,
+        ctx: Ctx = Depends(get_ctx),
+    ) -> dict[str, Any]:
+        """Atomically publish every staged node in ``batch_id`` together (#743)."""
+        from .keys import KeyViolation
+        from .partitioned import PartitionError
+        from .pushing import SchemaViolation
+
+        ws = ctx.ws
+        batch = ws.store.push_batch(batch_id)
+        if batch is None:
+            raise HTTPException(404, f"no push batch {batch_id}")
+        _require_push_nodes(request, list(batch["nodes"]))
+        try:
+            return await ws.commit_push_batch(batch_id, cascade=body.cascade)
+        except KeyError as e:
+            raise HTTPException(404, str(e.args[0])) from e
+        except RuntimeError as e:
+            raise HTTPException(409, str(e)) from e
+        except (PartitionError, KeyViolation, SchemaViolation) as e:
+            raise HTTPException(422, f"batch commit failed: {e}") from e
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @r.delete("/push-batches/{batch_id}")
+    def push_batch_abort(
+        batch_id: str,
+        request: Request,
+        ctx: Ctx = Depends(get_ctx),
+    ) -> dict[str, Any]:
+        """Abort a staged push batch and clean up its temporary files (#743)."""
+        ws = ctx.ws
+        batch = ws.store.push_batch(batch_id)
+        if batch is None:
+            raise HTTPException(404, f"no push batch {batch_id}")
+        _require_push_nodes(request, list(batch["nodes"]))
+        try:
+            return ws.abort_push_batch(batch_id)
+        except KeyError as e:
+            raise HTTPException(404, str(e.args[0])) from e
+
     @r.post("/cascade")
-    async def cascade_from(body: CascadeReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+    async def cascade_from(body: CascadeReq, request: Request, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         """Run what is downstream of all of ``nodes`` at once, as their own
         new outputs would have: one cascade after several related pushes
         made with ``cascade=false``. ``cascade`` lists the nodes it started,
@@ -266,6 +494,7 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         nodes = list(dict.fromkeys(body.nodes))
         if not nodes:
             raise HTTPException(400, "name the nodes to cascade from")
+        _require_push_nodes(request, nodes)
         for n in nodes:
             _need(ws, n)
         params = resolve_params(ws, body.params)

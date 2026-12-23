@@ -39,6 +39,7 @@ from pydantic import BaseModel, Field
 from . import _STARTED, __version__, auth, dataapi, delegation, hosting, locks, mcp_http, presence, run_identity, serving
 from .activity import ActivityStore
 from .apphosts import AppStore, apps_config
+from .publishers import PublisherStore
 from .backup import Backup, BackupStore
 from .mirrors import Mirrors, enabled as mirrors_enabled
 from .datakeys import DataKeyStore
@@ -398,6 +399,18 @@ _READ_POSTS = re.compile(r"^/(query|views/[^/]+/query|timeline/[^/]+/query)(/exp
 # author made them live so whoever looks at the view sees current data.
 _VIEW_REFRESH = re.compile(r"^/views/[^/]+/refresh$")
 _TOOL_POST = re.compile(r"^/tools/([^/]+)$")
+_PUSH_POSTS = re.compile(r"^/(nodes/[^/]+/(push|retract)|cascade|push-batches(/[^/]+/(nodes/[^/]+|commit))?)$")
+_PUSH_DELETES = re.compile(r"^/push-batches/[^/]+$")
+
+
+def _is_push_request(request: Request) -> bool:
+    m = _PROJECT_API_REST.match(request.url.path)
+    rest = (m.group(1) or "/") if m else request.url.path
+    if request.method == "POST":
+        return bool(_PUSH_POSTS.match(rest))
+    if request.method == "DELETE":
+        return bool(_PUSH_DELETES.match(rest))
+    return False
 
 
 def _needed_role(request: Request) -> str:
@@ -443,6 +456,7 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
     hub.seal_group_env()
     hub.activity = ActivityStore(hub.groups.db, scope=hub.groups.scope)
     hub.data_keys = DataKeyStore(hub.groups.db, scope=hub.groups.scope)
+    hub.publishers = PublisherStore(hub.groups.db, scope=hub.groups.scope)
     # Views as apps at hostnames of their own (apphosts.py): the names, on
     # every hub, so a hub keeps them when EXUVIA_APPS_DOMAIN is unset a while.
     apps_cfg = apps_config()
@@ -547,6 +561,7 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
         app, hub.users, "hub", hub.sharing, run_identity_issuer=hub.run_identity,
         live_attempt_check=hub.verify_live_attempt,
         handoff_redeemer=hub.redeem_handoff,
+        publishers=hub.publishers,
     )
     app.state.hub = hub
     hub.app = app  # the hub's MCP calls its API in process (mcp_http.HubLocalBackend)
@@ -559,11 +574,35 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
         lambda p: hub.exists(p) and role_on(p) is not None,
     )
 
+    def _check_ctx_access(project: str, request: Request, need: str) -> set[str] | None:
+        if not PROJECT_ID.match(project) or not hub.exists(project):
+            raise HTTPException(404, f"no project {project}")
+        ident = auth.current()
+        # A scoped publisher token (method == "publisher") NEVER gets full project role.
+        if ident is not None and ident.method == "publisher":
+            if not _is_push_request(request):
+                raise HTTPException(403, f"this publisher token can only publish to approved push nodes of {project}")
+            allowed = hub.publishers.allowed_nodes(project, ident)
+            if not allowed:
+                raise HTTPException(403, f"this publisher token has no approved push nodes on project {project}")
+            return allowed
+        role = role_on(project)
+        if at_least(role, need):
+            return None
+        if _is_push_request(request) and hub.publishers is not None:
+            allowed = hub.publishers.allowed_nodes(project, ident)
+            if allowed:
+                if ident is not None and ident.uid:
+                    hub.publishers.touch_user_grant(project, ident.uid)
+                return allowed
+        raise HTTPException(403, denial(project, role, need))
+
     async def get_ctx(project: str, request: Request) -> Ctx:
         # The rules may need a database read: off the event loop (the thread
         # gets this request's context, so it sees who is signed in).
         need = _needed_role(request)
-        await asyncio.to_thread(require, project, need)
+        allowed_push = await asyncio.to_thread(_check_ctx_access, project, request, need)
+        request.state.publisher_nodes = allowed_push
         await asyncio.to_thread(note_use, project, need)
         return await hub.get(project)
 

@@ -167,14 +167,23 @@ class NodeOutputsMixin:
         )
         return new_path, artifact_id, rows
 
-    def _commit_partitions(
-        self, run_id: str, name: str, key: str, prev: dict[str, Any] | None, staged: str | None, full_refresh: bool
-    ) -> dict[str, Any]:
-        """Commit the rows a partitioned node's run returned (the Parquet file
-        ``staged``; None for none) on top of its current output ``prev``:
-        write the changed partitions' chunks, compact, upload, and record the
-        new version with the run. Returns the run's output fields. Raises
-        PartitionError for rows that can't be committed. Blocking."""
+    def _prepare_partitions(
+        self,
+        run_id: str | None,
+        name: str,
+        key: str,
+        prev: dict[str, Any] | None,
+        staged: str | None,
+        full_refresh: bool,
+        *,
+        retract: list[dict[str, Any]] | None = None,
+        log: Callable[[str], None] | None = None,
+    ) -> tuple[dict[str, Any], tuple[dict[str, tuple[str, int]], list[dict[str, Any]]] | None, dict[str, Any]]:
+        """Prepare a partitioned commit (compute merges/retractions, write and
+        upload new chunks) WITHOUT writing to the DB yet.
+
+        Returns ``(fields, manifest_or_none, stats)``. When ``manifest_or_none``
+        is None, nothing changed and no manifest version bump is needed."""
         node = self.graph.nodes[name]
         column = node.partition_by or ""
         was = prev.get("partition_by") if self.is_partitioned(prev) else None
@@ -187,37 +196,76 @@ class NodeOutputsMixin:
         parts, files = self.store.manifest(name, key, version)
         base = Manifest(column, parts, files, version)
         unique_key = json.dumps(node.key) if node.key else None
+        log_fn = log if log is not None else (
+            (lambda text: self.store.append_log(run_id, text)) if run_id else None
+        )
         with Writer(self.project.state_dir / "artifacts" / name, lambda p: self._rel(str(p)) or "", self._local_file) as w:
             done = commit(
                 base, staged, w, full_refresh=full_refresh, unique=node.key or None, on_duplicate=node.on_duplicate,
                 # The stored output was checked against this key when it was written.
                 verified=bool(version) and (prev or {}).get("unique_key") == unique_key,
                 merge=node.merge,
-                log=lambda text: self.store.append_log(run_id, text),
+                retract=retract,
+                log=log_fn,
             )
             if done is None:  # identical rows, or none: the output stays as it is
-                self.store.append_log(run_id, "exuvia: no partition changed\n")
-                return {
-                    "artifact_id": base.logical_id, "artifact_path": None, "kind": "table", "rows": base.rows,
-                    "schema": (prev or {}).get("schema") if version else [], "version": version or 0,
-                    "partition_by": column, "unique_key": unique_key,
-                }
+                if log_fn:
+                    log_fn("exuvia: no partition changed\n")
+                return (
+                    {
+                        "artifact_id": base.logical_id, "artifact_path": None, "kind": "table", "rows": base.rows,
+                        "schema": (prev or {}).get("schema") if version else [], "version": version or 0,
+                        "partition_by": column, "unique_key": unique_key,
+                    },
+                    None,
+                    {"retracted_rows": 0, "changed_partitions": [], "removed_partitions": [], "changed": False},
+                )
             m = done.manifest
             for rel in done.written:
                 self._upload(rel)
             changed = sort_values(v for v in set(m.partitions) | set(parts) if m.partitions.get(v) != parts.get(v))
             shown = ", ".join(changed[:5]) + (f" and {len(changed) - 5} more" if len(changed) > 5 else "")
-            self.store.append_log(
-                run_id, f"exuvia: {len(changed)} partition(s) written ({shown}); {len(m.files)} file(s), {m.rows} rows\n"
-            )
+            if log_fn:
+                log_fn(
+                    f"exuvia: {len(changed)} partition(s) written ({shown}); {len(m.files)} file(s), {m.rows} rows\n"
+                )
+            schema = w.schema([f["file"] for f in m.files]) or ((prev or {}).get("schema") if version else []) or []
             fields = {
                 "artifact_id": m.logical_id, "artifact_path": None, "kind": "table", "rows": m.rows,
-                "schema": w.schema([f["file"] for f in m.files]), "partition_by": column, "unique_key": unique_key,
+                "schema": schema, "partition_by": column, "unique_key": unique_key,
             }
-        fields["version"] = self.store.record_manifest(
-            name, key, (m.partitions, m.files), run_id,
-            **{k: v for k, v in fields.items() if k != "version"}, finished_at=time.time(),
+        stats = {
+            "retracted_rows": done.retracted_rows,
+            "changed_partitions": list(done.changed_partitions),
+            "removed_partitions": list(done.removed_partitions),
+            "changed": True,
+        }
+        return fields, (m.partitions, m.files), stats
+
+    def _commit_partitions(
+        self,
+        run_id: str,
+        name: str,
+        key: str,
+        prev: dict[str, Any] | None,
+        staged: str | None,
+        full_refresh: bool,
+        *,
+        retract: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Commit the rows a partitioned node's run returned (the Parquet file
+        ``staged``; None for none) on top of its current output ``prev``:
+        write the changed partitions' chunks, compact, upload, and record the
+        new version with the run. Returns the run's output fields. Raises
+        PartitionError for rows that can't be committed. Blocking."""
+        fields, manifest, _ = self._prepare_partitions(
+            run_id, name, key, prev, staged, full_refresh, retract=retract
         )
+        if manifest is not None:
+            fields["version"] = self.store.record_manifest(
+                name, key, manifest, run_id,
+                **{k: v for k, v in fields.items() if k != "version"}, finished_at=time.time(),
+            )
         return fields
 
     def _manifest_s3_key(self, rel: str) -> str | None:

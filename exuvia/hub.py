@@ -129,6 +129,8 @@ class Hub:
         # The names that open a view as an app at a hostname of its own
         # (apphosts.py; set by create_hub_app).
         self.apps: Any = None
+        # Scoped push publisher grants (publishers.py; set by create_hub_app).
+        self.publishers: Any = None
         # Every project's code backed up to a git repository (backup.py; set
         # by create_hub_app).
         self.backup: Any = None
@@ -1073,6 +1075,8 @@ class Hub:
                 self.data_keys.forget_project(project_id)
             if self.apps is not None:
                 self.apps.forget_project(project_id)
+            if self.publishers is not None:
+                self.publishers.forget_project(project_id)
             if self.backup is not None:
                 self.backup.deleted(project_id)
             if self.mirrors is not None:

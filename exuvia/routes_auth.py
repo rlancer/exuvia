@@ -84,6 +84,23 @@ _RENDER_GETS = re.compile(
     r"|^/api/(project|events|view-runtime/runtime\.js|views/[^/]+(/bundle|/packages|/data/[^/]+|/query)?|docs/.+)$"
 )
 _RENDER_POSTS = re.compile(r"^/api/views/[^/]+/(query|refresh)$")
+# What a scoped publisher token (exp_..., publishers.py) may reach on its one
+# project: push, retract, atomic push batches, and cascade from its approved nodes.
+_PUBLISHER_POSTS = re.compile(
+    r"^/p/([^/]+)/api/(nodes/[^/]+/(push|retract)|cascade|push-batches(/[^/]+/(nodes/[^/]+|commit))?)$"
+)
+_PUBLISHER_DELETES = re.compile(r"^/p/([^/]+)/api/push-batches/[^/]+$")
+
+
+def _publisher_scope(request: Request, project: str) -> bool:
+    path = request.url.path
+    if request.method == "POST":
+        m = _PUBLISHER_POSTS.match(path)
+        return bool(m and m.group(1) == project)
+    if request.method == "DELETE":
+        m = _PUBLISHER_DELETES.match(path)
+        return bool(m and m.group(1) == project)
+    return False
 
 
 def _shown_path(request: Request) -> str:
@@ -204,7 +221,8 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
                     render_passes: auth.RenderPasses | None = None,
                     run_identity_issuer: Any = None,
                     live_attempt_check: Callable[[dict[str, Any]], tuple[bool, str]] | None = None,
-                    handoff_redeemer: Callable[..., tuple[dict[str, Any] | None, str]] | None = None) -> None:
+                    handoff_redeemer: Callable[..., tuple[dict[str, Any] | None, str]] | None = None,
+                    publishers: Any = None) -> None:
     """CORS, who is signed in (EXUVIA_AUTH) and the optional shared-secret
     auth, for both app shapes. ``users`` is the user list each sign-in is
     recorded in (None when nobody signs in: EXUVIA_AUTH=token). ``command``
@@ -625,9 +643,45 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
                                       link=link, acting=acting(request, user.role))
                 with auth.signed_in(ident):
                     return await call_next(request)
+        # A scoped data publisher token (publishers.py, exp_...): permits only
+        # push/retract/batch/cascade on its approved project & push nodes.
+        from . import publishers as pub_mod
+
+        bearer = _bearer_token(request)
+        if bearer and pub_mod.looks_like_token(bearer):
+            grant = await asyncio.to_thread(publishers.by_token, bearer) if publishers is not None else None
+            if grant is None:
+                return JSONResponse(
+                    {
+                        "detail": (
+                            "Authorization: Bearer token was rejected: this exp_... publisher token "
+                            "is invalid or has been revoked"
+                        )
+                    },
+                    status_code=401,
+                )
+            if not _publisher_scope(request, grant.project):
+                return JSONResponse(
+                    {
+                        "detail": (
+                            f"this publisher token is scoped to pushing approved nodes of project "
+                            f"{grant.project} and cannot access {request.method} {path}"
+                        )
+                    },
+                    status_code=403,
+                )
+            ident = auth.Identity(
+                user=f"publisher:{grant.name}",
+                email=None,
+                method="publisher",
+                uid=None,
+                role="member",
+                publisher=grant.as_identity_dict(),
+            )
+            with auth.signed_in(ident):
+                return await call_next(request)
         # An agent token (users.py): signed in as the person who made it,
         # from anywhere, since MCP clients and scripts can't pass the proxy.
-        bearer = _bearer_token(request)
         if tokens and bearer and looks_like_token(bearer):
             owner = await asyncio.to_thread(users.by_token, bearer)
             if owner is not None:

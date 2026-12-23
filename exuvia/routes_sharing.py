@@ -60,6 +60,19 @@ class ApproveReq(BaseModel):
     role: str | None = None  # default: what was asked for
 
 
+class PublisherCreate(BaseModel):
+    kind: str = "token"  # "token" | "user"
+    name: str = ""
+    user: str | None = None  # user id for kind="user"
+    email: str | None = None  # email lookup for kind="user"
+    nodes: list[str]
+
+
+class PublisherPatch(BaseModel):
+    name: str | None = None
+    nodes: list[str] | None = None
+
+
 def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], store: Callable[[], Any]) -> None:
     """The routes that share a hub project (sharing.py): who it is shared
     with, general access, ownership, share links and access requests. Only
@@ -268,6 +281,127 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
         resp.set_cookie(LINK_COOKIE, token, max_age=max(max_age, 1), path="/" if host_app is not None else f"/p/{project}/",
                         httponly=True, samesite="lax", secure=request.url.scheme == "https")
         return resp
+
+    def _validate_push_nodes(project: str, nodes: list[str]) -> list[str]:
+        from .project import Project
+        from .publishers import clean_nodes
+
+        clean = clean_nodes(nodes)
+        graph = Project(hub.root / project).load()
+        for n in clean:
+            node = graph.nodes.get(n)
+            if node is None:
+                raise HTTPException(400, f"no node named {n} in project {project}")
+            if not node.push:
+                raise HTTPException(400, f"node {n} is not a push node (push=True is required)")
+        return clean
+
+    def _enrich_publisher(row: dict[str, Any]) -> dict[str, Any]:
+        out = dict(row)
+        uid = out.get("user_id")
+        if uid and hub.users is not None:
+            u = hub.users.get(uid)
+            if u is not None:
+                out["user_name"] = u.name
+                out["user_email"] = u.email
+        return out
+
+    @app.get("/api/projects/{project}/publishers")
+    def publishers_list(project: str, include_revoked: bool = False) -> dict[str, Any]:
+        """Scoped data publisher grants for push nodes in ``project`` (#740)."""
+        from .project import Project
+
+        role = require(project, "viewer")
+        manage = role == "owner"
+        graph = Project(hub.root / project).load()
+        push_nodes = sorted(n.name for n in graph.nodes.values() if n.push)
+        grants = (
+            [_enrich_publisher(r) for r in hub.publishers.list_for_project(project, include_revoked=include_revoked)]
+            if manage and hub.publishers is not None
+            else []
+        )
+        return {
+            "project": project,
+            "can_manage": manage,
+            "push_nodes": push_nodes,
+            "publishers": grants,
+        }
+
+    @app.post("/api/projects/{project}/publishers", status_code=201)
+    def publishers_create(project: str, body: PublisherCreate) -> dict[str, Any]:
+        """Grant revocable publishing permission for named push nodes (#740)."""
+        require(project, "owner")
+        if hub.publishers is None:
+            raise HTTPException(404, "publishers are not available on this hub")
+        try:
+            clean = _validate_push_nodes(project, body.nodes)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        kind = (body.kind or "token").strip().lower()
+        if kind == "token":
+            try:
+                row, secret = hub.publishers.create_token(
+                    project,
+                    body.name,
+                    clean,
+                    created_by=auth.current_id(),
+                    created_by_user=by(),
+                )
+            except ValueError as e:
+                raise HTTPException(400, str(e)) from e
+            return {**_enrich_publisher(row), "token": secret}
+        if kind == "user":
+            if hub.users is None:
+                raise HTTPException(400, "nobody signs in on this hub (see EXUVIA_AUTH), so use kind='token'")
+            u = None
+            if body.user:
+                u = hub.users.get(body.user)
+            elif body.email:
+                u = hub.users.by_email(body.email)
+            else:
+                raise HTTPException(400, "give user (user id) or email for kind='user'")
+            if u is None:
+                raise HTTPException(404, f"no user {body.user or body.email}")
+            try:
+                row = hub.publishers.create_user_grant(
+                    project,
+                    u.id,
+                    clean,
+                    name=body.name or u.name or u.email or "",
+                    created_by=auth.current_id(),
+                    created_by_user=by(),
+                )
+            except ValueError as e:
+                raise HTTPException(400, str(e)) from e
+            return _enrich_publisher(row)
+        raise HTTPException(400, "kind must be 'token' or 'user'")
+
+    @app.patch("/api/projects/{project}/publishers/{grant_id}")
+    def publishers_update(project: str, grant_id: str, body: PublisherPatch) -> dict[str, Any]:
+        """Update allowed push nodes or label for an active publisher grant."""
+        require(project, "owner")
+        if hub.publishers is None:
+            raise HTTPException(404, "publishers are not available on this hub")
+        clean = None
+        if body.nodes is not None:
+            try:
+                clean = _validate_push_nodes(project, body.nodes)
+            except ValueError as e:
+                raise HTTPException(400, str(e)) from e
+        row = hub.publishers.update(project, grant_id, nodes=clean, name=body.name)
+        if row is None:
+            raise HTTPException(404, f"no active publisher grant {grant_id}")
+        return _enrich_publisher(row)
+
+    @app.delete("/api/projects/{project}/publishers/{grant_id}")
+    def publishers_revoke(project: str, grant_id: str) -> dict[str, Any]:
+        """Revoke a publisher grant immediately."""
+        require(project, "owner")
+        if hub.publishers is None:
+            raise HTTPException(404, "publishers are not available on this hub")
+        if not hub.publishers.revoke(project, grant_id):
+            raise HTTPException(404, f"no active publisher grant {grant_id}")
+        return {"ok": True, "id": grant_id, "revoked": True}
 
 
 def _group_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], role_on: Callable[[str], str | None]) -> None:

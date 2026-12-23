@@ -60,6 +60,7 @@ def node(
     merge: bool = False,
     runs_on: str | None = None,
     publish: str | None = None,
+    schema: dict[str, str] | list[str] | None = None,
 ) -> Any:
     """Mark a function as a exuvia node.
 
@@ -126,8 +127,8 @@ def node(
             update or insert, by key, into the partitions they hold, instead
             of replacing them, and the stored rows they don't name stay. For
             sources that send part of a day at a time. A merge never removes
-            a row: a full refresh rebuilds the output from what the run
-            returns.
+            a row implicitly; use explicit retraction (``exuvia.retract`` or
+            ``retract=``) or a full refresh to withdraw rows.
         publish: ``"<destination>:<table>"``, e.g. ``"lake:options.ohlc"``:
             after each run that stores a new output, exuvia writes it to that
             table of a destination named in the project's or the server's
@@ -135,6 +136,8 @@ def node(
             only the partitions whose rows changed, each replacing the same
             partition in the table; any other node replaces the whole table.
             The credentials stay on the server: node code never sees them.
+        schema: optional declared table schema (``{column: type}`` or
+            ``[column, ...]``) validated on push uploads before committing.
 
     The decorator is a no-op at runtime; exuvia reads these keyword arguments
     from the source with ``ast`` so they must be literals.
@@ -158,17 +161,19 @@ def node(
             "merge": merge,
             "runs_on": runs_on,
             "publish": publish,
+            "schema": schema,
         }
         return f
 
     return wrap(fn) if fn is not None else wrap
 
 
-def push(url: str, node: str, value: Any, **kw: Any) -> dict[str, Any]:
+def push(url: str, node: str, value: Any = None, **kw: Any) -> dict[str, Any]:
     """Upload ``value`` as push node ``node``'s output to the exuvia at ``url``
     (``<hub>/p/<project>``, or an ``exuvia serve`` address). ``value`` is a
     DataFrame (pandas, polars or pyarrow), a path to a .parquet, .csv or
-    .json file, or a JSON-able value. Returns the run it recorded; see
+    .json file, or a JSON-able value (or ``None`` when ``retract=`` is given
+    on a keyed merge push node). Returns the run it recorded; see
     ``exuvia.pushing.push`` for the keyword arguments. ``cascade=False``
     leaves what is downstream alone: for several related nodes, use
     ``push_many``, which pushes them all and then cascades once."""
@@ -177,13 +182,23 @@ def push(url: str, node: str, value: Any, **kw: Any) -> dict[str, Any]:
     return _push(url, node, value, **kw)
 
 
+def retract(url: str, node: str, keys: Any, **kw: Any) -> dict[str, Any]:
+    """Explicitly retract keyed rows from a keyed merge push node (#741).
+    ``keys`` is a list of ``{partition_col: ..., key_col: ...}`` mappings, a
+    DataFrame, or a path to a JSON/CSV/Parquet file of keys to withdraw."""
+    from .pushing import retract as _retract
+
+    return _retract(url, node, keys, **kw)
+
+
 def push_many(url: str, values: dict[str, Any], **kw: Any) -> dict[str, Any]:
     """Upload several related push nodes' outputs (``{node: value}``) to the
     exuvia at ``url``, then cascade once from all of them, so nothing
-    downstream is built while some still hold the old data. Returns
-    ``{"runs": {node: run}, "cascade": [nodes started], "up_to_date":
-    [nodes downstream already fresh], "already_running": {node: id of the
-    run already going that brings it up to date}}``; see
+    downstream is built while some still hold the old data. Pass
+    ``atomic=True`` to stage every target and flip the visible snapshot in one
+    commit (#743). Returns ``{"runs": {node: run}, "cascade": [nodes started],
+    "up_to_date": [nodes downstream already fresh], "already_running": {node:
+    id of the run already going that brings it up to date}}``; see
     ``exuvia.pushing.push_many``."""
     from .pushing import push_many as _push_many
 

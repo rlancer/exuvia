@@ -78,7 +78,7 @@ from .packages import Packages, missing_package
 from .keys import KeyViolation
 from .locks import Lock
 from .partitioned import PartitionError, sort_values
-from .pushing import UnreadablePush, save_pushed
+from .pushing import SchemaViolation, UnreadablePush, save_pushed, validate_push_schema
 from .project import (
     Graph, Node, Project, _hash, _validate_cron, check_stage, clean_name,
     doc_links, doc_name, doc_path, doc_title, same_code,
@@ -176,6 +176,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         self.project_instance_id: str | None = None
         self._active_attempts_lock = threading.Lock()
         self._active_attempts: dict[str, dict[str, Any]] = {}
+        self._batch_locks: dict[str, asyncio.Lock] = {}
         # On a hub: told when the code or its tags change (backup.py's
         # note_saved; Hub.get sets it). Called from any thread.
         self.code_saved: Callable[[], None] | None = None
@@ -1328,20 +1329,23 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         return finals
 
     async def push(
-        self, name: str, data: Path, fmt: str, *, params: dict[str, Any] | None = None, note: str | None = None,
+        self,
+        name: str,
+        data: Path | None,
+        fmt: str | None,
+        *,
+        params: dict[str, Any] | None = None,
+        note: str | None = None,
         cascade: bool = True,
+        retract: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
-        """Record ``data`` (a ``parquet`` or ``json`` file, per ``fmt``) as
-        push node ``name``'s output, for one parameter set: one run,
-        triggered ``push``, whose new output cascades like a computed one.
-        Returns the run, with ``cascade``: the nodes downstream it started
-        (none when the output did not change), and as ``cascade_from``
-        gives them, ``up_to_date`` and ``already_running``.
-        ``cascade=False`` starts none, for a client pushing several related
-        nodes that then cascades once from all of them (``cascade_from``),
-        so nothing downstream is built from half-updated inputs. KeyError: no such node; ValueError: not a
-        push node, or parameters that don't resolve. Data that can't be read
-        is a failed run, as a node that raises is."""
+        """Record ``data`` (a ``parquet`` or ``json`` file, per ``fmt``) and/or
+        explicit key retractions ``retract`` (#741) as push node ``name``'s
+        output, for one parameter set: one run, triggered ``push``, whose new
+        output cascades like a computed one. Validates declared ``schema``
+        (#740), records a structured ``receipt`` on the run, and returns the
+        run with ``cascade``, ``up_to_date``, ``already_running``, and
+        ``receipt``."""
         self.graph = self.project.load()
         g = self.graph
         node = g.nodes.get(name)
@@ -1353,6 +1357,15 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             )
         if node.parse_error:
             raise ValueError(f"{name} has an error: {node.parse_error}")
+        if data is None and retract is None:
+            raise ValueError("nothing was sent: provide pushed data or retract keys")
+        if retract is not None:
+            if not (node.merge and node.partition_by and node.key):
+                raise ValueError(
+                    f"{name} does not support key retraction: declare partition_by, key, and merge=True on the push node"
+                )
+            if not isinstance(retract, list):
+                raise ValueError("retract must be a list of key objects")
         params = self.resolve_params(params)
         own, key = self.node_params(name, params)
         started_by, started_by_user = auth.current_id(), auth.current_uid()
@@ -1373,28 +1386,44 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             self._emit_run(run_id)
             by = f" by {started_by}" if started_by else ""
             said = f": {note}" if note else ""
-            self.store.append_log(run_id, f"exuvia: output pushed{by}{said}\n")
+            action = "keys retracted" if data is None else "output pushed"
+            self.store.append_log(run_id, f"exuvia: {action}{by}{said}\n")
             out_dir = self._staging(run_id) if node.partition_by else self.project.state_dir / "artifacts" / name
+            res: dict[str, Any] | None = None
+            if data is not None:
+                assert fmt is not None
+                try:
+                    res = await asyncio.to_thread(save_pushed, data, fmt, out_dir)
+                    if node.partition_by and res["kind"] not in ("table", "none"):
+                        raise PartitionError(f"{name} is partitioned by `{node.partition_by}`: push a table")
+                    validate_push_schema(name, node.schema, res["kind"], res.get("schema"))
+                except Exception as e:  # noqa: BLE001 - unreadable or schema-invalid data fails the run
+                    error = str(e) if isinstance(e, UnreadablePush) else f"{type(e).__name__}: {e}"
+                    self.store.append_log(run_id, f"exuvia: could not accept the pushed {fmt}: {error}\n")
+                    self._finish(run_id, name, key, status="failed", error=error)
+                    return self.store.run(run_id) or {}
+                except BaseException:  # the request went away: the run must not stay "running"
+                    self._finish(run_id, name, key, status="failed", error="the push was interrupted")
+                    raise
+            stats: dict[str, Any] = {
+                "retracted_rows": 0, "changed_partitions": [], "removed_partitions": [], "changed": True,
+            }
             try:
-                res = await asyncio.to_thread(save_pushed, data, fmt, out_dir)
-                if node.partition_by and res["kind"] not in ("table", "none"):
-                    raise PartitionError(f"{name} is partitioned by `{node.partition_by}`: push a table")
-            except Exception as e:  # noqa: BLE001 - unreadable data fails the run, as a node that raises does
-                error = str(e) if isinstance(e, UnreadablePush) else f"{type(e).__name__}: {e}"
-                self.store.append_log(run_id, f"exuvia: could not read the pushed {fmt}: {error}\n")
-                self._finish(run_id, name, key, status="failed", error=error)
-                return self.store.run(run_id) or {}
-            except BaseException:  # the request went away: the run must not stay "running"
-                self._finish(run_id, name, key, status="failed", error="the push was interrupted")
-                raise
-            try:
-                if res["kind"] == "table":
+                if res is not None and res["kind"] == "table":
                     self.store.append_log(run_id, f"exuvia: {res['rows']} rows, {len(res['schema'])} columns\n")
                 if node.partition_by:
-                    fields = await asyncio.to_thread(
-                        self._commit_partitions, run_id, name, key, prev, res.get("artifact_path"), False
+                    staged_path = res.get("artifact_path") if res is not None else None
+                    fields, manifest, stats = await asyncio.to_thread(
+                        self._prepare_partitions, run_id, name, key, prev, staged_path, False, retract=retract
                     )
+                    if manifest is not None:
+                        fields["version"] = await asyncio.to_thread(
+                            self.store.record_manifest,
+                            name, key, manifest, run_id,
+                            **{k: v for k, v in fields.items() if k != "version"}, finished_at=time.time(),
+                        )
                 else:
+                    assert res is not None
                     keyed = await asyncio.to_thread(self._enforce_key, run_id, name, res["kind"], res.get("artifact_path"))
                     if keyed:
                         res["artifact_path"], res["artifact_id"], res["rows"] = keyed
@@ -1404,7 +1433,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                         "artifact_id": res["artifact_id"], "artifact_path": rel,
                         "kind": res["kind"], "rows": res["rows"], "schema": res["schema"],
                     }
-            except (PartitionError, KeyViolation) as e:
+                    stats["changed"] = prev is None or prev["artifact_id"] != fields["artifact_id"]
+            except (PartitionError, KeyViolation, SchemaViolation) as e:
                 self.store.append_log(run_id, f"exuvia: {e}\n")
                 self._finish(run_id, name, key, status="failed", error=f"{type(e).__name__}: {e}")
                 return self.store.run(run_id) or {}
@@ -1419,6 +1449,24 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 self.store.append_log(
                     run_id, "exuvia: not cascaded: the push asked to hold the nodes downstream until the others are in\n"
                 )
+            submitted_at = time.time()
+            receipt = {
+                "run_id": run_id,
+                "node": name,
+                "target": name,
+                "submitted_by": started_by,
+                "submitted_by_user": started_by_user,
+                "submitted_at": submitted_at,
+                "artifact_id": fields.get("artifact_id"),
+                "upserted_rows": int(res["rows"]) if (res is not None and res.get("rows") is not None) else 0,
+                "retracted_keys_requested": len(retract) if retract is not None else 0,
+                "retracted_rows": int(stats.get("retracted_rows", 0)),
+                "total_rows": fields.get("rows"),
+                "changed_partitions": list(stats.get("changed_partitions", [])),
+                "removed_partitions": list(stats.get("removed_partitions", [])),
+                "changed": bool(prev is None or prev["artifact_id"] != fields["artifact_id"]),
+            }
+            fields["receipt"] = receipt
             self._finish(run_id, name, key, status="success", **fields)
             await self._publish_after(run_id, name, key)
         started: list[str] = []
@@ -1426,9 +1474,314 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         running: dict[str, str] = {}
         if cascade and (prev is None or prev["artifact_id"] != fields["artifact_id"]):
             started, _, up_to_date, running = self.cascade_from([name], params)
+        run_out = self.store.run(run_id) or {}
         return {
-            **(self.store.run(run_id) or {}), "cascade": started, "up_to_date": up_to_date, "already_running": running,
+            **run_out, "receipt": receipt, "cascade": started, "up_to_date": up_to_date, "already_running": running,
         }
+
+    # -- atomic multi-node push batches (#743) -------------------------------
+    def _batch_dir(self, batch_id: str) -> Path:
+        return self.project.state_dir / "staging" / f"batch-{batch_id}"
+
+    def create_push_batch(
+        self,
+        nodes: list[str],
+        *,
+        params: dict[str, Any] | None = None,
+        note: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        """Start an opt-in atomic multi-node push batch (#743), validating
+        every target push node before accepting any uploads."""
+        self.graph = self.project.load()
+        targets = list(dict.fromkeys(nodes))
+        if not targets:
+            raise ValueError("name at least one push node for the batch")
+        for name in targets:
+            node = self.graph.nodes.get(name)
+            if node is None:
+                raise KeyError(f"no node named {name}")
+            if not node.push:
+                raise ValueError(f"{name} is not a push node: add push=True to its @exuvia.node(...)")
+            if node.parse_error:
+                raise ValueError(f"{name} has an error: {node.parse_error}")
+        resolved = self.resolve_params(params)
+        pkey = params_key(resolved)
+        if idempotency_key:
+            existing = self.store.push_batch_by_idempotency(idempotency_key)
+            if existing is not None:
+                if existing["nodes"] != targets or existing["params_key"] != pkey:
+                    raise ValueError(
+                        f"idempotency_key {idempotency_key!r} was already used for a different batch"
+                    )
+                if existing["status"] == "committed" and existing.get("result") is not None:
+                    return {
+                        "batch_id": existing["id"],
+                        "nodes": existing["nodes"],
+                        "params": existing["params"],
+                        "status": "committed",
+                        "already_committed": True,
+                        "result": {**existing["result"], "already_committed": True},
+                    }
+                if existing["status"] == "staging":
+                    return {
+                        "batch_id": existing["id"],
+                        "nodes": existing["nodes"],
+                        "params": existing["params"],
+                        "status": "staging",
+                    }
+        batch = self.store.create_push_batch(
+            targets,
+            resolved,
+            pkey,
+            note=note,
+            idempotency_key=idempotency_key,
+            created_by=auth.current_id(),
+            created_by_user=auth.current_uid(),
+        )
+        self._batch_dir(batch["id"]).mkdir(parents=True, exist_ok=True)
+        return {
+            "batch_id": batch["id"],
+            "nodes": batch["nodes"],
+            "params": batch["params"],
+            "status": batch["status"],
+        }
+
+    async def stage_push_batch_node(
+        self,
+        batch_id: str,
+        name: str,
+        data: Path | None,
+        fmt: str | None,
+        *,
+        retract: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Validate and stage one target node's upload inside an open atomic
+        push batch without changing any visible output (#743)."""
+        batch = self.store.push_batch(batch_id)
+        if batch is None:
+            raise KeyError(f"no push batch {batch_id}")
+        if batch["status"] != "staging":
+            raise RuntimeError(f"push batch {batch_id} is {batch['status']}, not staging")
+        if name not in batch["nodes"]:
+            raise ValueError(f"{name} is not a target of push batch {batch_id}")
+        self.graph = self.project.load()
+        node = self.graph.nodes.get(name)
+        if node is None or not node.push:
+            raise ValueError(f"{name} is no longer a push node")
+        if data is None and retract is None:
+            raise ValueError("nothing was sent: provide pushed data or retract keys")
+        if retract is not None and not (node.merge and node.partition_by and node.key):
+            raise ValueError(f"{name} does not support key retraction")
+
+        stage_dir = self._batch_dir(batch_id) / name
+        shutil.rmtree(stage_dir, ignore_errors=True)
+        stage_dir.mkdir(parents=True, exist_ok=True)
+        res: dict[str, Any] | None = None
+        if data is not None:
+            assert fmt is not None
+            res = await asyncio.to_thread(save_pushed, data, fmt, stage_dir)
+            if node.partition_by and res["kind"] not in ("table", "none"):
+                raise PartitionError(f"{name} is partitioned by `{node.partition_by}`: push a table")
+            validate_push_schema(name, node.schema, res["kind"], res.get("schema"))
+            if not node.partition_by and node.key and res["kind"] == "table" and res.get("artifact_path"):
+                # Validate key constraints early during staging.
+                from .keys import enforce_file
+
+                done = await asyncio.to_thread(enforce_file, res["artifact_path"], node.key, node.on_duplicate)
+                if done is not None:
+                    res["artifact_path"], res["artifact_id"], res["rows"], _ = done
+
+        staged_entry = {
+            "artifact_path": res.get("artifact_path") if res is not None else None,
+            "artifact_id": res.get("artifact_id") if res is not None else None,
+            "kind": res.get("kind") if res is not None else "table",
+            "rows": res.get("rows") if res is not None else 0,
+            "schema": res.get("schema") if res is not None else [],
+            "retract": retract,
+            "staged_at": time.time(),
+        }
+        async with self._batch_locks.setdefault(batch_id, asyncio.Lock()):
+            cur = self.store.push_batch(batch_id)
+            if cur is None or cur["status"] != "staging":
+                raise RuntimeError(f"push batch {batch_id} is no longer staging")
+            staged = dict(cur.get("staged") or {})
+            staged[name] = staged_entry
+            self.store.update_push_batch(batch_id, staged=staged)
+        return {
+            "ok": True,
+            "batch_id": batch_id,
+            "node": name,
+            "rows": staged_entry["rows"],
+            "artifact_id": staged_entry["artifact_id"],
+            "staged_nodes": sorted(staged),
+        }
+
+    async def commit_push_batch(self, batch_id: str, *, cascade: bool = True) -> dict[str, Any]:
+        """Atomically publish all staged targets of ``batch_id`` together in
+        one database transaction, exposing the new snapshot as a unit and
+        triggering at most one downstream cascade (#743)."""
+        async with self._batch_locks.setdefault(batch_id, asyncio.Lock()):
+            batch = self.store.push_batch(batch_id)
+            if batch is None:
+                raise KeyError(f"no push batch {batch_id}")
+            if batch["status"] == "committed" and batch.get("result") is not None:
+                return {**batch["result"], "already_committed": True}
+            if batch["status"] != "staging":
+                raise RuntimeError(f"push batch {batch_id} is {batch['status']}, cannot commit")
+            targets: list[str] = list(batch["nodes"])
+            staged: dict[str, Any] = dict(batch.get("staged") or {})
+            missing = [n for n in targets if n not in staged]
+            if missing:
+                raise ValueError(f"batch {batch_id} is missing staged uploads for: {', '.join(missing)}")
+
+            self.graph = self.project.load()
+            params = batch.get("params") or {}
+            resolved = self.resolve_params(params)
+            node_keys: list[tuple[str, dict[str, Any], str]] = []
+            for name in targets:
+                node = self.graph.nodes.get(name)
+                if node is None:
+                    raise KeyError(f"no node named {name}")
+                if not node.push:
+                    raise ValueError(f"{name} is not a push node")
+                if node.parse_error:
+                    raise ValueError(f"{name} has an error: {node.parse_error}")
+                own, key = self.node_params(name, resolved)
+                node_keys.append((name, own, key))
+
+            # Deterministic lock ordering prevents deadlocks across concurrent publishers.
+            sorted_locks = sorted({(n, k) for n, _, k in node_keys})
+            started_by, started_by_user = auth.current_id(), auth.current_uid()
+            note = batch.get("note")
+            by = f" by {started_by}" if started_by else ""
+            said = f": {note}" if note else ""
+
+            async with contextlib.AsyncExitStack() as stack:
+                for nk in sorted_locks:
+                    await stack.enter_async_context(self._node_locks.setdefault(nk, asyncio.Lock()))
+
+                prevs = {
+                    (n, k): self.store.last_success(n, k, include_log=False)
+                    for n, _, k in node_keys
+                }
+                committed_at = time.time()
+                entries: list[dict[str, Any]] = []
+                changed_nodes: list[str] = []
+                receipts: dict[str, dict[str, Any]] = {}
+
+                for name, own, key in node_keys:
+                    node = self.graph.nodes[name]
+                    st = staged[name]
+                    prev = prevs[(name, key)]
+                    run_id = uuid.uuid4().hex[:12]
+                    logs = [f"exuvia: output pushed in atomic batch {batch_id}{by}{said}\n"]
+                    retract_keys = st.get("retract")
+                    staged_path = st.get("artifact_path")
+                    if node.partition_by:
+                        fields, manifest, pstats = await asyncio.to_thread(
+                            self._prepare_partitions,
+                            None, name, key, prev, staged_path, False,
+                            retract=retract_keys, log=logs.append,
+                        )
+                    else:
+                        if not staged_path or not Path(staged_path).is_file():
+                            raise ValueError(f"staged file for {name} is missing")
+                        final_dir = self.project.state_dir / "artifacts" / name
+                        final_dir.mkdir(parents=True, exist_ok=True)
+                        src = Path(staged_path)
+                        dst = final_dir / src.name
+                        if not dst.exists():
+                            shutil.copy2(src, dst)
+                        rel = self._rel(str(dst))
+                        assert rel is not None
+                        await asyncio.to_thread(self._upload, rel)
+                        fields = {
+                            "artifact_id": st["artifact_id"],
+                            "artifact_path": rel,
+                            "kind": st["kind"],
+                            "rows": st["rows"],
+                            "schema": st["schema"],
+                        }
+                        manifest = None
+                        pstats = {
+                            "retracted_rows": 0, "changed_partitions": [], "removed_partitions": [],
+                            "changed": prev is None or prev["artifact_id"] != fields["artifact_id"],
+                        }
+                    did_change = prev is None or prev["artifact_id"] != fields["artifact_id"]
+                    if did_change:
+                        changed_nodes.append(name)
+                    receipt = {
+                        "run_id": run_id,
+                        "batch_id": batch_id,
+                        "node": name,
+                        "target": name,
+                        "submitted_by": started_by,
+                        "submitted_by_user": started_by_user,
+                        "submitted_at": committed_at,
+                        "artifact_id": fields.get("artifact_id"),
+                        "upserted_rows": int(st.get("rows") or 0),
+                        "retracted_keys_requested": len(retract_keys) if retract_keys is not None else 0,
+                        "retracted_rows": int(pstats.get("retracted_rows", 0)),
+                        "total_rows": fields.get("rows"),
+                        "changed_partitions": list(pstats.get("changed_partitions", [])),
+                        "removed_partitions": list(pstats.get("removed_partitions", [])),
+                        "changed": did_change,
+                    }
+                    fields["receipt"] = receipt
+                    receipts[name] = receipt
+                    entries.append({
+                        "run_id": run_id,
+                        "node": name,
+                        "params": own,
+                        "params_key": key,
+                        "code_hash": node.code_hash,
+                        "logic_hash": node.logic_hash,
+                        "started_by": started_by,
+                        "started_by_user": started_by_user,
+                        "log": "".join(logs),
+                        "fields": fields,
+                        "manifest": manifest,
+                    })
+
+                runs = await asyncio.to_thread(
+                    self.store.commit_push_batch, batch_id, entries, committed_at=committed_at
+                )
+                shutil.rmtree(self._batch_dir(batch_id), ignore_errors=True)
+                for entry in entries:
+                    self._emit_run(entry["run_id"])
+                self.bus.publish({"type": "graph"})
+                for entry in entries:
+                    await self._publish_after(entry["run_id"], entry["node"], entry["params_key"])
+
+            started: list[str] = []
+            up_to_date: list[str] = []
+            running: dict[str, str] = {}
+            if cascade and changed_nodes:
+                started, _, up_to_date, running = self.cascade_from(changed_nodes, resolved)
+            clean_runs = {n: {k: v for k, v in r.items() if k != "log"} for n, r in runs.items()}
+            result = {
+                "ok": True,
+                "batch_id": batch_id,
+                "runs": clean_runs,
+                "receipts": receipts,
+                "cascade": started,
+                "up_to_date": up_to_date,
+                "already_running": running,
+            }
+            self.store.update_push_batch(batch_id, result=result)
+            return result
+
+    def abort_push_batch(self, batch_id: str) -> dict[str, Any]:
+        """Discard a staging push batch and remove its temporary files."""
+        batch = self.store.push_batch(batch_id)
+        if batch is None:
+            raise KeyError(f"no push batch {batch_id}")
+        if batch["status"] == "committed":
+            return {"ok": True, "batch_id": batch_id, "status": "committed"}
+        self.store.update_push_batch(batch_id, status="aborted")
+        shutil.rmtree(self._batch_dir(batch_id), ignore_errors=True)
+        return {"ok": True, "batch_id": batch_id, "status": "aborted"}
 
     def cascade_from(
         self, names: list[str], params: dict[str, Any] | None = None
