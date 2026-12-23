@@ -101,7 +101,9 @@
   "Rendering a view"). It can read every node's outputs, but no other file
   (the server's environment through `/proc/self/environ`, the project's
   files, exuvia's database), no network and no extensions. Code that needs
-  another file reads it in a node.
+  another file reads it in a node. (An editor's agent can look into a data
+  file of the project with `read_data_file`, on a connection that can open
+  that one file.)
 - **Per-node schedules + cascade.** A scheduled node is forced to re-run on its
   cron. If it produces *different* output, downstream nodes with
   `cascade=True` refresh automatically; identical output stops the cascade.

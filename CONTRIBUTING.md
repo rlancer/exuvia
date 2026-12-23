@@ -311,7 +311,7 @@ wrangler (http://localhost:8787/).
 ```
 exuvia/
   __init__.py   what a node calls: node, param, partitions, post, email, chart, image, table, push, push_many
-  cli.py        the `exuvia` command; envcli.py (`exuvia env`), toolcli.py (`exuvia tool`), setupcli.py (`exuvia setup`), mirror.py (`exuvia mirror`)
+  cli.py        the `exuvia` command; envcli.py (`exuvia env`), toolcli.py (`exuvia tool`), setupcli.py (`exuvia setup`; setup_skill.py is the skill of `--cli`), mirror.py (`exuvia mirror`)
   project.py    static graph discovery (ast / SQL identifiers), view manifests, stages
   workspace.py  control plane: freshness, run orchestration, cascade, scheduler, watcher
   revisions.py  the workspace's code history: saved versions of a project's files, tags, restores
@@ -341,6 +341,8 @@ exuvia/
   hosting.py    settings for an app that hosts exuvia: sharing and tokens off, a link home, its project actions, generated ids
   admin.py      what the hub's admin page shows about the server's settings
   agent.py      agent tools + provider-neutral tool loop; report.py is how a finished run reads to it
+  datafiles.py  a look into a project's data files, for the agent's `read_data_file`
+  guide.py      how exuvia works, as the agent and MCP clients read it: whole, by topic, in short; the compact tool list
   agent_mcp.py  outside MCP servers for the built-in agent
   mcp_server.py the agent's tools over MCP (`exuvia mcp`); mcp_http.py serves them at /mcp
   llm.py        model providers: Anthropic, OpenAI-compatible (OpenRouter / Portkey / DeepSeek), and llm.complete and llm.run_tools for nodes

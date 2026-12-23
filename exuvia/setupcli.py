@@ -4,6 +4,7 @@
     exuvia setup antigravity --cloud --url URL [--dir DIR] [--check]
     exuvia setup claude --cloud --url URL [--dir DIR] [--name NAME] [--env-var VAR] [--check]
     exuvia setup codex --url URL [--name NAME] [--config PATH] [--token-stdin | --token-prompt | --no-auth] [--check]
+    exuvia setup claude|codex|antigravity --cli [--url URL] [--dir DIR] [--check]
     exuvia mcp-headers --url URL
 
 Local mode (default) merges an ``exuvia`` entry into Antigravity's MCP config
@@ -32,6 +33,10 @@ has one, and prints the steps left to do in claude.ai/code.
 ``~/.codex/config.toml`` to use ``http_headers_helper`` (``exuvia mcp-headers``),
 removing any legacy ``bearer_token_env_var`` so token rotation works without
 restarting Codex and credentials never enter config files or command arguments.
+
+``--cli`` (each of the three) sets up no MCP server: it writes a short skill
+into the repository that has the agent use ``exuvia tool`` and ``exuvia run``
+from its shell (setup_skill.py).
 """
 
 from __future__ import annotations
@@ -157,7 +162,7 @@ def add_parser(sub: Any) -> None:
     c.add_argument(
         "--cloud",
         action="store_true",
-        help="write the repository's .mcp.json for Claude Code cloud sessions (required)",
+        help="write the repository's .mcp.json for Claude Code cloud sessions (this or --cli is required)",
     )
     c.add_argument("--dir", default=".", metavar="DIR", help="repository directory (default: .)")
     c.add_argument("--name", default="exuvia", metavar="NAME", help="MCP server name in .mcp.json (default: exuvia)")
@@ -224,6 +229,15 @@ def add_parser(sub: Any) -> None:
         help="configure an unauthenticated HTTP server (no credential stored or http_headers_helper set)",
     )
     x.set_defaults(fn=cmd_codex)
+
+    for agent in (q, c, x):
+        agent.add_argument(
+            "--cli",
+            action="store_true",
+            help="write a skill into the repository (--dir) that uses `exuvia tool` and `exuvia run` from the agent's "
+                 "shell, instead of an MCP server; without --url it works on the project folder itself",
+        )
+    x.add_argument("--dir", default=".", metavar="DIR", help="repository directory for --cli (default: .)")
 
     h = sub.add_parser(
         "mcp-headers",
@@ -578,7 +592,38 @@ If a call fails with **HTTP 401** (for example, `Authorization: Bearer token was
 """
 
 
+def cmd_skill(agent: str, args: argparse.Namespace) -> None:
+    """``--cli``: write the skill for ``agent`` (setup_skill.py)."""
+    from . import setup_skill
+
+    prog = f"exuvia setup {agent}"
+    given = [f"--{k.replace('_', '-')}" for k in ("cloud", "token", "token_stdin", "token_prompt", "token_file", "no_auth", "config", "helper")
+             if getattr(args, k, None)]
+    if given:
+        raise SystemExit(f"{prog}: --cli writes a skill and sets up no MCP server, so {', '.join(given)} does not go with it")
+    base_url = None
+    if args.url or os.environ.get("EXUVIA_URL"):
+        base_url, _ = _normalize_url(args.url, args.allow_http, prog)
+    repo = Path(args.dir).resolve()
+    if not repo.is_dir():
+        raise SystemExit(f"{prog}: {repo} is not a directory")
+    if base_url is None and not (repo / "nodes").is_dir():
+        raise SystemExit(f"{prog}: {repo} is not an exuvia project (no nodes/): give --dir <project folder>, or --url")
+    path, existed = setup_skill.write(repo, agent, base_url)
+    print(f"{'Updated' if existed else 'Created'} {path}")
+    _warn_if_gitignored(repo, path, f"warning: {path.relative_to(repo)} is ignored by git (.gitignore), so only this copy has it.")
+    if base_url:
+        print("The commands read the agent token from EXUVIA_API_TOKEN (or EXUVIA_API_TOKEN_FILE); it is not in the skill.")
+    print("Start a new session, so the agent finds the skill.")
+    if args.check:
+        if base_url is None:
+            raise SystemExit(f"{prog}: --check checks the connection to --url")
+        print(_check_connection(base_url, args.allow_http, prog=prog))
+
+
 def cmd_antigravity(args: argparse.Namespace) -> None:
+    if args.cli:
+        return cmd_skill("antigravity", args)
     base_url, mcp_url = _normalize_url(args.url, args.allow_http)
 
     if args.cloud:
@@ -666,9 +711,12 @@ def _approve_in_claude_settings(settings_path: Path, name: str) -> bool | None:
 
 
 def cmd_claude(args: argparse.Namespace) -> None:
+    if args.cli:
+        return cmd_skill("claude", args)
     if not args.cloud:
         raise SystemExit(
-            f"{_CLAUDE}: give --cloud to write .mcp.json for Claude Code cloud sessions (claude.ai/code). "
+            f"{_CLAUDE}: give --cloud to write .mcp.json for Claude Code cloud sessions (claude.ai/code), or --cli "
+            "for a skill that uses the command line instead of MCP. "
             "For Claude Code on this computer, run the claude mcp add command from the hub's Connect page "
             "(account menu -> Connect an agent)."
         )
@@ -1143,6 +1191,8 @@ def _read_codex_token(
 
 
 def cmd_codex(args: argparse.Namespace) -> None:
+    if args.cli:
+        return cmd_skill("codex", args)
     from . import credstore
 
     base_url, mcp_url = _normalize_url(args.url, args.allow_http, _CODEX)

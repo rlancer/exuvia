@@ -31,6 +31,10 @@ of one still going) and `cancel_run`, `read_timeline` (what the nodes
 posted, see "Timeline"), `define_param` /
 `delete_param`, `rename_project` (its display name; see [Renaming a project](hub.md#renaming-a-project)), `backfill` (replay a date range or list of a parameter's
 values, see "Run parameters and replays"), `query_data` (DuckDB over every node's current output),
+`read_data_file` (a CSV, TSV or Parquet file in the project, or JSON under
+`data/`: its columns, the values in each and how often, values that are one
+word spelled differently, and its first rows, so that a node filters on what
+the file says; for editors, not viewers),
 `list_packages`, `request_packages` and `add_view_packages` (see "Packages"), `list_env`,
 `describe_integration` (inspecting a hub integration's API descriptor / OpenAPI spec and project connection status without exposing secrets),
 `list_catalogs`, `describe_catalog` and `browse_catalog` (discovering and live-browsing bundled, host and project-local data catalog plugins — public S3, Hugging Face, BigQuery Public Data, Iceberg REST — with their schemas, tables, column types, sample rows, env readiness and `-- attach:` / `-- store: view` snippets) and
@@ -44,6 +48,15 @@ access as a project editor; see [Project grants for secrets and databases](hub.m
 `docs`, `version` and `report_issue` (see "MCP"). It looks at real column names before writing, runs
 what it writes, reads the traceback when something fails, and fixes it. Every
 tool call shows up in the chat, and nodes it touches flash on the canvas.
+
+The model does not carry all of this in every request. It gets the tools for
+nodes, runs, queries and `docs` as they are, and the others behind two more,
+`read` and `write`, as in the
+[compact list](mcp.md) for MCP clients; the
+chat shows each call as the tool it ran. The parts of the guide that only
+some tasks need (views, documents, the timeline, email, stages, hub
+connections) it reads with `guide` when it gets there. `AGENTS.md` is in every
+request.
 
 Pick the model with environment variables; the provider is auto-detected from
 whichever key is set (in this order: Claude, OpenRouter, Portkey):
@@ -242,6 +255,14 @@ Where the model or a gateway in front of it refuses either (older models
 such as `claude-haiku-4-5` have no compaction), the server notes it on
 stderr and its conversations go on without both; one that was compacted
 before goes on from its latest summary, sent as text.
+
+**What it used.** A line under the conversation gives the tokens it has used
+and, when the provider reports one (OpenRouter does), what they cost. Open it
+for the tokens the model read, how many of those came from the provider's
+prompt cache, and the tokens it wrote. The counts are the provider's own,
+kept in the transcript as one `usage` entry for each message, so a reload
+brings them back. A conversation from an exuvia without this line
+shows it from its next message on.
 
 **Outside MCP servers.** The agent can use other tools as well as exuvia's
 own: your tracker, your docs, or your company's tools behind

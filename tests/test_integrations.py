@@ -870,8 +870,7 @@ def test_describe_integration_inline_and_url_over_http_agent_and_mcp(
             assert init_res.status_code == 200
             init_instructions = _mcp_json(init_res)["result"]["instructions"]
             assert "Hub integrations" in init_instructions
-            assert "describe_integration(id='broker')" in init_instructions
-            assert "describe_integration(id='crm')" in init_instructions
+            assert "`broker`" in init_instructions and "`crm`" in init_instructions
 
             lp_res = client.post(
                 "/mcp",

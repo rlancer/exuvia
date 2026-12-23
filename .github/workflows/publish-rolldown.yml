@@ -1,0 +1,197 @@
+name: Publish exuvia-rolldown
+
+# Builds and tests `exuvia-rolldown` (crates/exuvia-rolldown/) as Python 3.11+
+# abi3 wheels across Linux (x86_64, aarch64), macOS (arm64, x86_64), and
+# Windows (x64), plus an sdist, and publishes to PyPI via OIDC trusted
+# publishing on `rolldown-v*` tags.
+#
+# PyPI trusted publisher setup (one-time on pypi.org -> Publishing):
+#   project:     exuvia-rolldown
+#   owner:       rlancer
+#   repository:  exuvia
+#   workflow:    publish-rolldown.yml
+#   environment: pypi
+#
+# To release a new version:
+#   1. Bump `version` in crates/exuvia-rolldown/{Cargo.toml,pyproject.toml}
+#      (and test_versions in crates/exuvia-rolldown/tests/test_exuvia_rolldown.py).
+#   2. Merge to main, then tag and push:
+#        git tag rolldown-v0.1.0 && git push origin rolldown-v0.1.0
+
+on:
+  push:
+    tags: ["rolldown-v*"]
+  pull_request:
+    paths:
+      - crates/exuvia-rolldown/**
+      - .github/workflows/publish-rolldown.yml
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish built wheels and sdist to PyPI
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-rolldown-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check-tag:
+    name: Check crate version matches tag
+    if: startsWith(github.ref, 'refs/tags/rolldown-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Verify Cargo.toml and pyproject.toml match tag version
+        run: |
+          tag_ver="${GITHUB_REF_NAME#rolldown-v}"
+          python3 - "$tag_ver" <<'PY'
+          import sys, tomllib
+          from pathlib import Path
+
+          tag_ver = sys.argv[1]
+          base = Path("crates/exuvia-rolldown")
+          cargo_ver = tomllib.loads((base / "Cargo.toml").read_text())["package"]["version"]
+          py_ver = tomllib.loads((base / "pyproject.toml").read_text())["project"]["version"]
+          if cargo_ver != tag_ver or py_ver != tag_ver:
+              sys.exit(f"Tag rolldown-v{tag_ver} does not match Cargo.toml ({cargo_ver}) / pyproject.toml ({py_ver})")
+          print(f"Verified version {tag_ver}")
+          PY
+
+  rust-unit-tests:
+    name: Rust unit tests (cargo test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.100.1"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: crates/exuvia-rolldown
+
+      - name: cargo test --lib
+        working-directory: crates/exuvia-rolldown
+        run: cargo test --lib --locked
+
+  wheels:
+    name: Build wheel (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            runner: ubuntu-latest
+            target: x86_64
+            manylinux: "2_28"
+            native_test: true
+          - name: linux-aarch64
+            runner: ubuntu-24.04-arm
+            target: aarch64
+            manylinux: "2_28"
+            native_test: true
+          - name: macos-arm64
+            runner: macos-15
+            target: aarch64-apple-darwin
+            native_test: true
+          - name: macos-x86_64
+            runner: macos-15
+            target: x86_64-apple-darwin
+            native_test: false
+          - name: windows-x64
+            runner: windows-latest
+            target: x64
+            native_test: true
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+
+      - name: Build abi3 wheel
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1
+        with:
+          working-directory: crates/exuvia-rolldown
+          target: ${{ matrix.target }}
+          manylinux: ${{ matrix.manylinux }}
+          rust-toolchain: "1.100.1"
+          args: --release --out dist --locked
+
+      - name: Test built wheel (pytest)
+        if: matrix.native_test
+        shell: bash
+        working-directory: crates/exuvia-rolldown
+        run: |
+          ls -lh dist/
+          uv venv --python 3.12 .test-venv
+          uv pip install --python .test-venv dist/*.whl pytest
+          .test-venv/bin/pytest -q tests/ || .test-venv/Scripts/pytest.exe -q tests/
+
+      - name: Upload wheel artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wheel-${{ matrix.name }}
+          path: crates/exuvia-rolldown/dist/*.whl
+
+  sdist:
+    name: Build sdist
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Build source distribution
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1
+        with:
+          working-directory: crates/exuvia-rolldown
+          command: sdist
+          args: --out dist
+
+      - name: Upload sdist artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sdist
+          path: crates/exuvia-rolldown/dist/*.tar.gz
+
+  publish:
+    name: Publish exuvia-rolldown to PyPI
+    needs: [check-tag, rust-unit-tests, wheels, sdist]
+    if: >-
+      !cancelled() &&
+      needs.rust-unit-tests.result == 'success' &&
+      needs.wheels.result == 'success' &&
+      needs.sdist.result == 'success' &&
+      (needs.check-tag.result == 'success' || needs.check-tag.result == 'skipped') &&
+      (startsWith(github.ref, 'refs/tags/rolldown-v') ||
+       (github.event_name == 'workflow_dispatch' && inputs.publish))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/exuvia-rolldown/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "*"
+          merge-multiple: true
+          path: dist
+
+      - name: List artifacts to publish
+        run: ls -lh dist/
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          packages-dir: dist
