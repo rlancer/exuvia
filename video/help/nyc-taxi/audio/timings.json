@@ -1,0 +1,41 @@
+{
+ "print": {
+  "duration": 11.04
+ },
+ "streets": {
+  "duration": 5.62
+ },
+ "five": {
+  "duration": 8.61
+ },
+ "rush": {
+  "duration": 7.92
+ },
+ "towers": {
+  "duration": 8.82
+ },
+ "shift": {
+  "duration": 7.08
+ },
+ "night": {
+  "duration": 7.5
+ },
+ "years": {
+  "duration": 7.99
+ },
+ "now": {
+  "duration": 9.44
+ },
+ "graph": {
+  "duration": 12.01
+ },
+ "publish": {
+  "duration": 9.79
+ },
+ "corner": {
+  "duration": 9.1
+ },
+ "end": {
+  "duration": 3.19
+ }
+}
