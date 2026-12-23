@@ -23,7 +23,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const HELP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CURSOR = fs.readFileSync(path.join(HELP, "tools", "cursor.js"), "utf8");
 export const VIEWPORT = { width: 1280, height: 720 };
-export const SCALE = 1.5; // the default: 1280x720 laid out, 1920x1080 recorded, so the app's text reads on a phone. 3 records 4K.
+export const SCALE = 1.5; // a draft: 1280x720 laid out, 1920x1080 recorded, so the app's text reads on a phone. A finished take is 3: 4K.
 export const MOVE_MIN_MS = 140;
 export const MOVE_MAX_MS = 380;
 export const MOVE_FPS = 30;

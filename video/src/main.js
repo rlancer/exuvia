@@ -1,731 +1,423 @@
-// The film is a pure function of time: `seek(t)` puts every element where it
-// belongs at second t, and nothing animates on its own. tools/render.mjs calls
-// it once per frame; opened in a browser, the page plays itself (?t=12 holds a
-// frame). Scene lengths come from the narration: audio/timings.json when the
-// voice has been generated, the estimates in script.json until then.
+/**
+ * The overview film. It follows one number, how many things are in orbit, back
+ * to the app that counts them, the files behind it, the rule in one of them and
+ * the runs it leaves, and then on to other apps. The picture is one field of
+ * 30,000 dots that never leaves the screen: each scene is what they turn into.
+ *
+ * It is a pure function of time: `seek(t)` puts everything where it belongs at
+ * second t, and tools/render.mjs calls it once per frame. Opened in a browser,
+ * the page plays itself (?t=12 holds a frame, ?from=40 starts there). Scene
+ * lengths come from the narration (audio/timings.json).
+ */
+import script from "../script.json";
+import timings from "../audio/timings.json";
+import marks from "../audio/marks.json";
+import rule from "../shots/rule.json";
+import { Light } from "./light.js";
+import { AWAY, DOTS, bezier, buffer, clamp, cloud, dice, ease, facts, flying, gather, graph, hub, ink, mix, molting, one, out, piles, place, ribbons, smooth, still, text } from "./shapes.js";
 
 const $ = (selector) => document.querySelector(selector);
-const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
-const lerp = (a, b, k) => a + (b - a) * k;
-const inOut = (k) => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
-const out = (k) => 1 - Math.pow(1 - k, 3);
-const linear = (k) => k;
-/** 0 before a, 1 after b, eased between. */
-const prog = (t, a, b, ease = inOut) => ease(clamp((t - a) / (b - a)));
-const show = (el, k, rise = 24) => {
-  el.style.opacity = k;
-  el.style.transform = `translateY(${(1 - k) * rise}px)`;
-};
+const query = new URLSearchParams(location.search);
 
-// ---- the timeline ----------------------------------------------------------
+// The narrator says this number. When the data moves on, voice the line again.
+if (facts.satellites.in_orbit !== 34533) throw new Error(`the film says 34,533 and the data says ${facts.satellites.in_orbit}`);
 
-// The product shots are the site's (2880x1800). A 4K render wants more pixels than that, so where
-// video/shots/ holds a shot of the same name (captured at 3x, see README), the page uses that one.
-await Promise.all(
-  [...document.querySelectorAll('img[src*="site/src/assets/shots/"]')].map(async (img) => {
-    const big = `../shots/${img.getAttribute("src").split("/").pop()}`;
-    if ((await fetch(big, { method: "HEAD" }).catch(() => null))?.ok) img.src = big;
-  }),
-);
-
-const FADE = 0.4;
-const script = await (await fetch("../script.json")).json();
-const LEAD = script.lead; // the picture starts this long before its line is spoken
-const voiced = await fetch("../audio/timings.json").then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
-const T = {};
+// ---- time ---------------------------------------------------------------------
+const S = {};
 let total = 0;
-for (const segment of script.segments) {
-  const voice = voiced[segment.id]?.duration ?? segment.est;
-  const dur = LEAD + voice + segment.pad;
-  T[segment.id] = { start: total, dur, end: total + dur, voiceAt: total + LEAD, voice };
-  total += dur;
+for (const s of script.segments) {
+  const lead = s.lead ?? script.lead;
+  const voice = timings[s.id]?.duration ?? s.est;
+  S[s.id] = { start: total, said: total + lead, voice, end: total + lead + voice + s.pad, dur: lead + voice + s.pad, text: s.text };
+  total = S[s.id].end;
 }
-/**
- * When, in seconds into its scene, the narration of `id` reaches `phrase`, by
- * its share of the line's characters: close enough to put a picture on a word.
- */
-function said(id, phrase) {
-  const text = script.segments.find((s) => s.id === id).text;
-  const at = text.indexOf(phrase);
-  if (at < 0) throw new Error(`"${phrase}" is not in the ${id} line of script.json`);
-  return LEAD + T[id].voice * (at / text.length);
-}
-/** Scenes with nothing behind them but the sea fade out; the rest are covered by the next one. */
-const FADES_OUT = new Set(["hook", "api"]);
-
-// ---- pieces ----------------------------------------------------------------
-
-const markSvg = await (await fetch("../assets/exuvia-mark.svg")).text();
-for (const el of document.querySelectorAll("[data-mark]")) el.innerHTML = markSvg;
-
-/** A repeatable random number in [0, 1) for index i. */
-const rand = (i) => {
-  const x = Math.sin(i * 127.1 + 311.7) * 43758.5453;
-  return x - Math.floor(x);
+/** When the narrator reaches `phrase`: as heard (audio/marks.json), or by its share of the line where nobody has listened. */
+const said = (id, phrase) => {
+  const at = S[id].text.indexOf(phrase);
+  if (at < 0) throw new Error(`"${phrase}" is not in the line of ${id}`);
+  return S[id].said + (marks[id]?.[at] ?? S[id].voice * (at / S[id].text.length));
 };
+/** Up over `len` from a, and down again by b. */
+const during = (t, a, b, len = 0.5) => Math.min(ease(t, a, len), 1 - ease(t, b - len, len));
 
-const bubbles = Array.from({ length: 22 }, (_, i) => {
-  const el = document.createElement("i");
-  $("#bubbles").append(el);
-  return { el, x: rand(i) * 1920, y: rand(i + 50) * 1300, size: 0.5 + rand(i + 90) * 1.1, speed: 26 + rand(i + 130) * 44 };
+// ---- what is loaded and built once -----------------------------------------------
+await Promise.all([document.fonts.load('700 40px "JetBrains Mono Variable"'), document.fonts.load('500 40px "Inter Variable"')]);
+const picture = async (src) => {
+  const image = new Image();
+  image.src = src;
+  await image.decode();
+  return image;
+};
+const [satellites, climate, soccer, taxi, markImage] = await Promise.all([...["satellites", "climate", "soccer", "taxi"].map(cloud), picture("../assets/exuvia-mark.svg")]);
+const FRAMES = 220;
+const footage = await Promise.all(Array.from({ length: FRAMES }, (_, i) => picture(`../shots/app/${String(i).padStart(4, "0")}.jpg`)));
+await Promise.all([...document.images].map((image) => image.decode()));
+
+const white = () => [0.84, 0.9, 1];
+const mark = (px, x, y) => (pen) => pen.drawImage(markImage, x - px / 2, y - px / 2, px, px);
+const rock = (from, yaw = 0.16, tilt = 0.05) => (t) => [yaw * Math.sin((t - from) * 0.55), tilt * Math.sin((t - from) * 0.4 + 1)];
+
+// ---- the shapes, in order -------------------------------------------------------------
+const { number, orbit, app, ask, graph: G, code, agent, molt, ship, end } = S;
+const [C, F, X] = [S.climate, S.soccer, S.taxi];
+
+const globeAt = { x: 340, y: 84, unit: 349 }; // where the app's own Earth is
+const satellitePose = (t) => {
+  const k = ease(t, orbit.start + 1.2, orbit.dur - 1.0);
+  return { x: mix(0, globeAt.x, k), y: mix(-30, globeAt.y, k), unit: mix(520, globeAt.unit, k), yaw: -0.5 + (t - orbit.start) * 0.05, tilt: 0.36 };
+};
+const climatePose = (t) => ({ x: 330, y: -30, unit: mix(300, 338, ease(t, C.start, C.dur)), yaw: -0.6 + (t - C.start) * 0.12, tilt: mix(1.42, 0.42, ease(t, C.start + 1.3, 3.4)) });
+const soccerPose = (t) => ({ x: 0, y: mix(-60, -150, ease(t, F.start, 3.6)), z: mix(620, 60, ease(t, F.start, 4.2)), unit: 326, yaw: -0.3 + (t - F.start) * 0.075, tilt: mix(0.3, 0.72, ease(t, F.start + 0.5, 3.6)) });
+const taxiPose = (t) => ({ x: mix(190, 120, ease(t, X.start + 1.6, 3)), y: mix(-10, -170, ease(t, X.start + 1.5, 3)), z: mix(60, 170, ease(t, X.start + 1.5, 3.4)), unit: 372, yaw: mix(0.95, 0.3, ease(t, X.start + 1.2, 3.8)) - (t - X.start) * 0.01, tilt: mix(1.4, 0.62, ease(t, X.start + 1.4, 3.2)) });
+
+const CARDS = [
+  ["first_seen", "sql", -765, 130, "72,252 rows", "from gcat"],
+  ["latest", "sql", -765, -130, "84,198 rows", "from gcat"],
+  ["objects", "sql", -378, 0, "72,092 rows", "from latest, first_seen"],
+  ["breakups", "sql", 6, 282, "57 rows", "from objects"],
+  ["countries", "sql", 6, 122, "123 rows", "from objects"],
+  ["fleets", "sql", 6, -38, "24 rows", "from objects"],
+  ["population", "sql", 6, -330, "3,277 rows", "from objects"],
+  ["sky_pack", "py", 382, 122, "1 row", "(objects, breakups, …)"],
+  ["name_pack", "py", 382, -190, "1 row", "(objects)"],
+];
+const appCard = { x: 760, y: 10, w: 340, h: 260 };
+const at = Object.fromEntries(CARDS.map(([name, , x, y]) => [name, { x, y, w: name === "objects" ? 330 : 290, h: 104 }]));
+at.app = appCard;
+const TRAIL = new Set(["latest>objects", "objects>sky_pack", "sky_pack>app"]);
+const WIRES = "first_seen>objects latest>objects objects>breakups objects>countries objects>fleets objects>population objects>sky_pack objects>name_pack breakups>sky_pack countries>sky_pack fleets>sky_pack sky_pack>app name_pack>app".split(" ");
+const back = (t) => mix(1150, -1150, clamp((t - said("graph", "follow it back") + 0.3) / 3.3)); // the light on its way back
+const trailOn = (t) => ease(t, said("graph", "Each one"), 0.8);
+const wires = WIRES.map((wire) => {
+  const [a, b] = wire.split(">").map((name) => at[name]);
+  const trail = TRAIL.has(wire);
+  return { path: bezier([a.x + a.w / 2, a.y], [b.x - b.w / 2, b.y]), tone: trail ? [0.5, 0.72, 1] : [0.3, 0.42, 0.72], on: (t) => (trail ? 0.7 + 0.8 * trailOn(t) : 0.6 - 0.25 * trailOn(t)) };
 });
+const cards = Object.entries(at).map(([name, card]) => ({ ...card, tone: name === "app" ? [0.55, 0.75, 1] : [0.32, 0.72, 0.6], on: () => (name === "app" ? 1 : 0.8) }));
 
-const KEYWORDS = new Set(
-  "def return import from as select join using group by order with lambda and on where avg count sum desc".split(" "),
-);
-const escape = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
-/** Colours code. \x01 and \x02 in the text open and close a highlighted name. */
-function highlight(code) {
-  const pattern = /("""[\s\S]*?(?:"""|$)|"[^"\n]*"?|'[^'\n]*'?)|(#.*|--.*)|(@[\w.]+)|(\b\d[\d.]*\b)|([A-Za-z_]\w*)|([\s\S])/g;
-  let html = "";
-  let afterDef = false;
-  for (const m of code.matchAll(pattern)) {
-    if (m[1]) html += `<span class="tok-s">${escape(m[1])}</span>`;
-    else if (m[2]) html += `<span class="tok-c">${escape(m[2])}</span>`;
-    else if (m[3]) html += `<span class="tok-d">${escape(m[3])}</span>`;
-    else if (m[4]) html += `<span class="tok-n">${m[4]}</span>`;
-    else if (m[5]) {
-      if (KEYWORDS.has(m[5])) html += `<span class="tok-k">${m[5]}</span>`;
-      else if (afterDef) html += `<span class="tok-f">${m[5]}</span>`;
-      else html += m[5];
-      afterDef = m[5] === "def";
-    } else html += escape(m[6]);
-  }
-  return html.replace(/\x01/g, "<mark>").replace(/\x02/g, "</mark>");
-}
+const [BLUE, GRAY, ORANGE] = [[0.42, 0.66, 1], [0.7, 0.74, 0.84], [1, 0.45, 0.2]];
+const PILES = [
+  { name: "in orbit", rows: 34533, x: 190, across: 73, layers: [{ to: 20593 / 34533, tone: BLUE }, { to: 23980 / 34533, tone: GRAY }, { to: 1.01, tone: ORANGE }] },
+  { name: "came down", rows: 35966, x: 482, across: 73, layers: [{ to: 1.01, tone: [0.25, 0.3, 0.42] }] },
+  { name: "lost track", rows: 1205, x: 706, across: 30, layers: [{ to: 1.01, tone: [0.36, 0.4, 0.5] }] },
+  { name: "left Earth", rows: 388, x: 850, across: 30, layers: [{ to: 1.01, tone: [0.36, 0.4, 0.5] }] },
+];
+const FLOOR = -372;
+const GAP = 3.6;
 
-/**
- * Code being typed: the first `k` of it, with a caret. `marks` are names to
- * highlight once they have been typed in full: [text before the name, name].
- * Returns the html and, per mark, whether it is lit.
- */
-function typed(code, k, marks = [], caret = true) {
-  const n = Math.floor(code.length * clamp(k));
-  let text = code.slice(0, n);
-  const lit = [];
-  const found = marks
-    .map(([before, name]) => code.indexOf(before) + before.length)
-    .map((at, i) => ({ at, name: marks[i][1] }))
-    .sort((a, b) => b.at - a.at);
-  for (const { at, name } of found) {
-    const done = n >= at + name.length;
-    lit.unshift(done);
-    if (done) text = `${text.slice(0, at)}\x01${name}\x02${text.slice(at + name.length)}`;
-  }
-  return { html: highlight(text) + (caret && k < 1 ? '<span class="caret"></span>' : ""), lit, n };
-}
-/** When, between t0 and t1, the name of a mark has been typed. */
-const typedAt = (code, [before, name], t0, t1) => lerp(t0, t1, (code.indexOf(before) + before.length + name.length) / code.length);
+const bigMark = ink(mark(400, 960, 520), { many: 9000, deep: 40, gain: 0.95 });
+const STREAMS = [["Built in", [-520, 250], "Use the one built in"], ["Claude Code", [-520, -210], "Claude Code"], ["Cursor", [520, 250], "Cursor"], ["Codex", [520, -210], "Codex"]];
 
-/** Points a 1600-wide window at (fx, fy) of its picture, zoomed z, with that point at (cx, cy) on the stage. */
-function camera(el, lt, keys, { cx = 960, cy = 470, h = 1000 } = {}) {
-  let i = 0;
-  while (i < keys.length - 2 && lt > keys[i + 1][0]) i++;
-  const [t0, ...a] = keys[i];
-  const [t1, ...b] = keys[i + 1];
-  const k = prog(lt, t0, t1);
-  const [fx, fy, z] = a.map((v, j) => lerp(v, b[j], k));
-  el.style.transform = `translate(${cx - fx * 1600 * z}px, ${cy - fy * h * z}px) scale(${z})`;
-}
+const HERO = { yaw: 0.32 };
+const POSES = [
+  { ...HERO, x: -950, y: 380, z: -1000, unit: 56 },
+  { ...HERO, x: -585, y: 262, z: -760, unit: 56 },
+  { ...HERO, x: -225, y: 142, z: -480, unit: 56 },
+  { ...HERO, x: 95, y: 28, z: -180, unit: 55 },
+  { ...HERO, x: 375, y: -70, z: 120, unit: 55 },
+];
+const MOLTS = [said("molt", "run it again"), said("molt", "by hand") + 0.35, said("molt", "Each run leaves"), said("molt", "the exact code") - 0.2];
 
-// ---- the graph -------------------------------------------------------------
+const hubMark = ink(mark(250, 960, 466), { many: 7200, deep: 20, gain: 0.95 });
+const orbiting = (x, y, unit, tilt, spin) => (t) => ({ x, y, unit, tilt, yaw: spin(t) });
+const HUB = [
+  { cloud: satellites, globe: 0.985, gain: 1, pose: orbiting(-560, 218, 86, 0.36, (t) => t * 0.12) },
+  { cloud: climate, globe: 0.985, gain: 1, pose: orbiting(560, 218, 60, 0.5, (t) => t * 0.2) },
+  { cloud: soccer, globe: 0, gain: 1.1, pose: orbiting(-560, -72, 92, 0.75, (t) => 0.3 * Math.sin(t * 0.5)) },
+  { cloud: taxi, globe: 0, gain: 1.1, pose: orbiting(560, -112, 88, 0.6, (t) => 0.4 * Math.sin(t * 0.45)) },
+];
+const hubAt = said("ship", "Or run a hub");
 
-const NODES = {
-  universe: { x: 280, y: 0, kind: "py", desc: "The tickers this project tracks.", rows: "8 rows" },
-  prices: { x: 60, y: 188, kind: "py", desc: "Daily closes per ticker.", rows: "2,080 rows" },
-  returns: { x: 60, y: 376, kind: "py", desc: "Daily log returns per ticker.", rows: "2,072 rows" },
-  rolling_vol: { x: 0, y: 564, kind: "py", desc: "20-day annualized volatility.", rows: "1,920 rows" },
-  sector_summary: { x: 280, y: 752, kind: "sql", desc: "Vol and return, by sector.", rows: "6 rows" },
-};
-const EDGES = {
-  "universe>prices": [400, 126, 230, 188],
-  "prices>returns": [230, 314, 230, 376],
-  "returns>rolling_vol": [230, 502, 170, 564],
-  "rolling_vol>sector_summary": [170, 690, 400, 752],
-  "universe>sector_summary": [540, 126, 540, 752],
-};
-const STATE_COLOUR = { fresh: "var(--fresh)", stale: "var(--stale)", running: "var(--running)" };
+const logo = [
+  ...ink(mark(290, 470, 336), { many: 11000, deep: 34, gain: 1 }),
+  ...ink(text("exuvia", { px: 262, x: 1104, y: 336, spacing: "-6px" }), { many: 19000, deep: 24, colour: white, gain: 0.72 }),
+];
 
-function makeGraph(slot) {
-  const root = document.createElement("div");
-  root.className = "graph";
-  const ns = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(ns, "svg");
-  root.append(svg);
-  const edges = {};
-  for (const [key, [x1, y1, x2, y2]] of Object.entries(EDGES)) {
-    const path = document.createElementNS(ns, "path");
-    const ym = (y1 + y2) / 2;
-    path.setAttribute("d", `M${x1} ${y1}C${x1} ${ym} ${x2} ${ym} ${x2} ${y2}`);
-    path.setAttribute("pathLength", "1");
-    path.style.strokeDasharray = "1";
-    const dot = document.createElementNS(ns, "circle");
-    dot.setAttribute("r", "7");
-    svg.append(path, dot);
-    edges[key] = { path, dot };
-  }
-  const nodes = {};
-  for (const [name, spec] of Object.entries(NODES)) {
-    const el = document.createElement("div");
-    el.className = "node";
-    el.style.left = `${spec.x}px`;
-    el.style.top = `${spec.y}px`;
-    el.innerHTML =
-      `<div class="top"><i class="dot"></i><span class="name">${name}</span><span class="kind">${spec.kind}</span></div>` +
-      `<div class="desc">${spec.desc}</div><div class="meta"></div><i class="bar"></i>`;
-    root.append(el);
-    nodes[name] = { el, meta: el.querySelector(".meta"), bar: el.querySelector(".bar"), spec };
-  }
-  slot.append(root);
+const LAST = total - 1.9; // everything goes back into one dot
+const CUES = [
+  { at: -10, over: 1, shape: one((t) => ease(t, 0.15, 0.9) * (1 + 0.12 * Math.sin(t * 5))) },
+  { at: 1.15, over: 2.0, stray: 700, shape: still(ink(text("34,533", { px: 482 }), { colour: white, gain: 0.8, deep: 60 }), { turn: rock(1.1, 0.13), at: (t) => [0, 0, mix(0.93, 1.03, ease(t, 1.2, 5))] }) },
+  { at: orbit.start, over: 2.5, stray: 420, shape: flying(satellites, satellitePose, { globe: 0.985, dot: 2.5, speed: 0.2 }) },
+  { at: app.start + 3, over: 0.1, shape: still(ink(text("34,533", { px: 330, y: 470 }), { colour: white, gain: 0.7, deep: 40 }), { turn: rock(ask.start, 0.16) }) },
+  { at: said("ask", "Where did") - 0.35, over: 1.5, stray: 260, shape: still(ink(text("?", { px: 760, y: 430 }), { colour: () => [0.5, 0.7, 1], gain: 0.75, deep: 60 }), { turn: rock(ask.start + 2, 0.4) }) },
+  { at: G.start - 0.15, over: 2.0, stray: 260, shape: graph(cards, wires, { front: back }) },
+  { at: said("code", "You can read"), over: 2.2, stray: 200, shape: piles(PILES, { floor: FLOOR, gap: GAP }) },
+  { at: agent.start - 0.2, over: 2.1, stray: 300, shape: ribbons() },
+  { at: said("agent", "Use the one") - 0.7, over: 1.7, stray: 260, shape: gather(bigMark, STREAMS.map(([, from]) => from), (w, t) => ease(t, said("agent", STREAMS[w][2]) - 0.1, 0.6)) },
+  { at: molt.start - 0.25, over: 2.0, stray: 300, shape: molting(POSES, MOLTS) },
+  { at: C.start - 0.2, over: 2.3, stray: 420, shape: flying(climate, climatePose, { globe: 0.985, dot: 2.7 }) },
+  { at: F.start - 0.2, over: 2.0, stray: 420, shape: flying(soccer, soccerPose, { dot: 3.3, gain: 1.15 }) },
+  { at: X.start - 0.2, over: 2.0, stray: 300, shape: flying(taxi, taxiPose, (t) => ({ dot: 2.3, gain: 0.95, grow: (k, x) => ease(t, X.start + 1.6 + (x + 2.3) * 0.2, 1.6) })) },
+  { at: ship.start - 0.2, over: 2.0, stray: 420, shape: still(ink(text("$0", { px: 640, y: 450 }), { colour: () => [0.42, 0.95, 0.66], gain: 0.72, deep: 70 }), { turn: rock(ship.start, 0.22) }) },
+  { at: hubAt - 0.45, over: 2.0, stray: 300, shape: hub(hubMark, HUB, (a, t) => ease(t, hubAt + 0.5 + a * 0.25, 0.8)) },
+  { at: end.start - 0.25, over: 2.0, stray: 300, shape: still(logo, { turn: rock(end.start + 2, 0.1, 0.03), at: () => [0, 0, 1] }) },
+  { at: LAST, over: 1.35, stray: 90, shape: one((t) => 1 - ease(t, total - 0.42, 0.36)) },
+];
 
-  /** spec.nodes[name] = {show, state, note, run}; spec.edges[key] = {draw, pulse}. Anything left out is shown, fresh and drawn. */
-  return function apply(spec = {}) {
-    for (const [name, node] of Object.entries(nodes)) {
-      const { show: k = 1, state = "fresh", note, run = 0 } = spec.nodes?.[name] ?? {};
-      node.el.style.opacity = k;
-      node.el.style.transform = `scale(${0.9 + 0.1 * k})`;
-      node.el.style.setProperty("--state", STATE_COLOUR[state]);
-      node.el.classList.toggle("running", state === "running");
-      node.meta.innerHTML = `<b>${state}</b>${note ?? (state === "fresh" ? node.spec.rows : "")}`;
-      node.bar.style.width = `${state === "running" ? run * 100 : 0}%`;
-    }
-    for (const [key, edge] of Object.entries(edges)) {
-      const { draw = 1, pulse = -1 } = spec.edges?.[key] ?? {};
-      edge.path.style.strokeDashoffset = 1 - draw;
-      edge.path.style.opacity = draw > 0 ? 1 : 0;
-      const live = pulse > 0 && pulse < 1;
-      edge.path.classList.toggle("hot", live);
-      edge.dot.style.opacity = live ? 1 : 0;
-      if (live) {
-        const at = edge.path.getPointAtLength(edge.path.getTotalLength() * pulse);
-        edge.dot.setAttribute("cx", at.x);
-        edge.dot.setAttribute("cy", at.y);
+/** The light behind the dots: [when, over, colour, x, y]. */
+const NIGHT = [0.022, 0.036, 0.085];
+const GROUND = [
+  [-10, 1, [0.012, 0.018, 0.04], 0, 0],
+  [orbit.start, 2, [0.016, 0.03, 0.08], 300, 60],
+  [ask.start, 1.5, NIGHT, 0, 60],
+  [code.start + 2, 2, [0.02, 0.036, 0.08], 420, -100],
+  [agent.start, 2, [0.03, 0.036, 0.1], 0, 0],
+  [molt.start, 2, [0.016, 0.034, 0.09], 300, -100],
+  [C.start, 2, [0.085, 0.026, 0.014], 330, -40],
+  [F.start, 2, [0.01, 0.06, 0.036], 0, -200],
+  [X.start, 2, [0.07, 0.046, 0.01], 60, -200],
+  [ship.start, 2, [0.012, 0.06, 0.044], 0, 60],
+  [hubAt - 0.4, 2, NIGHT, 0, 40],
+  [end.start, 2, [0.026, 0.044, 0.11], 0, 180],
+  [LAST, 1.6, [0.006, 0.009, 0.02], 0, 0],
+];
+
+// ---- drawing the dots ---------------------------------------------------------------------
+const light = new Light($("#light"), DOTS, query.has("scale") ? +query.get("scale") : devicePixelRatio);
+const [A, B] = [buffer(), buffer()];
+const WAIT = Float32Array.from({ length: DOTS }, (_, i) => (i / DOTS) * 0.5 + dice(i) * 0.12);
+const STRAY = [1, 2, 3].map((k) => Float32Array.from({ length: DOTS }, (_, i) => dice(i, k) - 0.5));
+
+function dots(t) {
+  let k = CUES.length - 1;
+  while (CUES[k].at > t) k--;
+  const cue = CUES[k];
+  const m = clamp((t - cue.at) / cue.over);
+  cue.shape(B, t);
+  const moving = m < 1 && k > 0;
+  if (moving) CUES[k - 1].shape(A, t);
+  const { data } = light;
+  // Behind a window the dots keep quiet.
+  const hush = 1 - 0.85 * during(t, code.start + 0.2, said("code", "You can read") + 0.9, 0.7);
+  for (let i = 0; i < DOTS; i++) {
+    let [x, y, z, r, g, b, s] = [B.x[i], B.y[i], B.z[i], B.r[i], B.g[i], B.b[i], B.s[i]];
+    if (moving) {
+      const u = smooth(clamp((m - WAIT[i]) / 0.38));
+      if (u < 1) {
+        const off = Math.sin(Math.PI * u);
+        const far = off * cue.stray;
+        x = mix(A.x[i], x, u) + STRAY[0][i] * far * 0.5;
+        y = mix(A.y[i], y, u) + STRAY[1][i] * far;
+        z = mix(A.z[i], z, u) + STRAY[2][i] * far * 1.6;
+        // Light while it flies, so the change itself is bright.
+        const lift = 1 + off * 0.5;
+        r = mix(A.r[i], r, u) * lift + off * 0.035;
+        g = mix(A.g[i], g, u) * lift + off * 0.05;
+        b = mix(A.b[i], b, u) * lift + off * 0.09;
+        s = mix(A.s[i], s, u);
       }
     }
-  };
+    const near = AWAY / Math.max(200, AWAY - z);
+    data[i * 6] = x * near;
+    data[i * 6 + 1] = y * near;
+    data[i * 6 + 2] = s * near;
+    data[i * 6 + 3] = r * hush;
+    data[i * 6 + 4] = g * hush;
+    data[i * 6 + 5] = b * hush;
+  }
+  const ground = [0, 0, 0, 0, 0];
+  for (const [from, over, tone, x, y] of GROUND) {
+    const u = ease(t, from, over);
+    [...tone, x, y].forEach((v, j) => (ground[j] = mix(ground[j], v, u)));
+  }
+  const earth = during(t, orbit.start + 0.7, app.start + 1.4, 1.1);
+  const warm = during(t, C.start + 0.5, F.start + 0.9, 1.1);
+  const pose = warm > 0 ? climatePose(t) : satellitePose(t);
+  light.draw({
+    globe: [pose.x, pose.y, pose.unit * 0.985, Math.max(earth, warm)],
+    glow: warm > 0 ? [0.95, 0.3, 0.1] : [0.24, 0.42, 1],
+    ground: ground.slice(0, 3),
+    groundAt: ground.slice(3),
+    time: t,
+    dim: 1 - ease(t, total - 0.3, 0.28),
+  });
 }
 
-/** A node that runs from a to b: `before` until a, running between, fresh after. */
-function runs(lt, a, b, before) {
-  if (lt < a) return before;
-  if (lt < b) return { state: "running", note: "running…", run: prog(lt, a, b, linear) };
-  return { state: "fresh" };
-}
-
-const GRAPH_AT = "translate(1180px, 96px) scale(1)";
-const graphs = {};
-for (const id of ["nodes", "run", "schedule"]) {
-  const slot = $(`#${id}-graph`);
-  slot.style.transform = GRAPH_AT;
-  graphs[id] = makeGraph(slot);
-}
-
-// ---- the scenes ------------------------------------------------------------
-
-const CODE_PY = `"""20-day annualized vol per ticker."""
-import exuvia
-
-@exuvia.node()
-def rolling_vol(returns):
-    out = returns.sort_values("date")
-    out["vol_20d"] = annualized(out)
-    return out.dropna()
-`;
-const CODE_SQL = `-- Latest vol, by sector.
-select u.sector, avg(v.vol_20d) as avg_vol
-from universe u
-join rolling_vol v using (ticker)
-group by 1
-`;
-const MARK_PY = ["def rolling_vol(", "returns"];
-const MARKS_SQL = [
-  ["from ", "universe"],
-  ["join ", "rolling_vol"],
-];
-const CODE_CRON = `@exuvia.node(schedule="0 17 * * 1-5")
-def prices(universe):
-    ...`;
-const TITLE_WORDS = ["The ", "AI ", "data ", "app ", "<em>development </em>", "<em>platform.</em>"];
-$("#title-line").innerHTML = TITLE_WORDS.map((word) => `<span>${word}</span>`).join("");
-
-const ARTIFACTS = [
-  ["universe", "5b0e9d2c", 0.26, false],
-  ["prices", "c77a01f4", 0.3, false],
-  ["returns", "9c41e07b", 0.45, true],
-  ["rolling_vol", "3fa9c1d8", 0.6, true],
-  ["sector_summary", "e20b6a95", 0.75, true],
-];
-$("#run-artifacts").innerHTML = ARTIFACTS.map(
-  ([node, sha, , fresh]) =>
-    `<div class="artifact"><span class="path">${node}/${sha}<span>….parquet</span></span><span class="tag${fresh ? " new" : ""}">${fresh ? "new output" : "cache hit"}</span></div>`,
-).join("");
-
-const TRIGGERS = [
-  ["schedule", "prices", 0.3],
-  ["cascade", "returns", 0.45],
-  ["cascade", "rolling_vol", 0.57],
-  ["cascade", "sector_summary", 0.69],
-];
-$("#schedule-triggers").innerHTML = TRIGGERS.map(
-  ([kind, node]) => `<div class="trigger"><b class="${kind}">${kind}</b>${node}<span>17:00</span></div>`,
-).join("");
-$("#schedule-code").innerHTML = highlight(CODE_CRON.replace('schedule="0 17 * * 1-5"', '\x01schedule="0 17 * * 1-5"\x02'));
-
-const GIT = ["git add -A", 'git commit -m "wip"', "git checkout -b agent/try-2", "git push"];
-const SAVES = [
-  ["v3", "you", "11-19", "e20b6a"],
-  ["v2", "agent", "11-17", "7c1e09"],
-  ["v1", "you", "11-12", "3fa9c1"],
-];
-$("#save-rows").innerHTML = SAVES.map(
-  ([version, who, when, sha]) =>
-    `<div class="artifact"><span class="who ${who}">${who}</span><span class="path">${version} <span>saved ${when}</span> <small>→ output ${sha}…</small></span></div>`,
-).join("");
-
-const PROMPT = "Add a drawdown node per ticker, with a chart";
-const TOOLS = [
-  ["list_nodes", ""],
-  ["read_node", "prices"],
-  ["write_node", "drawdown"],
-  ["run_node", "drawdown"],
-  ["query_data", "drawdown"],
-];
-$("#agent-tools").innerHTML = TOOLS.map(([tool, arg]) => `<div class="tool"><i></i>${tool}<span>${arg}</span></div>`).join("");
-
-const DATA_PROMPT = "AAPL, MSFT and NVDA since July 2026";
-/** What the Data tab does, each shown as the narration names it. */
-const DATA_TOOLS = [
-  ["filter", "a column", "Filter it"],
-  ["sort", "any column", "sort it"],
-  ["query", "in SQL", "query it"],
-  ["ask", "in words", "or just say"],
-  ["brush", "a chart", "drag across"],
-];
-$("#data-tools").innerHTML = DATA_TOOLS.map(([tool, arg]) => `<div class="tool"><i></i>${tool}<span>${arg}</span></div>`).join("");
-
-// Where outputs land in a bucket: <prefix>/<project>/<node>/<digest>.parquet (README, "Storage").
-const BUCKET = [
-  ["rolling_vol", "3fa9c1d8", "current"],
-  ["rolling_vol", "8e21b04c", "kept"],
-  ["returns", "9c41e07b", "current"],
-  ["sector_summary", "e20b6a95", "current"],
-  ["sector_summary", "71c0d3aa", "kept"],
-];
-$("#storage-files").innerHTML = BUCKET.map(
-  ([node, sha, tag]) =>
-    `<div class="artifact"><span class="path">${node}/${sha}<span>….parquet</span></span><span class="tag${tag === "current" ? " new" : ""}">${tag}</span></div>`,
-).join("");
-const CODE_STORAGE = `select ticker, max(vol_20d) as peak
-from rolling_vol
-group by 1 order by 2 desc`;
-
-// A request made with a data key, and its answer, as the hub gives them (tested against a hub; README, "Data API").
-const API_LINES = [
-  `<span class="dollar">$</span> curl -G https://hub.example.com/api/data/query \\`,
-  `    <span class="flag">-H</span> <span class="str">"Authorization: Bearer $EXUVIA_DATA_KEY"</span> \\`,
-  `    <span class="flag">--data-urlencode</span> <span class="str">'sql=select sector, round(avg_vol, 2) as vol</span>`,
-  `<span class="str">        from markets.sector_summary order by 2 desc limit 3'</span>`,
-  `<span class="outp">{"columns": [{"name": "sector", "type": "VARCHAR"}, {"name": "vol", "type": "DOUBLE"}],</span>`,
-  `<span class="outp"> "rows": [["Health", 0.43], ["Staples", 0.42], ["Industrials", 0.32]]}</span>`,
-];
-$("#api-cmd").innerHTML = API_LINES.map((line) => `<span class="line">${line}</span>`).join("\n");
-
-const MCP_TOOLS = "list_nodes read_node write_node run_node query_data write_view list_revisions restore_node request_packages docs".split(" ");
-$("#mcp-tools").innerHTML = MCP_TOOLS.map((tool) => `<span>${tool}</span>`).join("");
-const MCP_CMD = "uvx exuvia mcp --url http://127.0.0.1:7420";
-const wires = [154, 260, 366, 472, 578].map((y) => {
-  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  path.setAttribute("d", `M550 ${y}C680 ${y} 660 360 780 360`);
-  path.setAttribute("pathLength", "1");
-  path.style.strokeDasharray = "1";
-  $("#mcp-wires").append(path);
-  return path;
-});
-const trunk = document.createElementNS("http://www.w3.org/2000/svg", "path");
-trunk.setAttribute("d", "M1180 360L1330 360");
-trunk.setAttribute("pathLength", "1");
-trunk.style.strokeDasharray = "1";
-$("#mcp-wires").append(trunk);
-
-const SCENES = {
-  hook(lt, d) {
-    // The lobster slips out of its shell, tail first, and is bigger for it.
-    const away = prog(lt, 1.6, 4.2);
-    const drift = Math.max(0, lt - 4.2) * 10;
-    const bob = Math.sin(lt * 1.7) * 6;
-    $("#hook-shell").style.transform = `translate(110px, 130px) rotate(${away * 3}deg) scale(0.84)`;
-    $("#hook-shell").style.opacity = prog(lt, 1.5, 2.5) * 0.95;
-    $("#hook-lobster").style.transform =
-      `translate(${110 + away * 800 + drift}px, ${130 - away * 40 + bob}px) rotate(${-away * 5}deg) scale(${0.84 + away * 0.26})`;
-    $("#hook-lobster").style.opacity = prog(lt, 0.1, 0.9);
-    const line = LEAD + T.hook.voice * 0.55;
-    show($("#outgrow"), prog(lt, line, line + 0.7, out));
-  },
-
-  title(lt) {
-    const lockup = $("#title .lockup");
-    const k = prog(lt, 0.15, 0.9, out);
-    lockup.style.opacity = k;
-    lockup.style.transform = `scale(${0.94 + 0.06 * k})`;
-    lockup.querySelectorAll("path").forEach((facet, i) => (facet.style.opacity = prog(lt, 0.15 + i * 0.06, 0.5 + i * 0.06)));
-    $("#title-line").childNodes.forEach((word, i) => show(word, prog(lt, 1.0 + i * 0.13, 1.5 + i * 0.13, out), 18));
-    // The two halves, as the narration names them.
-    const [graph, rule, views] = $("#title-split").children;
-    const [at, viewsAt] = [said("title", "one graph"), said("title", "and views")];
-    show(graph, prog(lt, at, at + 0.6, out));
-    rule.style.opacity = prog(lt, at + 0.2, at + 0.8);
-    show(views, prog(lt, viewsAt, viewsAt + 0.6, out));
-  },
-
-  nodes(lt, d) {
-    const editor = $("#nodes-editor");
-    editor.style.cssText = "left:96px;top:96px;width:1010px;height:640px";
-    const [a0, a1, swap, b0, b1] = [0.6, 0.36 * d, 0.5 * d, 0.54 * d, 0.82 * d];
-    const sql = lt >= swap;
-    $("#nodes-file").textContent = sql ? "nodes/sector_summary.sql" : "nodes/rolling_vol.py";
-    const code = sql
-      ? typed(CODE_SQL, prog(lt, b0, b1, linear), MARKS_SQL)
-      : typed(CODE_PY, prog(lt, a0, a1, linear), [MARK_PY]);
-    $("#nodes-code").innerHTML = code.html;
-    $("#nodes-code").style.opacity = 1 - prog(lt, swap - 0.25, swap) + prog(lt, swap, swap + 0.25);
-    show(editor, prog(lt, 0, 0.6, out));
-
-    const py = typedAt(CODE_PY, MARK_PY, a0, a1);
-    const [fromAt, joinAt] = MARKS_SQL.map((mark) => typedAt(CODE_SQL, mark, b0, b1));
-    const pop = (at) => prog(lt, at, at + 0.5, out);
-    graphs.nodes({
-      nodes: {
-        universe: { show: pop(0.2) },
-        prices: { show: pop(0.45) },
-        returns: { show: pop(0.7) },
-        rolling_vol: { show: pop(py) },
-        sector_summary: { show: pop(fromAt) },
-      },
-      edges: {
-        "universe>prices": { draw: prog(lt, 0.6, 1.0) },
-        "prices>returns": { draw: prog(lt, 0.85, 1.25) },
-        "returns>rolling_vol": { draw: prog(lt, py + 0.1, py + 0.7), pulse: prog(lt, py + 0.1, py + 0.7) },
-        "universe>sector_summary": { draw: prog(lt, fromAt + 0.1, fromAt + 0.8), pulse: prog(lt, fromAt + 0.1, fromAt + 0.8) },
-        "rolling_vol>sector_summary": { draw: prog(lt, joinAt + 0.1, joinAt + 0.7), pulse: prog(lt, joinAt + 0.1, joinAt + 0.7) },
-      },
-    });
-  },
-
-  run(lt, d) {
-    const cut = 0.47 * d;
-    const b = prog(lt, cut - 0.25, cut + 0.25, linear);
-    $("#run-a").style.opacity = 1 - b;
-    $("#run-b").style.opacity = b;
-    $("#run .scrim").style.opacity = 1 - b;
-    show($("#run-cap-a"), 1 - b, 0);
-    show($("#run-cap-b"), prog(lt, cut, cut + 0.5, out));
-
-    camera($("#run-shot"), lt, [
-      [0, 0.5, 0.47, 1.02],
-      [0.14 * d, 0.6, 0.3, 1.5],
-      [0.26 * d, 0.62, 0.3, 1.5],
-      [cut, 0.6, 0.36, 1.62],
-    ]);
-    const ring = $("#run-ring");
-    ring.style.left = "66.0%";
-    ring.style.top = "12.3%";
-    const click = (lt - 0.15 * d) / 0.8;
-    ring.style.opacity = click > 0 && click < 1 ? 1 - click : 0;
-    ring.style.transform = `scale(${0.3 + clamp(click) * 0.9})`;
-
-    // The second half: `returns` was edited, so it and what reads it are stale.
-    const u = (lt - cut) / (d - cut);
-    const edited = u > 0.1;
-    const stale = (note) => (edited ? { state: "stale", note } : { state: "fresh" });
-    graphs.run({
-      nodes: {
-        returns: runs(u, 0.3, 0.45, stale("code changed")),
-        rolling_vol: runs(u, 0.45, 0.6, stale("upstream is stale")),
-        sector_summary: runs(u, 0.6, 0.75, stale("upstream is stale")),
-      },
-      edges: {
-        "returns>rolling_vol": { pulse: prog(u, 0.43, 0.5, linear) },
-        "rolling_vol>sector_summary": { pulse: prog(u, 0.58, 0.65, linear) },
-      },
-    });
-    show($("#run-side .side-title"), prog(u, 0.05, 0.15, out));
-    document.querySelectorAll("#run-artifacts .artifact").forEach((row, i) => show(row, prog(u, ARTIFACTS[i][2], ARTIFACTS[i][2] + 0.07, out)));
-  },
-
-  schedule(lt, d) {
-    const fire = 0.3 * d;
-    const seconds = lt < fire ? 57 + Math.floor((3 * lt) / fire) : Math.floor(lt - fire);
-    const clock = $("#schedule-clock");
-    clock.textContent = lt < fire ? `16:59:${seconds}` : `17:00:${String(seconds).padStart(2, "0")}`;
-    clock.style.color = lt >= fire ? "var(--accent-hover)" : "";
-    clock.style.textShadow = `0 0 ${60 * (1 - prog(lt, fire, fire + 1.2, out)) * (lt >= fire)}px #6f9bff`;
-    show($("#schedule .cron-card"), prog(lt, 0, 0.6, out));
-    const k = lt / d;
-    graphs.schedule({
-      nodes: {
-        prices: runs(k, 0.3, 0.45, { state: "fresh", note: "2,080 rows · next 17:00" }),
-        returns: runs(k, 0.45, 0.57, { state: "fresh" }),
-        rolling_vol: runs(k, 0.57, 0.69, { state: "fresh" }),
-        sector_summary: runs(k, 0.69, 0.81, { state: "fresh" }),
-      },
-      edges: {
-        "prices>returns": { pulse: prog(k, 0.42, 0.48, linear) },
-        "returns>rolling_vol": { pulse: prog(k, 0.54, 0.6, linear) },
-        "rolling_vol>sector_summary": { pulse: prog(k, 0.66, 0.72, linear) },
-      },
-    });
-    document.querySelectorAll("#schedule-triggers .trigger").forEach((row, i) => show(row, prog(k, TRIGGERS[i][2], TRIGGERS[i][2] + 0.05, out)));
-  },
-
-  data(lt, d) {
-    // The unfiltered table, a filter asked for in words, the rows it leaves, then a drag across the chart.
-    const ask = said("data", "or just say");
-    const brush = said("data", "drag across");
-    const typing = said("data", "query it");
-    const swap = Math.min(ask + 0.6, brush - 1.2);
-    camera($("#data-shot"), lt, [
-      [0, 0.5, 0.47, 1.02],
-      [typing, 0.64, 0.5, 1.3],
-      [swap + 0.3, 0.63, 0.58, 1.3],
-      [brush, 0.62, 0.38, 1.42],
-      [d, 0.62, 0.37, 1.48],
-    ]);
-    show($("#data-prompt"), prog(lt, typing - 0.4, typing, out) * (1 - prog(lt, swap + 0.2, swap + 0.5)));
-    const k = prog(lt, typing, swap - 0.2, linear);
-    $("#data-typed").innerHTML = escape(DATA_PROMPT.slice(0, Math.floor(DATA_PROMPT.length * k))) + (k < 1 ? '<span class="caret"></span>' : "");
-    $("#data-after").style.opacity = prog(lt, swap - 0.2, swap + 0.2, linear);
-    // The condition the model wrote, under the box (data.png).
-    const ring = $("#data-ring");
-    ring.style.cssText = "left:45%;top:62.4%;width:30.5%;height:5.2%";
-    ring.style.opacity = prog(lt, swap + 0.2, swap + 0.5) * (1 - prog(lt, brush - 0.3, brush)) * (0.65 + 0.35 * Math.sin((lt - swap) * 5));
-    // August to October, dragged across the chart.
-    const band = $("#data-brush");
-    const b = prog(lt, brush, brush + 1.1, out);
-    band.style.cssText = `left:53.5%;top:27.6%;height:18.8%;width:${8.75 * b}%`;
-    band.style.opacity = prog(lt, brush - 0.1, brush + 0.1);
-    $("#data-tools").childNodes.forEach((chip, i) => {
-      const at = said("data", DATA_TOOLS[i][2]);
-      show(chip, prog(lt, at, at + 0.4, out));
-    });
-  },
-
-  notebook(lt, d) {
-    // Canvas, the toggle, and the same graph as a notebook: down the contents, into rolling_vol's cell.
-    const swap = 0.3 * d;
-    camera($("#notebook-shot"), lt, [
-      [0, 0.5, 0.47, 1.02],
-      [0.18 * d, 0.32, 0.22, 1.38],
-      [swap + 0.5, 0.32, 0.26, 1.34],
-      [0.66 * d, 0.32, 0.4, 1.3],
-      [d, 0.3, 0.46, 1.36],
-    ]);
-    $("#notebook-after").style.opacity = prog(lt, swap - 0.2, swap + 0.25, linear);
-    const ring = $("#notebook-ring");
-    ring.style.cssText = "left:28.0%;top:5.5%;width:11.6%;height:3.4%";
-    ring.style.opacity = prog(lt, 0.12 * d, 0.2 * d) * (1 - prog(lt, swap + 0.6, swap + 1.1));
-  },
-
-  agent(lt, d) {
-    // First the built-in agent at work on the canvas, then everything else that can use its tools.
-    const cut = said("agent", "Use the built-in") - 0.2;
-    const b = prog(lt, cut - 0.25, cut + 0.25, linear);
-    $("#agent-a").style.opacity = 1 - b;
-    $("#agent-b").style.opacity = b;
-    show($("#agent-cap-a"), 1 - b, 0);
-    show($("#agent-cap-b"), prog(lt, cut, cut + 0.5, out));
-
-    const a = cut + 0.3; // how long the first part has
-    camera($("#agent-shot"), lt, [
-      [0, 0.5, 0.47, 1.02],
-      [0.3 * a, 0.66, 0.52, 1.16],
-      [0.42 * a, 0.66, 0.52, 1.16],
-      [0.62 * a, 0.36, 0.5, 1.62],
-      [a, 0.37, 0.51, 1.72],
-    ]);
-    $("#agent-after").style.opacity = prog(lt, 0.4 * a, 0.47 * a, linear);
-    show($("#agent-prompt"), prog(lt, 0.04 * a, 0.04 * a + 0.5, out) * (1 - prog(lt, 0.52 * a, 0.57 * a)));
-    const k = prog(lt, 0.08 * a, 0.3 * a, linear);
-    $("#agent-typed").innerHTML = escape(PROMPT.slice(0, Math.floor(PROMPT.length * k))) + (k < 1 ? '<span class="caret"></span>' : "");
-    $("#agent-tools").childNodes.forEach((chip, i) => show(chip, prog(lt, (0.33 + i * 0.045) * a, (0.33 + i * 0.045) * a + 0.4, out)));
-    // The drawdown node the agent made, on the canvas (agent.png).
-    const ring = $("#agent-ring");
-    ring.style.cssText = "left:3.4%;top:45.2%;width:9.7%;height:6.4%";
-    ring.style.opacity = prog(lt, 0.64 * a, 0.7 * a) * (0.65 + 0.35 * Math.sin((lt - 0.64 * a) * 5));
-
-    const u = lt - cut;
-    const at = ["built-in", "Claude Code", "Antigravity", "Cursor", "Codex"].map((name) => said("agent", name) - cut - 0.15);
-    [...$("#mcp-clients").children].forEach((pill, i) => show(pill, prog(u, at[i], at[i] + 0.45, out)));
-    wires.forEach((wire, i) => (wire.style.strokeDashoffset = 1 - prog(u, at[i] + 0.25, at[i] + 0.85)));
-    show($("#mcp-server"), prog(u, 0.1, 0.7, out));
-    const tools = at[3] + 0.3;
-    trunk.style.strokeDashoffset = 1 - prog(u, tools, tools + 0.6);
-    $("#mcp-tools").childNodes.forEach((tool, i) => show(tool, prog(u, tools + 0.3 + i * 0.1, tools + 0.65 + i * 0.1, out), 12));
-    show($("#mcp-term"), prog(u, at[1], at[1] + 0.5, out));
-    const typedK = prog(u, at[1] + 0.2, d - cut - 1.2, linear);
-    $("#mcp-cmd").innerHTML = `<span class="dollar">$</span> ${MCP_CMD.slice(0, Math.floor(MCP_CMD.length * typedK))}${typedK < 1 ? '<span class="caret"></span>' : ""}`;
-  },
-
-  views(lt, d) {
-    camera($("#views-shot"), lt, [
-      [0, 0.5, 0.47, 1.02],
-      [0.28 * d, 0.47, 0.36, 1.3],
-      [0.58 * d, 0.47, 0.68, 1.3],
-      [0.72 * d, 0.5, 0.42, 1.14],
-      [d, 0.48, 0.4, 1.22],
-    ]);
-    $("#views-code").style.opacity = prog(lt, 0.6 * d, 0.67 * d, linear);
-  },
-
-  storage(lt, d) {
-    // The Storage page, then where the files are and the SQL that reads them.
-    camera($("#storage-shot"), lt, [
-      [0, 0.5, 0.47, 1.02],
-      [0.4 * d, 0.3, 0.3, 1.2],
-      [d, 0.28, 0.36, 1.26],
-    ], { cx: 640 });
-    const bucket = said("storage", "on your disk");
-    show($("#storage-side"), prog(lt, bucket - 0.3, bucket + 0.3, out));
-    document.querySelectorAll("#storage-files .artifact").forEach((row, i) => show(row, prog(lt, bucket + i * 0.22, bucket + i * 0.22 + 0.4, out), 14));
-    const sql = said("storage", "and all of it");
-    show($("#storage-term"), prog(lt, sql - 0.3, sql + 0.2, out));
-    const k = prog(lt, sql, sql + 1.8, linear);
-    $("#storage-sql").innerHTML = typed(CODE_STORAGE, k).html + (lt > sql + 2.1 ? `\n<span class="outp">→ 8 rows</span>` : "");
-  },
-
-  history(lt, d) {
-    // First what there is no longer to do, then the History tab itself.
-    const cut = 0.52 * d;
-    const b = prog(lt, cut - 0.25, cut + 0.25, linear);
-    $("#history-a").style.opacity = 1 - b;
-    $("#history-b").style.opacity = b;
-    show($("#history-cap-a"), 1 - b, 0);
-    show($("#history-cap-b"), prog(lt, cut, cut + 0.5, out));
-
-    show($("#git-term"), prog(lt, 0, 0.6, out));
-    const caret = '<span class="caret"></span>';
-    $("#git-cmds").innerHTML = GIT.map((line, i) => {
-      const k = prog(lt, (0.03 + i * 0.055) * d, (0.075 + i * 0.055) * d, linear);
-      if (k <= 0) return "";
-      const gone = lt > (0.27 + i * 0.03) * d;
-      return `<span class="${gone ? "gone" : ""}"><span class="dollar">$</span> ${line.slice(0, Math.floor(line.length * k))}</span>${k < 1 ? caret : ""}`;
-    }).filter(Boolean).join("\n");
-    show($("#saves .side-title"), prog(lt, 0.22 * d, 0.22 * d + 0.5, out));
-    document.querySelectorAll("#save-rows .artifact").forEach((row, i) => show(row, prog(lt, (0.26 + i * 0.05) * d, (0.26 + i * 0.05) * d + 0.5, out)));
-
-    camera($("#history-shot"), lt - cut, [
-      [0, 0.5, 0.47, 1.02],
-      [0.5 * (d - cut), 0.6, 0.4, 1.55],
-      [d - cut, 0.62, 0.42, 1.66],
-    ]);
-  },
-
-  scale(lt, d) {
-    const hubAt = said("scale", "Move to a hub") - 0.2;
-    const hub = prog(lt, hubAt, hubAt + 0.8, out);
-    // The terminal steps aside for the hub, which needs the height of the stage.
-    show($("#scale-term"), prog(lt, 0, 0.6, out) * (1 - prog(lt, hubAt - 0.1, hubAt + 0.4)));
-    const lines = ["uvx exuvia init my-app", "uvx exuvia serve my-app"];
-    const [one, two] = [prog(lt, 0.1 * hubAt, 0.45 * hubAt, linear), prog(lt, 0.5 * hubAt, 0.85 * hubAt, linear)];
-    const caret = '<span class="caret"></span>';
-    let html = `<span class="dollar">$</span> ${lines[0].slice(0, Math.floor(lines[0].length * one))}${one < 1 ? caret : ""}`;
-    if (one >= 1) html += `\n<span class="dollar">$</span> ${lines[1].slice(0, Math.floor(lines[1].length * two))}${two < 1 ? caret : ""}`;
-    if (lt > 0.9 * hubAt) html += `\n<span class="outp">→ http://127.0.0.1:7420</span>`;
-    $("#scale-cmd").innerHTML = html;
-
-    $("#scale-hub").style.transform = `translate(80px, ${64 + (1 - hub) * 60}px) scale(1.1)`;
-    $("#scale-hub").style.opacity = hub;
-    $("#scale-chips").childNodes.forEach((chip, i) => chip.nodeType === 1 && show(chip, prog(lt, hubAt + 0.6 + i * 0.12, hubAt + 1 + i * 0.12, out), 14));
-    const later = lt > hubAt;
-    $("#scale-kicker").textContent = later ? "to a hub for the team" : "from a laptop";
-    $("#scale .head").textContent = later ? "Grow into a hub" : "Start with one command";
-    show($("#scale .cap"), 1 - prog(lt, hubAt - 0.3, hubAt) + prog(lt, hubAt, hubAt + 0.4), 0);
-  },
-
-  api(lt, d) {
-    // A key made on the hub, then a request made with it from outside exuvia, and the rows it answers.
-    const key = said("api", "Make a read-only key");
-    const code = said("api", "and your code");
-    camera($("#api-shot"), lt, [
-      [0, 0.5, 0.45, 1.05],
-      [key, 0.5, 0.36, 1.3],
-      [d, 0.5, 0.4, 1.36],
-    ]);
-    const ring = $("#api-ring");
-    ring.style.cssText = "left:28.6%;top:31%;width:42.8%;height:4.6%";
-    ring.style.opacity = prog(lt, key, key + 0.4) * (1 - prog(lt, code - 0.3, code)) * (0.65 + 0.35 * Math.sin((lt - key) * 5));
-    $("#api-shade").style.opacity = prog(lt, code - 0.3, code + 0.2);
-    show($("#api-term"), prog(lt, code - 0.2, code + 0.3, out));
-    document.querySelectorAll("#api-cmd .line").forEach((line, i) => {
-      const at = code + (i < 4 ? i * 0.35 : 1.9 + (i - 4) * 0.2);
-      line.style.opacity = prog(lt, at, at + 0.25);
-    });
-  },
-
-  end(lt, d) {
-    const lockup = $("#end .lockup");
-    const k = prog(lt, 0.3, 1.1, out);
-    lockup.style.opacity = k;
-    lockup.style.transform = `scale(${0.94 + 0.06 * k})`;
-    show($("#end-line"), prog(lt, 0.8, 1.5, out));
-    const cta = prog(lt, 1.5, 2.2, out);
-    $("#end-cta").style.opacity = cta;
-    $("#end-cta").style.transform = `translateX(-50%) translateY(${(1 - cta) * 24}px)`;
-    show($("#end-links"), prog(lt, 2.0, 2.7, out));
-    $("#end-shell").style.transform = "translate(70px, 790px) rotate(7deg)";
-    $("#end-shell").style.opacity = 0.45 * prog(lt, 0.2, 1.4);
-    $("#end-lobster").style.transform = `translate(${1440 + lt * 5}px, ${800 + Math.sin(lt * 1.5) * 6}px) rotate(-4deg)`;
-    $("#end-lobster").style.opacity = prog(lt, 0.2, 1.4);
-  },
+// ---- the rest of the picture --------------------------------------------------------------------
+const show = (el, k, move = "") => {
+  el.style.opacity = k;
+  el.style.visibility = k > 0.002 ? "visible" : "hidden";
+  el.style.transform = move;
+};
+/** In from a little below, and out where it stands. */
+const rise = (el, t, a, b, { by = 26, len = 0.55, base = "" } = {}) => show(el, Math.min(out(t, a, len), 1 - ease(t, b - 0.4, 0.4)), `${base} translateY(${(1 - out(t, a, len)) * by}px)`);
+const make = (into, className, html) => {
+  const el = document.createElement("div");
+  el.className = className;
+  el.innerHTML = html;
+  $(into).append(el);
+  return el;
+};
+const put = (el, x, y) => {
+  el.style.left = `${x + 960}px`;
+  el.style.top = `${540 - y}px`;
 };
 
-function seek(t) {
-  t = clamp(t, 0, total);
-  for (const [id, scene] of Object.entries(T)) {
-    const el = document.getElementById(id);
-    let opacity = prog(t, scene.start - FADE / 2, scene.start + FADE / 2, linear);
-    if (scene.start === 0) opacity = 1;
-    if (FADES_OUT.has(id)) opacity *= 1 - prog(t, scene.end - FADE / 2, scene.end + FADE / 2, linear);
-    else if (t > scene.end + FADE / 2 && scene.end < total) opacity = 0;
-    el.style.opacity = opacity;
-    el.style.visibility = opacity > 0 ? "visible" : "hidden";
-    if (opacity > 0) SCENES[id](t - scene.start, scene.dur);
-  }
+const cardEls = CARDS.map(([name, kind, x, y, rows, from]) => {
+  const el = make("#cards", "card", `<b>${name}<em>${kind}</em></b><span>${rows}</span><span class="from">${from}</span>`);
+  el.style.width = `${at[name].w}px`;
+  put(el, x - at[name].w / 2, y + 52);
+  return { el, x, rows: el.children[1], from: el.children[2] };
+});
+const appEl = make("#cards", "card app", `<img src="../shots/app/${FRAMES - 1}.jpg" alt=""><b>the app<em>view</em></b>`.replace(`${FRAMES - 1}.jpg`, `${String(FRAMES - 1).padStart(4, "0")}.jpg`));
+put(appEl, appCard.x - 170, appCard.y + 130);
+await appEl.querySelector("img").decode();
 
-  const sea = t < T.title.end + FADE || t > T.api.end - FADE;
-  $("#sea").style.opacity = sea ? 1 : 0;
-  if (sea) {
-    const dive = t < T.title.end + FADE ? t / T.title.end : 1 + (t - T.end.start) / T.end.dur;
-    $("#sea-img").style.transform = `scale(${1.06 + dive * 0.05}) translateY(${-dive * 14}px)`;
-    $("#sea-shade").style.opacity = t < T.hook.end ? 0.45 + 0.4 * prog(t, T.hook.end - 1, T.hook.end + 0.5) : 0.9;
-    for (const b of bubbles) {
-      const y = 1130 - ((b.y + t * b.speed) % 1300);
-      b.el.style.transform = `translate(${b.x + Math.sin(t * 0.8 + b.y) * 14}px, ${y}px) scale(${b.size})`;
-      b.el.style.opacity = 0.75 * clamp(y / 300) * clamp((1130 - y) / 200);
+const count = (n) => Math.round(n).toLocaleString("en-US");
+const pileEls = PILES.map((p) => {
+  const big = p.across > 40;
+  const el = make("#piles", `pile${big ? "" : " small"}`, `<b></b><span>${p.name}</span>`);
+  const height = (((p.rows / 72092) * (DOTS - 1800)) / p.across) * GAP;
+  put(el, p.x, FLOOR + height + (big ? 122 : 104));
+  return el;
+});
+const nameEls = STREAMS.map(([name, [x, y]]) => {
+  const el = make("#names", "name", name);
+  el.style.top = `${540 - y - 27}px`;
+  if (x < 0) el.style.right = `${1920 - (x + 960) + 14}px`;
+  else el.style.left = `${x + 960 + 14}px`;
+  return el;
+});
+const runEls = POSES.map((pose, k) => {
+  const el = make("#shells", `run${k === 4 ? " now" : ""}`, k === 4 ? "now" : `run ${k + 1}`);
+  const near = AWAY / (AWAY - pose.z);
+  put(el, (pose.x + 10) * near, (pose.y - 236) * near);
+  return el;
+});
+const perkEls = [["sign-in", "sign-in"], ["sharing", "sharing"], ["emailed reports", "emailed reports"]].map(([name, phrase]) => ({ el: make("#perks", "", name), at: said("ship", phrase) }));
+
+/** Puts the point (fx, fy) of a 1600x1000 window, as shares of it, at (cx, cy) on the stage, z times its size. */
+const aim = ([fx, fy, z, cx = 960, cy = 540]) => `translate(${cx - fx * 1600 * z}px, ${cy - fy * 1000 * z}px) scale(${z})`;
+/** Where a camera is that eases from one key to the next: [when, over, ...values]. */
+function path(t, keys) {
+  let now = keys[0].slice(2);
+  for (const [from, over, ...to] of keys.slice(1)) {
+    const u = ease(t, from, over);
+    now = now.map((v, j) => mix(v, to[j], u));
+  }
+  return now;
+}
+// As many pixels as the footage has, so a 4K render shows all of them.
+[$("#footage").width, $("#footage").height] = [footage[0].naturalWidth, footage[0].naturalHeight];
+const film = $("#footage").getContext("2d");
+let shown = -1;
+const typed = (string, t, from, over) => string.slice(0, Math.round(string.length * clamp((t - from) / over)));
+
+function seek(t) {
+  dots(t);
+
+  // orbit
+  rise($("#legend"), t, said("orbit", "Satellites"), app.start + 0.2);
+
+  // app: the dots' Earth becomes the app's own, and the camera pulls back to the browser it is in.
+  {
+    const k = during(t, app.start - 0.1, ask.start + 0.35, 0.7);
+    const z = mix(1, 0.8, ease(t, app.start + 0.7, 1.9)) - 0.12 * ease(t, ask.start - 0.35, 0.7);
+    show($("#app"), k, `translate(${960 - 960 * z}px, ${540 - mix(600, 570, clamp((1 - z) * 5)) * z}px) scale(${z})`);
+    if (k > 0) {
+      const f = Math.round(clamp((t - app.start) * 30, 0, FRAMES - 1));
+      if (f !== shown) film.drawImage(footage[(shown = f)], 0, 0);
     }
   }
-  $("#black").style.opacity = Math.max(1 - prog(t, 0, 0.7, linear), prog(t, total - 0.9, total - 0.1, linear));
+
+  // ask
+  {
+    const from = said("ask", "Where did");
+    rise($("#question"), t, from - 0.45, G.start + 0.2);
+    $("#question span").textContent = typed("Where did that come from?", t, from - 0.3, 1.0) || "\u00a0";
+  }
+
+  // graph
+  {
+    const gone = 1 - ease(t, code.start + 0.1, 0.6);
+    show($("#cards"), gone > 0 && t > G.start ? 1 : 0);
+    const names = ease(t, said("graph", "names the data"), 0.6);
+    for (const { el, x, rows, from } of cardEls) {
+      show(el, clamp((x + 170 - back(t)) / 130) * gone);
+      rows.style.opacity = clamp(1 - names * 2);
+      from.style.opacity = clamp(names * 2 - 1);
+    }
+    show(appEl, ease(t, G.start + 1.0, 0.7) * gone);
+    rise($("#graph-title"), t, said("graph", "plain Python"), code.start + 0.4);
+  }
+
+  // code: the workbench, then only its editor
+  {
+    const k = during(t, code.start + 0.15, agent.start + 0.35, 0.7);
+    const u = ease(t, code.start + 1.5, 1.5);
+    const unit = 1600 / 1440;
+    const { panel } = rule;
+    const [left, top, wide, tall] = [panel.x * unit, 88 * unit, panel.width * unit, 512 * unit];
+    const big = 1.74;
+    const z = mix(1 + 0.03 * ease(t, code.start, 2), big, u);
+    show($("#bench"), k, `translate(${mix(960 - 800 * z, 64 - left * big, u)}px, ${mix(540 - 500 * z, 540 - (top + tall / 2) * big, u)}px) scale(${z})`);
+    $("#bench").style.clipPath = u > 0 ? `inset(${top * u}px ${(1600 - left - wide) * u}px ${(1000 - top - tall) * u}px ${left * u}px round 10px)` : "";
+    const ring = $("#rule");
+    const r = rule.rule;
+    Object.assign(ring.style, { left: `${r.x * unit - 4}px`, top: `${r.y * unit - 4}px`, width: `${r.width * unit - 6}px`, height: `${r.height * unit + 6}px`, opacity: ease(t, said("code", "read the rule") - 0.1, 0.5) });
+    show($("#piles"), t > code.start && t < agent.start + 1 ? 1 : 0);
+    pileEls.forEach((el, j) => {
+      const from = said("code", "change it") + j * 0.18;
+      const o = Math.min(out(t, from, 0.6), 1 - ease(t, agent.start - 0.25, 0.4));
+      show(el, o, "translateX(-50%)");
+      el.firstChild.textContent = count(PILES[j].rows * out(t, from, 1.3));
+    });
+  }
+
+  // agent
+  {
+    const a = agent.start;
+    const [files, checks, use] = ["adds the file", "checks the result", "Use the one"].map((p) => said("agent", p));
+    const k = during(t, a + 0.1, use - 0.1, 0.7);
+    const wanted = said("agent", "Ask for");
+    show($("#agent"), k, aim(path(t, [[0, 1, 0.5, 0.5, 0.98], [wanted - 0.5, 1.2, 0.82, 0.24, 1.72], [files - 0.55, 1.2, 0.365, 0.6, 1.36], [checks - 0.2, 1.0, 0.63, 0.45, 1.5]])));
+    show($("#agent-after"), ease(t, wanted - 0.4, 0.5));
+    $("#added").style.opacity = during(t, files + 0.2, checks + 0.4, 0.4);
+    show($("#names"), t > use - 1 && t < molt.start + 1 ? 1 : 0);
+    nameEls.forEach((el, w) => show(el, Math.min(out(t, said("agent", STREAMS[w][2]) - 0.1, 0.5), 1 - ease(t, molt.start - 0.3, 0.4)), `translateX(${(1 - out(t, said("agent", STREAMS[w][2]) - 0.1, 0.5)) * (STREAMS[w][1][0] < 0 ? -30 : 30)}px)`));
+    rise($("#same-tools"), t, said("agent", "or bring"), molt.start + 0.1);
+  }
+
+  // molt
+  {
+    show($("#shells"), t > molt.start && t < C.start + 1 ? 1 : 0);
+    runEls.forEach((el, k) => show(el, 0.95 * Math.min(ease(t, k < 4 ? MOLTS[k] + 0.4 : MOLTS[3] + 0.9, 0.5), 1 - ease(t, C.start - 0.3, 0.4)), "translateX(-50%)"));
+    const why = said("molt", "That's an");
+    rise($("#kept"), t, said("molt", "the rows"), why);
+    $("#kept").children[1].style.opacity = ease(t, said("molt", "the exact code"), 0.4);
+    rise($("#define"), t, why + 0.15, C.start + 0.2);
+  }
+
+  // three more
+  for (const [id, scene, next] of [["climate", C, F], ["soccer", F, X], ["taxi", X, ship]]) rise($(`#${id}`), t, id === "climate" ? said("climate", "A hundred") - 0.2 : scene.start + 0.75, next.start + 0.15);
+
+  // ship
+  rise($("#free"), t, said("ship", "as static"), hubAt - 0.1);
+  show($("#fence"), during(t, hubAt + 0.7, end.start + 0.1, 0.7));
+  show($("#perks"), t > hubAt && t < end.start + 1 ? 1 : 0);
+  for (const { el, at: from } of perkEls) rise(el, t, from - 0.1, end.start + 0.1);
+
+  // end
+  const tag = said("end", "Build and ship");
+  rise($("#tagline"), t, tag - 0.1, LAST + 0.1);
+  rise($("#command"), t, tag + 1.3, LAST + 0.1);
+  $("#command b").innerHTML = (typed("uvx exuvia init my-app", t, tag + 1.6, 1.1) || "&nbsp;") + "";
+  rise($("#where"), t, tag + 2.5, LAST + 0.1);
 }
 
-await document.fonts.ready;
-await Promise.all([...document.images].map((image) => image.decode().catch(() => {})));
-
-window.FILM = { total, scenes: T, lead: LEAD };
+window.FILM = { total, scenes: S, poster: LAST - 0.35, cues: CUES.slice(1).map((c) => c.at), molts: MOLTS };
 window.seek = seek;
-
-// In a browser: fit the stage to the window, and play unless ?t= holds a frame.
-const query = new URLSearchParams(location.search);
+seek(0);
+window.READY = true;
 if (!query.has("render")) {
-  const fit = () => ($("#stage").style.transform = `scale(${Math.min(innerWidth / 1920, innerHeight / 1080)})`);
-  addEventListener("resize", fit);
-  fit();
   if (query.has("t")) seek(+query.get("t"));
   else {
-    const from = performance.now() - (+query.get("from") || 0) * 1000;
-    const tick = (now) => {
-      seek(((now - from) / 1000) % total);
-      requestAnimationFrame(tick);
+    const from = +(query.get("from") ?? 0);
+    const begun = performance.now();
+    const play = () => {
+      seek((from + (performance.now() - begun) / 1000) % total);
+      requestAnimationFrame(play);
     };
-    requestAnimationFrame(tick);
+    play();
   }
-} else seek(0);
-window.READY = true;
+}

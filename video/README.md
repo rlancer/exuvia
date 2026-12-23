@@ -6,24 +6,27 @@ Nothing here is part of the package or the website.
 
 ## The overview film
 
-The source of exuvia's overview film: about two minutes, 1920x1080, made for
-YouTube.
+The source of exuvia's overview film: just under two minutes, 1920x1080, made for
+YouTube. It follows one number, the 34,533 things in orbit, back to the app that
+counts them, the graph behind the app, the rule in `objects.sql` that decides what
+counts and the runs it leaves, and then on to other apps.
 
-The picture is a web page, `src/index.html`, that is a pure function of time:
-`seek(t)` in `src/main.js` puts every element where it belongs at second `t`.
-`tools/render.mjs` opens the page in the Chrome or Edge already on the
-machine, calls `seek` once per frame and pipes the screenshots into ffmpeg.
-The product shots are the website's own (`site/src/assets/shots/`), so the
-film shows the same workbench the site does; the graph, the code and the
-captions are drawn by the page in the site's colours and typefaces.
+The picture is one field of 30,000 dots that never leaves the screen: each scene
+is what they turn into. `src/main.js` is a pure function of time (`seek(t)` puts
+everything where it belongs at second `t`), `src/shapes.js` says where the dots of
+each shape are and `src/light.js` draws them in WebGL. The dots of the apps are the
+home page's own (`site/src/assets/clouds/`), the animals are `site/src/lib/poly.ts`,
+and the app and the workbench are filmed on the live site by
+`tools/capture_overview.mjs`. `tools/render.mjs` calls `seek` once per frame and
+pipes the pictures into ffmpeg.
 
-The sound comes from ElevenLabs (`tools/audio.py`): the narration from its
-text to speech (the Matilda voice, `eleven_v4`), one file per segment of
-`script.json`, and the music from its music endpoint, or from Google's Lyria
-through OpenRouter when `audio.py music --lyria` asks for it. Each scene
-lasts as long as its line takes to say, so the narration is generated first
-and the picture follows it. `said(id, phrase)` in `main.js` puts a moment of
-a scene on a word of its line.
+The narration is one file per segment of `script.json`, from ElevenLabs
+(`tools/audio.py voice`) or from an open model on this machine
+(`tools/voice_local.py`). The music is made by `tools/score.py`. Each scene lasts as
+long as its line takes to say. `said(id, phrase)` in `main.js` puts a moment of a
+scene on a word of its line, and the pads in `script.json` put each scene on a beat.
+The film says 34,533 aloud, so it stops with an error when the site's data has
+moved on: change the line, the texts and the counts in `src/`, and voice it again.
 
 ### Making it
 
@@ -38,9 +41,14 @@ the character, about 1,600 for the whole script.
 ```bash
 cd video
 bun install                              # playwright-core and the two typefaces
-python tools/audio.py --dry-run          # what it would generate, and the characters it costs
-python tools/audio.py                    # audio/: narration, music, timings.json, mix.wav; out/exuvia-overview.srt
-node tools/render.mjs --fps 60           # out/exuvia-overview.mp4
+python tools/check.py                    # is everything here? Put right what it says is missing before going on
+node tools/capture_overview.mjs          # shots/: the live app counting up, and the workbench with its rule open
+python tools/audio.py --dry-run          # what the narration costs, in characters
+python tools/audio.py voice              # audio/voice-*.mp3 and marks.json, when each word is said (or tools/voice_local.py, which costs nothing)
+python tools/voice_local.py --pads       # each scene onto the beat
+python tools/score.py                    # audio/music.wav
+python tools/audio.py mix                # audio/mix.wav and timings.json; out/exuvia-overview.srt
+node tools/render.mjs --workers 2        # out/exuvia-overview_4k.mp4 and _4k.srt, 3840x2160
 ```
 
 - `node tools/render.mjs --serve` serves the page: open the address it prints
@@ -59,32 +67,16 @@ node tools/render.mjs --fps 60           # out/exuvia-overview.mp4
   (`site/src/assets/shots/`); one that doesn't exist yet is added to
   `site/tools/capture.mjs` and captured, never drawn by hand.
 
-#### In 4K
+#### Always in 4K
 
-`--scale 2` renders the same 1920x1080 layout at 3840x2160 (with
-`--stills` too, to check frames at full size). The type, lines and
-artwork are drawn at that size; the product shots are pictures, and the
-site's (2880x1800) are smaller than a 1600x1000 window at twice the
-pixels. So, for 4K, capture the shots the film uses at 3x into
-`video/shots/`, beside the site's and not over them. The page uses a shot
-from there wherever one of the same name exists, and the site's otherwise:
+`render.mjs` makes 3840x2160 from the same 1920x1080 layout: the dots, type and lines
+are drawn at that size, and `capture_overview.mjs` films the app at it. `--draft` makes
+both 1920x1080, to look at while working and never to publish. Single frames
+(`--stills`) are 1920x1080 too; add `--scale 2` to check one at full size.
 
-```bash
-# serve the example and a hub as site/tools/capture.mjs describes, then, in site/:
-node tools/capture.mjs app http://127.0.0.1:7431 --scale 3 --out ../video/shots
-node tools/capture.mjs hub http://127.0.0.1:7432 --scale 3 --out ../video/shots
-# in video/:
-node tools/render.mjs --fps 60 --scale 2 --workers 2 # out/exuvia-overview_4k.mp4 and _4k.srt, 3840x2160
-```
-
-Each worker is a page and an encoder, and a 4K encoder takes about 2.5 GB:
-keep `--workers` to what the memory holds (two on a 16 GB machine; six
-were killed for memory there).
-
-`app` mode sends the agent a real prompt, and what the agent builds varies.
-Check that the highlight rings still sit on what they point at (`main.js`
-gives each one's position as a share of its shot). If a take doesn't fit, delete that one
-shot from `video/shots/`, and the site's is used for it.
+Each worker is a page and an encoder, and a 4K encoder takes about 2.5 GB: keep
+`--workers` to what the memory holds (`tools/check.py` says how many). On two cores and
+no graphics card, the overview takes about half an hour.
 
 ### What is where
 
@@ -95,8 +87,8 @@ shot from `video/shots/`, and the site's is used for it.
 | `audio/voices.json` | the text each narration file was made from. Not in git, like the audio |
 | `assets/` | the mark, the lobster and its shell, exported from `site/src/lib/brand.ts` and `polysvg.ts`; `sea.jpg`, the backdrop, generated with `tools/gen_image.py` from the site's home card |
 | `audio/timings.json` | the length of each narration segment as last generated. The audio itself is not in git |
-| `tools/` | `audio.py`, `render.mjs`, `gen_image.py`; `container.mjs`, which runs a command in the container `Containerfile` makes ([Recording in a container](#recording-in-a-container)) |
-| `shots/` | the product shots at 3x, for a 4K render; not in git |
+| `tools/` | `check.py`, what to run first; `capture_overview.mjs`, `audio.py`, `voice_local.py`, `score.py`, `render.mjs`, `gen_image.py`; `container.mjs`, which runs a command in the container `Containerfile` makes ([Recording in a container](#recording-in-a-container)) |
+| `shots/` | the footage `capture_overview.mjs` films, and the bundled page; not in git |
 | `out/` | what the tools write; not in git |
 
 ### Uploading
@@ -142,9 +134,9 @@ badge saying so.
 Everything on screen is real. Commands run in bash with a fresh home folder
 (`/tmp/exuvia-<name>`, so the paths exuvia prints stay short) and uv's own
 cache; `uvx exuvia` there is the release on PyPI, which every merge to
-`main` that touches the package publishes. The browser is 1280x720 at 1.5x,
-so the recording is 1920x1080 with text that reads on a phone (or 3x for
-4K), and dark, as every help video is. The whole browser is told the scale
+`main` that touches the package publishes. The browser is 1280x720 at 3x,
+so the recording is 3840x2160 with text that reads on a phone (1.5x for
+a draft), and dark, as every help video is. The whole browser is told the scale
 (`--force-device-scale-factor`): headless Chrome's screencast otherwise sends
 frames at the layout's size, 1280x720, whatever the page's scale.
 A bug that shows on camera is filed as an issue and
@@ -163,16 +155,17 @@ variable that is already set), so the agent answers.
 ```bash
 cd video
 bun install
+python tools/check.py help voice                               # is everything here? Add agent or hub for a video that needs them
 node help/tools/record.mjs getting-started --draft --stills    # silent, timed from estimates: out/help/getting-started-draft.mp4
 python tools/audio.py --script help/getting-started/script.json --dry-run   # the characters the voice would cost
 python tools/audio.py --script help/getting-started/script.json voice       # voices the lines that changed
-node help/tools/record.mjs getting-started                     # out/help/getting-started.mp4 and .srt
+node help/tools/record.mjs getting-started                     # out/help/getting-started_4k.mp4 and _4k.srt
 ```
 
-`--scale 3` records 4K (3840x2160) from the same 1280x720 layout, for
-YouTube; 1.5 (1080p) is the default. A 4K take's files carry `_4k` in their
+A finished take is 4K (3840x2160), from the same 1280x720 layout, and a
+`--draft` is 1080p. A 4K take's files carry `_4k` in their
 names (`out/help/getting-started_4k.mp4`, `_4k.srt`, `_4k-chapters.txt`), so
-they can't be mistaken for the 1080p ones; another non-default scale is named
+they can't be mistaken for 1080p ones (`--scale 1.5`); any other scale is named
 by its height (`_1440p`, `_720p`). Chrome films 1080p live at about 40
 frames a second but 4K at about 12, so a 4K take is filmed three times
 slower: the pointer, the typing, every pause and the page's CSS animations
@@ -239,7 +232,7 @@ node help/climate-warming/capture.mjs page /tmp/climate-page
 
 python tools/audio.py --script help/climate-warming/script.json   # narration, music and mix, as for the overview
 node tools/render.mjs --film climate-warming --stills scenes      # out/help/stills/
-node tools/render.mjs --film climate-warming --scale 2 --workers 4   # out/help/climate-warming_4k.mp4, .srt and -chapters.txt
+node tools/render.mjs --film climate-warming --workers 4   # out/help/climate-warming_4k.mp4, .srt and -chapters.txt
 ```
 
 A script's `voice_id` picks its narrator (Matilda without one; this film has
@@ -289,7 +282,7 @@ the machine's Node or Bun:
 cd video
 node tools/container.mjs claude /login                         # once: the sign-in own-agent's `claude` uses
 node tools/container.mjs node help/tools/record.mjs own-agent --draft
-node tools/container.mjs node help/tools/record.mjs own-agent --scale 3
+node tools/container.mjs node help/tools/record.mjs own-agent
 node tools/container.mjs                                       # a shell in it
 node tools/container.mjs --build                               # the image again (a newer Claude Code, say)
 ```

@@ -45,7 +45,7 @@ def test_parse_site_videos() -> None:
     assert "exuvia-overview" in videos
     assert "getting-started" in videos
     assert "views" in videos
-    assert videos["exuvia-overview"]["id"] == "vPdba9qX-E0"
+    assert videos["exuvia-overview"]["id"] == "IqUeOYIP2Zg"
     assert videos["getting-started"]["docs"] == "getting-started"
     assert videos["views"]["id"] == "RH2ROaCR1TI"
 

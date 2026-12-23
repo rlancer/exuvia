@@ -2,14 +2,13 @@
  * Records a help video: runs help/<name>/video.mjs against the real app,
  * films it, and puts the narration under it.
  *
- *   node help/tools/record.mjs getting-started            -> out/help/getting-started.mp4 (+ .srt, -chapters.txt)
+ *   node help/tools/record.mjs getting-started            -> out/help/getting-started_4k.mp4 (+ _4k.srt, _4k-chapters.txt), 3840x2160.
+ *                                                            4K is filmed 3x slower and played back at speed (--slow N to change).
  *   node help/tools/record.mjs getting-started --draft    -> out/help/getting-started-draft.mp4, silent,
  *                                                            timed from each line's estimate (no voice needed)
  *   node help/tools/record.mjs getting-started --stills   -> also out/help/getting-started-stills/<beat>.jpg
- *   node help/tools/record.mjs getting-started --scale 3  -> 3840x2160 (4K) from the same 1280x720 layout; 1.5 (1080p) by default.
- *                                                            4K is filmed 3x slower and played back at speed (--slow N to change).
- *                                                            Its files are named getting-started_4k.mp4, _4k.srt, _4k-chapters.txt
- *                                                            (another non-default scale by its height: _1440p, _720p)
+ *   node help/tools/record.mjs getting-started --scale 1.5 -> 1920x1080, from the same 1280x720 layout: getting-started.mp4, not to
+ *                                                            publish. Another scale is named by its height (_1440p, _720p)
  *
  * Without --draft it times the beats from help/<name>/audio/timings.json, so
  * run `python tools/audio.py --script help/<name>/script.json voice` first.
@@ -33,10 +32,10 @@ if (!name || !fs.existsSync(path.join(VIDEO, "help", name, "video.mjs"))) {
   process.exit(2);
 }
 const draft = args.includes("--draft");
-const scale = args.includes("--scale") ? Number(args[args.indexOf("--scale") + 1]) : SCALE;
+const scale = args.includes("--scale") ? Number(args[args.indexOf("--scale") + 1]) : draft ? SCALE : 3;
 // Chrome films 1080p live at about 40 frames a second but 4K at about 12, so above 1080p the
 // recording is filmed three times slower and played back at speed (Studio's `slow`).
-// What the files are called: the default (1080p) keeps the plain name, any other size says which it is.
+// What the files are called: 1080p, a draft's size, keeps the plain name, any other size says which it is.
 const height = Math.round(720 * scale);
 const suffix = scale === SCALE ? "" : height === 2160 ? "_4k" : `_${height}p`;
 const base = `${name}${suffix}`;

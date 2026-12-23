@@ -3,12 +3,12 @@
  * the machine, calls its `seek(t)` once per frame, and pipes the screenshots
  * into ffmpeg. Several pages render at once, each its own stretch of the film.
  *
- *   node tools/render.mjs                    -> out/exuvia-overview.mp4 (with out/../audio/mix.wav if it exists)
- *   node tools/render.mjs --fps 60 --workers 6
- *   node tools/render.mjs --fps 60 --scale 2 -> out/exuvia-overview_4k.mp4 and _4k.srt: the same 1920x1080 layout at 3840x2160
+ *   node tools/render.mjs                    -> out/exuvia-overview_4k.mp4 and _4k.srt, 3840x2160 (with out/../audio/mix.wav if it exists)
+ *   node tools/render.mjs --fps 60 --workers 2
+ *   node tools/render.mjs --draft            -> out/exuvia-overview.mp4: the same 1920x1080 layout at 1920x1080, to look at, not to publish
  *   node tools/render.mjs --stills 2,8.5,31  -> out/stills/<t>.png, to look at single frames (--dir names another folder in out/)
  *   node tools/render.mjs --film climate-warming ...   -> a film in help/: help/<name>/film/index.html, bundled from film.ts with
- *                                               bun, to out/help/<name>.mp4 (_4k with --scale 2), its captions and its chapters
+ *                                               bun, to out/help/<name>_4k.mp4, its captions and its chapters
  *   node tools/render.mjs --film climate-warming --clip loop --fps 30 -> only the page's CLIPS.loop, silent: out/help/<name>-loop.mp4
  *   node tools/render.mjs --serve            -> serves the page to open in a browser (it plays itself; ?t=12 holds a frame)
  */
@@ -25,8 +25,10 @@ const args = process.argv.slice(2);
 const flag = (name, fallback) => (args.includes(`--${name}`) ? args[args.indexOf(`--${name}`) + 1] : fallback);
 const fps = +flag("fps", 30);
 const workers = +flag("workers", 4);
-// The page is laid out at 1920x1080 whatever the output: --scale 2 renders it at 3840x2160.
-const scale = +flag("scale", 1);
+// The page is laid out at 1920x1080 whatever the output. A film is 4K, 3840x2160 (scale 2), unless it is
+// only a draft; single frames and a silent clip for a page are 1920x1080 unless --scale says otherwise.
+const small = ["draft", "stills", "clip", "serve"].some((name) => args.includes(`--${name}`));
+const scale = +flag("scale", small ? 1 : 2);
 
 // The overview, or a film of its own folder in help/.
 const film_name = flag("film", null);
@@ -34,6 +36,8 @@ const NAME = film_name ?? "exuvia-overview";
 const HOME = film_name ? path.join(VIDEO, "help", film_name) : VIDEO;
 const OUT = path.join(VIDEO, "out", ...(film_name ? ["help"] : []));
 const clip = flag("clip", null);
+// The overview draws the site's own animals and dots, so it is bundled with them.
+if (!film_name) execFileSync("bun", ["build", path.join(HOME, "src", "main.js"), "--outfile", path.join(HOME, "shots", "overview.js")], { stdio: ["ignore", "ignore", "inherit"] });
 if (film_name) execFileSync("bun", ["build", path.join(HOME, "film", "film.ts"), "--outfile", path.join(HOME, "shots", "film.js")], { stdio: ["ignore", "ignore", "inherit"] });
 
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".woff2": "font/woff2", ".mp3": "audio/mpeg", ".wav": "audio/wav" };
@@ -51,10 +55,10 @@ if (args.includes("--serve")) {
   await new Promise(() => {});
 }
 
-// A film with a WebGL globe gets a browser per page: a browser draws all its pages' WebGL in one process, one at a time.
+// The films draw with WebGL, so each page gets a browser: a browser draws all its pages' WebGL in one process, one at a time.
 const browsers = [];
 async function browser() {
-  if (!browsers.length || film_name) browsers.push(await launch(film_name ? { args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] } : {}));
+  browsers.push(await launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] }));
   return browsers.at(-1);
 }
 const close = () => Promise.all(browsers.map((b) => b.close()));

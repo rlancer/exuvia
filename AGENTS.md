@@ -5,8 +5,9 @@ overview, `docs/` holds the reference pages, and `CONTRIBUTING.md` covers
 dev setup, testing, the site and releasing.
 `ui/AGENTS.md` says how the UI is built (Astryx components and StyleX, and
 nothing else) and what its hierarchy is: read it before changing `ui/`.
-`video/AGENTS.md` says how videos are published to YouTube: read it before
-uploading one.
+`video/AGENTS.md` says what to check before making a video, that every one is
+4K, and how they are published to YouTube: read it before making or uploading
+one.
 
 ## Every change ships as a PR against `main`
 
