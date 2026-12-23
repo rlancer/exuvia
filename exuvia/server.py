@@ -670,9 +670,12 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
             own = hub.sharing.own_role(project, ident)
             if not on and own is None:
                 to = "/admin?section=projects"
-            kept = [p for p in auth.admin_cookie_projects(request.cookies.get(auth.ADMIN_COOKIE)) if p != project]
-            if on and own != "owner":
-                kept.append(project)
+            # Only projects the hub has, named as it names them: nothing else in the request reaches the cookie.
+            known = {p: p for p in hub.ids()}
+            before = auth.admin_cookie_projects(request.cookies.get(auth.ADMIN_COOKIE))
+            kept = [known[p] for p in before if p in known and p != project]
+            if on and own != "owner" and project in known:
+                kept.append(known[project])
             resp = RedirectResponse(to, 303)
             resp.set_cookie(
                 auth.ADMIN_COOKIE, ".".join(kept[-auth.ADMIN_COOKIE_MAX:]), path="/",

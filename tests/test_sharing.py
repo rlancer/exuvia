@@ -259,6 +259,10 @@ def test_an_admin_opens_a_project_from_the_admin_page_and_leaves_it(hub, tmp_pat
         # The cookie is nothing to anyone else in the same browser.
         assert hub.get("/p/a/api/project", headers=BOB).status_code == 403
 
+        # A project the hub doesn't have isn't kept, asked for or already in the cookie.
+        sent = hub.get("/p/b/?admin=1", headers={**ROOT, "Cookie": "exuvia_admin=gone.a"}, follow_redirects=False)
+        assert sent.headers["set-cookie"].startswith("exuvia_admin=a.b;")
+
         # Leaving: back to the admin page where they have no access of their own, else to the project.
         go("/p/b/?admin=1", ROOT)
         assert go("/p/a/?admin=0", ROOT) == (303, "/admin?section=projects")
