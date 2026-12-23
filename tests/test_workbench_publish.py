@@ -61,7 +61,7 @@ def project(tmp_path) -> Path:
         "name": "Sold <items>", "params": {"region": {"type": "string", "default": "us"}},
     }))
     p.write_node("items", ITEMS)
-    p.write_node("meta", 'import exuvia\n\n@exuvia.node\ndef meta():\n    return {"label": "Items"}\n')
+    p.write_node("meta", 'import exuvia\n\n@exuvia.node\ndef meta():\n    return {"label": "Items", "author": "Jane Austen"}\n')
     p.write_doc("notes.md", "# Notes\nWhat this is.\n")
     p.write_view_file("board", "view.json", json.dumps({"title": "Board", "entry": "App.tsx", "reads": ["items", "meta"]}))
     p.write_view_file("board", "App.tsx", APP)
@@ -108,7 +108,7 @@ def test_the_workbench_reads_everything_it_shows_from_files(tmp_path, static, pr
     assert [n["name"] for n in got.json("/project")["nodes"]] == ["items", "meta"]
     assert got.json("/nodes/items")["source"] == ITEMS
     assert got.table("/nodes/items/data").num_rows == 60
-    assert got.json("/nodes/meta/data")["value"] == {"label": "Items"}
+    assert got.json("/nodes/meta/data")["value"] == {"label": "Items", "author": "Jane Austen"}
     assert got.json("/nodes/items/stats")["rows"] == 60
     (first, *_) = got.json("/nodes/items/runs")
     assert got.manifest["runs"]["items"] == first["id"]
@@ -139,6 +139,11 @@ def test_what_is_private_stays_here(tmp_path, static, project):
     text = "".join(f.read_text(encoding="utf-8") for f in (tmp_path / "out" / "data").glob("*.json"))
     for private in ("Ada Lovelace", "hunter2-secret", "PASSWORD", project.as_posix(), json.dumps(str(project))[1:-1]):
         assert private not in text
+
+
+def test_every_name_of_a_person_goes():
+    said = {"revoked_by": "ada", "owners": ["ada"], "nodes": [{"updated_by": "ada", "name": "n"}]}
+    assert workbench_publish._without_people(said) == {"revoked_by": None, "owners": [], "nodes": [{"updated_by": None, "name": "n"}]}
 
 
 def test_a_big_table_has_its_first_rows(tmp_path, static, project, monkeypatch):
@@ -177,6 +182,7 @@ def test_publishing_again_replaces_only_what_it_wrote(tmp_path, static, project)
 def test_refusals_say_what_to_do(tmp_path, static, project):
     with pytest.raises(PublishWorkbenchError, match="exuvia run"):
         publish_workbench(project, tmp_path / "out")
+    assert list((tmp_path / "out").iterdir()) == []  # so that it can be published there after a run
     with pytest.raises(PublishWorkbenchError, match="--docs-url"):
         publish_workbench(project, tmp_path / "out", docs_url="javascript:alert(1)")
     (static / "index.html").unlink()

@@ -47,7 +47,10 @@ DOCS_URL = "https://exuvia.run/docs/getting-started/"
 MAX_ROWS = 50_000
 HEAD_ROWS = 2_000
 # What names a person, wherever it is in an answer.
-PEOPLE = {"started_by", "started_by_user", "authorized_by", "authorized_by_user", "restricted_to_user", "author", "author_user"}
+PEOPLE = {
+    "started_by", "started_by_user", "authorized_by", "authorized_by_user", "revoked_by", "restricted_to_user", "owners",
+    "author", "author_user", "updated_by", "connected_by",
+}
 
 
 class PublishWorkbenchError(RuntimeError):
@@ -63,7 +66,7 @@ def answer_key(path: str, sql: str | None = None) -> str:
 
 def _without_people(value: Any) -> Any:
     if isinstance(value, dict):
-        return {k: None if k in PEOPLE else _without_people(v) for k, v in value.items()}
+        return {k: ([] if isinstance(v, list) else None) if k in PEOPLE else _without_people(v) for k, v in value.items()}
     if isinstance(value, list):
         return [_without_people(v) for v in value]
     return value
@@ -96,8 +99,10 @@ class _Snapshot:
                 value = value.replace(place, self.project_id)
         return value
 
-    def put_json(self, key: str, value: Any) -> None:
-        raw = json.dumps(self._scrub(_without_people(value)), ensure_ascii=False, separators=(",", ":")).encode()
+    def put_json(self, key: str, value: Any, *, output: bool = False) -> None:
+        """``output``: a node's own data, where an "author" is a value like any other."""
+        value = self._scrub(value if output else _without_people(value))
+        raw = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
         self.entries[key] = {"file": self._file(raw, "json")}
 
     async def json(self, path: str, *, key: str | None = None) -> Any:
@@ -118,7 +123,7 @@ class _Snapshot:
             return
         key = key or answer_key(path)
         if not res.headers["content-type"].startswith(ARROW_STREAM):
-            self.put_json(key, res.json())
+            self.put_json(key, res.json(), output=True)
             return
         self.put_arrow(key, res.content, rows=kept)
 
@@ -286,8 +291,14 @@ def publish_workbench(root: Path | str, out_dir: Path | str, *, docs_url: str = 
     if out.is_dir() and any(out.iterdir()) and not (out / "snapshot.json").is_file():
         raise PublishWorkbenchError(f"{out} has files that are not a published workbench: give an empty folder with --out.")
     data = out / "data"
+    again = (out / "snapshot.json").is_file()
     data.mkdir(parents=True, exist_ok=True)
-    snap, project = asyncio.run(_capture(root, data))
+    try:
+        snap, project = asyncio.run(_capture(root, data))
+    except BaseException:
+        if not again:  # or the next try finds a folder with files in it, and no workbench
+            shutil.rmtree(data, ignore_errors=True)
+        raise
 
     for old in data.iterdir():  # an earlier publish's
         if old.name not in snap.files:
