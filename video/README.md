@@ -117,7 +117,7 @@ recorded again by running its script, not by hand.
 | `help/tools/studio.mjs` | the camera (Chrome's screencast, one page at a time), the pointer, typing, the beat clock |
 | `help/tools/terminal.py`, `terminal.html` | a real terminal: bash in a pseudo-terminal, drawn with xterm.js |
 | `help/tools/cursor.js` | the pointer, click rings and keycaps drawn into each page (headless Chrome draws none) |
-| `help/tools/card.html` | the title card a video opens and closes on |
+| `help/tools/card.html`, `card.js` | the title card a video opens and closes on: its words, and a drawing in the overview film's dots |
 
 How the picture keeps to the voice: `beat(id, fn)` starts a line, runs its
 actions while it is said, and ends when both the line (and its pause) and
@@ -141,6 +141,16 @@ a draft), and dark, as every help video is. The whole browser is told the scale
 frames at the layout's size, 1280x720, whatever the page's scale.
 A bug that shows on camera is filed as an issue and
 left showing, not hidden by the script.
+
+`s.card({ kicker, title, url, art })` is a title card. `art` is what its dots
+draw: `mark` (exuvia's, without one), `graph` or `earth`. A card is not filmed
+live, as its dots are drawn too slowly for that in 4K: once the take is over,
+`drawCards` renders it a frame at a time for as long as it was on screen.
+
+`getting-started` asks the built-in agent for a project and films what it
+makes, so every take is different: look through one before it is published.
+Its script finds the files the agent wrote on disk, and stops with an error
+when one it needs is not there.
 
 ### Recording one
 

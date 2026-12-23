@@ -189,7 +189,8 @@ describe("Studio beat cues (said / { on })", () => {
       scrollVideoSec = (scroll.t - beatWall0) / 1000;
     });
 
-    assert.equal(cueAt, 0.5);
+    // Half way through the line, from when the beat started: on a busy machine that is a moment after start().
+    assert.equal(cueAt, studio.beats[0].at + 0.5);
     // Glide started BEFORE 0.50s so the click lands right on 0.50s.
     assert.ok(firstMoveVideoSec < cueAt - 0.1, `expected glide to lead cue (${firstMoveVideoSec.toFixed(3)}s vs ${cueAt}s)`);
     // Scroll happened right before the glide, not immediately at t=0.
