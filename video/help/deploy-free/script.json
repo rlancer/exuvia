@@ -1,0 +1,23 @@
+{
+  "title": "Deploy free",
+  "docs": "deploy-free",
+  "voice": "The narration, one segment per beat of video.mjs, in order. `chapter` starts a YouTube chapter there; `pad` is the silence after the line before the next beat may start; a beat also waits for its actions to finish. `voice_id` is George, who narrates the films too.",
+  "voice_id": "JBFqnCBsd6RMkjVDRZzb",
+  "music": false,
+  "tail": 2,
+  "segments": [
+    {"id": "intro", "chapter": "What you need", "pad": 0.5, "text": "Got an app worth sharing? Let's put it online, for free, with no server to keep."},
+    {"id": "app", "pad": 0.4, "text": "This is the earthquake app from Getting started. Right now, it only runs on this machine."},
+    {"id": "build", "pad": 0.6, "text": "It doesn't need a server to be seen. publish-view runs the queries ahead of time, and writes plain files: the page, and the data behind it."},
+    {"id": "plan", "pad": 0.5, "text": "Two free services do the rest. GitHub runs your pipeline on a timer, and builds the app. Cloudflare serves it. You need an account on each, and GitHub's command line tool, signed in."},
+    {"id": "command", "chapter": "One command", "pad": 0.4, "text": "Then it's one command: exuvia setup cloudflare. The cron says when to get new data, here every morning. And publish means do it all, not only write the files."},
+    {"id": "check", "pad": 0.6, "text": "It writes two small files, shows you everything it's about to push, and asks. Read this part: the app will be public, and so will the data behind it."},
+    {"id": "yes", "pad": 0.4, "text": "Say yes, and it makes a GitHub repository. That's private, unless you ask for a public one."},
+    {"id": "secrets", "pad": 0.6, "text": "Then it asks for two things from Cloudflare: an API token that can edit Workers, and your account ID. GitHub keeps them as secrets. They never go in your files."},
+    {"id": "deploy", "chapter": "The first deploy", "pad": 0.5, "text": "The push starts the first deploy. GitHub takes a fresh copy, runs the Python and the SQL, builds the app, and hands it to Cloudflare."},
+    {"id": "live", "pad": 0.8, "text": "And there it is, at an address of its own. Anyone can open it, and nothing of yours has to stay on."},
+    {"id": "refresh", "chapter": "Keeping it fresh", "pad": 0.5, "text": "Tomorrow morning it all runs again, with new earthquakes. If a step fails, the version that's live stays up."},
+    {"id": "limits", "pad": 0.6, "text": "Two things to know. Each refresh starts from nothing, so use data you can fetch again. And it's public. For private data, run a hub, with sign-in."},
+    {"id": "outro", "pad": 1.2, "text": "One command, on free plans. So, what will you put online?"}
+  ]
+}

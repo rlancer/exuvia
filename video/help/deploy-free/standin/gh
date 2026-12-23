@@ -1,0 +1,16 @@
+#!/bin/bash
+# Stands in for the GitHub CLI in a silent draft of this video (video.mjs puts it on PATH only then).
+# It contacts nothing: the "repository" is a bare one in the stage folder, which .gitconfig there
+# (insteadOf) has git use for github.com/you/. A finished take uses the real gh.
+set -e
+case "$1 $2" in
+  "auth status") ;;
+  "repo create")
+    name=$3; while [ $# -gt 0 ]; do [ "$1" = --source ] && src=$2; shift; done
+    git init -q --bare -b main "$HOME/.standin/$name.git"
+    git -C "$src" remote add origin "https://github.com/you/$name.git" ;;
+  "secret set")
+    read -rs -p "? Paste your secret: " _ < /dev/tty; echo "********"
+    echo "✓ Set Actions secret $3 for ${5#github.com/}" ;;
+  *) echo "standin gh: $* is not acted out" >&2; exit 1 ;;
+esac
