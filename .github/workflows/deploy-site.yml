@@ -32,6 +32,8 @@ on:
       - examples/satellites/**
       - examples/nyc_taxi/**
       - exuvia/view_publish.py
+      - exuvia/view_bundle.py
+      - uv.lock
       - exuvia/edge_view/**
       - exuvia/workbench_publish.py
       - ui/**
@@ -140,40 +142,19 @@ jobs:
             done
           }
           rm -rf "$RUNNER_TEMP/climate_warming" "$RUNNER_TEMP/world_soccer" "$RUNNER_TEMP/satellites" "$RUNNER_TEMP/nyc_taxi"
-          cp -r examples/climate_warming "$RUNNER_TEMP/climate_warming"
-          run_example climate_warming 30 90
-          uv run --locked --no-dev exuvia publish-view "$RUNNER_TEMP/climate_warming" living_planet \
-            --out site/dist/demos/climate-warming \
-            ${SITE_URL:+--public-url "$SITE_URL/demos/climate-warming/"} \
-            --chrome none \
-            --no-precompress
-          cp -r examples/world_soccer "$RUNNER_TEMP/world_soccer"
-          run_example world_soccer 30 90
-          uv run --locked --no-dev exuvia publish-view "$RUNNER_TEMP/world_soccer" every_match \
-            --out site/dist/demos/world-soccer \
-            ${SITE_URL:+--public-url "$SITE_URL/demos/world-soccer/"} \
-            --chrome none \
-            --no-precompress
-          cp -r examples/satellites "$RUNNER_TEMP/satellites"
-          run_example satellites 30 90
-          uv run --locked --no-dev exuvia publish-view "$RUNNER_TEMP/satellites" since_sputnik \
-            --out site/dist/demos/satellites \
-            ${SITE_URL:+--public-url "$SITE_URL/demos/satellites/"} \
-            --chrome none \
-            --no-precompress
-          cp -r examples/nyc_taxi "$RUNNER_TEMP/nyc_taxi"
+          publish_demo() {
+            local project="$1" view="$2"
+            shift 2
+            cp -r "examples/$project" "$RUNNER_TEMP/$project"
+            run_example "$project" "$@"
+            uv run --locked --no-dev python site/tools/publish_demo.py \
+              "$RUNNER_TEMP/$project" "$view" "site/dist/demos/${project//_/-}"
+          }
+          publish_demo climate_warming living_planet 30 90
+          publish_demo world_soccer every_match 30 90
+          publish_demo satellites since_sputnik 30 90
           # The city's file server turns away whoever asks too often: longer waits.
-          run_example nyc_taxi 60 120
-          uv run --locked --no-dev exuvia publish-view "$RUNNER_TEMP/nyc_taxi" drawn_by_cabs \
-            --out site/dist/demos/nyc-taxi \
-            ${SITE_URL:+--public-url "$SITE_URL/demos/nyc-taxi/"} \
-            --chrome none \
-            --no-precompress
-          # And each project's whole workbench, to look around in.
-          for project in climate_warming world_soccer satellites nyc_taxi; do
-            uv run --locked --no-dev exuvia publish-workbench "$RUNNER_TEMP/$project" \
-              --out "site/dist/demos/${project//_/-}/workbench"
-          done
+          publish_demo nyc_taxi drawn_by_cabs 60 120
 
       - name: Deploy to production
         if: github.ref == 'refs/heads/main'
