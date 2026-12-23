@@ -1,0 +1,570 @@
+---
+// The home page's centre: one question, followed from the asking to an app.
+// A workbench stays put while six short chapters scroll past it, and plays
+// each one as it is reached (src/lib/story.ts). Nothing has to be clicked, and
+// three things can be: the home advantage, the past runs and the years.
+//
+// None of it is made up. The question was asked of the built-in agent on
+// examples/world_soccer; number_one_days.sql is the file it wrote, and the
+// steps are the ones it took. The numbers are what the example's own nodes
+// give (tools/story.py). What is drawn is a small workbench, not a screenshot,
+// so that it can move and be read at this size.
+import { Image } from "astro:assets";
+import agentShot from "../assets/shots/show-agent.png";
+import sql from "../assets/number_one_days.sql?raw";
+import story from "../assets/story.json";
+import { shirt, inkOn } from "../../../examples/world_soccer/views/every_match/shirts";
+import { APP_PALETTE } from "../lib/brand";
+import { getHighlighter, highlight } from "../lib/highlight";
+import { url } from "../lib/paths";
+import { CARD, EDGES, NODES } from "../lib/storygraph";
+import Mark from "./Mark.astro";
+
+const number = (n: number) => n.toLocaleString("en-US");
+const lead = story.slider["100"][0] - story.slider["100"][1];
+
+const steps = [
+  {
+    id: "ask",
+    title: "Ask a question",
+    body: "The agent reads the project before it answers: the files, the tables, what each step returns. Use the one built in, or Claude Code, Cursor or Codex over MCP.",
+  },
+  {
+    id: "file",
+    title: "Get a file, not a chat reply",
+    body: "The answer is a node: one SQL file in your project. Naming a table is what connects it. A Python node does the same with its arguments.",
+  },
+  {
+    id: "run",
+    title: "See every row",
+    body: `It runs, and its output is kept as Parquet on your disk or in your own bucket. England leads Brazil by ${number(lead)} days.`,
+  },
+  {
+    id: "doubt",
+    title: "Doubt the answer",
+    body: "These ratings count playing at home as worth 100 points. Take that away and Brazil goes ahead. Only the six nodes that depend on it run again.",
+    hint: "Try a number of your own",
+  },
+  {
+    id: "molt",
+    title: "Let it molt",
+    body: "Every Monday the project runs on the new results and leaves its old output behind, the way a lobster leaves its shell. That shell is an <dfn>exuvia</dfn>. Go back to any Monday of the 2026 World Cup.",
+    hint: "Pull out a past run",
+  },
+  {
+    id: "ship",
+    title: "Ship it as an app",
+    body: "A view is your own React app over the nodes, with no backend to write. Publish it as static files for $0, or give it an address on your hub, with sign-in and sharing.",
+    hint: "Drag through the years",
+  },
+];
+
+// The agent's file, coloured, with the name that makes the edge marked.
+const h = await getHighlighter();
+const lines = sql.trimEnd().split("\n");
+const code = highlight(h, sql.trimEnd(), "sql")
+  .replace(/^<pre[^>]*><code>|<\/code><\/pre>$/g, "")
+  .split("\n")
+  .map((line, i) => (lines[i].startsWith("from ") ? line.replace("number_one", '<b data-token>number_one</b>') : line));
+if (code.length !== lines.length || !code.some((line) => line.includes("data-token"))) {
+  throw new Error("Story.astro: the highlighted number_one_days.sql no longer has a line that reads `from number_one`.");
+}
+
+const app = Object.fromEntries(APP_PALETTE.map((s) => [s.token, s.value]));
+const teams = story.teams.map((name) => ({ name, shirt: shirt(name)[0], trim: shirt(name)[1], ink: inkOn(shirt(name)[0]) }));
+
+// Every spell at number one, as one ribbon in the shirts' colours.
+const [from, to] = [story.reigns[0][1], story.reigns.at(-1)![2]];
+const at = (day: number) => `${(((day - from) / (to - from)) * 100).toFixed(3)}%`;
+const ribbon = `linear-gradient(90deg, ${story.reigns.map(([t, a, b]) => `${teams[t].shirt} ${at(a)} ${at(b)}`).join(", ")})`;
+const dayOf = (year: number) => Date.UTC(year, 0, 1) / 864e5;
+const decades = Array.from({ length: 15 }, (_, i) => 1880 + i * 10);
+const grass = decades.map((year) => at(dayOf(year)));
+const stripes = `linear-gradient(90deg, ${["0%", ...grass].map((x, i, all) => `rgb(255 255 255 / ${i % 2 ? 0.045 : 0}) ${x} ${all[i + 1] ?? "100%"}`).join(", ")})`;
+
+const date = (day: number, options: Intl.DateTimeFormatOptions) => new Date(day * 864e5).toLocaleDateString("en-US", { timeZone: "UTC", ...options });
+const runs = story.runs.map((run, i) => {
+  const before = story.runs[i - 1];
+  const more = before ? run.days[run.leader] - before.days[run.leader] : 0;
+  return { ...run, team: teams[run.leader], total: run.days[run.leader], more };
+});
+const slider = Object.keys(story.slider).map(Number).sort((a, b) => a - b);
+---
+
+<section class="story" id="workbench">
+  <div class="wrap">
+    <div class="molt" data-figure="molt" aria-hidden="true"></div>
+    <header>
+      <h2>Watch a question turn into an app</h2>
+      <p>
+        This is the project behind the <a href={url("/demos/world-soccer/")}>soccer app</a>: every men’s international
+        since 1872, in a handful of Python and SQL files. Somebody wants to know something it doesn’t say yet.
+      </p>
+    </header>
+
+    <div class="play" data-story data-teams={JSON.stringify(teams)}>
+      <ol class="steps">
+        {
+          steps.map((step, i) => (
+            <li data-step={step.id} data-on={i === 0 ? "" : undefined}>
+              <div>
+                <h3>{step.title}</h3>
+                <p set:html={step.body} />
+                {step.hint && <p class="hint">{step.hint}</p>}
+              </div>
+            </li>
+          ))
+        }
+      </ol>
+
+      <div class="stage" data-stage style={app} role="group" aria-label="A small workbench that plays each step">
+        <div class="bar" aria-hidden="true">
+          <Mark size={18} />
+          <strong class="mono">exuvia</strong>
+          <span class="slash">/</span>
+          <span class="title">Every international since 1872</span>
+          <span class="count" data-count data-state="fresh"><i></i><span>7 fresh</span></span>
+        </div>
+
+        <div class="body">
+          <div class="canvas" data-canvas aria-hidden="true">
+            <div class="world" data-world>
+              <svg width="1" height="1" overflow="visible">
+                {EDGES.map(([a, b]) => <path data-edge={`${a}>${b}`} pathLength="1" />)}
+              </svg>
+              {
+                NODES.map((n) => (
+                  <div class="card" data-card={n.name} data-kind={n.kind} data-state="fresh" style={`left:${n.x}px;top:${n.y}px;width:${CARD.w}px;height:${CARD.h}px`}>
+                    <div class="card-top"><i></i><b class="mono">{n.title ?? n.name}</b><span>{n.kind}</span></div>
+                    <p>{n.about}</p>
+                    <div class="card-foot"><em data-label>fresh</em><span data-rows>{n.rows}</span></div>
+                  </div>
+                ))
+              }
+            </div>
+          </div>
+
+          <div class="pane agent" data-pane="agent" aria-hidden="true">
+            <div class="pane-bar"><b class="on">Agent</b></div>
+            <div class="chat">
+              <p class="said" data-said>Which teams spent the most days at number one? Add a node, with a bar chart</p>
+              <ul data-acts>
+                <li>looked at the graph</li>
+                <li>read <code>number_one</code></li>
+                <li>queried its 183 rows</li>
+                <li>writing <code>number_one_days</code></li>
+              </ul>
+            </div>
+            <div class="composer">
+              <p data-typed></p>
+              <span class="send" data-send>
+                <svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 13V3M3.8 7.2 8 3l4.2 4.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+              </span>
+            </div>
+          </div>
+
+          <div class="pane file" data-pane="file" aria-hidden="true">
+            <div class="pane-bar"><b class="on mono">nodes/number_one_days.sql</b></div>
+            <div class="code listing"><pre>{code.map((line, i) => <span class="ln" data-n={i + 1}><span data-line={lines[i].length} set:html={line} /></span>)}</pre></div>
+          </div>
+
+          <div class="pane data" data-pane="data">
+            <div class="pane-bar" aria-hidden="true"><b class="mono">number_one_days</b><b class="on">Data</b><small data-shape>15 rows</small></div>
+            <div class="chart" data-chart aria-hidden="true">
+              {
+                teams.map((team, i) => (
+                  <div class="row" data-row={i}>
+                    <span>{team.name}</span>
+                    <i><i data-bar></i></i>
+                    <b class="mono" data-days></b>
+                  </div>
+                ))
+              }
+            </div>
+            <div class="knob" data-knob inert>
+              <label for="story-home"><span class="mono">home_advantage</span><output data-home-value>100</output></label>
+              <input id="story-home" data-home type="range" min={slider[0]} max={slider.at(-1)} step={slider[1] - slider[0]} value="100" style={`--ticks:${slider.length - 1}`} />
+              <p aria-live="polite" data-verdict></p>
+            </div>
+          </div>
+
+          <div class="molts" data-molts>
+            <div class="shells" aria-hidden="true">
+              {
+                runs.map((run, i) => (
+                  <div class="shell" data-shell={i} style={`--shirt:${run.team.shirt}`}>
+                    <div class="shell-top mono"><span>{date(run.day, { month: "short", day: "numeric" })}</span><span>{number(run.matches)} matches</span></div>
+                    <small>Number one that Monday</small>
+                    <strong><i></i>{run.team.name}</strong>
+                    <p>{number(run.total)} days in all{run.more > 0 ? `, ${run.more} more than the week before` : ""}</p>
+                  </div>
+                ))
+              }
+            </div>
+            <div class="weeks" data-weeks inert>
+              <input data-week type="range" min="0" max={runs.length - 1} step="1" value={runs.length - 1} aria-label="Which Monday's output to look at" aria-valuetext="" />
+              <div class="week-names mono" aria-hidden="true">
+                {runs.map((run) => <span>{date(run.day, { month: "short", day: "numeric" })}</span>)}
+              </div>
+            </div>
+          </div>
+
+          <div class="app" data-app>
+            <div class="app-bar" aria-hidden="true">
+              <svg viewBox="0 0 16 16" width="13" height="13"><path d="M4.5 7V5a3.5 3.5 0 0 1 7 0v2M3.5 7h9v6.5h-9z" fill="none" stroke="currentColor" stroke-width="1.4"></path></svg>
+              <span>number-one.apps.example.com</span>
+              <span class="who">ada@example.com</span>
+            </div>
+            <div class="pitch" data-pitch style={`background-image:${stripes}`}>
+              <div class="now" aria-hidden="true">
+                <p>Best in the world</p>
+                <strong data-year>1878</strong>
+                <b data-holder style={`--shirt:${teams[story.reigns[0][0]].shirt};--trim:${teams[story.reigns[0][0]].trim};--ink:${teams[story.reigns[0][0]].ink}`}>{teams[story.reigns[0][0]].name}</b>
+                <span data-spell></span>
+              </div>
+              <div class="table" aria-hidden="true">
+                <p>Days at number one</p>
+                <div class="race" data-race>
+                {
+                  teams.map((team, i) => (
+                    <div class="lane" data-lane={i} style={`--shirt:${team.shirt};--trim:${team.trim}`}>
+                      <span>{team.name}</span>
+                      <i data-bar></i>
+                      <b data-days></b>
+                    </div>
+                  ))
+                }
+                </div>
+              </div>
+              <div class="years" data-years inert>
+                <button type="button" data-replay><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 2.5 13 8l-9 5.5z" fill="currentColor"></path></svg>Play 148 years</button>
+                <div class="ribbon">
+                  <i class="band" style={`background-image:${ribbon}`}></i>
+                  <input data-day type="range" min={from} max={to} step="1" value={from} aria-label="Year" aria-valuetext="1878" />
+                  <div class="ticks" aria-hidden="true">
+                    {[1900, 1920, 1940, 1960, 1980, 2000, 2020].map((year) => <span style={`left:${at(dayOf(year))}`}>{year}</span>)}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <p class="log mono" data-log aria-hidden="true">&nbsp;</p>
+      </div>
+    </div>
+
+    <noscript>
+      <style is:inline>
+        .story .stage { display: none !important; }
+        .story .steps li { min-height: 0 !important; opacity: 1 !important; padding-block: 1rem !important; }
+        .story .play { display: block !important; }
+      </style>
+      <Image src={agentShot} alt="The workbench after the agent's turn: the new node on the canvas, its chart and rows, and the agent's answer." widths={[900, 1400]} sizes="90vw" />
+    </noscript>
+
+    <footer>
+      <p>
+        The built-in agent wrote that file, and the project’s own nodes give every number here. <code>exuvia serve</code> starts the
+        same workbench on your machine, and <code>exuvia hub</code> runs it for your team.
+      </p>
+      <a class="btn btn-primary" href={url("/demos/world-soccer/workbench/")}>Look around in the real one →</a>
+    </footer>
+  </div>
+</section>
+
+<script>
+  import { start } from "../lib/story";
+  const root = document.querySelector<HTMLElement>("[data-story]");
+  if (root) start(root);
+</script>
+
+<style>
+  .story {
+    /* The swell runs out to the horizon in the space above. */
+    padding: clamp(11rem, 21vw, 19rem) 0 clamp(4rem, 8vw, 7rem);
+  }
+  :global([data-unlit]) .story {
+    padding-top: clamp(5rem, 10vw, 8rem);
+    background: linear-gradient(#16275a, transparent 42rem);
+  }
+  .wrap { position: relative; }
+  /* A lobster leaving its shell: what the fifth chapter is about. It may spill past the words. */
+  .molt { position: absolute; top: -7rem; right: -3rem; width: 54%; height: 36rem; }
+  header { position: relative; max-width: 37rem; }
+  h2 { font-size: var(--step-3); }
+  header p { margin-top: 1.1rem; color: var(--soft); font-size: var(--step-1); line-height: 1.4; }
+
+  /* ---- the chapters, and the stage that stays ------------------------------ */
+  .play {
+    --stage-h: min(46rem, 100svh - 8.5rem);
+    display: grid;
+    grid-template-columns: minmax(0, 18.5rem) minmax(0, 1fr);
+    gap: clamp(1.75rem, 3.4vw, 3rem);
+    margin-top: clamp(4rem, 9vw, 8rem);
+  }
+  .steps { margin: 0; padding: 0; list-style: none; }
+  .steps li {
+    display: flex;
+    align-items: center;
+    min-height: 88svh;
+    opacity: 0.28;
+    transition: opacity 0.35s;
+  }
+  /* The first and the last line up with the stage when it starts and stops standing still. */
+  .steps li:is(:first-child, :last-child) { min-height: var(--stage-h); }
+  .steps li:first-child { margin-bottom: 14svh; }
+  .steps li:last-child { margin-top: 14svh; }
+  .steps li[data-on] { opacity: 1; }
+  .steps h3 { font-size: 1.95rem; }
+  .steps p { margin-top: 0.9rem; color: var(--soft); }
+  .steps :global(dfn) { color: var(--accent-hover); font-family: var(--mono); font-style: normal; font-weight: 700; letter-spacing: -0.04em; }
+  .steps .hint { color: var(--accent-hover); font-weight: 600; }
+
+  .stage {
+    position: sticky;
+    top: calc(4.25rem + (100svh - 4.25rem - var(--stage-h)) / 2);
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
+    align-self: start;
+    height: var(--stage-h);
+    overflow: hidden;
+    border: 1px solid rgb(111 155 255 / 0.38);
+    border-radius: 0.8rem;
+    background: var(--bg);
+    box-shadow: 0 1.2rem 5rem -1rem rgb(70 115 255 / 0.45);
+    color: var(--text);
+    font-size: 1rem;
+    line-height: 1.45;
+  }
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.65rem 1rem;
+    border-bottom: var(--rule);
+    background: var(--panel);
+    white-space: nowrap;
+  }
+  .stage { --rule: 1px solid var(--line); }
+  .slash { color: var(--faint); }
+  .title { overflow: hidden; text-overflow: ellipsis; }
+  .count { display: inline-flex; align-items: center; gap: 0.45rem; margin-left: auto; color: var(--muted); }
+  .count i, .card-top i { flex: none; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--state); }
+  [data-state="fresh"] { --state: var(--fresh); }
+  [data-state="new"] { --state: var(--faint); }
+  [data-state="stale"] { --state: var(--stale); }
+  [data-state="running"] { --state: var(--running); }
+  .body { position: relative; overflow: hidden; }
+  .log { overflow: hidden; margin: 0; padding: 0.55rem 1rem 0.6rem; border-top: var(--rule); background: var(--bg-deep); color: var(--muted); font-size: 0.92rem; white-space: nowrap; text-overflow: ellipsis; }
+
+  /* ---- the canvas ----------------------------------------------------------- */
+  .canvas { position: absolute; inset: 0; overflow: hidden; background: radial-gradient(circle, #26282d 1px, transparent 1.4px) 0 0 / 20px 20px; }
+  .world { position: absolute; top: 0; left: 0; transform-origin: 0 0; will-change: transform; }
+  .world svg { position: absolute; max-width: none; }
+  .world path { fill: none; stroke: #474b55; stroke-width: 1.6; stroke-dasharray: 1; }
+  .world path[data-view] { stroke: color-mix(in srgb, var(--accent) 60%, #474b55); }
+  .world path[data-lit] { stroke: var(--accent); stroke-width: 2.6; }
+  .world path[data-live] { stroke: var(--running); stroke-width: 2.6; stroke-dasharray: 0.045 0.035; animation: flow 0.45s linear infinite; }
+  @keyframes flow { to { stroke-dashoffset: -0.08; } }
+  .card {
+    position: absolute;
+    padding: 9px 11px 9px 14px;
+    border: 1px solid var(--line-strong);
+    border-radius: 9px;
+    background: var(--panel);
+    box-shadow: inset 3px 0 var(--state), 0 10px 20px -14px #000;
+    font-size: 12px;
+    line-height: 1.35;
+    transition: border-color 0.2s, box-shadow 0.2s;
+  }
+  .card[data-lit] { border-color: var(--accent); box-shadow: inset 3px 0 var(--state), 0 0 26px -2px rgb(111 155 255 / 0.6); }
+  .card[data-state="running"] { border-color: var(--running); }
+  .card[data-state="running"]::after { content: ""; position: absolute; inset: auto 0 0; height: 3px; border-radius: 3px; background: linear-gradient(90deg, transparent, var(--running), transparent) 0 0 / 45% 100% no-repeat; animation: sweep 0.7s linear infinite; }
+  @keyframes sweep { from { background-position: -80% 0; } to { background-position: 180% 0; } }
+  .card-top { display: flex; align-items: center; gap: 6px; }
+  .card-top i { width: 7px; height: 7px; }
+  .card-top b { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+  .card-top span { margin-left: auto; padding: 0 6px; border-radius: 9px; background: #2b2d32; font-size: 10.5px; }
+  .card p { overflow: hidden; margin-top: 3px; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
+  .card-foot { display: flex; gap: 8px; margin-top: 4px; color: var(--muted); }
+  .card-foot em { color: var(--state); font-style: normal; font-weight: 600; }
+
+  /* ---- the panes ------------------------------------------------------------ */
+  .pane {
+    position: absolute;
+    inset: 0 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    width: 56%;
+    border-left: var(--rule);
+    background: var(--panel);
+    box-shadow: -2rem 0 3rem -2rem #000;
+    visibility: hidden;
+    will-change: transform;
+  }
+  .agent { width: 46%; }
+  .data { width: 50%; }
+  .pane-bar { display: flex; align-items: center; gap: 1.1rem; padding: 0 1.1rem; border-bottom: var(--rule); white-space: nowrap; }
+  .pane-bar b { padding: 0.6rem 0; font-weight: 600; }
+  .pane-bar .on { box-shadow: inset 0 -2px var(--accent); }
+  .pane-bar small { margin-left: auto; color: var(--muted); font-size: 0.93rem; }
+
+  .chat { flex: 1; min-height: 0; padding: 1.1rem; }
+  .said { width: fit-content; max-width: 88%; margin-left: auto; padding: 0.7rem 0.95rem; border-radius: 0.8rem; background: #2b2d32; }
+  .chat ul { display: grid; gap: 0.65rem; margin: 1.4rem 0 0; padding: 0; color: var(--muted); list-style: none; }
+  .chat li { position: relative; padding-left: 1.6rem; opacity: 0; transition: opacity 0.2s; }
+  .chat li[data-on] { opacity: 1; }
+  .chat li::before { content: ""; position: absolute; top: 0.42em; left: 0.1rem; width: 0.72rem; height: 0.72rem; border: 2px solid var(--running); border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
+  .chat li[data-done]::before { border-color: var(--fresh); background: var(--fresh); animation: none; }
+  .chat code { color: var(--text); }
+  @keyframes spin { to { transform: rotate(1turn); } }
+  .composer { display: flex; align-items: end; gap: 0.6rem; min-height: 6.2rem; margin: 0 0.9rem 0.9rem; padding: 0.8rem 0.9rem; border: 1px solid var(--line-strong); border-radius: 0.8rem; background: var(--panel-2); }
+  .composer p { flex: 1; align-self: start; }
+  .composer p:empty::before { content: "Ask for a node, a fix, a chart, an analysis…"; color: var(--faint); }
+  .composer p[data-caret]::after { content: ""; display: inline-block; width: 2px; height: 1.1em; margin-left: 1px; background: var(--accent); vertical-align: -0.2em; }
+  .send { display: grid; flex: none; place-items: center; width: 2.1rem; height: 2.1rem; border-radius: 50%; background: var(--accent); color: var(--accent-ink); opacity: 0.45; transition: opacity 0.15s, transform 0.15s; }
+  .send[data-on] { opacity: 1; }
+
+  .listing { flex: 1; min-height: 0; border: 0; border-radius: 0; background: #141518; }
+  .listing pre { height: 100%; padding: 1rem 0; overflow: hidden; font-size: 1.04rem; line-height: 1.85; }
+  .ln { display: block; height: 1.85em; padding-left: 3.4rem; white-space: pre; }
+  .ln::before { content: attr(data-n); position: absolute; left: 0; width: 2.4rem; color: var(--faint); text-align: right; opacity: var(--shown, 0); }
+  .ln > span { display: inline-block; clip-path: inset(0 100% 0 0); }
+  .ln :global([data-token]) { border-radius: 0.3em; color: inherit; font-weight: inherit; transition: background 0.3s, box-shadow 0.3s, color 0.3s; }
+  .ln :global([data-token][data-lit]) { background: rgb(111 155 255 / 0.24); box-shadow: 0 0 0 0.18em rgb(111 155 255 / 0.24), 0 0 1.6rem rgb(111 155 255 / 0.7); color: #fff; }
+
+  .chart { position: relative; flex: 1; min-height: 0; margin: 1.1rem 1.1rem 0.6rem; overflow: hidden; }
+  .row { position: absolute; inset: 0 0 auto; display: grid; grid-template-columns: 6.4rem minmax(0, 1fr) 3.9rem; align-items: center; gap: 0.7rem; height: var(--row, 2rem); will-change: transform; }
+  .row span { overflow: hidden; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+  .row > i { height: 58%; }
+  .row > i > i { display: block; height: 100%; border-radius: 0 0.2rem 0.2rem 0; background: #4a6bb5; transform-origin: 0 50%; transition: background 0.3s; }
+  .row[data-first] > i > i { background: var(--accent); }
+  .row[data-first] :is(span, b) { font-weight: 700; }
+  .row b { font-size: 0.93rem; font-weight: 500; }
+  .knob { display: grid; gap: 0.5rem; margin: 0 1.1rem 1.1rem; padding: 0.9rem 1.1rem 0.95rem; border: 1px solid var(--line-strong); border-radius: 0.7rem; background: var(--panel-2); }
+  .knob label { display: flex; justify-content: space-between; font-weight: 600; }
+  .knob output { font-family: var(--mono); }
+  .knob p { color: var(--muted); }
+
+  /* ---- things to drag ---------------------------------------------------------- */
+  .stage input { width: 100%; margin: 0; accent-color: var(--accent); cursor: grab; touch-action: pan-y; }
+  .stage input:active { cursor: grabbing; }
+  .knob input { -webkit-appearance: none; appearance: none; height: 1.9rem; background: linear-gradient(var(--line-strong), var(--line-strong)) 50% / 100% 4px no-repeat; border-radius: 2px; }
+  .stage input::-webkit-slider-thumb { -webkit-appearance: none; width: 1.6rem; height: 1.6rem; border: 0; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 0.35rem rgb(111 155 255 / 0.22); }
+  .stage input::-moz-range-thumb { width: 1.6rem; height: 1.6rem; border: 0; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 0.35rem rgb(111 155 255 / 0.22); }
+  /* Until someone takes hold of it. */
+  [data-invite] input::-webkit-slider-thumb { animation: beckon 1.5s ease-out infinite; }
+  [data-invite] input::-moz-range-thumb { animation: beckon 1.5s ease-out infinite; }
+  @keyframes beckon { from { box-shadow: 0 0 0 0 rgb(111 155 255 / 0.55); } to { box-shadow: 0 0 0 1.1rem rgb(111 155 255 / 0); } }
+
+  /* ---- the shells ---------------------------------------------------------------- */
+  .molts { position: absolute; inset: 0; visibility: hidden; background: radial-gradient(60% 70% at 58% 45%, rgb(52 88 190 / 0.34), transparent), rgb(9 11 17 / 0.88); }
+  .shells { position: absolute; inset: 0 0 6rem; perspective: 68rem; perspective-origin: 62% 40%; transform-style: preserve-3d; }
+  .shell {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    display: flex;
+    flex-direction: column;
+    width: 27rem;
+    height: 14.5rem;
+    margin: -3.2rem 0 0 -9.5rem;
+    padding: 0 1.3rem 1.2rem;
+    border: 1px solid rgb(148 181 255 / 0.75);
+    border-radius: 0.9rem;
+    background: linear-gradient(160deg, rgb(30 44 86 / 0.96), rgb(17 20 31 / 0.96));
+    box-shadow: inset 0 0 2.6rem rgb(111 155 255 / 0.2), 0 1.5rem 3rem -1.4rem #000;
+    backface-visibility: hidden;
+    will-change: transform, opacity;
+  }
+  .shell-top { display: flex; justify-content: space-between; margin-inline: -1.3rem; padding: 0.55rem 1.3rem; border-bottom: 1px solid rgb(148 181 255 / 0.25); color: #c3d2f7; font-size: 0.95rem; }
+  /* A shell is empty: what was in it moved on. */
+  .shell > :not(.shell-top) { opacity: var(--full, 1); }
+  .shell small { margin-top: auto; color: #a9b8dd; font-size: 1rem; }
+  .shell strong { display: flex; align-items: center; gap: 0.7rem; font-size: 2.9rem; line-height: 1.15; letter-spacing: -0.045em; }
+  .shell strong i { width: 0.55rem; height: 2.1rem; border-radius: 0.15rem; background: var(--shirt); }
+  .shell p { margin-top: 0.4rem; color: #c3d2f7; }
+  .weeks { position: absolute; inset: auto 2rem 1.2rem; }
+  .weeks input { -webkit-appearance: none; appearance: none; height: 2rem; background: linear-gradient(rgb(148 181 255 / 0.4), rgb(148 181 255 / 0.4)) 50% / 100% 3px no-repeat; }
+  .week-names { display: flex; justify-content: space-between; color: #a9b8dd; font-size: 0.86rem; }
+  .week-names span { width: 3.6rem; text-align: center; }
+  .week-names span:first-child { text-align: left; }
+  .week-names span:last-child { text-align: right; }
+  .week-names [data-on] { color: #fff; font-weight: 700; }
+
+  /* ---- the app: its own look, as every view has ------------------------------------ */
+  .app { position: absolute; inset: 0; display: flex; flex-direction: column; visibility: hidden; background: #0b3a22; color: #f6f8ee; }
+  .app-bar { display: flex; align-items: center; gap: 0.5rem; padding: 0.55rem 1rem; background: #f0f1ea; color: #26352b; font-size: 0.95rem; white-space: nowrap; }
+  .app-bar .who { overflow: hidden; margin-left: auto; color: #55645a; text-overflow: ellipsis; }
+  /* A stripe of grass is ten years, as on the real one, and the ribbon at the foot lies on the same years. */
+  .pitch { position: relative; display: grid; flex: 1; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); grid-template-rows: minmax(0, 1fr) auto; gap: 1rem 1.6rem; min-height: 0; padding: 1.6rem 1.8rem 1.1rem; }
+  .pitch::before { content: ""; position: absolute; inset: 0 auto 2.6rem calc(0.275rem + var(--at, 0) * (100% - 0.55rem)); width: 2px; margin-left: -1px; background: linear-gradient(transparent, rgb(255 220 27 / 0.5)); }
+  .now, .table { position: relative; }
+  .pitch p { font-size: 1.15rem; font-weight: 600; }
+  .now strong { display: block; margin-left: -0.05em; color: #ffdc1b; font-size: clamp(4rem, 8.4vw, 7.6rem); font-weight: 850; font-variant-numeric: tabular-nums; line-height: 1; letter-spacing: -0.065em; }
+  .now b { display: inline-block; margin-top: 0.7rem; padding: 0.3rem 0.8rem 0.35rem; border-bottom: 0.3rem solid var(--trim); background: var(--shirt); color: var(--ink); font-size: 1.75rem; line-height: 1.2; letter-spacing: -0.03em; }
+  .now span { display: block; margin-top: 0.7rem; font-size: 1.1rem; }
+  .table { display: flex; flex-direction: column; min-height: 0; }
+  .race { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+  .lane { position: absolute; inset: 0 0 auto; height: var(--lane, 3rem); will-change: transform; }
+  .lane span, .lane b { position: absolute; bottom: 38%; font-size: 1.05rem; line-height: 1.3; }
+  .lane span { left: 0; font-weight: 600; }
+  .lane b { right: 0; font-variant-numeric: tabular-nums; font-weight: 700; }
+  .lane i { position: absolute; bottom: 14%; left: 0; width: 100%; height: 22%; background: var(--shirt); box-shadow: inset 0 -2px var(--trim); transform-origin: 0 50%; }
+  .years { grid-column: 1 / -1; margin-inline: -1.8rem; }
+  .years button { position: absolute; bottom: 6.6rem; left: 1.8rem; display: inline-flex; align-items: center; gap: 0.6rem; padding: 0.55rem 1.1rem 0.55rem 0.9rem; border: 0; border-radius: 2rem; background: #ffdc1b; color: #0b3a22; font-weight: 700; cursor: pointer; }
+  .years button:hover { background: #fff; }
+  .ribbon { position: relative; padding-bottom: 1.5rem; }
+  .band { position: absolute; inset: 0.45rem 0 auto; height: 1.7rem; }
+  .ribbon input { position: relative; display: block; -webkit-appearance: none; appearance: none; height: 2.6rem; background: none; }
+  .stage .ribbon input::-webkit-slider-thumb { width: 0.55rem; height: 2.6rem; border: 2px solid #0b3a22; border-radius: 0.3rem; background: #fff; }
+  .stage .ribbon input::-moz-range-thumb { width: 0.55rem; height: 2.6rem; border: 2px solid #0b3a22; border-radius: 0.3rem; background: #fff; }
+  .ticks { font-size: 0.92rem; }
+  .ticks span { position: absolute; bottom: 0; transform: translateX(-50%); }
+
+  footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1.4rem 2.5rem; margin-top: clamp(3rem, 6vw, 5rem); }
+  footer p { max-width: 44rem; color: var(--muted); }
+  footer code { color: var(--text); }
+
+  /* ---- a phone: the stage stands at the top, and the words pass under it ------------ */
+  @media (max-width: 900px) {
+    .molt { position: static; width: 100%; height: min(74vw, 24rem); margin-bottom: 2rem; }
+    .play { --stage-h: 58svh; display: flex; flex-direction: column; gap: 0; margin-top: 3rem; }
+    .stage { z-index: 2; order: -1; align-self: stretch; top: 4.75rem; }
+    .steps li, .steps li:is(:first-child, :last-child) { align-items: start; min-height: 74svh; margin: 0; padding-top: 1.6rem; }
+    .steps li:last-child { min-height: 24svh; }
+    .steps h3 { font-size: 1.6rem; }
+    .steps p { margin-top: 0.6rem; font-size: 1.12rem; }
+    .pane { inset: auto 0 0; width: 100%; height: 68%; border-top: var(--rule); border-left: 0; box-shadow: 0 -2rem 3rem -2rem #000; }
+    .pane-bar b { padding: 0.45rem 0; }
+    .chat { padding: 0.7rem 0.8rem 0.3rem; line-height: 1.35; }
+    .chat ul { gap: 0.25rem; margin-top: 0.6rem; }
+    .said { padding: 0.5rem 0.75rem; }
+    .composer { min-height: 4.2rem; margin: 0 0.6rem 0.6rem; padding: 0.55rem 0.7rem; }
+    .listing pre { padding: 0.6rem 0; font-size: 0.86rem; line-height: 1.6; }
+    .ln { height: 1.6em; }
+    .chart { margin: 0.7rem 0.8rem 0.4rem; }
+    .row { grid-template-columns: 5.6rem minmax(0, 1fr) 3.6rem; }
+    .knob { gap: 0.1rem; margin: 0 0.6rem 0.6rem; padding: 0.55rem 0.8rem; }
+    .shells { bottom: 4.6rem; }
+    .shell { width: 17.5rem; height: 11.5rem; margin: -3.6rem 0 0 -6.9rem; padding: 0 1rem 0.9rem; }
+    .shell-top { margin-inline: -1rem; padding: 0.35rem 1rem; font-size: 0.86rem; }
+    .shell strong { font-size: 2.1rem; }
+    .shell strong i { height: 1.5rem; }
+    .shell p { font-size: 0.95rem; }
+    .weeks { inset: auto 1rem 0.7rem; }
+    .week-names span:nth-child(even) { visibility: hidden; }
+    .pitch { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; gap: 0.5rem; padding: 0.8rem 1rem 0.6rem; }
+    .years { margin-inline: -1rem; }
+    .years button { top: 1.05rem; right: 1rem; bottom: auto; left: auto; padding: 0.45rem 0.8rem; }
+    .years button { font-size: 0; }
+    .table p { font-size: 1rem; }
+    .now { display: flex; align-items: center; gap: 0.9rem; }
+    .now p, .now span { display: none; }
+    .now strong { font-size: 3.2rem; }
+    .now b { margin: 0; font-size: 1.25rem; }
+    .ticks span:nth-child(odd) { display: none; }
+  }
+</style>
