@@ -500,6 +500,8 @@ def _group_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], ro
         """Delete the group and its variables. Its projects stay, outside any group."""
         group_role(gid, "owner")
         projects = gs.delete(gid)
+        if hub.app_access is not None:
+            hub.app_access.forget_group(gid)
         hub.env_changed(projects)
         return {"ok": True, "projects": projects}
 

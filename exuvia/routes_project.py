@@ -193,9 +193,41 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         return {**snap, "project_instance": ws.project_instance()}
 
     @r.get("/project", response_model=None)
-    def project(request: Request, params: str | None = None, ctx: Ctx = Depends(get_ctx)) -> Any:
-        snap = ctx.ws.shared_snapshot(resolve_params(ctx.ws, query_params(params)))
-        body = _with_project_instance(ctx.ws, snap)
+    def project(request: Request, params: str | None = None, app: str | None = None, ctx: Ctx = Depends(get_ctx)) -> Any:
+        from .routes_apps import APP_SCOPE
+
+        resolved = resolve_params(ctx.ws, query_params(params))
+        app_scope = getattr(request.state, "app_reader_scope", None)
+        if app_scope is not None:
+            host_app = request.scope.get(APP_SCOPE)
+            target = app or (host_app.get("view") if isinstance(host_app, dict) else None)
+            if not target or target not in app_scope:
+                raise HTTPException(403, "this access is limited to an approved published app; open its app URL")
+            try:
+                info = dict(ctx.ws.view_info(target, resolved))
+            except KeyError as e:
+                raise HTTPException(404, f"no view {target}") from e
+            allowed_reads = app_scope[target]["approved_reads"]
+            allowed_docs = app_scope[target]["approved_docs"]
+            info["reads"] = [n for n in info.get("reads", []) if n in allowed_reads]
+            info["outputs"] = [o for o in (info.get("outputs") or []) if o.get("node") in allowed_reads]
+            info["docs"] = [d for d in info.get("docs", []) if d in allowed_docs]
+            info["actions"] = [a for a in info.get("actions", []) if a in ("copyLink", "openExternal")]
+            info["live"] = [n for n in info.get("live", []) if n in allowed_reads]
+            info.pop("browser", None)
+            body: dict[str, Any] = {
+                "id": ctx.ws.project.root.name,
+                "name": ctx.ws.project.name,
+                "timezone": ctx.ws.project.config.get("timezone"),
+                "params": [{"name": n, **spec, "value": resolved.get(n)} for n, spec in ctx.ws.project.params.items()],
+                "views": [info],
+                "nodes": [],
+                "stages": [],
+                "app_scoped": True,
+            }
+        else:
+            snap = ctx.ws.shared_snapshot(resolved)
+            body = _with_project_instance(ctx.ws, snap)
         resp = FastJSON(body)
         tag = weak_etag("project", hashlib.blake2b(bytes(resp.body), digest_size=16).hexdigest())
         headers = {"ETag": tag, "Cache-Control": "private, no-cache"}

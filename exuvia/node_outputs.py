@@ -1178,6 +1178,7 @@ class NodeOutputsMixin:
         scope: str = "project",
         post_id: str | None = None,
         spatial: bool = False,
+        include_history: bool = True,
     ) -> tuple[Any, tuple[Any, ...], dict[str, Any] | None]:
         """A fresh cursor on a bounded, reused locked DuckDB database for
         this exact project, view scope, parameters and output versions."""
@@ -1186,13 +1187,16 @@ class NodeOutputsMixin:
         pid = self.project.root.name
         only_key = tuple(sorted(only)) if only is not None else None
         params_key = json.dumps(resolved, sort_keys=True, default=str)
-        pool_key = ("ws", pid, id(self), scope, only_key, params_key, post_id, s3_cfg is not None, spatial)
+        pool_key = (
+            "ws", pid, id(self), scope, only_key, params_key, post_id, s3_cfg is not None, spatial, include_history
+        )
         stamp = (id(self), self.bus.version, direct_read_enabled())
         creds_fp = s3_cfg["fingerprint"] if s3_cfg is not None else None
 
         def build() -> tuple[Any, str]:
             con = outputs.outputs_db(
-                self, resolved, only=only, pinned=pinned, until=until, s3_cfg=s3_cfg, spatial=spatial
+                self, resolved, only=only, pinned=pinned, until=until, s3_cfg=s3_cfg, spatial=spatial,
+                include_history=include_history,
             )
             return con, ""
 
@@ -1200,7 +1204,9 @@ class NodeOutputsMixin:
             pool_key,
             stamp=stamp,
             creds_fp=creds_fp,
-            fingerprint_fn=lambda: outputs.outputs_fingerprint(self, resolved, only=only, pinned=pinned, until=until),
+            fingerprint_fn=lambda: outputs.outputs_fingerprint(
+                self, resolved, only=only, pinned=pinned, until=until, include_history=include_history
+            ),
             build_fn=build,
             projects=frozenset({pid}),
         )
@@ -1220,11 +1226,13 @@ class NodeOutputsMixin:
         until: float | None = None,
         scope: str = "project",
         post_id: str | None = None,
+        include_history: bool = True,
     ) -> dict[str, Any]:
         spatial = outputs.sql_needs_spatial(sql)
         for attempt in range(2):
             cur, pool_key, s3_cfg = self._pooled_cursor(
-                params, only=only, pinned=pinned, until=until, scope=scope, post_id=post_id, spatial=spatial
+                params, only=only, pinned=pinned, until=until, scope=scope, post_id=post_id, spatial=spatial,
+                include_history=include_history,
             )
             try:
                 cur.execute("begin transaction read only")
@@ -1252,11 +1260,13 @@ class NodeOutputsMixin:
         until: float | None = None,
         scope: str = "project",
         post_id: str | None = None,
+        include_history: bool = True,
     ) -> ArrowStream:
         spatial = outputs.sql_needs_spatial(sql)
         for attempt in range(2):
             cur, pool_key, s3_cfg = self._pooled_cursor(
-                params, only=only, pinned=pinned, until=until, scope=scope, post_id=post_id, spatial=spatial
+                params, only=only, pinned=pinned, until=until, scope=scope, post_id=post_id, spatial=spatial,
+                include_history=include_history,
             )
             try:
                 cur.execute("begin transaction read only")
@@ -1314,14 +1324,40 @@ class NodeOutputsMixin:
         if node not in self._view_reads(view):
             raise PermissionError(f"view {view} does not read {node} (add it to reads in view.json)")
 
-    def view_query(self, view: str, sql: str, limit: int = 500, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    def view_query(
+        self,
+        view: str,
+        sql: str,
+        limit: int = 500,
+        params: dict[str, Any] | None = None,
+        *,
+        only_reads: list[str] | None = None,
+        include_history: bool = True,
+    ) -> dict[str, Any]:
         """``query`` for a view: only the nodes in its ``reads`` exist."""
-        return self._run_pooled_json(sql, limit, 0, False, None, params, only=self._view_reads(view), scope="view")
+        reads = self._view_reads(view) if only_reads is None else list(only_reads)
+        return self._run_pooled_json(
+            sql, limit, 0, False, None, params, only=reads,
+            scope="view" if include_history else "app_view",
+            include_history=include_history,
+        )
 
     def view_query_arrow(
-        self, view: str, sql: str, limit: int | None = None, params: dict[str, Any] | None = None
+        self,
+        view: str,
+        sql: str,
+        limit: int | None = None,
+        params: dict[str, Any] | None = None,
+        *,
+        only_reads: list[str] | None = None,
+        include_history: bool = True,
     ) -> ArrowStream:
-        return self._run_pooled_arrow(sql, limit, 0, None, params, only=self._view_reads(view), scope="view")
+        reads = self._view_reads(view) if only_reads is None else list(only_reads)
+        return self._run_pooled_arrow(
+            sql, limit, 0, None, params, only=reads,
+            scope="view" if include_history else "app_view",
+            include_history=include_history,
+        )
 
     def post_query(self, post_id: str, sql: str, limit: int = 500) -> dict[str, Any]:
         """``view_query`` for a timeline post's view: the nodes it reads, each

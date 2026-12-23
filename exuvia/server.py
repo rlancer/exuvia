@@ -39,6 +39,7 @@ from pydantic import BaseModel, Field
 from . import _STARTED, __version__, auth, dataapi, delegation, hosting, locks, mcp_http, presence, run_identity, serving
 from .activity import ActivityStore
 from .apphosts import AppStore, apps_config
+from .app_access import AppAccessStore
 from .publishers import PublisherStore
 from .backup import Backup, BackupStore
 from .mirrors import Mirrors, enabled as mirrors_enabled
@@ -401,6 +402,11 @@ _VIEW_REFRESH = re.compile(r"^/views/[^/]+/refresh$")
 _TOOL_POST = re.compile(r"^/tools/([^/]+)$")
 _PUSH_POSTS = re.compile(r"^/(nodes/[^/]+/(push|retract)|cascade|push-batches(/[^/]+/(nodes/[^/]+|commit))?)$")
 _PUSH_DELETES = re.compile(r"^/push-batches/[^/]+$")
+_APP_READER_GETS = re.compile(
+    r"^(/project|/view-runtime/runtime\.js"
+    r"|/views/[^/]+/(bundle|data/[^/]+(/export)?|query|docs/.+|source-files/[^/]+(/(preview|download|attachments/[^/]+(/download)?))?))$"
+)
+_APP_READER_POSTS = re.compile(r"^/views/[^/]+/(query(/export)?|refresh|external-link)$")
 
 
 def _is_push_request(request: Request) -> bool:
@@ -410,6 +416,16 @@ def _is_push_request(request: Request) -> bool:
         return bool(_PUSH_POSTS.match(rest))
     if request.method == "DELETE":
         return bool(_PUSH_DELETES.match(rest))
+    return False
+
+
+def _is_app_reader_request(request: Request) -> bool:
+    m = _PROJECT_API_REST.match(request.url.path)
+    rest = (m.group(1) or "/") if m else request.url.path
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return bool(_APP_READER_GETS.match(rest))
+    if request.method == "POST":
+        return bool(_APP_READER_POSTS.match(rest))
     return False
 
 
@@ -457,6 +473,7 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
     hub.activity = ActivityStore(hub.groups.db, scope=hub.groups.scope)
     hub.data_keys = DataKeyStore(hub.groups.db, scope=hub.groups.scope)
     hub.publishers = PublisherStore(hub.groups.db, scope=hub.groups.scope)
+    hub.app_access = AppAccessStore(hub.groups.db, scope=hub.groups.scope)
     # Views as apps at hostnames of their own (apphosts.py): the names, on
     # every hub, so a hub keeps them when EXUVIA_APPS_DOMAIN is unset a while.
     apps_cfg = apps_config()
@@ -574,7 +591,7 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
         lambda p: hub.exists(p) and role_on(p) is not None,
     )
 
-    def _check_ctx_access(project: str, request: Request, need: str) -> set[str] | None:
+    def _check_ctx_access(project: str, request: Request, need: str) -> tuple[set[str] | None, dict[str, dict[str, Any]] | None]:
         if not PROJECT_ID.match(project) or not hub.exists(project):
             raise HTTPException(404, f"no project {project}")
         ident = auth.current()
@@ -585,25 +602,31 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
             allowed = hub.publishers.allowed_nodes(project, ident)
             if not allowed:
                 raise HTTPException(403, f"this publisher token has no approved push nodes on project {project}")
-            return allowed
+            return allowed, None
         role = role_on(project)
         if at_least(role, need):
-            return None
+            return None, None
         if _is_push_request(request) and hub.publishers is not None:
             allowed = hub.publishers.allowed_nodes(project, ident)
             if allowed:
                 if ident is not None and ident.uid:
                     hub.publishers.touch_user_grant(project, ident.uid)
-                return allowed
+                return allowed, None
+        if role is None and _is_app_reader_request(request) and hub.app_access is not None:
+            scope = hub.app_access.reader_scope(project, ident, hub.groups)
+            if scope:
+                return None, scope
         raise HTTPException(403, denial(project, role, need))
 
     async def get_ctx(project: str, request: Request) -> Ctx:
         # The rules may need a database read: off the event loop (the thread
         # gets this request's context, so it sees who is signed in).
         need = _needed_role(request)
-        allowed_push = await asyncio.to_thread(_check_ctx_access, project, request, need)
+        allowed_push, app_scope = await asyncio.to_thread(_check_ctx_access, project, request, need)
         request.state.publisher_nodes = allowed_push
-        await asyncio.to_thread(note_use, project, need)
+        request.state.app_reader_scope = app_scope
+        if app_scope is None:
+            await asyncio.to_thread(note_use, project, need)
         return await hub.get(project)
 
     @app.get("/p/{project}/api/access")
@@ -615,12 +638,23 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
             raise HTTPException(404, f"no project {project}")
         ident = auth.current()
         role = role_on(project)
+        app_scope = (
+            hub.app_access.reader_scope(project, ident, hub.groups)
+            if role is None and hub.app_access is not None
+            else {}
+        )
         out: dict[str, Any] = {
-            "project": project, "role": role, "sharing": hub.sharing is not None,
+            "project": project, "role": role or ("app_reader" if app_scope else None), "sharing": hub.sharing is not None,
             "people": bool(hub.sharing is not None and hub.sharing.people),
             "user": ident.as_dict() if ident and ident.method != "link" else None,
             "link": bool(ident and ident.link == project),
         }
+        if app_scope:
+            out["app_access"] = {
+                "views": sorted(app_scope),
+                "approved_outputs": {v: sorted(s["approved_reads"]) for v, s in app_scope.items()},
+                "approved_docs": {v: sorted(s["approved_docs"]) for v, s in app_scope.items()},
+            }
         if hub.sharing is not None:
             out.update(hub.sharing.describe(project) if role else {})
             signed_in = bool(ident and ident.uid)
