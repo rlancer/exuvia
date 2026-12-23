@@ -5,9 +5,14 @@ the built-in agent has (agent.TOOL_SPECS): list, read and write nodes, helpers
 and views, arrange nodes in stages, run a node and follow or cancel its runs,
 query outputs, define parameters, browse and restore revisions, tag the
 project's code, see packages and secrets by name, and read exuvia's docs. The
-agent's instructions (how exuvia works, this project's parameters and notes)
-are the server's ``instructions``, and the ``guide`` tool returns them too,
-for clients that do not pass instructions to their model.
+server's ``instructions`` say in a few lines what exuvia is and to read the
+``guide`` tool, which returns how exuvia works with this project's parameters
+and notes: whole, one topic, or one tool's schema (guide.py).
+
+With ``--compact`` (``?mode=compact`` over HTTP) the client gets the tools
+nearly every task uses, and the rest behind ``read`` and ``write``
+(guide.compact_tools): for a client that puts every tool's schema in the
+model's context, where the whole list is some 10,000 tokens of each request.
 
 Three ways to reach projects:
 
@@ -48,14 +53,21 @@ from pathlib import Path
 from dataclasses import dataclass
 from typing import Any
 
+from .guide import (
+    BRIEF_MAX, TOOL_ARG, TOPIC_ARG, clip, compact_tools, expand_call, guide_args, integrations_line, tool_answer, topic_problem, topic_text, topics_line,
+)
+
 ORIGIN = "mcp"
 GUIDE_TOOL = {
     "name": "guide",
     "description": (
         "How exuvia works and how to write this project's nodes, helpers, views and parameters, "
-        "with the project's own parameters and notes. Read it before you write or change anything."
+        "with the project's own parameters and notes. Read it, or the `topic` of the task, before you write or "
+        "change anything."
     ),
-    "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
+    "input_schema": {
+        "type": "object", "properties": {"topic": TOPIC_ARG, "tool": TOOL_ARG}, "additionalProperties": False,
+    },
 }
 REMOTE_TIMEOUT = 900.0  # a run_node call waits for the run to finish (wait_seconds, at most 900)
 # While a tool call is still going, a progress notification this often (when
@@ -527,10 +539,13 @@ HUB_GUIDE_TOOL = {
     "name": "guide",
     "description": (
         "With `project`: how exuvia works and how to write that project's nodes, helpers, views and parameters, "
-        "with the project's own parameters and notes; read it before you write or change anything there. "
-        "Without: how this hub works and its projects."
+        "with the project's own parameters and notes; read it, or the `topic` of the task, before you write or change "
+        "anything there. Without: how this hub works and its projects."
     ),
-    "input_schema": {"type": "object", "properties": {"project": PROJECT_ARG}, "additionalProperties": False},
+    "input_schema": {
+        "type": "object", "properties": {"project": PROJECT_ARG, "topic": TOPIC_ARG, "tool": TOOL_ARG},
+        "additionalProperties": False,
+    },
 }
 
 
@@ -805,6 +820,37 @@ def hub_instructions(
     )
 
 
+def hub_brief(
+    url: str, projects: list[dict[str, Any]] | str, integrations: list[dict[str, Any]] | None = None,
+) -> str:
+    """What a client connected to a whole hub is told when it connects:
+    hub_instructions in short (guide.py says why), with as many of its
+    projects as fit."""
+    text = (
+        f"An exuvia hub at {url}: many exuvia projects, each a DAG workbench of Python and SQL nodes (data pipelines) with "
+        "React views (dashboards, apps) on their outputs. Use these tools for data, pipeline, schedule or dashboard work "
+        "there. Every project tool takes the project's id as `project`. Before you write or change anything in a project, "
+        "call `guide` with that `project` and the topic of the task: exuvia has its own conventions, so don't guess them.\n\n"
+        "- Work in the project the user names, or the one this conversation already works in. When neither says which and "
+        "the hub has more than one, ask the user which one before you call any project tool: never pick one yourself, and "
+        "never the first one listed just because it is first.\n"
+        "- Before your first change to a project, tell the user its name, id and workbench link "
+        f"({url}/p/<project>/), ask whether that is the project they mean, and once they say yes call `confirm_project` "
+        "(`confirm_projects` for an exact list they approved). Until then every change there is refused with "
+        "CONFIRM_PROJECT; reading is not.\n"
+        "- Create or fork a project, or change its group or sharing, only when the user asks.\n\n"
+        f"Topics of `guide`: {topics_line()}. With `tool`, one tool's exact schema. Without `project` or a topic: how this "
+        "hub works, its projects and its integrations."
+    ) + integrations_line(integrations)
+    if isinstance(projects, str):
+        return f"{text}\n\n(The project list is not available: {projects}.)"
+    if not projects:
+        return f"{text}\n\nIt has no projects yet: create_project makes one."
+    head = "\n\nIts projects:\n"
+    rows = "\n".join(f"- {p['id']}: {p['name']}" for p in projects)
+    return text + head + clip(rows, BRIEF_MAX - len(text) - len(head), f"({len(projects)} in all: list_projects shows them)")
+
+
 def shell_quote(path: str, windows: bool = os.name == "nt") -> str:
     """``path`` as one word of a command for a person to paste. On Windows
     that is in double quotes: PowerShell, cmd and Git Bash all take those, and
@@ -964,8 +1010,9 @@ def _images(raw: Any) -> tuple[dict[str, str], ...]:
 class Backend:
     """The tool-call layer the MCP server (build_server) and ``exuvia tool``
     (toolcli.py) share. A backend says what it offers (``instructions``,
-    ``tools``) and answers ``call_tool``; ``guide`` is the guide tool's
-    answer (by default the instructions)."""
+    the few lines a client gets when it connects, and ``tools``) and answers
+    ``call_tool`` and the ``guide`` tool (``tool`` in it is answered here,
+    from the tools)."""
 
     guide_tool: dict[str, Any] = GUIDE_TOOL
 
@@ -979,7 +1026,14 @@ class Backend:
         raise NotImplementedError
 
     async def guide(self, args: dict[str, Any]) -> tuple[bool, str] | ToolResult:
-        return True, await self.instructions()
+        raise NotImplementedError
+
+    async def _guide_call(self, args: dict[str, Any]) -> tuple[bool, str] | ToolResult:
+        args = guide_args(args)
+        if args.get("tool"):
+            return tool_answer(args["tool"], await self.list_tools())
+        problem = topic_problem(args["topic"]) if args.get("topic") is not None else None
+        return (False, problem) if problem else await self.guide(args)
 
     async def list_tools(self, include_guide: bool = True, *, live: bool = False) -> list[dict[str, Any]]:
         """Every tool, the guide first unless ``include_guide`` is false.
@@ -990,7 +1044,7 @@ class Backend:
 
     async def call(self, name: str, args: dict[str, Any]) -> ToolResult:
         """Call tool ``name``, the guide included."""
-        res = await (self.guide(args) if name == self.guide_tool["name"] else self.call_tool(name, args))
+        res = await (self._guide_call(args) if name == self.guide_tool["name"] else self.call_tool(name, args))
         return res if isinstance(res, ToolResult) else ToolResult(*res)
 
     def unreachable(self, e: Exception) -> str:
@@ -1018,7 +1072,10 @@ class LocalBackend(Backend):
         await self.ws.stop()
 
     async def instructions(self) -> str:
-        return self.agent.instructions()
+        return self.agent.brief()
+
+    async def guide(self, args: dict[str, Any]) -> tuple[bool, str] | ToolResult:
+        return self.agent.guide(args)
 
     async def tools(self) -> list[dict[str, Any]]:
         return self.agent.tools()
@@ -1125,7 +1182,8 @@ class RemoteBackend(_Relay):
         from .remote import Unreachable
 
         try:
-            return (await self._load_guide())["instructions"]
+            guide = await self._load_guide()
+            return guide.get("brief") or guide["instructions"]  # an older server has only the whole guide
         except Unreachable as e:
             return self.offline_message(e)
 
@@ -1137,7 +1195,12 @@ class RemoteBackend(_Relay):
         from .remote import Unreachable
 
         try:
-            return True, (await self._load_guide())["instructions"]
+            if args.get("topic") is None:
+                return True, (await self._load_guide())["instructions"]
+            r = await self.http.get(f"{self.api}/guide", params={"topic": args["topic"]})
+            if r.status_code != 200:
+                return False, f"HTTP {r.status_code}: {r.text[:2000]}"
+            return True, r.json()["instructions"]
         except Unreachable as e:
             return ToolResult(False, self.offline_message(e), unreachable=True)
 
@@ -1263,18 +1326,24 @@ class HubBackend(_Relay):
     async def instructions(self) -> str:
         listing = await self._projects()
         if isinstance(listing, ToolResult):
-            return hub_instructions(self.url, listing.text)
-        return hub_instructions(self.url, listing["projects"], listing.get("integrations"))
+            return hub_brief(self.url, listing.text)
+        return hub_brief(self.url, listing["projects"], listing.get("integrations"))
 
     async def guide(self, args: dict[str, Any]) -> tuple[bool, str] | ToolResult:
         from .hub import PROJECT_ID
 
-        project = args.get("project")
+        project, topic = args.get("project"), args.get("topic")
+        if not project and topic is not None:
+            return True, topic_text(topic, await self.tools())
         if not project:
-            return True, await self.instructions()
+            listing = await self._projects()
+            if isinstance(listing, ToolResult):
+                return True, hub_instructions(self.url, listing.text)
+            return True, hub_instructions(self.url, listing["projects"], listing.get("integrations"))
         if not isinstance(project, str) or not PROJECT_ID.match(project):
             return False, NO_PROJECT
-        r = await self._request("GET", f"{self.url}/p/{project}/api/guide", also=(404,))
+        where = f"{self.url}/p/{project}/api/guide" + (f"?topic={topic}" if topic is not None else "")
+        r = await self._request("GET", where, also=(404,))
         if isinstance(r, ToolResult):
             return r
         if r.status_code == 404:
@@ -1500,13 +1569,19 @@ async def _with_heartbeat(ctx: Any, call: Any) -> Any:
             task.cancel()
 
 
-def build_server(backend: Backend, instructions: str | Callable[[], str], *, elicit: bool = True) -> Any:
+def build_server(
+    backend: Backend, instructions: str | Callable[[], str], *, elicit: bool = True,
+    compact: Callable[[], bool] = lambda: False,
+) -> Any:
     """The MCP server for ``backend``: its tools plus ``guide``. Given a
     function, the instructions are worked out again at each ``initialize``
     (the HTTP endpoint, exuvia/mcp_http.py, serves many clients from one
     server, and a hub's projects come and go). ``elicit``: ask the client
     to open the workbench for a requested secret (``request_secret``), which
-    needs a connection that can send the client a request (stdio)."""
+    needs a connection that can send the client a request (stdio).
+    ``compact``: whether this client asked for the compact tool list
+    (guide.compact_tools); asked at each request, as the HTTP endpoint
+    serves both kinds from one server."""
     from importlib.metadata import version
 
     import mcp.types as types
@@ -1531,11 +1606,13 @@ def build_server(backend: Backend, instructions: str | Callable[[], str], *, eli
 
     async def list_tools(_ctx: Any, _params: Any) -> types.ListToolsResult:
         defs = await backend.list_tools()
+        if compact():
+            defs = compact_tools(defs, read_only)
         return types.ListToolsResult(
             tools=[
                 types.Tool(
                     name=t["name"], description=t["description"], input_schema=t["input_schema"],
-                    annotations=types.ToolAnnotations(read_only_hint=read_only(t["name"])),
+                    annotations=types.ToolAnnotations(read_only_hint=t["name"] == "read" or read_only(t["name"])),
                 )
                 for t in defs
             ]
@@ -1543,13 +1620,18 @@ def build_server(backend: Backend, instructions: str | Callable[[], str], *, eli
 
     async def call_tool(ctx: Any, params: types.CallToolRequestParams) -> Any:
         images: tuple[dict[str, str], ...] = ()
-        if params.name == backend.guide_tool["name"]:
-            ok, text = await backend.call(params.name, params.arguments or {})
+        name, args, problem = params.name, params.arguments or {}, None
+        if compact():
+            name, args, problem = expand_call(name, args, read_only)
+        if problem:
+            ok, text = False, problem
+        elif name == backend.guide_tool["name"]:
+            ok, text = await backend.call(name, args)
         else:
-            res = await _with_heartbeat(ctx, backend.call(params.name, params.arguments or {}))
+            res = await _with_heartbeat(ctx, backend.call(name, args))
             ok, text = res
             images = getattr(res, "images", ())
-            if ok and params.name in ELICITING_TOOLS and elicit:
+            if ok and name in ELICITING_TOOLS and elicit:
                 asked = await _elicit_secret(ctx, params, text)
                 if not isinstance(asked, str):
                     return asked  # the client asks the user, then calls again
@@ -1567,7 +1649,7 @@ def build_server(backend: Backend, instructions: str | Callable[[], str], *, eli
     )
 
 
-async def serve_stdio(backend: LocalBackend | RemoteBackend | HubBackend) -> None:
+async def serve_stdio(backend: LocalBackend | RemoteBackend | HubBackend, compact: bool = False) -> None:
     from mcp.server.stdio import stdio_server
 
     remote = isinstance(backend, (RemoteBackend, HubBackend))
@@ -1579,13 +1661,13 @@ async def serve_stdio(backend: LocalBackend | RemoteBackend | HubBackend) -> Non
         if not remote:
             await backend.start()
         try:
-            server = build_server(backend, await backend.instructions())
+            server = build_server(backend, await backend.instructions(), compact=lambda: compact)
             await server.run(read, write, server.create_initialization_options())
         finally:
             await backend.stop()
 
 
-def main(directory: str | None, url: str | None) -> None:
+def main(directory: str | None, url: str | None, compact: bool = False) -> None:
     """``exuvia mcp``: serve one project, or a hub's projects, over stdio.
     Everything but the MCP wire goes to stderr."""
     try:
@@ -1611,7 +1693,7 @@ def main(directory: str | None, url: str | None) -> None:
         where = str(root)
     print(f"exuvia mcp: serving {where} over stdio", file=sys.stderr)
     try:
-        asyncio.run(serve_stdio(backend))
+        asyncio.run(serve_stdio(backend, compact))
     except KeyboardInterrupt:
         pass
     except RuntimeError as e:

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chatKey, itemsOf } from "./chat";
+import { chatKey, itemsOf, usageOf, usageText } from "./chat";
 
 describe("itemsOf", () => {
   it("redraws a saved conversation", () => {
@@ -36,4 +36,22 @@ describe("itemsOf", () => {
 
 it("keeps one chat per project", () => {
   expect(chatKey("/api")).not.toEqual(chatKey("/p/a/api"));
+});
+
+describe("usage", () => {
+  const one = { input_tokens: 12000, output_tokens: 300, cache_read_tokens: 9000, cache_write_tokens: 100 };
+
+  it("adds up a saved conversation, and says nothing for one without any", () => {
+    expect(usageOf([{ type: "user", text: "hi" }])).toBeNull();
+    const sum = usageOf([{ type: "usage", ...one }, { type: "user", text: "again" }, { type: "usage", ...one, cost: 0.02 }]);
+    expect(sum).toEqual({ input_tokens: 24000, output_tokens: 600, cache_read_tokens: 18000, cache_write_tokens: 200, cost: 0.02 });
+  });
+
+  it("reads as one line, with the cost only where there is one", () => {
+    expect(usageText(one).line).toBe("12.3K tokens");
+    expect(usageText({ ...one, cost: 0 }).rows).toHaveLength(3);
+    expect(usageText({ ...one, cost: 0.004 }).line).toBe("12.3K tokens · under $0.01");
+    expect(usageText({ ...one, cost: 0.126 }).rows).toContainEqual(["Cost", "$0.13"]);
+    expect(usageText(one).rows[1]).toEqual(["Of that, from its cache", "9,000 (75%)"]);
+  });
 });

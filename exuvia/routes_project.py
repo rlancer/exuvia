@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from . import __version__, auth, catalogs
 from .agent import TOOLS
 from .envvars import EnvError
+from .guide import TOPICS, topic_problem
 from .http_util import FastJSON, etag_matches, query_params, resolve_params, weak_etag
 from .npm import NpmError
 from .packages import PackagesError
@@ -155,13 +156,22 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         return {"started": started, "next": ctx.ws.next_fire_at()}
 
     @r.get("/guide")
-    def guide(ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+    def guide(topic: str | None = None, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         """How to write this project's nodes: the built-in agent's own
         instructions (exuvia conventions, parameters, project notes) and its
         tool list, for an outside agent that edits the project over HTTP
-        (each tool runs at ``POST /tools/{name}``)."""
+        (each tool runs at ``POST /tools/{name}``). ``topic``: that part of
+        the instructions alone (``topics`` lists them, guide.py)."""
+        if topic is not None:
+            problem = topic_problem(topic)
+            if problem:
+                raise HTTPException(400, problem)
+            return {"topic": topic, "instructions": ctx.agent.topic(topic)}
         tools = [{"name": t["name"], "description": t["description"], "input_schema": t["input_schema"]} for t in TOOLS]
-        return {"instructions": ctx.agent.instructions(), "tools": tools}
+        return {
+            "instructions": ctx.agent.instructions(), "brief": ctx.agent.brief(),
+            "topics": {name: about for name, (about, _, _) in TOPICS.items()}, "tools": tools,
+        }
 
     @r.post("/tools/{name}")
     async def tool_call(name: str, request: Request, args: Any = Body(default=None), ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:

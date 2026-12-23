@@ -10,12 +10,24 @@ export type Item =
   | { kind: "tool"; id: string; name: string; input?: Record<string, unknown>; ok?: boolean; summary?: string; node?: string }
   | { kind: "error"; text: string };
 
+/** What the model read and wrote for a conversation so far, as the provider counted it. */
+export interface Usage {
+  /** Every token sent, those read from the prompt cache among them. */
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  /** US dollars: only where the provider reports it (OpenRouter). */
+  cost?: number;
+}
+
 /** One saved event, as `agent.py` records it. */
 export type SavedEvent =
   | { type: "user"; text: string; at?: number }
   | { type: "text"; text: string }
   | { type: "tool"; id: string; name: string; input?: Record<string, unknown> }
   | { type: "tool_result"; id: string; name: string; ok: boolean; summary?: string; node?: string }
+  | ({ type: "usage" } & Usage)
   | { type: "error"; error: string };
 
 /** The chat a saved transcript draws. Events of a kind it does not know are skipped. */
@@ -48,6 +60,39 @@ export function itemsOf(events: SavedEvent[]): Item[] {
     }
   }
   return out;
+}
+
+export function addUsage(a: Usage | null, b: Usage): Usage {
+  const cost = a?.cost === undefined && b.cost === undefined ? {} : { cost: (a?.cost ?? 0) + (b.cost ?? 0) };
+  return {
+    input_tokens: (a?.input_tokens ?? 0) + b.input_tokens,
+    output_tokens: (a?.output_tokens ?? 0) + b.output_tokens,
+    cache_read_tokens: (a?.cache_read_tokens ?? 0) + b.cache_read_tokens,
+    cache_write_tokens: (a?.cache_write_tokens ?? 0) + b.cache_write_tokens,
+    ...cost,
+  };
+}
+
+/** A saved conversation's usage in all; null when none was recorded (an older exuvia, or a provider that says nothing). */
+export function usageOf(events: SavedEvent[]): Usage | null {
+  return events.reduce<Usage | null>((sum, e) => (e.type === "usage" ? addUsage(sum, e) : sum), null);
+}
+
+const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+
+/** How `u` reads: in one line, and a row for each figure. A cost of 0 is not shown: it is what a key billed elsewhere reports. */
+export function usageText(u: Usage): { line: string; rows: [string, string][] } {
+  const share = u.input_tokens ? `${Math.round((100 * u.cache_read_tokens) / u.input_tokens)}%` : "0%";
+  const cost = u.cost ? (u.cost < 0.01 ? "under $0.01" : `$${u.cost.toFixed(2)}`) : null;
+  return {
+    line: [`${compact.format(u.input_tokens + u.output_tokens)} tokens`, cost].filter(Boolean).join(" · "),
+    rows: [
+      ["Read by the model", u.input_tokens.toLocaleString("en")],
+      ["Of that, from its cache", `${u.cache_read_tokens.toLocaleString("en")} (${share})`],
+      ["Written by the model", u.output_tokens.toLocaleString("en")],
+      ...(cost ? [["Cost", cost] as [string, string]] : []),
+    ],
+  };
 }
 
 /** The project's chat this browser had open last, kept per project. */

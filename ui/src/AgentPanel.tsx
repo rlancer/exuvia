@@ -5,6 +5,7 @@ import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { ChatComposer, ChatComposerDrawer, ChatLayout, ChatMessage, ChatMessageBubble, ChatMessageList, ChatSystemMessage, ChatToolCalls, type ChatToolCallItem } from "@astryxdesign/core/Chat";
 import { Code } from "@astryxdesign/core/Code";
+import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { HStack } from "@astryxdesign/core/HStack";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { List, ListItem } from "@astryxdesign/core/List";
@@ -16,7 +17,7 @@ import { Token } from "@astryxdesign/core/Token";
 import { VStack } from "@astryxdesign/core/VStack";
 import { about, API_BASE, api, HUB_PROJECT, streamAgent, type AgentChat, type AgentEvent, type GraphNode } from "./api";
 import { onPageEvent } from "./pageEvents";
-import { chatKey, itemsOf, type Item } from "./chat";
+import { addUsage, chatKey, itemsOf, usageOf, usageText, type Item, type SavedEvent, type Usage } from "./chat";
 import { AgentMcpDialog } from "./AgentMcp";
 import { IconChevronRight, IconClock, IconFolder, IconPlug, IconPlus, IconSliders, IconSpark } from "./icons";
 import { ago } from "./util";
@@ -169,6 +170,36 @@ function blocks(items: Item[]): Block[] {
   return out;
 }
 
+/** What the conversation has used, in one quiet line that opens to the figures. */
+function UsageLine({ usage }: { usage: Usage }) {
+  const { line, rows } = usageText(usage);
+  return (
+    <VStack paddingInline={4}>
+      <Collapsible
+        defaultIsOpen={false}
+        trigger={
+          <Text type="supporting" color="secondary">
+            {line}
+          </Text>
+        }
+      >
+        <VStack gap={1} paddingBlock={1}>
+          {rows.map(([label, value]) => (
+            <HStack key={label} gap={2} hAlign="between">
+              <Text type="supporting" color="secondary">
+                {label}
+              </Text>
+              <Text type="supporting" color="secondary" hasTabularNumbers>
+                {value}
+              </Text>
+            </HStack>
+          ))}
+        </VStack>
+      </Collapsible>
+    </VStack>
+  );
+}
+
 /**
  * The side panel: the agent's chat, the project's files, its code history and
  * its settings, one tab each. On a narrow window (`sheet`) it is a sheet over
@@ -199,6 +230,7 @@ export const SidePanel = forwardRef<
   }
 >(function SidePanel({ enabled, model, selected, hasNodes, onTouch, onSelect, onCollapse, sheet, tab, onTab, files, history, settings, settingsEnd, agent = true }, ref) {
   const [items, setItems] = useState<Item[]>([]);
+  const [usage, setUsage] = useState<Usage | null>(null);
   const [mcpOpen, setMcpOpen] = useState(false);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -237,7 +269,7 @@ export const SidePanel = forwardRef<
         setItems((xs) => [...xs, { kind: "tool", id: e.id, name: e.name }]);
         break;
       case "tool":
-        setItems((xs) => xs.map((x) => (x.kind === "tool" && x.id === e.id ? { ...x, input: e.input } : x)));
+        setItems((xs) => xs.map((x) => (x.kind === "tool" && x.id === e.id ? { ...x, name: e.name, input: e.input } : x)));
         setThinking(true);
         break;
       case "tool_result":
@@ -245,6 +277,9 @@ export const SidePanel = forwardRef<
         setItems((xs) =>
           xs.map((x) => (x.kind === "tool" && x.id === e.id ? { ...x, ok: e.ok, summary: e.summary, node: e.node } : x)),
         );
+        break;
+      case "usage":
+        setUsage((u) => addUsage(u, e));
         break;
       case "error":
         setItems((xs) => [...xs, { kind: "error", text: e.error }]);
@@ -283,6 +318,14 @@ export const SidePanel = forwardRef<
 
   useImperativeHandle(ref, () => ({ send }));
 
+  /** Show a saved transcript. */
+  const draw = (events: SavedEvent[]) => {
+    const drawn = itemsOf(events);
+    setItems(drawn);
+    setUsage(usageOf(events));
+    return drawn;
+  };
+
   /**
    * Follow a turn that is already running in conversation `id` (started
    * before a reload, or in another tab) through the page's event stream
@@ -297,7 +340,7 @@ export const SidePanel = forwardRef<
     const redraw = () =>
       api
         .agentChat(id)
-        .then((t) => session.current === id && setItems(itemsOf(t.events)))
+        .then((t) => session.current === id && draw(t.events))
         .catch(() => {});
     const end = () => {
       off();
@@ -314,7 +357,7 @@ export const SidePanel = forwardRef<
           .then((t) => {
             if (t.running || ctrl.signal.aborted) return;
             end();
-            if (session.current === id) setItems(itemsOf(t.events));
+            if (session.current === id) draw(t.events);
           })
           .catch(() => {});
         return;
@@ -341,15 +384,13 @@ export const SidePanel = forwardRef<
         // Deleted, or never saved: start afresh.
         session.current = null;
         keepChat(null);
-        setItems([]);
+        draw([]);
         return;
       }
-      const drawn = itemsOf(t.events);
-      seen.current = drawn.length; // what was said before is not news on the Agent tab
-      setItems(drawn);
+      seen.current = draw(t.events).length; // what was said before is not news on the Agent tab
       if (t.running) follow(id);
     } catch {
-      if (session.current === id) setItems([]);
+      if (session.current === id) draw([]);
     }
   };
 
@@ -374,7 +415,7 @@ export const SidePanel = forwardRef<
     abort.current?.abort();
     session.current = null;
     keepChat(null);
-    setItems([]);
+    draw([]);
   };
 
   // A new chat lists the ones before it, read again each time it is shown.
@@ -572,6 +613,7 @@ export const SidePanel = forwardRef<
                   );
                 })}
                 {thinking && busy && <ChatSystemMessage icon={<Spinner size="sm" />}>Thinking…</ChatSystemMessage>}
+                {usage && !busy && <UsageLine usage={usage} />}
               </ChatMessageList>
             )}
           </ChatLayout>

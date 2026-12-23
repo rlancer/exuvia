@@ -1,5 +1,5 @@
 import type { SqlDictionary, SqlTable } from "./sqlComplete";
-import type { SavedEvent } from "./chat";
+import type { SavedEvent, Usage } from "./chat";
 import type { ActionKind, PackageModules, RequestSeen, StepResult, ViewStep } from "./views/protocol";
 import { noteAnswer } from "./session";
 import { APP_HOST } from "./appHost";
@@ -2267,6 +2267,7 @@ export type AgentEvent =
   | { type: "tool_start"; id: string; name: string }
   | { type: "tool"; id: string; name: string; input: Record<string, unknown> }
   | { type: "tool_result"; id: string; name: string; ok: boolean; summary: string; node?: string }
+  | ({ type: "usage" } & Usage)
   | { type: "error"; error: string }
   | { type: "done" };
 

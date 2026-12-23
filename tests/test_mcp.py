@@ -83,7 +83,9 @@ def check(seen: dict) -> None:
     assert seen["tools"]["write_node"].annotations.read_only_hint is False
     schema = seen["tools"]["run_node"].input_schema
     assert schema["required"] == ["name"] and "params" in schema["properties"]
-    assert "How exuvia works" in seen["guide"] and seen["guide"] == seen["instructions"]
+    # A client is told in a few lines what this is; the guide tool has how it works.
+    assert "How exuvia works" in seen["guide"] and "How exuvia works" not in seen["instructions"]
+    assert "call `guide` with the topic of the task" in seen["instructions"]
     assert not seen["wrote"].is_error and json.loads(text(seen["wrote"]))["written"] == "nums"
     out = json.loads(text(seen["ran"]))
     assert not seen["ran"].is_error and out["runs"] == {"nums": "success", "total": "success"}
@@ -549,7 +551,7 @@ def test_a_hub_answers_mcp_over_http(hub_served):
 
     tools, nodes, instructions, asked, hub_asked = asyncio.run(one_project())
     assert tools == TOOL_NAMES and [n["name"] for n in nodes] == ["nums"]
-    assert "How exuvia works" in instructions
+    assert "exuvia, a DAG workbench" in instructions
     # No back-channel over the stateless endpoint: the link is in the answer.
     assert asked["workbench"] == f"{hub_served}/p/books/#env=API_KEY"
     assert asked["terminal"] == f"exuvia env set API_KEY --url {hub_served}/p/books"

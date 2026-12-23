@@ -445,7 +445,7 @@ def cmd_mcp(args: argparse.Namespace) -> None:
         os.environ.setdefault("EXUVIA_SCHEDULER", "external")
     from .mcp_server import main as mcp_main
 
-    mcp_main(args.dir, args.url)
+    mcp_main(args.dir, args.url, args.compact)
 
 
 def cmd_push(args: argparse.Namespace) -> None:
@@ -793,6 +793,9 @@ def main() -> None:
                    help="relay to a running `exuvia serve` (its address) or hub project (<hub>/p/<project>) instead; "
                         "sends EXUVIA_API_TOKEN when set")
     p.add_argument("--executor", metavar="URL", help="run nodes on a remote `exuvia executor` (env EXUVIA_EXECUTOR_URL)")
+    p.add_argument("--compact", action="store_true",
+                   help="offer the tools nearly every task uses and the rest behind `read` and `write`, for a client that "
+                        "puts every tool's schema in the model's context")
     p.set_defaults(fn=cmd_mcp)
 
     p = sub.add_parser("push", help="upload a push node's output to a running exuvia (from the machine that has the data)")

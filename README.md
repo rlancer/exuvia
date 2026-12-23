@@ -5528,6 +5528,15 @@ access as a project editor; see [Project grants for secrets and databases](#proj
 what it writes, reads the traceback when something fails, and fixes it. Every
 tool call shows up in the chat, and nodes it touches flash on the canvas.
 
+The model does not carry all of this in every request. It gets the tools for
+nodes, runs, queries and `docs` as they are, and the others behind two more,
+`read` and `write`, as in the
+[compact list](#mcp-the-agents-tools-in-your-own-agent) for MCP clients; the
+chat shows each call as the tool it ran. The parts of the guide that only
+some tasks need (views, documents, the timeline, email, stages, hub
+connections) it reads with `guide` when it gets there. `AGENTS.md` is in every
+request.
+
 Pick the model with environment variables; the provider is auto-detected from
 whichever key is set (in this order: Claude, OpenRouter, Portkey):
 
@@ -5726,6 +5735,14 @@ such as `claude-haiku-4-5` have no compaction), the server notes it on
 stderr and its conversations go on without both; one that was compacted
 before goes on from its latest summary, sent as text.
 
+**What it used.** A line under the conversation gives the tokens it has used
+and, when the provider reports one (OpenRouter does), what they cost. Open it
+for the tokens the model read, how many of those came from the provider's
+prompt cache, and the tokens it wrote. The counts are the provider's own,
+kept in the transcript as one `usage` entry for each message, so a reload
+brings them back. A conversation from an exuvia without this line
+shows it from its next message on.
+
 **Outside MCP servers.** The agent can use other tools as well as exuvia's
 own: your tracker, your docs, or your company's tools behind
 [Portkey's MCP gateway](https://portkey.ai/docs/product/mcp-gateway). Open
@@ -5802,9 +5819,13 @@ run pipelines with the model you already use; exuvia needs no API key of its
 own. The client gets exactly the tools the built-in agent has (listed under
 [The agent](#the-agent): nodes, helpers, views, stages, runs, revisions and
 tags, parameters, packages, secrets, `docs`, `version` and `report_issue`)
-and a `guide` tool. The agent's instructions (how exuvia
-works, this project's parameters and `AGENTS.md`) are the server's
-instructions, and `guide` returns them for clients that don't pass those on.
+and a `guide` tool. `guide` returns how exuvia works with this project's
+parameters, packages and `AGENTS.md`: all of it, or one part with `topic`
+(`nodes`, `sql`, `views`, `params`, `env`, `hub`, `catalogs`, `timeline`,
+`email`, `documents`, `history`, `stages`, `exuvia`), and with `tool` one
+tool's exact input schema. The server's own instructions, which a client
+reads as it connects, are a few lines: what exuvia is, those topics, and as
+much of `AGENTS.md` as fits in the 4,096 characters that clients keep.
 Each tool carries MCP's `readOnlyHint`: true for those that only read (`guide`,
 `list_*`, `read_*`, `query_data`, `screenshot_view`, `docs`, `version`,
 `report_issue`, and the hub's `list_projects`, `list_people`, `list_groups`,
@@ -5833,6 +5854,27 @@ after `pipx install exuvia`. (Older commands with `exuvia[mcp]` still work:
 the MCP SDK used to be an extra and is now always installed.) To have your agent
 install exuvia and add the server itself, see
 [Set up with your agent](#set-up-with-your-agent).
+
+**Fewer tokens: the compact list.** Every tool's schema is some 10,000
+tokens. Claude Code looks tools up as it needs them, so there the full list
+costs little and is the better choice. A client that puts every schema in
+each request can ask for a compact list instead: the tools nearly every task
+uses (nodes, runs, queries, `guide` and `docs`) as they are, and the rest
+behind two tools, `read` (changes nothing) and `write`, which list the
+others with their arguments. It is `--compact` on the command line and
+`?mode=compact` at the end of an HTTP address:
+
+```bash
+exuvia mcp --compact my-project
+```
+
+```json
+{"mcpServers": {"exuvia": {"type": "http", "url": "https://hub.example.com/mcp?mode=compact", "headers": {"Authorization": "Bearer exv_..."}}}}
+```
+
+It does everything the full list does. What it gives up is the client's own
+view of each tool: a client that asks before a call shows `write`, not
+`delete_view`, and allowing `write` once allows everything under it.
 
 **Which mode.** With a directory, `exuvia mcp` opens the project itself and
 needs nothing else running; its schedules don't fire (that is `exuvia serve`'s
@@ -6000,6 +6042,29 @@ agent's instructions ask it to offer this whenever exuvia is at fault, and to
 leave secrets and your data out. Issues from anyone are welcome, with or
 without an agent.
 
+### Without MCP: a skill and the command line
+
+A coding agent with a shell needs no MCP server. `exuvia setup` with `--cli`
+writes a short skill into the repository, which the agent reads only when a
+task is about exuvia:
+
+```bash
+uvx exuvia@latest setup claude --cli                                     # the project in this folder
+uvx exuvia@latest setup codex --cli --url https://hub.example.com/p/research   # one on a server or a hub
+```
+
+Claude Code's goes to `.claude/skills/exuvia/SKILL.md`; Codex's and
+Antigravity's to `.agents/skills/exuvia/SKILL.md`. `--dir` names another
+repository. With `--url` the commands read the token from `EXUVIA_API_TOKEN`
+(or `EXUVIA_API_TOKEN_FILE`), which the skill names and never holds.
+
+The skill does not repeat what exuvia can say itself, so there is little in
+it to go out of date: it names the commands, and `exuvia tool guide -a
+topic=views` and `exuvia tool <name> --schema` answer from the exuvia they
+reach. When a newer exuvia would write the skill differently, `exuvia tool
+guide` says so and gives the command that rewrites it. Your own edits to the
+file don't count as out of date, but rewriting it replaces them.
+
 ### When MCP doesn't connect
 
 Some setups never get an MCP connection working: a client without MCP, a
@@ -6012,6 +6077,7 @@ export EXUVIA_URL=https://hub.example.com/p/research   # or http://127.0.0.1:742
 export EXUVIA_API_TOKEN_FILE=~/.exuvia-token          # or EXUVIA_API_TOKEN=exv_...
 exuvia tool                                           # list the tools
 exuvia tool guide                                     # how to work in this project: read it first
+exuvia tool guide -a topic=views                      # ...or the part your task needs
 exuvia tool run_node --schema                         # a tool's description and input schema
 exuvia tool run_node -a name=prices -a wait_seconds=120
 echo '{"name": "x", "kind": "sql", "source": "select 1"}' | exuvia tool write_node -
@@ -6121,11 +6187,12 @@ section named after each one has the details.
 | `exuvia publish-view DIR VIEW --out OUT` | pre-bundle an unmodified view and its content-addressed data into a static/edge directory. `--data-only`, `--server`, `--query-mode auto\|static\|duckdb-wasm\|origin\|hybrid`, `--origin-url URL`, `--public-url URL`, `--format auto\|columnar\|arrow`, `--param`, `--param-set`, `--all-params`, `--json` | Views |
 | `exuvia publish-workbench [DIR] --out OUT` | the project's whole workbench as static files, to look around in without a server; everything in it becomes public. `--docs-url URL`, `--json` | Views |
 | `exuvia backfill [DIR] [NODE…] --param NAME` | replay the graph (or the named nodes) once per value: `--from` / `--to` for a date range (weekdays unless `--every-day`) or `--values A,B`; non-zero exit when a run fails. `--force`, `--with NAME=VALUE` | Run parameters and replays |
-| `exuvia mcp [DIR]` | the agent's tools over MCP on stdio: the project in `DIR`, or `--url URL` to relay to a running server or hub. `--executor URL` | MCP |
+| `exuvia mcp [DIR]` | the agent's tools over MCP on stdio: the project in `DIR`, or `--url URL` to relay to a running server or hub. `--compact` (a shorter tool list), `--executor URL` | MCP |
 | `exuvia tool [NAME] [INPUT]` | call one of the agent's tools and print its answer, for agents without a working MCP connection: `--url URL` (or `EXUVIA_URL`) or the project in `.`; no `NAME` lists them. `-a KEY=VALUE`, `--schema`, `--json` | When MCP doesn't connect |
 | `exuvia setup antigravity --url URL` | configure Antigravity: merges `exuvia` into `~/.gemini/config/mcp_config.json` (with `--token` / `--token-stdin` / `--token-prompt` / `--token-file`), or with `--cloud` / `--workspace` scaffolds `.agents/skills/exuvia/SKILL.md` for Antigravity Remote Agents and prints the Network secret settings; `--check` verifies the connection | When MCP doesn't connect |
 | `exuvia setup claude --cloud --url URL` | configure Claude Code cloud sessions (claude.ai/code): writes or merges the repository's `.mcp.json` with an HTTP server whose `Authorization` is `Bearer ${EXUVIA_API_TOKEN:-}` (never a literal token), approves it in `.claude/settings.json` when there is one, and prints the steps left in claude.ai/code. `--dir`, `--name`, `--env-var`, `--check` | When MCP doesn't connect |
 | `exuvia setup codex --url URL` | configure Codex (`~/.codex/config.toml`) with a hub-specific token in the OS credential store and `http_headers_helper` (`exuvia mcp-headers`), migrating away from `bearer_token_env_var` so token rotation works without restarting Codex. `--name`, `--config`, `--token-stdin`, `--token-prompt`, `--no-auth`, `--check` | MCP |
+| `exuvia setup claude\|codex\|antigravity --cli` | write a skill into the repository that has the agent use `exuvia tool` from its shell, with no MCP server. `--dir`, `--url URL` | Without MCP: a skill and the command line |
 | `exuvia setup cloudflare [DIR]` | write the GitHub Actions workflow and `wrangler.jsonc` that host a view as a free public app. `--publish` also makes the GitHub repository, saves the secrets and pushes. `--view`, `--name`, `--cron`, `--force`, `--repo`, `--public-repo`, `--yes` | Deploy free |
 | `exuvia mcp-headers --url URL` | print `{"Authorization": "Bearer <token>"}` from the OS credential store for the hub's origin (Codex `http_headers_helper`) | MCP |
 | `exuvia push NODE FILE [NODE FILE…] --url URL` | upload push nodes' outputs (`.parquet`, `.csv`, `.json`) from the machine that has the data; several are pushed, then cascaded once. Calls `POST <url>/api/nodes/<node>/push`, and `POST <url>/api/cascade` for several (or `--no-cascade`). `--param`, `--note`, `--no-cascade`, `--allow-http` | Push nodes |
@@ -6985,7 +7052,7 @@ headlessly or iframe the UI:
 | `POST /api/nodes/{name}/push` | upload a push node's output: Parquet or JSON as the body, `?params=` a JSON object, `?note=` a line for the log, `?cascade=false` to start nothing downstream (see [Push nodes](#push-nodes-data-from-someones-desktop)); `cascade` in the answer lists what it started, `up_to_date` and `already_running` what it left alone, as for `POST /api/cascade`; 422 when the data can't be read |
 | `POST /api/cascade` | `{"nodes": [...], "params": {...}, "wait": seconds}`: run what is downstream of all the named nodes in one cascade, after pushing them with `?cascade=false`: `cascade` lists what it started, `up_to_date` what was already fresh, `already_running` what a run already going brings up to date (`{node: run id}`); with `wait`, reports as `POST /api/run` does |
 | `POST /api/run` | bring the graph (or named nodes) up to date for a parameter set (`wait` as above: per-node status and each failure's error + log tail; `cached` names the run that made each output found current); `force: true` re-runs them even when fresh |
-| `GET /api/guide` | the agent's instructions for this project (conventions, parameters, project notes) and its tools with their input schemas, for an outside agent writing nodes over HTTP |
+| `GET /api/guide` | the agent's instructions for this project (conventions, parameters, project notes) and its tools with their input schemas, for an outside agent writing nodes over HTTP. `topics` names its parts, `?topic=` returns one of them, and `brief` is the few lines an MCP client gets as it connects |
 | `POST /api/tools/{name}` | run one of those tools with the body as its input, as the agent would: `{"ok", "text", ...}`. A failed tool or a rejected input is still a 200 with `ok: false` and `text` saying why; an unknown tool is a 404. `exuvia mcp --url` relays MCP tool calls here (see "MCP") |
 | `POST /api/run-stale` | refresh everything stale |
 | `POST/GET/DELETE /api/backfill` | replay a list or date range of parameter values |
@@ -7463,7 +7530,7 @@ wrangler (http://localhost:8787/).
 ```
 exuvia/
   __init__.py   what a node calls: node, param, partitions, post, email, chart, image, table, push, push_many
-  cli.py        the `exuvia` command; envcli.py (`exuvia env`), toolcli.py (`exuvia tool`), setupcli.py (`exuvia setup`), mirror.py (`exuvia mirror`)
+  cli.py        the `exuvia` command; envcli.py (`exuvia env`), toolcli.py (`exuvia tool`), setupcli.py (`exuvia setup`; setup_skill.py is the skill of `--cli`), mirror.py (`exuvia mirror`)
   project.py    static graph discovery (ast / SQL identifiers), view manifests, stages
   workspace.py  control plane: freshness, run orchestration, cascade, scheduler, watcher
   revisions.py  the workspace's code history: saved versions of a project's files, tags, restores
@@ -7493,6 +7560,7 @@ exuvia/
   hosting.py    settings for an app that hosts exuvia: sharing and tokens off, a link home, its project actions, generated ids
   admin.py      what the hub's admin page shows about the server's settings
   agent.py      agent tools + provider-neutral tool loop; report.py is how a finished run reads to it
+  guide.py      how exuvia works, as the agent and MCP clients read it: whole, by topic, in short; the compact tool list
   agent_mcp.py  outside MCP servers for the built-in agent
   mcp_server.py the agent's tools over MCP (`exuvia mcp`); mcp_http.py serves them at /mcp
   llm.py        model providers: Anthropic, OpenAI-compatible (OpenRouter / Portkey / DeepSeek), and llm.complete and llm.run_tools for nodes
