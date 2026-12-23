@@ -64,6 +64,52 @@ class ToolCall:
 class Turn:
     status: str
     calls: list[ToolCall] = field(default_factory=list)
+    usage: dict[str, Any] | None = None
+
+
+# Optional delimiter separating the static prompt prefix from dynamic per-project
+# context (Agent.instructions). Providers place a prompt-cache breakpoint on the
+# static prefix so editing docs, installing packages, or changing parameters never
+# invalidates the cached system instructions or tool schemas.
+DYNAMIC_SYSTEM_SPLIT = "\n<!-- exuvia:dynamic -->\n"
+
+
+def _split_system(system: str) -> tuple[str, str]:
+    """Split ``system`` into (static_prefix, dynamic_suffix)."""
+    static, sep, dynamic = system.partition(DYNAMIC_SYSTEM_SPLIT)
+    return (static, dynamic) if sep else (system, "")
+
+
+def _anthropic_usage(u: Any) -> dict[str, Any] | None:
+    if u is None:
+        return None
+    cache_read = int(getattr(u, "cache_read_input_tokens", None) or 0)
+    cache_write = int(getattr(u, "cache_creation_input_tokens", None) or 0)
+    inp = int(getattr(u, "input_tokens", None) or 0) + cache_read + cache_write
+    out = int(getattr(u, "output_tokens", None) or 0)
+    return {"input_tokens": inp, "output_tokens": out, "cache_read_tokens": cache_read, "cache_write_tokens": cache_write}
+
+
+def _openai_usage(u: Any) -> dict[str, Any] | None:
+    if u is None:
+        return None
+    inp = int(getattr(u, "prompt_tokens", None) or 0)
+    out = int(getattr(u, "completion_tokens", None) or 0)
+    details = getattr(u, "prompt_tokens_details", None)
+    if details is None and isinstance(u, dict):
+        details = u.get("prompt_tokens_details")
+    cache_read = int(getattr(details, "cached_tokens", None) or (details.get("cached_tokens") if isinstance(details, dict) else 0) or 0)
+    cache_write = int(getattr(details, "cache_write_tokens", None) or (details.get("cache_write_tokens") if isinstance(details, dict) else 0) or 0)
+    res: dict[str, Any] = {
+        "input_tokens": inp,
+        "output_tokens": out,
+        "cache_read_tokens": cache_read,
+        "cache_write_tokens": cache_write,
+    }
+    cost = getattr(u, "cost", None)
+    if isinstance(cost, (int, float)):
+        res["cost"] = cost
+    return res
 
 
 ToolOutcome = tuple[Any, ...]  # (id, text, is_error) or (id, text, is_error, images)
@@ -163,10 +209,19 @@ class AnthropicProvider:
         if not self.context_off:
             context = {"context_management": self.context_management(tools),
                        "betas": [self.FALLBACK_BETA, self.COMPACT_BETA, self.CONTEXT_BETA]}
+        static_sys, dynamic_sys = _split_system(system)
+        sys_blocks: list[dict[str, Any]] = [{"type": "text", "text": static_sys, "cache_control": {"type": "ephemeral"}}]
+        if dynamic_sys:
+            sys_blocks.append({"type": "text", "text": dynamic_sys})
+        wire_tools = [{**t, "eager_input_streaming": True} for t in tools]
+        if wire_tools:
+            # Pin the tool schema prefix in Anthropic's prompt cache so system
+            # edits never invalidate the tool definitions.
+            wire_tools[-1] = {**wire_tools[-1], "cache_control": {"type": "ephemeral"}}
         return {
             "model": self.model,
             "max_tokens": 64000,
-            "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
+            "system": sys_blocks,
             # And the conversation so far: each turn of the tool loop resends
             # every earlier tool result, read from the cache rather than paid
             # in full again.
@@ -175,7 +230,7 @@ class AnthropicProvider:
                 "thinking": {"type": "adaptive", "display": "summarized"},
                 "output_config": {"effort": self.effort},
             }),
-            "tools": [{**t, "eager_input_streaming": True} for t in tools],
+            "tools": wire_tools,
             "messages": history,
             "betas": [self.FALLBACK_BETA],
             "fallbacks": "default",
@@ -321,27 +376,28 @@ class AnthropicProvider:
                 yield ev
             return
 
+        usage = _anthropic_usage(getattr(response, "usage", None))
         history.append({"role": "assistant", "content": response.content})
         if response.stop_reason == "refusal":
             yield {"type": "error", "error": "The model declined this request."}
-            yield {"type": "turn_end", "turn": Turn("fatal")}
+            yield {"type": "turn_end", "turn": Turn("fatal", usage=usage)}
             return
         if response.stop_reason == "pause_turn":
-            yield {"type": "turn_end", "turn": Turn("retry")}
+            yield {"type": "turn_end", "turn": Turn("retry", usage=usage)}
             return
         uses = [b for b in response.content if b.type == "tool_use"]
         if response.stop_reason == "max_tokens" and uses:
             self.add_tool_results(history, [
                 (b.id, "Output was cut off (max_tokens); input incomplete. Retry with a smaller edit.", True) for b in uses
             ])
-            yield {"type": "turn_end", "turn": Turn("retry")}
+            yield {"type": "turn_end", "turn": Turn("retry", usage=usage)}
             return
         calls = [ToolCall(b.id, b.name, b.input if isinstance(b.input, dict) else None) for b in uses]
         if not calls and self.compacted_silently(response.content):
             history.append({"role": "user", "content": self.AFTER_COMPACTION})
-            yield {"type": "turn_end", "turn": Turn("retry")}
+            yield {"type": "turn_end", "turn": Turn("retry", usage=usage)}
             return
-        yield {"type": "turn_end", "turn": Turn("tool_use" if calls else "end", calls)}
+        yield {"type": "turn_end", "turn": Turn("tool_use" if calls else "end", calls, usage=usage)}
 
     @staticmethod
     def compacted_silently(content: list[Any]) -> bool:
@@ -364,9 +420,32 @@ class AnthropicProvider:
 REASONING_KEYS = ("reasoning", "reasoning_content")
 
 
+def _wants_anthropic_cache(provider: str, model: str) -> bool:
+    """Claude models routed through OpenRouter require explicit ``cache_control``
+    breakpoints on system/message blocks; without them every turn pays full
+    uncached input price on the entire tool schema + system prompt."""
+    low = model.lower()
+    return provider == "openrouter" and (low.startswith("anthropic/") or "/claude" in low)
+
+
+def _with_cache_control(msg: dict[str, Any]) -> dict[str, Any]:
+    """Return a shallow copy of ``msg`` with an ephemeral cache breakpoint on its last text part."""
+    out = dict(msg)
+    content = out.get("content")
+    if isinstance(content, str) and content:
+        out["content"] = [{"type": "text", "text": content, "cache_control": {"type": "ephemeral"}}]
+    elif isinstance(content, list) and content:
+        parts = [dict(p) if isinstance(p, dict) else p for p in content]
+        if isinstance(parts[-1], dict):
+            parts[-1]["cache_control"] = {"type": "ephemeral"}
+        out["content"] = parts
+    return out
+
+
 class OpenAICompatProvider:
     # The project the calls are for, a tag on Portkey (call_headers); the agent sets it.
     project: str | None = None
+    stream_usage_off = False  # set once a 400 refuses stream_options
 
     def __init__(self, name: str, model: str, base_url: str, api_key: str, headers: dict[str, str] | None = None):
         from openai import AsyncOpenAI
@@ -404,6 +483,19 @@ class OpenAICompatProvider:
             for t in tools
         ]
 
+    def _messages(self, system: str, history: list[Any]) -> list[dict[str, Any]]:
+        static_sys, dynamic_sys = _split_system(system)
+        if _wants_anthropic_cache(self.name, self.model):
+            parts: list[dict[str, Any]] = [{"type": "text", "text": static_sys, "cache_control": {"type": "ephemeral"}}]
+            if dynamic_sys:
+                parts.append({"type": "text", "text": dynamic_sys})
+            wire_history = list(history)
+            if wire_history and isinstance(wire_history[-1], dict):
+                wire_history[-1] = _with_cache_control(wire_history[-1])
+            return [{"role": "system", "content": parts}, *wire_history]
+        full_sys = f"{static_sys}\n\n{dynamic_sys}" if dynamic_sys else static_sys
+        return [{"role": "system", "content": full_sys}, *history]
+
     async def turn(self, system: str, tools: list[dict[str, Any]], history: list[Any]) -> AsyncIterator[dict[str, Any]]:
         import openai
 
@@ -413,43 +505,59 @@ class OpenAICompatProvider:
         acc: dict[int, dict[str, str]] = {}
         finish = None
         thinking_sent = False
+        raw_usage: Any = None
         try:
-            stream = await self.client.chat.completions.create(
-                model=self.model,
-                messages=[{"role": "system", "content": system}, *history],
-                tools=self._tools(tools),
-                stream=True,
-                **self.call_options(),
-            )
-            async for chunk in stream:
-                if not chunk.choices:
-                    continue
-                choice = chunk.choices[0]
-                delta = choice.delta
-                extra = getattr(delta, "model_extra", None) or {}
-                piece = next(((k, v) for k in REASONING_KEYS if isinstance(v := extra.get(k), str) and v), None)
-                if piece:
-                    reasoning_key = reasoning_key or piece[0]
-                    if piece[0] == reasoning_key:
-                        reasoning += piece[1]
-                if piece and not thinking_sent and not text:
-                    thinking_sent = True
-                    yield {"type": "thinking"}
-                if delta.content:
-                    text += delta.content
-                    yield {"type": "text", "text": delta.content}
-                for tc in delta.tool_calls or []:
-                    slot = acc.setdefault(tc.index, {"id": "", "name": "", "args": ""})
-                    if tc.id:
-                        slot["id"] = tc.id
-                    if tc.function and tc.function.name:
-                        if not slot["name"]:
-                            yield {"type": "tool_start", "id": tc.id or f"call_{tc.index}", "name": tc.function.name}
-                        slot["name"] += tc.function.name
-                    if tc.function and tc.function.arguments:
-                        slot["args"] += tc.function.arguments
-                if choice.finish_reason:
-                    finish = choice.finish_reason
+            started = False
+            while True:
+                opts: dict[str, Any] = {
+                    "model": self.model,
+                    "messages": self._messages(system, history),
+                    "tools": self._tools(tools),
+                    "stream": True,
+                    **self.call_options(),
+                }
+                if not self.stream_usage_off:
+                    opts["stream_options"] = {"include_usage": True}
+                try:
+                    stream = await self.client.chat.completions.create(**opts)
+                    async for chunk in stream:
+                        started = True
+                        if getattr(chunk, "usage", None) is not None:
+                            raw_usage = chunk.usage
+                        if not chunk.choices:
+                            continue
+                        choice = chunk.choices[0]
+                        delta = choice.delta
+                        extra = getattr(delta, "model_extra", None) or {}
+                        piece = next(((k, v) for k in REASONING_KEYS if isinstance(v := extra.get(k), str) and v), None)
+                        if piece:
+                            reasoning_key = reasoning_key or piece[0]
+                            if piece[0] == reasoning_key:
+                                reasoning += piece[1]
+                        if piece and not thinking_sent and not text:
+                            thinking_sent = True
+                            yield {"type": "thinking"}
+                        if delta.content:
+                            text += delta.content
+                            yield {"type": "text", "text": delta.content}
+                        for tc in delta.tool_calls or []:
+                            slot = acc.setdefault(tc.index, {"id": "", "name": "", "args": ""})
+                            if tc.id:
+                                slot["id"] = tc.id
+                            if tc.function and tc.function.name:
+                                if not slot["name"]:
+                                    yield {"type": "tool_start", "id": tc.id or f"call_{tc.index}", "name": tc.function.name}
+                                slot["name"] += tc.function.name
+                            if tc.function and tc.function.arguments:
+                                slot["args"] += tc.function.arguments
+                        if choice.finish_reason:
+                            finish = choice.finish_reason
+                    break
+                except openai.BadRequestError as e:
+                    if not started and not self.stream_usage_off and "stream_options" in _err_text(e).lower():
+                        self.stream_usage_off = True
+                        continue
+                    raise
         except openai.AuthenticationError:
             for ev in fatal(f"{self.name} authentication failed — check the API key."):
                 yield ev
@@ -485,17 +593,18 @@ class OpenAICompatProvider:
             msg["tool_calls"] = wire_calls
         history.append(msg)
 
+        usage = _openai_usage(raw_usage)
         if finish == "content_filter":
             yield {"type": "error", "error": "The model declined this request."}
-            yield {"type": "turn_end", "turn": Turn("fatal")}
+            yield {"type": "turn_end", "turn": Turn("fatal", usage=usage)}
             return
         if finish == "length" and calls:
             self.add_tool_results(history, [
                 (c.id, "Output was cut off (length); input incomplete. Retry with a smaller edit.", True) for c in calls
             ])
-            yield {"type": "turn_end", "turn": Turn("retry")}
+            yield {"type": "turn_end", "turn": Turn("retry", usage=usage)}
             return
-        yield {"type": "turn_end", "turn": Turn("tool_use" if calls else "end", calls)}
+        yield {"type": "turn_end", "turn": Turn("tool_use" if calls else "end", calls, usage=usage)}
 
 
 def _err_text(e: Any) -> str:
