@@ -1042,10 +1042,15 @@ async function postData(post: string, node: string, part?: string): Promise<View
 async function projectPoll(
   params?: Record<string, unknown>,
   etag?: string | null,
+  appView?: string | null,
 ): Promise<{ changed: true; project: Project; etag: string | null } | { changed: false; etag: string | null }> {
   const headers: Record<string, string> = { "X-Exuvia-Origin": UI_ORIGIN };
   if (etag) headers["If-None-Match"] = etag;
-  const res = await apiFetch(apiUrl(`/api/project${paramsQuery(params)}`), { method: "GET", headers });
+  const q = new URLSearchParams();
+  if (params && Object.keys(params).length) q.set("params", JSON.stringify(params));
+  if (appView) q.set("app", appView);
+  const qs = q.toString();
+  const res = await apiFetch(apiUrl(`/api/project${qs ? `?${qs}` : ""}`), { method: "GET", headers });
   if (res.status === 304) {
     noteAnswer(200);
     return { changed: false, etag: res.headers.get("ETag") ?? etag ?? null };
@@ -1066,12 +1071,73 @@ async function projectPoll(
   return { changed: true, project: (await res.json()) as Project, etag: res.headers.get("ETag") };
 }
 
+export interface ExternalLinksPolicy {
+  can_manage: boolean;
+  hub_enabled: boolean;
+  hub_domains: string[];
+  domains: string[];
+  allow_direct_urls: boolean;
+}
+
+export interface RetentionPolicy {
+  keep_versions: number | null;
+  max_age_days: number | null;
+  node_overrides: Record<string, { keep_versions: number | null; max_age_days: number | null }>;
+}
+
+export interface RetentionPreview {
+  policy: RetentionPolicy;
+  enabled: boolean;
+  expiring_runs: { id: string; node: string; finished_at: number | null; artifact_id: string | null }[];
+  expiring_run_count: number;
+  reclaimable_bytes: number;
+  reclaimable_files: number;
+  retained: { current: number; pinned_posts: number; in_flight: number; shared_artifacts: number; reasons: string[] };
+  limits: string;
+}
+
+export interface RetentionAudit {
+  id: string;
+  applied_at: number;
+  applied_by: string | null;
+  expired_runs: number;
+  reclaimed_bytes: number;
+  reclaimed_files: number;
+  policy: RetentionPolicy;
+}
+
+export interface RetentionResponse {
+  can_manage: boolean;
+  policy: RetentionPolicy;
+  audits: RetentionAudit[];
+  limits: string;
+}
+
 export const api = {
   config: () => req<{ ai_enabled: boolean; model: string; project: string }>("GET", "/api/config"),
-  project: (params?: Record<string, unknown>) => req<Project>("GET", `/api/project${paramsQuery(params)}`),
+  project: (params?: Record<string, unknown>, appView?: string | null) => {
+    const q = new URLSearchParams();
+    if (params && Object.keys(params).length) q.set("params", JSON.stringify(params));
+    if (appView) q.set("app", appView);
+    const qs = q.toString();
+    return req<Project>("GET", `/api/project${qs ? `?${qs}` : ""}`);
+  },
   projectPoll,
   /** Rename the project (its display name; empty: its id). */
   rename: (name: string) => req<Project>("PATCH", "/api/project", { name }),
+  externalLinks: () => req<ExternalLinksPolicy>("GET", "/api/project/external-links"),
+  setExternalLinks: (body: { domains: string[]; allow_direct_urls?: boolean }) =>
+    req<ExternalLinksPolicy>("PUT", "/api/project/external-links", body),
+  retention: () => req<RetentionResponse>("GET", "/api/storage/retention"),
+  setRetention: (policy: Partial<RetentionPolicy>) => req<RetentionResponse>("PUT", "/api/storage/retention", policy),
+  previewRetention: (policy?: Partial<RetentionPolicy>) =>
+    req<RetentionPreview>("POST", "/api/storage/retention/preview", policy ? { policy } : {}),
+  applyRetention: (policy?: Partial<RetentionPolicy>) =>
+    req<{ ok: boolean; expired_runs: number; reclaimed_bytes: number; reclaimed_files: number; audit: RetentionAudit }>(
+      "POST",
+      "/api/storage/retention/apply",
+      policy ? { policy } : {},
+    ),
   view: (name: string) => req<ViewSources>("GET", `/api/views/${name}`),
   /** Write one file of a view (`App.tsx`, `components/Chart.tsx`, `view.json`; a picture or font from its data: URL); answers the view as listed. */
   saveViewFile: (name: string, path: string, source: string) =>
@@ -1082,6 +1148,44 @@ export const api = {
   /** The text of one file of a view (a picture's or font's data: URL); `path` is relative to the view's folder. */
   viewFile: async (name: string, path: string) =>
     (await req<{ source: string }>("GET", `/api/views/${name}/files/${path.split("/").map(encodeURIComponent).join("/")}`)).source,
+  viewDoc: (view: string, path: string) =>
+    req<Omit<ProjectDoc, "bytes"> & { source: string; source_hash: string }>(
+      "GET",
+      `/api/views/${encodeURIComponent(view)}/docs/${docUrl(path)}`,
+    ),
+  verifyExternalLink: (
+    view: string,
+    body: { url: string; node?: string; column?: string; params?: Record<string, unknown> },
+  ) =>
+    req<{ allowed: boolean; url: string; origin: string; host: string; verified_from_output: boolean; node?: string | null; column?: string | null }>(
+      "POST",
+      `/api/views/${encodeURIComponent(view)}/external-link`,
+      body,
+    ),
+  viewSourceFileMeta: (view: string, id: string) =>
+    req<Record<string, unknown>>("GET", `/api/views/${encodeURIComponent(view)}/source-files/${encodeURIComponent(id)}`),
+  viewSourceFilePreview: (view: string, id: string, attachment?: string) =>
+    req<Record<string, unknown>>(
+      "GET",
+      attachment
+        ? `/api/views/${encodeURIComponent(view)}/source-files/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attachment)}/preview`
+        : `/api/views/${encodeURIComponent(view)}/source-files/${encodeURIComponent(id)}/preview`,
+    ),
+  viewSourceFileBytes: async (view: string, id: string, attachment?: string) => {
+    const path = attachment
+      ? `/api/views/${encodeURIComponent(view)}/source-files/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attachment)}/download`
+      : `/api/views/${encodeURIComponent(view)}/source-files/${encodeURIComponent(id)}/download`;
+    const res = await send("GET", path);
+    const bytes = await res.arrayBuffer();
+    const media_type = (res.headers.get("content-type") ?? "application/octet-stream").split(";")[0].trim();
+    return { bytes, media_type };
+  },
+  viewSourceFileDownloadUrl: (view: string, id: string, attachment?: string) =>
+    apiUrl(
+      attachment
+        ? `/api/views/${encodeURIComponent(view)}/source-files/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attachment)}/download`
+        : `/api/views/${encodeURIComponent(view)}/source-files/${encodeURIComponent(id)}/download`,
+    ),
   viewData,
   /** The npm modules a view imports, for its frame (see views/loader.ts). */
   viewBundle: (name: string, version?: string) =>
@@ -1707,7 +1811,13 @@ export interface Group {
 
 /** `GET <project>/api/access`: what this page may do in its project. */
 export interface Access {
-  role: Role | null;
+  role: Role | "app_reader" | null;
+  /** App-scoped reader metadata when role === "app_reader" (#739). */
+  app_access?: {
+    views: string[];
+    approved_outputs: Record<string, string[]>;
+    approved_docs: Record<string, string[]>;
+  };
   /** The hub shares projects (else everyone who gets in can do everything). */
   sharing: boolean;
   /** People can be named (the hub signs people in); else it shares by link only. */
@@ -1782,6 +1892,63 @@ export interface Sharing {
   requests?: AccessRequest[];
 }
 
+export interface PublisherGrant {
+  id: string;
+  project: string;
+  kind: "token" | "user";
+  name: string;
+  nodes: string[];
+  hint?: string | null;
+  user_id?: string | null;
+  user_name?: string | null;
+  user_email?: string | null;
+  created_at: number;
+  last_used?: number | null;
+  active: boolean;
+}
+
+export interface PublishersSummary {
+  project: string;
+  can_manage: boolean;
+  push_nodes: string[];
+  publishers: PublisherGrant[];
+}
+
+export interface AppAccessGrant {
+  id: string;
+  project: string;
+  view: string;
+  principal_kind: "user" | "group";
+  principal_id: string;
+  label: string;
+  email: string | null;
+  created_at: number;
+  created_by: string | null;
+}
+
+export interface AppAccessSummary {
+  project: string;
+  view: string;
+  can_manage: boolean;
+  live_reads: string[];
+  live_docs: string[];
+  approved_reads: string[];
+  approved_docs: string[];
+  unapproved_reads: string[];
+  unapproved_docs: string[];
+  approved_at: number | null;
+  approved_by: string | null;
+  browser_payload: {
+    node: string;
+    approved: boolean;
+    kind: string | null;
+    rows: number | null;
+    columns: string[];
+    finished_at: number | null;
+  }[];
+  grants: AppAccessGrant[];
+}
+
 /** The page's own project's access (not on `exuvia serve`, whose answer is always full access). */
 export const access = async () => (await sendTo("GET", apiUrl("/api/access"))).json() as Promise<Access>;
 
@@ -1806,6 +1973,29 @@ export const sharingApi = {
   /** People to share with: enabled users whose name or email contains `q`. */
   people: async (q: string) =>
     (await json<{ people: Person[] }>(sendTo("GET", `/api/people?q=${encodeURIComponent(q)}`))).people,
+  publishers: (p: string) => json<PublishersSummary>(sendTo("GET", `/api/projects/${encodeURIComponent(p)}/publishers`)),
+  createPublisher: (
+    p: string,
+    b: { kind: "token" | "user"; name?: string; nodes: string[]; user?: string; email?: string },
+  ) => json<PublisherGrant & { token?: string }>(sendTo("POST", `/api/projects/${encodeURIComponent(p)}/publishers`, b)),
+  revokePublisher: (p: string, id: string) =>
+    json<{ ok: true }>(sendTo("DELETE", `/api/projects/${encodeURIComponent(p)}/publishers/${encodeURIComponent(id)}`)),
+  appAccess: (p: string, view: string) =>
+    json<AppAccessSummary>(sendTo("GET", `/api/projects/${encodeURIComponent(p)}/apps/${encodeURIComponent(view)}/access`)),
+  approveAppOutputs: (p: string, view: string, b: { reads: string[]; docs?: string[] }) =>
+    json<AppAccessSummary>(sendTo("PUT", `/api/projects/${encodeURIComponent(p)}/apps/${encodeURIComponent(view)}/access/outputs`, b)),
+  grantAppAccess: (
+    p: string,
+    view: string,
+    b: { kind: "user" | "group"; user?: string; email?: string; group?: string; reads?: string[]; docs?: string[] },
+  ) =>
+    json<AppAccessSummary & { grant: AppAccessGrant }>(
+      sendTo("POST", `/api/projects/${encodeURIComponent(p)}/apps/${encodeURIComponent(view)}/access/grants`, b),
+    ),
+  revokeAppAccess: (p: string, view: string, grantId: string) =>
+    json<AppAccessSummary>(
+      sendTo("DELETE", `/api/projects/${encodeURIComponent(p)}/apps/${encodeURIComponent(view)}/access/grants/${encodeURIComponent(grantId)}`),
+    ),
 };
 
 /** A name that opens one of a project's views at `https://<name>.<domain>/` (exuvia/apphosts.py). */

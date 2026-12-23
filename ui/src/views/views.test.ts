@@ -9,6 +9,9 @@ import { accessState, FULL_ACCESS } from "../Access";
 import { api } from "../api";
 import type { PageEvent } from "../pageEvents";
 import { fileOrder, missingNpmPackage } from "./files";
+import { createDocumentViewer, registerDocumentRenderer } from "./DocumentViewer";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 
 const SESSION: ViewSession = {
   user: null,
@@ -234,7 +237,7 @@ describe("links and documents", () => {
         },
       }),
     );
-    const doc = vi.spyOn(api, "doc").mockResolvedValue({ path: "docs/backtest.md", name: "backtest", title: "Backtest", source: "# Backtest\n", source_hash: "0" });
+    const doc = vi.spyOn(api, "viewDoc").mockResolvedValue({ path: "docs/backtest.md", name: "backtest", title: "Backtest", source: "# Backtest\n", source_hash: "0" });
     // The tests run without a DOM: the page's window is an event target that messages are dispatched on.
     const page = new EventTarget();
     vi.stubGlobal("window", page);
@@ -249,6 +252,7 @@ describe("links and documents", () => {
     stop();
     vi.unstubAllGlobals();
     expect(doc).toHaveBeenCalledTimes(1);
+    expect(doc).toHaveBeenCalledWith("board", "docs/backtest.md");
     doc.mockRestore();
     const by = Object.fromEntries(sent.map((m) => [m.id, m]));
     expect(opened).toEqual(["doc:backtest"]);
@@ -729,7 +733,17 @@ describe("actions and the session", () => {
     const base = { view: { name: "board", actions: ["copyLink" as const, "share" as const, "run" as const] }, surface: "app" as const, origin: "https://hub" };
     const params = { params: { as_of: "2026-11-06" }, specs: [] };
     const owner = viewSession({ ...base, access: FULL_ACCESS, page: { project: "Markets", share }, params, pinned: false, hubProject: "markets" });
-    expect(owner.actions).toEqual({ copyLink: true, share: true, run: true });
+    expect(owner.actions).toEqual({ copyLink: true, share: true, run: true, openExternal: false });
+    const withExternal = viewSession({
+      ...base,
+      view: { name: "board", actions: ["openExternal"] },
+      access: viewer,
+      page: { project: "Markets", share: null },
+      params,
+      pinned: false,
+      hubProject: "markets",
+    });
+    expect(withExternal.actions.openExternal).toBe(true);
     expect(owner).toMatchObject({ role: "owner", hub: true, project: { id: "markets", name: "Markets" }, surface: "app" });
     expect(owner.address).toBe("https://hub/p/markets/?app=board&p.as_of=2026-11-06");
     const byLink = viewSession({ ...base, access: viewer, page: { project: "Markets", share: null }, params, pinned: false, hubProject: "markets" });
@@ -869,4 +883,170 @@ describe("npm packages", () => {
     expect(missingNpmPackage("Cannot find ./x from App.tsx.")).toBeNull();
   });
 });
+
+describe("external citations (#738)", () => {
+  it("validates openExternal protocol messages", () => {
+    const req = (args: unknown) => isToHost({ channel: CHANNEL, type: "request", id: 1, method: "openExternal", args });
+    expect(req({ url: "https://docs.example.com/a" })).toBe(true);
+    expect(req({ url: "https://docs.example.com/a", node: "filings", column: "url" })).toBe(true);
+    expect(req({ url: "" })).toBe(false);
+    expect(req({})).toBe(false);
+    expect(req({ url: "https://docs.example.com/a", node: 123 })).toBe(false);
+  });
+
+  it("requires declared openExternal action, user activation, and a read node", async () => {
+    const sent: { id?: number; ok?: boolean; result?: unknown; error?: string }[] = [];
+    const frameWindow = { postMessage: (m: never) => sent.push(m) };
+    const frame = { contentWindow: frameWindow } as unknown as HTMLIFrameElement;
+    const opened: unknown[] = [];
+    let isActive = true;
+    const view = { name: "board", reads: ["filings"], actions: ["openExternal"], outputs: [] } as never;
+    const b = new ViewBridge(
+      frame,
+      view,
+      { params: {}, specs: [] },
+      false,
+      opts({
+        activated: () => isActive,
+        act: {
+          copyLink: async () => SESSION.address,
+          share: async () => {},
+          run: async () => ({ outcome: "already_fresh", started: [], requestId: null, params: {} }),
+          openExternal: async (req) => {
+            opened.push(req);
+            return { outcome: "opened", url: req.url, origin: "https://docs.example.com", verified_from_output: true };
+          },
+        },
+      }),
+    );
+    const page = new EventTarget();
+    vi.stubGlobal("window", page);
+    const stop = b.start();
+    const ask = (id: number, args: unknown) =>
+      page.dispatchEvent(Object.assign(new Event("message"), { source: frameWindow, data: { channel: CHANNEL, type: "request", id, method: "openExternal", args } }));
+
+    // Valid user-activated click against declared read node
+    ask(1, { url: "https://docs.example.com/10k", node: "filings", column: "source_url" });
+    // Undeclared node rejected before host callback
+    ask(2, { url: "https://docs.example.com/10k", node: "secret_node" });
+    // Unactivated (e.g. auto-open on render) rejected
+    isActive = false;
+    ask(3, { url: "https://docs.example.com/10k", node: "filings" });
+
+    await vi.waitFor(() => expect(sent).toHaveLength(3));
+    stop();
+    vi.unstubAllGlobals();
+
+    const by = Object.fromEntries(sent.map((m) => [m.id, m]));
+    expect(by[1]).toMatchObject({ ok: true, result: { outcome: "opened", url: "https://docs.example.com/10k", origin: "https://docs.example.com", verified_from_output: true } });
+    expect(by[2]).toMatchObject({ ok: false, error: expect.stringMatching(/does not read secret_node/) });
+    expect(by[3]).toMatchObject({ ok: false, error: expect.stringMatching(/click/i) });
+    expect(opened).toHaveLength(1);
+  });
+
+  it("refuses openExternal when not declared in view.actions", async () => {
+    const sent: { id?: number; ok?: boolean; error?: string }[] = [];
+    const frameWindow = { postMessage: (m: never) => sent.push(m) };
+    const frame = { contentWindow: frameWindow } as unknown as HTMLIFrameElement;
+    const view = { name: "board", reads: ["filings"], actions: [], outputs: [] } as never;
+    const b = new ViewBridge(frame, view, { params: {}, specs: [] }, false, opts());
+    const page = new EventTarget();
+    vi.stubGlobal("window", page);
+    const stop = b.start();
+    page.dispatchEvent(
+      Object.assign(new Event("message"), {
+        source: frameWindow,
+        data: { channel: CHANNEL, type: "request", id: 1, method: "openExternal", args: { url: "https://docs.example.com/10k" } },
+      }),
+    );
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    stop();
+    vi.unstubAllGlobals();
+    expect(sent[0]).toMatchObject({ ok: false, error: expect.stringMatching(/openExternal/) });
+  });
+});
+
+describe("versioned source files and DocumentViewer (#737)", () => {
+  it("validates source file protocol messages", () => {
+    const req = (method: string, args: unknown) => isToHost({ channel: CHANNEL, type: "request", id: 1, method, args });
+    expect(req("fileMeta", { id: "exf_0123456789abcdef" })).toBe(true);
+    expect(req("filePreview", { id: "exf_0123456789abcdef", attachment: "att_0" })).toBe(true);
+    expect(req("fileBytes", { id: "exf_0123456789abcdef" })).toBe(true);
+    expect(req("fileDownload", { id: "exf_0123456789abcdef", attachment: "att_0" })).toBe(true);
+    expect(req("fileMeta", { id: "" })).toBe(false);
+    expect(req("filePreview", {})).toBe(false);
+    expect(req("fileBytes", { id: 42 })).toBe(false);
+    expect(req("fileDownload", { id: "exf_0123456789abcdef", attachment: 1 })).toBe(false);
+  });
+
+  it("bridges fileMeta and filePreview through view-scoped API endpoints", async () => {
+    const sent: { id?: number; ok?: boolean; result?: unknown; error?: string }[] = [];
+    const frameWindow = { postMessage: (m: never) => sent.push(m) };
+    const frame = { contentWindow: frameWindow } as unknown as HTMLIFrameElement;
+    const view = { name: "board", reads: ["docs_node"], outputs: [] } as never;
+    const b = new ViewBridge(frame, view, { params: {}, specs: [] }, false, opts());
+    const metaSpy = vi.spyOn(api, "viewSourceFileMeta").mockResolvedValue({
+      id: "exf_1111111111111111",
+      node: "docs_node",
+      filename: "report.pdf",
+      media_type: "application/pdf",
+      size: 1024,
+      sha256: "abc",
+      kind: "pdf",
+      is_current: true,
+    });
+    const prevSpy = vi.spyOn(api, "viewSourceFilePreview").mockResolvedValue({
+      kind: "pdf",
+      page_count: 1,
+      pages: [{ page: 1, text: "Hello Q4" }],
+    });
+    const page = new EventTarget();
+    vi.stubGlobal("window", page);
+    const stop = b.start();
+    const ask = (id: number, method: string, args: unknown) =>
+      page.dispatchEvent(Object.assign(new Event("message"), { source: frameWindow, data: { channel: CHANNEL, type: "request", id, method, args } }));
+    ask(1, "fileMeta", { id: "exf_1111111111111111" });
+    ask(2, "filePreview", { id: "exf_1111111111111111" });
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    stop();
+    vi.unstubAllGlobals();
+    expect(metaSpy).toHaveBeenCalledWith("board", "exf_1111111111111111");
+    expect(prevSpy).toHaveBeenCalledWith("board", "exf_1111111111111111", undefined);
+    metaSpy.mockRestore();
+    prevSpy.mockRestore();
+    const by = Object.fromEntries(sent.map((m) => [m.id, m]));
+    expect(by[1]).toMatchObject({ ok: true, result: { filename: "report.pdf", kind: "pdf" } });
+    expect(by[2]).toMatchObject({ ok: true, result: { kind: "pdf", page_count: 1 } });
+  });
+
+  it("renders DocumentViewer states and supports custom renderer registration", () => {
+    const Viewer = createDocumentViewer({
+      preview: async () => ({
+        file: {
+          id: "exf_aabbccddeeff0011",
+          node: "n",
+          filename: "sample.cad",
+          media_type: "application/x-cad",
+          size: 512,
+          sha256: "00",
+          kind: "fallback",
+          is_current: true,
+        },
+        preview: { kind: "fallback", message: "unsupported" },
+      }),
+      bytes: async () => ({ bytes: new ArrayBuffer(0), media_type: "application/x-cad" }),
+      download: async () => {},
+    });
+    expect(renderToStaticMarkup(createElement(Viewer, { file: null }))).toContain("Select a source file to inspect");
+    expect(renderToStaticMarkup(createElement(Viewer, { file: "exf_aabbccddeeff0011" }))).toContain("Loading");
+    const unregister = registerDocumentRenderer({
+      name: "cad-renderer",
+      matches: (f) => f.filename.endsWith(".cad"),
+      render: ({ file }) => createElement("div", null, `CAD:${file.filename}`),
+    });
+    expect(typeof unregister).toBe("function");
+    unregister();
+  });
+});
+
 

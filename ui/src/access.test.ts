@@ -24,4 +24,21 @@ describe("a project whose code is managed elsewhere", () => {
     setRunGate(null);
     expect(declined(new Error("x"))).toBe(false);
   });
+
+  it("treats app_reader as a restricted viewer with no project management or run access", () => {
+    const reader = accessState({
+      role: "app_reader",
+      sharing: false,
+      people: false,
+      user: { id: "bob", uid: "u2", user: "Bob", email: null, method: "oidc", role: "member" },
+      app_access: { views: ["report"], approved_outputs: { report: ["summary"] }, approved_docs: { report: [] } },
+    });
+    expect(reader).toMatchObject({
+      role: "viewer",
+      isAppReader: true,
+      canEdit: false,
+      canRun: false,
+      canManage: false,
+    });
+  });
 });

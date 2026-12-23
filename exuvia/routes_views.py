@@ -78,6 +78,13 @@ class ViewRefresh(BaseModel):
     params: dict[str, Any] | None = None
 
 
+class ViewExternalLinkReq(BaseModel):
+    url: str = Field(min_length=1, max_length=4096)
+    node: str | None = None
+    column: str | None = None
+    params: dict[str, Any] | None = None
+
+
 def _run_cached(
     cache: ResponseCache,
     key: tuple[Any, ...],
@@ -264,6 +271,15 @@ def view_routes(
         except NpmError as e:
             raise HTTPException(400, str(e)) from e
 
+    def _app_scope_for_view(request: Request, name: str) -> dict[str, Any] | None:
+        scope = getattr(request.state, "app_reader_scope", None)
+        if scope is None:
+            return None
+        entry = scope.get(name)
+        if entry is None:
+            raise HTTPException(403, f"you do not have app access to view {name}")
+        return entry
+
     @r.get("/views/{name}/bundle", response_model=None)
     async def view_bundle(
         name: str,
@@ -274,6 +290,8 @@ def view_routes(
         """A view compiled in Python with Rolldown (``exuvia/view_bundle.py``):
         ``ok``, ``code`` (CJS), ``css``, ``css_warnings``, ``line_map``,
         ``npm`` (Tier-1 pre-compiled CJS packages) and ``error``."""
+        _app_scope_for_view(request, name)
+
         def _run() -> Response:
             _view_call(ctx.ws.project.view_dir, name)
             info = _view_call(ctx.ws.view_info, name)
@@ -297,6 +315,32 @@ def view_routes(
 
         return await asyncio.to_thread(_run)
 
+    @r.get("/views/{name}/docs/{path:path}")
+    def view_doc_get(name: str, path: str, request: Request, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Read a Markdown document declared in ``view.json``'s ``docs``
+        (and approved for app-scoped readers when opening with app-only access)."""
+        from .project import doc_name, doc_path
+
+        entry = _app_scope_for_view(request, name)
+        v = ctx.ws.graph.views.get(name)
+        if v is None:
+            raise HTTPException(404, f"no view {name}")
+        try:
+            rel = doc_path(path)
+            short = doc_name(rel)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        if short not in v.docs:
+            raise HTTPException(403, f"view {name} does not declare document {short} in docs")
+        if entry is not None and short not in entry["approved_docs"]:
+            raise HTTPException(
+                403, f"document {short} of view {name} is not approved for app-scoped readers; ask the project owner to approve it"
+            )
+        try:
+            return ctx.ws.read_doc(rel)
+        except KeyError as e:
+            raise HTTPException(404, f"no document {e.args[0]}") from e
+
     # What a view's iframe may read: only the nodes in its manifest's `reads`.
     @r.get("/views/{name}/data/{node}", response_model=None)
     def view_data(
@@ -319,12 +363,19 @@ def view_routes(
         from .geojson import MEDIA_TYPE as GEOJSON_MEDIA_TYPE, GeoJSONError, GeoJSONStream, wants_geojson
         from .http_util import geojson_response
 
+        entry = _app_scope_for_view(request, name)
         try:
             ctx.ws.view_node(name, node)
         except KeyError as e:
             raise HTTPException(404, f"no view {name}") from e
         except PermissionError as e:
             raise HTTPException(403, str(e)) from e
+        if entry is not None and node not in entry["approved_reads"]:
+            raise HTTPException(
+                403,
+                f"output {node} of view {name} is not approved for app-scoped readers; "
+                "the project owner must approve new inputs before exposing them",
+            )
         resolved = resolve_params(ctx.ws, query_params(params))
         rng = partition_range(partitions)
         need_partitioned(ctx.ws, node, rng, None)
@@ -401,10 +452,15 @@ def view_routes(
         from .geojson import MEDIA_TYPE as GEOJSON_MEDIA_TYPE, GeoJSONError, GeoJSONStream, wants_geojson
         from .http_util import geojson_response
 
+        entry = _app_scope_for_view(request, name)
         try:
             reads = ctx.ws._view_reads(name)
         except KeyError as e:
             raise HTTPException(404, f"no view {name}") from e
+        include_history = True
+        if entry is not None:
+            reads = [n for n in reads if n in entry["approved_reads"]]
+            include_history = False
         resolved = resolve_params(ctx.ws, params)
         accept = request.headers.get("accept")
         fmt = "arrow" if wants_arrow(accept) else "geojson" if wants_geojson(accept) else "json"
@@ -414,7 +470,10 @@ def view_routes(
         def execute(headers: dict[str, str] | None) -> tuple[bytes | None, str, Any]:
             try:
                 if fmt == "arrow":
-                    stream = ctx.ws.view_query_arrow(name, sql, limit=limit, params=resolved)
+                    stream = ctx.ws.view_query_arrow(
+                        name, sql, limit=limit, params=resolved,
+                        only_reads=reads, include_history=include_history,
+                    )
                     if headers is None:
                         return None, ARROW_STREAM, arrow_response(stream)
                     body, rest = read_stream_bounded(stream, view_cache.max_entry)
@@ -422,7 +481,10 @@ def view_routes(
                         return body, ARROW_STREAM, None
                     return None, ARROW_STREAM, arrow_response(rest, headers)  # type: ignore[arg-type]
                 if fmt == "geojson":
-                    stream = ctx.ws.view_query_arrow(name, sql, limit=limit, params=resolved)
+                    stream = ctx.ws.view_query_arrow(
+                        name, sql, limit=limit, params=resolved,
+                        only_reads=reads, include_history=include_history,
+                    )
                     gstream = GeoJSONStream(stream, geometry_col=geometry)
                     if headers is None:
                         return None, GEOJSON_MEDIA_TYPE, geojson_response(gstream)
@@ -431,7 +493,11 @@ def view_routes(
                         return body, GEOJSON_MEDIA_TYPE, None
                     return None, GEOJSON_MEDIA_TYPE, geojson_response(rest, headers)
                 out = say_truncated(
-                    ctx.ws.view_query(name, sql, limit=rows or 0, params=resolved), limit, rows or 0, 0,
+                    ctx.ws.view_query(
+                        name, sql, limit=rows or 0, params=resolved,
+                        only_reads=reads, include_history=include_history,
+                    ),
+                    limit, rows or 0, 0,
                     f"POST /api/views/{name}/query/export",
                 )
                 resp = FastJSON(out, headers=headers or {"Cache-Control": "no-store", "Vary": "Accept"})
@@ -448,8 +514,8 @@ def view_routes(
             return fallback if fallback is not None else Response(
                 body, media_type=media_type, headers={"Cache-Control": "no-store", "Vary": "Accept"},
             )
-        fp = outputs.outputs_fingerprint(ctx.ws, resolved, only=reads)
-        tag = weak_etag("view_query", name, fp, sql, rows, fmt, geometry)
+        fp = outputs.outputs_fingerprint(ctx.ws, resolved, only=reads, include_history=include_history)
+        tag = weak_etag("view_query", name, fp, sql, rows, fmt, geometry, include_history, tuple(reads))
         public_cache = os.environ.get("EXUVIA_PUBLIC_VIEW_CACHE", "").lower() in ("1", "true", "yes") and auth.current() is None
         if v and v == fp:
             cc = "public, max-age=31536000, immutable" if public_cache else PRIVATE_IMMUTABLE
@@ -458,7 +524,7 @@ def view_routes(
         headers = {"ETag": tag, "Cache-Control": cc, "Vary": "Accept"}
         if etag_matches(request.headers.get("if-none-match"), tag):
             return Response(status_code=304, headers=headers)
-        key = (id(ctx.ws), "view_query", name, fp, sql, rows, fmt, geometry)
+        key = (id(ctx.ws), "view_query", name, fp, sql, rows, fmt, geometry, include_history, tuple(reads))
         return _run_cached(view_cache, key, headers, lambda: execute(headers))
 
     @r.post("/views/{name}/query", response_model=None)
@@ -484,7 +550,7 @@ def view_routes(
         return _run_view_query(name, sql, limit, query_params(params), geometry, v, request, ctx)
 
     @r.post("/views/{name}/refresh")
-    async def view_refresh(name: str, body: ViewRefresh, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+    async def view_refresh(name: str, body: ViewRefresh, request: Request, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         """Re-run the live nodes a view depends on (``live=True`` or
         ``-- live: true``), for one parameter set; the page calls this when
         it opens the view. Returns at once with ``live`` (the view's live
@@ -493,6 +559,7 @@ def view_routes(
         the stored outputs; the runs' events replace them as they land.
         Anyone who can open the view may call it: a live node's author
         asked for it to run when the view is looked at."""
+        _app_scope_for_view(request, name)
         params = resolve_params(ctx.ws, body.params)
         try:
             res = ctx.ws.refresh_view(name, params)
@@ -505,6 +572,7 @@ def view_routes(
 
     @r.get("/views/{name}/data/{node}/export", response_model=None)
     def view_data_export(
+        request: Request,
         name: str,
         node: str,
         format: str = "csv",
@@ -516,28 +584,169 @@ def view_routes(
         ctx: Ctx = Depends(get_ctx),
     ) -> Any:
         """``GET /nodes/{node}/export`` for a view: 403 unless the view reads ``node``."""
+        entry = _app_scope_for_view(request, name)
         try:
             ctx.ws.view_node(name, node)
         except KeyError as e:
             raise HTTPException(404, f"no view {name}") from e
         except PermissionError as e:
             raise HTTPException(403, str(e)) from e
+        if entry is not None and node not in entry["approved_reads"]:
+            raise HTTPException(
+                403,
+                f"output {node} of view {name} is not approved for app-scoped readers; "
+                "the project owner must approve new inputs before exposing them",
+            )
         resolved = resolve_params(ctx.ws, query_params(params))
         return _export_output(
             ctx.ws, node, format, resolved, None, part, filename, partition_range(partitions), geometry=geometry
         )
 
     @r.post("/views/{name}/query/export", response_model=None)
-    def view_query_export(name: str, body: QueryExport, ctx: Ctx = Depends(get_ctx)) -> Any:
+    def view_query_export(name: str, body: QueryExport, request: Request, ctx: Ctx = Depends(get_ctx)) -> Any:
         """``POST /query/export`` for a view: the SQL sees only the view's ``reads``."""
+        entry = _app_scope_for_view(request, name)
         fmt = _export_format(body.format)
         try:
-            stream = ctx.ws.view_query_arrow(name, body.sql, params=body.params)
+            reads = ctx.ws._view_reads(name)
+        except KeyError as e:
+            raise HTTPException(404, f"no view {name}") from e
+        include_history = True
+        if entry is not None:
+            reads = [n for n in reads if n in entry["approved_reads"]]
+            include_history = False
+        try:
+            stream = ctx.ws.view_query_arrow(
+                name, body.sql, params=body.params, only_reads=reads, include_history=include_history
+            )
         except KeyError as e:
             raise HTTPException(404, f"no view {name}") from e
         except Exception as e:
             raise HTTPException(400, f"{type(e).__name__}: {e}") from e
         return _table_export(stream, fmt, body.filename or f"{name}-query", geometry=body.geometry)
+
+    @r.post("/views/{name}/external-link")
+    def view_external_link(
+        name: str,
+        body: ViewExternalLinkReq,
+        request: Request,
+        ctx: Ctx = Depends(get_ctx),
+    ) -> dict[str, Any]:
+        """Verify an external HTTPS citation requested by a view (#738).
+        Checks hub policy, project owner allowlist, and (when ``node`` is
+        given, required by default) verifies that the exact URL appears in a
+        current output the view is permitted to read."""
+        from .external_links import check_external_link
+
+        entry = _app_scope_for_view(request, name)
+        v = ctx.ws.graph.views.get(name)
+        if v is None:
+            raise HTTPException(404, f"no view {name}")
+        if "openExternal" not in v.actions:
+            raise HTTPException(
+                403,
+                f"view {name} has not declared 'openExternal' in its view.json actions",
+            )
+        approved = entry["approved_reads"] if entry is not None else None
+        res = check_external_link(
+            ctx.ws,
+            name,
+            body.url,
+            node=body.node,
+            column=body.column,
+            params=body.params,
+            approved_reads=approved,
+        )
+        if not res["allowed"]:
+            status = 400 if res["host"] is None else 403
+            raise HTTPException(status, res["reason"] or "external link denied")
+        return res
+
+    # -- view-scoped versioned source files (#737) ---------------------------
+    def _resolve_view_sf(request: Request, view_name: str, file_id: str, ctx: Ctx) -> tuple[dict[str, Any], Any]:
+        from .source_files import (
+            SourceFileExpiredError,
+            SourceFileForbiddenError,
+            SourceFileNotFoundError,
+            resolve_authorized_file,
+        )
+
+        entry = _app_scope_for_view(request, view_name)
+        approved = entry["approved_reads"] if entry is not None else None
+        try:
+            return resolve_authorized_file(ctx.ws, file_id, view=view_name, approved_reads=approved)
+        except SourceFileExpiredError as e:
+            raise HTTPException(410, str(e)) from e
+        except SourceFileForbiddenError as e:
+            raise HTTPException(403, str(e)) from e
+        except SourceFileNotFoundError as e:
+            raise HTTPException(404, str(e)) from e
+
+    @r.get("/views/{name}/source-files/{file_id}")
+    def view_source_file_meta(name: str, file_id: str, request: Request, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        from .source_files import public_meta
+
+        rec, _ = _resolve_view_sf(request, name, file_id, ctx)
+        return public_meta(rec)
+
+    @r.get("/views/{name}/source-files/{file_id}/preview")
+    def view_source_file_preview(name: str, file_id: str, request: Request, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        from .source_files import extract_preview, public_meta
+
+        rec, local = _resolve_view_sf(request, name, file_id, ctx)
+        raw = local.read_bytes()
+        return {"file": public_meta(rec), "preview": extract_preview(raw, rec["filename"], rec["media_type"])}
+
+    @r.get("/views/{name}/source-files/{file_id}/download", response_model=None)
+    def view_source_file_download(name: str, file_id: str, request: Request, ctx: Ctx = Depends(get_ctx)) -> Response:
+        from fastapi.responses import FileResponse
+        from .routes_data import _content_disposition
+
+        rec, local = _resolve_view_sf(request, name, file_id, ctx)
+        return FileResponse(
+            local,
+            media_type=rec["media_type"],
+            headers={
+                "Content-Disposition": _content_disposition(rec["filename"]),
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "private, no-cache",
+            },
+        )
+
+    @r.get("/views/{name}/source-files/{file_id}/attachments/{att_id}/preview")
+    def view_source_file_attachment_preview(
+        name: str, file_id: str, att_id: str, request: Request, ctx: Ctx = Depends(get_ctx)
+    ) -> dict[str, Any]:
+        from .source_files import SourceFileNotFoundError, extract_attachment, extract_preview
+
+        rec, local = _resolve_view_sf(request, name, file_id, ctx)
+        try:
+            att_meta, att_bytes = extract_attachment(local.read_bytes(), rec["filename"], rec["media_type"], att_id)
+        except SourceFileNotFoundError as e:
+            raise HTTPException(404, str(e)) from e
+        return {"attachment": att_meta, "preview": extract_preview(att_bytes, att_meta["filename"], att_meta["media_type"])}
+
+    @r.get("/views/{name}/source-files/{file_id}/attachments/{att_id}/download", response_model=None)
+    def view_source_file_attachment_download(
+        name: str, file_id: str, att_id: str, request: Request, ctx: Ctx = Depends(get_ctx)
+    ) -> Response:
+        from .routes_data import _content_disposition
+        from .source_files import SourceFileNotFoundError, extract_attachment
+
+        rec, local = _resolve_view_sf(request, name, file_id, ctx)
+        try:
+            att_meta, att_bytes = extract_attachment(local.read_bytes(), rec["filename"], rec["media_type"], att_id)
+        except SourceFileNotFoundError as e:
+            raise HTTPException(404, str(e)) from e
+        return Response(
+            att_bytes,
+            media_type=att_meta["media_type"],
+            headers={
+                "Content-Disposition": _content_disposition(att_meta["filename"]),
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "private, no-cache",
+            },
+        )
 
 def timeline_routes(r: APIRouter, get_ctx: Callable[..., Any], data: Callable[..., Any]) -> None:
     """Add the timeline's routes to ``r``. ``data`` as for ``view_routes``."""

@@ -693,12 +693,14 @@ def test_every_hub_store_round_trips_through_one_hub_db(tmp_path):
     does the rest), and dump_to / replace_from carry every row of every
     store in HUB_STORES through one hub.db into another hub's database."""
     from exuvia import envvars
+    from exuvia.app_access import AppAccessStore
     from exuvia.apphosts import AppStore
     from exuvia.auth import Identity
     from exuvia.datakeys import DataKeyStore
     from exuvia.db import HUB_STORES, HubRecordStore, SQLiteDatabase
     from exuvia.groups import GroupStore
     from exuvia.integrations import IntegrationStore
+    from exuvia.publishers import PublisherStore
     from exuvia.resources import ResourceStore
     from exuvia.sharing import SharingStore
     from exuvia.users import UserStore
@@ -714,6 +716,8 @@ def test_every_hub_store_round_trips_through_one_hub_db(tmp_path):
             "integrations": IntegrationStore(db, scope="h/"),
             "data_keys": DataKeyStore(db, scope="h/"),
             "apps": AppStore(db, scope="h/"),
+            "publishers": PublisherStore(db, scope="h/"),
+            "app_access": AppAccessStore(db, scope="h/"),
         }
 
     def rows(found):
@@ -735,6 +739,9 @@ def test_every_hub_store_round_trips_through_one_hub_db(tmp_path):
     here["groups"].grant(gid, "viewer", user_id=bob.id, by=ann.id)
     here["data_keys"].create(ann.id, "dashboard", ["sales"])
     here["apps"].put("sales", "board", "vol_board", by=ann.id)
+    here["publishers"].create_token("sales", "desk-feed", ["raw_prices"], created_by="ann", created_by_user=ann.id)
+    here["app_access"].set_approved_outputs("sales", "board", ["summary"], ["notes"], approved_by="ann", approved_by_user=ann.id)
+    here["app_access"].grant("sales", "board", "user", bob.id, created_by="ann", created_by_user=ann.id)
     here["resources"].create("TOKEN", "secret", "sealed", ann.id)
     here["resources"].access(here["resources"].catalog()[0]["id"], "sales", "granted", ann.id)
     kr = envvars.Keyring(tmp_path / "kr")

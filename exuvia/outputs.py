@@ -79,16 +79,18 @@ def outputs_db(
     *,
     s3_cfg: dict[str, Any] | None = None,
     spatial: bool = False,
+    include_history: bool = True,
 ) -> Any:
     """A DuckDB connection with every table output as a view.
 
     ``<node>`` is the node's current table for ``params`` (the defaults
     when omitted). ``<node>__runs`` unions its output across every
     parameter set it has run with, adding one ``_<param>`` column per
-    parameter — the view to compare runs over time. A node with several
-    outputs is a schema instead: ``<node>.<part>`` for each table part,
-    and ``<node>.<part>__runs``. Each of those is also a view named
-    ``"<node>.<part>"`` (one quoted name, as views and DuckDB's own
+    parameter — the view to compare runs over time (omitted when
+    ``include_history=False``, e.g. for app-scoped readers #739). A node
+    with several outputs is a schema instead: ``<node>.<part>`` for each
+    table part, and ``<node>.<part>__runs``. Each of those is also a view
+    named ``"<node>.<part>"`` (one quoted name, as views and DuckDB's own
     "Did you mean" hint write it), so that form works too.
 
     The connection runs in the server's process, so it is a sandbox: it
@@ -109,7 +111,8 @@ def outputs_db(
     con = outputs_connection(s3_cfg=cfg, spatial=spatial)
     try:
         files = add_output_views(
-            ws, con, params, only=only, pinned=pinned, until=until, allow_direct_s3=cfg is not None
+            ws, con, params, only=only, pinned=pinned, until=until, allow_direct_s3=cfg is not None,
+            include_history=include_history,
         )
         lock_outputs(con, files)
     except BaseException:
@@ -128,6 +131,7 @@ def add_output_views(
     until: float | None = None,
     *,
     allow_direct_s3: bool = False,
+    include_history: bool = True,
 ) -> list[str]:
     """Create ``outputs_db``'s views on ``con``, in the attached
     in-memory database ``catalog`` when given (the data API puts each
@@ -192,7 +196,7 @@ def add_output_views(
             for part in table_parts(ls):
                 views.append(((name, part), read(part_path(ls, part)), None))
                 aliases.append((f"{name}.{part}", (name, part)))
-        if not ws.graph.effective_params(name):
+        if not include_history or not ws.graph.effective_params(name):
             continue
         history = ws.store.history(name, HISTORY_VIEW_LIMIT, until=until)
         outputs: dict[tuple[str | None, str], list[tuple[str, dict[str, Any]]]] = {}  # view -> [(file, run params)]
@@ -1090,6 +1094,8 @@ def outputs_fingerprint(
     only: list[str] | None = None,
     pinned: dict[str, dict[str, Any]] | None = None,
     until: float | None = None,
+    *,
+    include_history: bool = True,
 ) -> str:
     """Cheap digest of the exact output artifact ids and versions that
     ``add_output_views`` would bind, used to reuse warm DuckDB databases
@@ -1122,7 +1128,7 @@ def outputs_fingerprint(
                 ls.get("kind"),
                 on_disk,
             ))
-        if ws.graph.effective_params(name):
+        if include_history and ws.graph.effective_params(name):
             hist = ws.store.history(name, HISTORY_VIEW_LIMIT, until=until)
             parts.append((
                 f"{name}__runs",

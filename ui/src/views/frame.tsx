@@ -20,6 +20,7 @@ import {
   ACTION_KINDS,
   type ActionKind,
   type ConsoleMessage,
+  type ExternalLinkResult,
   type OpenKind,
   type Params,
   type ParamsState,
@@ -317,6 +318,17 @@ export function ViewFrame(props: {
   const [asked, setAsked] = useState<Asked | null>(null);
   const askedRef = useRef(asked);
   askedRef.current = asked;
+  // An external HTTPS citation verified by the server, awaiting trusted confirmation (#738).
+  const [askedExternal, setAskedExternal] = useState<{
+    url: string;
+    origin: string;
+    verified_from_output: boolean;
+    node?: string | null;
+    column?: string | null;
+    answer: (r: ExternalLinkResult) => void;
+  } | null>(null);
+  const askedExternalRef = useRef(askedExternal);
+  askedExternalRef.current = askedExternal;
 
   // The view's actions, done in the page's own UI once the bridge lets one through (declared, and a click asked).
   const act = useRef<PageActions>(null!);
@@ -331,6 +343,31 @@ export function ViewFrame(props: {
       const why = actionUnavailable("share", { access: acc, page: pg, pinned: !!latest.current.source, hub: !!HUB_PROJECT });
       if (why || !pg?.share) throw new Error(why ?? "Sharing isn't offered here.");
       pg.share(latest.current.view.name);
+    },
+    openExternal: async (req) => {
+      if (askedExternalRef.current) throw new Error("The page is already confirming an external citation.");
+      const verified = await api.verifyExternalLink(latest.current.view.name, {
+        url: req.url,
+        node: req.node,
+        column: req.column,
+        params: Object.keys(req.params).length ? req.params : undefined,
+      });
+      return new Promise<ExternalLinkResult>((resolve) => {
+        let settled = false;
+        const answer = (r: ExternalLinkResult) => {
+          if (settled) return;
+          settled = true;
+          resolve(r);
+        };
+        setAskedExternal({
+          url: verified.url,
+          origin: verified.origin,
+          verified_from_output: verified.verified_from_output,
+          node: verified.node,
+          column: verified.column,
+          answer,
+        });
+      });
     },
     run: ({ nodes, params, refresh, emptyReason }) => {
       const why = actionUnavailable("run", { access: now.current.access, page: now.current.page, pinned: !!latest.current.source, hub: !!HUB_PROJECT });
@@ -362,12 +399,16 @@ export function ViewFrame(props: {
       });
     },
   };
-  // A run left unanswered when the frame goes: say no for the person.
+  // A run or external citation left unanswered when the frame goes: cancel cleanly.
   useEffect(
     () => () => {
       const cur = askedRef.current;
       if (cur) {
         cur.answer({ outcome: "declined", started: [], requestId: null, params: cur.params, ...(cur.refresh ? { refresh: true } : {}) });
+      }
+      const ext = askedExternalRef.current;
+      if (ext) {
+        ext.answer({ outcome: "cancelled", url: ext.url, origin: ext.origin, verified_from_output: ext.verified_from_output });
       }
     },
     [],
@@ -394,6 +435,7 @@ export function ViewFrame(props: {
         copyLink: () => act.current.copyLink(),
         share: () => act.current.share(),
         run: (req) => act.current.run(req),
+        openExternal: (req) => act.current.openExternal!(req),
       },
     });
     const t = new ViewRunTracker({ onUpdate: (run) => b.postRunUpdate(run) });
@@ -502,6 +544,45 @@ export function ViewFrame(props: {
                 cur.fail(e);
               },
             );
+          }}
+        />
+      )}
+      {askedExternal && (
+        <AlertDialog
+          isOpen
+          onOpenChange={(open) => {
+            if (open) return;
+            const cur = askedExternal;
+            askedExternalRef.current = null;
+            setAskedExternal(null);
+            cur.answer({
+              outcome: "cancelled",
+              url: cur.url,
+              origin: cur.origin,
+              verified_from_output: cur.verified_from_output,
+            });
+          }}
+          title={`Open external link (${askedExternal.origin})?`}
+          description={
+            `${askedExternal.url}\n\n` +
+            (askedExternal.verified_from_output
+              ? `Verified from output ${askedExternal.node}${askedExternal.column ? `.${askedExternal.column}` : ""}. `
+              : "") +
+            "Opens in a new tab with no referrer or credentials. Your current view selection stays open."
+          }
+          actionLabel="Open in new tab"
+          actionVariant="primary"
+          onAction={() => {
+            const cur = askedExternal;
+            askedExternalRef.current = null;
+            setAskedExternal(null);
+            window.open(cur.url, "_blank", "noopener,noreferrer");
+            cur.answer({
+              outcome: "opened",
+              url: cur.url,
+              origin: cur.origin,
+              verified_from_output: cur.verified_from_output,
+            });
           }}
         />
       )}

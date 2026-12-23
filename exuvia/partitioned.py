@@ -92,6 +92,9 @@ def period(value: str) -> str:
 class Commit:
     manifest: Manifest
     written: list[str]  # files new in this version (to upload), relative to the project root
+    retracted_rows: int = 0
+    changed_partitions: list[str] = field(default_factory=list)
+    removed_partitions: list[str] = field(default_factory=list)
 
 
 def _lit(s: str) -> str:
@@ -231,6 +234,93 @@ class Writer:
         return [{"name": r[0], "type": r[1]} for r in rows]
 
 
+def _load_retract_table(
+    con: Any,
+    base: Manifest,
+    unique: list[str],
+    retract: list[dict[str, Any]],
+    type_map: dict[str, str],
+) -> tuple[list[str], set[str]]:
+    """Validate retraction key records and load them into temp table ``_retract``.
+
+    Returns ``(req_cols, held_partitions)``. Raises ``PartitionError`` or
+    ``keys.KeyViolation`` before any data is mutated if a record is malformed,
+    missing required columns, has unknown columns, has nulls, or cannot cast to
+    the column's declared/stored type.
+    """
+    key = base.key
+    req_cols = [key] + [k for k in unique if k != key]
+    req_set = set(req_cols)
+    cleaned: list[tuple[str, ...]] = []
+    seen: set[tuple[str, ...]] = set()
+    held: set[str] = set()
+    for idx, item in enumerate(retract):
+        if not isinstance(item, dict):
+            raise keys.KeyViolation(f"retract entry {idx} must be a JSON object with columns {', '.join(req_cols)}")
+        missing = [c for c in req_cols if c not in item]
+        if missing:
+            raise keys.KeyViolation(
+                f"retract entry {idx} is missing required key column(s): {', '.join(missing)} "
+                f"(expected {', '.join(req_cols)})"
+            )
+        extra = [c for c in item if c not in req_set]
+        if extra:
+            raise keys.KeyViolation(
+                f"retract entry {idx} has unexpected column(s): {', '.join(extra)} "
+                f"(expected only {', '.join(req_cols)})"
+            )
+        row_vals: list[str] = []
+        for c in req_cols:
+            v = item[c]
+            if v is None or (isinstance(v, float) and v != v):
+                raise keys.KeyViolation(f"retract entry {idx} has null `{c}`: every key column is required")
+            if isinstance(v, (dict, list)):
+                raise keys.KeyViolation(f"retract entry {idx} has invalid `{c}` value {v!r}")
+            s = str(v)
+            row_vals.append(s)
+        tup = tuple(row_vals)
+        if tup not in seen:
+            seen.add(tup)
+            cleaned.append(tup)
+            held.add(tup[0])
+    # Validate type compatibility against known column types (from stored output or incoming batch).
+    for col in req_cols:
+        col_type = type_map.get(col)
+        if not col_type:
+            continue
+        col_idx = req_cols.index(col)
+        for tup in cleaned:
+            raw_v = tup[col_idx]
+            try:
+                (casted,) = con.execute(f"select try_cast(? as {col_type})", [raw_v]).fetchone() or (None,)
+            except Exception:  # noqa: BLE001 - exotic DuckDB type name; fall back to varchar comparison
+                break
+            if casted is None:
+                raise keys.KeyViolation(
+                    f"invalid key value {raw_v!r} for `{col}` (expected {col_type})"
+                )
+    col_defs = ", ".join(f"{_ident(c)} varchar" for c in req_cols)
+    con.execute(f"create or replace temp table _retract ({col_defs})")
+    if cleaned:
+        ph = ", ".join("?" for _ in req_cols)
+        con.executemany(f"insert into _retract values ({ph})", cleaned)
+    return req_cols, held
+
+
+def _match_sql(left: str, right: str, req_cols: list[str], type_map: dict[str, str]) -> str:
+    """SQL join predicate matching ``left`` (stored/new table) against ``right``
+    (``_retract`` varchar table) on every required partition+key column."""
+    parts: list[str] = []
+    for c in req_cols:
+        qc = _ident(c)
+        col_type = type_map.get(c)
+        if col_type and col_type.upper() not in ("VARCHAR", "TEXT", "STRING"):
+            parts.append(f"{left}.{qc} = cast({right}.{qc} as {col_type})")
+        else:
+            parts.append(f"cast({left}.{qc} as varchar) = {right}.{qc}")
+    return " and ".join(parts)
+
+
 def commit(
     base: Manifest,
     staged: str | None,
@@ -241,6 +331,7 @@ def commit(
     on_duplicate: str = "error",
     verified: bool = False,
     merge: bool = False,
+    retract: list[dict[str, Any]] | None = None,
     log: Callable[[str], None] | None = None,
 ) -> Commit | None:
     """Commit the rows of the Parquet file ``staged`` (None: no rows) on top
@@ -253,6 +344,12 @@ def commit(
     are replaced by the result: stored rows whose key the run didn't return
     stay. A full refresh doesn't merge.
 
+    With ``retract`` (explicit opt-in list of ``{partition_by, *unique}`` dicts
+    on a ``merge`` node), matching stored rows are removed from their
+    partitions—removing a partition altogether when its last row is retracted.
+    Replaying a retraction whose keys are absent changes nothing and returns
+    None.
+
     With a ``unique`` key (keys.py) the rows must hold it, and so must the
     whole output they make, whether or not anything changed: raises
     KeyViolation otherwise, having written nothing that stays. ``verified``
@@ -261,14 +358,31 @@ def commit(
     row of the output is checked (a key declared or changed since)."""
     key = base.key
     con = w.con
+    has_retract = retract is not None and len(retract) > 0
+    if retract is not None:
+        if not (merge and unique):
+            raise PartitionError(
+                "retracting keys requires a keyed merge node (declare partition_by, key, and merge=True)"
+            )
+        if full_refresh:
+            raise PartitionError("retract cannot be combined with full_refresh")
     digests: dict[str, tuple[str, int]] = {}
+    retracted_rows = 0
+    retract_touched: set[str] = set()
     if staged is not None:
         con.execute("create or replace temp table _new as select * from read_parquet(?)", [staged])
         (count,) = con.execute("select count(*) from _new").fetchone() or (0,)
         if not count:
             staged = None  # no rows: nothing to replace, whatever the columns
+    type_map: dict[str, str] = {}
+    if base.files:
+        for col_info in w.schema([f["file"] for f in base.files]):
+            type_map[col_info["name"]] = col_info["type"]
     if staged is not None:
-        cols = [r[0] for r in con.execute("describe _new").fetchall()]
+        desc = con.execute("describe _new").fetchall()
+        cols = [r[0] for r in desc]
+        for col_name, col_type, *_ in desc:
+            type_map.setdefault(col_name, col_type)
         if key not in cols:
             raise PartitionError(
                 f"the node is partitioned by `{key}`, but the table it returned has no `{key}` column "
@@ -288,11 +402,33 @@ def commit(
                 if log:
                     log(f"exuvia: kept the last row for each key ({', '.join(unique)}); "
                         f"dropped {extra} row{'s' if extra != 1 else ''} that repeated one\n")
+    req_cols: list[str] = []
+    held_retract: set[str] = set()
+    if has_retract:
+        assert unique is not None and retract is not None
+        req_cols, held_retract = _load_retract_table(con, base, unique, retract, type_map)
+        if staged is not None:
+            overlap_pred = _match_sql("n", "r", req_cols, type_map)
+            (overlap,) = con.execute(
+                f"select count(*) from _new n where exists (select 1 from _retract r where {overlap_pred})"
+            ).fetchone() or (0,)
+            if overlap:
+                raise keys.KeyViolation(
+                    f"cannot both update and retract the same key in one push ({overlap} conflicting "
+                    f"row{'s' if overlap != 1 else ''})"
+                )
+    if staged is not None:
+        q = _ident(key)
         if merge and unique and not full_refresh:
-            merged = _merge_stored(base, unique, w)
+            merged, retracted_rows, retract_touched = _merge_stored(
+                base, unique, w, req_cols=req_cols if has_retract else None,
+                held_retract=held_retract, type_map=type_map,
+            )
             if merged and log:
                 log(f"exuvia: merged into the stored rows of {merged} partition{'s' if merged != 1 else ''} by key "
                     f"({', '.join(unique)})\n")
+            if retracted_rows and log:
+                log(f"exuvia: retracted {retracted_rows} row{'s' if retracted_rows != 1 else ''} by key\n")
             if merged and verified and key not in unique:
                 # Per partition the key holds; a key can still repeat across them.
                 keys.check_rows(con, "_new", unique, key, merge=True)
@@ -302,8 +438,26 @@ def commit(
             f"(select cast({q} as varchar) v, sha256(cast(_new as varchar)) h from _new) group by v"
         ).fetchall()
         digests = {v: (d, int(n)) for v, d, n in rows}
+    elif has_retract:
+        assert unique is not None
+        q = _ident(key)
+        retracted_rows, retract_touched = _retract_stored(base, req_cols, held_retract, type_map, w)
+        if retracted_rows:
+            if log:
+                log(f"exuvia: retracted {retracted_rows} row{'s' if retracted_rows != 1 else ''} by key\n")
+            rows = con.execute(
+                f"select v, sha256(string_agg(h, '' order by h)), count(*) from "
+                f"(select cast({q} as varchar) v, sha256(cast(_new as varchar)) h from _new) group by v"
+            ).fetchall()
+            digests = {v: (d, int(n)) for v, d, n in rows}
     changed = sort_values(v for v, (d, _) in digests.items() if (base.partitions.get(v) or (None,))[0] != d)
-    removed = sort_values(set(base.partitions) - set(digests)) if full_refresh else []
+    if full_refresh:
+        removed = sort_values(set(base.partitions) - set(digests))
+    elif retract_touched and (retracted_rows > 0):
+        # Any partition touched by a retraction that now has 0 surviving rows is removed.
+        removed = sort_values(v for v in retract_touched if v not in digests)
+    else:
+        removed = []
     if not changed and not removed:
         if unique and not verified:
             keys.check_output(con, [w.local(f["file"]) for f in base.files], unique, key)
@@ -336,21 +490,37 @@ def commit(
     used = {f["file"] for f in manifest.files}
     w.discard_unused(used)
     before = {f["file"] for f in base.files}
-    return Commit(manifest, [f["file"] for f in manifest.files if f["file"] not in before])
+    return Commit(
+        manifest,
+        [f["file"] for f in manifest.files if f["file"] not in before],
+        retracted_rows=retracted_rows,
+        changed_partitions=changed,
+        removed_partitions=removed,
+    )
 
 
-def _merge_stored(base: Manifest, unique: list[str], w: Writer) -> int:
+def _merge_stored(
+    base: Manifest,
+    unique: list[str],
+    w: Writer,
+    *,
+    req_cols: list[str] | None = None,
+    held_retract: set[str] | None = None,
+    type_map: dict[str, str] | None = None,
+) -> tuple[int, int, set[str]]:
     """Turn ``_new`` (one run's rows) into the full rows of the partitions it
-    holds: its rows, plus each stored row of those partitions whose key it
-    didn't return. Reads only the files that hold one of them. Returns how
-    many stored partitions it merged into."""
+    holds (plus any partitions touched by ``_retract``): its rows, plus each
+    stored row of those partitions whose key it didn't return and didn't
+    retract. Reads only the files that hold one of them. Returns
+    ``(merged_partition_count, retracted_rows, retract_touched_partitions)``."""
     con, key = w.con, base.key
     q = _ident(key)
     held = {v for (v,) in con.execute(f"select distinct cast({q} as varchar) from _new").fetchall()}
-    touched = sort_values(held & set(base.partitions))
+    retract_parts = (held_retract or set()) & set(base.partitions)
+    touched = sort_values((held | retract_parts) & set(base.partitions))
     files = [w.local(f["file"]) for f in base.files if set(f["partitions"]) & set(touched)]
     if not files:
-        return 0
+        return 0, 0, set()
     con.execute("create or replace temp table _touched (v varchar)")
     con.executemany("insert into _touched values (?)", [(v,) for v in touched])
     # The same key in the same partition: the run's row wins.
@@ -358,16 +528,66 @@ def _merge_stored(base: Manifest, unique: list[str], w: Writer) -> int:
         [f"cast(o.{q} as varchar) = cast(n.{q} as varchar)"] + [f"o.{_ident(k)} = n.{_ident(k)}" for k in unique if k != key]
     )
     paths = "[" + ", ".join(_lit(p) for p in files) + "]"
+    retracted_rows = 0
+    retract_filter = ""
+    if req_cols and retract_parts:
+        pred = _match_sql("o", "r", req_cols, type_map or {})
+        (cnt,) = con.execute(
+            f"select count(*) from read_parquet({paths}, union_by_name = true) o "
+            f"where cast(o.{q} as varchar) in (select v from _touched) "
+            f"and exists (select 1 from _retract r where {pred})"
+        ).fetchone() or (0,)
+        retracted_rows = int(cnt)
+        retract_filter = f" and not exists (select 1 from _retract r where {pred})"
     con.execute("drop table if exists _run")
     con.execute("alter table _new rename to _run")
     con.execute(
         f"create temp table _new as select * from _run union all by name "
         f"select o.* from read_parquet({paths}, union_by_name = true) o "
         f"where cast(o.{q} as varchar) in (select v from _touched) "
-        f"and not exists (select 1 from _run n where {on})"
+        f"and not exists (select 1 from _run n where {on}){retract_filter}"
     )
     con.execute("drop table _run")
-    return len(touched)
+    return len(touched), retracted_rows, retract_parts
+
+
+def _retract_stored(
+    base: Manifest,
+    req_cols: list[str],
+    held_retract: set[str],
+    type_map: dict[str, str],
+    w: Writer,
+) -> tuple[int, set[str]]:
+    """Retract keys in ``_retract`` from ``base`` when no new rows are upserted.
+    Populates ``_new`` with surviving rows of the touched partitions if at least
+    one stored row matched. Returns ``(retracted_rows, touched_partitions)``."""
+    con, key = w.con, base.key
+    q = _ident(key)
+    touched = sort_values(held_retract & set(base.partitions))
+    if not touched:
+        return 0, set()
+    files = [w.local(f["file"]) for f in base.files if set(f["partitions"]) & set(touched)]
+    if not files:
+        return 0, set()
+    con.execute("create or replace temp table _touched (v varchar)")
+    con.executemany("insert into _touched values (?)", [(v,) for v in touched])
+    paths = "[" + ", ".join(_lit(p) for p in files) + "]"
+    pred = _match_sql("o", "r", req_cols, type_map)
+    (cnt,) = con.execute(
+        f"select count(*) from read_parquet({paths}, union_by_name = true) o "
+        f"where cast(o.{q} as varchar) in (select v from _touched) "
+        f"and exists (select 1 from _retract r where {pred})"
+    ).fetchone() or (0,)
+    retracted_rows = int(cnt)
+    if not retracted_rows:
+        return 0, set()
+    con.execute(
+        f"create or replace temp table _new as "
+        f"select o.* from read_parquet({paths}, union_by_name = true) o "
+        f"where cast(o.{q} as varchar) in (select v from _touched) "
+        f"and not exists (select 1 from _retract r where {pred})"
+    )
+    return retracted_rows, set(touched)
 
 
 def _without(base: Manifest, drop: set[str], w: Writer) -> list[dict[str, Any]]:

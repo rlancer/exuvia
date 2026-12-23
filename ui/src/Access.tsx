@@ -25,6 +25,8 @@ import { notifyError } from "./toast";
  */
 export interface AccessState {
   role: Role;
+  /** App-scoped reader access: limited to specific approved published app(s), never workbench. */
+  isAppReader: boolean;
   /** Change the project's code and settings: an editor, unless its code is managed elsewhere (`locked`). */
   canEdit: boolean;
   /** Run its nodes (and stop and backfill them): an editor, locked project or not. */
@@ -35,17 +37,27 @@ export interface AccessState {
   access: Access | null;
 }
 
-export const FULL_ACCESS: AccessState = { role: "owner", canEdit: true, canRun: true, canManage: true, locked: null, access: null };
+export const FULL_ACCESS: AccessState = {
+  role: "owner",
+  isAppReader: false,
+  canEdit: true,
+  canRun: true,
+  canManage: true,
+  locked: null,
+  access: null,
+};
 
 export const AccessContext = createContext<AccessState>(FULL_ACCESS);
 
 export const useAccess = () => useContext(AccessContext);
 
 export function accessState(a: Access | null): AccessState {
-  const role = a?.role ?? "owner";
+  const rawRole = a?.role;
+  const isAppReader = rawRole === "app_reader";
+  const role: Role = isAppReader ? "viewer" : (rawRole ?? "owner");
   const locked = a?.locked ?? null;
-  const canRun = role !== "viewer";
-  return { role, canEdit: canRun && !locked, canRun, canManage: role === "owner", locked, access: a };
+  const canRun = !isAppReader && role !== "viewer";
+  return { role, isAppReader, canEdit: canRun && !locked, canRun, canManage: !isAppReader && role === "owner", locked, access: a };
 }
 
 /**

@@ -45,9 +45,9 @@ const ShareDialog = lazy(() => import("./ShareDialog").then((m) => ({ default: m
  * replaces an output the view reads reloads it, a saved file rebuilds it.
  */
 export default function AppView(props: { view: string }) {
-  const { canRun, access: acc } = useAccess();
+  const { canRun, isAppReader, access: acc } = useAccess();
   const updateMode = appUpdateMode(acc);
-  const canShare = !!HUB_PROJECT && !!acc?.sharing && !(acc.link && !acc.user);
+  const canShare = !isAppReader && !!HUB_PROJECT && !!acc?.sharing && !(acc.link && !acc.user);
   const [dark, toggleTheme] = useColorMode();
   const [name, setName] = useState(props.view);
   // Null until the address's parameters are read: they need the project's declarations to be typed.
@@ -67,18 +67,19 @@ export default function AppView(props: { view: string }) {
   const [copied, copy] = useCopy();
   const firstLoad = useRef(true);
   const etagRef = useRef<{ paramsKey: string; tag: string | null }>({ paramsKey: "", tag: null });
+  const appScopeParam = isAppReader ? name : null;
 
   const pollProject = useCallback(async (params: Params, conditional: boolean): Promise<boolean> => {
     const paramsKey = JSON.stringify(params);
     const tag = conditional && etagRef.current.paramsKey === paramsKey ? etagRef.current.tag : null;
-    const res = await api.projectPoll(params, tag);
+    const res = await api.projectPoll(params, tag, appScopeParam);
     etagRef.current = { paramsKey, tag: res.etag };
     setConn(true);
     if (!res.changed) return false;
     setProject(res.project);
     setLoadErr(null);
     return true;
-  }, []);
+  }, [appScopeParam]);
 
   // The project at our parameter set, read again on every graph or run event.
   useEffect(() => {
@@ -86,7 +87,7 @@ export default function AppView(props: { view: string }) {
     const params = overrides ?? {};
     const paramsKey = JSON.stringify(params);
     const tag = overrides !== null && etagRef.current.paramsKey === paramsKey ? etagRef.current.tag : null;
-    api.projectPoll(params, tag).then(
+    api.projectPoll(params, tag, appScopeParam).then(
       (res) => {
         if (!live) return;
         etagRef.current = { paramsKey, tag: res.etag };
@@ -114,7 +115,7 @@ export default function AppView(props: { view: string }) {
     return () => {
       live = false;
     };
-  }, [overrides, tick]);
+  }, [overrides, tick, appScopeParam]);
 
   // Signed-in users keep a real-time SSE stream; anonymous share links avoid holding open sockets.
   useEffect(() => {
@@ -210,8 +211,20 @@ export default function AppView(props: { view: string }) {
     setStatus({ phase: "loading" });
   }, [view?.hash, name]);
 
-  // A link to another view switches the app to it; a node or a document opens the workbench there.
-  const opener = useMemo(() => project && projectOpener(project, { ...workbenchLinks(project), onOpenView: setName }), [project]);
+  // A link to another view switches the app to it; a node or a document opens the workbench there (blocked for app-only readers).
+  const opener = useMemo(() => {
+    if (!project) return null;
+    if (isAppReader) {
+      return async (kind: string, target: string) => {
+        if (kind === "view" && project.views.some((v) => v.name === target)) {
+          setName(target);
+          return;
+        }
+        throw new Error("App-scoped access cannot open the project workbench.");
+      };
+    }
+    return projectOpener(project, { ...workbenchLinks(project), onOpenView: setName });
+  }, [project, isAppReader]);
   // What the view is told of the page; its `share()` opens the Share dialog that Tools has.
   const viewPage = useMemo<ViewPage>(
     () => ({ project: project?.name ?? HUB_PROJECT ?? "", share: canShare ? () => setSharing(true) : null }),
@@ -239,7 +252,11 @@ export default function AppView(props: { view: string }) {
           title={view ? `${title} can't be shown` : `No view named ${name}`}
           headingLevel={1}
           description={view ? (view.reason ?? "Its view.json needs fixing.") : "It was renamed or deleted, or the address is wrong."}
-          actions={<Button variant="primary" label="Open the workbench" href={view ? workbench : projectRoot(HUB_PROJECT) + "#views"} />}
+          actions={
+            !isAppReader ? (
+              <Button variant="primary" label="Open the workbench" href={view ? workbench : projectRoot(HUB_PROJECT) + "#views"} />
+            ) : undefined
+          }
         />
       </div>
     );
@@ -343,12 +360,17 @@ export default function AppView(props: { view: string }) {
           label="Download"
           align="left"
           up
-          title={`Download what ${title} reads, or its code`}
-          groups={[...view.outputs.flatMap((o) => viewOutputGroups(view.name, o, state.params)), codeGroup({ view: view.name, title: "View code" })]}
+          title={isAppReader ? `Download approved outputs of ${title}` : `Download what ${title} reads, or its code`}
+          groups={[
+            ...view.outputs.flatMap((o) => viewOutputGroups(view.name, o, state.params)),
+            ...(isAppReader ? [] : [codeGroup({ view: view.name, title: "View code" })]),
+          ]}
         />
       </HStack>
       <HStack gap={1} vAlign="center">
-        <Button size="sm" variant="ghost" icon={<IconExpand />} label="Open in the workbench" tooltip="The graph, the code and every view" href={workbench} />
+        {!isAppReader && (
+          <Button size="sm" variant="ghost" icon={<IconExpand />} label="Open in the workbench" tooltip="The graph, the code and every view" href={workbench} />
+        )}
         <span {...stylex.props(styles.grow)} />
         <IconButton
           size="sm"

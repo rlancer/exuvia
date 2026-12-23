@@ -149,6 +149,14 @@ export interface PageRunRequest {
   emptyReason?: "already_fresh" | "already_running";
 }
 
+/** Arguments handed to the page's `openExternal` action once the bridge checked manifest and click. */
+export interface PageExternalLinkRequest {
+  url: string;
+  node?: string;
+  column?: string;
+  params: Params;
+}
+
 /** The page's side of a view's actions, once the bridge has let one through. */
 export interface PageActions {
   /** Copy the view's address; resolves with it. */
@@ -156,6 +164,8 @@ export interface PageActions {
   share: () => Promise<void>;
   /** Ask the person to confirm running `nodes` at `params`; resolves with a distinct outcome and optional requestId. Rejects when this person may not run. */
   run: (req: PageRunRequest) => Promise<RunResult>;
+  /** Verify and confirm an external HTTPS citation in trusted UI before opening in a new tab (#738). */
+  openExternal?: (req: PageExternalLinkRequest) => Promise<ResultOf["openExternal"]>;
 }
 
 /**
@@ -412,6 +422,16 @@ export class ViewBridge {
       if (result instanceof ArrayBuffer) {
         const copy = result.slice(0); // the cached buffer stays usable
         this.post({ type: "response", id: msg.id, ok: true, result: copy }, [copy]);
+      } else if (
+        msg.method === "fileBytes" &&
+        result &&
+        typeof result === "object" &&
+        "bytes" in result &&
+        (result as { bytes: unknown }).bytes instanceof ArrayBuffer
+      ) {
+        const r = result as { bytes: ArrayBuffer; media_type: string };
+        const copy = r.bytes.slice(0);
+        this.post({ type: "response", id: msg.id, ok: true, result: { bytes: copy, media_type: r.media_type } }, [copy]);
       } else this.post({ type: "response", id: msg.id, ok: true, result });
     } catch (e) {
       this.post({ type: "response", id: msg.id, ok: false, error: e instanceof Error ? e.message : String(e) });
@@ -434,7 +454,8 @@ export class ViewBridge {
       }
       case "copyLink":
       case "share":
-      case "run": {
+      case "run":
+      case "openExternal": {
         const kind = method as ActionKind;
         const refused = actionRefusal(this.view, kind);
         if (refused) throw new Error(refused);
@@ -445,6 +466,15 @@ export class ViewBridge {
         if (kind === "share") {
           await this.opts.act.share();
           return null;
+        }
+        if (kind === "openExternal") {
+          if (!this.opts.act.openExternal) throw new Error("External links are not enabled on this page.");
+          const ext = args as RequestArgs["openExternal"];
+          if (ext.node) {
+            const why = refusal(this.view, ext.node);
+            if (why) throw new Error(why);
+          }
+          return this.opts.act.openExternal({ url: ext.url, node: ext.node, column: ext.column, params: this.params.params });
         }
         if (source) throw new Error(source.fixed);
         const runArgs = args as RequestArgs["run"];
@@ -459,9 +489,28 @@ export class ViewBridge {
         return this.opts.act.run({ nodes, params: this.params.params, refresh, emptyReason });
       }
       case "doc": {
-        // The document as it is now, also in a timeline post's view: documents are not pinned with it.
-        const d = await api.doc(docOf(this.view, (args as RequestArgs["doc"]).name));
+        // View-scoped doc route enforces view.docs AND #739 app-scoped reader approval.
+        const d = await api.viewDoc(name, docOf(this.view, (args as RequestArgs["doc"]).name));
         return { name: d.name, title: d.title, text: d.source };
+      }
+      case "fileMeta": {
+        const a = args as RequestArgs["fileMeta"];
+        return (await api.viewSourceFileMeta(name, a.id)) as unknown as ResultOf["fileMeta"];
+      }
+      case "filePreview": {
+        const a = args as RequestArgs["filePreview"];
+        return (await api.viewSourceFilePreview(name, a.id, a.attachment)) as unknown as ResultOf["filePreview"];
+      }
+      case "fileBytes": {
+        const a = args as RequestArgs["fileBytes"];
+        return api.viewSourceFileBytes(name, a.id, a.attachment);
+      }
+      case "fileDownload": {
+        const a = args as RequestArgs["fileDownload"];
+        // Verify authorization first so 403/404/410 surfaces cleanly to the view.
+        await api.viewSourceFileMeta(name, a.id);
+        saveUrl(api.viewSourceFileDownloadUrl(name, a.id, a.attachment));
+        return null;
       }
       case "query":
         if (source) return source.query((args as RequestArgs["query"]).sql);

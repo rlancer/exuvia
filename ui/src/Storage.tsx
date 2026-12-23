@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { colorVars, radiusVars, spacingVars, typographyVars } from "@astryxdesign/core/theme/tokens.stylex";
+import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
@@ -8,14 +9,18 @@ import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { Link } from "@astryxdesign/core/Link";
+import { List, ListItem } from "@astryxdesign/core/List";
 import { MetadataList, MetadataListItem } from "@astryxdesign/core/MetadataList";
 import { ProgressBar } from "@astryxdesign/core/ProgressBar";
 import { pixel, proportional, Table, type TableColumn } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
+import { TextInput } from "@astryxdesign/core/TextInput";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { VStack } from "@astryxdesign/core/VStack";
 import {
   api,
+  type RetentionPreview,
+  type RetentionResponse,
   type StorageAttention,
   type StorageNode,
   type StorageObject,
@@ -1250,6 +1255,8 @@ export function Storage(props: {
               </VStack>
             )}
 
+            <RetentionSection onApplied={load} />
+
             <VStack gap={2}>
               <Heading level={5} accessibilityLevel={3}>
                 Records
@@ -1280,6 +1287,182 @@ export function Storage(props: {
         )}
       </div>
     </section>
+  );
+}
+
+function RetentionSection(props: { onApplied: () => void }) {
+  const [ret, setRet] = useState<RetentionResponse | null>(null);
+  const [keepVersions, setKeepVersions] = useState("");
+  const [maxAgeDays, setMaxAgeDays] = useState("");
+  const [preview, setPreview] = useState<RetentionPreview | null>(null);
+  const [confirmApply, setConfirmApply] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const loadRet = useCallback(() => {
+    api.retention().then(
+      (r) => {
+        setRet(r);
+        setKeepVersions(r.policy.keep_versions != null ? String(r.policy.keep_versions) : "");
+        setMaxAgeDays(r.policy.max_age_days != null ? String(r.policy.max_age_days) : "");
+      },
+      () => {},
+    );
+  }, []);
+
+  useEffect(() => {
+    loadRet();
+  }, [loadRet]);
+
+  const parsedPolicy = () => {
+    const kv = keepVersions.trim() ? Number(keepVersions.trim()) : null;
+    const mad = maxAgeDays.trim() ? Number(maxAgeDays.trim()) : null;
+    if (kv !== null && (!Number.isInteger(kv) || kv < 1)) throw new Error("Keep versions must be an integer >= 1 (or blank to keep all).");
+    if (mad !== null && (!Number.isFinite(mad) || mad <= 0)) throw new Error("Max age (days) must be a positive number (or blank).");
+    return { keep_versions: kv, max_age_days: mad, node_overrides: ret?.policy.node_overrides ?? {} };
+  };
+
+  const runSave = async () => {
+    setErr(null);
+    setNotice(null);
+    setBusy(true);
+    try {
+      const next = await api.setRetention(parsedPolicy());
+      setRet(next);
+      setNotice("Retention policy saved.");
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runPreview = async () => {
+    setErr(null);
+    setNotice(null);
+    setBusy(true);
+    try {
+      setPreview(await api.previewRetention(parsedPolicy()));
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runApply = async () => {
+    setConfirmApply(false);
+    setErr(null);
+    setNotice(null);
+    setBusy(true);
+    try {
+      const res = await api.applyRetention(parsedPolicy());
+      setPreview(null);
+      setNotice(`Expired ${fmtNum(res.expired_runs)} superseded run(s), reclaimed ${fmtBytes(res.reclaimed_bytes)} (${files(res.reclaimed_files)}).`);
+      loadRet();
+      props.onApplied();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!ret) return null;
+
+  return (
+    <VStack gap={3}>
+      <VStack gap={1}>
+        <Heading level={5} accessibilityLevel={3}>
+          Output retention
+        </Heading>
+        <Text type="supporting" color="secondary">
+          Default keeps all outputs forever. Owners can expire superseded outputs while protecting current outputs, pinned timeline posts, in-flight runs, and shared content.
+        </Text>
+      </VStack>
+      {err && <Banner status="error" title={err} />}
+      {notice && <Banner status="success" title={notice} />}
+      {ret.can_manage ? (
+        <VStack gap={2}>
+          <HStack gap={2} wrap="wrap" vAlign="end">
+            <TextInput
+              size="sm"
+              label="Keep versions per node/params"
+              placeholder="All (forever)"
+              value={keepVersions}
+              isDisabled={busy}
+              onChange={setKeepVersions}
+            />
+            <TextInput
+              size="sm"
+              label="Max age (days)"
+              placeholder="No limit"
+              value={maxAgeDays}
+              isDisabled={busy}
+              onChange={setMaxAgeDays}
+            />
+          </HStack>
+          <HStack gap={2} wrap="wrap">
+            <Button size="sm" label="Save policy" isDisabled={busy} onClick={() => void runSave()} />
+            <Button size="sm" variant="secondary" label="Preview expiration" isDisabled={busy} onClick={() => void runPreview()} />
+            <Button size="sm" variant="destructive" label="Apply retention" isDisabled={busy} onClick={() => setConfirmApply(true)} />
+          </HStack>
+        </VStack>
+      ) : (
+        <Text type="supporting" color="secondary">
+          {ret.policy.keep_versions == null && ret.policy.max_age_days == null
+            ? "Policy: keep all outputs forever. Only the project owner or a hub admin can change or apply retention."
+            : `Policy: keep ${ret.policy.keep_versions ?? "all"} versions, max age ${ret.policy.max_age_days ?? "none"} days.`}
+        </Text>
+      )}
+
+      {preview && (
+        <Banner
+          status={preview.expiring_run_count > 0 ? "warning" : "info"}
+          title={
+            preview.expiring_run_count > 0
+              ? `Preview: ${fmtNum(preview.expiring_run_count)} superseded run(s) would expire (${fmtBytes(preview.reclaimable_bytes)}, ${files(preview.reclaimable_files)})`
+              : "Preview: no superseded outputs match expiration"
+          }
+          description={`Protected: ${fmtNum(preview.retained.current)} current, ${fmtNum(preview.retained.pinned_posts)} pinned post(s), ${fmtNum(preview.retained.in_flight)} in-flight, ${fmtNum(preview.retained.shared_artifacts)} shared artifact(s).`}
+        />
+      )}
+
+      {ret.audits.length > 0 && (
+        <VStack gap={1}>
+          <Text type="supporting" weight="medium">
+            Recent retention runs
+          </Text>
+          <List density="compact" hasDividers>
+            {ret.audits.slice(0, 5).map((a) => (
+              <ListItem
+                key={a.id}
+                label={`${fmtNum(a.expired_runs)} expired · ${fmtBytes(a.reclaimed_bytes)} reclaimed`}
+                description={a.applied_by ? `by ${a.applied_by}` : undefined}
+                endContent={
+                  <Text type="supporting" color="secondary">
+                    {ago(a.applied_at)}
+                  </Text>
+                }
+              />
+            ))}
+          </List>
+        </VStack>
+      )}
+      <Text type="supporting" color="secondary">
+        {ret.limits}
+      </Text>
+      <AlertDialog
+        isOpen={confirmApply}
+        onOpenChange={(open) => !open && setConfirmApply(false)}
+        title="Apply output retention now?"
+        description="Expired superseded outputs will be permanently removed from local and remote storage and will return 410 Gone. Current outputs, pinned timeline posts, and in-flight runs are preserved."
+        actionLabel="Expire superseded outputs"
+        actionVariant="destructive"
+        onAction={() => void runApply()}
+      />
+    </VStack>
   );
 }
 

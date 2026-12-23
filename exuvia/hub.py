@@ -129,6 +129,10 @@ class Hub:
         # The names that open a view as an app at a hostname of its own
         # (apphosts.py; set by create_hub_app).
         self.apps: Any = None
+        # Scoped push publisher grants (publishers.py; set by create_hub_app).
+        self.publishers: Any = None
+        # App-scoped reader access grants and output approvals (app_access.py; set by create_hub_app).
+        self.app_access: Any = None
         # Every project's code backed up to a git repository (backup.py; set
         # by create_hub_app).
         self.backup: Any = None
@@ -444,7 +448,12 @@ class Hub:
         a project with private delegated outputs or derived state (#588)."""
         if delegation.output_policy() != "private" or self.groups is None:
             return None
-        for pid in self.groups.projects(gid):
+        pids = list(self.groups.projects(gid))
+        if self.app_access is not None:
+            for pid in self.app_access.projects_for_group(gid):
+                if pid not in pids:
+                    pids.append(pid)
+        for pid in pids:
             if not self.exists(pid):
                 continue
             reason = self.check_sharing_broadening(
@@ -1073,6 +1082,10 @@ class Hub:
                 self.data_keys.forget_project(project_id)
             if self.apps is not None:
                 self.apps.forget_project(project_id)
+            if self.publishers is not None:
+                self.publishers.forget_project(project_id)
+            if self.app_access is not None:
+                self.app_access.forget_project(project_id)
             if self.backup is not None:
                 self.backup.deleted(project_id)
             if self.mirrors is not None:

@@ -18,7 +18,7 @@ import time
 import zipfile
 from contextlib import suppress
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from . import outputs, sqlcatalog, timeline
 from .arrowstream import ArrowStream
@@ -167,14 +167,23 @@ class NodeOutputsMixin:
         )
         return new_path, artifact_id, rows
 
-    def _commit_partitions(
-        self, run_id: str, name: str, key: str, prev: dict[str, Any] | None, staged: str | None, full_refresh: bool
-    ) -> dict[str, Any]:
-        """Commit the rows a partitioned node's run returned (the Parquet file
-        ``staged``; None for none) on top of its current output ``prev``:
-        write the changed partitions' chunks, compact, upload, and record the
-        new version with the run. Returns the run's output fields. Raises
-        PartitionError for rows that can't be committed. Blocking."""
+    def _prepare_partitions(
+        self,
+        run_id: str | None,
+        name: str,
+        key: str,
+        prev: dict[str, Any] | None,
+        staged: str | None,
+        full_refresh: bool,
+        *,
+        retract: list[dict[str, Any]] | None = None,
+        log: Callable[[str], None] | None = None,
+    ) -> tuple[dict[str, Any], tuple[dict[str, tuple[str, int]], list[dict[str, Any]]] | None, dict[str, Any]]:
+        """Prepare a partitioned commit (compute merges/retractions, write and
+        upload new chunks) WITHOUT writing to the DB yet.
+
+        Returns ``(fields, manifest_or_none, stats)``. When ``manifest_or_none``
+        is None, nothing changed and no manifest version bump is needed."""
         node = self.graph.nodes[name]
         column = node.partition_by or ""
         was = prev.get("partition_by") if self.is_partitioned(prev) else None
@@ -187,37 +196,76 @@ class NodeOutputsMixin:
         parts, files = self.store.manifest(name, key, version)
         base = Manifest(column, parts, files, version)
         unique_key = json.dumps(node.key) if node.key else None
+        log_fn = log if log is not None else (
+            (lambda text: self.store.append_log(run_id, text)) if run_id else None
+        )
         with Writer(self.project.state_dir / "artifacts" / name, lambda p: self._rel(str(p)) or "", self._local_file) as w:
             done = commit(
                 base, staged, w, full_refresh=full_refresh, unique=node.key or None, on_duplicate=node.on_duplicate,
                 # The stored output was checked against this key when it was written.
                 verified=bool(version) and (prev or {}).get("unique_key") == unique_key,
                 merge=node.merge,
-                log=lambda text: self.store.append_log(run_id, text),
+                retract=retract,
+                log=log_fn,
             )
             if done is None:  # identical rows, or none: the output stays as it is
-                self.store.append_log(run_id, "exuvia: no partition changed\n")
-                return {
-                    "artifact_id": base.logical_id, "artifact_path": None, "kind": "table", "rows": base.rows,
-                    "schema": (prev or {}).get("schema") if version else [], "version": version or 0,
-                    "partition_by": column, "unique_key": unique_key,
-                }
+                if log_fn:
+                    log_fn("exuvia: no partition changed\n")
+                return (
+                    {
+                        "artifact_id": base.logical_id, "artifact_path": None, "kind": "table", "rows": base.rows,
+                        "schema": (prev or {}).get("schema") if version else [], "version": version or 0,
+                        "partition_by": column, "unique_key": unique_key,
+                    },
+                    None,
+                    {"retracted_rows": 0, "changed_partitions": [], "removed_partitions": [], "changed": False},
+                )
             m = done.manifest
             for rel in done.written:
                 self._upload(rel)
             changed = sort_values(v for v in set(m.partitions) | set(parts) if m.partitions.get(v) != parts.get(v))
             shown = ", ".join(changed[:5]) + (f" and {len(changed) - 5} more" if len(changed) > 5 else "")
-            self.store.append_log(
-                run_id, f"exuvia: {len(changed)} partition(s) written ({shown}); {len(m.files)} file(s), {m.rows} rows\n"
-            )
+            if log_fn:
+                log_fn(
+                    f"exuvia: {len(changed)} partition(s) written ({shown}); {len(m.files)} file(s), {m.rows} rows\n"
+                )
+            schema = w.schema([f["file"] for f in m.files]) or ((prev or {}).get("schema") if version else []) or []
             fields = {
                 "artifact_id": m.logical_id, "artifact_path": None, "kind": "table", "rows": m.rows,
-                "schema": w.schema([f["file"] for f in m.files]), "partition_by": column, "unique_key": unique_key,
+                "schema": schema, "partition_by": column, "unique_key": unique_key,
             }
-        fields["version"] = self.store.record_manifest(
-            name, key, (m.partitions, m.files), run_id,
-            **{k: v for k, v in fields.items() if k != "version"}, finished_at=time.time(),
+        stats = {
+            "retracted_rows": done.retracted_rows,
+            "changed_partitions": list(done.changed_partitions),
+            "removed_partitions": list(done.removed_partitions),
+            "changed": True,
+        }
+        return fields, (m.partitions, m.files), stats
+
+    def _commit_partitions(
+        self,
+        run_id: str,
+        name: str,
+        key: str,
+        prev: dict[str, Any] | None,
+        staged: str | None,
+        full_refresh: bool,
+        *,
+        retract: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Commit the rows a partitioned node's run returned (the Parquet file
+        ``staged``; None for none) on top of its current output ``prev``:
+        write the changed partitions' chunks, compact, upload, and record the
+        new version with the run. Returns the run's output fields. Raises
+        PartitionError for rows that can't be committed. Blocking."""
+        fields, manifest, _ = self._prepare_partitions(
+            run_id, name, key, prev, staged, full_refresh, retract=retract
         )
+        if manifest is not None:
+            fields["version"] = self.store.record_manifest(
+                name, key, manifest, run_id,
+                **{k: v for k, v in fields.items() if k != "version"}, finished_at=time.time(),
+            )
         return fields
 
     def _manifest_s3_key(self, rel: str) -> str | None:
@@ -735,9 +783,15 @@ class NodeOutputsMixin:
     def _output_run(self, name: str, params: dict[str, Any] | None, run_id: str | None) -> dict[str, Any] | None:
         """The successful run whose output is ``name``'s current one for a
         parameter set, or the run ``run_id`` when it is a success of ``name``."""
+        from .retention import OutputExpiredError
+
         if run_id:
             ls = self.store.run(run_id)
-            return ls if ls is not None and ls["node"] == name and ls["status"] == "success" else None
+            if ls is None or ls["node"] != name or ls["status"] != "success":
+                return None
+            if ls.get("expired_at") is not None:
+                raise OutputExpiredError(f"output for {name} (run {run_id}) has expired")
+            return ls
         if name in self.graph.nodes:
             return self.store.last_success(
                 name, self.node_params(name, self.resolve_params(params))[1], include_log=False
@@ -1030,8 +1084,13 @@ class NodeOutputsMixin:
         ``json`` or ``multi``), fetched from the remote artifact store first
         when this process does not have it. With ``part``, that part of an
         output with several (kind ``table`` or ``json``). None when no
-        successful run produced it. Blocking: call it off the event loop."""
+        successful run produced it. Raises OutputExpiredError when all runs
+        referencing ``artifact_id`` have expired. Blocking: call it off the event loop."""
+        from .retention import OutputExpiredError
+
         run = self.store.run_with_artifact(node, artifact_id)
+        if run is not None and run.get("expired_at") is not None:
+            raise OutputExpiredError(f"output {artifact_id} of {node} (run {run['id']}) has expired")
         if run is not None and part is not None:
             return self.part_file(run, part)
         if run is None or self.is_partitioned(run):
@@ -1119,6 +1178,7 @@ class NodeOutputsMixin:
         scope: str = "project",
         post_id: str | None = None,
         spatial: bool = False,
+        include_history: bool = True,
     ) -> tuple[Any, tuple[Any, ...], dict[str, Any] | None]:
         """A fresh cursor on a bounded, reused locked DuckDB database for
         this exact project, view scope, parameters and output versions."""
@@ -1127,13 +1187,16 @@ class NodeOutputsMixin:
         pid = self.project.root.name
         only_key = tuple(sorted(only)) if only is not None else None
         params_key = json.dumps(resolved, sort_keys=True, default=str)
-        pool_key = ("ws", pid, id(self), scope, only_key, params_key, post_id, s3_cfg is not None, spatial)
+        pool_key = (
+            "ws", pid, id(self), scope, only_key, params_key, post_id, s3_cfg is not None, spatial, include_history
+        )
         stamp = (id(self), self.bus.version, direct_read_enabled())
         creds_fp = s3_cfg["fingerprint"] if s3_cfg is not None else None
 
         def build() -> tuple[Any, str]:
             con = outputs.outputs_db(
-                self, resolved, only=only, pinned=pinned, until=until, s3_cfg=s3_cfg, spatial=spatial
+                self, resolved, only=only, pinned=pinned, until=until, s3_cfg=s3_cfg, spatial=spatial,
+                include_history=include_history,
             )
             return con, ""
 
@@ -1141,7 +1204,9 @@ class NodeOutputsMixin:
             pool_key,
             stamp=stamp,
             creds_fp=creds_fp,
-            fingerprint_fn=lambda: outputs.outputs_fingerprint(self, resolved, only=only, pinned=pinned, until=until),
+            fingerprint_fn=lambda: outputs.outputs_fingerprint(
+                self, resolved, only=only, pinned=pinned, until=until, include_history=include_history
+            ),
             build_fn=build,
             projects=frozenset({pid}),
         )
@@ -1161,11 +1226,13 @@ class NodeOutputsMixin:
         until: float | None = None,
         scope: str = "project",
         post_id: str | None = None,
+        include_history: bool = True,
     ) -> dict[str, Any]:
         spatial = outputs.sql_needs_spatial(sql)
         for attempt in range(2):
             cur, pool_key, s3_cfg = self._pooled_cursor(
-                params, only=only, pinned=pinned, until=until, scope=scope, post_id=post_id, spatial=spatial
+                params, only=only, pinned=pinned, until=until, scope=scope, post_id=post_id, spatial=spatial,
+                include_history=include_history,
             )
             try:
                 cur.execute("begin transaction read only")
@@ -1193,11 +1260,13 @@ class NodeOutputsMixin:
         until: float | None = None,
         scope: str = "project",
         post_id: str | None = None,
+        include_history: bool = True,
     ) -> ArrowStream:
         spatial = outputs.sql_needs_spatial(sql)
         for attempt in range(2):
             cur, pool_key, s3_cfg = self._pooled_cursor(
-                params, only=only, pinned=pinned, until=until, scope=scope, post_id=post_id, spatial=spatial
+                params, only=only, pinned=pinned, until=until, scope=scope, post_id=post_id, spatial=spatial,
+                include_history=include_history,
             )
             try:
                 cur.execute("begin transaction read only")
@@ -1255,14 +1324,40 @@ class NodeOutputsMixin:
         if node not in self._view_reads(view):
             raise PermissionError(f"view {view} does not read {node} (add it to reads in view.json)")
 
-    def view_query(self, view: str, sql: str, limit: int = 500, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    def view_query(
+        self,
+        view: str,
+        sql: str,
+        limit: int = 500,
+        params: dict[str, Any] | None = None,
+        *,
+        only_reads: list[str] | None = None,
+        include_history: bool = True,
+    ) -> dict[str, Any]:
         """``query`` for a view: only the nodes in its ``reads`` exist."""
-        return self._run_pooled_json(sql, limit, 0, False, None, params, only=self._view_reads(view), scope="view")
+        reads = self._view_reads(view) if only_reads is None else list(only_reads)
+        return self._run_pooled_json(
+            sql, limit, 0, False, None, params, only=reads,
+            scope="view" if include_history else "app_view",
+            include_history=include_history,
+        )
 
     def view_query_arrow(
-        self, view: str, sql: str, limit: int | None = None, params: dict[str, Any] | None = None
+        self,
+        view: str,
+        sql: str,
+        limit: int | None = None,
+        params: dict[str, Any] | None = None,
+        *,
+        only_reads: list[str] | None = None,
+        include_history: bool = True,
     ) -> ArrowStream:
-        return self._run_pooled_arrow(sql, limit, 0, None, params, only=self._view_reads(view), scope="view")
+        reads = self._view_reads(view) if only_reads is None else list(only_reads)
+        return self._run_pooled_arrow(
+            sql, limit, 0, None, params, only=reads,
+            scope="view" if include_history else "app_view",
+            include_history=include_history,
+        )
 
     def post_query(self, post_id: str, sql: str, limit: int = 500) -> dict[str, Any]:
         """``view_query`` for a timeline post's view: the nodes it reads, each

@@ -765,3 +765,35 @@ Keys are managed by a signed-in person (not with an agent token or a share
 link) or the operator. They live beside the groups (the hub's
 `.exuvia/hub.db`, or the shared `EXUVIA_DB`) and a hub export carries them.
 For a browser app on another origin, add it to `EXUVIA_CORS_ORIGINS`.
+
+## App-scoped reader access
+
+When a published app view should be shared with readers who should not open
+the project workbench, inspect code, or read unrelated outputs, the project
+owner can grant **app-only reader access** from **Share → App-only readers**
+(or `/api/projects/{project}/apps/{view}/access*`):
+
+- **Explicit output approval.** The owner selects which of the view's
+  declared `reads` (and `docs`) are approved for app-only readers. Any
+  unapproved input is blocked on the server and flagged in the Share dialog.
+- **Minimal narrowed surface.** App-scoped readers open the app directly
+  (`role: "app_reader"`), never mount the workbench, cannot view project
+  code, node lists, secrets, or `<node>__runs` history tables, and cannot
+  trigger runs or project sharing.
+- **User and group grants.** Grants can target individual hub users or
+  groups (subject to the same broadening checks as project shares) and are
+  revoked immediately when removed or when a group is deleted.
+
+## Scoped data publishers and external citation policy
+
+- **Scoped data publishers.** Owners can grant per-push-node write tokens
+  (`exp_...`) or user grants from **Share → Data publishers**
+  (`/api/projects/{project}/publishers`) without making the caller a full
+  project editor (see [Push nodes](push-nodes.md#scoped-data-publishers)).
+- **External citation allowlist.** Views are isolated from outbound
+  navigation by default. Set `EXUVIA_EXTERNAL_LINK_DOMAINS` on the hub
+  (comma-separated exact hosts, `*.example.com`, or `*`; closed by default)
+  to define the ceiling of HTTPS domains that project owners may approve
+  under **Settings → External citations** (see
+  [Approved external citations](views.md#approved-external-citations)).
+

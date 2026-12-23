@@ -69,6 +69,9 @@ TABLES = {
     authorized_by text,     -- delegated schedule: the user who authorized it, by name (delegation.py)
     authorized_by_user text, -- delegated schedule: the authorizing user's stable hub id (users.py)
     restricted_to_user text, -- private delegated output policy (#588): stable hub id of the only non-admin user who may view this run's output
+    receipt text,           -- json run receipt (submitted_by, submitted_at, counts; #740/#741)
+    expired_at double precision, -- when superseded output payload was expired (#742); null while retained
+    expired_by text,        -- who expired this run's output payload (#742)
     primary key (project, id)
 )""",
     "schedules": """create table if not exists schedules (
@@ -250,6 +253,55 @@ TABLES = {
     view text,                    -- json: the view it shows, pinned (timeline.snapshot_view), or null
     primary key (project, id)
 )""",
+    "push_batches": """create table if not exists push_batches (
+    project text not null default '',
+    id text not null,
+    idempotency_key text,
+    nodes text not null,          -- json list of target push node names
+    params text not null,         -- json {name: value}
+    params_key text not null default '',
+    note text,
+    status text not null,         -- staging | committed | aborted
+    created_at double precision not null,
+    created_by text,
+    created_by_user text,
+    committed_at double precision,
+    staged text not null,         -- json {node: {path, fmt, rows, schema, retract, ...}}
+    result text,                  -- json committed response for idempotent retries
+    primary key (project, id)
+)""",
+    "retention_audits": """create table if not exists retention_audits (
+    project text not null default '',
+    id text not null,
+    applied_at double precision not null,
+    applied_by text,
+    applied_by_user text,
+    scope_node text,              -- null for whole project, or a node name
+    policy text not null,         -- json policy applied
+    expired_runs integer not null default 0,
+    reclaimed_local integer not null default 0,
+    reclaimed_remote integer not null default 0,
+    reclaimed_bytes integer not null default 0,
+    retained_summary text not null, -- json summary of retained references (no expired payload)
+    errors text,                  -- json list of non-fatal reclamation errors
+    primary key (project, id)
+)""",
+    "source_files": """create table if not exists source_files (
+    project text not null default '',
+    id text not null,             -- opaque versioned reference: exf_<hex>
+    run_id text not null,
+    node text not null,
+    params_key text not null default '',
+    source_key text,              -- optional logical key/label (e.g. report-42)
+    filename text not null,
+    media_type text not null,
+    size integer not null,
+    sha256 text not null,
+    rel_path text not null,       -- project-relative path under .exuvia/artifacts/<node>/files/
+    created_at double precision not null,
+    expired_at double precision,
+    primary key (project, id)
+)""",
 }
 
 INDEXES = (
@@ -268,6 +320,10 @@ INDEXES = (
     # Covers the per-node counts every GET /project and timeline page make
     # (latest_posts, post_counts), so they read the index alone.
     "create index if not exists posts_trigger on posts(project, node, trigger, created_at)",
+    "create index if not exists push_batches_idempotency on push_batches(project, idempotency_key)",
+    "create index if not exists retention_audits_time on retention_audits(project, applied_at)",
+    "create index if not exists source_files_run on source_files(project, run_id)",
+    "create index if not exists source_files_node_key on source_files(project, node, source_key)",
 )
 
 # Columns each table had before scopes existed, in order (for the rebuild).
@@ -297,7 +353,8 @@ TITLE_CHARS = 80
 RUN_COLS = (
     "id,node,batch_id,trigger,status,queued_at,started_at,finished_at,"
     "artifact_id,kind,rows,error,params,params_key,started_by,started_by_user,"
-    "authorized_by,authorized_by_user,restricted_to_user,version,partition_by,unique_key,emails,cascade_from"
+    "authorized_by,authorized_by_user,restricted_to_user,version,partition_by,unique_key,emails,cascade_from,"
+    "receipt,expired_at,expired_by"
 )
 
 # Every runs column except ``project`` and ``log``: for status, output views and
@@ -306,7 +363,8 @@ RUN_NO_LOG_COLS = (
     "id,node,batch_id,trigger,status,queued_at,started_at,finished_at,"
     "code_hash,inputs,artifact_id,artifact_path,kind,rows,schema,error,"
     "params,params_key,started_by,started_by_user,authorized_by,authorized_by_user,"
-    "restricted_to_user,version,partition_by,unique_key,logic_hash,emails,cascade_from"
+    "restricted_to_user,version,partition_by,unique_key,logic_hash,emails,cascade_from,"
+    "receipt,expired_at,expired_by"
 )
 
 _LAST_RUN_COLS = (
@@ -541,10 +599,26 @@ def _env_vars_add_locked(db: Database) -> None:
         db.query("alter table env_vars add column locked integer not null default 0")
 
 
+def _add_push_batches_retention_and_files(db: Database) -> None:
+    """Step 12: atomic push batches (#743), run receipts (#740/#741),
+    output retention/expiration (#742), and versioned source files (#737)."""
+    cols = db.columns("runs")
+    for col, kind in (("receipt", "text"), ("expired_at", "double precision"), ("expired_by", "text")):
+        if cols and col not in cols:
+            db.query(f"alter table runs add column {col} {kind}")
+    db.query(TABLES["push_batches"])
+    db.query("create index if not exists push_batches_idempotency on push_batches(project, idempotency_key)")
+    db.query(TABLES["retention_audits"])
+    db.query("create index if not exists retention_audits_time on retention_audits(project, applied_at)")
+    db.query(TABLES["source_files"])
+    db.query("create index if not exists source_files_run on source_files(project, run_id)")
+    db.query("create index if not exists source_files_node_key on source_files(project, node, source_key)")
+
+
 STEPS: tuple[Migration, ...] = (
     _baseline, _add_posts, _runs_add_emails, _add_indexes, _runs_add_cascade_from, _add_state_and_publishing,
     _agent_sessions_add_seen, _stored_artifacts_metadata, _add_schedule_authorizations, _runs_add_restricted_to_user,
-    _env_vars_add_locked,
+    _env_vars_add_locked, _add_push_batches_retention_and_files,
 )
 
 
@@ -661,7 +735,7 @@ class Store:
     def update_run(self, run_id: str, **fields: Any) -> None:
         if not fields:
             return
-        for k in ("inputs", "schema"):
+        for k in ("inputs", "schema", "receipt"):
             if k in fields and not isinstance(fields[k], str) and fields[k] is not None:
                 fields[k] = json.dumps(fields[k])
         cols = ", ".join(f"{k}=?" for k in fields)
@@ -729,10 +803,11 @@ class Store:
         return out
 
     def run_with_artifact(self, node: str, artifact_id: str) -> dict[str, Any] | None:
-        """The latest successful run of ``node`` whose output is ``artifact_id``."""
+        """The latest successful run of ``node`` whose output is ``artifact_id``,
+        preferring a non-expired run when an active run shares the same content."""
         rows = self._q(
             "select * from runs where project=? and node=? and artifact_id=? and status='success' "
-            "order by finished_at desc limit 1",
+            "order by case when expired_at is null then 0 else 1 end asc, finished_at desc limit 1",
             (self.scope, node, artifact_id),
         )
         return _row(rows[0]) if rows else None
@@ -840,7 +915,7 @@ class Store:
         cut, args = ("and finished_at <= ?", (until,)) if until is not None else ("", ())
         rows = self._q(
             "select * from (select runs.*, row_number() over (partition by params_key order by finished_at desc) rn "
-            f"from runs where project=? and node=? and status='success' {cut}) latest where rn=1 "
+            f"from runs where project=? and node=? and status='success' and expired_at is null {cut}) latest where rn=1 "
             "order by finished_at desc limit ?",
             (self.scope, node, *args, limit),
         )
@@ -1110,66 +1185,295 @@ class Store:
         )
         return [{"file": r["file"], "partitions": json.loads(r["partitions"]), "rows": int(r["rows"])} for r in rows]
 
+    def _write_manifest_in_tx(self, node: str, params_key: str, new: Manifest, run_id: str, **run: Any) -> int:
+        """Write a new partitioned manifest version and mark ``run_id`` successful
+        inside an already-open transaction."""
+        new_parts, new_files = new
+        key = (self.scope, node, params_key)
+        (row,) = self._q(
+            "select max(v) as v from (select max(coalesce(until, since)) as v from output_partitions "
+            "where project=? and node=? and params_key=? union all select max(coalesce(until, since)) "
+            "from output_files where project=? and node=? and params_key=?) t",
+            (*key, *key),
+        )
+        version = int(row["v"] or 0) + 1
+        open_parts = {
+            r["value"]: r["digest"]
+            for r in self._q(
+                "select value, digest from output_partitions where project=? and node=? and params_key=? "
+                "and until is null",
+                key,
+            )
+        }
+        open_files = {
+            r["file"]
+            for r in self._q(
+                "select file from output_files where project=? and node=? and params_key=? and until is null", key
+            )
+        }
+        for value, digest in open_parts.items():
+            if (new_parts.get(value) or (None,))[0] != digest:
+                self._q(
+                    "update output_partitions set until=? where project=? and node=? and params_key=? "
+                    "and value=? and until is null",
+                    (version, *key, value),
+                )
+        for value, (digest, rows) in new_parts.items():
+            if open_parts.get(value) != digest:
+                self._q(
+                    "insert into output_partitions (project, node, params_key, value, digest, rows, since) "
+                    "values (?,?,?,?,?,?,?)",
+                    (*key, value, digest, rows, version),
+                )
+        kept = {f["file"] for f in new_files}
+        for file in open_files - kept:
+            self._q(
+                "update output_files set until=? where project=? and node=? and params_key=? "
+                "and file=? and until is null",
+                (version, *key, file),
+            )
+        for f in new_files:
+            if f["file"] not in open_files:
+                self._q(
+                    "insert into output_files (project, node, params_key, file, partitions, rows, since) "
+                    "values (?,?,?,?,?,?,?)",
+                    (*key, f["file"], json.dumps(f["partitions"]), f["rows"], version),
+                )
+        self.update_run(run_id, status="success", version=version, **run)
+        return version
+
     def record_manifest(self, node: str, params_key: str, new: Manifest, run_id: str, **run: Any) -> int:
         """Record ``new`` as the next version of a partitioned output (what
         differs from the current version: partitions and files it no longer
         has are closed, new ones added) and mark run ``run_id`` successful
         with it (and ``run``'s other fields), in one transaction: a version
         exists only with its run. Returns the version."""
-        new_parts, new_files = new
-        key = (self.scope, node, params_key)
         with self.db.transaction():
-            (row,) = self._q(
-                "select max(v) as v from (select max(coalesce(until, since)) as v from output_partitions "
-                "where project=? and node=? and params_key=? union all select max(coalesce(until, since)) "
-                "from output_files where project=? and node=? and params_key=?) t",
-                (*key, *key),
-            )
-            version = int(row["v"] or 0) + 1
-            open_parts = {
-                r["value"]: r["digest"]
-                for r in self._q(
-                    "select value, digest from output_partitions where project=? and node=? and params_key=? "
-                    "and until is null",
-                    key,
-                )
-            }
-            open_files = {
-                r["file"]
-                for r in self._q(
-                    "select file from output_files where project=? and node=? and params_key=? and until is null", key
-                )
-            }
-            for value, digest in open_parts.items():
-                if (new_parts.get(value) or (None,))[0] != digest:
-                    self._q(
-                        "update output_partitions set until=? where project=? and node=? and params_key=? "
-                        "and value=? and until is null",
-                        (version, *key, value),
-                    )
-            for value, (digest, rows) in new_parts.items():
-                if open_parts.get(value) != digest:
-                    self._q(
-                        "insert into output_partitions (project, node, params_key, value, digest, rows, since) "
-                        "values (?,?,?,?,?,?,?)",
-                        (*key, value, digest, rows, version),
-                    )
-            kept = {f["file"] for f in new_files}
-            for file in open_files - kept:
+            return self._write_manifest_in_tx(node, params_key, new, run_id, **run)
+
+    # -- atomic push batches (#743) ------------------------------------------
+    def create_push_batch(
+        self,
+        nodes: list[str],
+        params: dict[str, Any],
+        params_key: str,
+        *,
+        note: str | None = None,
+        idempotency_key: str | None = None,
+        created_by: str | None = None,
+        created_by_user: str | None = None,
+    ) -> dict[str, Any]:
+        bid = uuid.uuid4().hex[:12]
+        now = time.time()
+        self._q(
+            "insert into push_batches (project, id, idempotency_key, nodes, params, params_key, note, status, "
+            "created_at, created_by, created_by_user, committed_at, staged, result) "
+            "values (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                self.scope, bid, idempotency_key, json.dumps(list(nodes)),
+                json.dumps(params or {}, sort_keys=True), params_key, note, "staging",
+                now, created_by, created_by_user, None, "{}", None,
+            ),
+        )
+        out = self.push_batch(bid)
+        assert out is not None
+        return out
+
+    def push_batch(self, batch_id: str) -> dict[str, Any] | None:
+        rows = self._q("select * from push_batches where project=? and id=?", (self.scope, batch_id))
+        return _push_batch(rows[0]) if rows else None
+
+    def push_batch_by_idempotency(self, key: str) -> dict[str, Any] | None:
+        if not key:
+            return None
+        rows = self._q(
+            "select * from push_batches where project=? and idempotency_key=? order by created_at desc limit 1",
+            (self.scope, key),
+        )
+        return _push_batch(rows[0]) if rows else None
+
+    def update_push_batch(self, batch_id: str, **fields: Any) -> None:
+        if not fields:
+            return
+        for k in ("nodes", "params", "staged", "result"):
+            if k in fields and not isinstance(fields[k], str) and fields[k] is not None:
+                fields[k] = json.dumps(fields[k])
+        cols = ", ".join(f"{k}=?" for k in fields)
+        self._q(f"update push_batches set {cols} where project=? and id=?", (*fields.values(), self.scope, batch_id))
+
+    def commit_push_batch(
+        self,
+        batch_id: str,
+        entries: list[dict[str, Any]],
+        *,
+        committed_at: float,
+    ) -> dict[str, dict[str, Any]]:
+        """Atomically record every target node's run (and partitioned manifest
+        where applicable) inside ONE database transaction, then mark the batch
+        ``committed``. Returns ``{node: run_dict}``."""
+        with self.db.transaction():
+            # Re-verify batch is still staging inside the transaction.
+            rows = self._q("select status from push_batches where project=? and id=?", (self.scope, batch_id))
+            if not rows:
+                raise KeyError(f"no push batch {batch_id}")
+            if rows[0]["status"] != "staging":
+                raise RuntimeError(f"push batch {batch_id} is {rows[0]['status']}, not staging")
+            for entry in entries:
+                run_id = entry["run_id"]
+                node = entry["node"]
+                params_key = entry["params_key"]
+                own_params = entry["params"]
+                started_by = entry.get("started_by")
+                started_by_user = entry.get("started_by_user")
+                log_text = entry.get("log", "")
+                fields = dict(entry["fields"])
+                manifest = entry.get("manifest")  # (parts, files) or None
                 self._q(
-                    "update output_files set until=? where project=? and node=? and params_key=? "
-                    "and file=? and until is null",
-                    (version, *key, file),
+                    "insert into runs (project, id, node, batch_id, trigger, status, queued_at, started_at, "
+                    "finished_at, code_hash, logic_hash, inputs, params, params_key, started_by, started_by_user, log) "
+                    "values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        self.scope, run_id, node, batch_id, "push", "running",
+                        committed_at, committed_at, committed_at,
+                        entry.get("code_hash"), entry.get("logic_hash"), "{}",
+                        json.dumps(own_params or {}, sort_keys=True), params_key,
+                        started_by, started_by_user, log_text,
+                    ),
                 )
-            for f in new_files:
-                if f["file"] not in open_files:
-                    self._q(
-                        "insert into output_files (project, node, params_key, file, partitions, rows, since) "
-                        "values (?,?,?,?,?,?,?)",
-                        (*key, f["file"], json.dumps(f["partitions"]), f["rows"], version),
+                if manifest is not None:
+                    version = self._write_manifest_in_tx(
+                        node, params_key, manifest, run_id,
+                        **{k: v for k, v in fields.items() if k != "version"},
+                        finished_at=committed_at,
                     )
-            self.update_run(run_id, status="success", version=version, **run)
-        return version
+                    fields["version"] = version
+                else:
+                    self.update_run(run_id, status="success", finished_at=committed_at, **fields)
+                for sf in entry.get("source_files") or ():
+                    self._insert_source_file_in_tx(sf)
+            self._q(
+                "update push_batches set status='committed', committed_at=? where project=? and id=?",
+                (committed_at, self.scope, batch_id),
+            )
+        out: dict[str, dict[str, Any]] = {}
+        for entry in entries:
+            r = self.run(entry["run_id"])
+            if r is not None:
+                out[entry["node"]] = r
+        return out
+
+    # -- retention audits (#742) ---------------------------------------------
+    def record_retention_audit(
+        self,
+        *,
+        applied_by: str | None,
+        applied_by_user: str | None,
+        scope_node: str | None,
+        policy: dict[str, Any],
+        expired_runs: int,
+        reclaimed_local: int,
+        reclaimed_remote: int,
+        reclaimed_bytes: int,
+        retained_summary: dict[str, Any],
+        errors: list[str] | None = None,
+        applied_at: float | None = None,
+    ) -> dict[str, Any]:
+        aid = uuid.uuid4().hex[:12]
+        when = time.time() if applied_at is None else applied_at
+        self._q(
+            "insert into retention_audits (project, id, applied_at, applied_by, applied_by_user, scope_node, "
+            "policy, expired_runs, reclaimed_local, reclaimed_remote, reclaimed_bytes, retained_summary, errors) "
+            "values (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                self.scope, aid, when, applied_by, applied_by_user, scope_node,
+                json.dumps(policy, sort_keys=True), int(expired_runs), int(reclaimed_local),
+                int(reclaimed_remote), int(reclaimed_bytes), json.dumps(retained_summary, sort_keys=True),
+                json.dumps(errors or []),
+            ),
+        )
+        return self.retention_audits(limit=1)[0]
+
+    def retention_audits(self, limit: int = 50) -> list[dict[str, Any]]:
+        rows = self._q(
+            "select * from retention_audits where project=? order by applied_at desc limit ?",
+            (self.scope, limit),
+        )
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            d = dict(r)
+            d.pop("project", None)
+            for k in ("policy", "retained_summary", "errors"):
+                if isinstance(d.get(k), str):
+                    d[k] = json.loads(d[k])
+            out.append(d)
+        return out
+
+    # -- versioned source files (#737) ---------------------------------------
+    def _insert_source_file_in_tx(self, sf: dict[str, Any]) -> None:
+        self._q(
+            "insert into source_files (project, id, run_id, node, params_key, source_key, "
+            "filename, media_type, size, sha256, rel_path, created_at, expired_at) "
+            "values (?,?,?,?,?,?,?,?,?,?,?,?,?) "
+            "on conflict(project, id) do nothing",
+            (
+                self.scope, sf["id"], sf["run_id"], sf["node"], sf.get("params_key") or "",
+                sf.get("source_key"), sf["filename"], sf["media_type"], int(sf["size"]),
+                sf["sha256"], sf["rel_path"], float(sf.get("created_at") or time.time()), None,
+            ),
+        )
+
+    def add_source_files(self, files: list[dict[str, Any]]) -> None:
+        if not files:
+            return
+        with self.db.transaction():
+            for sf in files:
+                self._insert_source_file_in_tx(sf)
+
+    def source_file(self, file_id: str) -> dict[str, Any] | None:
+        rows = self._q("select * from source_files where project=? and id=?", (self.scope, file_id))
+        if not rows:
+            return None
+        d = dict(rows[0])
+        d.pop("project", None)
+        return d
+
+    def source_files_for_run(self, run_id: str) -> list[dict[str, Any]]:
+        rows = self._q(
+            "select * from source_files where project=? and run_id=? order by created_at asc, id asc",
+            (self.scope, run_id),
+        )
+        out = []
+        for r in rows:
+            d = dict(r)
+            d.pop("project", None)
+            out.append(d)
+        return out
+
+    def rebind_source_files(self, file_ids: list[str], node: str, run_id: str, params_key: str) -> list[str]:
+        """Bind staged/existing source files belonging to ``node`` to ``run_id``."""
+        bound: list[str] = []
+        if not file_ids:
+            return bound
+        with self.db.transaction():
+            for fid in file_ids:
+                rows = self._q(
+                    "select id, node from source_files where project=? and id=? and expired_at is null",
+                    (self.scope, fid),
+                )
+                if not rows:
+                    raise KeyError(f"source file {fid} not found")
+                if rows[0]["node"] != node:
+                    raise ValueError(f"source file {fid} belongs to node {rows[0]['node']}, not {node}")
+                self._q(
+                    "update source_files set run_id=?, params_key=? where project=? and id=?",
+                    (run_id, params_key, self.scope, fid),
+                )
+                bound.append(fid)
+        return bound
+
+    def source_file_paths(self, *, active_only: bool = True) -> set[str]:
+        where = "project=? and expired_at is null" if active_only else "project=?"
+        return {r["rel_path"] for r in self._q(f"select distinct rel_path from source_files where {where}", (self.scope,))}
 
     def chunk(self, node: str, name: str) -> str | None:
         """The recorded path of chunk ``name`` (``<sha>.parquet``) of
@@ -1828,7 +2132,16 @@ def _dump(obj: Any) -> Any:
 def _row(r: dict[str, Any]) -> dict[str, Any]:
     d = dict(r)
     d.pop("project", None)
-    for k in ("inputs", "schema", "params", "emails", "cascade_from"):
+    for k in ("inputs", "schema", "params", "emails", "cascade_from", "receipt"):
+        if d.get(k):
+            d[k] = json.loads(d[k])
+    return d
+
+
+def _push_batch(r: dict[str, Any]) -> dict[str, Any]:
+    d = dict(r)
+    d.pop("project", None)
+    for k in ("nodes", "params", "staged", "result"):
         if d.get(k):
             d[k] = json.loads(d[k])
     return d
