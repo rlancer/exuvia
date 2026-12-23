@@ -688,7 +688,7 @@ fn bundle_view_json(
     let define = define.unwrap_or_default();
     let input_spec = format!("{VIEW_PREFIX}{entry}");
 
-    let out = py.allow_threads(move || {
+    let out = py.detach(move || {
         run_bundle(
             input_spec,
             files,
@@ -726,7 +726,7 @@ fn bundle_npm_package_json(
     let define = define.unwrap_or_default();
     let input_spec = format!("{NPM_PREFIX}{entry_id}");
 
-    let out = py.allow_threads(move || {
+    let out = py.detach(move || {
         run_bundle(
             input_spec,
             HashMap::new(),
