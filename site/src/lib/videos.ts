@@ -32,10 +32,10 @@ export type Video = {
 
 export const VIDEOS = {
   "exuvia-overview": {
-    id: "vPdba9qX-E0",
-    title: "exuvia: the AI data app development platform",
-    length: "2:29",
-    summary: "One graph of Python and SQL nodes, Parquet outputs for every run, React views served as apps, and AI agents working directly in the graph.",
+    id: "IqUeOYIP2Zg",
+    title: "Build and ship data apps with AI",
+    length: "1:57",
+    summary: "One number in a live app, traced back through its graph to the Python and SQL files behind it. Then an agent adds to it, each run is kept, and it ships.",
   },
   "getting-started": {
     id: "1pMPWj2TL2Y",
