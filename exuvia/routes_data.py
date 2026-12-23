@@ -29,6 +29,7 @@ from .http_util import (
     partition_range, query_params, resolve_params,
 )
 from .outputs import json_limit, say_truncated
+from .retention import OutputExpiredError
 from .routes_base import Ctx, _need
 from .workspace import Workspace
 
@@ -100,6 +101,8 @@ def _export_output(
             None if fmt == "zip"
             else ws.preview_arrow(name, params=params, run_id=run_id, part=part, partitions=partitions)
         )
+    except OutputExpiredError as e:
+        raise HTTPException(410, str(e)) from e
     except PermissionError as e:
         raise HTTPException(403, str(e)) from e
     if stream is not None:
@@ -108,6 +111,8 @@ def _export_output(
         )
     try:
         out = ws.preview(name, limit=0, params=params, run_id=run_id, part=part, partitions=partitions)
+    except OutputExpiredError as e:
+        raise HTTPException(410, str(e)) from e
     except KeyError as e:
         raise HTTPException(404, str(e.args[0])) from e
     except PermissionError as e:
@@ -127,6 +132,8 @@ def _export_output(
         run = ws.store.run(out["run_id"]) if out.get("run_id") else None
         try:
             found = ws.artifact_file(name, run["artifact_id"]) if run and run.get("artifact_id") else None
+        except OutputExpiredError as e:
+            raise HTTPException(410, str(e)) from e
         except PermissionError as e:
             raise HTTPException(403, str(e)) from e
         if fmt == "zip" and found is not None:
@@ -182,6 +189,8 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
                 stream = ctx.ws.preview_arrow(
                     name, limit=limit, offset=offset, params=resolved, run_id=run_id, part=part, partitions=rng
                 )
+            except OutputExpiredError as e:
+                raise HTTPException(410, str(e)) from e
             except PermissionError as e:
                 raise HTTPException(403, str(e)) from e
             if stream is not None:
@@ -191,6 +200,8 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
                 stream = ctx.ws.preview_arrow(
                     name, limit=limit, offset=offset, params=resolved, run_id=run_id, part=part, partitions=rng
                 )
+            except OutputExpiredError as e:
+                raise HTTPException(410, str(e)) from e
             except PermissionError as e:
                 raise HTTPException(403, str(e)) from e
             if stream is not None:
@@ -203,6 +214,8 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
             res = ctx.ws.preview(
                 name, limit=rows, offset=offset, params=resolved, run_id=run_id, part=part, partitions=rng, raw=True
             )
+        except OutputExpiredError as e:
+            raise HTTPException(410, str(e)) from e
         except KeyError as e:
             raise HTTPException(404, str(e.args[0])) from e
         except PermissionError as e:
@@ -237,6 +250,8 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
         _need(ctx.ws, name)
         try:
             out = ctx.ws.table_stats(name, resolve_params(ctx.ws, query_params(params)), run_id, part)
+        except OutputExpiredError as e:
+            raise HTTPException(410, str(e)) from e
         except PermissionError as e:
             raise HTTPException(403, str(e)) from e
         if out is None:
@@ -256,6 +271,8 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
         _need(ctx.ws, name)
         try:
             out = ctx.ws.partitions_of(name, resolve_params(ctx.ws, query_params(params)), run_id)
+        except OutputExpiredError as e:
+            raise HTTPException(410, str(e)) from e
         except PermissionError as e:
             raise HTTPException(403, str(e)) from e
         if out is None:
@@ -303,6 +320,8 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
         kind = ARTIFACT_KINDS.get(ext)
         try:
             found = ctx.ws.artifact_file(node, artifact_id) if kind and artifact_id else None
+        except OutputExpiredError as e:
+            raise HTTPException(410, str(e)) from e
         except PermissionError as e:
             raise HTTPException(403, str(e)) from e
         if found is None or found[1] != kind:
@@ -323,6 +342,8 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
         kind = ARTIFACT_KINDS.get(ext)
         try:
             found = ctx.ws.artifact_file(node, artifact_id, part=part) if kind in ("table", "json") and part else None
+        except OutputExpiredError as e:
+            raise HTTPException(410, str(e)) from e
         except PermissionError as e:
             raise HTTPException(403, str(e)) from e
         if found is None or found[1] != kind:

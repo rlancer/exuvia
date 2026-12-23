@@ -89,6 +89,16 @@ def _footer(path: Path, size: int) -> dict[str, Any] | None:
     return out
 
 
+def drop_footer_cache(paths: list[str] | set[str]) -> None:
+    """Remove deleted artifact paths from the in-memory Parquet footer cache."""
+    if not paths:
+        return
+    drop = set(paths)
+    with _footers_lock:
+        for k in [k for k in _footers if k[0] in drop]:
+            _footers.pop(k, None)
+
+
 def _walk(path: Path, skip: set[str] | None = None) -> tuple[int, int, float]:
     """(bytes, files, newest modification time) under ``path``, not
     following links; entries named in ``skip`` and dot entries are left out
@@ -203,7 +213,9 @@ def _sum_optional(values: list[int | None]) -> tuple[int | None, bool, int]:
     return sum(known), unknown == 0, unknown
 
 
-def report(ws: "Workspace", *, show_uris: bool | None = None, can_verify: bool = True) -> dict[str, Any]:
+def report(
+    ws: "Workspace", *, show_uris: bool | None = None, can_verify: bool = True, can_manage_retention: bool = True
+) -> dict[str, Any]:
     """The Storage page's figures for ``ws``'s project (see the module).
     Separates durable remote S3 storage, upload status, local output cache,
     other local files, and in-memory caches without double counting.
@@ -743,6 +755,23 @@ def report(ws: "Workspace", *, show_uris: bool | None = None, can_verify: bool =
             "bytes": next((p["bytes"] for p in state if p["key"] == "exuvia.db"), None) if in_project else None,
             "rows": store.counts(),
         },
+        "retention": _retention_summary(ws, can_manage_retention),
+    }
+
+
+def _retention_summary(ws: "Workspace", can_manage: bool) -> dict[str, Any]:
+    from .retention import BACKUP_LIMITS_NOTE, policy_of
+
+    (exp_row,) = ws.store._q(
+        "select count(*) as n from runs where project=? and expired_at is not null",
+        (ws.store.scope,),
+    )
+    return {
+        "can_manage": can_manage,
+        "policy": policy_of(ws.project.config),
+        "expired_runs": int(exp_row["n"] or 0),
+        "audits": ws.store.retention_audits(limit=20),
+        "limits": BACKUP_LIMITS_NOTE,
     }
 
 

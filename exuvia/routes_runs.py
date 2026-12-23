@@ -92,6 +92,16 @@ class PushBatchCommitReq(BaseModel):
     wait: float | None = None
 
 
+class RetentionPolicyReq(BaseModel):
+    default: dict[str, Any] | None = None
+    nodes: dict[str, dict[str, Any] | None] = {}
+
+
+class RetentionRunReq(BaseModel):
+    node: str | None = None
+    policy: dict[str, Any] | None = None
+
+
 class BackfillReq(BaseModel):
     param: str
     values: list[Any] | None = None
@@ -611,6 +621,24 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         ``Workspace.schedule``)."""
         return ctx.ws.schedule()
 
+    def _can_manage_retention(request: Request, ctx: Ctx) -> bool:
+        from .sharing import at_least
+
+        ident = auth.current()
+        if ident is not None and ident.role == "admin":
+            return True
+        hub = getattr(request.app.state, "hub", None)
+        if hub is not None and getattr(hub, "sharing", None) is not None:
+            role = hub.sharing.current_role(ctx.ws.project_id or ctx.ws.project.root.name)
+            return at_least(role, "owner")
+        return True
+
+    def _require_retention_owner(request: Request, ctx: Ctx) -> None:
+        if not _can_manage_retention(request, ctx):
+            raise HTTPException(
+                403, "only the project owner or a hub administrator can manage or apply output retention"
+            )
+
     @r.get("/storage")
     def storage(request: Request, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         """What the project keeps on S3 and on disk: durable remote outputs,
@@ -624,7 +652,8 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         if hub is not None and getattr(hub, "sharing", None) is not None:
             role = hub.sharing.current_role(ctx.ws.project_id or ctx.ws.project.root.name)
             can_verify = at_least(role, "editor")
-        return report(ctx.ws, can_verify=can_verify)
+        can_manage_retention = _can_manage_retention(request, ctx)
+        return report(ctx.ws, can_verify=can_verify, can_manage_retention=can_manage_retention)
 
     @r.post("/storage/verify")
     def storage_verify(ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
@@ -634,6 +663,91 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         from .storage import verify_s3
 
         return verify_s3(ctx.ws)
+
+    @r.get("/storage/retention")
+    def storage_retention_get(request: Request, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Current output retention policy and recent audit records (#742)."""
+        from .retention import BACKUP_LIMITS_NOTE, policy_of
+
+        return {
+            "can_manage": _can_manage_retention(request, ctx),
+            "policy": policy_of(ctx.ws.project.config),
+            "audits": ctx.ws.store.retention_audits(limit=50),
+            "limits": BACKUP_LIMITS_NOTE,
+        }
+
+    @r.put("/storage/retention")
+    def storage_retention_put(
+        body: RetentionPolicyReq, request: Request, ctx: Ctx = Depends(get_ctx)
+    ) -> dict[str, Any]:
+        """Save the project's output retention policy in ``exuvia.json`` (#742).
+        Owner or hub administrator only."""
+        from .retention import BACKUP_LIMITS_NOTE, normalize_policy
+
+        _require_retention_owner(request, ctx)
+        try:
+            clean = normalize_policy({"default": body.default, "nodes": body.nodes})
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        def _set_retention(cfg: dict[str, Any]) -> None:
+            if clean["default"] is None and not clean["nodes"]:
+                cfg.pop("retention", None)
+            else:
+                cfg["retention"] = clean
+
+        with ctx.ws.editing():
+            ctx.ws.project.update_config(_set_retention)
+            ctx.ws.reload()
+        return {
+            "ok": True,
+            "policy": clean,
+            "audits": ctx.ws.store.retention_audits(limit=50),
+            "limits": BACKUP_LIMITS_NOTE,
+        }
+
+    @r.post("/storage/retention/preview")
+    def storage_retention_preview(
+        body: RetentionRunReq | None = None,
+        request: Request = None,  # type: ignore[assignment]
+        ctx: Ctx = Depends(get_ctx),
+    ) -> dict[str, Any]:
+        """Preview which superseded runs and artifacts a retention policy would
+        expire, and which references would remain protected and why (#742)."""
+        from .retention import preview_retention
+
+        _require_retention_owner(request, ctx)
+        req = body or RetentionRunReq()
+        try:
+            return preview_retention(ctx.ws, policy=req.policy, node=req.node)
+        except KeyError as e:
+            raise HTTPException(404, str(e.args[0])) from e
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @r.post("/storage/retention/apply")
+    async def storage_retention_apply(
+        body: RetentionRunReq | None = None,
+        request: Request = None,  # type: ignore[assignment]
+        ctx: Ctx = Depends(get_ctx),
+    ) -> dict[str, Any]:
+        """Apply output retention, expiring superseded outputs, reclaiming
+        unreferenced local and object-store artifacts, clearing caches, and
+        recording an audit entry without retaining expired payloads (#742)."""
+        from .retention import apply_retention
+
+        _require_retention_owner(request, ctx)
+        req = body or RetentionRunReq()
+        view_cache = getattr(request.app.state, "view_cache", None)
+        try:
+            return await asyncio.to_thread(
+                apply_retention, ctx.ws, policy=req.policy, node=req.node, view_cache=view_cache
+            )
+        except KeyError as e:
+            raise HTTPException(404, str(e.args[0])) from e
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        except RuntimeError as e:
+            raise HTTPException(409, str(e)) from e
 
     @r.post("/nodes/{name}/schedule")
     def schedule(name: str, body: ScheduleReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:

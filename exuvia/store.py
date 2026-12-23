@@ -803,10 +803,11 @@ class Store:
         return out
 
     def run_with_artifact(self, node: str, artifact_id: str) -> dict[str, Any] | None:
-        """The latest successful run of ``node`` whose output is ``artifact_id``."""
+        """The latest successful run of ``node`` whose output is ``artifact_id``,
+        preferring a non-expired run when an active run shares the same content."""
         rows = self._q(
             "select * from runs where project=? and node=? and artifact_id=? and status='success' "
-            "order by finished_at desc limit 1",
+            "order by case when expired_at is null then 0 else 1 end asc, finished_at desc limit 1",
             (self.scope, node, artifact_id),
         )
         return _row(rows[0]) if rows else None
@@ -914,7 +915,7 @@ class Store:
         cut, args = ("and finished_at <= ?", (until,)) if until is not None else ("", ())
         rows = self._q(
             "select * from (select runs.*, row_number() over (partition by params_key order by finished_at desc) rn "
-            f"from runs where project=? and node=? and status='success' {cut}) latest where rn=1 "
+            f"from runs where project=? and node=? and status='success' and expired_at is null {cut}) latest where rn=1 "
             "order by finished_at desc limit ?",
             (self.scope, node, *args, limit),
         )

@@ -783,9 +783,15 @@ class NodeOutputsMixin:
     def _output_run(self, name: str, params: dict[str, Any] | None, run_id: str | None) -> dict[str, Any] | None:
         """The successful run whose output is ``name``'s current one for a
         parameter set, or the run ``run_id`` when it is a success of ``name``."""
+        from .retention import OutputExpiredError
+
         if run_id:
             ls = self.store.run(run_id)
-            return ls if ls is not None and ls["node"] == name and ls["status"] == "success" else None
+            if ls is None or ls["node"] != name or ls["status"] != "success":
+                return None
+            if ls.get("expired_at") is not None:
+                raise OutputExpiredError(f"output for {name} (run {run_id}) has expired")
+            return ls
         if name in self.graph.nodes:
             return self.store.last_success(
                 name, self.node_params(name, self.resolve_params(params))[1], include_log=False
@@ -1078,8 +1084,13 @@ class NodeOutputsMixin:
         ``json`` or ``multi``), fetched from the remote artifact store first
         when this process does not have it. With ``part``, that part of an
         output with several (kind ``table`` or ``json``). None when no
-        successful run produced it. Blocking: call it off the event loop."""
+        successful run produced it. Raises OutputExpiredError when all runs
+        referencing ``artifact_id`` have expired. Blocking: call it off the event loop."""
+        from .retention import OutputExpiredError
+
         run = self.store.run_with_artifact(node, artifact_id)
+        if run is not None and run.get("expired_at") is not None:
+            raise OutputExpiredError(f"output {artifact_id} of {node} (run {run['id']}) has expired")
         if run is not None and part is not None:
             return self.part_file(run, part)
         if run is None or self.is_partitioned(run):
