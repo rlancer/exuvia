@@ -28,10 +28,10 @@ def _count(con: duckdb.DuckDBPyConnection, kind: str, month: str) -> int | None:
         raise
 
 
-@exuvia.node(key=["month", "kind"], schedule="0 7 * * 1", retries=3, retry_delay=60)
+@exuvia.node(key=["month", "kind"], schedule="0 7 * * 1", retries=3, retry_delay=15)
 def ride_counts() -> pd.DataFrame:
     con = duckdb.connect()
-    con.execute("install httpfs; load httpfs")
+    con.execute("install httpfs; load httpfs; set http_retry_backoff = 2.0")
     this_month = pd.Timestamp.now("UTC").strftime("%Y-%m")
     rows = []
     for kind, (first, counts) in COUNTED.items():

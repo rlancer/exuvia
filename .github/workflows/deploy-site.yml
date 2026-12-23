@@ -48,10 +48,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: exuvia-site-${{ github.ref }}
-  # A newer branch push replaces an older preview build; a production deploy
-  # always runs to the end.
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  # Serialize deploys across refs so a branch preview and a main production
+  # deploy never hammer CloudFront/NOAA concurrently (#734). Never cancel an
+  # in-progress run so a branch push cannot interrupt a live production deploy.
+  group: exuvia-site
+  cancel-in-progress: false
 
 jobs:
   deploy:
@@ -121,6 +122,37 @@ jobs:
         working-directory: .
         run: .github/scripts/ui-build.sh --build-only
 
+      # Reuse finished demo node outputs (.exuvia/) across site/docs/UI pushes
+      # during the same ISO week so pushes do not re-fetch CloudFront/NOAA (#734).
+      # Weekly Monday schedules and manual dispatches bypass restore to fetch fresh data.
+      - name: Compute demo cache key
+        id: demo-cache
+        env:
+          INPUT_HASH: ${{ hashFiles('examples/climate_warming/exuvia.json', 'examples/climate_warming/nodes/**', 'examples/world_soccer/exuvia.json', 'examples/world_soccer/nodes/**', 'examples/world_soccer/catalogs/**', 'examples/satellites/exuvia.json', 'examples/satellites/nodes/**', 'examples/satellites/catalogs/**', 'examples/nyc_taxi/exuvia.json', 'examples/nyc_taxi/nodes/**', 'examples/nyc_taxi/lib/**', 'exuvia/catalog_plugins/**', 'uv.lock') }}
+        run: |
+          week=$(date -u +%G-W%V)
+          prefix="demo-runs-${RUNNER_OS}-${week}"
+          echo "key=${prefix}-${INPUT_HASH}" >> "$GITHUB_OUTPUT"
+          echo "exact_prefix=${prefix}-${INPUT_HASH}-" >> "$GITHUB_OUTPUT"
+          echo "week_prefix=${prefix}-" >> "$GITHUB_OUTPUT"
+
+      - name: Cache demo pipeline outputs
+        if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/exuvia/demo-runs
+          key: ${{ steps.demo-cache.outputs.key }}
+          restore-keys: |
+            ${{ steps.demo-cache.outputs.exact_prefix }}
+            ${{ steps.demo-cache.outputs.week_prefix }}
+
+      - name: Save refreshed demo pipeline outputs
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/exuvia/demo-runs
+          key: ${{ steps.demo-cache.outputs.exact_prefix }}${{ github.run_id }}
+
       # Run flagship example pipelines against live open data and bundle their
       # React views as pure static edge assets under /demos/. With SITE_URL, as
       # above, their links show each view's card.
@@ -142,12 +174,20 @@ jobs:
               sleep "$wait"
             done
           }
+          DEMO_STATE="$HOME/.cache/exuvia/demo-runs"
+          mkdir -p "$DEMO_STATE"
           rm -rf "$RUNNER_TEMP/climate_warming" "$RUNNER_TEMP/world_soccer" "$RUNNER_TEMP/satellites" "$RUNNER_TEMP/nyc_taxi"
           publish_demo() {
             local project="$1" view="$2"
             shift 2
             cp -r "examples/$project" "$RUNNER_TEMP/$project"
+            if [ -d "$DEMO_STATE/$project/.exuvia" ]; then
+              cp -r "$DEMO_STATE/$project/.exuvia" "$RUNNER_TEMP/$project/.exuvia"
+            fi
             run_example "$project" "$@"
+            rm -rf "$DEMO_STATE/$project"
+            mkdir -p "$DEMO_STATE/$project"
+            cp -r "$RUNNER_TEMP/$project/.exuvia" "$DEMO_STATE/$project/.exuvia"
             uv run --locked --no-dev python scripts/publish_demo.py \
               "$RUNNER_TEMP/$project" "$view" "site/dist/demos/${project//_/-}"
           }
@@ -155,7 +195,18 @@ jobs:
           publish_demo world_soccer every_match 30 90
           publish_demo satellites since_sputnik 30 90
           # The city's file server turns away whoever asks too often: longer waits.
-          publish_demo nyc_taxi drawn_by_cabs 60 120
+          publish_demo nyc_taxi drawn_by_cabs 30 90
+
+      # Keep the currently-live production build's hashed demo and workbench
+      # assets alongside the new build for one deploy so an in-flight HTML page
+      # from the preceding build never 404s on its script or data files (#731).
+      - name: Carry forward previous live demo assets
+        if: github.ref == 'refs/heads/main'
+        working-directory: .
+        run: |
+          uv run --locked --no-dev python scripts/publish_demo.py --carry-forward \
+            site/dist/demos "$PRODUCTION_URL" \
+            climate-warming world-soccer satellites nyc-taxi
 
       - name: Deploy to production
         if: github.ref == 'refs/heads/main'
@@ -187,24 +238,23 @@ jobs:
             done
             echo "$url did not answer 200 (last status $code)"; exit 1
           done
-          # A demo's page can be there a moment before the files it names.
-          for demo in climate-warming world-soccer satellites nyc-taxi; do
-            files=$(grep -ohE '(assets|data)/[A-Za-z0-9._-]+' "dist/demos/$demo/index.html" "dist/demos/$demo/manifest.json" | sort -u)
-            [ -n "$files" ] || { echo "$demo names no files"; exit 1; }
-            for file in $files; do
-              for _ in $(seq 1 24); do
-                code=$(curl -s -o /dev/null -w '%{http_code}' "$PRODUCTION_URL/demos/$demo/$file" || true)
-                [ "$code" = "200" ] && continue 2
-                sleep 5
-              done
-              echo "$demo/$file did not answer 200 (last status $code)"; exit 1
-            done
-          done
-          # The same for the workbenches, which name some hundreds of files each.
           answers() {
             curl -sf -o /dev/null --retry 24 --retry-delay 5 --retry-all-errors "$1" || { echo "$1 did not answer 200"; return 1; }
           }
           export -f answers
+          # A demo's page can be there a moment before the files it names.
+          # Check both newly-built and carried-forward hashed assets.
+          for demo in climate-warming world-soccer satellites nyc-taxi; do
+            files=$(grep -ohE '(assets|data)/[A-Za-z0-9._-]+' "dist/demos/$demo/index.html" "dist/demos/$demo/manifest.json" | sort -u)
+            [ -n "$files" ] || { echo "$demo names no files"; exit 1; }
+            {
+              printf '%s\n' "$files"
+              (cd "dist/demos/$demo" && find assets data -type f 2>/dev/null || true)
+            } | sort -u \
+              | sed "s|^|$PRODUCTION_URL/demos/$demo/|" \
+              | xargs -P 16 -I{} bash -c "answers {}"
+          done
+          # The same for the workbenches, which name some hundreds of files each.
           for demo in climate-warming world-soccer satellites nyc-taxi; do
             echo "Workbench: $PRODUCTION_URL/demos/$demo/workbench/" | tee -a "$GITHUB_STEP_SUMMARY"
             (cd "dist/demos/$demo/workbench" && find . -type f ! -name index.html -printf '%P\n') \

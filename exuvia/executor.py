@@ -351,7 +351,7 @@ class LocalExecutor:
         except packages.PackagesError as e:
             on_log(f"{e}\n")
             return ExecResult(ok=False, error=f"the packages in {packages.PYPROJECT} could not be installed: {_summary(str(e))}")
-        with tempfile.TemporaryDirectory(prefix="exuvia-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="exuvia-", ignore_cleanup_errors=True) as tmp:
             result_path = Path(tmp) / "result.json"
             progress_path = Path(tmp) / "progress.json"
             spec = {
@@ -393,8 +393,10 @@ class LocalExecutor:
             watcher = ProgressWatcher(progress_path, req.on_progress) if req.on_progress is not None else None
             if watcher is not None:
                 watcher.start()
-            proc.stdin.write(f"{spec_path}\n".encode())
-            proc.stdin.close()
+            with contextlib.suppress(OSError):
+                proc.stdin.write(f"{spec_path}\n".encode())
+            with contextlib.suppress(OSError):
+                proc.stdin.close()
             timed_out = threading.Event()
 
             def time_up() -> None:

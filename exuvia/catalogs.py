@@ -39,6 +39,7 @@ import importlib.resources
 import json
 import os
 import re
+import time
 from pathlib import Path
 from typing import Any, Mapping
 from urllib.parse import urlsplit
@@ -655,6 +656,44 @@ def _sql_references_table(sql: str, alias: str, schema: str, name: str) -> bool:
     )
 
 
+_VIEW_RETRY_DELAYS: tuple[float, ...] = (1.0, 2.0, 4.0)
+_TRANSIENT_HTTP_RE = re.compile(r"\bHTTP\s+(?:202|408|429|500|502|503|504)\b", re.I)
+_TRANSIENT_NET_TOKENS = (
+    "timed out",
+    "timeout",
+    "connection reset",
+    "connection refused",
+    "temporarily unavailable",
+    "could not connect",
+    "unable to connect",
+)
+
+
+def _is_transient_http_error(exc: BaseException) -> bool:
+    """Whether a DuckDB httpfs error during view binding looks like a transient
+    remote throttle/challenge (such as CloudFront HTTP 202 Accepted or 429/5xx)
+    rather than a permanent missing-file or permission error."""
+    msg = str(exc)
+    if _TRANSIENT_HTTP_RE.search(msg):
+        return True
+    low = msg.lower()
+    return any(tok in low for tok in _TRANSIENT_NET_TOKENS)
+
+
+def _execute_view_with_retry(con: Any, stmt: str) -> None:
+    """Run ``CREATE VIEW`` with short retries on transient HTTP errors (#732)."""
+    for attempt in range(len(_VIEW_RETRY_DELAYS) + 1):
+        try:
+            con.execute(stmt)
+            return
+        except Exception as exc:
+            if attempt >= len(_VIEW_RETRY_DELAYS) or not _is_transient_http_error(exc):
+                raise
+            delay = _VIEW_RETRY_DELAYS[attempt]
+            if delay > 0:
+                time.sleep(delay)
+
+
 class DeclarativeCatalogConnector(attach.Connector):
     """DuckDB connector built automatically from a declarative catalog manifest."""
 
@@ -697,6 +736,10 @@ class DeclarativeCatalogConnector(attach.Connector):
             exts.append({"name": "spatial"})
         for ext in exts:
             ensure_extension(con, ext["name"], ext.get("repo", ""))
+        if "httpfs" in ext_names:
+            # DuckDB's default 4.0x backoff can stall for >500s on throttled hosts;
+            # 2.0x rides out transient bursts without burning a deploy budget (#732).
+            con.execute("SET http_retry_backoff = 2.0")
 
         # Register scoped DuckDB secrets so anonymous public buckets never collide with hub creds.
         for idx, sec in enumerate(manifest.get("secrets") or ()):
@@ -759,7 +802,7 @@ class DeclarativeCatalogConnector(attach.Connector):
                     f"Table {t['schema']}.{t['name']} has format 'duckdb'; attach DuckDB files directly with `-- attach:`."
                 )
             body = _reader_expr(_sql_str(t["uri"]), t["format"], t.get("options"))
-            con.execute(f"CREATE VIEW {alias_q}.{schema_q}.{name_q} AS {body}")
+            _execute_view_with_retry(con, f"CREATE OR REPLACE VIEW {alias_q}.{schema_q}.{name_q} AS {body}")
 
     @staticmethod
     def _apply_secret(

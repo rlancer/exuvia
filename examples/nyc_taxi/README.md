@@ -22,7 +22,7 @@ Then open [http://127.0.0.1:7420](http://127.0.0.1:7420) and **Views → New Yor
 | **Public data** | `gps_rides` | SQL | Every yellow cab ride of October 2010, with the exact spots where it began and ended. |
 | | `latest_rides` | Python | The newest Friday the city has published: yellow cabs, Uber and Lyft. |
 | | `ride_counts` | Python | How many rides each month had since 2009, from the ends of the files, without reading a ride. |
-| | `yellow_trips` | SQL | One month of rides with zones, as a live view (`-- store: view`): nothing is copied. |
+| | `yellow_trips` | SQL | One month of rides with zones, fetched once for the zone map nodes. |
 | | `taxi_zones` | SQL | The city's taxi zones, with their polygons simplified. |
 | **One Friday in 2010** | `city_print` | Python | 27.7 million spots as two pictures, ink on paper. |
 | | `friday_rides` | SQL | One day from 5 a.m. to 5 a.m., ride by ride, in meters from Midtown. |

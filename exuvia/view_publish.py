@@ -114,6 +114,14 @@ THEME_BOOT_SCRIPT = (
     "}catch(e){}})();"
 )
 
+# Retry loading the app bundle when it transiently 404s right after a deploy (#731).
+SCRIPT_RETRY_ONERROR = (
+    "var u=this.getAttribute('src'),w=[500,1500,3000,5000],i=0;"
+    "(function r(){if(i>=w.length)return;setTimeout(function(){"
+    "var n=document.createElement('script');n.type='module';n.src=u+'?r='+(++i);"
+    "n.onerror=r;document.body.appendChild(n)},w[i])})()"
+)
+
 SAFE_JS_INT_MAX = (1 << 53) - 1
 SAFE_JS_INT_MIN = -SAFE_JS_INT_MAX
 
@@ -1100,7 +1108,7 @@ def _render_index_html(
         "<body>\n"
         '<div id="root"></div>\n'
         f'{MANIFEST_START}<script id="__exuvia_manifest__" type="application/json">{manifest_json}</script>{MANIFEST_END}\n'
-        f'<script type="module" src="./{js_file}"></script>\n'
+        f'<script type="module" src="./{js_file}" onerror="{SCRIPT_RETRY_ONERROR}"></script>\n'
         "</body>\n"
         "</html>\n"
     )

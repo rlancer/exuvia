@@ -117,4 +117,5 @@ def test_viewers_do_not_get_it(root):
 def test_over_http(root):
     with TestClient(create_app(root)) as client:
         r = client.post("/api/tools/read_data_file", json={}).json()
-        assert r["ok"] and json.loads(r["text"])["files"] == [{"path": "data/orders.csv", "bytes": len(ORDERS)}]
+        expected_bytes = (root / "data" / "orders.csv").stat().st_size
+        assert r["ok"] and json.loads(r["text"])["files"] == [{"path": "data/orders.csv", "bytes": expected_bytes}]

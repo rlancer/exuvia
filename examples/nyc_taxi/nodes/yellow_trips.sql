@@ -1,10 +1,9 @@
--- Live view over NYC TLC Yellow Taxi trips (~2.96M rows/month on public CloudFront).
--- Uses -- store: view so Exuvia stores only a 200-row preview sample; downstream
--- SQL nodes push filters and column projections directly to the remote Parquet file.
+-- One month of NYC TLC Yellow Taxi trips (~2.96M rows on public CloudFront).
+-- Materialized once so downstream zone analytics (zone_stats, hourly_borough,
+-- top_corridors) read local Parquet instead of hitting CloudFront in parallel.
 -- attach: open = public_s3
 -- retries: 3
--- retry_delay: 60
--- store: view
+-- retry_delay: 15
 -- params: month
 select
     tpep_pickup_datetime,

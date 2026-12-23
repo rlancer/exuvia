@@ -688,8 +688,8 @@ def _parquet_meta(path: Path) -> tuple[int, list[dict[str, str]]]:
     """Row count and Arrow column schema from a Parquet file's footer alone."""
     import pyarrow.parquet as pq
 
-    pf = pq.ParquetFile(path)
-    return int(pf.metadata.num_rows), [{"name": f.name, "type": str(f.type)} for f in pf.schema_arrow]
+    with pq.ParquetFile(path) as pf:
+        return int(pf.metadata.num_rows), [{"name": f.name, "type": str(f.type)} for f in pf.schema_arrow]
 
 
 def _write_duckdb_relation(rel: Any, dest: Path) -> tuple[int, list[dict[str, str]]]:
@@ -773,7 +773,7 @@ def _write_parts(parts: dict[str, Any], out_dir: Path) -> tuple[str, str, list[d
     parts_dir.mkdir(parents=True, exist_ok=True)
     schema: list[dict[str, Any]] = []
     entries: list[dict[str, Any]] = []
-    with tempfile.TemporaryDirectory(prefix="exuvia-parts-", dir=out_dir) as tmp_dir:
+    with tempfile.TemporaryDirectory(prefix="exuvia-parts-", dir=out_dir, ignore_cleanup_errors=True) as tmp_dir:
         tmp_root = Path(tmp_dir)
         for name, value in parts.items():
             part_tmp = tmp_root / f"{name}.parquet"
@@ -1056,7 +1056,7 @@ def _run_sql(
     import duckdb
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="exuvia-sql-") as scratch:
+    with tempfile.TemporaryDirectory(prefix="exuvia-sql-", ignore_cleanup_errors=True) as scratch:
         scratch_dir = Path(scratch)
         con = duckdb.connect()
         try:
@@ -1234,9 +1234,13 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
     try:
         fn = _load_python_node(root, root / spec["path"], spec["node"])
         hints = _resolve_hints(fn)
-        with tempfile.TemporaryDirectory(prefix="exuvia-py-") as scratch:
+        with tempfile.TemporaryDirectory(prefix="exuvia-py-", ignore_cleanup_errors=True) as scratch:
             scratch_dir = Path(scratch)
             con = _configure_default_duckdb(scratch_dir, memory_limit)
+            attached = None
+            view_names: list[str] = []
+            inputs: dict[str, Any] = {}
+            value: Any = None
             try:
                 has_view_inputs = any(i.get("view") for i in spec["inputs"].values())
                 if has_view_inputs and con is not None:
@@ -1245,7 +1249,7 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
                     _project_on_path(root)
                     attached = attach.Attached(con, print, project_root=root)
                     _sql_inputs(con, spec["inputs"], scratch_dir, attached=attached)
-                inputs = {}
+                    view_names = [dep for dep, i in spec["inputs"].items() if i.get("view")]
                 for dep, i in spec["inputs"].items():
                     if i.get("transitive"):
                         continue
@@ -1258,7 +1262,7 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
                             inputs[dep] = rel.arrow()
                         elif target == "pyarrow_reader":
                             inputs[dep] = rel.record_batch()
-                        elif target == "polars_df":
+                        elif target == "polars_frame":
                             import polars as pl
 
                             inputs[dep] = pl.from_arrow(rel.arrow())
@@ -1282,7 +1286,22 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
                     _check_partitioned(value, partition_by)
                 saved = save_artifact(value, Path(spec["out_dir"]))
             finally:
+                value = None
+                inputs.clear()
                 if con is not None:
+                    for dep in reversed(view_names):
+                        try:
+                            qname = '"' + dep.replace('"', '""') + '"'
+                            con.execute(f"drop view if exists temp.main.{qname}").fetchall()
+                        except Exception:  # noqa: BLE001 - best-effort cleanup
+                            pass
+                    if attached is not None:
+                        for alias in reversed(list(attached.sources)):
+                            try:
+                                qalias = '"' + alias.replace('"', '""') + '"'
+                                con.execute(f"detach if exists {qalias}").fetchall()
+                            except Exception:  # noqa: BLE001 - best-effort cleanup
+                                pass
                     _reset_duckdb(con, memory_limit=bool(memory_limit))
     finally:
         if progress_writer is not None:
@@ -1431,28 +1450,49 @@ class _Stacks:
         import time
 
         self._faulthandler, self._threading, self._time = faulthandler, threading, time  # no import while it watches
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
         self._file = open(path, "a", encoding="utf-8")
         self._after = after
         self._since = time.monotonic()
-        threading.Thread(target=self._watch, name="exuvia stacks", daemon=True).start()
+        self._thread = threading.Thread(target=self._watch, name="exuvia stacks", daemon=True)
+        self._thread.start()
 
     def doing(self, what: str) -> None:
         self._since = self._time.monotonic()
         self._write(f"{self._time.strftime('%H:%M:%S')} {what}\n")
 
     def _write(self, text: str) -> None:
-        self._file.write(text)
-        self._file.flush()
+        with self._lock:
+            if self._file.closed:
+                return
+            self._file.write(text)
+            self._file.flush()
 
     def _watch(self) -> None:
-        while True:
-            self._faulthandler.dump_traceback_later(self._after * 6, repeat=True, file=self._file)
+        while not self._stop.is_set():
+            with self._lock:
+                if self._stop.is_set() or self._file.closed:
+                    break
+                self._faulthandler.dump_traceback_later(self._after * 6, repeat=True, file=self._file)
             wait = self._since + self._after - self._time.monotonic()
             if wait > 0:
-                self._time.sleep(wait)
+                self._stop.wait(wait)
                 continue
             self._since = self._time.monotonic()
             self._write(self._dump())
+
+    def close(self) -> None:
+        """Stop watching and cancel faulthandler before interpreter shutdown."""
+        self._stop.set()
+        self._thread.join(timeout=1.0)
+        with self._lock:
+            try:
+                self._faulthandler.cancel_dump_traceback_later()
+            except Exception:  # noqa: BLE001 - best-effort shutdown cleanup
+                pass
+            if not self._file.closed:
+                self._file.close()
 
     def _dump(self) -> str:
         """Written as faulthandler writes them: no source lines, which would have to be read."""
@@ -1478,40 +1518,46 @@ def main() -> None:
     the heavy data libraries, then blocks until the parent writes a spec path
     to stdin, runs that one node, and exits — a single-use, pre-warmed worker.
     """
+    stacks: _Stacks | None = None
     doing = _nothing
-    if sys.argv[1] == "--warm":
-        if len(sys.argv) > 3:
-            doing = _Stacks(sys.argv[2], float(sys.argv[3])).doing
-            del sys.argv[2:]
-        for mod in WARM_IMPORTS:
-            doing(f"importing {mod}")
-            try:
-                importlib.import_module(mod)
-            except ImportError:
-                pass
-        doing("waiting for its spec (a warm runner may wait for long)")
-        line = sys.stdin.readline().strip()
-        if not line:  # parent shut down the pool
-            return
-        spec_path = line
-    else:
-        spec_path = sys.argv[1]
-    spec = json.loads(Path(spec_path).read_text(encoding="utf-8"))
-    doing(f"running the node {spec['node']}")
     try:
-        result = {"ok": True, **execute(spec)}
-    except BaseException as e:  # noqa: BLE001 — report everything to the parent
-        tb = _node_traceback(e)
-        sys.stdout.flush()  # what the node printed comes first in the log
-        sys.stderr.write(tb)
-        result = {"ok": False, "error": f"{type(e).__name__}: {e}", "traceback": tb}
-    peak = _peak_rss_mb()
-    if peak is not None:
-        result["peak_rss_mb"] = peak
-        if peak >= PEAK_RSS_LOG_MB:
-            print(f"exuvia: peak memory {peak} MB", flush=True)
-    Path(spec["result_path"]).write_text(json.dumps(result), encoding="utf-8")
-    doing("done, exiting")
+        if sys.argv[1] == "--warm":
+            if len(sys.argv) > 3:
+                stacks = _Stacks(sys.argv[2], float(sys.argv[3]))
+                doing = stacks.doing
+                del sys.argv[2:]
+            for mod in WARM_IMPORTS:
+                doing(f"importing {mod}")
+                try:
+                    importlib.import_module(mod)
+                except ImportError:
+                    pass
+            doing("waiting for its spec (a warm runner may wait for long)")
+            line = sys.stdin.readline().strip()
+            if not line:  # parent shut down the pool
+                return
+            spec_path = line
+        else:
+            spec_path = sys.argv[1]
+        spec = json.loads(Path(spec_path).read_text(encoding="utf-8"))
+        doing(f"running the node {spec['node']}")
+        try:
+            result = {"ok": True, **execute(spec)}
+        except BaseException as e:  # noqa: BLE001 — report everything to the parent
+            tb = _node_traceback(e)
+            sys.stdout.flush()  # what the node printed comes first in the log
+            sys.stderr.write(tb)
+            result = {"ok": False, "error": f"{type(e).__name__}: {e}", "traceback": tb}
+        peak = _peak_rss_mb()
+        if peak is not None:
+            result["peak_rss_mb"] = peak
+            if peak >= PEAK_RSS_LOG_MB:
+                print(f"exuvia: peak memory {peak} MB", flush=True)
+        Path(spec["result_path"]).write_text(json.dumps(result), encoding="utf-8")
+        doing("done, exiting")
+    finally:
+        if stacks is not None:
+            stacks.close()
 
 
 if __name__ == "__main__":

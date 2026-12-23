@@ -1229,6 +1229,16 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 if task is not None:
                     task.uncancel()
                 return self._finish(run_id, name, key, status="failed", error="cancelled")
+            except Exception as e:  # noqa: BLE001 - an unexpected host/executor error must not leave a run stuck "running"
+                error = f"{type(e).__name__}: {e}"
+                with suppress(Exception):
+                    self.store.append_log(run_id, f"exuvia: {error}\n")
+                if run_id in self._unfinished.get((name, key), ()):
+                    result = self._finish(run_id, name, key, status="failed", error=error)
+                else:
+                    result = "failed"
+                ended(name)
+                return result
             finally:
                 self._run_tasks.pop(run_id, None)
 

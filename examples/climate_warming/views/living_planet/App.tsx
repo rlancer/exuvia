@@ -573,24 +573,26 @@ export default function App() {
 }
 
 const FILM = "xyVGri4ct10";
-/** The film of how it was made. Nothing is asked of YouTube's player until it is played. */
+/** The film of how it was made. Nothing is asked of YouTube until it is played, and inside the workbench's sandbox no external image is requested at all. */
 function Film() {
+  const embedded = window.parent !== window;
   const [playing, setPlaying] = useState(false);
+  const [poster, setPoster] = useState(!embedded);
   if (playing) return <iframe className="film" src={`https://www.youtube-nocookie.com/embed/${FILM}?autoplay=1&rel=0`} title="How it was made" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" referrerPolicy="strict-origin-when-cross-origin" allowFullScreen />;
   return (
     <a
-      className="film"
+      className={poster ? "film" : "film film-link"}
       href={`https://youtu.be/${FILM}`}
       target="_blank"
       rel="noreferrer"
       onClick={(e) => {
         // The workbench's sandbox has no room for a player: there the link opens YouTube.
-        if (window.parent !== window || e.ctrlKey || e.metaKey || e.shiftKey) return;
+        if (embedded || e.ctrlKey || e.metaKey || e.shiftKey) return;
         e.preventDefault();
         setPlaying(true);
       }}
     >
-      <img src={`https://i.ytimg.com/vi/${FILM}/maxresdefault.jpg`} alt="" loading="lazy" onError={(e) => (e.currentTarget.hidden = true)} />
+      {poster && <img src={`https://i.ytimg.com/vi/${FILM}/maxresdefault.jpg`} alt="" loading="lazy" onError={() => setPoster(false)} />}
       <span>
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
           <path d="M6 3.5v17l14-8.5z" fill="currentColor" />

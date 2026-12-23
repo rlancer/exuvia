@@ -2,7 +2,7 @@
 -- Unions multi-part island zones (e.g. Liberty/Ellis/Governors Island) so every location_id is unique.
 -- attach: open = public_s3
 -- retries: 3
--- retry_delay: 60
+-- retry_delay: 15
 -- key: location_id
 with merged as (
     select

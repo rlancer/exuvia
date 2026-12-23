@@ -3,7 +3,7 @@
 -- A spot is null where the meter had no GPS fix or the ride left the area drawn.
 -- attach: open = public_s3
 -- retries: 3
--- retry_delay: 60
+-- retry_delay: 15
 -- params: friday
 with raw as (
     select

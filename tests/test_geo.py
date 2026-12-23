@@ -473,3 +473,28 @@ def test_climate_warming_example_project_structure():
             "country_warming",
         }
 
+
+def test_living_planet_skips_external_thumbnail_in_workbench_sandbox():
+    """Issue #725: the workbench iframe CSP blocks external images (`img-src data: blob:`),
+    so living_planet must not render the i.ytimg.com thumbnail when embedded."""
+    root = Path(__file__).resolve().parent.parent / "examples" / "climate_warming"
+    view_dir = root / "views" / "living_planet"
+    app_src = (view_dir / "App.tsx").read_text(encoding="utf-8")
+    css_src = (view_dir / "styles.css").read_text(encoding="utf-8")
+
+    # Standalone app still loads the YouTube poster; embedded workbench iframe skips it.
+    assert "i.ytimg.com" in app_src
+    assert "const embedded = window.parent !== window;" in app_src
+    assert "useState(!embedded)" in app_src
+    assert "{poster && <img " in app_src
+    assert ".planet .film.film-link" in css_src
+
+    # The updated view compiles cleanly through the server's view bundler.
+    with TestClient(create_app(root)) as client:
+        r = client.get("/api/views/living_planet/bundle")
+        assert r.status_code == 200, r.text
+        bundle = r.json()
+        assert bundle.get("error") is None
+        assert bundle.get("code")
+
+

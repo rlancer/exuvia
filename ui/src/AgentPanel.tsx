@@ -1,4 +1,4 @@
-import { forwardRef, Suspense, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { colorVars, radiusVars, shadowVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { Banner } from "@astryxdesign/core/Banner";
@@ -15,9 +15,10 @@ import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { Text } from "@astryxdesign/core/Text";
 import { Token } from "@astryxdesign/core/Token";
 import { VStack } from "@astryxdesign/core/VStack";
-import { about, API_BASE, api, HUB_PROJECT, streamAgent, type AgentChat, type AgentEvent, type GraphNode } from "./api";
+import { about, API_BASE, api, HUB_PROJECT, streamAgent, type AgentChat, type GraphNode } from "./api";
 import { onPageEvent } from "./pageEvents";
-import { STARTERS, addUsage, chatKey, itemsOf, usageOf, usageText, type Item, type SavedEvent, type Usage } from "./chat";
+import { createChatSession, mergeDraft, type ChatSessionDeps, type PendingPrompt } from "./agentSession";
+import { STARTERS, chatKey, usageText, type Item, type Usage } from "./chat";
 import { AgentMcpDialog } from "./AgentMcp";
 import { IconChevronRight, IconClock, IconFolder, IconPlug, IconPlus, IconSliders, IconSpark } from "./icons";
 import { ago } from "./util";
@@ -93,10 +94,6 @@ function keepChat(id: string | null) {
   } catch {
     /* storage may be blocked: the chat just isn't brought back */
   }
-}
-
-export interface AgentHandle {
-  send: (text: string) => void;
 }
 
 /** What the side panel shows: the agent's chat, the project's files, its code history or its settings. */
@@ -207,39 +204,57 @@ function UsageLine({ usage }: { usage: Usage }) {
  * its settings, one tab each. On a narrow window (`sheet`) it is a sheet over
  * the main area.
  */
-export const SidePanel = forwardRef<
-  AgentHandle,
-  {
-    enabled: boolean;
-    model: string;
-    selected: GraphNode | null;
-    hasNodes: boolean;
-    onTouch: (node: string) => void;
-    onSelect: (node: string) => void;
-    onCollapse: () => void;
-    /** Drawn as a sheet along the bottom of a narrow window. */
-    sheet?: boolean;
-    tab: SideTab;
-    onTab: (tab: SideTab) => void;
-    /** The Files, History and Settings tabs' contents. The chat stays mounted under them, so a reply keeps streaming. */
-    files: ReactNode;
-    history: ReactNode;
-    settings: ReactNode;
-    /** Beside the Settings tab's name: what waits there (a count of requests, a failed install). */
-    settingsEnd?: ReactNode;
-    /** Whether this page has the Agent tab: not for a viewer of a shared project (the agent changes it). */
-    agent?: boolean;
-  }
->(function SidePanel({ enabled, model, selected, hasNodes, onTouch, onSelect, onCollapse, sheet, tab, onTab, files, history, settings, settingsEnd, agent = true }, ref) {
+export function SidePanel({
+  enabled,
+  model,
+  selected,
+  hasNodes,
+  onTouch,
+  onSelect,
+  onCollapse,
+  sheet,
+  tab,
+  onTab,
+  files,
+  history,
+  settings,
+  settingsEnd,
+  agent = true,
+  pendingPrompt,
+  onPromptTaken,
+}: {
+  enabled: boolean;
+  model: string;
+  selected: GraphNode | null;
+  hasNodes: boolean;
+  onTouch: (node: string) => void;
+  onSelect: (node: string) => void;
+  onCollapse: () => void;
+  /** Drawn as a sheet along the bottom of a narrow window. */
+  sheet?: boolean;
+  tab: SideTab;
+  onTab: (tab: SideTab) => void;
+  /** The Files, History and Settings tabs' contents. The chat stays mounted under them, so a reply keeps streaming. */
+  files: ReactNode;
+  history: ReactNode;
+  settings: ReactNode;
+  /** Beside the Settings tab's name: what waits there (a count of requests, a failed install). */
+  settingsEnd?: ReactNode;
+  /** Whether this page has the Agent tab: not for a viewer of a shared project (the agent changes it). */
+  agent?: boolean;
+  /** A prompt queued from elsewhere (Ctrl+K, StartPanel, Inspector), sent once the panel is ready. */
+  pendingPrompt?: PendingPrompt | null;
+  onPromptTaken?: (id: number) => void;
+}) {
   const [items, setItems] = useState<Item[]>([]);
   const [usage, setUsage] = useState<Usage | null>(null);
   const [mcpOpen, setMcpOpen] = useState(false);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [thinking, setThinking] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [opening, setOpening] = useState(false);
   const [useCtx, setUseCtx] = useState(true);
-  const session = useRef<string | null>(null);
-  const abort = useRef<AbortController | null>(null);
   // The latest saved chats, listed under the suggestions of a new chat.
   const [recent, setRecent] = useState<AgentChat[]>([]);
 
@@ -249,176 +264,55 @@ export const SidePanel = forwardRef<
   if (tab === "agent") seen.current = items.length;
   const news = tab !== "agent" && (busy || items.length > seen.current);
 
-  const onEvent = (e: AgentEvent) => {
-    switch (e.type) {
-      case "session":
-        session.current = e.session_id;
-        keepChat(e.session_id);
-        break;
-      case "thinking":
-        setThinking(true);
-        break;
-      case "text":
-        setThinking(false);
-        setItems((xs) => {
-          const last = xs[xs.length - 1];
-          if (last?.kind === "ai") return [...xs.slice(0, -1), { ...last, text: last.text + e.text }];
-          return [...xs, { kind: "ai", text: e.text }];
-        });
-        break;
-      case "tool_start":
-        setThinking(false);
-        setItems((xs) => [...xs, { kind: "tool", id: e.id, name: e.name }]);
-        break;
-      case "tool":
-        setItems((xs) => xs.map((x) => (x.kind === "tool" && x.id === e.id ? { ...x, name: e.name, input: e.input } : x)));
-        setThinking(true);
-        break;
-      case "tool_result":
-        if (e.node) onTouch(e.node);
-        setItems((xs) =>
-          xs.map((x) => (x.kind === "tool" && x.id === e.id ? { ...x, ok: e.ok, summary: e.summary, node: e.node } : x)),
-        );
-        break;
-      case "usage":
-        setUsage((u) => addUsage(u, e));
-        break;
-      case "error":
-        setItems((xs) => [...xs, { kind: "error", text: e.error }]);
-        break;
-      case "done":
-        break;
-    }
+  const depsRef = useRef<ChatSessionDeps>(null!);
+  depsRef.current = {
+    loadChat: api.agentChat,
+    stream: streamAgent,
+    cancel: api.cancelAgent,
+    keepChat,
+    keptChat,
+    onPageEvent,
+    getSelected: () => (useCtx && selected ? selected.name : null),
+    isEnabled: () => enabled,
+    isAgent: () => agent,
+    onItems: setItems,
+    onUsage: setUsage,
+    onBusy: setBusy,
+    onThinking: setThinking,
+    onDraft: (text, mode) => setInput((cur) => (mode === "replace" ? text : mergeDraft(cur, text))),
+    onTouch,
+    onSeen: (count) => {
+      seen.current = count;
+    },
+    onReadyChange: setReady,
+    onOpeningChange: setOpening,
   };
 
-  const send = async (text: string) => {
-    const msg = text.trim();
-    if (!msg || busy || !enabled) return;
-    setInput("");
-    setBusy(true);
-    setThinking(true);
-    setItems((xs) => [...xs, { kind: "user", text: msg }]);
-    const ctrl = new AbortController();
-    abort.current = ctrl;
-    try {
-      await streamAgent(
-        { message: msg, session_id: session.current, selected: useCtx && selected ? selected.name : null },
-        onEvent,
-        ctrl.signal,
-      );
-    } catch (e) {
-      if ((e as Error).name !== "AbortError") onEvent({ type: "error", error: (e as Error).message });
-    } finally {
-      // Unless another chat has been opened since, and is being followed.
-      if (abort.current === ctrl) {
-        setBusy(false);
-        setThinking(false);
-        abort.current = null;
-      }
-    }
-  };
+  const sessionRef = useRef<ReturnType<typeof createChatSession> | null>(null);
+  if (!sessionRef.current) sessionRef.current = createChatSession(() => depsRef.current);
+  const chat = sessionRef.current;
 
-  useImperativeHandle(ref, () => ({ send }));
-
-  /** Show a saved transcript. */
-  const draw = (events: SavedEvent[]) => {
-    const drawn = itemsOf(events);
-    setItems(drawn);
-    setUsage(usageOf(events));
-    return drawn;
-  };
-
-  /**
-   * Follow a turn that is already running in conversation `id` (started
-   * before a reload, or in another tab) through the page's event stream
-   * (pageEvents.ts: the one App.tsx holds, not one of its own), then redraw
-   * the conversation from what was saved once it ends.
-   */
-  const follow = (id: string) => {
-    const ctrl = new AbortController();
-    abort.current = ctrl;
-    setBusy(true);
-    setThinking(true);
-    const redraw = () =>
-      api
-        .agentChat(id)
-        .then((t) => session.current === id && draw(t.events))
-        .catch(() => {});
-    const end = () => {
-      off();
-      if (abort.current === ctrl) abort.current = null;
-      setBusy(false);
-      setThinking(false);
-    };
-    const off = onPageEvent((e) => {
-      if (ctrl.signal.aborted) return;
-      // The stream (re)opened: the turn may have ended while it was closed (an idle tab lets it go).
-      if (e.type === "hello") {
-        api
-          .agentChat(id)
-          .then((t) => {
-            if (t.running || ctrl.signal.aborted) return;
-            end();
-            if (session.current === id) draw(t.events);
-          })
-          .catch(() => {});
-        return;
-      }
-      if (e.type !== "agent_event" || e.session_id !== id) return;
-      const ev = e.event as AgentEvent;
-      if (ev.type === "done") {
-        end();
-        redraw();
-      } else onEvent(ev);
-    });
-    ctrl.signal.addEventListener("abort", end);
-  };
-
-  /** Open a saved conversation: its transcript, and its turn if one is running. */
-  const open = async (id: string) => {
-    abort.current?.abort();
-    session.current = id;
-    keepChat(id);
-    try {
-      const t = await api.agentChat(id);
-      if (session.current !== id) return;
-      if (!t.events.length && !t.running) {
-        // Deleted, or never saved: start afresh.
-        session.current = null;
-        keepChat(null);
-        draw([]);
-        return;
-      }
-      seen.current = draw(t.events).length; // what was said before is not news on the Agent tab
-      if (t.running) follow(id);
-    } catch {
-      if (session.current === id) draw([]);
-    }
-  };
+  useEffect(() => {
+    chat.mount();
+    return () => chat.dispose();
+  }, [chat]);
 
   // Bring back the chat this browser had open, once the agent is known to be on.
-  const restored = useRef(false);
   useEffect(() => {
-    if (!enabled || !agent || restored.current) return;
-    restored.current = true;
-    const id = keptChat();
-    if (id) open(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, agent]);
+    if (!enabled || !agent) return;
+    void chat.restoreIfNeeded();
+  }, [chat, enabled, agent]);
 
-  /** Stop the turn: on the server too, not only this tab's stream of it. */
-  const stop = () => {
-    if (session.current) api.cancelAgent(session.current).catch(() => {});
-    abort.current?.abort();
-  };
+  // Send a prompt queued from outside the panel once mount and any saved-chat restore have settled.
+  useEffect(() => {
+    if (!pendingPrompt || !enabled || !agent || !ready || opening) return;
+    void chat.deliver(pendingPrompt, onPromptTaken);
+  }, [chat, pendingPrompt, onPromptTaken, enabled, agent, ready, opening]);
 
-  /** A new chat. The one before stays saved, under Recent chats. */
-  const reset = () => {
-    abort.current?.abort();
-    session.current = null;
-    keepChat(null);
-    draw([]);
-  };
+  const send = (text: string) => void chat.send(text);
+  const open = (id: string) => void chat.open(id);
+  const stop = () => chat.stop();
+  const reset = () => chat.reset();
 
   // A new chat lists the ones before it, read again each time it is shown.
   const empty = items.length === 0;
@@ -620,7 +514,7 @@ export const SidePanel = forwardRef<
       </div>
     </aside>
   );
-});
+}
 
 /**
  * The collapsed side panel: its tabs as a rail of icons beside the main area,

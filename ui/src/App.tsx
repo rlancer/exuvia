@@ -24,7 +24,8 @@ import { AdminBanner, useAccess, ViewOnlyBanner } from "./Access";
 import { Canvas } from "./Canvas";
 import { Overview } from "./Overview";
 import { StartPanel } from "./StartPanel";
-import { keptChat, SidePanel, SideRail, type AgentHandle, type SideTab } from "./AgentPanel";
+import { keptChat, SidePanel, SideRail, type SideTab } from "./AgentPanel";
+import type { PendingPrompt } from "./agentSession";
 import type { OpenView } from "./Views";
 import { FileTree } from "./Files";
 import { useDocs, type DocLinkHandlers } from "./Doc";
@@ -198,6 +199,7 @@ export function Workbench() {
     (open: boolean) => {
       setTucked((t) => (open ? false : t));
       setAgentKept(open ? "open" : "closed");
+      if (!open) setPendingPrompt(null);
     },
     [setAgentKept],
   );
@@ -313,7 +315,8 @@ export function Workbench() {
   // A viewer has no agent (it changes the project): the panel opens on Files.
   const sideTab: SideTab = !canEdit && sideTabKept === "agent" ? "files" : sideTabKept;
   const [dark, toggleTheme] = useColorMode();
-  const agent = useRef<AgentHandle>(null);
+  const [pendingPrompt, setPendingPrompt] = useState<PendingPrompt | null>(null);
+  const promptSeq = useRef(0);
   const [pkgs, setPkgs] = useState<PackagesState | null>(null);
   const [pkgOpen, setPkgOpen] = useState(false);
   // The Environment dialog: closed (null), or open, on a variable when a link named one.
@@ -591,11 +594,19 @@ export function Workbench() {
   const treeCurrent =
     mode === "graph" ? (sel?.path ?? null) : mode === "helper" ? helper : mode === "doc" ? docPath : mode === "history" ? (tag ? null : (rev?.path ?? null)) : treePath?.startsWith("views/") ? treePath : null;
 
-  const askAI = (prompt: string) => {
-    setSideTab("agent");
-    setAgentOpen(true);
-    setTimeout(() => agent.current?.send(prompt), 0);
-  };
+  const askAI = useCallback(
+    (prompt: string) => {
+      const text = prompt.trim();
+      if (!text) return;
+      setSideTab("agent");
+      setAgentOpen(true);
+      setPendingPrompt({ id: ++promptSeq.current, text });
+    },
+    [setSideTab, setAgentOpen],
+  );
+  const clearPrompt = useCallback((id: number) => {
+    setPendingPrompt((cur) => (cur?.id === id ? null : cur));
+  }, []);
 
   const aiOn = !!cfg?.ai_enabled;
   // The bars give up their words before their controls.
@@ -1171,7 +1182,6 @@ export function Workbench() {
               <div {...stylex.props(styles.side)}>
               {!sheet && <ResizeHandle resizable={side} isReversed position="overlay" pillPlacement="center" label="Resize the side panel" xstyle={styles.sideHandle} />}
               <SidePanel
-                ref={agent}
                 sheet={sheet}
                 enabled={aiOn}
                 agent={canEdit}
@@ -1183,6 +1193,8 @@ export function Workbench() {
                 onCollapse={() => setAgentOpen(false)}
                 tab={sideTab}
                 onTab={setSideTab}
+                pendingPrompt={pendingPrompt}
+                onPromptTaken={clearPrompt}
                 files={<FileTree project={project} current={treeCurrent} onOpen={openFile} />}
                 history={
                   <Suspense fallback={null}>
