@@ -1,5 +1,6 @@
 ---
 import Explore from "../layouts/Explore.astro";
+import Servers from "../components/Servers.astro";
 import Workflows from "../components/Workflows.astro";
 import Evolution from "../components/Evolution.astro";
 import Compare from "../components/Compare.astro";
@@ -15,10 +16,10 @@ const comparisons = [
     rows: [
       ["Opening it", "Loads its data, or keeps a copy of it in memory", "Asks for the rows it shows, from data prepared ahead of time"],
       ["The data", "One copy in the memory of every app", "Parquet on disk or in your bucket, read by one hub"],
-      ["Running it", "A Docker image and a running process per app", "One hub; a view has no build step and no backend"],
-      ["Fresh data", "A cron job per app, or a restart", "A schedule per node; what depends on it can run again by itself"],
-      ["Who can open it", "Written into each app", "One sign-in, owner, editor and viewer roles, groups, and links that expire"],
-      ["The code", "A repository per app, and git for everyone who writes one", "Every save kept with its author, a diff and restore, and copied to git if you want it there"],
+      ["Running it", "A Docker image and a running process per app", "One hub; views need no Dockerfile, build config or backend"],
+      ["Fresh data", "A cron job per app, or a restart", "A schedule per node; downstream nodes re-run automatically when outputs change"],
+      ["Who can open it", "Written into each app", "One sign-in, owner/editor/viewer roles, groups and expiring links"],
+      ["The code", "A repository per app, and git for everyone who writes one", "Every save kept with author, diff and restore, plus optional git mirroring"],
     ],
   },
   {
@@ -92,7 +93,7 @@ const comparisons = [
         "Telling people",
         "Export and send it yourself",
         "An email when a task fails",
-        "Email reports with charts and view pictures, a timeline, and a Data API",
+        "Email reports with charts and view screenshots, a timeline, and a Data API",
       ],
       ["On disk", "Notebook JSON", "A Python package", "Plain Python, SQL and React files"],
     ],
@@ -105,7 +106,7 @@ const comparisons = [
     rows: [
       ["Getting data in", "Ingestion jobs to write, schedule and watch", "A node returns rows, and its schedule runs it"],
       ["File layout", "Partitions, file sizes and compaction jobs to tune", "A partition column, compacted as it grows"],
-      ["Duplicates", "Found later, in a total that came out double", "A key, checked across history before anything is stored"],
+      ["Duplicates", "Found later, after a total comes out double", "A key, checked across history before anything is stored"],
       ["Last month's numbers", "Snapshots until a retention job removes them", "Every run's Parquet output, kept by content hash"],
       ["Which code made a table", "A lineage tool wired up after the fact", "Recorded on every run with the exact inputs it read"],
       [
@@ -132,7 +133,7 @@ const comparisons = [
 
 ---
 <Explore figure="molt" title="How exuvia compares" section="Resources"
-  description="Compare how an analysis becomes a scheduled app, where its data lives and what you can recover when something changes.">
+  description="See how one exuvia hub compares with running a service per app, building one-off tools with a coding agent, notebooks, DIY data lakes and git-only workflows.">
   <div class="wrap">
       <div class="compare-tabs" data-tabs>
         <div class="tablist" role="tablist" aria-label="Compare exuvia against">
@@ -160,13 +161,16 @@ const comparisons = [
         }
       </div>
   </div>
+
+  <Servers />
+
   <section class="between open" id="ai">
     <div class="wrap">
       <header>
         <h2>One platform instead of a dozen one-off data apps</h2>
         <p>
           Teams building data tools with AI usually land in one of two traps: chat answers that disappear tomorrow, or
-          a growing pile of separate full-stack apps to host, auth and maintain. exuvia gives you and your agents one
+          a growing pile of separate full-stack apps to host, secure and maintain. exuvia gives you and your agents one
           platform to build on instead.
         </p>
       </header>

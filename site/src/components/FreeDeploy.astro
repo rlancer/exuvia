@@ -2,7 +2,7 @@
 import { url } from "../lib/paths";
 const steps = [
   ["Your repo", "Python, SQL and React files. Edit them yourself or with your coding agent."],
-  ["GitHub Actions", "Runs the pipeline on a cron and builds the app from the fresh data."],
+  ["GitHub Actions", "Runs the pipeline on a schedule and builds the app from fresh data."],
   ["Cloudflare", "Serves the finished app worldwide. No backend and no bandwidth bill."],
 ];
 ---
@@ -11,8 +11,8 @@ const steps = [
     <div class="price" data-figure='"$0"' aria-hidden="true"></div>
     <h2>Public apps for $0. No server at all.</h2>
     <p>
-      When everyone may see an app, it doesn’t need the hub. Push the project to GitHub and it refreshes itself, within
-      the free tiers of two services you may already use. This site and all four public apps on it run this way.
+      Public apps don’t even need a hub. Push the project to GitHub and it refreshes itself within the free tiers of
+      two services you may already use. This site and all four live apps on it run this way.
     </p>
     <ol>
       {steps.map(([name, body]) => <li><h3>{name}</h3><p>{body}</p></li>)}
@@ -22,7 +22,7 @@ const steps = [
       <a class="btn btn-quiet" href={url("/examples/")}>See the projects behind the four apps →</a>
     </div>
     <p class="hub">
-      Need sign-in, sharing or every earlier run kept? <a href={url("/docs/deploying/")}>Run the same project on a hub</a>.
+      Need sign-in, sharing or full run history? <a href={url("/docs/deploying/")}>Run the same project on a hub</a>.
     </p>
   </div>
 </section>

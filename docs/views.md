@@ -14,9 +14,9 @@ How a view works, in short ("Rendering a view" below has the detail):
    one re-runs only the nodes marked live (see [Live nodes](live-nodes.md)).
 2. The view's `view.json` names the nodes it reads. Those are the only
    outputs it can reach, and they are its edges on the graph.
-3. The workbench loads the view's files into a sandboxed frame, compiles them
-   in the browser (there is no build step and no `npm install`) and renders
-   the entry file's default export.
+3. The server compiles the view's files on the fly with Rolldown (there is
+   no build step and no `npm install`), and the workbench loads the bundle
+   into a sandboxed frame and renders the entry file's default export.
 4. The code asks for data through the `exuvia` module: `useTable("node")` for
    a whole output, `useQuery("select …")` for DuckDB SQL over the nodes it
    reads. Tables arrive as typed Arrow data, not as HTML or JSON text.

@@ -37,7 +37,7 @@ const recipes: Record<keyof typeof examples, Recipe> = {
       facts: [
         ["Data", "NOAA, NASA and Natural Earth, open data"],
         ["Size", "5.5M grid readings since 1850, 5,900+ stations"],
-        ["Refresh", "Every Monday, on a cron"],
+        ["Refresh", "Every Monday, on a schedule"],
         ["Download", "About 750 KiB"],
         ["Hosting", "$0, no server"],
       ],
@@ -61,7 +61,7 @@ const recipes: Record<keyof typeof examples, Recipe> = {
       facts: [
         ["Data", "International results by Mart Jürisoo and contributors, CC0"],
         ["Size", "50,000+ matches, 337 teams"],
-        ["Refresh", "Every Monday, on a cron"],
+        ["Refresh", "Every Monday, on a schedule"],
         ["Download", "About 640 KiB"],
         ["Hosting", "$0, no server"],
       ],
@@ -85,7 +85,7 @@ const recipes: Record<keyof typeof examples, Recipe> = {
       facts: [
         ["Data", "GCAT by Jonathan McDowell, CC BY 4.0"],
         ["Size", "72,000+ objects since 1957"],
-        ["Refresh", "Every Monday, on a cron"],
+        ["Refresh", "Every Monday, on a schedule"],
         ["Download", "About 1.2 MiB"],
         ["Hosting", "$0, no server"],
       ],
@@ -100,7 +100,7 @@ const recipes: Record<keyof typeof examples, Recipe> = {
     prompt: "Open examples/satellites in this checkout. Run the graph, open the Everything since Sputnik view and show only the debris of Fengyun 1C. Then run exuvia publish-view examples/satellites since_sputnik --chrome none --out dist to build a standalone static bundle.",
   },
   "nyc-taxi": {
-    summary: "See New York drawn by nothing but the spots where people got in and out of a cab: scroll through one Friday of 2010 ride by ride, on to Uber and Lyft today, then drop a pin on your own corner.",
+    summary: "See New York drawn by nothing but the spots where people got in and out of a cab: scroll through one Friday in 2010 ride by ride, on to Uber and Lyft today, then drop a pin on your own corner.",
     video: "nyc-taxi-geo",
     repoPath: "examples/nyc_taxi",
     liveUrl: "/demos/nyc-taxi/",
@@ -110,8 +110,8 @@ const recipes: Record<keyof typeof examples, Recipe> = {
       facts: [
         ["Data", "NYC TLC trip records, open data"],
         ["Size", "27.7M GPS spots, 560,000 rides in one day"],
-        ["Refresh", "Every Monday, on a cron"],
-        ["Download", "About 4.6 MiB, the first picture in 0.8"],
+        ["Refresh", "Every Monday, on a schedule"],
+        ["Download", "About 4.6 MiB (0.8 MiB for the first view)"],
         ["Hosting", "$0, no server"],
       ],
     },
@@ -119,7 +119,7 @@ const recipes: Record<keyof typeof examples, Recipe> = {
     imageAlt: "Manhattan, Brooklyn and Queens in black ink on taxi yellow, every street made of the spots where taxi rides began or ended",
     steps: [
       ["Attach public Parquet", "SQL nodes read the city's trip records from the bundled public_s3 catalog with no credentials: a month of 2010 with exact GPS spots, and the newest Friday with Uber and Lyft.", "data-sources"],
-      ["Draw the city", "Python nodes print 27.7 million spots as ink on paper and learn the way over each river from the cabs that crossed it. SQL nodes count the day in steps of ten minutes.", "nodes"],
+      ["Draw the city", "Python nodes render 27.7 million pickup and drop-off points like ink on paper and trace each river crossing from the cabs that made it. SQL nodes bucket the day into ten-minute intervals.", "nodes"],
       ["Publish to the edge", "Bundle the React and WebGL view with exuvia publish-view and serve it as static files with no backend.", "deploy-free"],
     ],
     prompt: "Open examples/nyc_taxi in this checkout. Run the graph, open the New York, drawn by its cabs view and pick the corner where most rides began after midnight. Then run exuvia publish-view examples/nyc_taxi drawn_by_cabs --chrome none --out dist to build a standalone static bundle.",
