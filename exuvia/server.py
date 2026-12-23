@@ -22,6 +22,7 @@ presence, the agent's chat and the UI.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import os
 import re
@@ -29,6 +30,7 @@ import time as _time
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
@@ -462,6 +464,14 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
         without sharing (nobody has to get in)."""
         return hub.sharing.current_role(project) if hub.sharing is not None else "owner"
 
+    def runner_role(project: str) -> str | None:
+        """The role a runner's owner takes a project's runs with: an admin's
+        runner serves every project."""
+        ident = auth.current()
+        if hub.sharing is None or ident is None:
+            return "owner"
+        return hub.sharing.role(project, dataclasses.replace(ident, acting=(auth.EVERYWHERE,)))
+
     def denial(project: str, role: str | None, need: str) -> str:
         if role is None:
             ident = auth.current()
@@ -469,7 +479,7 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
             return f"you don't have access to project {project}: ask its owner to share it with you{ask}"
         if need == "editor":
             return f"you can view project {project} but not change it: ask its owner for edit access"
-        return f"only the owner of project {project} (or a hub admin) can do that"
+        return f"only the owner of project {project} (or a hub admin, from the admin page) can do that"
 
     def require(project: str, need: str) -> str:
         """The request's role on an existing project, at least ``need``
@@ -544,7 +554,7 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
     dataapi.install(app, hub, role_on, is_admin)
     # A runner takes runs only from projects its owner can edit (runners.py).
     _runner_routes(
-        app, hub.runners, lambda p: hub.exists(p) and at_least(role_on(p), "editor"), is_admin,
+        app, hub.runners, lambda p: hub.exists(p) and at_least(runner_role(p), "editor"), is_admin,
         lambda p: hub.exists(p) and role_on(p) is not None,
     )
 
@@ -576,6 +586,11 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
             signed_in = bool(ident and ident.uid)
             out["can_request"] = signed_in and hub.sharing.people and role != "owner"
             out["requested"] = hub.sharing.request_of(project, ident.uid) if signed_in else None  # type: ignore[union-attr]
+            if ident is not None and ident.role == "admin":
+                # An admin who is not its owner: whether they are in it with their
+                # admin access ("on"), or only with the role they'd have anyway.
+                if hub.sharing.own_role(project, ident) != "owner":
+                    out["admin"] = "on" if ident.acts_on(project) else "off"
         group = hub.groups.group_of(project) if role else None
         out["group"] = {**group, "access": hub.groups.role(group["id"], ident)} if group else None
         if role and (ident is None or ident.method != "link"):
@@ -640,6 +655,35 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
             """The admin page: the page itself says who may use it (its API is admins only)."""
             return marked(HUB_ADMIN_META)
 
+        def admin_access(project: str, request: Request) -> RedirectResponse:
+            """``?admin=1`` (a project's link on the admin page): an admin
+            opens the project with their admin access, kept in a cookie of
+            this browser for ADMIN_COOKIE_SECONDS; ``?admin=0`` leaves it.
+            Then on to the same address without it, or back to the admin page
+            where they have no access of their own."""
+            rest = urlencode([(k, v) for k, v in request.query_params.multi_items() if k != "admin"])
+            to = request.url.path + (f"?{rest}" if rest else "")
+            ident = auth.current()
+            if hub.sharing is None or ident is None or ident.role != "admin":
+                return RedirectResponse(to, 303)
+            on = request.query_params["admin"] == "1"
+            own = hub.sharing.own_role(project, ident)
+            if not on and own is None:
+                to = "/admin?section=projects"
+            # Only projects the hub has, named as it names them: nothing else in the request reaches the cookie.
+            known = {p: p for p in hub.ids()}
+            before = auth.admin_cookie_projects(request.cookies.get(auth.ADMIN_COOKIE))
+            kept = [known[p] for p in before if p in known and p != project]
+            if on and own != "owner" and project in known:
+                kept.append(known[project])
+            resp = RedirectResponse(to, 303)
+            resp.set_cookie(
+                auth.ADMIN_COOKIE, ".".join(kept[-auth.ADMIN_COOKIE_MAX:]), path="/",
+                max_age=auth.ADMIN_COOKIE_SECONDS if kept else 0,
+                httponly=True, samesite="lax", secure=request.url.scheme == "https",
+            )
+            return resp
+
         @app.get("/p/{project}", include_in_schema=False)
         def project_page_slash(project: str) -> RedirectResponse:
             return RedirectResponse(f"/p/{project}/")
@@ -653,6 +697,8 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
             if authorized(request) and not hub.exists(project):
                 raise HTTPException(404, f"no project {project}")
             host_app = request.scope.get(APP_SCOPE)
+            if host_app is None and "admin" in request.query_params:
+                return admin_access(project, request)
             if host_app is not None and apps_cfg is not None:  # an app's own host: its page at /
                 return marked(_app_meta(host_app, apps_cfg))
             return FileResponse(STATIC / "index.html", headers=NO_CACHE)

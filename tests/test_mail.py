@@ -305,7 +305,10 @@ def test_a_request_on_a_project_without_an_owner_goes_to_the_admins(hub, relay, 
     monkeypatch.setenv("EXUVIA_DEFAULT_ACCESS", "private")
     r = hub.post("/api/projects/old/sharing/requests", json={"role": "viewer"}, headers=BOB)
     assert r.status_code == 201
-    assert relay.to() == [("root@example.com", 'bob requests access to "old"')]
+    [m] = relay.take()
+    assert m["rcpt"] == ["root@example.com"] and m["msg"]["Subject"] == 'bob requests access to "old"'
+    # On the admin page, where an admin can answer it: the project's own link opens it only as anyone's.
+    assert "https://exuvia.example.com/admin?section=projects&q=old" in m["msg"].get_content()
 
 
 def test_adding_someone_to_a_group_tells_them(hub, relay):

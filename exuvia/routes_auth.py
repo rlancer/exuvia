@@ -559,6 +559,10 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
         pid = await asyncio.to_thread(sharing.link_project, token)
         return pid if pid == m.group(1) else None
 
+    def acting(request: Request, role: str | None) -> tuple[str, ...]:
+        """Where an admin's request uses their admin access (auth.acting_on)."""
+        return auth.acting_on(role, request.headers.get(auth.ADMIN_HEADER), request.cookies.get(auth.ADMIN_COOKIE))
+
     def challenge(request: Request, path: str) -> Any:
         """No credentials, with OIDC: a browser opening a page is sent to sign
         in and back to it (on an app's host, through the hub); an API or MCP
@@ -607,7 +611,7 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
                 user = users.recent(ident) or await asyncio.to_thread(users.sign_in, ident)
                 if user.disabled:
                     return disabled(path)
-                ident = dataclasses.replace(ident, uid=user.id, role=user.role)
+                ident = dataclasses.replace(ident, uid=user.id, role=user.role, acting=acting(request, user.role))
             with auth.signed_in(dataclasses.replace(ident, link=link)):
                 return await call_next(request)
         # A browser signed in through the OIDC provider (oidc.py): its session cookie.
@@ -618,7 +622,7 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
                 if user.disabled:
                     return disabled(path)
                 ident = auth.Identity(user=user.name, email=user.email, method="oidc", uid=user.id, role=user.role,
-                                      link=link)
+                                      link=link, acting=acting(request, user.role))
                 with auth.signed_in(ident):
                     return await call_next(request)
         # An agent token (users.py): signed in as the person who made it,
@@ -630,7 +634,7 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
                 if owner.disabled:
                     return disabled(path)
                 ident = auth.Identity(user=owner.name, email=owner.email, method="token", uid=owner.id, role=owner.role,
-                                      link=link)
+                                      link=link, acting=acting(request, owner.role))
                 with auth.signed_in(ident):
                     return await call_next(request)
         # A share link alone: read-only access to its one project, as nobody

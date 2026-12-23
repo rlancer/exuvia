@@ -44,6 +44,7 @@ ALICE = headers("alice", "alice@example.com")
 BOB = headers("bob", "bob@example.com")
 CAROL = headers("carol", "carol@example.com")
 ROOT = headers("root", "root@example.com")
+AS_ADMIN = {**ROOT, "X-Exuvia-Admin": "*"}
 
 PG_URL = os.environ.get("EXUVIA_TEST_POSTGRES_URL", "")
 BACKENDS = ["sqlite-local", "sqlite-shared"] + (["postgres"] if PG_URL else [])
@@ -169,8 +170,11 @@ def test_anyone_signed_in_creates_a_group_and_owns_it(hub):
     # Others don't see it, and can't tell it exists.
     assert hub.get("/api/groups", headers=ALICE).json()["groups"] == []
     assert hub.get(f"/api/groups/{gid}", headers=ALICE).status_code == 404
-    # Admins see every group.
-    assert hub.get(f"/api/groups/{gid}", headers=ROOT).json()["you"] == "owner"
+    # Nor does an admin, until they use their admin access (the admin page does).
+    assert hub.get("/api/groups", headers=ROOT).json()["groups"] == []
+    assert hub.get(f"/api/groups/{gid}", headers=ROOT).status_code == 404
+    assert [g["id"] for g in hub.get("/api/groups", headers=AS_ADMIN).json()["groups"]] == [gid]
+    assert hub.get(f"/api/groups/{gid}", headers=AS_ADMIN).json()["you"] == "owner"
     assert hub.post("/api/groups", json={"name": "  "}, headers=BOB).status_code == 400
 
 

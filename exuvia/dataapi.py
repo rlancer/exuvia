@@ -892,6 +892,7 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
             ident = auth.Identity(
                 user=user.name if user else None, email=user.email if user else None, method="data_key",
                 uid=key.owner_id, role=user.role if user else None,
+                acting=(auth.EVERYWHERE,),  # an admin's key keeps reading the projects it was made for
             )
         out = []
         for p in key.projects:
@@ -921,7 +922,7 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
             raise HTTPException(403, "the person who made this data key can no longer sign in: it reads nothing")
         return auth.Identity(
             user=user.name if user else None, email=user.email if user else None, method="data_key",
-            uid=key.owner_id, role=user.role if user else None,
+            uid=key.owner_id, role=user.role if user else None, acting=(auth.EVERYWHERE,),
         )
 
     async def key_projects(

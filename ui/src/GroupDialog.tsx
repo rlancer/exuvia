@@ -15,7 +15,8 @@ import { Spinner } from "@astryxdesign/core/Spinner";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
-import { groupApi, type Group, type GroupRef, type HubGroup, type HubProject, type Member, type Role } from "./api";
+import { adminUrl, workbenchUrl } from "./hubUrls";
+import { ADMIN_PAGE, groupApi, type Group, type GroupRef, type HubGroup, type HubProject, type Member, type Role } from "./api";
 import { EnvEditor, type EnvClient } from "./EnvDialog";
 import { AddPeople, ROLE_LABEL } from "./ShareDialog";
 import { AppDialog } from "./ui/AppDialog";
@@ -118,7 +119,9 @@ export function GroupDialog(props: {
         title={g ? g.name : "Group"}
         subtitle={
           g
-            ? `You're ${ROLE_WORD[g.you]} of this group${g.owner && g.you !== "owner" ? `, which ${g.owner.name} owns` : ""}.`
+            ? ADMIN_PAGE && g.owner?.id !== props.self
+              ? `${g.owner ? `${g.owner.name} owns` : "Nobody owns"} this group. You can change it as an admin.`
+              : `You're ${ROLE_WORD[g.you]} of this group${g.owner && g.you !== "owner" ? `, which ${g.owner.name} owns` : ""}.`
             : undefined
         }
         width={640}
@@ -184,7 +187,7 @@ export function GroupDialog(props: {
                         <ListItem
                           key={p.id}
                           {...place}
-                          href={`/p/${encodeURIComponent(p.id)}/`}
+                          href={ADMIN_PAGE ? adminUrl(p.id) : workbenchUrl(p.id)}
                           label={p.name || p.id}
                           description={p.id}
                           endContent={

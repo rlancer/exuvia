@@ -17,7 +17,7 @@ import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { VStack } from "@astryxdesign/core/VStack";
 import { dueIn, projectState } from "./AdminBackup";
 import { mirrorApi, type MirrorProject, type MirrorStatus } from "./api";
-import { workbenchUrl } from "./HubNav";
+import { workbenchUrl } from "./hubUrls";
 import { IconDownload } from "./icons";
 import { useNarrowSection } from "./narrowSection";
 import { notifyError } from "./toast";

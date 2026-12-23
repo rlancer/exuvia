@@ -14,6 +14,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { VStack } from "@astryxdesign/core/VStack";
 import { adminApi, type HubListing, type HubStorage, type HubStorageKind } from "./api";
+import { adminUrl } from "./hubUrls";
 import { files } from "./Storage";
 import { ago, fmtBytes, fmtNum } from "./util";
 import { useNarrowSection } from "./narrowSection";
@@ -80,7 +81,7 @@ type ProjectRow = {
 
 type LargestRow = { key: string; project: string; name: string; node: string; bytes: number; files: number };
 
-const storageUrl = (id: string) => `/p/${encodeURIComponent(id)}/#storage`;
+const storageUrl = (id: string) => adminUrl(id, "#storage");
 
 /**
  * The admin page's Storage section: what the whole hub keeps on disk. The disk itself, where the space

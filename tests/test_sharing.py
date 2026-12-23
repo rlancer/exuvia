@@ -10,10 +10,12 @@ import os
 import tarfile
 import time
 import uuid
+from dataclasses import replace
 
 import pytest
 from fastapi.testclient import TestClient
 
+from exuvia import server
 from exuvia.auth import Identity
 from exuvia.db import close_shared
 from exuvia.server import create_hub_app
@@ -108,8 +110,13 @@ def test_roles_come_from_the_owner_people_general_access_and_links(stores):
     assert (sh.role("p", bob), sh.role("p", carol)) == ("editor", "editor")  # the highest rule wins
     sh.set_general("p", "view")
     assert sh.role("p", carol) == "viewer"
-    # Admins and the operator (nobody signed in) can do anything; a link only reads its own project.
-    assert sh.role("p", person(users, "dan", role="admin")) == "owner" and sh.role("p", None) == "owner"
+    # The operator (nobody signed in) can do anything; an admin too, but only where they ask to be one.
+    dan = person(users, "dan", role="admin")
+    assert sh.role("p", None) == "owner" and sh.role("p", dan) == "viewer"
+    assert sh.role("p", replace(dan, acting=("p",))) == "owner" and sh.role("p", replace(dan, acting=("q",))) == "viewer"
+    assert sh.role("p", replace(dan, acting=("*",))) == "owner"
+    assert sh.role("p", replace(carol, acting=("*",))) == "viewer"  # asking doesn't make an admin
+    # A link only reads its own project.
     link = Identity(user=None, email=None, method="link", link="p")
     assert (sh.role("p", link), sh.role("q", link)) == ("viewer", None)
 
@@ -186,7 +193,7 @@ def test_a_new_project_someone_owns_is_view_only_for_everyone_else(stores, monke
 
 def test_a_private_project_is_hidden_and_closed_to_others(hub):
     assert hub.post("/api/projects", json={"id": "a", "access": "private"}, headers=ALICE).status_code == 200
-    assert ids(hub, ALICE) == ["a"] and ids(hub, BOB) == [] and ids(hub, ROOT) == ["a"]
+    assert ids(hub, ALICE) == ["a"] and ids(hub, BOB) == [] and ids(hub, ROOT) == []
     [row] = hub.get("/api/projects", headers=ALICE).json()["projects"]
     assert (row["access"], row["owner"]["name"], row["general"], row["shared"]) == ("owner", "alice", "private", False)
     r = hub.get("/p/a/api/project", headers=BOB)
@@ -195,6 +202,93 @@ def test_a_private_project_is_hidden_and_closed_to_others(hub):
     assert access["role"] is None and access["can_request"] and "owner" not in access
     assert hub.delete("/api/projects/a", headers=BOB).status_code == 403
     assert hub.put("/api/projects/a/sharing/people", json={"user": uid(hub, BOB), "role": "editor"}, headers=BOB).status_code == 403
+
+
+def test_an_admin_has_their_own_access_until_they_ask_for_more(hub):
+    for pid, access in (("secret", "private"), ("open", "view"), ("lent", "private")):
+        hub.post("/api/projects", json={"id": pid, "access": access}, headers=ALICE)
+    hub.put("/api/projects/lent/sharing/people", json={"user": uid(hub, ROOT), "role": "viewer"}, headers=ALICE)
+    hub.post("/api/projects", json={"id": "own", "access": "private"}, headers=ROOT)
+
+    def listed(who):
+        return {p["id"]: (p["access"], p["named"]) for p in hub.get("/api/projects", headers=who).json()["projects"]}
+
+    # What anyone in their place sees, and what is theirs told from what is open to everyone.
+    assert listed(ROOT) == {"open": ("viewer", False), "lent": ("viewer", True), "own": ("owner", True)}
+    assert listed(BOB) == {"open": ("viewer", False)}
+    # Nor can they open or change more than that.
+    assert hub.get("/p/secret/api/project", headers=ROOT).status_code == 403
+    assert hub.put("/p/lent/api/nodes/nums", json={"source": NODE}, headers=ROOT).status_code == 403
+    assert hub.delete("/api/projects/open", headers=ROOT).status_code == 403
+    assert hub.get("/p/secret/api/access", headers=ROOT).json()["admin"] == "off"
+    assert "admin" not in hub.get("/p/own/api/access", headers=ROOT).json()
+    assert "admin" not in hub.get("/p/secret/api/access", headers=BOB).json()
+
+    # The admin page asks everywhere: every project, as its owner. Anyone else asking gets nothing by it.
+    everywhere = {"X-Exuvia-Admin": "*"}
+    assert {p: a for p, (a, _) in listed({**ROOT, **everywhere}).items()} == dict.fromkeys(("secret", "open", "lent", "own"), "owner")
+    assert listed({**BOB, **everywhere}) == listed(BOB)
+    assert hub.patch("/api/projects/secret", json={"name": "Named"}, headers={**ROOT, **everywhere}).status_code == 200
+
+
+def test_an_admin_opens_a_project_from_the_admin_page_and_leaves_it(hub, tmp_path, monkeypatch):
+    if not (server.STATIC / "index.html").is_file():
+        (tmp_path / "static" / "assets").mkdir(parents=True)
+        (tmp_path / "static" / "index.html").write_text("<!doctype html><head></head>")
+        monkeypatch.setattr(server, "STATIC", tmp_path / "static")
+    with TestClient(create_hub_app(tmp_path / "pages")) as hub:
+        for who in (ALICE, BOB, ROOT):
+            hub.get("/api/me", headers=who)
+        for pid in ("a", "b"):
+            hub.post("/api/projects", json={"id": pid, "access": "private"}, headers=ALICE)
+
+        def go(path, who):
+            r = hub.get(path, headers=who, follow_redirects=False)
+            return r.status_code, r.headers["location"]
+
+        # Someone who isn't an admin gets nothing by the link.
+        assert go("/p/a/?admin=1", BOB) == (303, "/p/a/") and "exuvia_admin" not in hub.cookies
+
+        assert go("/p/a/?admin=1&app=board", ROOT) == (303, "/p/a/?app=board")
+        got = hub.get("/p/a/api/access", headers=ROOT).json()
+        assert (got["role"], got["admin"], got["owner"]["name"]) == ("owner", "on", "alice")
+        assert hub.put("/p/a/api/nodes/nums", json={"source": NODE}, headers=ROOT).status_code == 200
+        # That project and no other; and their own lists stay their own.
+        assert hub.get("/p/b/api/project", headers=ROOT).status_code == 403
+        assert ids(hub, ROOT) == []
+        # The cookie is nothing to anyone else in the same browser.
+        assert hub.get("/p/a/api/project", headers=BOB).status_code == 403
+
+        # A project the hub doesn't have isn't kept, asked for or already in the cookie.
+        sent = hub.get("/p/b/?admin=1", headers={**ROOT, "Cookie": "exuvia_admin=gone.a"}, follow_redirects=False)
+        assert sent.headers["set-cookie"].startswith("exuvia_admin=a.b;")
+
+        # Leaving: back to the admin page where they have no access of their own, else to the project.
+        go("/p/b/?admin=1", ROOT)
+        assert go("/p/a/?admin=0", ROOT) == (303, "/admin?section=projects")
+        assert hub.get("/p/a/api/project", headers=ROOT).status_code == 403
+        assert hub.get("/p/b/api/project", headers=ROOT).status_code == 200
+        hub.put("/api/projects/b/sharing/people", json={"user": uid(hub, ROOT), "role": "viewer"}, headers=ALICE)
+        assert go("/p/b/?admin=0", ROOT) == (303, "/p/b/")
+        assert hub.get("/p/b/api/access", headers=ROOT).json()["role"] == "viewer"
+
+
+def test_an_admins_background_work_keeps_its_reach(hub):
+    """Their data keys and their runner don't ask as the admin page does, and lose nothing."""
+    hub.post("/api/projects", json={"id": "a", "access": "private"}, headers=ALICE)
+    made = hub.post("/api/data-keys", json={"name": "k", "projects": ["a"]}, headers={**ROOT, "X-Exuvia-Admin": "a"})
+    assert made.status_code in (200, 201), made.text
+    r = hub.get("/api/data/projects", headers={"Authorization": f"Bearer {made.json()['key']}"})
+    assert [p["id"] for p in r.json()["projects"]] == ["a"]
+
+    hub.put("/p/a/api/nodes/nums", json={"source": NODE.replace("node()", "node(runs_on='desk')")}, headers=ALICE)
+    assert hub.post("/p/a/api/nodes/nums/run", json={}, headers=ALICE).json()["ok"]
+    claim = {"labels": ["desk"], "name": "box", "wait": 2}
+    assert hub.post("/api/runners/claim", json={**claim, "wait": 0}, headers=BOB).json()["job"] is None
+    job = hub.post("/api/runners/claim", json=claim, headers=ROOT).json()["job"]
+    assert job["project"] == "a"
+    done = {"token": job["token"], "result": {"ok": False, "error": "no"}}
+    assert hub.post(f"/api/runners/jobs/{job['id']}/result", json=done, headers={**ROOT, "X-Exuvia-Runner": "box"}).status_code == 200
 
 
 def test_new_projects_default_to_everyone_viewing_and_the_owner_editing(hub):

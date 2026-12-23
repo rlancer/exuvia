@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HubProject } from "./api";
-import { RECENT_MAX, recentWork, sortProjects } from "./projectOrder";
+import { matches, RECENT_MAX, recentWork, sortProjects } from "./projectOrder";
 
 const NOW = 1_000_000_000;
 const DAY = 86400;
@@ -54,5 +54,17 @@ describe("recently worked on", () => {
   it("shows a handful at most", () => {
     const many = Array.from({ length: 9 }, (_, i) => p(`p${i}`, { edited_at: NOW - i }));
     expect(ids(recentWork(many, NOW))).toEqual(ids(many.slice(0, RECENT_MAX)));
+  });
+});
+
+describe("finding a project on the admin page", () => {
+  const salary = p("salary_model", { name: "Salary model", group: { id: "g1", name: "People ops" }, owner: { id: "u1", name: "grace", email: "grace@example.com" } as HubProject["owner"] });
+
+  it("matches every word typed, in its name, id, group or owner", () => {
+    expect(matches(salary, "")).toBe(true);
+    expect(matches(salary, "SALARY")).toBe(true);
+    expect(matches(salary, " grace  model ")).toBe(true);
+    expect(matches(salary, "people")).toBe(true);
+    expect(matches(salary, "grace markets")).toBe(false);
   });
 });

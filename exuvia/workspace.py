@@ -849,6 +849,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 state, reason = "error", node.parse_error
             elif ls is None:
                 state, reason = "new", ("waiting for a push" if node.push else "never run")
+                if lr and lr["status"] == "skipped" and lr.get("error"):
+                    reason = f"skipped, {lr['error']}"  # asked to run, and why it didn't
             elif not node.push and not same_code(ls, node):
                 state, reason = "stale", "code changed"
             elif ls.get("kind") == "pickle":
@@ -889,6 +891,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 else:
                     run = self.store.run(rid)
                     state = run["status"] if run else "running"
+                reason = None  # why it was stale or failed before says nothing of this run
                 if state == "running":
                     node_progress = self.progress.get(rid)
             if lr is not None:

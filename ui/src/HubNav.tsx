@@ -8,15 +8,14 @@ import { SideNav, SideNavItem, SideNavSection } from "@astryxdesign/core/SideNav
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { groupApi, hubApi, type HubListing, type HubProject } from "./api";
 import { notifyError } from "./toast";
-import { IconFolder, IconGraph, IconHome, IconPlus, IconSliders } from "./icons";
+import { IconFolder, IconGraph, IconHome, IconPlus, IconSliders, IconUser } from "./icons";
 import { sortProjects } from "./projectOrder";
 import { useMe } from "./useMe";
+import { workbenchUrl } from "./hubUrls";
 import { WindowedRows, type RowPlace } from "./ui/WindowedRows";
 
 /** Where on the hub the page is: its home, its admin page (whose sections are the admin panel's own links, AdminPage.tsx), or a project's workbench. */
 export type HubPlace = { page: "home" } | { page: "admin" } | { page: "project"; id: string };
-
-export const workbenchUrl = (id: string) => `/p/${encodeURIComponent(id)}/`;
 
 /** Under this width (where the bars give up their words) the nav is always its rail of icons. */
 const RAIL_ONLY = "(max-width: 900px)";
@@ -83,6 +82,8 @@ const PROJECT_DRAG = "application/x-exuvia-project";
 
 /** The groups folded shut in the nav, kept in this browser. */
 const CLOSED_KEY = "exuvia-nav-closed-groups";
+/** Kept with them, though it means the opposite: the folder of everyone's projects, open. No group's id has a `+`. */
+const EVERYONE_OPEN = "+everyone";
 function useClosedGroups(): [Set<string>, (gid: string, closed: boolean) => void] {
   const [closed, setClosed] = useState<Set<string>>(() => {
     try {
@@ -113,8 +114,10 @@ function useClosedGroups(): [Set<string>, (gid: string, closed: boolean) => void
  *
  * Projects is a tree, as in a file browser: first the groups you have a role
  * on, by name, each a folder that opens and shuts (kept in this browser) on
- * its projects; then the projects in no group (or in one you have no role
- * on). Inside each, the one you used last comes first. The section's + offers
+ * its projects; then your projects in no group (or in one you have no role
+ * on); then, shut until it is opened, a folder of the projects that are only
+ * open to everyone on the hub. An admin's tree is their own, like anyone's:
+ * the admin page has the rest. Inside each, the one you used last comes first. The section's + offers
  * New project and New group; a group's own + (on hover) starts a project in
  * it. A project dragged onto a folder, or out of one onto the list's end,
  * moves there, where the projects page's Group dialog would allow it.
@@ -157,13 +160,18 @@ export function HubNav(props: {
   const groups = [...(listing?.groups ?? [])].sort((a, b) => a.name.localeCompare(b.name));
   const inGroup = new Map<string, HubProject[]>(groups.map((g) => [g.id, []]));
   const ungrouped: HubProject[] = [];
+  const everyones: HubProject[] = [];
   for (const p of projects) {
+    if (p.named === false) {
+      everyones.push(p);
+      continue;
+    }
     const folder = p.group ? inGroup.get(p.group.id) : undefined;
     (folder ?? ungrouped).push(p);
   }
   const { onNewProject, onNewGroup } = props;
 
-  /** Without sharing everyone owns every project; with it, the owner does (admins are owners everywhere). */
+  /** Without sharing everyone owns every project; with it, its owner does. */
   const owns = (p: HubProject) => !listing?.sharing || p.access === "owner";
   const edits = (gid: string) => groups.some((g) => g.id === gid && g.access !== "viewer");
   /**
@@ -247,6 +255,8 @@ export function HubNav(props: {
     { id: "project", label: "New project", icon: <IconGraph />, ...newProjectAt("") },
     { id: "group", label: "New group", icon: <IconFolder />, ...(onNewGroup ? { onClick: onNewGroup } : { href: "/?newgroup" }) },
   ];
+  // Open on the project you are in, wherever you left it.
+  const everyoneOpen = closed.has(EVERYONE_OPEN) || everyones.some((p) => p.id === current);
   // While a project in a group is dragged, the end of the list says it takes it out.
   const outOpen = !!dragging && canDrop(dragging, "");
 
@@ -317,6 +327,15 @@ export function HubNav(props: {
               {outOpen && <SideNavItem label="Drop here for no group" isDisabled />}
             </>,
             outOpen && styles.out,
+          )}
+          {everyones.length > 0 && (
+            <SideNavItem
+              label="Everyone on this hub"
+              icon={<IconUser />}
+              collapsible={{ isCollapsed: !everyoneOpen, onCollapsedChange: (shut) => setClosed(EVERYONE_OPEN, !shut) }}
+            >
+              <WindowedRows items={everyones} row={(p, place) => item(p, true, place)} guess={NAV_ROW} wrap={rowsHolder} />
+            </SideNavItem>
           )}
         </SideNavSection>
       )}

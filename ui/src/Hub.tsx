@@ -13,6 +13,7 @@ import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
 import { IconButton } from "@astryxdesign/core/IconButton";
+import { Link } from "@astryxdesign/core/Link";
 import { List, ListItem } from "@astryxdesign/core/List";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { Selector } from "@astryxdesign/core/Selector";
@@ -42,7 +43,8 @@ import { useColorMode } from "./theme/colorMode";
 import { Brand, Mark } from "./Brand";
 import { AppDialog } from "./ui/AppDialog";
 import { IconFolder, IconKey, IconMoon, IconPencil, IconPlus, IconShare, IconSpark, IconSun, IconTrash } from "./icons";
-import { HubNav, workbenchUrl as workbench } from "./HubNav";
+import { HubNav } from "./HubNav";
+import { adminProjects, workbenchUrl as workbench } from "./hubUrls";
 import { Toasts } from "./toast";
 import { isProjectSort, recentWork, SORT_LABEL, sortProjects, type ProjectSort } from "./projectOrder";
 import { RenameDialog } from "./RenameDialog";
@@ -64,7 +66,6 @@ type Listing = HubListing;
 /** Which projects the list shows, on a hub where people sign in. */
 type Filter = "all" | "mine" | "shared";
 
-// Owner, on a project someone else owns, is what an admin has: everything its owner can do.
 // How often the home page asks which projects an outside agent is working in (GET /api/working).
 const WORKING_POLL_MS = 5000;
 const ROLE_WORD = { viewer: "can view", editor: "can edit", owner: "can manage it" } as const;
@@ -165,8 +166,11 @@ export default function Hub() {
   }, [load]);
 
   const all = listing?.projects ?? [];
+  // The person's own list, and apart from it what is only open to everyone signed in.
+  const named = all.filter((p) => p.named !== false);
+  const everyones = all.filter((p) => p.named === false);
   const groups: HubGroup[] = listing?.groups ?? [];
-  /** Without sharing everyone owns every project; with it, the owner does (admins are owners everywhere). */
+  /** Without sharing everyone owns every project; with it, its owner does. */
   const owns = (p: HubProject) => !listing?.sharing || p.access === "owner";
   /** Whether the Group button shows on a project's row: its owner can add it to a group they edit, a group's editor can take it out. */
   const canGroup = (p: HubProject) => {
@@ -215,14 +219,34 @@ export default function Hub() {
   // People and roles exist where people sign in; a token hub shares by link only.
   const people = !!listing?.sharing?.people && !!uid;
   const mine = (p: HubProject) => !!uid && p.owner?.id === uid;
-  const projects = sortProjects(!people || filter === "all" ? all : all.filter((p) => (filter === "mine" ? mine(p) : !mine(p))), sort);
+  const projects = sortProjects(!people || filter === "all" ? named : named.filter((p) => (filter === "mine" ? mine(p) : !mine(p))), sort);
   // What you created or changed lately, above the list: only when the list has more than that.
   const recent = recentWork(all);
   const showRecent = recent.length > 0 && all.length > recent.length;
+  // What is open to everyone, in its own list: an admin's too, who finds every other project on the admin page.
+  const showEveryone = everyones.length > 0 && (
+    <VStack gap={3}>
+      <div {...stylex.props(styles.title)}>
+        <Heading level={2}>Everyone on this hub</Heading>
+        <Text color="secondary" hasTabularNumbers>
+          {everyones.length}
+        </Text>
+      </div>
+      <Text type="supporting" color="secondary">
+        Projects their owners opened to everyone who signs in.
+      </Text>
+      <ProjectRows projects={sortProjects(everyones, sort)} row={(p, place) => row(p, listWhen(p), place)} scroller={scroller} />
+    </VStack>
+  );
+  const adminHint = isAdmin && people && (
+    <Text type="supporting" color="secondary">
+      These are the projects you'd see without being an admin. <Link href={adminProjects()}>All of the hub's projects</Link> are on the admin page.
+    </Text>
+  );
   const canDelete = owns;
   /** Renaming is editing: the name is in the project's exuvia.json. */
   const canRename = (p: HubProject) => !listing?.sharing || p.access === "owner" || p.access === "editor";
-  const someDeletable = projects.some(canDelete);
+  const someDeletable = all.some(canDelete);
   useEffect(() => {
     document.title = "Projects · exuvia";
     // `?new` and `?newgroup` have done their work once the dialog is open: a reload doesn't open it again.
@@ -438,6 +462,7 @@ export default function Hub() {
                   }
                 />
                 <Groups groups={groups} onOpen={showGroup} people={people} />
+                {adminHint}
               </VStack>
             ) : (
               <VStack gap={4}>
@@ -463,7 +488,7 @@ export default function Hub() {
                   </VStack>
                 )}
                 <VStack gap={2}>
-                  {showRecent && <Heading level={2}>All projects</Heading>}
+                  {showRecent && <Heading level={2}>{everyones.length ? "Your projects" : "All projects"}</Heading>}
                   <HStack gap={2} vAlign="center" wrap="wrap">
                     {people && (
                       <SegmentedControl label="Which projects" size="sm" value={filter} onChange={(f) => setFilter(f as Filter)}>
@@ -490,11 +515,13 @@ export default function Hub() {
                   </HStack>
                 </VStack>
                 {projects.length === 0 ? (
-                  <Text color="secondary">No projects here.</Text>
+                  <Text color="secondary">{named.length ? "No projects here." : "Nothing of yours yet: what you create or someone shares with you is listed here."}</Text>
                 ) : (
                   <ProjectRows projects={projects} row={(p, place) => row(p, listWhen(p), place)} scroller={scroller} />
                 )}
                 <Groups groups={groups} onOpen={showGroup} people={people} />
+                {showEveryone}
+                {adminHint}
               </VStack>
             )}
           </main>

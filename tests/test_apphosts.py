@@ -255,7 +255,9 @@ def test_only_an_admin_lists_them_and_an_admin_removes_any(tmp_path, monkeypatch
         assert hub.get("/api/admin/apps", headers=who("alice")).status_code == 403
         [app] = hub.get("/api/admin/apps", headers=who("ada")).json()["apps"]
         assert app["created_by"]["name"] == "alice" and app["project_name"] == "sales"
-        assert hub.delete("/api/projects/sales/apps/board", headers=who("ada")).status_code == 200
+        assert hub.delete("/api/projects/sales/apps/board", headers=who("ada")).status_code == 403
+        as_admin = {**who("ada"), "X-Exuvia-Admin": "*"}  # as the admin page asks
+        assert hub.delete("/api/projects/sales/apps/board", headers=as_admin).status_code == 200
         assert hub.get("/api/admin/apps", headers=who("ada")).json()["apps"] == []
 
 

@@ -307,7 +307,9 @@ def test_storage_respects_permissions_share_links_and_uri_visibility(tmp_path, m
             monkeypatch.setenv("EXUVIA_STORAGE_SHOW_URIS", "off")
             assert client.get("/p/p1/api/storage", headers=root).json()["remote"]["prefix_uri"] is None
             # Verify S3 response also respects URI visibility and never leaks credentials or signed URLs.
-            v_off = client.post("/p/p1/api/storage/verify", headers=root).json()
+            # (An admin verifies it with their admin access: on their own they may only view it.)
+            assert client.post("/p/p1/api/storage/verify", headers=root).status_code == 403
+            v_off = client.post("/p/p1/api/storage/verify", headers={**root, "X-Exuvia-Admin": "p1"}).json()
             raw = json.dumps(v_off)
             assert "secret" not in raw and "Signature=" not in raw
             assert all(it["uri"] is None for it in v_off["items"])

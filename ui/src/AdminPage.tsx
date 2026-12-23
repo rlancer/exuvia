@@ -2,6 +2,7 @@ import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } fr
 import * as stylex from "@stylexjs/stylex";
 import { colorVars, radiusVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
+import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Center } from "@astryxdesign/core/Center";
@@ -11,11 +12,15 @@ import { FileInput } from "@astryxdesign/core/FileInput";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
 import { IconButton } from "@astryxdesign/core/IconButton";
+import { Link } from "@astryxdesign/core/Link";
 import { List, ListItem } from "@astryxdesign/core/List";
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
+import { Selector } from "@astryxdesign/core/Selector";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { pixel, proportional, Table, type TableColumn } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
+import { TextInput } from "@astryxdesign/core/TextInput";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { VStack } from "@astryxdesign/core/VStack";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
@@ -46,6 +51,9 @@ import type { Command } from "./commands";
 import { HUB_ORDER, HUB_PLACEHOLDER, hubCommands, LazyCommandMenu, useCommandMenuOpen } from "./hubCommands";
 import { HubNav } from "./HubNav";
 import { DeleteDialog } from "./Hub";
+import { GroupDialog } from "./GroupDialog";
+import { adminUrl } from "./hubUrls";
+import { matches, SORT_LABEL, sortProjects } from "./projectOrder";
 import { SignedInAs, UsersPanel } from "./Me";
 import { HostHome } from "./HostLinks";
 import { GENERAL_LABEL, ShareDialog } from "./ShareDialog";
@@ -78,7 +86,7 @@ export type AdminSection = "overview" | "users" | "projects" | "storage" | "keys
 const SECTIONS: Record<AdminSection, { title: string; about: string; icon: ReactNode }> = {
   overview: { title: "Overview", about: "This hub at a glance: its version, and what is on it.", icon: <IconSpark /> },
   users: { title: "Users", about: "Everyone who has signed in, what each may do, and who is turned away.", icon: <IconUser /> },
-  projects: { title: "Projects", about: "Every project on the hub, whoever owns it.", icon: <IconFolder /> },
+  projects: { title: "Projects", about: "Every project and group on the hub, whoever owns it. Open one here to work in it as an admin.", icon: <IconFolder /> },
   storage: {
     title: "Storage",
     about: "What the hub keeps on disk: every project's size, what takes the space, and the disk it is on.",
@@ -131,6 +139,8 @@ const isSection = (s: string | null): s is AdminSection => !!s && s in SECTIONS;
  * (the API token, or a hub nobody signs in to), uses it; anyone else is told it is for admins.
  */
 export default function AdminPage() {
+  // The admin's own projects, for the hub's nav and the command menu, and every one on the hub, for the sections.
+  const [own, setOwn] = useState<HubListing | null>(null);
   const [listing, setListing] = useState<HubListing | null>(null);
   const [err, setErr] = useState<{ status?: number; message: string } | null>(null);
   const [section, setSection] = useState<AdminSection>(() => {
@@ -156,10 +166,10 @@ export default function AdminPage() {
 
   const load = useCallback(
     () =>
-      hubApi
-        .projects()
-        .then((l) => {
-          setListing(l);
+      Promise.all([hubApi.projects(), hubApi.allProjects()])
+        .then(([mine, every]) => {
+          setOwn(mine);
+          setListing(every);
           setErr(null);
         })
         .catch((e: Error) => setErr({ status: e instanceof ApiError ? e.status : undefined, message: e.message })),
@@ -207,11 +217,11 @@ export default function AdminPage() {
     const out: Command[] = [
       { id: "theme", label: dark ? "Light theme" : "Dark theme", group: "Actions", icon: dark ? <IconSun /> : <IconMoon />, keywords: ["theme", "dark", "light", "mode"], run: toggleTheme },
     ];
-    if (!listing) return out;
+    if (!own) return out;
     if (isAdmin)
       for (const s of sections)
         if (s !== shown) out.push({ id: `section:${s}`, label: SECTIONS[s].title, group: "Go to", detail: "Admin", keywords: ["admin"], icon: SECTIONS[s].icon, run: () => go(s) });
-    out.push(...hubCommands(listing, { place: { page: "admin" }, isAdmin }));
+    out.push(...hubCommands(own, { place: { page: "admin" }, isAdmin }));
     return out;
   };
 
@@ -292,7 +302,7 @@ export default function AdminPage() {
         </HStack>
       </header>
       <div {...stylex.props(styles.body)}>
-        <HubNav place={{ page: "admin" }} listing={listing} onChanged={load} />
+        <HubNav place={{ page: "admin" }} listing={own} onChanged={load} />
         {/* The admin panel: its own nav of sections (tabs on a narrow screen), then the section. */}
         {listing && isAdmin && !tabbed && (
           <nav aria-label="Admin" {...stylex.props(styles.panelNav)}>
@@ -360,7 +370,7 @@ function Overview(props: { listing: HubListing; people: boolean; onGo: (s: Admin
     ...(props.people
       ? [{ label: "Users", value: users ?? "…", about: "Signed in at least once and not disabled", section: "users" as const }]
       : []),
-    { label: "Groups", value: listing.groups?.length ?? 0, about: "Folders of projects that share variables (managed on the projects page)" },
+    { label: "Groups", value: listing.groups?.length ?? 0, about: "Folders of projects that share variables", section: "projects" },
     ...(listing.hub_env
       ? [{ label: "Hub variables", value: listing.hub_env.variables, about: "Every project gets them", section: "variables" as const }]
       : []),
@@ -435,11 +445,25 @@ const installLine = (a: About) => {
 /** A project as a table row: Astryx's Table takes a record, which an interface is not. */
 type ProjectRow = Pick<HubProject, keyof HubProject>;
 
-/** Every project on the hub in a table: whose it is, how big, where it is and who else gets in, with Open, Share and Delete. */
+/** Which projects the table shows. */
+type Which = "all" | "requests" | "unowned";
+
+/**
+ * Every project on the hub in a table: whose it is, how big, where it is and who else gets in, with Open, Share and Delete;
+ * then every group. It is where an admin reaches what isn't theirs, so it is searched (`?q=` opens it on a search) and sorted.
+ */
 function Projects(props: { listing: HubListing; people: boolean; self: string | null; onChanged: () => void }) {
+  const [typed, setTyped] = useState(() => new URLSearchParams(location.search).get("q") ?? "");
+  const [which, setWhich] = useState<Which>("all");
+  const [sort, setSort] = useState<"changed" | "name">("changed");
+  const [group, setGroup] = useState<string | null>(null);
   const [sharing, setSharing] = useState<HubProject | null>(null);
   const [deleting, setDeleting] = useState<HubProject | null>(null);
-  const projects = [...props.listing.projects].sort((a, b) => (b.changed_at ?? 0) - (a.changed_at ?? 0));
+  const every = props.listing.projects;
+  const groups = props.listing.groups ?? [];
+  const asked = every.filter((p) => p.requests);
+  const unowned = every.filter((p) => !p.owner);
+  const projects = sortProjects((which === "requests" ? asked : which === "unowned" ? unowned : every).filter((p) => matches(p, typed)), sort);
   const shares = !!props.listing.sharing;
   // In a narrow section who else gets in goes under the owner, so the table fits without scrolling sideways.
   const narrow = useNarrowSection();
@@ -452,9 +476,16 @@ function Projects(props: { listing: HubListing; people: boolean; self: string | 
       width: proportional(1.4, { minWidth: narrow ? 140 : 160 }),
       renderCell: (p) => (
         <VStack gap={0}>
-          <Text weight="medium" maxLines={1}>
-            {p.name}
-          </Text>
+          <HStack gap={2} vAlign="center">
+            <Link href={adminUrl(p.id)} maxLines={1}>
+              {p.name}
+            </Link>
+            {p.requests ? (
+              <Tooltip content="People asking for access: open Share to answer">
+                <Badge variant="info" label={`${p.requests} request${p.requests === 1 ? "" : "s"}`} />
+              </Tooltip>
+            ) : null}
+          </HStack>
           <Text type="supporting" color="secondary" maxLines={1}>
             {p.id} · {p.nodes} node{p.nodes === 1 ? "" : "s"}
             {p.group ? ` · in ${p.group.name}` : ""}
@@ -518,7 +549,7 @@ function Projects(props: { listing: HubListing; people: boolean; self: string | 
       align: "end",
       renderCell: (p) => (
         <HStack gap={1} hAlign="end">
-          <Button size="sm" variant="ghost" label="Open" href={`/p/${encodeURIComponent(p.id)}/`} />
+          <Button size="sm" variant="ghost" label="Open" tooltip={`Open ${p.name} as an admin`} href={adminUrl(p.id)} />
           {shares && (
             <IconButton size="sm" variant="ghost" label={`Share ${p.name}`} tooltip="Share" icon={<IconShare />} onClick={() => setSharing(p)} />
           )}
@@ -530,8 +561,48 @@ function Projects(props: { listing: HubListing; people: boolean; self: string | 
 
   return (
     <VStack gap={4}>
-      {projects.length === 0 ? (
+      {every.length > 0 && (
+        <HStack gap={2} vAlign="center" wrap="wrap">
+          <div {...stylex.props(styles.find)}>
+            <TextInput
+              label="Find a project"
+              isLabelHidden
+              size="sm"
+              placeholder={props.people ? "Name, id, group or owner" : "Name, id or group"}
+              hasSpellCheck={false}
+              value={typed}
+              onChange={setTyped}
+            />
+          </div>
+          {props.people && (
+            <SegmentedControl label="Which projects" size="sm" value={which} onChange={(w) => setWhich(w as Which)}>
+              <SegmentedControlItem value="all" label={`All ${every.length}`} />
+              <SegmentedControlItem value="requests" label={`Asked for ${asked.length}`} />
+              <SegmentedControlItem value="unowned" label={`No owner ${unowned.length}`} />
+            </SegmentedControl>
+          )}
+          <span {...stylex.props(styles.grow)} />
+          <Selector
+            label="Sort by"
+            isLabelHidden
+            size="sm"
+            variant="ghost"
+            value={sort}
+            onChange={(v) => (v === "changed" || v === "name") && setSort(v)}
+            renderValue={(o) => `Sort: ${o.label}`}
+            options={[
+              { value: "changed", label: SORT_LABEL.changed },
+              { value: "name", label: SORT_LABEL.name },
+            ]}
+          />
+        </HStack>
+      )}
+      {every.length === 0 ? (
         <Text color="secondary">No projects yet. They are created on the projects page.</Text>
+      ) : projects.length === 0 ? (
+        <Text color="secondary">
+          {typed ? `No project matches "${typed}".` : which === "requests" ? "Nobody is waiting for access." : "Every project has an owner."}
+        </Text>
       ) : (
         <Table<ProjectRow> data={projects} columns={columns} idKey="id" density="compact" textOverflow="truncate" xstyle={styles.table} />
       )}
@@ -544,7 +615,41 @@ function Projects(props: { listing: HubListing; people: boolean; self: string | 
           onChanged={props.onChanged}
         />
       )}
-      {deleting && <DeleteDialog project={deleting} onClose={() => setDeleting(null)} onDeleted={props.onChanged} />}
+      {deleting && (
+        <DeleteDialog
+          project={deleting}
+          onClose={() => setDeleting(null)}
+          onDeleted={() => {
+            setDeleting(null);
+            props.onChanged();
+          }}
+        />
+      )}
+      {groups.length > 0 && (
+        <VStack gap={2}>
+          <Heading level={2}>Groups</Heading>
+          <div {...stylex.props(styles.panel)}>
+            <List hasDividers edge="flush">
+              {groups.map((g) => (
+                <ListItem
+                  key={g.id}
+                  onClick={() => setGroup(g.id)}
+                  startContent={<IconFolder />}
+                  label={<Text weight="semibold">{g.name}</Text>}
+                  description={[
+                    ...(props.people ? [g.owner ? `${g.owner.name}'s` : "no owner"] : []),
+                    `${g.projects} project${g.projects === 1 ? "" : "s"}`,
+                    `${g.variables} variable${g.variables === 1 ? "" : "s"}`,
+                  ].join(" · ")}
+                />
+              ))}
+            </List>
+          </div>
+        </VStack>
+      )}
+      {group && (
+        <GroupDialog gid={group} self={props.self} projects={every} ownsProject={() => true} onClose={() => setGroup(null)} onChanged={props.onChanged} />
+      )}
     </VStack>
   );
 }
@@ -763,6 +868,7 @@ const styles = stylex.create({
     borderBottomColor: colorVars["--color-border"],
   },
   grow: { flexGrow: 1 },
+  find: { flexBasis: "260px", maxWidth: "100%" },
   // The admin panel's nav: on the page's own background (it is part of the panel, not another bar), its sections in a column.
   panelNav: {
     boxSizing: "border-box",

@@ -8,7 +8,7 @@ import { useHotkeys } from "@astryxdesign/core/hooks";
 import type { HubListing } from "./api";
 import type { CommandMenuProps } from "./CommandMenu";
 import type { Command } from "./commands";
-import { workbenchUrl } from "./HubNav";
+import { workbenchUrl } from "./hubUrls";
 import { IconFolder, IconGraph, IconHome, IconSliders } from "./icons";
 import { sortProjects } from "./projectOrder";
 
@@ -34,8 +34,10 @@ export function hubCommands(
   if (opts.isAdmin && place.page !== "admin")
     out.push({ id: "go:admin", label: "Admin", group: "Go to", icon: <IconSliders />, keywords: ["hub", "users", "settings"], run: () => location.assign("/admin") });
   const current = place.page === "project" ? place.id : null;
+  // The person's own first (sorting keeps the order within each).
   sortProjects(listing.projects, "used")
     .filter((p) => p.id !== current)
+    .sort((a, b) => Number(a.named === false) - Number(b.named === false))
     .forEach((p, i) =>
       out.push({
         id: `project:${p.id}`,
@@ -45,7 +47,8 @@ export function hubCommands(
         detail: [p.name && p.name !== p.id ? p.id : "", p.group ? `in ${p.group.name}` : ""].filter(Boolean).join(" · ") || undefined,
         keywords: [p.id, p.group?.name ?? "", p.owner?.name ?? "", p.description ?? "", "project", "switch"],
         icon: <IconGraph />,
-        isTypedOnly: opts.recent !== undefined && i >= opts.recent,
+        // What is only open to everyone on the hub waits to be asked for.
+        isTypedOnly: p.named === false || (opts.recent !== undefined && i >= opts.recent),
         run: () => location.assign(workbenchUrl(p.id)),
       }),
     );
