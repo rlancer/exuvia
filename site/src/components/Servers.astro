@@ -95,6 +95,7 @@ const grid = (lit: number, columns: number) => `--full:${Math.floor(lit / column
       An analyst builds something useful, and soon every team wants one. This is one server with {SERVER_GB} GB of memory
       as their apps move in. The company is made up. The memory and the times were measured.
     </p>
+    <p class="origin">exuvia comes from someone who has worked across finance and tech, and has lived this.</p>
   </header>
 
   <div class="scene" data-servers="before" data-facts={JSON.stringify({ doors, homes })}>
@@ -245,6 +246,7 @@ const grid = (lit: number, columns: number) => `--full:${Math.floor(lit / column
   header { max-width: 50rem; }
   h2 { font-size: var(--step-4); }
   header p { max-width: 44rem; margin-top: 1.3rem; color: var(--soft); font-size: var(--step-1); line-height: 1.42; }
+  header .origin { margin-top: 0.9rem; color: var(--text); font-weight: 600; }
 
   /* ---- a server ------------------------------------------------------------- */
   .server {
