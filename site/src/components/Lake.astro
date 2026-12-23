@@ -3,8 +3,8 @@
 // the project or a bucket of yours, and readable with SQL from anywhere. What
 // it says is the README's "Storage" section (exuvia/artifacts.py,
 // partitioned.py, keys.py, storage.py, dataapi.py).
-import { Image } from "astro:assets";
-import storage from "../assets/shots/storage.png";
+import storage from "../assets/shots/show-storage.png";
+import Shot from "./Shot.astro";
 import { codeFigure, getHighlighter } from "../lib/highlight";
 import { url } from "../lib/paths";
 
@@ -118,19 +118,16 @@ const points = [
     </div>
 
     <figure class="shot">
-      <div class="frame">
-        <Image
-          src={storage}
-          alt="The Storage page of the example project: every node's outputs on disk, the current one and those kept from earlier runs, with rows and compression; the Parquet files' rows, row groups and codecs; the partitioned prices output against its compaction limit; and the records' counts of runs and code versions."
-          widths={[720, 1200, 1800, 2400]}
-          sizes="(max-width: 1240px) 94vw, 1168px"
-          loading="lazy"
-          quality={82}
-        />
-      </div>
+      <Shot
+        image={storage}
+        crop={[0, 68, 1160, 672]}
+        phone={[0, 68, 620, 560]}
+        slot="min(94vw, 1168px)"
+        alt="The Storage page of the soccer example: 3.4 MB of node outputs in 14 files, compressed 1.7 times; where the space goes; and each node's current and earlier outputs, with ratings first at 50,093 rows."
+      />
       <figcaption>
-        Storage, in Settings, reports every node's current and historical outputs, Parquet compression from file
-        footers, and how close each partitioned history is to compaction.
+        Storage, in Settings, shows where the space goes: every node's current and earlier outputs, and how far Parquet
+        compressed them. This is 154 years of soccer, twice over.
       </figcaption>
     </figure>
 

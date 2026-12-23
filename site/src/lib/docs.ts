@@ -329,7 +329,7 @@ const FIGURES: Record<string, Figure[]> = {
       shot: "files",
       after: "The workbench's side panel has four tabs",
       alt: "The Files tab of the side panel: nodes/, lib/ and views/vol_board/ as one tree. lib/stats.py is open in place of the graph, used by rolling_vol.",
-      caption: "The Files tab. A helper opens in place of the graph, with the nodes that import it.",
+      caption: "The Files tab, with a helper picked. It opens in place of the graph, with the nodes that import it.",
     },
   ],
   "data-sources": [

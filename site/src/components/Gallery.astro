@@ -7,7 +7,7 @@ interface Props { compact?: boolean; items?: typeof gallery }
 const { compact, items = gallery } = Astro.props;
 ---
 <div class:list={["gallery", { compact, single: items.length === 1 }]}>
-  {items.slice(0, compact ? 3 : undefined).map(item => (
+  {items.slice(0, compact ? 4 : undefined).map(item => (
     <article class="card" style={item.glow && `--app: ${item.glow}`}>
       <a class="media" href={url(`/examples/${item.id}/`)} aria-label={item.title}>
         <Preview item={item} />
@@ -25,7 +25,6 @@ const { compact, items = gallery } = Astro.props;
 </div>
 <style>
   .gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4.5rem 2.4rem; padding-block: 3rem; }
-  .compact { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .media, h2 a { text-decoration: none; }
   /* A live app gives off its own light, more of it when it is pointed at. */
   .media { position: relative; display: block; isolation: isolate; }
@@ -49,10 +48,5 @@ const { compact, items = gallery } = Astro.props;
     .single .card h2 { font-size: var(--step-3); }
     .single .card span { margin-top: 0; }
   }
-  @media (min-width: 941px) {
-    .compact .card { display: grid; grid-template-rows: subgrid; grid-row: span 2; row-gap: 0; }
-    .compact .media { display: grid; align-content: center; }
-  }
-  @media (max-width: 940px) { .compact { grid-template-columns: minmax(0, 1fr); } }
   @media (max-width: 680px) { .gallery { grid-template-columns: minmax(0, 1fr); } }
 </style>

@@ -1,6 +1,6 @@
 ---
-import { Image } from "astro:assets";
 import Explore from "../../layouts/Explore.astro";
+import Shot from "../../components/Shot.astro";
 import { tours } from "../../lib/products";
 import { url } from "../../lib/paths";
 ---
@@ -9,7 +9,7 @@ import { url } from "../../lib/paths";
   <div class="wrap">
     {tours.map((tour, i) => (
       <a href={url(`/product/${tour.id}/`)}>
-        <Image src={tour.image} alt={tour.alt} width={960} />
+        <Shot image={tour.image} alt={tour.alt} crop={tour.crop} phone={tour.phone} slot="620px" zoom={false} eager={i === 0} />
         <div>
           <span class="mono">0{i + 1}</span>
           <h2>{tour.title} →</h2>
@@ -26,17 +26,21 @@ import { url } from "../../lib/paths";
 <style>
   .wrap > a {
     display: grid;
-    grid-template-columns: 1fr 1.2fr;
+    grid-template-columns: 1.2fr 1fr;
     align-items: center;
-    gap: clamp(1.25rem, 6vw, 6rem);
+    gap: clamp(1.25rem, 5vw, 5rem);
     text-decoration: none;
-    padding-block: 3rem;
+    padding-block: 4rem;
     border-bottom: var(--border);
   }
   span, a:hover h2 { color: var(--accent-hover); }
   h2 { margin-block: .7rem 1rem; font-size: var(--step-3); }
   p { color: var(--muted); max-width: 48ch; }
-  img { height: auto; border-radius: .7rem; border: var(--border-strong); }
+  /* The picture changes sides, so that five in a row do not read as a list. */
+  @media (min-width: 741px) {
+    .wrap > a:nth-of-type(even) { grid-template-columns: 1fr 1.2fr; }
+    .wrap > a:nth-of-type(even) > :global(.shot-frame) { order: 1; }
+  }
   .more { padding-block: 2rem; }
   @media (max-width: 740px) { .wrap > a { grid-template-columns: minmax(0,1fr); } }
 </style>

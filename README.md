@@ -7411,15 +7411,24 @@ the mark, the colours, the type, the animals and every social card, all read
 from the code that draws them (`site/src/lib/brand.ts`). The app wears the
 same brand: `ui/src/brand.test.ts` fails when its mark (`ui/src/mark.ts`),
 its accent or its dark theme's colours (`ui/src/theme/brand.ts`) stop matching the site's. Every page names a
-social card, a PNG in `site/public/og/` listed in `site/src/lib/cards.ts`: a
-picture with no words on it, one for the home page, one for the docs' front
-page, one for each group of docs pages and one for the brand page. The build
-fails when a page's card is missing.
+social card, a PNG in `site/public/og/` listed in `site/src/lib/cards.ts`: the
+animals for the home page, the brand page, the docs' front page and each group
+of docs pages, a part of a screenshot for each product page, and the app itself
+for each live example. The build fails when a page's card is missing.
 `site/tools/capture.mjs` retakes the product screenshots
 (`site/src/assets/shots/`) from a running `exuvia serve` of the example
-project, a scratch `exuvia hub` and the getting-started project, and
-photographs the social cards from the site's own `/card/` pages, which exist
-only under `astro dev`. The docs pages show those screenshots without the
+project, a scratch `exuvia hub` and the getting-started project. The ones on
+the landing and product pages (`show-*.png`) are of `examples/world_soccer`
+(`showcase`), the short loops that play over the example cards
+(`site/src/assets/loops/`) are filmed from the live apps (`loops`), and the
+social cards and the tutorials' posters (`site/src/assets/videos/`) are
+photographed from the site's own `/card/` pages, which exist only under
+`astro dev` (`cards`). A page shows the part of a screenshot it talks about, at
+a size that can be read, and the whole of it on a click
+(`site/src/components/Shot.astro`): each crop is a box in the app's own pixels,
+with one for phones beside it, so a retaken screenshot whose layout moved needs
+its crops looked at again (`DOCS_CROPS` in `site/src/lib/shots.ts` for the docs,
+beside the picture's name everywhere else). The docs pages show those screenshots without the
 README holding any: `FIGURES` in `site/src/lib/docs.ts` places each one after
 a paragraph of a section, and the build fails when that paragraph or the
 picture is gone. The dots of the landing page's hero are the live apps' own data:

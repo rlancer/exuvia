@@ -1,191 +1,208 @@
 ---
-// Filterable platform capabilities grid: replaces an undifferentiated 24-item
-// list with four clear domains (Pipelines & SQL, Apps & Delivery, AI & Agents,
-// Teams & Ops) plus an All view.
+// What the platform has, in four areas, each opened by a picture of the app
+// doing one of its things. The tabs leave one area on the page.
+import type { ImageMetadata } from "astro";
+import dataKeys from "../assets/shots/data-keys.png";
+import prompt from "../assets/shots/show-prompt.png";
+import sql from "../assets/shots/show-sql.png";
+import timeline from "../assets/shots/show-timeline.png";
 import { url } from "../lib/paths";
+import type { Crop } from "../lib/shots";
+import Shot from "./Shot.astro";
 
 type Category = "pipelines" | "apps" | "ai" | "ops";
 
-const categories: { id: "all" | Category; label: string }[] = [
-  { id: "all", label: "All" },
-  { id: "pipelines", label: "Pipelines & SQL" },
-  { id: "apps", label: "Apps & delivery" },
-  { id: "ai", label: "AI & agents" },
-  { id: "ops", label: "Teams & ops" },
+const areas: { id: Category; label: string; lead: string; more: string; image: ImageMetadata; crop: Crop; phone: Crop; alt: string }[] = [
+  {
+    id: "pipelines",
+    label: "Pipelines & SQL",
+    lead: "Query every table the graph builds, then save the query as the next node.",
+    more: "/product/pipelines/",
+    image: sql,
+    crop: [262, 84, 890, 440],
+    phone: [262, 84, 540, 440],
+    alt: "A DuckDB query over the project's tables, Biggest World Cup upsets, and its first rows: Cameroon beat Brazil in 2022 with 4 percent of the points expected.",
+  },
+  {
+    id: "apps",
+    label: "Apps & delivery",
+    lead: "Send people the finding, with the app that shows it pinned to the same data.",
+    more: "/product/apps/",
+    image: timeline,
+    crop: [270, 176, 890, 440],
+    phone: [270, 176, 560, 440],
+    alt: "A post on the timeline: Cameroon in 2022 is still the biggest World Cup upset, four more under it, and the app Every match since 1872 embedded as it was in that run.",
+  },
+  {
+    id: "ai",
+    label: "AI & agents",
+    lead: "Say which rows you want. The model writes the SQL where you can read it.",
+    more: "/product/ai/",
+    image: prompt,
+    crop: [706, 236, 452, 236],
+    phone: [706, 236, 452, 300],
+    alt: "A filter in words, Brazil, over a year, with the SQL condition the model wrote under it and the rows that pass it.",
+  },
+  {
+    id: "ops",
+    label: "Teams & ops",
+    lead: "Give an app a read-only key, and your agent the prompt that explains it.",
+    more: "/product/teams/",
+    image: dataKeys,
+    crop: [398, 236, 644, 318],
+    phone: [398, 236, 460, 362],
+    alt: "A new data API key, shown once, over a prompt to paste into a coding agent.",
+  },
 ];
+const tabs = [{ id: "all", label: "All" }, ...areas];
 
-const items: { cat: Category; catLabel: string; title: string; href: string; body: string }[] = [
+const items: { cat: Category; title: string; href: string; body: string }[] = [
   {
     cat: "pipelines",
-    catLabel: "Pipelines & SQL",
     title: "SQL across every table",
     href: "/docs/nodes/",
     body: "The <strong>Data</strong> tab brings together every table the graph builds, external data catalogs, OAuth connections, and saved DuckDB queries you can promote to a node.",
   },
   {
     cat: "pipelines",
-    catLabel: "Pipelines & SQL",
     title: "Data catalogs and live views",
     href: "/docs/data-sources/",
     body: "Browse Public S3, Hugging Face, BigQuery and Iceberg REST catalogs live in <strong>Data</strong>, then add <code>-- store: view</code> to push filters straight to the source without copying gigabytes.",
   },
   {
     cat: "pipelines",
-    catLabel: "Pipelines & SQL",
     title: "Publish to Iceberg and Postgres",
     href: "/docs/publishing/",
     body: "Add <code>publish=</code> to a node to keep an Iceberg or Postgres table current: each run sends only changed partitions, with credentials kept out of node code.",
   },
   {
     cat: "pipelines",
-    catLabel: "Pipelines & SQL",
     title: "Node state between runs",
     href: "/docs/state/",
     body: "<code>exuvia.state()</code> keeps a cursor, watermark or work queue between runs and saves it atomically only when the run succeeds.",
   },
   {
     cat: "pipelines",
-    catLabel: "Pipelines & SQL",
     title: "Run parameters and replays",
     href: "/docs/run-parameters/",
     body: "Run the graph for a date and keep one output per date. Replay a range and query every run of a node as one table.",
   },
   {
     cat: "pipelines",
-    catLabel: "Pipelines & SQL",
     title: "Attach other databases in SQL",
     href: "/docs/attach/",
     body: "Attach Postgres, MySQL, SQLite, DuckDB files or Iceberg catalogs by name in a SQL header, read-only and with secrets kept out of code.",
   },
   {
     cat: "pipelines",
-    catLabel: "Pipelines & SQL",
     title: "Schedules that recover",
     href: "/docs/execution-model/",
     body: "Failed runs retry with backoff, late runs compute the day they were due for, and overlapping fires queue or skip cleanly.",
   },
   {
     cat: "apps",
-    catLabel: "Apps & delivery",
     title: "Views as standalone apps",
     href: "/docs/hub/#apps-at-addresses-of-their-own",
     body: "Serve any React view full-screen without the workbench chrome, at a hostname of its own such as <code>board.apps.example.com</code>.",
   },
   {
     cat: "apps",
-    catLabel: "Apps & delivery",
     title: "Live nodes",
     href: "/docs/live-nodes/",
     body: "Mark a node live and opening a view that reads it refreshes it on demand, so quotes and queues stay current without polling all day.",
   },
   {
     cat: "apps",
-    catLabel: "Apps & delivery",
     title: "A timeline of findings",
     href: "/docs/timeline/",
     body: "Nodes post Markdown findings with <code>exuvia.post</code> alongside a view pinned to that run's exact outputs and code.",
   },
   {
     cat: "apps",
-    catLabel: "Apps & delivery",
     title: "Reports by email",
     href: "/docs/node-email/",
     body: "Send Markdown reports with <code>exuvia.email</code>: tables, charts and rendered pictures of views, plus failure and sharing notifications.",
   },
   {
     cat: "apps",
-    catLabel: "Apps & delivery",
     title: "Project documents",
     href: "/docs/documents/",
     body: "Keep a project <code>README.md</code>, plan and decision log in <code>docs/</code> with live <code>[[node:...]]</code> and <code>[[view:...]]</code> links.",
   },
   {
     cat: "apps",
-    catLabel: "Apps & delivery",
     title: "HTTP and Data API",
     href: "/docs/http-api/",
     body: "Read outputs as JSON, Arrow streams or immutable Parquet files, with scoped read-only Data API keys and an OpenAPI spec.",
   },
   {
     cat: "ai",
-    catLabel: "AI & agents",
     title: "Live MCP workbench",
     href: "/docs/mcp/",
     body: "Drive a project or an entire hub from Claude Code, Cursor or Codex over MCP; the open workbench lights up live as your agent works.",
   },
   {
     cat: "ai",
-    catLabel: "AI & agents",
     title: "Models inside nodes",
     href: "/docs/nodes/",
     body: "Call models from Python nodes with <code>exuvia.llm</code> and <code>llm.run_tools</code>, pick a model per call, or point at a host's keyless gateway.",
   },
   {
     cat: "ai",
-    catLabel: "AI & agents",
     title: "Visual view verification",
     href: "/docs/views/",
     body: "The agent reads view console errors, captures rendered screenshots, and clicks and types through interactive controls to verify what it built.",
   },
   {
     cat: "ai",
-    catLabel: "AI & agents",
     title: "Plain-English row filters",
     href: "/docs/nodes/",
     body: "Ask for a slice of rows in words; the model writes the transparent DuckDB SQL filter under the box and charts and tables update across every row.",
   },
   {
     cat: "ops",
-    catLabel: "Teams & ops",
     title: "Multi-project Hub and sharing",
     href: "/docs/hub/",
     body: "Serve every project under one directory with shared secret groups, viewers, editors, read-only links, access requests and project forks.",
   },
   {
     cat: "ops",
-    catLabel: "Teams & ops",
     title: "Native OIDC and SSO proxy auth",
     href: "/docs/deploying/#schedules-auth-and-settings",
     body: "Sign people in directly through Okta, Entra, Google, Keycloak or Auth0 with <code>EXUVIA_AUTH=oidc</code>, or sit behind an existing SSO proxy.",
   },
   {
     cat: "ops",
-    catLabel: "Teams & ops",
     title: "Isolated executors and signing-proxy S3",
     href: "/docs/deploying/",
     body: "Run nodes on stateless remote containers (Cloud Run, Fly, Swarm, Kubernetes) away from hub credentials, with refreshable S3 credentials or a signing proxy.",
   },
   {
     cat: "ops",
-    catLabel: "Teams & ops",
     title: "Git backups, mirrors and locked projects",
     href: "/docs/execution-model/#the-history-in-git-exuvia-mirror-for-code-backups",
     body: "Back up every hub project to git automatically, let people mirror their own projects, lock git-managed projects, or mirror with <code>exuvia mirror</code>.",
   },
   {
     cat: "ops",
-    catLabel: "Teams & ops",
     title: "Presence and conflict protection",
     href: "/docs/hub/#who-else-is-here-and-two-people-saving-one-node",
     body: "See who else has a project open; two people editing the same node never overwrite each other — the later save stops with a diff.",
   },
   {
     cat: "ops",
-    catLabel: "Teams & ops",
     title: "Desktop push nodes and runners",
     href: "/docs/push-nodes/",
     body: "Pull data only one desktop can reach (a licensed terminal or local process) by pushing outputs or running a desktop runner.",
   },
   {
     cat: "ops",
-    catLabel: "Teams & ops",
     title: "Project tags",
     href: "/docs/execution-model/#tags-a-name-for-one-version-of-the-whole-project",
     body: "Name the whole project's code at one save, like a git tag — the exact release behind Q3 numbers, ready to inspect or restore.",
   },
   {
     cat: "ops",
-    catLabel: "Teams & ops",
     title: "Headless CI runs",
     href: "/docs/command-line/",
     body: "<code>exuvia run</code> brings a project up to date and exits non-zero when a node fails, fitting straight into CI and cron.",
@@ -198,7 +215,7 @@ const items: { cat: Category; catLabel: string; title: string; href: string; bod
     <h2>Everything built into the platform</h2>
     <div class="filters" role="tablist" aria-label="Filter capabilities by area">
       {
-        categories.map((c, i) => (
+        tabs.map((c, i) => (
           <button
             type="button"
             role="tab"
@@ -213,25 +230,38 @@ const items: { cat: Category; catLabel: string; title: string; href: string; bod
     </div>
   </div>
 
-  <dl class="grid" data-caps-grid>
-    {
-      items.map((item) => (
-        <div class="item" data-item-cat={item.cat}>
-          <span class="tag mono">{item.catLabel}</span>
-          <dt>
-            <a href={url(item.href)}>{item.title}</a>
-          </dt>
-          <dd set:html={item.body} />
+  {
+    areas.map((area) => (
+      <section class="area" data-area={area.id}>
+        <div class="lead">
+          <div>
+            <h3>{area.label}</h3>
+            <p>{area.lead}</p>
+            <a href={url(area.more)}>See how it works →</a>
+          </div>
+          <Shot image={area.image} alt={area.alt} crop={area.crop} phone={area.phone} slot="760px" />
         </div>
-      ))
-    }
-  </dl>
+        <dl class="grid">
+          {items
+            .filter((item) => item.cat === area.id)
+            .map((item) => (
+              <div class="item">
+                <dt>
+                  <a href={url(item.href)}>{item.title}</a>
+                </dt>
+                <dd set:html={item.body} />
+              </div>
+            ))}
+        </dl>
+      </section>
+    ))
+  }
 </div>
 
 <script>
   for (const root of document.querySelectorAll<HTMLElement>("[data-caps]")) {
     const tabs = [...root.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-    const items = [...root.querySelectorAll<HTMLElement>("[data-item-cat]")];
+    const areas = [...root.querySelectorAll<HTMLElement>("[data-area]")];
     const select = (tab: HTMLButtonElement, focus = false) => {
       const cat = tab.dataset.cat ?? "all";
       for (const t of tabs) {
@@ -239,8 +269,8 @@ const items: { cat: Category; catLabel: string; title: string; href: string; bod
         t.setAttribute("aria-selected", String(on));
         t.tabIndex = on ? 0 : -1;
       }
-      for (const el of items) {
-        el.hidden = cat !== "all" && el.dataset.itemCat !== cat;
+      for (const el of areas) {
+        el.hidden = cat !== "all" && el.dataset.area !== cat;
       }
       if (focus) tab.focus();
     };
@@ -278,14 +308,28 @@ const items: { cat: Category; catLabel: string; title: string; href: string; bod
     padding: 1rem 0 1.25rem;
     border-top: var(--border);
   }
-  .item[hidden] {
+  .area {
+    padding-top: clamp(3rem, 6vw, 5rem);
+  }
+  .area[hidden] {
     display: none;
   }
-  .tag {
-    display: block;
-    color: var(--faint);
-    font-size: 0.78rem;
-    margin-bottom: 0.25rem;
+  .lead {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    gap: clamp(1.75rem, 4vw, 3.5rem);
+    align-items: center;
+    margin-bottom: 3rem;
+  }
+  .lead h3 {
+    font-size: var(--step-2);
+  }
+  .lead p {
+    margin: 0.9rem 0 1.2rem;
+    color: var(--soft);
+  }
+  .lead a {
+    color: var(--accent-hover);
   }
   dt {
     font-size: 1.12rem;
@@ -309,6 +353,9 @@ const items: { cat: Category; catLabel: string; title: string; href: string; bod
   }
 
   @media (max-width: 960px) {
+    .lead {
+      grid-template-columns: minmax(0, 1fr);
+    }
     .grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }

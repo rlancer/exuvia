@@ -301,6 +301,48 @@ button {
   cursor: grabbing;
 }
 
+/* A part of a screenshot at a size it can be read at (src/lib/shots.ts): the
+   picture is larger than its frame, and moved to where the part is. */
+.shot-frame {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  overflow: hidden;
+  aspect-ratio: var(--ratio);
+  border: 1px solid rgb(111 155 255 / 0.38);
+  border-radius: 0.7rem;
+  background: #111214;
+  box-shadow: 0 1.2rem 4rem -1rem rgb(70 115 255 / 0.35);
+  transition: border-color 0.15s;
+}
+.shot-frame > img {
+  position: absolute;
+  top: var(--y);
+  left: var(--x);
+  display: block;
+  width: var(--width);
+  max-width: none;
+  height: auto;
+}
+.shot-frame[data-zoom-shot] {
+  cursor: zoom-in;
+}
+.shot-frame[data-zoom-shot]:hover,
+a:hover > .shot-frame {
+  border-color: var(--accent);
+}
+@media (max-width: 700px) {
+  .shot-frame {
+    aspect-ratio: var(--p-ratio);
+  }
+  .shot-frame > img {
+    top: var(--p-y);
+    left: var(--p-x);
+    width: var(--p-width);
+  }
+}
+
 /* Videos (src/lib/videos.ts): a 16:9 box holding the poster until a click
    puts YouTube's player in it. The play button is the accent, the one thing
    to do, and sits at the foot of the poster: the middle is the title card's. */

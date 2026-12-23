@@ -660,21 +660,9 @@ const icon = (d: string) => `<svg viewBox="0 0 16 16" width="16" height="16" ari
   .prose :global(.table-scroll) {
     overflow-x: auto;
   }
-  /* Screenshots of the app, in its own dark colours whatever the page's theme. */
+  /* Screenshots of the app: the part a page is about (.shot-frame in global.css). */
   .prose :global(figure.shot) {
     margin: 1.75rem 0;
-  }
-  .prose :global(figure.shot a) {
-    display: block;
-    border: var(--border-strong);
-    border-radius: 0.5rem;
-    overflow: hidden;
-    background: var(--bg-deep);
-  }
-  .prose :global(figure.shot img) {
-    display: block;
-    width: 100%;
-    height: auto;
   }
   .prose :global(img.diagram) {
     display: block;

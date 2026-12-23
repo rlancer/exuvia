@@ -1,5 +1,6 @@
 ---
 import Base from "./Base.astro";
+import Lightbox from "../components/Lightbox.astro";
 import { url } from "../lib/paths";
 
 interface Props {
@@ -9,10 +10,12 @@ interface Props {
   parent?: string;
   /** What Sea.astro draws beside the title: see data-figure there. */
   figure?: string;
+  /** The social card a link to this page unfolds into (src/lib/cards.ts). */
+  card?: string;
 }
-const { title, description, section, parent, figure } = Astro.props;
+const { title, description, section, parent, figure, card } = Astro.props;
 ---
-<Base title={`${title} | exuvia`} description={description}>
+<Base title={`${title} | exuvia`} description={description} card={card}>
   <header class:list={["intro", { split: Astro.slots.has("visual"), drawn: figure }]}>
     <div class="wrap">
       <div>
@@ -33,6 +36,7 @@ const { title, description, section, parent, figure } = Astro.props;
       <a class="btn btn-quiet" href={url("/docs/")}>Read the docs →</a>
     </div>
   </div>
+  <Lightbox />
 </Base>
 
 <style>

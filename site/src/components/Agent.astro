@@ -1,6 +1,7 @@
 ---
-import { Image } from "astro:assets";
-import agentPanel from "../assets/shots/agent-panel.png";
+import connect from "../assets/shots/connect.png";
+import agent from "../assets/shots/show-agent.png";
+import Shot from "./Shot.astro";
 import { url } from "../lib/paths";
 const providers = [
   { name: "Claude", set: ["ANTHROPIC_API_KEY"] },
@@ -54,20 +55,42 @@ const providers = [
       </div>
 
       <figure class="transcript">
-        <div class="clip">
-          <Image
-            src={agentPanel}
-            alt="An agent conversation. The request: add a drawdown node per ticker with a chart. Tool calls folded under set_stage, which put the node in the features stage; then a summary: what it reads, what it computes, its 4,040 rows across eight tickers and its chart."
-            widths={[340, 678]}
-            sizes="340px"
-            loading="lazy"
-          />
-        </div>
-        <figcaption>A real turn on the example project, with DeepSeek through OpenRouter.</figcaption>
+        <Shot
+          image={agent}
+          crop={[862, 46, 336, 562]}
+          slot="380px"
+          phoneSlot="380px"
+          alt="The agent panel. The request: which teams spent the most days at number one? Add a node, with a bar chart. Its tool calls are folded into one line; then it says what the node sums, what it inherits, and the order: England, Brazil, Argentina, Scotland, Germany."
+        />
+        <figcaption>A real turn on the soccer example, with DeepSeek through OpenRouter.</figcaption>
       </figure>
+    </div>
+    <div class="wrap own">
+      <Shot
+        image={connect}
+        crop={[410, 258, 620, 384]}
+        phone={[410, 258, 440, 384]}
+        slot="600px"
+        alt="The dialog that connects an agent to a hub: pick Claude Code, Codex, Antigravity or another, make a token, paste the setup, try it."
+      />
+      <div>
+        <h2>Or keep the agent you have</h2>
+        <p class="intro">
+          Pick it, make a token and paste the setup. Claude Code, Cursor, Codex or any other MCP client then works in
+          your projects as you, and the open canvas shows each change as it happens.
+        </p>
+        <p class="aside"><a href={url("/docs/mcp/")}>Every tool it gets over MCP</a></p>
+      </div>
     </div>
   </section>
 <style>
+  .own {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: clamp(2rem, 6vw, 5rem);
+    align-items: center;
+    margin-top: clamp(4rem, 9vw, 8rem);
+  }
   h2 {
     font-size: var(--step-3);
   }
@@ -78,7 +101,7 @@ const providers = [
   }
   .agent-grid {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 340px;
+    grid-template-columns: minmax(0, 1fr) 380px;
     gap: clamp(2rem, 6vw, 5rem);
     align-items: start;
   }
@@ -138,28 +161,19 @@ const providers = [
   .transcript {
     margin: 0;
   }
-  .clip {
-    max-height: 572px;
-    border: var(--border-strong);
-    border-radius: 0.6rem;
-    overflow: hidden;
-    background: var(--bg-deep);
-  }
-  .clip :global(img) {
-    display: block;
-    width: 100%;
-    height: auto;
-  }
   .transcript figcaption {
     margin-top: 0.75rem;
     color: var(--muted);
   }
   @media (max-width: 900px) {
+    .own {
+      grid-template-columns: minmax(0, 1fr);
+    }
     .agent-grid {
       grid-template-columns: minmax(0, 1fr);
     }
     .transcript {
-      max-width: 340px;
+      max-width: 380px;
     }
   }
 </style>
