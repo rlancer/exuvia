@@ -53,7 +53,7 @@ def rolling_vol(returns):
     return out.dropna(subset=["vol_20d"])[["date", "ticker", "vol_20d"]].reset_index(drop=True)
 ```""",
     "working": """## Working style""",
-    "inspect": """- Inspect first (`list_nodes`, `read_node`, `query_data`), build small single-purpose nodes, reuse upstream outputs, and run every node you write/edit to verify it succeeds before finishing.""",
+    "inspect": """- Inspect first (`list_nodes`, `read_node`, `query_data`; `read_data_file` before a node reads a file such as `data/orders.csv`, to filter on the values it really has), build small single-purpose nodes, reuse upstream outputs, and run every node you write/edit to verify it succeeds before finishing.""",
     "runs": """- Check external/scheduled runs via `list_runs` / `read_run`. If `run_node` returns `running`, follow with `read_run` (never re-queue with `run_node`). Long nodes should `print(..., flush=True)`.""",
     "charts": """- Add `chart` specs to naturally visual outputs. Do not `pip install`; check `list_packages` and use `request_packages` if needed.""",
     "careful": """- Only delete/rename nodes when asked. Prefer `edit_node` / `edit_file` / `edit_view_file` / `edit_doc` over whole-file overwrites. Whole-file writes fail if modified since last read: re-read first.""",
@@ -132,7 +132,7 @@ TOPICS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
     "nodes": (
         "Python nodes, outputs, charts, schedules, shared code in lib/, packages",
         ("files", "python", "descriptions", "outputs", "decorator", "helpers", "llm", "example", "inspect", "runs", "charts", "careful"),
-        ("list_nodes", "read_node", "write_node", "edit_node", "delete_node", "run_node", "query_data", "list_runs",
+        ("list_nodes", "read_node", "write_node", "edit_node", "delete_node", "run_node", "query_data", "read_data_file", "list_runs",
          "read_run", "cancel_run", "list_files", "read_file", "write_file", "edit_file", "delete_file",
          "list_packages", "request_packages", "rename_project"),
     ),
@@ -210,7 +210,7 @@ def signature(tool: dict[str, Any]) -> str:
 # What a tool's name and arguments alone would let a model get wrong (it reads
 # a CSV with `read_file`): said after them where nothing else says it.
 _NOTES = {
-    "list_files": "the helpers in lib/", "read_file": "a helper in lib/ only; a data file is read by a node",
+    "list_files": "the helpers in lib/", "read_file": "a helper in lib/ only",
     "write_file": "a helper in lib/", "edit_file": "a helper in lib/", "delete_file": "a helper in lib/",
 }
 
@@ -281,7 +281,7 @@ def brief(params: list[str], notes: str | None, lock: str = "", integrations: li
 # The tools nearly every task uses, kept as they are in a compact list.
 CORE_TOOLS = (
     "guide", "list_projects", "confirm_project", "list_nodes", "read_node", "write_node", "edit_node", "run_node",
-    "query_data", "list_runs", "read_run", "docs",
+    "query_data", "read_data_file", "list_runs", "read_run", "docs",
 )
 DISPATCH = ("read", "write")
 _DISPATCH_SCHEMA = {
