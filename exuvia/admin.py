@@ -308,6 +308,9 @@ def _hosting() -> list[dict[str, Any]]:
               note="OAuth 2.0 integrations provided by the host for all projects."),
         _item("Host integration plugins", integrations.PLUGINS_ENV, ", ".join(f"{p['name']} ({p['id']})" for p in host_plugins) if host_plugins else "none",
               note="Installable plugin manifests provided or overridden by the host."),
+        _item("External citations from views", "EXUVIA_EXTERNAL_LINK_DOMAINS",
+              _env("EXUVIA_EXTERNAL_LINK_DOMAINS") or "off: closed by default",
+              note="HTTPS domains project owners may opt into for view citations (e.g. example.org,*.nih.gov or *)."),
     ]
 
 

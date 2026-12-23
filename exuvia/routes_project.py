@@ -245,6 +245,68 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
             raise HTTPException(400, str(e)) from e
         return _with_project_instance(ctx.ws, ctx.ws.snapshot())
 
+    def _can_manage_owner_policy(request: Request, ctx: Ctx) -> bool:
+        from .sharing import at_least
+
+        ident = auth.current()
+        if ident is not None and ident.role == "admin":
+            return True
+        hub = getattr(request.app.state, "hub", None)
+        if hub is not None and getattr(hub, "sharing", None) is not None:
+            role = hub.sharing.current_role(ctx.ws.project_id or ctx.ws.project.root.name)
+            return at_least(role, "owner")
+        return True
+
+    @r.get("/project/external-links")
+    def external_links_get(request: Request, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Project external HTTPS citation allowlist and hub policy (#738)."""
+        from .external_links import hub_allowed_domains, project_policy
+
+        pol = project_policy(ctx.ws.project)
+        hub_domains = hub_allowed_domains()
+        return {
+            "can_manage": _can_manage_owner_policy(request, ctx),
+            "hub_enabled": bool(hub_domains),
+            "hub_domains": hub_domains,
+            "domains": pol["domains"],
+            "allow_direct_urls": pol["allow_direct_urls"],
+        }
+
+    @r.put("/project/external-links")
+    def external_links_put(
+        request: Request,
+        body: dict[str, Any] = Body(...),
+        ctx: Ctx = Depends(get_ctx),
+    ) -> dict[str, Any]:
+        """Update the project's approved external HTTPS citation domains (#738).
+        Owner or hub administrator only; validated against hub policy."""
+        from .external_links import hub_allowed_domains, normalize_project_policy
+
+        if not _can_manage_owner_policy(request, ctx):
+            raise HTTPException(403, "only the project owner or a hub administrator can change external link domains")
+        try:
+            clean = normalize_project_policy(body, check_hub=True)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        with ctx.ws.editing():
+            ctx.ws.project.update_config(
+                lambda cfg: (
+                    cfg.__setitem__("external_links", clean)
+                    if (clean["domains"] or clean["allow_direct_urls"])
+                    else cfg.pop("external_links", None)
+                )
+            )
+            ctx.ws.reload()
+        hub_domains = hub_allowed_domains()
+        return {
+            "ok": True,
+            "can_manage": True,
+            "hub_enabled": bool(hub_domains),
+            "hub_domains": hub_domains,
+            "domains": clean["domains"],
+            "allow_direct_urls": clean["allow_direct_urls"],
+        }
+
     # -- parameters ----------------------------------------------------------
     @r.get("/params")
     def params_list(ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:

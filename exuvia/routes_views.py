@@ -78,6 +78,13 @@ class ViewRefresh(BaseModel):
     params: dict[str, Any] | None = None
 
 
+class ViewExternalLinkReq(BaseModel):
+    url: str = Field(min_length=1, max_length=4096)
+    node: str | None = None
+    column: str | None = None
+    params: dict[str, Any] | None = None
+
+
 def _run_cached(
     cache: ResponseCache,
     key: tuple[Any, ...],
@@ -617,6 +624,43 @@ def view_routes(
         except Exception as e:
             raise HTTPException(400, f"{type(e).__name__}: {e}") from e
         return _table_export(stream, fmt, body.filename or f"{name}-query", geometry=body.geometry)
+
+    @r.post("/views/{name}/external-link")
+    def view_external_link(
+        name: str,
+        body: ViewExternalLinkReq,
+        request: Request,
+        ctx: Ctx = Depends(get_ctx),
+    ) -> dict[str, Any]:
+        """Verify an external HTTPS citation requested by a view (#738).
+        Checks hub policy, project owner allowlist, and (when ``node`` is
+        given, required by default) verifies that the exact URL appears in a
+        current output the view is permitted to read."""
+        from .external_links import check_external_link
+
+        entry = _app_scope_for_view(request, name)
+        v = ctx.ws.graph.views.get(name)
+        if v is None:
+            raise HTTPException(404, f"no view {name}")
+        if "openExternal" not in v.actions:
+            raise HTTPException(
+                403,
+                f"view {name} has not declared 'openExternal' in its view.json actions",
+            )
+        approved = entry["approved_reads"] if entry is not None else None
+        res = check_external_link(
+            ctx.ws,
+            name,
+            body.url,
+            node=body.node,
+            column=body.column,
+            params=body.params,
+            approved_reads=approved,
+        )
+        if not res["allowed"]:
+            status = 400 if res["host"] is None else 403
+            raise HTTPException(status, res["reason"] or "external link denied")
+        return res
 
 def timeline_routes(r: APIRouter, get_ctx: Callable[..., Any], data: Callable[..., Any]) -> None:
     """Add the timeline's routes to ``r``. ``data`` as for ``view_routes``."""
