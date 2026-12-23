@@ -95,6 +95,11 @@ const styles = stylex.create({
   storage): a section each, with what waits for a person (the agent's
   requests) answered there, and the whole of it in a dialog or a page in
   the main area.
+- **A project with nothing in it** (no node, no view) shows
+  `src/StartPanel.tsx` in place of the canvas and the inspector: one
+  question, the agent's box, and the two ways to start by hand. What needs a
+  node (New node in the bar, the query, the runs) and the side panel wait
+  for the first one. Don't add to it what can wait too.
 - **One primary action per region** (`variant="primary"`): Run stale in the
   app bar, Run in a node's inspector, the submit of a dialog. Everything
   else is `secondary` or `ghost`; what destroys is `destructive` and asks

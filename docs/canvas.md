@@ -4,6 +4,11 @@ The graph is the interface, so the canvas says more than which node feeds
 which. As a graph grows past what fits on a screen, three things keep it
 readable: stages, the views drawn with the nodes they read, and Activity.
 
+A project with nothing in it opens on one question, "What do you want to
+build?": describe it and the agent builds it, or start yourself with a
+Python or SQL step or a data source. The canvas takes over with the first
+node.
+
 **Stages.** A stage is one step of the graph (ingest, features, models,
 reports), drawn as a labelled region around its nodes with their states
 along its top. Fold a stage and it becomes one card that stands for all its

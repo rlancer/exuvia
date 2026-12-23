@@ -1,11 +1,13 @@
 """Finding your way in the workbench, and not losing what you typed there: a
 node's unsaved edits outlive its editor (#698), Back returns to where you were
 and an address opened in the page is followed (#699), and a node picked in
-Ctrl+K comes into view on the canvas (#702).
+Ctrl+K comes into view on the canvas (#702). A project with nothing in it opens
+on one question instead of an empty workbench.
 
 Drives a real headless Chrome over CDP, named by EXUVIA_TEST_CHROME, against
 the built UI; skipped without them."""
 
+import contextlib
 import json
 import socket
 import threading
@@ -25,14 +27,9 @@ LAST = f"n{N:02}"
 EDITOR = "document.querySelector('.cm-content')"
 
 
-@pytest.fixture(scope="module")
-def workbench(tmp_path_factory):
-    """A project of one long chain of nodes, served on a free port: its URL."""
-    root = tmp_path_factory.mktemp("chain")
-    (root / "nodes").mkdir()
-    for i in range(1, N + 1):
-        body = "select 1 as x" if i == 1 else f"select * from n{i - 1:02}"
-        (root / "nodes" / f"n{i:02}.sql").write_text(body + "\n")
+@contextlib.contextmanager
+def serving(root):
+    """The project at `root`, served on a free port: its URL."""
     from exuvia.server import create_app
 
     with socket.socket() as s:
@@ -49,6 +46,18 @@ def workbench(tmp_path_factory):
     finally:
         server.should_exit = True
         thread.join(10)
+
+
+@pytest.fixture(scope="module")
+def workbench(tmp_path_factory):
+    """A project of one long chain of nodes: its URL."""
+    root = tmp_path_factory.mktemp("chain")
+    (root / "nodes").mkdir()
+    for i in range(1, N + 1):
+        body = "select 1 as x" if i == 1 else f"select * from n{i - 1:02}"
+        (root / "nodes" / f"n{i:02}.sql").write_text(body + "\n")
+    with serving(root) as url:
+        yield url
 
 
 @pytest.fixture
@@ -137,3 +146,36 @@ def test_a_node_picked_in_the_menu_comes_into_view(page):
     at(page, "#data")
     pick(page, "n01")
     wait_for(page, in_view % "n01")
+
+
+def button(name: str) -> str:
+    return f"[...document.querySelectorAll('button')].find((b) => b.innerText.trim() === {json.dumps(name)})"
+
+
+@pytest.mark.parametrize("agent", [True, False])
+def test_an_empty_project_starts_with_one_question(chrome, tmp_path, monkeypatch, agent):  # noqa: F811 - the fixture
+    monkeypatch.setattr(render, "CONNECT_TIMEOUT", PATIENCE)
+    for key in ("ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "OPEN_ROUTER_KEY", "PORTKEY_API_KEY", "EXUVIA_MODEL"):
+        monkeypatch.delenv(key, raising=False)
+    if agent:
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "not-a-key")  # the agent is on; nothing here sends to it
+    side = "document.querySelector('aside[aria-label=\"Side panel\"]')"
+    with serving(tmp_path) as url, Browser(chrome) as b:
+        page = render._Page(b, 1400, 900, 1)
+        page.cmd("Page.navigate", {"url": url})
+        wait_for(page, f"!!{button('Python or SQL step')}")
+        # The question, and nothing of the workbench that needs a node.
+        assert page.eval("document.body.innerText.includes('What do you want to build?')")
+        assert page.eval("!!document.querySelector('[contenteditable=true], textarea')") is agent
+        assert page.eval(f"!!{button('Turn on the agent to build it for you')}") is not agent
+        assert not page.eval("document.body.innerText.includes('Query outputs')")
+        assert not page.eval(f"!!{button('New node')} || !!{side} || !!document.querySelector('.react-flow')")
+
+        # The first node brings the workbench, side panel included.
+        page.eval(f"{button('Python or SQL step')}.click()")
+        wait_for(page, "document.activeElement?.placeholder === 'rolling_corr'")
+        page.cmd("Input.insertText", {"text": "first"})
+        page.eval(f"{button('Create')}.click()")
+        wait_for(page, "document.querySelectorAll('.react-flow__node-card').length === 1")
+        wait_for(page, f"!!{side} && !!{button('New node')} && !document.body.innerText.includes('What do you want to build?')")
+        page.close()

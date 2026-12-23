@@ -6,7 +6,6 @@ import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { ButtonGroup } from "@astryxdesign/core/ButtonGroup";
 import { DropdownMenu } from "@astryxdesign/core/DropdownMenu";
-import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
 import { IconButton } from "@astryxdesign/core/IconButton";
@@ -24,7 +23,8 @@ import type { Params } from "./views/protocol";
 import { AdminBanner, useAccess, ViewOnlyBanner } from "./Access";
 import { Canvas } from "./Canvas";
 import { Overview } from "./Overview";
-import { SidePanel, SideRail, type AgentHandle, type SideTab } from "./AgentPanel";
+import { StartPanel } from "./StartPanel";
+import { keptChat, SidePanel, SideRail, type AgentHandle, type SideTab } from "./AgentPanel";
 import type { OpenView } from "./Views";
 import { FileTree } from "./Files";
 import { useDocs, type DocLinkHandlers } from "./Doc";
@@ -43,7 +43,7 @@ import { codeArchiveUrl, saveUrl } from "./download";
 import { openEvents, SNAPSHOT } from "./snapshot";
 import type { ProjectAction } from "./projectMenuItems";
 import { useColorMode } from "./theme/colorMode";
-import { Brand, Mark } from "./Brand";
+import { Brand } from "./Brand";
 import { IconChevronDown, IconChevronRight, IconRerun, IconClock, IconClose, IconCode, IconCopy, IconDisk, IconDoc, IconFolder, IconGraph, IconKey, IconLayers, IconNotebook, IconPackage, IconPencil, IconSliders, IconSpark, IconTag, IconMoon, IconPlay, IconPlus, IconPost, IconShare, IconSun, IconWindow } from "./icons";
 import type { Command } from "./commands";
 import { hubCommands, LazyCommandMenu, RECENT_PROJECTS, useCommandMenuOpen } from "./hubCommands";
@@ -185,8 +185,22 @@ export function Workbench() {
   const [newOpen, setNewOpen] = useState(false);
   // The agent panel: as it was left, else open where there is room beside the graph.
   const [agentKept, setAgentKept] = usePersisted("exuvia-agent", () => (window.matchMedia("(min-width: 1101px)").matches ? "open" : "closed"), openClosed);
-  const agentOpen = agentKept === "open";
-  const setAgentOpen = useCallback((open: boolean) => setAgentKept(open ? "open" : "closed"), [setAgentKept]);
+  // A project with nothing in it shows StartPanel.tsx, not the graph, and opens with the side panel tucked away
+  // unless this browser has a conversation there. It stays tucked until someone opens the panel or there is a
+  // node, and what the browser keeps is left as it was. Settled once, as the project loads: one emptied later
+  // (by the agent, say, about to write it anew) doesn't lose its panel.
+  const blank = !!project && project.nodes.length === 0 && project.views.length === 0;
+  const [tucked, setTucked] = useState<boolean | null>(null);
+  if (project && tucked === null) setTucked(blank && !keptChat());
+  else if (tucked && !blank) setTucked(false);
+  const agentOpen = !tucked && agentKept === "open";
+  const setAgentOpen = useCallback(
+    (open: boolean) => {
+      setTucked((t) => (open ? false : t));
+      setAgentKept(open ? "open" : "closed");
+    },
+    [setAgentKept],
+  );
   // The side panel's width, dragged by its edge: wide enough to read the
   // chat, never so wide that the canvas and the inspector run out of room.
   const workspaceRef = useRef<HTMLDivElement>(null);
@@ -345,7 +359,10 @@ export function Workbench() {
   // Each snapshot shares with the one before what did not change (share.ts): a node that didn't change is the
   // object it was, so its card and its notebook cell are not drawn again for another node's run.
   const takeProject = useCallback((p: Project) => setProject((prev) => shareProject(prev, p)), []);
-  const refresh = useCallback(() => api.project(overridesRef.current).then(takeProject).catch(() => {}), [takeProject]);
+  // Until the first answer (or a failure to get one) the graph and the side panel wait: which of them are shown
+  // depends on whether there is anything in the project.
+  const [answered, setAnswered] = useState(false);
+  const refresh = useCallback(() => api.project(overridesRef.current).then(takeProject).catch(() => {}).finally(() => setAnswered(true)), [takeProject]);
   const changeGraphParams = useParamChange(graphOverrides, (next, p) => {
     overridesRef.current = next;
     setGraphParams(next);
@@ -591,7 +608,7 @@ export function Workbench() {
   const countedStates = COUNTED.filter((s) => counts[s]).length;
   const fit = barLayout(barPx, {
     states: mode === "graph" ? countedStates : 0,
-    buttons: canRun && canEdit && mode === "graph",
+    buttons: canRun && canEdit && mode === "graph" && !blank,
     run: canRun && embed && mode === "graph",
     toggle: mode === "graph" && nodes.length > 0 && !phone,
     params: mode === "graph" && !!project?.params.length,
@@ -964,7 +981,7 @@ export function Workbench() {
                 )}
                 {canRun && (canEdit || embed) && (
                   <HStack gap={1} vAlign="center">
-                    {canEdit && <Button label="New node" icon={<IconPlus />} isIconOnly={!fit.buttonLabels} tooltip="Add a node to the graph" onClick={() => setNewOpen(true)} />}
+                    {canEdit && !blank && <Button label="New node" icon={<IconPlus />} isIconOnly={!fit.buttonLabels} tooltip="Add a node to the graph" onClick={() => setNewOpen(true)} />}
                     {/* Embedded there is no app bar, so Run stale stays with the graph. */}
                     {embed && runControls(!fit.buttonLabels)}
                   </HStack>
@@ -1060,6 +1077,18 @@ export function Workbench() {
                 <Suspense fallback={<div {...stylex.props(styles.wide)} />}>
                   <Views project={project} nodes={nodes} dark={dark} open={viewOpen} onOpenNode={openNode} onShown={viewShown} onPick={(view) => goTo({ page: "views", view })} />
                 </Suspense>
+              ) : !answered ? (
+                <div />
+              ) : blank ? (
+                <StartPanel
+                  canEdit={canEdit}
+                  aiOn={cfg && cfg.ai_enabled}
+                  chat={agentOpen && sideTab === "agent" ? "open" : keptChat() ? "closed" : "none"}
+                  onAsk={askAI}
+                  onOpenAgent={() => openSide("agent")}
+                  onNewNode={() => setNewOpen(true)}
+                  onSources={() => openSource("")}
+                />
               ) : (
                 <div {...stylex.props(styles.graph, !agentOpen && styles.graphRail, layout === "notebook" && styles.graphNotebook, !inspectorOpen && styles.graphFolded)}>
                   <div {...stylex.props(styles.canvas)}>
@@ -1083,25 +1112,6 @@ export function Workbench() {
                       <ReactFlowProvider>
                         {liveProject && <Canvas project={liveProject} selected={selected} flash={flash} dark={dark} onSelect={setSelected} bring={bring === selected ? bring : null} onCame={came} onOpenView={openView} onOpenPosts={(node) => openTimeline({ node, stage: null })} />}
                       </ReactFlowProvider>
-                    )}
-                    {/* Only over a canvas with nothing on it: a view's card would sit under the text. */}
-                    {project && nodes.length === 0 && project.views.length === 0 && (
-                      <div {...stylex.props(styles.emptyCanvas)}>
-                        <EmptyState
-                          xstyle={styles.emptyCard}
-                          icon={<Mark size={40} />}
-                          title="An empty graph"
-                          headingLevel={2}
-                          description={
-                            !canEdit
-                              ? "Nobody has added a node yet."
-                              : aiOn
-                                ? "Describe a pipeline to the agent, or add a node by hand."
-                                : "Add your first node: a Python function or a SQL query."
-                          }
-                          actions={canEdit ? <Button variant="primary" label="New node" icon={<IconPlus />} onClick={() => setNewOpen(true)} /> : undefined}
-                        />
-                      </div>
                     )}
                   </div>
                   {!inspectorOpen ? (
@@ -1157,7 +1167,7 @@ export function Workbench() {
               )}
             </div>
 
-            {agentOpen ? (
+            {!answered ? null : agentOpen ? (
               <div {...stylex.props(styles.side)}>
               {!sheet && <ResizeHandle resizable={side} isReversed position="overlay" pillPlacement="center" label="Resize the side panel" xstyle={styles.sideHandle} />}
               <SidePanel
@@ -1413,8 +1423,6 @@ const styles = stylex.create({
   // Astryx's overlay handle sits on its pane's end edge: this one belongs on the start edge, astride the border.
   sideHandle: { insetInlineEnd: "auto", insetInlineStart: "calc(var(--resize-handle-hit-area, 16px) / -2)" },
   canvas: { position: "relative", minWidth: 0, minHeight: 0 },
-  emptyCanvas: { position: "absolute", inset: 0, display: "grid", placeItems: "center", pointerEvents: "none" },
-  emptyCard: { pointerEvents: "auto" },
   pane: {
     display: "flex",
     flexDirection: "column",
