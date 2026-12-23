@@ -395,7 +395,7 @@ _PROJECT_API_REST = re.compile(r"^/p/[^/]+/api(/.*)?$")
 _PROJECT_API = re.compile(r"^(?:/p/[^/]+)?/api(/.*)?$")
 # POSTs that read and change nothing: SQL over outputs (DuckDB, read-only),
 # and the same result as a download.
-_READ_POSTS = re.compile(r"^/(query|views/[^/]+/(query(/export)?|external-link)|timeline/[^/]+/query(/export)?)$|^/presence$")
+_READ_POSTS = re.compile(r"^/(query(/export)?|views/[^/]+/(query(/export)?|external-link)|timeline/[^/]+/query(/export)?)$|^/presence$")
 # Opening a view re-runs its live nodes (see Workspace.refresh_view): their
 # author made them live so whoever looks at the view sees current data.
 _VIEW_REFRESH = re.compile(r"^/views/[^/]+/refresh$")
