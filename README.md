@@ -1962,6 +1962,42 @@ time and switches automatically:
   responses return `Cache-Control: public, max-age=31536000, immutable` keyed
   by the data fingerprint.
 
+### The whole workbench, read-only
+
+`publish-view` puts one view online. To show the project behind it as well,
+`exuvia publish-workbench` writes the workbench itself as static files: the
+graph, each node's code and output, the notebook, the views, the docs, the
+runs and the versions, with no server behind them.
+
+```bash
+exuvia run examples/climate_warming
+exuvia publish-workbench examples/climate_warming --out dist
+```
+
+It is what
+[the project behind Every month since 1850](https://exuvia.run/demos/climate-warming/workbench/)
+is: look around, open a node, read its code. Nothing is hidden. What only a
+server can do (run a node, save a change, write SQL, sort or filter a table,
+download, ask the agent) says that this is a read-only demo, with a link to
+how to run the whole thing.
+
+- **Everything in the project is public then**: the code and its earlier
+  versions, every node's output, the logs of its runs, the docs and the
+  timeline. Publish a project only if all of that may be read by anyone. Left
+  out are the environment variables, the agent's sessions, who did what, and
+  the folder the project is in.
+- **`--docs-url`** is where the message's button leads: your own page about
+  the project, or by default
+  [Getting started](https://exuvia.run/docs/getting-started/).
+- **Big tables**, over 50,000 rows, have their first 2,000. Their chart is
+  drawn from a sample of 50,000, as in the workbench, and what a view reads
+  is there in full.
+- **What a view asks for** is on file for the SQL that is written out in its
+  code. SQL a view builds as it goes (`where region = '${r}'`) needs a
+  server, and so do a live node and other values of the run parameters.
+- The addresses are relative, so the folder works anywhere on any static host.
+  Publishing to the same `--out` again replaces what the last publish wrote.
+
 ### Other hosting targets (Cloud Run, GCS/S3 + CDN, Firebase Hosting)
 
 - **Cloud Run (`--server`)**: pass `--server` to emit a zero-dependency
@@ -6080,6 +6116,7 @@ section named after each one has the details.
 | `exuvia run [DIR] [NODE…]` | run stale nodes (or the named ones and their stale upstream) without the UI; non-zero exit when one fails. `--force`, `--full-refresh` (rebuild named partitioned nodes from empty), `--param NAME=VALUE` | below |
 | `exuvia status [DIR]` | each node's freshness. `--json`, `--param NAME=VALUE` | below |
 | `exuvia publish-view DIR VIEW --out OUT` | pre-bundle an unmodified view and its content-addressed data into a static/edge directory. `--data-only`, `--server`, `--query-mode auto\|static\|duckdb-wasm\|origin\|hybrid`, `--origin-url URL`, `--public-url URL`, `--format auto\|columnar\|arrow`, `--param`, `--param-set`, `--all-params`, `--json` | Views |
+| `exuvia publish-workbench [DIR] --out OUT` | the project's whole workbench as static files, to look around in without a server; everything in it becomes public. `--docs-url URL`, `--json` | Views |
 | `exuvia backfill [DIR] [NODE…] --param NAME` | replay the graph (or the named nodes) once per value: `--from` / `--to` for a date range (weekdays unless `--every-day`) or `--values A,B`; non-zero exit when a run fails. `--force`, `--with NAME=VALUE` | Run parameters and replays |
 | `exuvia mcp [DIR]` | the agent's tools over MCP on stdio: the project in `DIR`, or `--url URL` to relay to a running server or hub. `--executor URL` | MCP |
 | `exuvia tool [NAME] [INPUT]` | call one of the agent's tools and print its answer, for agents without a working MCP connection: `--url URL` (or `EXUVIA_URL`) or the project in `.`; no `NAME` lists them. `-a KEY=VALUE`, `--schema`, `--json` | When MCP doesn't connect |

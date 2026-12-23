@@ -27,6 +27,10 @@ export default defineConfig({
   // then replaces the property Astryx set, in both, instead of racing it.
   plugins: [stylex.vite({ useCSSLayers: true, debug: false }), prebundleAstryx, react(), { name: "exuvia-icon", transformIndexHtml: { order: "pre", handler: (html) => html.replace("data:,exuvia-icon", icon) } }],
   base: "/",
+  // A piece fetches the ones it needs from beside itself, so the build also
+  // works in a folder of a site (`exuvia publish-workbench`); the page itself
+  // names them from the root, since a hub serves it at /p/<id>/ too.
+  experimental: { renderBuiltUrl: (_file, { hostType }) => (hostType === "html" ? undefined : { relative: true }) },
   // Busts the browser cache of the views runtime (view-runtime/runtime.js) per build.
   define: { __EXUVIA_BUILD__: JSON.stringify(Date.now().toString(36)) },
   server: {

@@ -39,6 +39,7 @@ import { SearchField } from "./SearchField";
 import { HubNav } from "./HubNav";
 import { ProjectMenu } from "./ProjectMenu";
 import { codeArchiveUrl, saveUrl } from "./download";
+import { openEvents, SNAPSHOT } from "./snapshot";
 import type { ProjectAction } from "./projectMenuItems";
 import { useColorMode } from "./theme/colorMode";
 import { Brand, Mark } from "./Brand";
@@ -314,7 +315,7 @@ export function Workbench() {
     api.config().then(setCfg);
     api.backfillStatus().then(setBackfill).catch(() => {});
     // With this tab's session id, the stream being open is the tab being here (exuvia/presence.py).
-    const es = new EventSource(apiUrl(`/api/events?session=${encodeURIComponent(SESSION_ID)}`));
+    const es = openEvents(apiUrl(`/api/events?session=${encodeURIComponent(SESSION_ID)}`));
     es.onopen = () => setConn(true);
     es.onerror = () => setConn(false);
     es.onmessage = (m) => {
@@ -1197,8 +1198,8 @@ export function Workbench() {
             <ViewTasks project={project} dark={dark} tasks={viewTasks} onDone={(id) => setViewTasks((q) => q.filter((t) => t.id !== id))} />
           </Suspense>
         )}
-        {/* Each new version of a view is rendered out of sight once, so its errors reach the agent (ViewCheck.tsx). */}
-        {canEdit && project?.views.some((v) => !v.browser && !v.parse_error && v.state !== "error") && (
+        {/* Each new version of a view is rendered out of sight once, so its errors reach the agent (ViewCheck.tsx): not in a published workbench, which has none. */}
+        {canEdit && !SNAPSHOT && project?.views.some((v) => !v.browser && !v.parse_error && v.state !== "error") && (
           <Suspense fallback={null}>
             <ViewCheck project={project} dark={dark} />
           </Suspense>

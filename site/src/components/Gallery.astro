@@ -18,6 +18,7 @@ const { compact, items = gallery } = Astro.props;
         <p>{item.summary}</p>
         {!compact && item.live && <Facts facts={item.live.facts} />}
         {item.liveUrl && <a class="live mono" href={url(item.liveUrl)}>Open live app →</a>}
+        {item.live && <a class="live mono" href={url(`${item.liveUrl}workbench/`)}>Look inside →</a>}
       </div>
     </article>
   ))}
@@ -35,7 +36,7 @@ const { compact, items = gallery } = Astro.props;
   span { display: block; margin-block: 1.3rem .6rem; color: var(--accent-hover); font-size: 1rem; }
   h2 { font-size: var(--step-2); }
   p { color: var(--muted); margin-top: .7rem; max-width: 48ch; }
-  .live { display: inline-block; margin-top: 1rem; color: var(--accent-hover); font-size: 1rem; font-weight: 600; text-decoration: none; }
+  .live { display: inline-block; margin: 1rem 1.6rem 0 0; color: var(--accent-hover); font-size: 1rem; font-weight: 600; text-decoration: none; }
   .live:hover { text-decoration: underline; }
   @media (min-width: 681px) {
     .single .card {

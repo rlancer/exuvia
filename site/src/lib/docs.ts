@@ -167,7 +167,7 @@ const PAGES: PageSpec[] = [
     group: "Building apps",
     source: { heading: "Static / edge publishing for views" },
     title: "Static / edge publishing",
-    summary: "Turn a view into a folder of static files for Cloudflare, Cloud Run or any CDN, with pre-materialized SQL, data-only refreshes, and DuckDB-WASM or origin fallback.",
+    summary: "Turn a view into a folder of static files for Cloudflare, Cloud Run or any CDN, with pre-materialized SQL, data-only refreshes, and DuckDB-WASM or origin fallback. Or publish the whole workbench, read-only.",
   },
   {
     slug: "live-nodes",

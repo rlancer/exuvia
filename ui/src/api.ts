@@ -4,6 +4,7 @@ import type { ActionKind, PackageModules, RequestSeen, StepResult, ViewStep } fr
 import { noteAnswer } from "./session";
 import { APP_HOST } from "./appHost";
 import { runAllowed } from "./runGate";
+import { apiFetch, SNAPSHOT } from "./snapshot";
 
 export type State = "fresh" | "stale" | "new" | "failed" | "error" | "queued" | "running";
 
@@ -897,7 +898,7 @@ async function sendTo(
   if (auth) headers.Authorization = `Bearer ${auth}`;
   if (origin) headers["X-Exuvia-Origin"] = origin;
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  const res = await fetch(url, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
+  const res = await apiFetch(url, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
   // A token being checked (the hub's token form) that is turned away is a wrong token, not a lapsed sign-in.
   if (!auth || res.ok) noteAnswer(res.status);
   if (!res.ok) {
@@ -954,7 +955,9 @@ async function nodeData(name: string, limit: number, part?: string, offset = 0, 
   const res = await send("GET", `/api/nodes/${name}/data?${q}`, undefined, `${ARROW_STREAM}, application/json`);
   if (!isArrow(res)) return res.json() as Promise<Preview>;
   const { arrowMeta, readArrow, toGrid } = await arrow();
-  const table = await readArrow(res);
+  const read = await readArrow(res);
+  // A published workbench's file has more rows than were asked for (snapshot.ts).
+  const table = SNAPSHOT ? read.slice(offset, offset + limit) : read;
   const meta = arrowMeta(table);
   return { kind: "table", total: meta.total ?? table.numRows, run_id: meta.run_id, ...toGrid(table) };
 }
@@ -1025,7 +1028,7 @@ async function projectPoll(
 ): Promise<{ changed: true; project: Project; etag: string | null } | { changed: false; etag: string | null }> {
   const headers: Record<string, string> = { "X-Exuvia-Origin": UI_ORIGIN };
   if (etag) headers["If-None-Match"] = etag;
-  const res = await fetch(apiUrl(`/api/project${paramsQuery(params)}`), { method: "GET", headers });
+  const res = await apiFetch(apiUrl(`/api/project${paramsQuery(params)}`), { method: "GET", headers });
   if (res.status === 304) {
     noteAnswer(200);
     return { changed: false, etag: res.headers.get("ETag") ?? etag ?? null };
@@ -2262,7 +2265,7 @@ export async function streamAgent(
   onEvent: (e: AgentEvent) => void,
   signal: AbortSignal,
 ): Promise<void> {
-  const res = await fetch(apiUrl("/api/agent"), {
+  const res = await apiFetch(apiUrl("/api/agent"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),

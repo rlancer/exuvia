@@ -32,6 +32,8 @@ on:
       - examples/nyc_taxi/**
       - exuvia/view_publish.py
       - exuvia/edge_view/**
+      - exuvia/workbench_publish.py
+      - ui/**
       - .github/workflows/deploy-site.yml
   schedule:
     # Weekly Monday refresh so the live climate, soccer, satellite and taxi demos stay current.
@@ -51,7 +53,7 @@ jobs:
   deploy:
     name: Build + deploy exuvia site
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     environment: ${{ github.ref == 'refs/heads/main' && 'production' || 'development' }}
     env:
       PRODUCTION_URL: https://exuvia.run
@@ -100,6 +102,20 @@ jobs:
         env:
           SITE_URL: ${{ github.ref == 'refs/heads/main' && env.PRODUCTION_URL || '' }}
         run: bun install --frozen-lockfile && bun run build
+
+      # The workbench the demos are shown in: the built UI, from CI's cache when
+      # ui/ did not change (ci.yml, the same key).
+      - name: Cache built UI
+        id: ui-static
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: exuvia/static
+          key: ui-static-${{ runner.os }}-${{ hashFiles('ui/package.json', 'ui/bun.lock', 'ui/bunfig.toml', 'ui/index.html', 'ui/tsconfig.json', 'ui/vite*.ts', 'ui/src/**') }}
+
+      - name: Build the UI
+        if: steps.ui-static.outputs.cache-hit != 'true'
+        working-directory: .
+        run: .github/scripts/ui-build.sh --build-only
 
       # Run flagship example pipelines against live open data and bundle their
       # React views as pure static edge assets under /demos/. With SITE_URL, as
@@ -152,6 +168,11 @@ jobs:
             ${SITE_URL:+--public-url "$SITE_URL/demos/nyc-taxi/"} \
             --chrome none \
             --no-precompress
+          # And each project's whole workbench, to look around in.
+          for project in climate_warming world_soccer satellites nyc_taxi; do
+            uv run --locked --no-dev exuvia publish-workbench "$RUNNER_TEMP/$project" \
+              --out "site/dist/demos/${project//_/-}/workbench"
+          done
 
       - name: Deploy to production
         if: github.ref == 'refs/heads/main'
@@ -195,6 +216,18 @@ jobs:
               done
               echo "$demo/$file did not answer 200 (last status $code)"; exit 1
             done
+          done
+          # The same for the workbenches, which name some hundreds of files each.
+          answers() {
+            curl -sf -o /dev/null --retry 24 --retry-delay 5 --retry-all-errors "$1" || { echo "$1 did not answer 200"; return 1; }
+          }
+          export -f answers
+          for demo in climate-warming world-soccer satellites nyc-taxi; do
+            echo "Workbench: $PRODUCTION_URL/demos/$demo/workbench/" | tee -a "$GITHUB_STEP_SUMMARY"
+            (cd "dist/demos/$demo/workbench" && find . -type f ! -name index.html -printf '%P\n') \
+              | sed "s|^|$PRODUCTION_URL/demos/$demo/workbench/|" \
+              | { echo "$PRODUCTION_URL/demos/$demo/workbench/"; cat; } \
+              | xargs -P 16 -I{} bash -c "answers {}"
           done
 
       # The alias is the branch name made DNS-safe, so each branch keeps one

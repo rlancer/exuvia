@@ -7,6 +7,7 @@
                                  --param as_of=2026-03-02 replays a parameter set
     exuvia status [dir]          print node freshness
     exuvia publish-view [dir] <view> --out <dir>  build a static/edge bundle for a view
+    exuvia publish-workbench [dir] --out <dir>    the whole workbench as static files, to look at
     exuvia mcp [dir | --url URL] the agent's tools for MCP clients (Claude Code, Cursor, ...)
     exuvia tool [name] [--url URL] the same tools from a terminal, one call per command (no MCP needed)
     exuvia setup antigravity --url URL  configure Antigravity (local MCP config, or --cloud repo skill)
@@ -409,6 +410,29 @@ def cmd_publish_view(args: argparse.Namespace) -> None:
         print(f"warning: {w}", file=sys.stderr)
 
 
+def cmd_publish_workbench(args: argparse.Namespace) -> None:
+    from .workbench_publish import PublishWorkbenchError, publish_workbench
+
+    root = Path(args.dir).resolve()
+    _load_dotenv(root)
+    out = Path(args.out).resolve() if args.out else (root / "dist" / "workbench")
+    try:
+        res = publish_workbench(root, out, docs_url=args.docs_url)
+    except PublishWorkbenchError as e:
+        if args.json:
+            _json_error(str(e))
+        raise SystemExit(str(e)) from e
+    if args.json:
+        print(json.dumps(res, indent=2))
+        return
+    print(
+        f"published the workbench of {res['project']} -> {res['out']} "
+        f"({res['files']} files, {res['bytes'] / 2**20:.1f} MiB, {res['data_bytes'] / 2**20:.1f} of them data)"
+    )
+    if res["missing"]:
+        print(f"warning: no output to show for {', '.join(res['missing'])}: run the project first", file=sys.stderr)
+
+
 def cmd_mcp(args: argparse.Namespace) -> None:
     import os
 
@@ -749,6 +773,19 @@ def main() -> None:
     p.add_argument("--no-precompress", dest="precompress", action="store_false", help="skip .br and .gz sidecars")
     p.add_argument("--json", action="store_true", help="print a JSON summary")
     p.set_defaults(fn=cmd_publish_view)
+
+    p = sub.add_parser(
+        "publish-workbench",
+        help="write a project's whole workbench as static files: everything to look at, and no server to run it",
+    )
+    p.add_argument("dir", nargs="?", default=".", help="the project folder (default: .)")
+    p.add_argument("-o", "--out", metavar="DIR", help="output directory (default: <project>/dist/workbench)")
+    p.add_argument(
+        "--docs-url", metavar="URL", default="https://exuvia.run/docs/getting-started/",
+        help="where the page sends someone who tries what needs a server (default: %(default)s)",
+    )
+    p.add_argument("--json", action="store_true", help="print a JSON summary")
+    p.set_defaults(fn=cmd_publish_workbench)
 
     p = sub.add_parser("mcp", help="serve a project's agent tools to MCP clients over stdio")
     p.add_argument("dir", nargs="?", help="project to open in this process (default: .)")
