@@ -267,8 +267,15 @@ def check_external_link(
     """Validate and authorize an external HTTPS citation from ``view``."""
     try:
         url, origin, host = validate_https_url(raw_url)
-    except ValueError as e:
-        return {"allowed": False, "url": raw_url, "origin": None, "host": None, "reason": str(e), "verified_from_output": False}
+    except ValueError:
+        return {
+            "allowed": False,
+            "url": raw_url,
+            "origin": None,
+            "host": None,
+            "reason": "external citations must be valid https:// URLs on port 443 without credentials, localhost, or IP literals",
+            "verified_from_output": False,
+        }
 
     hub_domains = hub_allowed_domains()
     if not hub_domains:
@@ -308,10 +315,10 @@ def check_external_link(
                 "allowed": False, "url": url, "origin": origin, "host": host,
                 "reason": f"no view {view}", "verified_from_output": False,
             }
-        except PermissionError as e:
+        except PermissionError:
             return {
                 "allowed": False, "url": url, "origin": origin, "host": host,
-                "reason": str(e), "verified_from_output": False,
+                "reason": f"view {view} does not read node {node}", "verified_from_output": False,
             }
         if approved_reads is not None and node not in approved_reads:
             return {
