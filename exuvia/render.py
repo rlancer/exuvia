@@ -19,9 +19,10 @@ Each picture is one connection and one fresh browser context (no cookies,
 no storage), closed when it is taken. ``render_view`` opens a view as an app
 (``?app=<view>``) with the headers that let it in (sent to this server's
 origin only), waits until the page says
-the view rendered (``data-view-phase``, ui/src/AppView.tsx) and its requests
-have settled, and takes the whole view, as tall as it is, at twice the
-resolution, without the Tools button (``data-view-tools``); the agent's
+the view rendered (``data-view-phase``, ui/src/AppView.tsx), its requests
+have settled and the view says it has drawn what it asked for
+(``exuviaDrawn``, ui/src/views/runtime.tsx), and takes the whole view, as
+tall as it is, at twice the resolution, without the Tools button (``data-view-tools``); the agent's
 ``screenshot_view`` takes one the same way, at the size and in the color
 mode it asks for. ``render_chart``
 draws a Vega-Lite spec with exuvia/static/chart/chart.js on a blank page.
@@ -43,6 +44,8 @@ from urllib.parse import urlsplit
 
 PAGE_TIMEOUT = 30.0  # seconds to wait for a view to render
 SETTLE = 0.5  # seconds without a request before a view counts as settled
+CALM = 5.0  # seconds a page with no request in flight is waited for, in all, until its view says it has drawn
+EMPTY_WAIT = 3.0  # seconds a view that has drawn nothing yet is given to draw something
 MAX_HEIGHT = 4000  # CSS pixels of a view's picture, at most
 CONNECT_TIMEOUT = 10.0
 
@@ -55,6 +58,8 @@ PHASE = (
     "(() => { const el = document.querySelector('[data-view-phase]');"
     " return el ? el.getAttribute('data-view-phase') : null; })()"
 )
+# Whether the view has the answers it asked for and has drawn them; null in a frame that can't say.
+DRAWN = "typeof exuviaDrawn === 'function' ? exuviaDrawn() : null"
 # What lets the browser into a page (mail.render_access), for an error that
 # says it was not.
 LET_IN = (
@@ -230,6 +235,9 @@ class _Page:
     def __init__(self, b: _Browser, width: int, height: int, scale: int) -> None:
         self.b = b
         self.main = ""
+        self.flying: set[str] = set()  # the requests in flight, as of the event `read`
+        self.read = 0
+        self.calm = CALM
         self.context = b.send("Target.createBrowserContext", {"disposeOnDetach": True})["browserContextId"]
         target = b.send("Target.createTarget", {"url": "about:blank", "browserContextId": self.context})["targetId"]
         self.session = b.send("Target.attachToTarget", {"targetId": target, "flatten": True})["sessionId"]
@@ -325,25 +333,64 @@ class _Page:
                 live.clear()
         return list(live)
 
-    def settle(self) -> None:
-        """Until no request has been in flight for SETTLE seconds (at most
-        PAGE_TIMEOUT). Only requests count: a page that logs or animates all
-        the while still settles."""
-        deadline = time.monotonic() + PAGE_TIMEOUT
-        while time.monotonic() < deadline:
-            seen = len(self.b.events)
-            self.b.pump(SETTLE)
-            pending: set[str] = set()
-            for e in self.mine():
-                m, p = e["method"], e["params"]
-                if m == "Network.requestWillBeSent" and p.get("type") not in ("EventSource", "WebSocket"):
-                    pending.add(p["requestId"])
-                elif m in ("Network.loadingFinished", "Network.loadingFailed"):
-                    pending.discard(p["requestId"])
-            started = any(e["method"] == "Network.requestWillBeSent" and e.get("sessionId") == self.session
-                          for e in self.b.events[seen:])
-            if not pending and not started:
+    def requests(self) -> tuple[bool, bool]:
+        """Whether a request left, and whether one was done, since this was last asked."""
+        left = done = False
+        for e in self.b.events[self.read:]:
+            if e.get("sessionId") != self.session:
+                continue
+            m, p = e["method"], e["params"]
+            if m == "Network.requestWillBeSent":
+                left = True
+                if p.get("type") not in ("EventSource", "WebSocket"):
+                    self.flying.add(p["requestId"])
+            elif m in ("Network.loadingFinished", "Network.loadingFailed") and p["requestId"] in self.flying:
+                done = True
+                self.flying.discard(p["requestId"])
+        self.read = len(self.b.events)
+        return left, done
+
+    def drawn(self, timeout: float) -> bool | None:
+        """Whether the view says it has drawn what it asked for; None when no frame can say."""
+        said = [d for d in self.frame_eval(DRAWN, timeout) if isinstance(d, bool)]
+        return all(said) if said else None
+
+    def settle(self, deadline: float | None = None) -> None:
+        """Until no request has left for SETTLE seconds, none is in flight,
+        and the view has drawn what it asked for, by its own account: the
+        network is just as quiet before a request leaves and while its answer
+        is read, handed to the view's frame and drawn. For a frame that can't
+        say, SETTLE seconds after the last answer. At most until ``deadline``
+        (PAGE_TIMEOUT from now), and at most CALM seconds in all of a quiet
+        network: a view that never stops asking has its picture taken too.
+        Only requests count: a page that logs or animates all the while still
+        settles."""
+        now = time.monotonic()
+        deadline = now + PAGE_TIMEOUT if deadline is None else deadline
+        left_at = done_at = now
+        self.requests()
+        while now < deadline:
+            before = now
+            self.b.pump(min(SETTLE / 5, deadline - now))
+            left, done = self.requests()
+            now = time.monotonic()
+            if left:
+                left_at = now
+            if left or done:
+                done_at = now
+            if self.flying or now - left_at < SETTLE:
+                continue
+            drawn = self.drawn(max(deadline - now, SETTLE))
+            if drawn or (drawn is None and now - done_at >= SETTLE):
                 return
+            now = time.monotonic()
+            self.calm -= now - before
+            if self.calm <= 0:
+                return
+
+    def height(self) -> int | None:
+        """How tall the view is, 0 when it drew nothing; None when its frame can't be measured."""
+        return max((h for h in self.frame_eval(CONTENT_HEIGHT) if isinstance(h, int)), default=None)
 
     def close(self) -> None:
         try:
@@ -393,16 +440,25 @@ def render_view(
             if phase != "rendered":
                 raise RuntimeError(f"the view did not render ({phase} error)")
             page.eval(HIDE_TOOLS)
-            page.settle()
+            deadline = time.monotonic() + PAGE_TIMEOUT
+            page.settle(deadline)
+            tall = page.height()
+            if tall == 0:  # it may start on its own time (a timer, an animation)
+                until = min(time.monotonic() + EMPTY_WAIT, deadline)
+                while tall == 0 and time.monotonic() < until:
+                    page.settle(deadline)
+                    tall = page.height()
+                if tall:  # what it began to draw, whole
+                    page.settle(deadline)
+                    tall = page.height()
             if height is None:
                 # As tall as the view is (it scrolls inside its frame), within
                 # max_height: its content's height, not the frame's, which is
                 # the window's however short the view.
-                heights = [h for h in page.frame_eval(CONTENT_HEIGHT) if isinstance(h, int)]
-                if heights and max(heights) <= 0:  # not a picture of an empty page as tall as the window
+                if tall == 0:  # not a picture of an empty page as tall as the window
                     raise RuntimeError("the view drew nothing")
                 # A view whose frame could not be measured: one window.
-                page.size(width, min(max(heights, default=800), max_height), scale)
+                page.size(width, min(tall or 800, max_height), scale)
                 page.settle()
             try:
                 page.eval(SETTLED, timeout=5)

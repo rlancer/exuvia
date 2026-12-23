@@ -5,6 +5,7 @@ import { Theme } from "@astryxdesign/core/theme";
 import { Button } from "@astryxdesign/core/Button";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { isReloading } from "./chunks";
+import { DemoNotice } from "./DemoNotice";
 // The theme as `bun run theme` built it from theme/exuviaTheme.ts; its CSS is imported in main.tsx.
 import { exuviaTheme } from "./theme/exuvia";
 import { ColorModeProvider, useThemeMode } from "./theme/colorMode";
@@ -65,6 +66,7 @@ function Themed({ children }: { children: ReactNode }) {
           <Suspense fallback={null}>{children}</Suspense>
         </Failed>
         <SignedOut />
+        <DemoNotice />
       </div>
     </Theme>
   );

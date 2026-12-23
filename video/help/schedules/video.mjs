@@ -110,10 +110,8 @@ export default async function film(s, { stage }) {
     }
     await app.locator('.react-flow__node[data-id="moves"]').waitFor();
     await s.show(app);
-    await s.said("fx,");
-    await s.hover(app.locator('.react-flow__node[data-id="fx"]'), 0.8, { dx: 0.5, dy: 0.3 });
-    await s.said("and moves");
-    await s.hover(app.locator('.react-flow__node[data-id="moves"]'), 0.8, { dx: 0.5, dy: 0.3 });
+    await s.hover(app.locator('.react-flow__node[data-id="fx"]'), 0.8, { dx: 0.5, dy: 0.3, on: "fx," });
+    await s.hover(app.locator('.react-flow__node[data-id="moves"]'), 0.8, { dx: 0.5, dy: 0.3, on: "and moves" });
   });
 
   const node = (name) => app.locator(`.react-flow__node[data-id="${name}"]`);
@@ -132,18 +130,14 @@ export default async function film(s, { stage }) {
     await editor().waitFor();
     await s.said("a cron expression");
     await pointAtCode("nodes/fx.py", "schedule=", 40);
-    await s.said("The inspector");
-    await s.hover(app.getByText(/next in/).first(), 1);
-    await s.said("Pause");
-    await s.hover(button("Pause"), 1);
+    await s.hover(app.getByText(/next in/).first(), 1, { on: "The inspector" });
+    await s.hover(button("Pause"), 1, { on: "Pause" });
   });
   await s.beat("schedulepage", async () => {
     await s.click(app.getByRole("tab", { name: "Settings" }));
     await s.click(app.getByRole("button", { name: /Open schedule/ }));
-    await s.said("the nodes a new output");
-    await s.hover(app.getByText("Then runs", { exact: true }), 0.8, { dy: 3 });
-    await s.said("the fires");
-    await s.hover(app.getByText("Coming up", { exact: true }), 0.8, { dy: 3 });
+    await s.hover(app.getByText("Then runs", { exact: true }), 0.8, { dy: 3, on: "the nodes a new output" });
+    await s.hover(app.getByText("Coming up", { exact: true }), 0.8, { dy: 3, on: "the fires" });
   });
 
   // ---- a partitioned node -----------------------------------------------------------
@@ -165,8 +159,7 @@ export default async function film(s, { stage }) {
     await s.wait(0.6);
     await s.click(app.getByRole("tabpanel").getByText(/success/).first());
     await app.getByText(/fetching \d+ days/).first().waitFor({ timeout: 10000 }).catch(() => console.warn("no fetching line seen"));
-    await s.said("That first run");
-    await s.click(tab("Data"));
+    await s.click(tab("Data"), { on: "That first run" });
   });
   await s.beat("again", async () => {
     await s.click(button("Run"));
@@ -195,25 +188,44 @@ export default async function film(s, { stage }) {
   });
 
   // ---- a replay ------------------------------------------------------------------------------
+  await s.show(app);
+  const parameters = () => app.getByRole("button", { name: /^Parameters/ });
   await s.beat("backfill", async () => {
-    await s.wait(1);
-    await shell2.run("clear", { cps: 12 });
-    await shell2.run(`curl -s --json '{"param": "as_of", "start": "${FROM}", "end": "${DAY}"}' localhost:7420/api/backfill | jq -c .values`, { cps: 24 });
+    await s.click(parameters(), { on: "open Parameters" });
+    await s.click(app.getByRole("button", { name: "Replay…" }));
+    const dialog = app.getByRole("dialog");
+    const dates = dialog.getByPlaceholder("Select a date");
+    for (const [i, day] of [FROM, DAY].entries()) {
+      await s.click(dates.nth(i));
+      await s.press("Control+a");
+      await s.type(day, { cps: 16 });
+      await s.press("Tab");
+    }
+    await s.wait(0.5);
+    await s.click(dialog.getByRole("button", { name: "Replay", exact: true }));
+    await dialog.waitFor({ state: "hidden" });
   });
   await s.beat("progress", async () => {
-    await s.wait(0.5);
-    await shell2.run("curl -s localhost:7420/api/backfill | jq -c '.backfill | {state, done, failed}'", { cps: 24 });
+    if (!(await app.getByText(/Replay(ing|ed) as_of/).isVisible())) await s.click(parameters());
+    await app.getByText(/Replay(ing|ed) as_of/).waitFor();
+    await s.fast(3, () => app.getByText("Replayed as_of").waitFor({ timeout: 300000 }));
+    await s.wait(0.8);
+    await s.press("Escape");
   });
 
   // ---- every run in one table ----------------------------------------------------------------
-  await s.show(app);
   await s.beat("series", async () => {
     await s.press("Escape");
     await s.click(app.locator(".react-flow__pane"), { dx: 0.8, dy: 0.9 });
     await s.click(app.locator(".cm-editor").first(), { dx: 0.6, dy: 0.3 });
     await s.shortcut("Control+a", 200);
-    await s.type("select _as_of, currency, change\nfrom moves__runs order by currency, _as_of", { cps: 18 });
-    await s.press("Escape"); // the editor's completions
+    await s.type("select _as_of, currency, change", { cps: 18 });
+    await s.pause(200);
+    if (await app.locator(".cm-tooltip-autocomplete").isVisible()) await s.press("Escape", 150);
+    await s.press("Enter");
+    await s.type("from moves__runs order by currency, _as_of", { cps: 18 });
+    await s.pause(200);
+    if (await app.locator(".cm-tooltip-autocomplete").isVisible()) await s.press("Escape", 150);
     await s.shortcut("Control+Enter", 600);
   });
   await s.beat("slot", async () => {

@@ -6,21 +6,24 @@ and npm packages, nodes, helper files under ``lib/`` and documents. Added to
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from typing import Any, Callable
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from . import __version__, auth
+from . import __version__, auth, catalogs
 from .agent import TOOLS
 from .envvars import EnvError
-from .http_util import query_params, resolve_params
+from .guide import TOPICS, topic_problem
+from .http_util import FastJSON, etag_matches, query_params, resolve_params, weak_etag
 from .npm import NpmError
 from .packages import PackagesError
 from .project import NODE_NAME, PARAM_TYPES, _hash as project_hash, coerce_param
-from .routes_base import Ctx, EnvVarReq, FileWrite, _need
+from .routes_base import Ctx, EnvChangeApprove, EnvVarReq, FileWrite, _need
 from .store import clean_origin
-from .workspace import SCHEDULER, Workspace
+from .workspace import Workspace, scheduler_mode
 
 
 class NodeWrite(BaseModel):
@@ -79,6 +82,10 @@ class ManifestWrite(BaseModel):
     text: str
 
 
+class CatalogInstallReq(BaseModel):
+    manifest: dict[str, Any]
+
+
 def source_hash(source: str | None) -> str | None:
     """A node file's content hash (the code revisions' ``hash``), for a save to
     say what it started from; None for a file that is not there."""
@@ -129,7 +136,7 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
             "model": ctx.agent.label,
             "project": ctx.ws.project.name,
             "executor": type(ctx.ws.executor).__name__,
-            "scheduler": SCHEDULER,
+            "scheduler": scheduler_mode(),
             "version": __version__,
         }
 
@@ -149,13 +156,22 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         return {"started": started, "next": ctx.ws.next_fire_at()}
 
     @r.get("/guide")
-    def guide(ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+    def guide(topic: str | None = None, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         """How to write this project's nodes: the built-in agent's own
         instructions (exuvia conventions, parameters, project notes) and its
         tool list, for an outside agent that edits the project over HTTP
-        (each tool runs at ``POST /tools/{name}``)."""
+        (each tool runs at ``POST /tools/{name}``). ``topic``: that part of
+        the instructions alone (``topics`` lists them, guide.py)."""
+        if topic is not None:
+            problem = topic_problem(topic)
+            if problem:
+                raise HTTPException(400, problem)
+            return {"topic": topic, "instructions": ctx.agent.topic(topic)}
         tools = [{"name": t["name"], "description": t["description"], "input_schema": t["input_schema"]} for t in TOOLS]
-        return {"instructions": ctx.agent.instructions(), "tools": tools}
+        return {
+            "instructions": ctx.agent.instructions(), "brief": ctx.agent.brief(),
+            "topics": {name: about for name, (about, _, _) in TOPICS.items()}, "tools": tools,
+        }
 
     @r.post("/tools/{name}")
     async def tool_call(name: str, request: Request, args: Any = Body(default=None), ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
@@ -170,9 +186,24 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         ok, text, extra = await ctx.agent.call_tool(name, {} if args is None else args, origin)
         return {"ok": ok, "text": text, **extra}
 
-    @r.get("/project")
-    def project(params: str | None = None, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
-        return ctx.ws.shared_snapshot(resolve_params(ctx.ws, query_params(params)))
+    def _with_project_instance(ws: Workspace, snap: dict[str, Any]) -> dict[str, Any]:
+        ident = auth.current()
+        if ident is not None and ident.method == "link":
+            return snap
+        return {**snap, "project_instance": ws.project_instance()}
+
+    @r.get("/project", response_model=None)
+    def project(request: Request, params: str | None = None, ctx: Ctx = Depends(get_ctx)) -> Any:
+        snap = ctx.ws.shared_snapshot(resolve_params(ctx.ws, query_params(params)))
+        body = _with_project_instance(ctx.ws, snap)
+        resp = FastJSON(body)
+        tag = weak_etag("project", hashlib.blake2b(bytes(resp.body), digest_size=16).hexdigest())
+        headers = {"ETag": tag, "Cache-Control": "private, no-cache"}
+        if etag_matches(request.headers.get("if-none-match"), tag):
+            return Response(status_code=304, headers=headers)
+        for hk, hv in headers.items():
+            resp.headers[hk] = hv
+        return resp
 
     @r.patch("/project")
     def settings(body: SettingsReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
@@ -180,7 +211,7 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
             ctx.ws.set_settings(name=body.name, timezone=body.timezone)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
-        return ctx.ws.snapshot()
+        return _with_project_instance(ctx.ws, ctx.ws.snapshot())
 
     # -- parameters ----------------------------------------------------------
     @r.get("/params")
@@ -242,7 +273,7 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
     @r.put("/env/{name}")
     def env_put(name: str, body: EnvVarReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         try:
-            ctx.ws.set_env_var(name, body.value, body.secret)
+            ctx.ws.set_env_var(name, body.value, body.secret, locked=body.locked)
         except EnvError as e:
             raise HTTPException(400, str(e)) from e
         return ctx.ws.env_state()
@@ -256,6 +287,25 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
     def env_dismiss(name: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         """Turn down a request to set ``name`` (request_secret)."""
         ctx.ws.dismiss_env_request(name)
+        return ctx.ws.env_state()
+
+    @r.post("/env/changes/{name}")
+    def env_change_approve(name: str, body: EnvChangeApprove, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Approve the proposed change to ``name`` (request_env): it is set,
+        plain, to the proposed value. ``value`` is the one the person was
+        shown: a 409 when the proposal changed since, a 404 when there is none."""
+        try:
+            ctx.ws.approve_env_change(name, body.value)
+        except KeyError as e:
+            raise HTTPException(404, f"no change to {name} waits for approval") from e
+        except EnvError as e:
+            raise HTTPException(409, str(e)) from e
+        return ctx.ws.env_state()
+
+    @r.delete("/env/changes/{name}")
+    def env_change_decline(name: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Turn down the proposed change to ``name`` (request_env)."""
+        ctx.ws.decline_env_change(name)
         return ctx.ws.env_state()
 
     # -- packages (the project's pyproject.toml; see packages.py) -------------------
@@ -474,3 +524,74 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
     @r.post("/docs-restore/{path:path}")
     def doc_restore(path: str, body: DocRestore, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         return _doc_call(ctx.ws.restore_doc, path, body.hash)
+
+    # -- data catalog plugins (catalogs.py) -------------------------------------
+    @r.get("/catalogs")
+    def catalogs_list(ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Discovered data catalog plugins (bundled, package entry points, host,
+        and project-local ``catalogs/*.json``) with readiness status, and
+        ``invalid``: the project's manifests that are not valid, and why."""
+        return catalog_list(ctx.ws)
+
+    def catalog_list(ws: Workspace) -> dict[str, Any]:
+        return {
+            "catalogs": catalogs.workspace_catalogs(ws),
+            "invalid": catalogs.invalid_project_catalogs(ws.project.root),
+        }
+
+    @r.get("/catalogs/{cid}")
+    def catalog_get(cid: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        try:
+            return catalogs.workspace_catalog(ctx.ws, cid)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        except KeyError as e:
+            raise HTTPException(404, str(e.args[0])) from e
+
+    @r.get("/catalogs/{cid}/browse")
+    async def catalog_browse(
+        cid: str,
+        schema: str | None = None,
+        table: str | None = None,
+        limit: int = 20,
+        ctx: Ctx = Depends(get_ctx),
+    ) -> dict[str, Any]:
+        """Browse schemas, tables, or a bounded live preview of a data catalog plugin."""
+        try:
+            return await asyncio.to_thread(
+                catalogs.browse_catalog,
+                ctx.ws,
+                cid,
+                schema=schema,
+                table=table,
+                limit=limit,
+            )
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        except KeyError as e:
+            raise HTTPException(404, str(e.args[0])) from e
+        except Exception as e:
+            raise HTTPException(502, f"Could not browse catalog {cid!r}: {e}") from e
+
+    @r.post("/catalogs/install")
+    def catalog_install(body: CatalogInstallReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Install a declarative data catalog manifest JSON into this project's
+        ``catalogs/<id>.json``."""
+        try:
+            with ctx.ws.editing():
+                installed = catalogs.install_project_catalog(ctx.ws.project.root, body.manifest)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        return {"installed": catalogs.workspace_catalog(ctx.ws, installed["id"]), **catalog_list(ctx.ws)}
+
+    @r.delete("/catalogs/{cid}")
+    def catalog_delete(cid: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Remove a project-installed catalog manifest (``catalogs/<cid>.json``)."""
+        try:
+            with ctx.ws.editing():
+                removed = catalogs.remove_project_catalog(ctx.ws.project.root, cid)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        if not removed:
+            raise HTTPException(404, f"No project-installed catalog named {cid!r}.")
+        return catalog_list(ctx.ws)

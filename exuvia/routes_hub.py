@@ -12,9 +12,10 @@ import os
 import tempfile
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
@@ -71,6 +72,12 @@ class ProjectRename(BaseModel):
     name: str  # the display name; empty: back to the id
 
 
+class ActionHandoffReq(BaseModel):
+    label: str
+    tx: str | None = None
+    confirmed: bool = False
+
+
 def _hub_routes(
     app: FastAPI, hub: Any, require: Callable[[str, str], str], note_use: Callable[[str, str], None],
     is_admin: Callable[[], bool], require_admin: Callable[[], None],
@@ -115,6 +122,12 @@ def _hub_routes(
                 "presets": len(hub.mcp.presets()),
                 "can_edit": is_admin() and not (ident is not None and ident.method == "token"),
             }
+        if hub.integrations is not None:
+            ident = auth.current()
+            if ident is None or ident.method != "link":
+                catalog = hub.integrations.catalog_summary()
+                if catalog:
+                    out["integrations"] = catalog
         if hub.sharing is not None:
             from .sharing import new_project_general
 
@@ -124,10 +137,25 @@ def _hub_routes(
         return out
 
     def visible_projects() -> list[dict[str, Any]]:
-        listed = [{**p, "group": hub.groups.group_of(p["id"])} for p in hub.list()]
+        ident = auth.current()
+        show_meta = ident is None or ident.method != "link"
+        has_integs, conns_by_project = (
+            hub.integrations.connected_by_project()
+            if show_meta and hub.integrations is not None
+            else (False, {})
+        )
+        listed = [
+            {
+                **p,
+                "group": hub.groups.group_of(p["id"]),
+                **({"project_instance": pi} if show_meta and (pi := hub.project_instance(p["id"])) is not None else {}),
+                **({"integrations": conns_by_project.get(p["id"], [])} if has_integs else {}),
+            }
+            for p in hub.list()
+        ]
         if hub.sharing is None:
             return listed
-        seen = hub.sharing.overview([p["id"] for p in listed], auth.current())
+        seen = hub.sharing.overview([p["id"] for p in listed], ident)
         return [{**p, **seen[p["id"]]} for p in listed if p["id"] in seen]
 
     def with_activity(projects: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -307,7 +335,8 @@ def _hub_routes(
             user = hub.users.get(link["by"])
             if user is None or user.disabled:
                 raise HTTPException(403, "whoever made this export link can no longer open the project")
-            ident = auth.Identity(user=user.name, email=user.email, method="token", uid=user.id, role=user.role)
+            ident = auth.Identity(user=user.name, email=user.email, method="token", uid=user.id, role=user.role,
+                                  acting=(auth.EVERYWHERE,))  # an admin's link opens what they made it for
         with auth.signed_in(ident):
             await asyncio.to_thread(require, project, "editor")
             if tier == "full" and not is_admin():
@@ -423,7 +452,7 @@ def _hub_routes(
         require_admin()
         from .admin import settings
 
-        return {"groups": settings(_auth_method())}
+        return {"groups": settings(_auth_method(), run_identity_issuer=hub.run_identity)}
 
     @app.get("/api/admin/storage")
     async def admin_storage() -> dict[str, Any]:
@@ -487,3 +516,85 @@ def _hub_routes(
         if hub.hub_env().delete(name):
             hub.env_changed()
         return hub_env_answer()
+
+    @app.post("/api/projects/{project}/actions/handoff", dependencies=[Depends(_origin)])
+    def project_action_handoff(project: str, body: ActionHandoffReq, request: Request) -> JSONResponse:
+        """Mint a short-lived, single-use project identity handoff code after
+        explicit user confirmation (#587). Never mints on GET or without
+        ``confirmed=True``, rejects cross-site browser requests, and requires
+        signed-in editor access."""
+        sfs = (request.headers.get("sec-fetch-site") or "").strip().lower()
+        if sfs == "cross-site":
+            raise HTTPException(403, "cross-site handoff requests are not allowed")
+        req_origin = (request.headers.get("origin") or "").strip().rstrip("/")
+        if req_origin:
+            expected = hub_url(request).rstrip("/")
+            req_host_origin = f"{request.url.scheme}://{request.headers.get('host') or request.url.netloc}".rstrip("/")
+            if req_origin not in (expected, req_host_origin):
+                raise HTTPException(403, "handoff confirmation must come from the hub's own origin")
+        if not body.confirmed:
+            raise HTTPException(400, "explicit user confirmation is required before starting a handoff")
+        ident = auth.current()
+        if ident is None or not ident.uid or ident.method in ("link", "token"):
+            raise HTTPException(403, "sign in in a browser to confirm a project identity handoff")
+        if hub.users is None:
+            raise HTTPException(404, "project identity handoffs require user sign-in (EXUVIA_AUTH=headers or oidc)")
+        user = hub.users.get(ident.uid)
+        if user is None or user.disabled:
+            raise HTTPException(403, "your account is disabled")
+        require(project, "editor")
+        link = hosting.handoff_action(body.label)
+        if link is None or link.handoff is None:
+            raise HTTPException(404, f"no handoff action {body.label!r}")
+        if hub.handoffs is None:
+            raise HTTPException(404, "project identity handoffs are not available on this hub")
+        tx_in = body.tx
+        if tx_in is not None:
+            tx_in = tx_in.strip()
+            if not (16 <= len(tx_in) <= 128) or any(ord(c) < 33 or ord(c) == 127 for c in tx_in):
+                raise HTTPException(400, "tx must be a 16-128 character non-whitespace token")
+        pi = hub.project_instance(project)
+        if not pi:
+            raise HTTPException(404, f"no project {project}")
+        h = link.handoff
+        code, tx_val, exp = hub.handoffs.create(
+            audience=h.audience,
+            destination_origin=h.origin,
+            callback_url=h.callback,
+            action=h.action,
+            sub=user.id,
+            user_name=user.name,
+            user_email=user.email,
+            project=project,
+            project_instance=pi,
+            tx=tx_in,
+            ttl=h.ttl,
+        )
+        parts = urlsplit(h.callback)
+        qs = [
+            (k, v)
+            for k, v in parse_qsl(parts.query, keep_blank_values=True)
+            if k not in ("code", "tx", "project", "project_instance", "action")
+        ]
+        qs.extend([
+            ("code", code),
+            ("tx", tx_val),
+            ("project", project),
+            ("project_instance", pi),
+            ("action", h.action),
+        ])
+        redirect_url = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(qs), ""))
+        return JSONResponse(
+            {
+                "redirect_url": redirect_url,
+                "tx": tx_val,
+                "expires_at": exp,
+                "destination_origin": h.origin,
+                "callback": h.callback,
+                "audience": h.audience,
+                "action": h.action,
+                "project": project,
+                "project_instance": pi,
+            },
+            headers={"Cache-Control": "no-store"},
+        )

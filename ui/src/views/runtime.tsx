@@ -24,11 +24,14 @@ import {
   type ToHostBody,
   type ViewStep,
 } from "./protocol";
-import { ViewError, createLoader, whereOf } from "./loader";
+import { ViewError, evaluateBundle, whereOf } from "./loader";
 import { consoleText } from "./console";
 import { runSteps } from "./script";
 import { onBundledVegaLite } from "./vegaSchema";
+import { createAwaited } from "./awaited";
 import * as sdk from "./sdk";
+
+let currentLineMap: Record<string, [string, number]> | undefined;
 
 /** A module object an `import x from` / `import * as x from` both work with. */
 function esm(ns: object, def: unknown = ns): Record<string, unknown> {
@@ -79,7 +82,7 @@ function post(msg: ToHostBody): void {
 function report(phase: ErrorPhase, e: unknown): void {
   const err = e instanceof Error ? e : new Error(String(e));
   // A file that would not compile or load says where itself; anything else, its stack.
-  const at = err instanceof ViewError && err.file ? { file: err.file, line: err.line } : whereOf(err.stack);
+  const at = err instanceof ViewError && err.file ? { file: err.file, line: err.line } : whereOf(err.stack, currentLineMap);
   post({ type: "status", phase, error: err.message, file: at?.file, line: at?.line, stack: err.stack, ms: Math.round(performance.now()) });
 }
 
@@ -104,7 +107,7 @@ function watchConsole(): void {
       if (consoleSent >= CONSOLE_MAX) return;
       try {
         const last = ++consoleSent === CONSOLE_MAX;
-        const at = whereOf(new Error().stack);
+        const at = whereOf(new Error().stack, currentLineMap);
         const text = consoleText(args) + (last ? "\n(the view's console is not passed on after this: it has written too much)" : "");
         post({ type: "console", level, text, file: at?.file, line: at?.line, ms: Math.round(performance.now()) });
       } catch {
@@ -121,6 +124,15 @@ const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Err
 const REQUESTS_KEPT = 200;
 let requests: RequestSeen[] = [];
 
+/**
+ * Whether the view has what it asked for and has had its time to draw it:
+ * what the renderer of its picture asks this frame (exuvia/render.py), since
+ * the page's network is quiet both before a request leaves and while its
+ * answer is on its way here, read and drawn.
+ */
+const awaited = createAwaited();
+(window as unknown as { exuviaDrawn: () => boolean }).exuviaDrawn = awaited.drawn;
+
 /** What a request is for, in a few words: the node, the SQL, the parameters. */
 function brief(method: Method, args: unknown): string {
   const a = (args ?? {}) as Record<string, unknown>;
@@ -131,7 +143,10 @@ function brief(method: Method, args: unknown): string {
   if (method === "doc") return String(a.name);
   if (method === "open") return `${a.kind}:${a.target}`;
   if (method === "setParams") return cut(JSON.stringify(a.params));
-  if (method === "run") return Array.isArray(a.nodes) ? a.nodes.join(", ") : "";
+  if (method === "run") {
+    const list = Array.isArray(a.nodes) ? a.nodes.join(", ") : "";
+    return a.refresh ? (list ? `${list} (refresh)` : "(refresh)") : list;
+  }
   return "";
 }
 
@@ -139,6 +154,7 @@ function request<M extends Method>(method: M, args: RequestArgs[M]): Promise<Res
   const id = ++seq;
   const seen: RequestSeen = { method, what: brief(method, args), ms: Math.round(performance.now()) };
   requests = [...requests.slice(-(REQUESTS_KEPT - 1)), seen];
+  awaited.asked(id, method, args);
   return new Promise<ResultOf[M]>((resolve, reject) => {
     pending.set(id, { resolve: resolve as (v: unknown) => void, reject, seen });
     window.parent.postMessage({ channel: CHANNEL, type: "request", id, method, args }, "*");
@@ -189,7 +205,10 @@ class Boundary extends React.Component<{ children: React.ReactNode }, { error: E
 }
 
 function Rendered({ children }: { children: React.ReactNode }) {
-  React.useEffect(() => post({ type: "status", phase: "rendered" }), []);
+  React.useEffect(() => {
+    awaited.rendered();
+    post({ type: "status", phase: "rendered" });
+  }, []);
   return <>{children}</>;
 }
 
@@ -201,21 +220,21 @@ function setTheme(dark: boolean): void {
 function load(msg: Extract<ToFrame, { type: "load" }>): void {
   setTheme(msg.dark);
   document.title = msg.view.title || msg.view.name;
+  currentLineMap = msg.view.bundle.line_map;
   sdk.internal.connect(request, msg.view, msg.params, msg.dark, msg.refreshing ?? [], msg.session);
-  const require = createLoader({
-    files: msg.view.files,
-    builtins: BUILTINS,
-    packages: msg.view.packages,
-    onCss: (path, css) => {
-      const style = document.createElement("style");
-      style.dataset.file = path;
-      style.textContent = css;
-      document.head.appendChild(style);
-    },
-  });
   let Entry: unknown;
   try {
-    Entry = require(msg.view.entry).default;
+    const exportsObj = evaluateBundle({
+      bundle: msg.view.bundle,
+      builtins: BUILTINS,
+      onCss: (path, css) => {
+        const style = document.createElement("style");
+        style.dataset.file = path;
+        style.textContent = css;
+        document.head.appendChild(style);
+      },
+    });
+    Entry = exportsObj.default;
     if (typeof Entry !== "function" && !(typeof Entry === "object" && Entry !== null && "$$typeof" in Entry)) {
       throw new ViewError(`${msg.view.entry} must \`export default\` a React component.`, msg.view.entry);
     }
@@ -249,6 +268,7 @@ window.addEventListener("message", (e: MessageEvent) => {
       const p = pending.get(msg.id);
       if (!p) return;
       pending.delete(msg.id);
+      awaited.answered(msg.id, msg.ok);
       if (msg.ok) p.resolve(msg.result);
       else {
         p.seen.error = msg.error;
@@ -260,10 +280,14 @@ window.addEventListener("message", (e: MessageEvent) => {
       void script(msg.id, msg.steps);
       break;
     case "changed":
+      awaited.changed();
       sdk.internal.changed(msg.nodes, msg.params);
       break;
     case "refreshing":
       sdk.internal.refreshing(msg.nodes);
+      break;
+    case "runUpdate":
+      sdk.internal.runUpdate(msg.run);
       break;
     case "theme":
       setTheme(msg.dark);

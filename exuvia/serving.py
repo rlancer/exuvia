@@ -28,7 +28,7 @@ import signal
 import sys
 import threading
 import time
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from types import FrameType
 from typing import Any
 
@@ -57,12 +57,28 @@ def _not_cancelled(record: logging.LogRecord) -> bool:
 
 
 class _Server(uvicorn.Server):
-    def __init__(self, config: uvicorn.Config, app: Any) -> None:
+    def __init__(
+        self,
+        config: uvicorn.Config,
+        app: Any,
+        on_started: Callable[[int], None] | None = None,
+    ) -> None:
         super().__init__(config)
         self._app = app
+        self._on_started = on_started
         self._first_signal: float | None = None
         # The signal that stopped the server, if one did (see run()).
         self.stopped_by: int | None = None
+
+    async def startup(self, sockets: list[Any] | None = None) -> None:
+        await super().startup(sockets=sockets)
+        if self.started and self._on_started is not None:
+            port = self.config.port
+            for srv in getattr(self, "servers", ()):
+                if srv.sockets:
+                    port = srv.sockets[0].getsockname()[1]
+                    break
+            self._on_started(port)
 
     def handle_exit(self, sig: int, frame: FrameType | None) -> None:
         now = time.monotonic()
@@ -107,11 +123,15 @@ class _Server(uvicorn.Server):
         await super().shutdown(sockets)
 
 
-def run(app: Any, host: str, port: int) -> None:
-    """Serve ``app`` until Ctrl+C (or SIGTERM)."""
+def run(app: Any, host: str, port: int, *, on_started: Callable[[int], None] | None = None) -> None:
+    """Serve ``app`` until Ctrl+C (or SIGTERM).
+
+    ``on_started``, when given, is called with the bound port once the app's
+    lifespan has started and the listening socket is accepting connections.
+    """
     app.state.closing = asyncio.Event()
     config = uvicorn.Config(app, host=host, port=port, log_level="warning", timeout_graceful_shutdown=GRACE_SECONDS)
-    server = _Server(config, app)
+    server = _Server(config, app, on_started=on_started)
     server.run()
     if server.stopped_by is not None:
         _die_of(server.stopped_by)

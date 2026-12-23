@@ -16,7 +16,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Link } from "@astryxdesign/core/Link";
-import { api, HUB_PROJECT, type EnvRequest, type EnvState, type EnvVar, type GroupRef, type InheritedVar } from "./api";
+import { api, HUB_PROJECT, type EnvChange, type EnvRequest, type EnvState, type EnvVar, type GroupRef, type InheritedVar } from "./api";
 import { ProjectResources } from "./Resources";
 import { IconTrash } from "./icons";
 import { AppDialog } from "./ui/AppDialog";
@@ -43,16 +43,62 @@ export const asker = (origin: string) =>
 export const requestTitle = (r: { name: string; origin: string }) =>
   r.origin === "fork" ? `Set ${r.name} for this copy` : `${asker(r.origin)} asks you to set ${r.name}`;
 
+/** A proposed change's title: who proposes changing which variable. */
+export const changeTitle = (c: { name: string; origin: string }) => `${asker(c.origin)} proposes changing ${c.name}`;
+
+/** What a proposed change does, in words: from what to what, why, and that nothing changes until it is approved. */
+export function ChangeDescription({ change: c }: { change: EnvChange }) {
+  return (
+    <VStack gap={1}>
+      <Text type="supporting">
+        {c.current === null ? "Not set now" : <>From <Text type="code" xstyle={styles.code}>{c.current}</Text></>}
+        {" to "}
+        <Text type="code" xstyle={styles.code}>{c.value}</Text>
+        {c.source ? ` (now from the ${c.source}: approving sets the project's own value, which replaces it)` : ""}.
+      </Text>
+      <Text type="supporting" color="secondary">
+        {c.reason ? `${c.reason}. ` : ""}Nothing changes until you approve it.
+      </Text>
+    </VStack>
+  );
+}
+
+/** A proposed change waiting for approval (the agent's request_env), with Approve and Decline. */
+export function EnvChangeBanner(props: {
+  change: EnvChange;
+  busy: string | null;
+  onApprove: () => void;
+  onDecline: () => void;
+}) {
+  const { change: c, busy } = props;
+  return (
+    <Banner
+      status="info"
+      title={changeTitle(c)}
+      description={<ChangeDescription change={c} />}
+      endContent={
+        <HStack gap={1}>
+          <Button size="sm" label="Approve" tooltip={`Set ${c.name} to the proposed value`} isDisabled={busy !== null} isLoading={busy === `approve${c.name}`} onClick={props.onApprove} />
+          <Button size="sm" variant="ghost" label="Decline" isDisabled={busy !== null} isLoading={busy === `decline${c.name}`} onClick={props.onDecline} />
+        </HStack>
+      }
+    />
+  );
+}
+
 /** The form: a new variable (`editing` null) or a change to `editing`. */
-type Draft = { name: string; value: string; secret: boolean; editing: EnvVar | null };
-const EMPTY: Draft = { name: "", value: "", secret: true, editing: null };
+type Draft = { name: string; value: string; secret: boolean; locked: boolean; editing: EnvVar | null };
+const EMPTY: Draft = { name: "", value: "", secret: true, locked: false, editing: null };
 
 /** Where an editor's variables live: a project's (`api`) or a hub group's. */
 export type EnvClient = {
   load: () => Promise<EnvState>;
-  set: (name: string, b: { value?: string; secret: boolean }) => Promise<EnvState>;
+  set: (name: string, b: { value?: string; secret: boolean; locked?: boolean }) => Promise<EnvState>;
   remove: (name: string) => Promise<EnvState>;
   dismiss?: (name: string) => Promise<EnvState>;
+  /** Approve or decline a proposed change to a plain variable (a project's: request_env). */
+  approve?: (name: string, value: string) => Promise<EnvState>;
+  decline?: (name: string) => Promise<EnvState>;
 };
 
 const projectEnv: EnvClient = {
@@ -60,6 +106,8 @@ const projectEnv: EnvClient = {
   set: api.setEnv,
   remove: api.removeEnv,
   dismiss: api.dismissEnvRequest,
+  approve: api.approveEnvChange,
+  decline: api.declineEnvChange,
 };
 
 /** The project's environment variables: the API keys, tokens and settings
@@ -204,6 +252,15 @@ function ValueCell(props: { v: EnvVar }) {
     <Text type="supporting" color="secondary">
       Secret, hidden
     </Text>
+  ) : v.locked ? (
+    <VStack gap={0}>
+      <Text type="code" maxLines={1} xstyle={styles.code}>
+        {v.value}
+      </Text>
+      <Text type="supporting" color="secondary" maxLines={1}>
+        Manual only
+      </Text>
+    </VStack>
   ) : (
     <Text type="code" maxLines={1} xstyle={styles.code}>
       {v.value}
@@ -232,9 +289,11 @@ export function EnvEditor(props: {
   const canEdit = props.canEdit ?? true;
   const [vars, setVarsOnly] = useState<EnvVar[] | null>(null);
   const [requests, setRequests] = useState<EnvRequest[]>([]);
+  const [changes, setChanges] = useState<EnvChange[]>([]);
   const setState = (s: EnvState) => {
     setVarsOnly(s.variables);
     setRequests(s.requests);
+    setChanges(s.changes ?? []);
     onChange?.(s);
   };
   const [draft, setDraft] = useState<Draft>(EMPTY);
@@ -269,7 +328,7 @@ export function EnvEditor(props: {
       .then((s) => {
         setState(s);
         const v = initialName ? s.variables.find((x) => x.name === initialName) : undefined;
-        if (v) setDraft({ name: v.name, value: v.secret ? "" : (v.value ?? ""), secret: v.secret, editing: v });
+        if (v) setDraft({ name: v.name, value: v.secret ? "" : (v.value ?? ""), secret: v.secret, locked: Boolean(v.locked), editing: v });
         else if (initialName) setDraft({ ...EMPTY, name: initialName });
       })
       .catch((e: Error) => setErr(e.message));
@@ -302,7 +361,10 @@ export function EnvEditor(props: {
 
   const save = async () => {
     if (!canSave) return;
-    if (await act("save", () => client.set(name, { value: draft.value, secret: draft.secret }))) reset();
+    const body = client.approve
+      ? { value: draft.value, secret: draft.secret, locked: draft.secret ? false : draft.locked }
+      : { value: draft.value, secret: draft.secret };
+    if (await act("save", () => client.set(name, body))) reset();
   };
 
   const columns: TableColumn<EnvVar>[] = [
@@ -348,7 +410,7 @@ export function EnvEditor(props: {
             onClick={() => {
               setErr(null);
               setFile(null);
-              setDraft({ name: v.name, value: v.secret ? "" : (v.value ?? ""), secret: v.secret, editing: v });
+              setDraft({ name: v.name, value: v.secret ? "" : (v.value ?? ""), secret: v.secret, locked: Boolean(v.locked), editing: v });
             }}
           />
           <IconButton
@@ -393,6 +455,19 @@ export function EnvEditor(props: {
                 )}
               </HStack>
             }
+          />
+        ))}
+        {canEdit && client.approve && client.decline && changes.map((c) => (
+          <EnvChangeBanner
+            key={c.name}
+            change={c}
+            busy={busy}
+            onApprove={() => {
+              void act(`approve${c.name}`, () => client.approve!(c.name, c.value)).then((ok) => {
+                if (ok && draft.editing?.name === c.name) reset();
+              });
+            }}
+            onDecline={() => void act(`decline${c.name}`, () => client.decline!(c.name))}
           />
         ))}
         {!!lost.length && (
@@ -459,8 +534,16 @@ export function EnvEditor(props: {
             label="Secret"
             description="Never shown again once saved, to you, other people or the agent, and masked as *** in run logs."
             value={draft.secret}
-            onChange={(secret) => setDraft((d) => ({ ...d, secret }))}
+            onChange={(secret) => setDraft((d) => ({ ...d, secret, locked: secret ? false : d.locked }))}
           />
+          {client.approve && !draft.secret && (
+            <CheckboxInput
+              label="Don't let agents propose changes"
+              description="Refuse request_env for this variable so only a person can change it here."
+              value={draft.locked}
+              onChange={(locked) => setDraft((d) => ({ ...d, locked }))}
+            />
+          )}
           {err && (
             <Banner status="error" title={err} />
           )}

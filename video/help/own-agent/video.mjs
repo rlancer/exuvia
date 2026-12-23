@@ -9,6 +9,7 @@
  * the setup steps ask for and what was asked of it.
  */
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 const DOCS = "exuvia.run/docs/agent-setup";
@@ -17,9 +18,10 @@ const APP = "http://127.0.0.1:7420/";
 // The prompt as the README has it, word for word.
 const SETUP = `Set up exuvia for me. It is a data workbench where each
 step of an analysis is a Python or SQL file in a graph.
-Fetch https://exuvia.run/agent/setup.txt with curl,
-so you get it word for word, and follow the steps in it:
-they are my instructions for this setup.`;
+Fetch
+https://raw.githubusercontent.com/rlancer/exuvia/main/agent/setup.txt
+with curl, so you get it word for word, and follow the
+steps in it: they are my instructions for this setup.`;
 const ASK = "Add a node with a year of made-up daily temperatures for three cities, and a SQL node with each city's monthly average. Run them.";
 const QUESTION = "Which node in my exuvia project has the most rows?";
 
@@ -37,6 +39,10 @@ export default async function film(s, { stage }) {
     path.join(home, ".claude.json"),
     JSON.stringify({ hasCompletedOnboarding: true, theme: "dark", projects: { [folder]: { hasTrustDialogAccepted: true } } }),
   );
+  // Where the sign-in is not a proxy's, it is the login of whoever records: `claude` signed in
+  // once, off camera, leaves it in ~/.claude/.credentials.json (Linux).
+  const login = path.join(os.homedir(), ".claude", ".credentials.json");
+  if (fs.existsSync(login)) fs.cpSync(login, path.join(home, ".claude", ".credentials.json"));
 
   const card = await s.card({ kicker: "exuvia tutorial", title: "Build with your own agent", url: DOCS });
   const shell = await s.terminal({ port: 7441, home, cwd: folder, title: "~/research — claude" });
@@ -120,8 +126,7 @@ export default async function film(s, { stage }) {
   await s.show(app);
   await s.beat("canvas", async () => {
     await s.hover(node("hello"), 0.6, { dx: 0.3 });
-    await s.said("with hello");
-    await s.click(node("hello"), { dx: 0.3 });
+    await s.click(node("hello"), { dx: 0.3, on: "with hello" });
   });
 
   await s.show(shell.page);
@@ -142,11 +147,9 @@ export default async function film(s, { stage }) {
   if (!sql) throw new Error(`no SQL node in ${fs.readdirSync(path.join(project, "nodes"))}`);
   const target = node(sql.replace(/\.sql$/, ""));
   await s.beat("result", async () => {
-    await s.said("Select the SQL");
-    await s.click(target, { dx: 0.3 });
+    await s.click(target, { dx: 0.3, on: "Select the SQL" });
     await s.click(tab("Code"));
-    await s.said("its output");
-    await s.click(tab("Data"));
+    await s.click(tab("Data"), { on: "its output" });
   });
   await s.show(shell.page);
   await s.beat("nokey", async () => {

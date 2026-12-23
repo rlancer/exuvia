@@ -398,6 +398,29 @@ def test_a_failure_stands_through_runs_that_did_not_try(tmp_path):
     assert st["last_run"]["status"] == "skipped"  # the latest run is still what it was
 
 
+def test_a_node_skipped_before_its_first_run_says_why(tmp_path):
+    # issue #700: it read "never run", with the failure it waits on nowhere in sight.
+    py(tmp_path, "broken", body="raise ValueError('no')")
+    py(tmp_path, "after", params="broken", body="return broken")
+    ws = Workspace(tmp_path)
+    assert ws.status()["after"]["reason"] == "never run"
+    run(ws, ["after"])
+    st = ws.status()["after"]
+    assert (st["state"], st["reason"]) == ("new", "skipped, upstream failed: broken")
+
+
+def test_a_node_running_again_doesnt_show_the_last_runs_error(tmp_path):
+    # issue #701
+    py(tmp_path, "a", body="raise ValueError('a is broken')")
+    ws = Workspace(tmp_path)
+    run(ws, ["a"])
+    st = ws.status()["a"]
+    assert st["state"] == "failed" and "a is broken" in st["reason"]
+    ws._inflight[("a", "")] = "another-run"
+    st = ws.status()["a"]
+    assert (st["state"], st["reason"]) == ("running", None)
+
+
 def test_sql_node_and_query(tmp_path):
     py(tmp_path, "a", body="return pd.DataFrame({'x': [1, 2, 3]})")
     write(tmp_path, "total.sql", "select sum(x) as s from a\n")

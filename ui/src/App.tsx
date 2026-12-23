@@ -17,11 +17,11 @@ import { Text } from "@astryxdesign/core/Text";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { percent, ResizeHandle, useResizable } from "@astryxdesign/core/Resizable";
 import { pixel } from "@astryxdesign/core/Resizable/utils";
-import { api, apiUrl, HUB_PROJECT, hubApi, type HubListing, setGraphParams, type Backfill, type CodeRevision, type EnvState, type HelperFile, type PackagesState, type Project, type ViewTask } from "./api";
+import { api, apiUrl, HUB_PROJECT, hubApi, type HubListing, type HubProject, setGraphParams, type Backfill, type CodeRevision, type EnvState, type HelperFile, type PackagesState, type Project, type RunProgressSnapshot, type ViewTask } from "./api";
 import { GraphParams } from "./GraphParams";
 import { useParamChange } from "./views/params";
 import type { Params } from "./views/protocol";
-import { useAccess, ViewOnlyBanner } from "./Access";
+import { AdminBanner, useAccess, ViewOnlyBanner } from "./Access";
 import { Canvas } from "./Canvas";
 import { Overview } from "./Overview";
 import { SidePanel, SideRail, type AgentHandle, type SideTab } from "./AgentPanel";
@@ -37,8 +37,10 @@ import { HostActions, HostHome } from "./HostLinks";
 import { HelpMenu } from "./Help";
 import { SearchField } from "./SearchField";
 import { HubNav } from "./HubNav";
+import { adminProjects } from "./hubUrls";
 import { ProjectMenu } from "./ProjectMenu";
 import { codeArchiveUrl, saveUrl } from "./download";
+import { openEvents, SNAPSHOT } from "./snapshot";
 import type { ProjectAction } from "./projectMenuItems";
 import { useColorMode } from "./theme/colorMode";
 import { Brand, Mark } from "./Brand";
@@ -49,10 +51,11 @@ import { useMe } from "./useMe";
 import { StateDot } from "./ui/state";
 import { failed, Toasts } from "./toast";
 import { barLayout } from "./barLayout";
-import { format, landing, parse, routeOf, type Layout, type Mode, type Route } from "./route";
+import { format, landing, parse, routeOf, type Landing, type Layout, type Mode, type Route } from "./route";
 import { movedFrom, oneOf, usePersisted } from "./ui/usePersisted";
 import { PresenceFaces } from "./PresenceFaces";
 import { AgentBusyDot, AgentWorking, useAgentBusy } from "./AgentWorking";
+import { holdNodeDrafts } from "./nodeDrafts";
 import { NO_WORK, type AgentWork } from "./agentWork";
 import { onNode, others as othersOf, SESSION_ID, type PresenceSession } from "./presence";
 import { useAwake } from "./awake";
@@ -60,9 +63,11 @@ import { shareProject } from "./share";
 import { dataTables } from "./dataQueries";
 import type { Posted } from "./Inspector";
 import { publishPageEvent } from "./pageEvents";
+import { applyProgressEvent, applyRunLifecycle, resolveNodeProgress } from "./runProgress";
 
 /** `#env` opens the Environment dialog; `#env=<NAME>` on that variable (the
- * link request_secret gives, so a person sets a secret the agent asked for). */
+ * link request_secret gives, so a person sets a secret the agent asked for, and
+ * request_env's, so they approve a change the agent proposed). */
 function envOf(hash: string): { name?: string } | null {
   const r = parse(hash);
   return r.page === "env" ? (r.name ? { name: r.name } : {}) : null;
@@ -102,8 +107,22 @@ const embed = new URLSearchParams(location.search).has("embed");
 
 /** Where the address points on load (route.ts). */
 const start = landing(parse(location.hash));
-/** Leave the address at a route; the graph's is the page's own, with no `#`. */
-const goTo = (r: Route) => history.replaceState(null, "", format(r) || location.pathname + location.search);
+/** The address this page left itself at: any other was opened by the browser (Back, a link, one typed). */
+let leftAt = location.href;
+/**
+ * Leave the address at a route; the graph's is the page's own, with no `#`.
+ * Going somewhere is a step Back takes back; `inPlace` is the same place said
+ * better (the notebook's cell, the view Views opened on). A page embedded in
+ * another takes no steps in that page's history.
+ */
+const goTo = (r: Route, inPlace = false) => {
+  const to = format(r) || location.pathname + location.search;
+  if (new URL(to, location.href).href !== location.href) {
+    if (inPlace || embed) history.replaceState(null, "", to);
+    else history.pushState(null, "", to);
+  }
+  leftAt = location.href;
+};
 
 /** The states the project's bar counts, in its order. */
 const COUNTED = ["fresh", "stale", "new", "failed", "error", "running"] as const;
@@ -157,6 +176,7 @@ export function Workbench() {
   const [cfg, setCfg] = useState<{ ai_enabled: boolean; model: string } | null>(null);
   const [selected, setSelected] = useState<string | null>(start.node ?? null);
   const [logs, setLogs] = useState<Record<string, string>>({});
+  const [runProgress, setRunProgress] = useState<Record<string, RunProgressSnapshot>>({});
   // The "timeline" events, per node: a run's posts are kept a moment after the run is seen to finish.
   const [posted, setPosted] = useState<Record<string, Posted>>({});
   const [flash, setFlash] = useState<Record<string, number>>({});
@@ -206,19 +226,32 @@ export function Workbench() {
   const [dataTable, setDataTable] = useState<string | null>(start.table ?? null);
   const dataRef = useRef(dataTable);
   dataRef.current = dataTable;
+  // The external data source the Data tab shows ("" for overview, <id> for one source); null: tables/queries.
+  const [dataSource, setDataSource] = useState<string | null>(start.source ?? null);
+  const sourceRef = useRef(dataSource);
+  sourceRef.current = dataSource;
   // What the timeline is filtered to: a node (in the address) or a stage.
   const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>({ node: start.timelineNode ?? null, stage: null });
   const timelineNodeRef = useRef(timelineFilter.node);
   timelineNodeRef.current = timelineFilter.node;
   const setMode = useCallback((m: Mode, path?: string | null) => {
     if (m === "doc" && path !== undefined) setDocPath((docRef.current = path));
-    else if (m === "data" && path !== undefined) setDataTable((dataRef.current = path));
-    else if (path && m !== "timeline" && m !== "data") setHelper((helperRef.current = path));
+    else if (m === "data" && path !== undefined) {
+      setDataTable((dataRef.current = path));
+      setDataSource((sourceRef.current = null));
+    } else if (path && m === "helper") setHelper((helperRef.current = path));
     setModeState(m);
     // The notebook's address (with the cell picked) is kept by the effect
     // below: going to the graph from the notebook itself leaves it as it is.
     if (m === "graph" && parse(location.hash).page === "notebook") return;
-    goTo(routeOf(m, helperRef.current, docRef.current, timelineNodeRef.current, dataRef.current));
+    if (m === "views") return goTo({ page: "views", view: path ?? shownView.current });
+    goTo(routeOf(m, helperRef.current, docRef.current, timelineNodeRef.current, dataRef.current, sourceRef.current));
+  }, []);
+  const openSource = useCallback((id: string | null) => {
+    setDataSource((sourceRef.current = id));
+    if (id !== null) setDataTable((dataRef.current = null));
+    setModeState("data");
+    goTo(routeOf("data", helperRef.current, docRef.current, timelineNodeRef.current, dataRef.current, sourceRef.current));
   }, []);
   /** The timeline, filtered to what it is given (every node when nothing is). */
   const openTimeline = useCallback((f: TimelineFilter = { node: null, stage: null }) => {
@@ -228,10 +261,34 @@ export function Workbench() {
   }, [setMode]);
   // What the side panel's Files and History tabs opened last.
   const [viewOpen, setViewOpen] = useState<OpenView | null>(start.view ? { ...start.view, seq: 1 } : null);
+  // The node to bring into view on the canvas: one asked for from anywhere but the canvas itself.
+  const [bring, setBring] = useState<string | null>(start.node ?? null);
+  const came = useCallback(() => setBring(null), []);
   // The view Views mode shows: what Share offers as an app first.
   const shownView = useRef<string | null>(null);
-  const onShown = useCallback((v: string | null) => void (shownView.current = v), []);
   const [showCode, setShowCode] = useState(0);
+  /** Show what an address names, as the page does when it is opened on it. */
+  const openAt = useCallback((at: Landing) => {
+    if (at.mode === "helper") setHelper((helperRef.current = at.helper ?? null));
+    if (at.mode === "doc") setDocPath((docRef.current = at.doc ?? null));
+    if (at.mode === "data") {
+      setDataTable((dataRef.current = at.table ?? null));
+      setDataSource((sourceRef.current = at.source ?? null));
+    }
+    if (at.mode === "timeline") {
+      timelineNodeRef.current = at.timelineNode ?? null;
+      setTimelineFilter({ node: at.timelineNode ?? null, stage: null });
+    }
+    if (at.view) setViewOpen((o) => ({ ...at.view!, seq: (o?.seq ?? 1) + 1 }));
+    if (at.mode === "graph") {
+      setLayoutPicked(at.layout ?? "canvas");
+      if (at.node) {
+        setSelected(at.node);
+        setBring(at.node);
+      }
+    }
+    setModeState(at.mode);
+  }, []);
   const [treePath, setTreePath] = useState<string | null>(null);
   const [rev, setRev] = useState<CodeRevision | null>(null);
   // The tag open in the main area's history, in place of a revision.
@@ -251,15 +308,32 @@ export function Workbench() {
   const [env, setEnv] = useState<EnvState | null>(null);
   const refreshEnv = useCallback(() => api.env().then(setEnv).catch(() => {}), []);
   useEffect(() => {
-    if (envOf(location.hash)) goTo({ page: "graph" });
-    const onHash = () => {
+    if (envOf(location.hash)) goTo({ page: "graph" }, true);
+    // An address opened in the page as it is: Back and Forward, a link to a part of it, one typed over it.
+    const onAddress = () => {
+      if (location.href === leftAt) return;
       const e = envOf(location.hash);
-      if (!e) return;
-      setEnvOpen(e);
-      goTo({ page: "graph" });
+      if (e) {
+        // A dialog over the page, which stays where it was.
+        setEnvOpen(e);
+        history.replaceState(null, "", leftAt);
+        return;
+      }
+      leftAt = location.href;
+      openAt(landing(parse(location.hash)));
     };
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
+    window.addEventListener("popstate", onAddress);
+    window.addEventListener("hashchange", onAddress);
+    return () => {
+      window.removeEventListener("popstate", onAddress);
+      window.removeEventListener("hashchange", onAddress);
+    };
+  }, [openAt]);
+  // The view shown is in the address, so a reload, a copied link and Back come to it: a view picked is a step, the one Views opened on isn't.
+  const viewShown = useCallback((v: string | null) => {
+    shownView.current = v;
+    const at = parse(location.hash);
+    if (v && at.page === "views" && at.view !== v) goTo({ page: "views", view: v }, true);
   }, []);
   // Nodes to re-run once the packages installed for them are ready.
   const [rerun, setRerun] = useState<string[]>([]);
@@ -299,7 +373,7 @@ export function Workbench() {
     api.config().then(setCfg);
     api.backfillStatus().then(setBackfill).catch(() => {});
     // With this tab's session id, the stream being open is the tab being here (exuvia/presence.py).
-    const es = new EventSource(apiUrl(`/api/events?session=${encodeURIComponent(SESSION_ID)}`));
+    const es = openEvents(apiUrl(`/api/events?session=${encodeURIComponent(SESSION_ID)}`));
     es.onopen = () => setConn(true);
     es.onerror = () => setConn(false);
     es.onmessage = (m) => {
@@ -307,6 +381,12 @@ export function Workbench() {
       // The agent panel follows a turn running elsewhere on this stream, not one of its own (pageEvents.ts).
       publishPageEvent(e);
       if (e.type === "graph" || e.type === "run" || e.type === "timeline" || e.type === "hello") refreshSoon();
+      if (e.type === "run_progress" && typeof e.run_id === "string" && e.progress) {
+        setRunProgress((p) => applyProgressEvent(p, e.run_id, e.progress));
+      }
+      if (e.type === "run" && e.run) {
+        setRunProgress((p) => applyRunLifecycle(p, e.run));
+      }
       if (e.type === "timeline" && e.node) setPosted((p) => ({ ...p, [e.node]: { n: (p[e.node]?.n ?? 0) + 1, run: e.run_id ?? null } }));
       if (e.type === "log") setLogs((l) => ({ ...l, [e.run_id]: (l[e.run_id] ?? "") + e.text }));
       if (e.type === "packages" || e.type === "hello") refreshPkgs();
@@ -321,6 +401,7 @@ export function Workbench() {
         );
       }
       if (e.type === "hello") {
+        setRunProgress({});
         setHello((n) => n + 1);
         if (e.presence) setPresent(othersOf(e.presence));
       }
@@ -364,7 +445,20 @@ export function Workbench() {
     setRerun((r) => (r.includes(node) ? r : [...r, node]));
   };
 
-  const nodes = useMemo(() => project?.nodes ?? [], [project]);
+  const nodes = useMemo(() => {
+    const raw = project?.nodes ?? [];
+    if (!raw.length) return raw;
+    let changed = false;
+    const next = raw.map((n) => {
+      if (n.state !== "running") return n;
+      const p = resolveNodeProgress(n, runProgress);
+      if (p === (n.progress ?? null)) return n;
+      changed = true;
+      return { ...n, progress: p };
+    });
+    return changed ? next : raw;
+  }, [project, runProgress]);
+  const liveProject = useMemo(() => (project && nodes !== project.nodes ? { ...project, nodes } : project), [project, nodes]);
   const layoutKey = project ? movedFrom(`exuvia-graph-layout:${project.id}`, `exuvia-graph-layout:${project.name}`) : null;
   const [layoutKept, setLayoutKept] = usePersisted<Layout | null>(layoutKey, null, layouts);
   const layout: Layout = layoutPicked ?? layoutKept ?? "canvas";
@@ -372,14 +466,16 @@ export function Workbench() {
     (l: Layout) => {
       setLayoutPicked(l);
       setLayoutKept(l);
+      // One step, from the canvas to the notebook or back; the cell then picked is the effect's below.
+      goTo(l === "notebook" ? { page: "notebook", node: null } : { page: "graph" });
     },
     [setLayoutKept],
   );
   // The notebook has an address, with the cell picked; the canvas keeps the plain one.
   useEffect(() => {
     if (mode !== "graph") return;
-    if (layout === "notebook") goTo({ page: "notebook", node: selected });
-    else if (parse(location.hash).page === "notebook") goTo({ page: "graph" });
+    if (layout === "notebook") goTo({ page: "notebook", node: selected }, true);
+    else if (parse(location.hash).page === "notebook") goTo({ page: "graph" }, true);
   }, [mode, layout, selected]);
   const agentBusy = useAgentBusy(agentWork);
   useEffect(() => {
@@ -405,6 +501,7 @@ export function Workbench() {
     [nodes, project],
   );
   useEffect(() => {
+    if (project) holdNodeDrafts(new Set(nodes.map((n) => n.name)));
     if (selected && project && !nodes.some((n) => n.name === selected)) setSelected(null);
   }, [nodes, project, selected]);
 
@@ -417,7 +514,7 @@ export function Workbench() {
   }, [nodes]);
   const staleCount = (counts.stale ?? 0) + (counts.new ?? 0) + (counts.failed ?? 0);
   // What waits for an editor in the Settings tab: the agent's requests for packages and secrets, a failed install.
-  const asked = canEdit ? (pkgs?.requests.length ?? 0) + (env?.requests.length ?? 0) : 0;
+  const asked = canEdit ? (pkgs?.requests.length ?? 0) + (env?.requests.length ?? 0) + (env?.changes?.length ?? 0) : 0;
   const pkgsFailed = canEdit && pkgs?.status === "failed";
   const settingsWaiting = asked ? `${asked} ${asked === 1 ? "request waits" : "requests wait"} for you` : pkgsFailed ? "packages failed to install" : undefined;
 
@@ -440,10 +537,11 @@ export function Workbench() {
     if (ref.kind === "node") {
       setMode("graph");
       setSelected(ref.node);
+      setBring(ref.node);
       setShowCode((n) => n + 1);
       setInspectorKept("open");
     } else if (ref.kind === "view") {
-      setMode("views");
+      setMode("views", ref.view);
       setViewOpen((o) => ({ view: ref.view, file: ref.file, seq: (o?.seq ?? 1) + 1 }));
     } else if (ref.kind === "doc") setMode("doc", ref.path);
     else setMode("helper", ref.path);
@@ -551,6 +649,7 @@ export function Workbench() {
   const openNode = (name: string) => {
     setMode("graph");
     setSelected(name);
+    setBring(name);
     setInspectorKept("open");
   };
   /** A node's code, to change it: the node in the inspector, on its Code tab. */
@@ -562,7 +661,7 @@ export function Workbench() {
   /** A view picked on the canvas: rendered in Views mode. */
   const openView = useCallback(
     (name: string) => {
-      setMode("views");
+      setMode("views", name);
       setViewOpen((o) => ({ view: name, seq: (o?.seq ?? 1) + 1 }));
     },
     [setMode],
@@ -617,7 +716,13 @@ export function Workbench() {
     loadHubListing();
   }, [menuOpen, loadHubListing]);
   // This project as the hub lists it: its group, and whether this person owns it.
-  const hubProject = (HUB_PROJECT && hubListing?.projects.find((p) => p.id === HUB_PROJECT)) || null;
+  // An admin here with their admin access owns it, whatever their own listing says (which may not have it).
+  const asAdmin = acc?.admin === "on";
+  const listed = (HUB_PROJECT && hubListing?.projects.find((p) => p.id === HUB_PROJECT)) || null;
+  const hubProject: HubProject | null =
+    asAdmin && HUB_PROJECT && project
+      ? { id: HUB_PROJECT, name: project.name, nodes: nodes.length, loaded: true, group: acc.group ?? null, ...listed, access: "owner" }
+      : listed;
   const owner = !!hubProject && (!hubListing?.sharing || hubProject.access === "owner");
   const editsGroup = (gid: string) => (hubListing?.groups ?? []).some((g) => g.id === gid && g.access !== "viewer");
   // Its owner adds it to a group they edit; a group's editor takes it out (as on the hub's list, Hub.tsx).
@@ -689,11 +794,12 @@ export function Workbench() {
         : { id: "side-open", label: "Show the side panel", group: "Actions", icon: <IconLayers />, run: () => setAgentOpen(true) },
     );
     if (nodes.length) {
-      add(!(mode === "graph" && layout === "canvas") && { id: "go:canvas", label: "Graph as a canvas", group: "Go to", icon: <IconGraph />, keywords: ["graph"], run: () => { setMode("graph"); setLayout("canvas"); } });
-      add(!(mode === "graph" && layout === "notebook") && { id: "go:notebook", label: "Graph as a notebook", group: "Go to", icon: <IconNotebook />, keywords: ["graph"], run: () => { setMode("graph"); setLayout("notebook"); } });
+      add(!(mode === "graph" && layout === "canvas") && { id: "go:canvas", label: "Graph as a canvas", group: "Go to", icon: <IconGraph />, keywords: ["graph"], run: () => { setLayout("canvas"); setMode("graph"); } });
+      add(!(mode === "graph" && layout === "notebook") && { id: "go:notebook", label: "Graph as a notebook", group: "Go to", icon: <IconNotebook />, keywords: ["graph"], run: () => { setLayout("notebook"); setMode("graph"); } });
     } else add(mode !== "graph" && { id: "go:graph", label: "Graph", group: "Go to", icon: <IconGraph />, run: toGraph });
     add(mode !== "views" && { id: "go:views", label: "Views", group: "Go to", icon: <IconWindow />, run: () => setMode("views") });
     add(mode !== "data" && { id: "go:data", label: "Data", group: "Go to", icon: <IconLayers />, keywords: ["tables", "query", "sql", "outputs"], run: () => setMode("data") });
+    add(!(mode === "data" && dataSource !== null) && { id: "go:sources", label: "Data sources", group: "Go to", icon: <IconLayers />, keywords: ["catalog", "public", "s3", "bigquery", "huggingface", "iceberg", "oauth", "integrations", "connect"], run: () => openSource("") });
     add(mode !== "doc" && { id: "go:docs", label: "Docs", group: "Go to", icon: <IconDoc />, keywords: ["documents", "readme"], run: () => setMode("doc") });
     add(mode !== "timeline" && { id: "go:timeline", label: "Timeline", group: "Go to", icon: <IconPost />, keywords: ["posts", "feed", "news", "exuvia.post"], run: () => openTimeline() });
     add(mode !== "history" && { id: "go:history", label: "Code history", group: "Go to", icon: <IconClock />, keywords: ["versions", "revisions", "restore"], run: () => { setTag(null); setRev(null); setMode("history"); } });
@@ -792,8 +898,13 @@ export function Workbench() {
       <div {...stylex.props(styles.body)}>
         {/* On a hub, its left nav: home, admin and the other projects (HubNav.tsx). */}
         {HUB_PROJECT && !embed && <HubNav place={{ page: "project", id: HUB_PROJECT }} listing={hubListing} onChanged={loadHubListing} />}
-        <div {...stylex.props(styles.content, !canEdit && styles.contentBanner)}>
-          {!canEdit && <ViewOnlyBanner />}
+        <div {...stylex.props(styles.content, (!canEdit || asAdmin) && styles.contentBanner)}>
+          {(!canEdit || asAdmin) && (
+            <div>
+              <AdminBanner />
+              {!canEdit && <ViewOnlyBanner />}
+            </div>
+          )}
 
           <div ref={workspaceRef} {...stylex.props(styles.workspace, !agentOpen && styles.workspaceRail, agentOpen && !sheet && sized.side(side.size))}>
             <div {...stylex.props(styles.main)}>
@@ -877,9 +988,14 @@ export function Workbench() {
                     project={project}
                     dark={dark}
                     table={dataTable}
+                    source={dataSource}
+                    envRefreshKey={env}
                     canEdit={canEdit}
                     canPrompt={aiOn}
                     onTable={(t) => setMode("data", t)}
+                    onSource={openSource}
+                    onEnvironment={(name) => setEnvOpen(name ? { name } : {})}
+                    onEnvChanged={() => void refreshEnv()}
                     onOpenNode={openNode}
                     onNodeMade={(name) => void refresh().then(() => openNode(name))}
                   />
@@ -942,16 +1058,16 @@ export function Workbench() {
                 </Suspense>
               ) : mode === "views" ? (
                 <Suspense fallback={<div {...stylex.props(styles.wide)} />}>
-                  <Views project={project} nodes={nodes} dark={dark} open={viewOpen} onOpenNode={openNode} onShown={onShown} />
+                  <Views project={project} nodes={nodes} dark={dark} open={viewOpen} onOpenNode={openNode} onShown={viewShown} onPick={(view) => goTo({ page: "views", view })} />
                 </Suspense>
               ) : (
                 <div {...stylex.props(styles.graph, !agentOpen && styles.graphRail, layout === "notebook" && styles.graphNotebook, !inspectorOpen && styles.graphFolded)}>
                   <div {...stylex.props(styles.canvas)}>
                     {layout === "notebook" ? (
                       <Suspense fallback={null}>
-                        {project && (
+                        {liveProject && (
                           <Notebook
-                            project={project}
+                            project={liveProject}
                             selected={selected}
                             flash={flash}
                             dark={dark}
@@ -965,7 +1081,7 @@ export function Workbench() {
                       </Suspense>
                     ) : (
                       <ReactFlowProvider>
-                        {project && <Canvas project={project} selected={selected} flash={flash} dark={dark} onSelect={setSelected} onOpenView={openView} onOpenPosts={(node) => openTimeline({ node, stage: null })} />}
+                        {liveProject && <Canvas project={liveProject} selected={selected} flash={flash} dark={dark} onSelect={setSelected} bring={bring === selected ? bring : null} onCame={came} onOpenView={openView} onOpenPosts={(node) => openTimeline({ node, stage: null })} />}
                       </ReactFlowProvider>
                     )}
                     {/* Only over a canvas with nothing on it: a view's card would sit under the text. */}
@@ -1017,6 +1133,7 @@ export function Workbench() {
                         node={sel}
                         nodes={nodes}
                         logs={logs}
+                        runProgress={runProgress}
                         posted={posted[sel.name]}
                         dark={dark}
                         aiEnabled={aiOn}
@@ -1080,6 +1197,7 @@ export function Workbench() {
                       nodes={nodes}
                       onPackages={() => setPkgOpen(true)}
                       onEnvironment={(name) => setEnvOpen(name ? { name } : {})}
+                      onSources={(id) => openSource(id ?? "")}
                       onSchedule={() => openPage("schedule")}
                       onStorage={() => openPage("storage")}
                     />
@@ -1138,7 +1256,7 @@ export function Workbench() {
             }}
           />
         )}
-        {deleting && hubProject && <DeleteDialog project={hubProject} onClose={() => setDeleting(false)} onDeleted={() => location.assign("/")} />}
+        {deleting && hubProject && <DeleteDialog project={hubProject} onClose={() => setDeleting(false)} onDeleted={() => location.assign(asAdmin ? adminProjects() : "/")} />}
         {forking && HUB_PROJECT && <ForkDialog project={HUB_PROJECT} name={project?.name ?? HUB_PROJECT} onClose={() => setForking(false)} />}
         {pkgOpen && <PackagesDialog state={pkgs} onChange={setPkgs} onClose={() => setPkgOpen(false)} />}
         {envOpen && (
@@ -1154,8 +1272,8 @@ export function Workbench() {
             <ViewTasks project={project} dark={dark} tasks={viewTasks} onDone={(id) => setViewTasks((q) => q.filter((t) => t.id !== id))} />
           </Suspense>
         )}
-        {/* Each new version of a view is rendered out of sight once, so its errors reach the agent (ViewCheck.tsx). */}
-        {canEdit && project?.views.some((v) => !v.browser && !v.parse_error && v.state !== "error") && (
+        {/* Each new version of a view is rendered out of sight once, so its errors reach the agent (ViewCheck.tsx): not in a published workbench, which has none. */}
+        {canEdit && !SNAPSHOT && project?.views.some((v) => !v.browser && !v.parse_error && v.state !== "error") && (
           <Suspense fallback={null}>
             <ViewCheck project={project} dark={dark} />
           </Suspense>
@@ -1164,6 +1282,10 @@ export function Workbench() {
           <NewNodeDialog
             nodes={nodes}
             initialDeps={selected ? [selected] : []}
+            onBrowseSources={() => {
+              setNewOpen(false);
+              openSource("");
+            }}
             onClose={() => setNewOpen(false)}
             onCreated={(name) => {
               setNewOpen(false);

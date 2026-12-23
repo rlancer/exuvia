@@ -1,0 +1,59 @@
+---
+import { url } from "../lib/paths";
+const steps = [
+  ["Your repo", "Python, SQL and React files. Edit them yourself or with your coding agent."],
+  ["GitHub Actions", "Runs the pipeline on a cron and builds the app from the fresh data."],
+  ["Cloudflare", "Serves the finished app worldwide. No backend and no bandwidth bill."],
+];
+---
+<section class="free" id="free">
+  <div class="wrap">
+    <div class="price" data-figure='"$0"' aria-hidden="true"></div>
+    <h2>Public apps for $0. No server at all.</h2>
+    <p>
+      When everyone may see an app, it doesn’t need the hub. Push the project to GitHub and it refreshes itself, within
+      the free tiers of two services you may already use. This site and all four public apps on it run this way.
+    </p>
+    <ol>
+      {steps.map(([name, body]) => <li><h3>{name}</h3><p>{body}</p></li>)}
+    </ol>
+    <div class="actions">
+      <a class="btn btn-primary" href={url("/docs/deploy-free/")}>Deploy for $0</a>
+      <a class="btn btn-quiet" href={url("/examples/")}>See the projects behind the four apps →</a>
+    </div>
+    <p class="hub">
+      Need sign-in, sharing or every earlier run kept? <a href={url("/docs/deploying/")}>Run the same project on a hub</a>.
+    </p>
+  </div>
+</section>
+<style>
+  .free { padding: clamp(5rem, 10vw, 9rem) 0; }
+  .wrap { position: relative; }
+  .price { position: absolute; top: -5rem; right: 0; width: 42%; height: 22rem; }
+  h2 { font-size: var(--step-3); max-width: 13em; }
+  p { max-width: 44rem; margin-top: 1.1rem; color: var(--soft); }
+  .wrap > p:not(.hub) { max-width: 38rem; font-size: var(--step-1); line-height: 1.4; }
+  /* The hero's shelf again. What happens on it runs along the line. */
+  ol { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.8rem; margin: clamp(3rem, 6vw, 5rem) 0 2.8rem; padding: 0; list-style: none; }
+  li { position: relative; padding-top: 1.6rem; }
+  li::before { content: ""; position: absolute; top: 0; left: 0; right: -1.8rem; height: 2px; background: var(--shelf); }
+  li:last-child::before { right: 0; }
+  li::after { content: ""; position: absolute; top: -.3rem; left: 0; width: .75rem; height: .75rem; border-radius: 50%; background: var(--accent-hover); box-shadow: 0 0 1rem .2rem rgb(111 155 255 / .55); }
+  ol::after { content: ""; position: absolute; z-index: 1; top: 0; left: 0; width: 100%; height: 2px; background: linear-gradient(90deg, transparent, #fff) 0 0 / 7rem 2px no-repeat; animation: along 5s linear infinite; }
+  @keyframes along { from { background-position: -7rem 0; } to { background-position: calc(100% + 7rem) 0; } }
+  h3 { font-size: var(--step-1); }
+  li p { margin-top: .5rem; color: var(--muted); }
+  .actions { display: flex; flex-wrap: wrap; gap: .9rem; }
+  .hub a { color: var(--accent-hover); }
+  @media (max-width: 900px) {
+    .price { position: static; width: 100%; height: min(48vw, 15rem); margin-bottom: 2.5rem; }
+    /* Down the page instead of along it. */
+    ol { grid-template-columns: minmax(0, 1fr); gap: 0; }
+    li { padding: 0 0 2rem 2rem; }
+    li::before, li:last-child::before { inset: .7rem auto -.7rem .3rem; width: 2px; height: auto; }
+    li:last-child { padding-bottom: 0; }
+    li:last-child::before, ol::after { content: none; }
+    li::after { top: .55rem; }
+  }
+  @media (prefers-reduced-motion: reduce) { ol::after { content: none; } }
+</style>

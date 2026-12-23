@@ -50,7 +50,11 @@ class Identity:
     ``link`` is the hub project a share link on this request opens
     (sharing.py): read-only access to that one project, signed in or not. A
     request let in by a link alone is an Identity with method ``link`` and no
-    user, so it is never mistaken for the operator (nobody signed in)."""
+    user, so it is never mistaken for the operator (nobody signed in).
+
+    ``acting`` is where an admin uses their admin access on this request:
+    project ids, or ``EVERYWHERE``. An admin has only their own role on every
+    other project (sharing.py)."""
 
     user: str | None
     email: str | None
@@ -58,13 +62,49 @@ class Identity:
     uid: str | None = None
     role: str | None = None
     link: str | None = None
+    acting: tuple[str, ...] = ()
 
     @property
     def id(self) -> str:
         return self.user or self.email or ""
 
+    def acts_on(self, project: str) -> bool:
+        """Whether this request uses the person's admin access on ``project``."""
+        return self.role == "admin" and (project in self.acting or EVERYWHERE in self.acting)
+
+    @property
+    def acts_everywhere(self) -> bool:
+        return self.role == "admin" and EVERYWHERE in self.acting
+
     def as_dict(self) -> dict[str, Any]:
-        return {**asdict(self), "id": self.id}
+        out = {**asdict(self), "id": self.id}
+        del out["acting"]
+        return out
+
+
+# An admin's own access is what they see and can do until they ask for more:
+# the admin page sends the header with every request (``*``), opening a
+# project from it adds the project to the cookie (server.py, ``?admin=1``),
+# and scripts and MCP clients send the header themselves.
+ADMIN_HEADER = "x-exuvia-admin"
+ADMIN_COOKIE = "exuvia_admin"
+ADMIN_COOKIE_SECONDS = 12 * 3600
+ADMIN_COOKIE_MAX = 30
+EVERYWHERE = "*"
+
+
+def admin_cookie_projects(value: str | None) -> tuple[str, ...]:
+    """The projects in the admin cookie, never ``EVERYWHERE``: a page that
+    lists projects shows an admin their own."""
+    return tuple(p for p in (value or "").split(".") if p and p != EVERYWHERE)[:ADMIN_COOKIE_MAX]
+
+
+def acting_on(role: str | None, header: str | None, cookie: str | None) -> tuple[str, ...]:
+    """Where a request uses admin access (Identity.acting); nowhere for anyone but an admin."""
+    if role != "admin":
+        return ()
+    asked = tuple(p.strip() for p in (header or "").split(",") if p.strip())
+    return tuple(dict.fromkeys((*asked, *admin_cookie_projects(cookie))))
 
 
 _Network = ipaddress.IPv4Network | ipaddress.IPv6Network

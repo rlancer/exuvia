@@ -1,0 +1,40 @@
+---
+import Explore from "../layouts/Explore.astro";
+import { GITHUB, PYPI } from "../lib/project";
+import { url } from "../lib/paths";
+
+const changes = [
+  [722, "The agent looks at your data first", "Before it writes a node on a CSV, Parquet or JSON file, the agent sees the file's columns, the values in each and any value spelled several ways, so its filters match what is there.", "agent"],
+  [714, "An agent that reads what it needs", "The built-in agent loads tools and guidance as a task calls for them, builds better dashboards, and shows the tokens a chat has used. exuvia setup --cli sets a coding agent up with no MCP server.", "agent"],
+  [703, "Admins see their own projects", "A hub admin's Home and projects are now their own. Every other project and group is in Admin → Projects, with search and sort.", "hub"],
+  [697, "The whole workbench, read-only, with no server", "Publish a project's workbench as static files with exuvia publish-workbench, so anyone can look behind an app.", "publish-views"],
+  [692, "Connect an agent, step by step", "Pick your coding agent in the Connect dialog and follow its own steps. uv is asked for only where it is needed.", "mcp"],
+  [664, "A live app for $0 in one command", "exuvia setup cloudflare writes the GitHub Actions workflow and the Cloudflare config, and --publish takes a local project live.", "deploy-free"],
+  [651, "Views as static sites", "Build a view into static files with exuvia publish-view, and host it with no Python server.", "publish-views"],
+  [624, "Data sources, live catalog browsing and view nodes", "Browse Public S3, Hugging Face, BigQuery, Iceberg REST and OAuth accounts in Data, and bypass storage on big tables with -- store: view.", "data-sources"],
+  [617, "New video walkthroughs", "See how to fork a project, write project documentation and post findings to the timeline.", "videos"],
+  [612, "Host controls for team hubs", "Customize profile links and choose which plugins are available on a hosted hub.", "deploying"],
+  [610, "Installable integrations", "Install a provider from a manifest or connect a Moomoo account with the bundled read-only plugin.", "deploying"],
+  [608, "Approve environment changes", "Review a plain variable change proposed by the agent before it is applied.", "agent"],
+  [606, "Claude Code in the cloud", "Choose a local or cloud session in the Connect dialog.", "mcp"],
+] as const;
+---
+<Explore figure="molt" title="Changelog" section="Resources" description="Selected changes to exuvia. Follow the full history on GitHub or check PyPI for published packages.">
+  <div class="wrap">
+    {changes.map(([pr, name, text, doc]) => (
+      <article>
+        <a class="mono" href={`${GITHUB}/pull/${pr}`}>#{pr}</a>
+        <div><h2>{name}</h2><p>{text} <a href={url(`/docs/${doc}/`)}>Read the docs →</a></p></div>
+      </article>
+    ))}
+    <a class="btn btn-primary" href={`${GITHUB}/commits/main/`}>All changes on GitHub</a>
+    <a class="btn btn-quiet" href={`${PYPI}#history`}>Release history →</a>
+  </div>
+</Explore>
+<style>
+  .wrap { padding-block: 2rem; }
+  article { display: flex; gap: 2rem; margin-bottom: 2rem; padding-bottom: 2rem; border-bottom: var(--border); }
+  h2 { font-size: var(--step-2); }
+  p { color: var(--muted); margin-top: .6rem; }
+  article a { color: var(--accent-hover); }
+</style>

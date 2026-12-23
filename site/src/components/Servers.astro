@@ -1,0 +1,382 @@
+---
+// The home page's centre: one server as a company's apps pile up on it, and the
+// same server with the same apps on a hub. Each plays its five scenes by itself
+// once it is on the screen (src/lib/servers.ts), and lets go when the reader
+// takes over: a scene can be picked, an app can be added to the first server
+// and opened on the second.
+//
+// Memory is drawn to scale, a dot for every 16 MB, and the numbers are measured
+// (tools/firm.py writes firm.json). The company, its orders, its people and
+// where they keep their code are made up, and the page says so.
+import firm from "../assets/firm.json";
+import { url } from "../lib/paths";
+import { GITHUB } from "../lib/project";
+import { COLUMNS, DOT_MB, FIT, SERVER_GB, dots, gb } from "../lib/servers";
+
+const { service, hub } = firm;
+const million = `${firm.rows / 1e6} million`;
+const apps = hub.apps;
+const [first] = apps;
+const most = Math.max(...apps.map((a) => a.rows));
+const slowest = Math.max(...apps.map((a) => a.open_s));
+
+const before = [
+  {
+    title: "It loads everything",
+    body: `Opening the app reads all ${million} orders from the database, to draw ${first.rows} bars. That took ${Math.round(service.read_s)} seconds.`,
+  },
+  {
+    title: "So it keeps a copy",
+    body: `Now the data is loaded once and held in memory, all ${gb(service.table_mb)} GB of it. The next app needs the same table, and holds its own.`,
+  },
+  {
+    title: "Each one is a service",
+    body: "Every app has a Docker image and runs all day, used or not. When one more doesn’t fit, the system kills another to make room.",
+  },
+  {
+    title: "Somebody new joins",
+    body: "Who may open what was written into each app, in its own way. One new colleague is a change to every one of them.",
+  },
+  {
+    title: "Where is the code?",
+    body: "The people who wrote the apps aren’t developers. Either you teach each of them git, or the code stays on their laptops.",
+  },
+];
+const after = [
+  {
+    title: "It opens with its answer",
+    body: `The data was read ahead of time, on a schedule. An app asks for what it shows in SQL and gets ${first.rows} rows, or ${most}, not ${million}.`,
+    link: ["How views get data", "/docs/views/"],
+  },
+  {
+    title: "Data waits on disk",
+    body: "Every output is a Parquet file, on your disk or in your bucket. Twelve apps no longer keep twelve copies in memory.",
+    link: ["Where outputs live", "/docs/storage/"],
+  },
+  {
+    title: "One service runs them all",
+    body: "An app has no Docker image, no build step and no backend. The code that prepares its data runs in its own process, then exits.",
+    link: ["How a run works", "/docs/execution-model/"],
+  },
+  {
+    title: "Shared like a document",
+    body: "People sign in with the account they have at work. Add someone to a group and they can open all of its apps.",
+    link: ["Sharing and groups", "/docs/hub/#sharing-projects"],
+  },
+  {
+    title: "Every save is kept",
+    body: "With who made it, what changed and a way back. Nobody has to learn git, and the hub can copy it all to a git repository of yours.",
+    link: ["History and git", "/docs/execution-model/#the-history-in-git-exuvia-mirror-for-code-backups"],
+  },
+];
+
+/** What each app's box says of who may open it, and of where its code is. Made up. */
+const doors = ["a users.txt", "a shared password", "a list in the code", "a config file", "no sign-in", "ask Grace", "a users.txt", "a table somewhere", "the office network", "a config file", "a shared password", "a list in the code"];
+const homes = ["a laptop", "sales_final_v3.py", "a shared drive", "git, never pushed", "an email from May", "a zip file", "a laptop", "app_NEW_2.py", "git, in conflict", "a shared drive", "a notebook", "a laptop"];
+/** Who saved each app on the hub last. Made up too. */
+const savers = ["Ada", "Linus", "Grace"];
+
+const each = dots(service.table_mb);
+const rows = Math.ceil(each / COLUMNS);
+const room = dots(SERVER_GB * 1024 - service.table_mb * FIT);
+const used = dots(Math.max(...hub.held_mb));
+const shape = (answer: number[]) => {
+  const low = Math.min(...answer) > 0.55 ? Math.min(...answer) - 0.12 : 0;
+  return answer.map((v) => Math.max(6, ((v - low) / (1 - low)) * 100).toFixed(0));
+};
+/** A grid of dots with `lit` of them lit: whole rows, and the start of one more. */
+const grid = (lit: number, columns: number) => `--full:${Math.floor(lit / columns)};--rest:${lit % columns}`;
+---
+
+<section class="wrap before" id="before">
+  <header>
+    <h2>The first app was easy</h2>
+    <p>
+      An analyst builds something useful, and soon every team wants one. This is one server with {SERVER_GB} GB of memory
+      as their apps move in. The company is made up. The memory and the times were measured.
+    </p>
+    <p class="origin">exuvia comes from someone who has worked across finance and tech, and has lived this.</p>
+  </header>
+
+  <div class="scene" data-servers="before" data-facts={JSON.stringify({ doors, homes })}>
+    <div class="server" role="group" aria-label={`A server with ${SERVER_GB} GB of memory and an app in every part of it`}>
+      <div class="bar">
+        <strong class="mono">A service per app</strong>
+        <span class="gauge"><span data-memory>Memory: {gb(service.table_mb * FIT)} of {SERVER_GB} GB</span><i style={`--part:${(service.table_mb * FIT) / 1024 / SERVER_GB}`} data-gauge></i></span>
+        <span class="tools">
+          <button type="button" data-pause hidden>Pause</button>
+          <button type="button" class="act" data-add hidden>Add an app</button>
+        </span>
+      </div>
+      <ul class="boxes" aria-hidden="true">
+        {
+          Array.from({ length: FIT }, (_, i) => (
+            <li data-box data-on>
+              <b data-name>{apps[i].name}</b>
+              <span class="dots" style={`--columns:${COLUMNS};--rows:${rows};${grid(each, COLUMNS)}`} data-dots></span>
+              <small data-foot>holds {gb(service.table_mb)} GB</small>
+            </li>
+          ))
+        }
+        <li class="room" data-room>
+          <b data-name>What is left</b>
+          <span class="dots" style={`--columns:${COLUMNS};--rows:${rows};${grid(room, COLUMNS)}`}></span>
+          <small data-foot>{gb(SERVER_GB * 1024 - service.table_mb * FIT)} GB, not enough</small>
+        </li>
+      </ul>
+      <div class="outside" aria-hidden="true">
+        <span>Doesn’t fit</span>
+        <ul data-outside><li>{apps[FIT].name}</li></ul>
+      </div>
+      <p class="log" data-log>{FIT} apps, and {FIT} copies of the same orders. There is no room for {apps[FIT].name}.</p>
+      <p class="sr-only" role="status" data-said></p>
+    </div>
+    <ol class="beats">
+      {
+        before.map(({ title, body }) => (
+          <li data-beat>
+            <h3><button type="button" aria-pressed="false">{title}</button></h3>
+            <p>{body}</p>
+          </li>
+        ))
+      }
+    </ol>
+  </div>
+</section>
+
+<section class="wrap after" id="hub">
+  <header>
+    <h2>The same {apps.length} apps on one hub</h2>
+    <p>
+      exuvia gets the data ready ahead of time, keeps it on disk and serves every app itself. This is the same server,
+      with the same orders and the same questions.
+    </p>
+  </header>
+
+  <div class="scene" data-servers="after" data-facts={JSON.stringify({ savers })}>
+    <div class="server lit" role="group" aria-label={`The same server, with ${apps.length} apps on one hub`}>
+      <div class="bar">
+        <strong class="mono">One hub</strong>
+        <span class="gauge"><span data-memory>Memory: {gb(Math.max(...hub.held_mb))} of {SERVER_GB} GB</span><i style={`--part:${Math.max(...hub.held_mb) / 1024 / SERVER_GB}`} data-gauge></i></span>
+        <span class="tools"><button type="button" data-pause hidden>Pause</button></span>
+      </div>
+      <ul class="tiles">
+        {
+          apps.map((app) => (
+            <li>
+              <button type="button" data-tile data-on aria-label={`Open ${app.name}`}>
+                <b>{app.name}</b>
+                <span class="chart" aria-hidden="true">{shape(app.answer).map((h) => <i style={`height:${h}%`} />)}</span>
+                <small data-foot>{app.rows} rows, {app.open_s.toFixed(2)} s</small>
+              </button>
+            </li>
+          ))
+        }
+      </ul>
+      <div class="memory" aria-hidden="true">
+        <span class="dots wide" style={`--lit:${used}`} data-used>
+          {Array.from({ length: used }, () => <i />)}
+        </span>
+        <span class="free"><b>Memory</b><span data-free>{gb(SERVER_GB * 1024 - Math.max(...hub.held_mb))} GB free</span></span>
+      </div>
+      <div class="disk" aria-hidden="true">
+        <span><b>Disk</b> or your bucket</span>
+        <ul>{apps.map(() => <li />)}</ul>
+        <span class="files">{apps.length} Parquet tables, one for each app</span>
+      </div>
+      <p class="log" data-log>All {apps.length} apps have been opened. The hub never held more than {gb(hub.peak_mb)} GB.</p>
+      <p class="sr-only" role="status" data-said></p>
+    </div>
+    <ol class="beats">
+      {
+        after.map(({ title, body, link: [name, path] }) => (
+          <li data-beat>
+            <h3><button type="button" aria-pressed="false">{title}</button></h3>
+            <p>{body}</p>
+            <a href={url(path)}>{name}</a>
+          </li>
+        ))
+      }
+    </ol>
+  </div>
+
+  <div class="next">
+    <div>
+      <h3>Move one app and see</h3>
+      <p>The code that loads its data becomes a node, its page becomes a view, and its Dockerfile goes.</p>
+    </div>
+    <div class="actions">
+      <a class="btn btn-primary" href={url("/docs/deploying/")}>Set up a hub</a>
+      <a class="btn btn-quiet" href={url("/product/teams/#move")}>What moves where →</a>
+    </div>
+  </div>
+
+  <details class="how">
+    <summary>How this was measured</summary>
+    <p>
+      One table of {firm.rows.toLocaleString("en-US")} made-up orders with nine columns, on one machine with {firm.machine.split(",")[0]}.
+      A dot is {DOT_MB} MB.
+    </p>
+    <p>
+      The first server: one FastAPI app that reads the table from a Postgres on the same machine with pandas and keeps it.
+      Reading took {service.read_s} seconds, played here about five times as fast, and up to {gb(service.peak_mb)} GB of
+      memory on the way, more than this whole server has, which is not drawn. Drawn is the least a copy can take: the table alone, {gb(service.table_mb)} GB as pandas counts it.
+      The process that kept it went on holding {gb(service.held_mb)} GB. One app was measured; the others keep the same
+      table, so they are drawn the same.
+    </p>
+    <p>
+      The second: <code>exuvia hub</code> with {apps.length} projects, each with its own copy of the table as Parquet and one
+      SQL question about it. Opening each app once, one after another, took at most {slowest.toFixed(2)} seconds for its
+      answer, and every process of the hub together held {gb(hub.peak_mb)} GB at its peak. The scheduled runs that read the
+      data had finished before that; they need memory of their own while they last. Neither time counts the
+      browser drawing the page.
+    </p>
+    <p><a href={`${GITHUB}/blob/main/site/tools/firm.py`} rel="noopener">The script, to run it yourself →</a></p>
+  </details>
+</section>
+
+<script>
+  import { start } from "../lib/servers";
+  for (const scene of document.querySelectorAll<HTMLElement>("[data-servers]")) start(scene);
+</script>
+
+<style>
+  .before { padding-top: clamp(5rem, 10vw, 9rem); }
+  .after { padding-block: clamp(5rem, 10vw, 9rem) clamp(4rem, 8vw, 7rem); }
+  header { max-width: 50rem; }
+  h2 { font-size: var(--step-4); }
+  header p { max-width: 44rem; margin-top: 1.3rem; color: var(--soft); font-size: var(--step-1); line-height: 1.42; }
+  header .origin { margin-top: 0.9rem; color: var(--text); font-weight: 600; }
+
+  /* ---- a server ------------------------------------------------------------- */
+  .server {
+    --gap: 0.7rem;
+    transition: border-color 0.3s;
+    margin-top: clamp(2rem, 4vw, 3.2rem);
+    border: 1px solid var(--line-strong);
+    border-radius: 0.8rem;
+    background: rgb(5 7 13 / 0.82);
+    font-size: 1.05rem;
+    line-height: 1.4;
+  }
+  .lit { border-color: rgb(111 155 255 / 0.38); box-shadow: 0 1.2rem 5rem -1rem rgb(70 115 255 / 0.45); }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1.6rem; min-height: 3.6rem; padding: 0.6rem 1.1rem; border-bottom: var(--border); }
+  .bar strong { font-size: 1.15rem; letter-spacing: -0.04em; word-spacing: -0.2em; }
+  .gauge { display: flex; flex: 1; align-items: center; gap: 0.9rem; min-width: 0; color: var(--soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .gauge i { position: relative; flex: 1; max-width: 16rem; height: 0.4rem; overflow: hidden; border-radius: 1rem; background: var(--panel-2); }
+  .gauge i::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--accent-hover); transform: scaleX(var(--part)); transform-origin: 0 0; transition: transform 0.25s; }
+  .tools { display: flex; gap: 0.6rem; }
+  .tools button { padding: 0.35rem 0.85rem; border: var(--border-strong); border-radius: 0.4rem; background: none; color: var(--soft); font-size: 1rem; font-weight: 600; cursor: pointer; }
+  .tools button:hover { border-color: var(--text); color: var(--text); }
+  .tools .act { border-color: var(--accent); color: var(--accent-hover); }
+  .log { min-height: 3.1rem; padding: 0.8rem 1.1rem; border-top: var(--border); color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  /* A dot is a piece of memory. Two layers: the whole rows that are lit, and the
+     part of one that follows; the ones that are not lit are under both. */
+  .dots { --light: radial-gradient(circle, #dbe6ff 0 17%, #8fb1ff 24% 27%, rgb(111 155 255 / 0.22) 34%, transparent 62%); --size: calc(100% / var(--columns)) calc(100% / var(--rows)); position: relative; display: block; aspect-ratio: var(--columns) / var(--rows); background: radial-gradient(circle, #1d2740 0 20%, transparent 27%) 0 0 / var(--size); }
+  .boxes .dots::before, .boxes .dots::after { content: ""; position: absolute; inset: 0; background: var(--light) 0 0 / var(--size); }
+  .boxes .dots::before { clip-path: inset(0 0 calc(100% - 100% * var(--full) / var(--rows)) 0); }
+  .boxes .dots::after { clip-path: inset(calc(100% * var(--full) / var(--rows)) calc(100% - 100% * var(--rest) / var(--columns)) calc(100% - 100% * (var(--full) + 1) / var(--rows)) 0); }
+
+  /* ---- a service per app ---------------------------------------------------- */
+  .boxes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gap); margin: 0; padding: var(--gap); list-style: none; }
+  .boxes li { display: flex; flex-direction: column; gap: 0.45rem; min-width: 0; padding: 0.65rem 0.8rem 0.6rem; border: 1px dashed transparent; border-radius: 0.5rem; transition: border-color 0.3s, background 0.3s; }
+  .boxes li > :is(b, small) { overflow: hidden; min-height: 1.4em; text-overflow: ellipsis; white-space: nowrap; }
+  .boxes li:not([data-on]) > :is(b, small) { visibility: hidden; }
+  .boxes li[data-on] { border: 1px solid #44557f; background: var(--panel); }
+  .boxes .room { color: var(--muted); }
+  .boxes li.room > :is(b, small) { visibility: visible; color: inherit; }
+  .room .dots { background: none; }
+  .room .dots::before, .room .dots::after { --light: radial-gradient(circle, #1d2740 0 20%, transparent 27%); }
+  .boxes small { color: var(--soft); font-size: 1rem; }
+  .boxes li[data-ask] { border-color: var(--accent); }
+  .boxes li[data-ask] small { color: var(--accent-hover); font-weight: 600; }
+  .server[data-oom] { border-color: #ef6b62; }
+  .server[data-oom] .gauge i::after { background: #ef6b62; }
+  .server[data-oom] .log { color: #ff9a92; }
+  .boxes li[data-hit] { border-color: #ef6b62; animation: hit 0.35s linear 2; }
+  @keyframes hit { 25% { transform: translateX(-0.35rem); } 75% { transform: translateX(0.35rem); } }
+  .outside { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 0.9rem; min-height: 3.2rem; padding: 0 1.1rem 0.7rem; color: var(--muted); }
+  .outside[data-none] { visibility: hidden; }
+  .outside ul { display: contents; list-style: none; }
+  .outside :global(li) { padding: 0.25rem 0.75rem; border: 1px dashed var(--faint); border-radius: 0.45rem; color: var(--text); font-weight: 600; }
+  /* The app's colour of a failed run, for what was killed. */
+  .outside :global(li[data-killed]) { border-color: #ef6b62; }
+  .outside :global(li[data-killed])::after { content: "killed"; margin-left: 0.6rem; color: #ef6b62; }
+
+  /* ---- one hub -------------------------------------------------------------- */
+  .tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--gap); margin: 0; padding: var(--gap); list-style: none; }
+  .tiles li { min-width: 0; }
+  .tiles button { display: flex; flex-direction: column; gap: 0.45rem; width: 100%; padding: 0.6rem 0.75rem; border: 1px solid var(--line); border-radius: 0.5rem; background: var(--panel); text-align: left; cursor: pointer; transition: border-color 0.2s, box-shadow 0.2s; }
+  .tiles button:hover { border-color: var(--accent); }
+  .tiles button[data-now] { border-color: var(--accent); box-shadow: 0 0 1.6rem -0.2rem rgb(111 155 255 / 0.55); }
+  .tiles :is(b, small) { overflow: hidden; width: 100%; min-height: 1.4em; text-overflow: ellipsis; white-space: nowrap; }
+  .tiles b { font-weight: 600; }
+  .tiles small { color: var(--soft); font-size: 1rem; }
+  .chart { display: flex; align-items: flex-end; gap: 2px; width: 100%; height: 3.4rem; border-bottom: 1px solid var(--line-strong); }
+  .chart i { flex: 1; border-radius: 1px 1px 0 0; background: var(--accent); transform-origin: 0 100%; transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1); }
+  .tiles button:not([data-on]) .chart i { transform: scaleY(0); }
+  .tiles button:not([data-on]) small { visibility: hidden; }
+  .memory { position: relative; padding: 0.4rem calc(var(--gap) + 0.4rem) 0.9rem; }
+  .wide { --columns: 64; --rows: 8; display: grid; grid-template-columns: repeat(var(--columns), 1fr); grid-auto-rows: calc(100% / var(--rows)); align-content: start; }
+  .wide i { background: var(--light) 0 0 / 100% 100%; transition: opacity 0.3s; }
+  .wide i[data-off] { opacity: 0; }
+  .free { position: absolute; top: 50%; left: 50%; padding: 0.5rem 1.2rem; border-radius: 0.5rem; background: #05070d; color: var(--soft); white-space: nowrap; transform: translate(-50%, -50%); font-variant-numeric: tabular-nums; }
+  .free b, .disk b { color: var(--text); }
+  .free b { margin-right: 0.5rem; }
+  .disk { display: flex; align-items: center; gap: 1.2rem; padding: 0.75rem 1.1rem; border-top: var(--border); color: var(--soft); transition: background 0.3s; }
+  .disk ul { display: flex; flex: 1; gap: 0.35rem; margin: 0; padding: 0; list-style: none; }
+  .disk li { flex: 1; height: 0.9rem; border: 1px solid #44557f; border-radius: 0.2rem; background: repeating-linear-gradient(90deg, rgb(111 155 255 / 0.5) 0 3px, transparent 3px 7px); }
+  .disk[data-now] { background: rgb(111 155 255 / 0.13); }
+
+  /* ---- the five scenes: the hero's shelf ------------------------------------- */
+  .beats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1.8rem; margin: 2.2rem 0 0; padding: 0; list-style: none; }
+  .beats li { position: relative; display: flex; flex-direction: column; align-items: flex-start; padding-top: 0.9rem; border-top: 2px solid var(--shelf); }
+  .beats li[data-on]::before { content: ""; position: absolute; top: -2px; left: 0; width: 100%; height: 2px; background: var(--accent-hover); transform: scaleX(var(--spent, 1)); transform-origin: 0 0; }
+  .beats h3 { font-size: 1.32rem; line-height: 1.2; }
+  .beats button { padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; text-align: left; cursor: pointer; }
+  .beats button::after { content: ""; position: absolute; inset: 0; }
+  .beats button:focus-visible { outline: none; }
+  .beats button:focus-visible::after { outline: 3px solid currentColor; outline-offset: 4px; }
+  .beats p { margin-block: 0.5rem 0.6rem; color: var(--muted); font-size: 1.12rem; line-height: 1.45; }
+  .beats li[data-on] p { color: var(--soft); }
+  .beats a { position: relative; margin-top: auto; color: var(--accent-hover); font-size: 1.1rem; font-weight: 600; }
+
+  .next { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1.5rem 3rem; margin-top: clamp(2.5rem, 5vw, 4rem); padding-top: 2rem; border-top: 2px solid var(--shelf); }
+  .next h3 { font-size: var(--step-2); }
+  .next p { max-width: 38rem; margin-top: 0.5rem; color: var(--soft); }
+  .actions { display: flex; flex-wrap: wrap; gap: 0.9rem; }
+  .how { margin-top: 2rem; color: var(--muted); font-size: 1.12rem; }
+  .how summary { width: fit-content; cursor: pointer; }
+  .how summary:hover { color: var(--text); }
+  .how p { max-width: 52rem; margin-top: 0.8rem; }
+  .how a { color: var(--accent-hover); }
+
+  @media (max-width: 1100px) {
+    .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    /* Down the page instead of along it. */
+    .beats { grid-template-columns: minmax(0, 1fr); gap: 0; }
+    .beats li { padding: 0 0 1.5rem 1.4rem; border-top: 0; border-left: 2px solid var(--shelf); }
+    .beats li:last-child { padding-bottom: 0; }
+    .beats li[data-on]::before { inset: 0 auto 0 -2px; width: 2px; height: 100%; transform: scaleY(var(--spent, 1)); }
+    .beats p { max-width: 40rem; margin-block: 0.3rem 0.35rem; }
+  }
+  @media (max-width: 700px) {
+    .server { --gap: 0.45rem; font-size: 1rem; }
+    .gauge { order: 3; flex-basis: 100%; }
+    .bar { column-gap: 0.8rem; padding-inline: 0.8rem; }
+    .tools { gap: 0.4rem; margin-left: auto; }
+    .tools button { padding-inline: 0.6rem; font-size: 0.93rem; }
+    .boxes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .boxes li { gap: 0.3rem; padding: 0.4rem 0.6rem; }
+    .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .tiles button { gap: 0.25rem; padding: 0.4rem 0.5rem; }
+    .tiles :is(b, small) { font-size: 0.86rem; }
+    .chart { gap: 1px; height: 2.3rem; }
+    .wide { --columns: 32; --rows: 16; }
+    .disk { flex-wrap: wrap; gap: 0.5rem 1rem; }
+    .disk ul { order: 3; flex-basis: 100%; }
+    .files { display: none; }
+    .log { min-height: 4.4rem; padding-inline: 0.8rem; }
+  }
+</style>

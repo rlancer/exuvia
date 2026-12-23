@@ -12,15 +12,18 @@ import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { List, ListItem } from "@astryxdesign/core/List";
+import { ProgressBar } from "@astryxdesign/core/ProgressBar";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { Text } from "@astryxdesign/core/Text";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
-import { api, ApiError, type GraphNode, type Post, type RunRow } from "./api";
+import { api, ApiError, type GraphNode, type Post, type RunProgressSnapshot, type RunRow } from "./api";
+import { keepNodeDraft, nodeDraft, nodeSaved } from "./nodeDrafts";
 import { isSaveConflict, names, savedBy, type PresenceSession, type SaveConflict } from "./presence";
 import { useMe } from "./useMe";
 import { ago, dur, fmtNum, until } from "./util";
+import { formatRunProgress, resolveRunProgress } from "./runProgress";
 import { IconClock, IconPlay, IconRerun, IconSpark, IconTrash, MOD } from "./icons";
 import { failed } from "./toast";
 import { HistoryBrowser } from "./History";
@@ -51,6 +54,8 @@ export function Inspector(props: {
   node: GraphNode;
   nodes: GraphNode[];
   logs: Record<string, string>;
+  /** Live application progress by run_id (`exuvia.progress(...)`). */
+  runProgress?: Record<string, RunProgressSnapshot>;
   /** This node's posts kept: each time a run of it posts, which is after the run has finished. */
   posted?: Posted;
   dark: boolean;
@@ -72,25 +77,28 @@ export function Inspector(props: {
   onEditing?: (editing: boolean) => void;
 }) {
   const { node, logs, posted, dark, onDeleted, onAskAI, onInstall, installing } = props;
+  const runProgress = props.runProgress ?? {};
   // A viewer of a shared project reads the node but changes nothing (sharing.py).
   const { canEdit, canRun } = useAccess();
   const aiEnabled = props.aiEnabled && canEdit;
   const [tab, setTab] = useState<Tab>("code");
-  const [source, setSource] = useState("");
-  const [saved, setSaved] = useState("");
+  // Edits left unsaved when this node's editor was last closed (nodeDrafts.ts). It is mounted anew for each node.
+  const [kept] = useState(() => nodeDraft(node.name));
+  const [source, setSource] = useState(kept?.source ?? "");
+  const [saved, setSaved] = useState(kept?.saved ?? "");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmRefresh, setConfirmRefresh] = useState(false);
   const panelId = useId();
   const dirty = source !== saved;
-  const loadedFor = useRef<string>("");
+  const loadedFor = useRef<string>(kept?.seen ?? "");
   // The file's hash as the editor loaded or last saved it: what a save says it started from.
-  const base = useRef<string | undefined>(undefined);
+  const base = useRef<string | undefined>(kept?.base);
   // The text a save in flight is writing: the change it makes is announced before its answer comes back.
   const saving = useRef<string | null>(null);
   // Someone saved the file since: what it is now, until this person picks theirs or keeps their own.
-  const [conflict, setConflict] = useState<SaveConflict | null>(null);
+  const [conflict, setConflict] = useState<SaveConflict | null>(kept?.conflict ?? null);
   // The conflict as a diff in the editor: their version against these edits.
   const [compare, setCompare] = useState(false);
   // Who saved the version the editor last reloaded to, when it was someone else ("updated by bob").
@@ -103,6 +111,10 @@ export function Inspector(props: {
     onEditing?.(dirty);
   }, [dirty, onEditing]);
   useEffect(() => () => onEditing?.(false), [onEditing]);
+  useEffect(() => {
+    // Nothing to keep until the code has come: an edit starts from it.
+    keepNodeDraft(node.name, dirty && base.current !== undefined ? { source, saved, base: base.current, seen: loadedFor.current, conflict } : null);
+  }, [node.name, dirty, source, saved, conflict]);
   useEffect(() => {
     if (props.showCode) setTab("code");
   }, [props.showCode]);
@@ -157,6 +169,7 @@ export function Inspector(props: {
     try {
       const r = await api.save(node.name, source, base.current ?? "");
       base.current = r.source_hash;
+      nodeSaved(node.name, source, r.source_hash); // the editor may have been closed while it saved
       setSaved(source);
       setConflict(null);
       setCompare(false);
@@ -229,6 +242,7 @@ export function Inspector(props: {
     setConfirmDelete(false);
     try {
       await api.remove(node.name);
+      keepNodeDraft(node.name, null);
       onDeleted();
     } catch (e) {
       setErr((e as Error).message);
@@ -261,7 +275,7 @@ export function Inspector(props: {
             </Heading>
           </div>
           <span {...stylex.props(styles.fixed)}>
-            <Badge label={node.kind === "python" ? "py" : "sql"} />
+            <Badge label={node.kind === "python" ? "py" : node.store === "view" ? "sql · view" : "sql"} />
           </span>
           <span {...stylex.props(styles.grow)} />
           <div {...stylex.props(styles.actions)}>
@@ -304,6 +318,11 @@ export function Inspector(props: {
             <Text type="supporting" weight="medium" xstyle={statusText[statusOf(node.state)]}>
               {node.state}
             </Text>
+            {node.state === "running" && node.progress && (
+              <Text type="supporting" color="secondary" hasTabularNumbers>
+                · {formatRunProgress(node.progress)}
+              </Text>
+            )}
             {node.reason && node.state !== "failed" && node.state !== "error" && (
               <Text type="supporting" color="secondary">
                 · {node.reason}
@@ -361,6 +380,14 @@ export function Inspector(props: {
             </Tooltip>
           )}
         </div>
+        {node.state === "running" && node.progress && node.progress.total != null && node.progress.total > 0 && (
+          <ProgressBar
+            label={`${node.name} progress`}
+            isLabelHidden
+            value={Math.min(node.progress.completed, node.progress.total)}
+            max={node.progress.total}
+          />
+        )}
         <TabList value={tab} onChange={(t) => setTab(t as Tab)} role="tablist" aria-label={`${node.name}: code, data, runs and history`} xstyle={styles.tabs}>
           <Tab
             value="code"
@@ -463,6 +490,17 @@ export function Inspector(props: {
                   <Text type="supporting" color="secondary" maxLines={1} xstyle={styles.footHint}>
                     {dirty ? `unsaved · ${MOD}S save · ${MOD}Enter run` : updatedBy ? `${updatedBy} saved a new version` : "saved"}
                   </Text>
+                  {dirty && !conflict && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      label="Discard"
+                      tooltip="Throw away the unsaved edits to this node"
+                      isDisabled={busy}
+                      onClick={() => setSource(saved)}
+                      xstyle={styles.footButton}
+                    />
+                  )}
                   <Button size="sm" label="Save" isDisabled={!dirty} onClick={save} xstyle={styles.footButton} />
                 </>
               ) : (
@@ -474,7 +512,7 @@ export function Inspector(props: {
           </div>
         )}
         {tab === "data" && <DataTab node={node} dark={dark} canPrompt={aiEnabled} />}
-        {tab === "runs" && <RunsTab node={node} logs={logs} posted={posted} />}
+        {tab === "runs" && <RunsTab node={node} logs={logs} runProgress={runProgress} posted={posted} />}
         {tab === "history" && (
           <HistoryBrowser
             filter={{ node: node.name }}
@@ -589,6 +627,13 @@ export function DataTab({ node, dark, canPrompt, output }: { node: GraphNode; da
     return (
       <div {...stylex.props(styles.fill, styles.tableFill)}>
         {picker}
+        {node.store === "view" && (
+          <Banner
+            status="info"
+            title="View node — full output not stored"
+            description="Showing a 200-row preview sample. Downstream nodes query the source live with filter and column pushdown."
+          />
+        )}
         {hasChart && (
           <div {...stylex.props(styles.chart)}>
             <NodeChart node={node} dark={dark} height={200} canPrompt={canPrompt} onSelect={t.onSelect} reset={t.cleared} where={t.chartWhere} />
@@ -634,7 +679,17 @@ function postedText(posts: Post[]): string {
   return `Posted “${first.trim().slice(0, 80)}”${more}${view}${hidden}`;
 }
 
-function RunsTab({ node, logs, posted }: { node: GraphNode; logs: Record<string, string>; posted?: Posted }) {
+function RunsTab({
+  node,
+  logs,
+  runProgress,
+  posted,
+}: {
+  node: GraphNode;
+  logs: Record<string, string>;
+  runProgress: Record<string, RunProgressSnapshot>;
+  posted?: Posted;
+}) {
   const [runs, setRuns] = useState<RunRow[]>([]);
   const [sel, setSel] = useState<string | null>(null);
   const [detail, setDetail] = useState<RunRow | null>(null);
@@ -680,12 +735,15 @@ function RunsTab({ node, logs, posted }: { node: GraphNode; logs: Record<string,
     );
   const live = sel ? logs[sel] : undefined;
   const isLive = detail && (detail.status === "running" || detail.status === "queued");
+  const detailProgress = detail ? resolveRunProgress(detail, runProgress) : null;
   return (
     <div {...stylex.props(styles.fill)}>
       {/* The runs keep to the top of the pane, so the picked run's log is always in view under them. */}
       <div {...stylex.props(styles.runs)}>
         <List density="compact" hasDividers>
-          {runs.map((r) => (
+          {runs.map((r) => {
+            const rp = resolveRunProgress(r, runProgress);
+            return (
             <ListItem
               key={r.id}
               isSelected={r.id === sel}
@@ -697,6 +755,7 @@ function RunsTab({ node, logs, posted }: { node: GraphNode; logs: Record<string,
                   <Text color="secondary">
                     · {r.trigger}
                     {r.started_by ? ` · ${r.started_by}` : ""}
+                    {r.authorized_by ? ` · as ${r.authorized_by}` : ""}
                     {!r.error && r.rows != null ? ` · ${fmtNum(r.rows)} rows` : ""}
                   </Text>
                 </Text>
@@ -705,6 +764,10 @@ function RunsTab({ node, logs, posted }: { node: GraphNode; logs: Record<string,
                 r.error ? (
                   <Text type="supporting" maxLines={1} xstyle={statusText.error}>
                     {r.error}
+                  </Text>
+                ) : rp ? (
+                  <Text type="supporting" color="secondary" hasTabularNumbers maxLines={1}>
+                    {formatRunProgress(rp)}
                   </Text>
                 ) : posts.get(r.id) ? (
                   <Text type="supporting" color="accent" maxLines={1}>
@@ -718,7 +781,8 @@ function RunsTab({ node, logs, posted }: { node: GraphNode; logs: Record<string,
                 </Text>
               }
             />
-          ))}
+            );
+          })}
         </List>
       </div>
       {detail && (
@@ -727,6 +791,11 @@ function RunsTab({ node, logs, posted }: { node: GraphNode; logs: Record<string,
             <Heading level={5} accessibilityLevel={4}>
               Log
             </Heading>
+            {isLive && detailProgress && (
+              <Text type="supporting" color="secondary" hasTabularNumbers maxLines={1}>
+                · {formatRunProgress(detailProgress)}
+              </Text>
+            )}
             <span {...stylex.props(styles.grow)} />
             {detail.status === "success" && detail.artifact_id && node.output_kind && node.output_kind !== "none" && (
               <DownloadMenu

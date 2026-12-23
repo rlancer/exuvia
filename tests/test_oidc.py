@@ -845,3 +845,28 @@ def test_a_trailing_slash_that_differs_is_named_as_the_problem(idp, tmp_path, mo
         assert r.status_code == 502
         assert "only the trailing slash differs" in r.text
         assert ("without it" if configured_slash else "with it") in r.text
+
+
+def test_deploy_manifests_forward_oidc_env_vars():
+    """deploy/compose.yaml must forward every EXUVIA_OIDC_* setting to the hub (#611)."""
+    from pathlib import Path
+
+    import yaml
+
+    root = Path(__file__).resolve().parent.parent
+    compose = yaml.safe_load((root / "deploy" / "compose.yaml").read_text(encoding="utf-8"))
+    env = compose["services"]["hub"]["environment"]
+    expected = {
+        "EXUVIA_OIDC_ISSUER",
+        "EXUVIA_OIDC_CLIENT_ID",
+        "EXUVIA_OIDC_CLIENT_SECRET",
+        "EXUVIA_OIDC_SCOPES",
+        "EXUVIA_OIDC_USERNAME_CLAIM",
+        "EXUVIA_OIDC_REQUIRE_VERIFIED_EMAIL",
+        "EXUVIA_OIDC_SESSION_HOURS",
+    }
+    assert expected <= set(env), f"missing in compose.yaml: {sorted(expected - set(env))}"
+    swarm = yaml.safe_load((root / "deploy" / "swarm.yaml").read_text(encoding="utf-8"))
+    swarm_env = swarm["services"]["hub"]["environment"]
+    assert (expected - {"EXUVIA_OIDC_CLIENT_SECRET"}) <= set(swarm_env)
+

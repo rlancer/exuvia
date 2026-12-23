@@ -90,7 +90,7 @@
       "id": "outro",
       "chapter": "Where to go next",
       "pad": 0.8,
-      "text": "That's views. The docs have the whole API: use table, use query, run parameters, downloads, and npm packages like recharts."
+      "text": "That's views. The docs have the whole API: use table, use query, run parameters, downloads, npm packages like recharts, and serving views at their own app hostnames on a hub."
     }
   ]
 }

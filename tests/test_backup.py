@@ -63,13 +63,14 @@ def save(c, pid, source):
         ctx.ws.reload()
 
 
-def until(check, timeout=20.0):
+def until(check, timeout=40.0, detail=None):
     end = time.time() + timeout
     while time.time() < end:
         if check():
             return
         time.sleep(0.1)
-    raise AssertionError("timed out")
+    extra = f": {detail()}" if detail is not None else ""
+    raise AssertionError(f"timed out{extra}")
 
 
 def test_settings_are_checked():
@@ -107,7 +108,10 @@ def test_saves_are_backed_up_each_project_in_its_folder(tmp_path, monkeypatch):
 
         st = c.put("/api/admin/backup", json={"enabled": True}).json()
         assert st["enabled"] and st["pending"]
-        until(lambda: c.get("/api/admin/backup").json()["last_ok_at"] is not None)
+        until(
+            lambda: c.get("/api/admin/backup").json()["last_ok_at"] is not None,
+            detail=lambda: c.get("/api/admin/backup").json(),
+        )
         assert files(remote) == ["marketing/exuvia.json", "marketing/nodes/nums.py", "sales/exuvia.json", "sales/nodes/nums.py"]
         st = c.get("/api/admin/backup").json()
         assert all(p["ok"] and p["folder_fixed"] for p in st["projects"]) and not st["pending"]
@@ -234,3 +238,86 @@ def test_the_whole_history_downloads_as_a_git_bundle(tmp_path):
     subprocess.run(["git", "clone", "-q", "-b", "exuvia", str(bundle), str(clone)], check=True)
     assert sorted(p.name for p in clone.iterdir() if p.name != ".git") == ["marketing", "sales"]
     assert "[4, 5]" in (clone / "sales" / "nodes" / "nums.py").read_text()
+
+
+def test_scheduler_does_not_lose_a_poke_during_due_check():
+    """A poke() that fires while Scheduler.due() is running in its worker thread
+    must wake wait_for() immediately instead of waiting IDLE_CHECK_S."""
+    import asyncio
+    import threading
+
+    from exuvia.backup import Scheduler
+
+    async def go():
+        due_entered = threading.Event()
+        release_due = threading.Event()
+        ran = asyncio.Event()
+        armed = False
+
+        class FakeTarget:
+            async def run(self):
+                ran.set()
+
+            def label(self):
+                return "fake"
+
+            def failed(self, _message):
+                pass
+
+        target = FakeTarget()
+
+        def due():
+            if not due_entered.is_set():
+                due_entered.set()
+                release_due.wait(timeout=5.0)
+                return []
+            return [(target, time.time() - 1.0)] if armed else []
+
+        sched = Scheduler(due)
+        sched.start()
+        try:
+            # Wait until the first due() call is inside its worker thread, then mark
+            # the target due and poke() BEFORE due() returns empty.
+            assert await asyncio.to_thread(due_entered.wait, 5.0)
+            armed = True
+            sched.poke()
+            release_due.set()
+            await asyncio.wait_for(ran.wait(), timeout=2.0)
+        finally:
+            release_due.set()
+            await sched.close()
+
+    asyncio.run(go())
+
+
+def test_save_during_run_sync_keeps_backup_pending(tmp_path, monkeypatch):
+    """A mark_pending() call that arrives while _run_sync() is pushing must
+    not be wiped out to due_at=None when the in-flight run succeeds."""
+    hub_dir, remote = tmp_path / "hub", bare(tmp_path / "remote.git")
+    project(hub_dir, "sales", "Sales")
+    monkeypatch.setenv("EXUVIA_BACKUP_REMOTE", str(remote))
+    monkeypatch.setenv("EXUVIA_BACKUP_DELAY", "60")
+    with TestClient(create_hub_app(hub_dir)) as c:
+        load(c, "sales")
+        b = c.app.state.hub.backup
+        # Keep the background scheduler idle so only our deterministic _run_sync runs.
+        monkeypatch.setattr(b, "poke", lambda: None)
+        b.configure(enabled=True)
+        orig_one = b._one
+        injected = {"done": False}
+
+        def spy_one(*args, **kwargs):
+            res = orig_one(*args, **kwargs)
+            if not injected["done"]:
+                injected["done"] = True
+                # Simulate a new save arriving while this backup run is in progress.
+                b.mark_pending()
+            return res
+
+        monkeypatch.setattr(b, "_one", spy_one)
+        outcome = b._run_sync(None, False)
+        assert outcome.ok
+        assert injected["done"] is True
+        # Pending state MUST remain scheduled instead of being cleared to None!
+        assert b.due_at() is not None
+

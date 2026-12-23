@@ -38,6 +38,7 @@ table has a node's name.
 from __future__ import annotations
 
 import importlib
+import importlib.metadata
 import os
 import re
 from typing import Any
@@ -138,10 +139,50 @@ def statement(alias: str, source: str, env: dict[str, str] | None = None) -> str
     return f'ATTACH {literal} AS "{alias}" ({options})'
 
 
-def load(name: str) -> Connector:
+CONNECTOR_ENTRY_POINT_GROUP = "exuvia.connectors"
+
+
+def load(name: str, project_root: Any = None) -> Connector:
     """The connector a source names. A ``lib.`` module is imported from the
-    project, which must be on ``sys.path``."""
-    module = importlib.import_module(name if "." in name else f"exuvia.connectors.{name}")
+    project, which must be on ``sys.path``; a bare name looks up
+    ``exuvia.connectors.<name>``, installed ``exuvia.connectors`` package
+    entry points, and data catalog plugins (:mod:`exuvia.catalogs`)."""
+    if "." in name:
+        module = importlib.import_module(name)
+        found = getattr(module, "CONNECTOR", None)
+        if found is None or not callable(getattr(found, "attach", None)):
+            raise AttachError(f"{module.__name__} is not a connector: it defines no CONNECTOR with an attach() method")
+        return found
+    # Project-local or host/bundled catalog manifests take precedence when defined
+    # with connector options or declarative tables, falling back to Python connectors.
+    from . import catalogs
+
+    cat_conn = catalogs.load_connector(name, project_root=project_root)
+    if cat_conn is not None:
+        return cat_conn
+    try:
+        module = importlib.import_module(f"exuvia.connectors.{name}")
+    except ModuleNotFoundError as exc:
+        if exc.name not in (f"exuvia.connectors.{name}", "exuvia.connectors"):
+            raise
+        eps = [ep for ep in importlib.metadata.entry_points(group=CONNECTOR_ENTRY_POINT_GROUP) if ep.name == name]
+        if not eps:
+            raise AttachError(
+                f"there is no data catalog or connector named {name!r} "
+                f"(a project's own catalog is {catalogs.PROJECT_CATALOGS_DIR}/{name}.json)"
+            ) from None
+        loaded = eps[0].load()
+        if isinstance(loaded, type) and issubclass(loaded, Connector):
+            found = loaded()
+        elif callable(getattr(loaded, "attach", None)):
+            found = loaded
+        else:
+            found = getattr(loaded, "CONNECTOR", None)
+        if found is None or not callable(getattr(found, "attach", None)):
+            raise AttachError(
+                f"connector entry point {name!r} does not provide a Connector instance or CONNECTOR with an attach() method"
+            ) from None
+        return found
     found = getattr(module, "CONNECTOR", None)
     if found is None or not callable(getattr(found, "attach", None)):
         raise AttachError(f"{module.__name__} is not a connector: it defines no CONNECTOR with an attach() method")
@@ -151,13 +192,14 @@ def load(name: str) -> Connector:
 class Attached:
     """The sources attached to one DuckDB connection, by alias."""
 
-    def __init__(self, con: Any, log: Any = None) -> None:
+    def __init__(self, con: Any, log: Any = None, project_root: Any = None) -> None:
         self.con = con
         self.sources: dict[str, str] = {}
         self.connectors: dict[str, Connector | None] = {}
         self.log = log
+        self.project_root = project_root
 
-    def attach(self, alias: str, source: str) -> Connector | None:
+    def attach(self, alias: str, source: str, *, sql: str | None = None) -> Connector | None:
         """Attach ``source`` as ``alias`` (once). The connector, for a
         connector source; None for a DuckDB target."""
         if alias in self.sources:
@@ -170,8 +212,14 @@ class Attached:
         connector = None
         try:
             if is_connector(source):
-                connector = load(source)
-                connector.attach(self.con, alias)
+                connector = load(source, project_root=self.project_root)
+                if sql is not None:
+                    try:
+                        connector.attach(self.con, alias, sql=sql)  # type: ignore[call-arg]
+                    except TypeError:
+                        connector.attach(self.con, alias)
+                else:
+                    connector.attach(self.con, alias)
             else:
                 self.con.execute(statement(alias, source))
         except AttachError:

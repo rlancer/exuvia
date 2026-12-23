@@ -105,7 +105,7 @@ const silent = path.join(work, "silent.mp4");
 const size = `${VIEWPORT.width * scale}x${VIEWPORT.height * scale}`;
 execFileSync("ffmpeg", [
   "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", path.join(work, "frames.txt"),
-  "-vf", `scale=${size}:flags=lanczos,fps=30,format=yuv420p`, "-c:v", "libx264", "-preset", "medium", "-crf", "18",
+  "-vf", `scale=${size}:flags=fast_bilinear,fps=30,format=yuv420p`, "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
   "-movflags", "+faststart", silent,
 ], { stdio: "inherit" });
 
@@ -150,5 +150,11 @@ if (args.includes("--stills")) {
     execFileSync("ffmpeg", ["-v", "error", "-y", "-ss", t.toFixed(2), "-i", silent, "-frames:v", "1", "-q:v", "3", path.join(stills, `${String(i + 1).padStart(2, "0")}-${beat.id}.jpg`)]);
   }
   console.log(`stills: ${stills}`);
+}
+if (args.includes("--poster") && !failed) {
+  const poster = path.resolve(VIDEO, "..", "site", "src", "assets", "videos", `${name}.jpg`);
+  const at = Math.min(1.2, Math.max(0.2, (studio.beats[0]?.duration ?? 2) * 0.5));
+  execFileSync("ffmpeg", ["-v", "error", "-y", "-ss", at.toFixed(2), "-i", silent, "-frames:v", "1", "-vf", "scale=1280:720:flags=lanczos", "-q:v", "2", poster]);
+  console.log(`poster: ${poster}`);
 }
 process.exit(failed ? 1 : 0);

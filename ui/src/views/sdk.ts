@@ -19,11 +19,34 @@ import {
   type ParamsState,
   type RequestArgs,
   type ResultOf,
+  type RunNodeProgress,
+  type RunNodeStatus,
+  type RunOptions,
+  type RunOutcome,
+  type RunProgress,
+  type RunRequest,
+  type RunRequestOptions,
+  type RunRequestStatus,
+  type RunResult,
   type ViewBundle,
   type ViewSession,
 } from "./protocol";
 
-export type { DocText, OpenTo, Table, ViewSession };
+export type {
+  DocText,
+  OpenTo,
+  RunNodeProgress,
+  RunNodeStatus,
+  RunOptions,
+  RunOutcome,
+  RunProgress,
+  RunRequest,
+  RunRequestOptions,
+  RunRequestStatus,
+  RunResult,
+  Table,
+  ViewSession,
+};
 
 type Call = <M extends Method>(method: M, args: RequestArgs[M]) => Promise<ResultOf[M]>;
 
@@ -35,6 +58,8 @@ interface State {
   versions: Record<string, number>;
   /** Read nodes being re-run (a live node refreshing as the view opened, or any run). */
   refreshing: string[];
+  /** Tracked `run()` requests by requestId. */
+  runs: Record<string, RunRequest>;
   session: ViewSession;
 }
 
@@ -57,10 +82,12 @@ let state: State = {
   dark: false,
   versions: {},
   refreshing: [],
+  runs: {},
   session: NO_SESSION,
 };
 const listeners = new Set<() => void>();
 const changeListeners = new Set<(nodes: string[]) => void>();
+const runListeners = new Set<(run: RunRequest) => void>();
 
 function set(next: Partial<State>): void {
   state = { ...state, ...next };
@@ -81,6 +108,7 @@ export const internal = {
       params,
       dark,
       refreshing,
+      runs: {},
       session,
     });
   },
@@ -89,6 +117,10 @@ export const internal = {
   },
   refreshing(nodes: string[]) {
     set({ refreshing: nodes });
+  },
+  runUpdate(run: RunRequest) {
+    set({ runs: { ...state.runs, [run.id]: run } });
+    runListeners.forEach((l) => l(run));
   },
   changed(nodes: string[], params: ParamsState) {
     const versions = { ...state.versions };
@@ -205,13 +237,60 @@ export async function share(): Promise<void> {
 /**
  * Run read nodes for the parameters the view shows, once the person says
  * yes in the page's dialog: `nodes` (each one the view reads), or with
- * none, those that are missing or stale. Resolves with the nodes started,
- * none when they said no or nothing needed running; the hooks reload when
- * the outputs land. Needs `"run"` in `actions` in the view.json, a click,
- * and an editor (`session().actions.run`).
+ * none, those that are missing or stale. Pass `{ refresh: true }` to re-run
+ * the declared target(s) and their required upstream sources even when
+ * cached outputs are fresh.
+ *
+ * Resolves with `{ outcome, started, requestId, params }`: `outcome` is
+ * `"started"`, `"declined"`, `"already_fresh"`, or `"already_running"`;
+ * `started` is kept for compatibility; `requestId` is non-null when work
+ * started and can be followed with `useRun(requestId)`, `runStatus(requestId)`,
+ * `onRun(fn)`, or `waitForRun(requestId)`. Needs `"run"` in `actions` in
+ * view.json, a click, and an editor (`session().actions.run`).
  */
-export async function run(nodes?: string[]): Promise<{ started: string[] }> {
-  return call("run", nodes ? { nodes } : {});
+export async function run(nodes?: string[], options?: RunOptions): Promise<RunResult>;
+export async function run(options: RunRequestOptions): Promise<RunResult>;
+export async function run(nodesOrOptions?: string[] | RunRequestOptions, options?: RunOptions): Promise<RunResult> {
+  const args: RequestArgs["run"] = {};
+  if (Array.isArray(nodesOrOptions)) {
+    args.nodes = nodesOrOptions;
+    if (options?.refresh) args.refresh = true;
+  } else if (nodesOrOptions && typeof nodesOrOptions === "object") {
+    if (nodesOrOptions.nodes !== undefined) args.nodes = nodesOrOptions.nodes;
+    if (nodesOrOptions.refresh) args.refresh = true;
+  } else if (options?.refresh) {
+    args.refresh = true;
+  }
+  return call("run", args);
+}
+
+/** Current status and progress of a `run()` request by its `requestId`, or null if unknown. */
+export function runStatus(requestId: string): RunRequest | null {
+  return state.runs[requestId] ?? null;
+}
+
+/** Called whenever a tracked `run()` request changes status or progress. Returns an unsubscribe function. */
+export function onRun(fn: (run: RunRequest) => void): () => void {
+  runListeners.add(fn);
+  return () => runListeners.delete(fn);
+}
+
+/** Resolves with the terminal `RunRequest` (`succeeded`, `failed`, or `cancelled`) for `requestId`. */
+export function waitForRun(requestId: string): Promise<RunRequest> {
+  const cur = state.runs[requestId];
+  if (!cur) return Promise.reject(new Error(`Unknown run request ${requestId}.`));
+  if (cur.status === "succeeded" || cur.status === "failed" || cur.status === "cancelled") {
+    return Promise.resolve(cur);
+  }
+  return new Promise((resolve) => {
+    const stop = onRun((r) => {
+      if (r.id !== requestId) return;
+      if (r.status === "succeeded" || r.status === "failed" || r.status === "cancelled") {
+        stop();
+        resolve(r);
+      }
+    });
+  });
 }
 
 /** The run parameters the view is showing, and the declared ones. */
@@ -368,6 +447,17 @@ export function useView(): State["view"] {
 export function useRefreshing(node?: string): boolean {
   const s = useStore();
   return node === undefined ? s.refreshing.length > 0 : s.refreshing.includes(nodeOf(node));
+}
+
+/**
+ * Live status and progress of a `run()` request by its `requestId` (null when
+ * `requestId` is null/undefined or unknown). Bound to the parameters submitted
+ * when `run()` was called, so switching parameters mid-run never misattributes
+ * completion.
+ */
+export function useRun(requestId: string | null | undefined): RunRequest | null {
+  const s = useStore();
+  return requestId ? (s.runs[requestId] ?? null) : null;
 }
 
 /** True when the exuvia page is in dark mode (the CSS variables follow it too). */

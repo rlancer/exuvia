@@ -5,6 +5,7 @@ import { url } from "../lib/paths";
 
 <Base title="Page not found | exuvia" description="This page does not exist.">
   <section class="wrap">
+    <div class="empty" data-figure="shell Homarus" aria-hidden="true"></div>
     <h1>This page does not exist</h1>
     <p>The address may be mistyped, or the page may have moved.</p>
     <p class="links">
@@ -16,10 +17,13 @@ import { url } from "../lib/paths";
 
 <style>
   section {
-    padding-block: clamp(4rem, 14vw, 9rem);
+    padding-block: clamp(2rem, 5vw, 4rem) 0;
+  }
+  .empty {
+    height: min(56vw, 26rem);
   }
   h1 {
-    font-size: var(--step-3);
+    font-size: var(--step-4);
   }
   p {
     margin-top: 1rem;

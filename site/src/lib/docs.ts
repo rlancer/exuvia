@@ -1,15 +1,17 @@
 /**
- * The docs portal is built from the root `README.md`, the same file PyPI shows.
+ * The docs portal is built from the Markdown files in `docs/` at the
+ * repository root, the same files `exuvia/docs.py` bundles for the offline
+ * `docs` tool.
  *
- * Each `## ` section listed in PAGES becomes one page. A section that is in
- * neither PAGES nor OMITTED fails the build, so a section added to the README
- * is published or left out on purpose, never dropped by accident. Two pages
- * are not README sections: the tutorial in `src/docs/getting-started.md`, and
- * the Videos page, written here from VIDEOS (see videosMarkdown).
+ * Each `docs/*.md` file listed in PAGES becomes one page. A file in `docs/`
+ * that is not in PAGES fails the build, so a page added to `docs/` is
+ * published on purpose, never dropped by accident. Two pages are not in
+ * `docs/`: the tutorial in `src/docs/getting-started.md`, and the Videos page,
+ * written here from VIDEOS (see videosMarkdown).
  *
  * Screenshots of the app (`src/assets/shots/`, taken by `tools/capture.mjs`)
- * go into README pages through FIGURES, so the README itself stays text for
- * PyPI. Videos (src/lib/videos.ts) go into README pages through PAGE_VIDEOS.
+ * go into docs pages through FIGURES, so the Markdown files in `docs/` stay
+ * text-only. Videos (src/lib/videos.ts) go into docs pages through PAGE_VIDEOS.
  * The tutorial places its own screenshots as Markdown images with a `shot:`
  * address, and its video as an image with a `video:` address:
  * `![title](video:<name> "caption")`, in a paragraph of its own (several
@@ -20,27 +22,39 @@ import path from "node:path";
 import { Lexer, Marked, type Tokens } from "marked";
 import { codeFigure, escapeHtml, getHighlighter } from "./highlight";
 import { absolute, markdownPath, url } from "./paths";
-import { RAW, SITE } from "./project";
+import { GITHUB, RAW, SITE } from "./project";
 import { DEPLOY_TARGETS, EXAMPLE_HOSTNAME } from "./targets";
 import { CHANNEL, VIDEOS, isVideoName, videoList, watchUrl, type VideoName } from "./videos";
 
 export { DEPLOY_TARGETS, EXAMPLE_HOSTNAME };
 
+export const GROUPS = [
+  "Start",
+  "Data pipelines",
+  "Connecting data",
+  "Building apps",
+  "AI and agents",
+  "Automation and delivery",
+  "Deployment and administration",
+  "Reference",
+] as const;
+export type DocGroup = (typeof GROUPS)[number];
+
 type PageSpec = {
   slug: string;
-  group: string;
-  /** README `## ` heading this page is cut from, a file under src/docs/, or the Videos page. */
-  source: { heading: string } | { file: string } | { videos: true };
-  /** Shorter name for the sidebar and the page title. Defaults to the heading. */
+  group: DocGroup;
+  /** File in root `docs/`, a site-only file under `src/docs/`, or the Videos page. */
+  source: { doc: string } | { file: string } | { videos: true };
+  /** Shorter name for the sidebar and the page title. Defaults to the file's `# ` heading. */
   title?: string;
   summary: string;
 };
 
-/** README sections (and, within one, the `### ` subsection) whose first ```text
+/** Docs files (and, within one, the `## ` subsection) whose first ```text
  * block is a prompt the landing page offers to copy, and whose ```text file=…
- * block is the steps that prompt has the agent fetch from this site. */
-const AGENT_SETUP = "Set up with your agent";
-const DEPLOY = { heading: "Deploying", subheading: "Hand it to an agent" };
+ * block is the steps that prompt has the agent fetch from this repo/site. */
+const AGENT_SETUP = "agent-setup.md";
+const DEPLOY = { doc: "deploying.md", subheading: "Hand it to an agent" };
 
 const PAGES: PageSpec[] = [
   {
@@ -53,7 +67,7 @@ const PAGES: PageSpec[] = [
   {
     slug: "agent-setup",
     group: "Start",
-    source: { heading: AGENT_SETUP },
+    source: { doc: AGENT_SETUP },
     summary: "A prompt to paste into Claude Code, Cursor or any coding agent: it installs exuvia, starts the workbench and connects itself to the graph.",
   },
   {
@@ -65,188 +79,216 @@ const PAGES: PageSpec[] = [
   },
   {
     slug: "nodes",
-    group: "Build",
-    source: { heading: "Nodes" },
+    group: "Data pipelines",
+    source: { doc: "nodes.md" },
     summary: "Python and SQL node files, dependencies, shared helpers, the Data tab for querying across tables, and calling models from node code with exuvia.llm.",
   },
   {
     slug: "packages",
-    group: "Build",
-    source: { heading: "Packages" },
+    group: "Data pipelines",
+    source: { doc: "packages.md" },
     summary: "The packages nodes import, listed in the project's pyproject.toml, private package indexes included.",
   },
   {
-    slug: "environment",
-    group: "Build",
-    source: { heading: "Environment variables and secrets" },
-    title: "Environment and secrets",
-    summary: "API keys, tokens and settings for your nodes: set in the workbench, kept out of code and masked in run logs, and shared by a hub group with its projects.",
-  },
-  {
     slug: "run-parameters",
-    group: "Build",
-    source: { heading: "Run parameters and replays" },
+    group: "Data pipelines",
+    source: { doc: "run-parameters.md" },
     summary: "Declare run parameters, keep one output per value, and replay date ranges.",
   },
   {
     slug: "partitioned-nodes",
-    group: "Build",
-    source: { heading: "Partitioned nodes: a history that grows each run" },
+    group: "Data pipelines",
+    source: { doc: "partitioned-nodes.md" },
     title: "Partitioned nodes",
     summary: "Nodes whose runs add, replace or merge by key into a day (or any partition) of one output: daily runs, backfills and corrections without rewriting the history.",
   },
   {
     slug: "keys",
-    group: "Build",
-    source: { heading: "Keys: no row twice" },
+    group: "Data pipelines",
+    source: { doc: "keys.md" },
     title: "Keys",
     summary: "Declare the columns that identify a row, and a run that would store a duplicate or a null key fails instead.",
   },
   {
-    slug: "publishing",
-    group: "Build",
-    source: { heading: "Publishing: a node's output in a lake or warehouse" },
-    title: "Publishing",
-    summary: "Keep an Iceberg or Postgres table up to date from a node: each run sends only the partitions whose rows changed, with the credentials kept out of node code.",
-  },
-  {
     slug: "state",
-    group: "Build",
-    source: { heading: "State: what a node keeps between runs" },
+    group: "Data pipelines",
+    source: { doc: "state.md" },
     title: "State",
     summary: "A cursor, a short work queue or when each item was last fetched, kept by exuvia.state() and saved only when the run succeeds.",
   },
   {
+    slug: "progress",
+    group: "Data pipelines",
+    source: { doc: "progress.md" },
+    title: "Progress",
+    summary: "Report structured in-node progress with exuvia.progress() for views and the workbench, out-of-band across local and remote execution.",
+  },
+  {
+    slug: "data-sources",
+    group: "Connecting data",
+    source: { doc: "data-sources.md" },
+    title: "Data sources",
+    summary: "Browse Public S3, Hugging Face, BigQuery, Iceberg REST and OAuth accounts in Data, install custom JSON catalogs, and bypass storage on big tables with -- store: view.",
+  },
+  {
     slug: "attach",
-    group: "Build",
-    source: { heading: "Attach: other databases in a SQL node" },
+    group: "Connecting data",
+    source: { doc: "attach.md" },
     title: "Attach",
-    summary: "A SQL node reads Postgres, MySQL, SQLite, DuckDB files, Iceberg and DuckLake catalogs, or anything else DuckDB attaches, read-only and with secrets kept out of the file.",
+    summary: "A SQL node reads Postgres, MySQL, SQLite, DuckDB files, Iceberg and DuckLake catalogs, or custom Python connectors, read-only and with secrets kept out of the file.",
   },
   {
     slug: "push-nodes",
-    group: "Build",
-    source: { heading: "Push nodes: data from someone's desktop" },
+    group: "Connecting data",
+    source: { doc: "push-nodes.md" },
     title: "Push nodes",
     summary: "Data only one desktop has, such as a licensed terminal's or another process's results: pushed to the hub from that machine, then cascaded like any output.",
   },
   {
-    slug: "views",
-    group: "Build",
-    source: { heading: "Views" },
-    summary: "Your own interface over node outputs, written as front-end code: React and TypeScript files, sandboxed and read-only, with links into the project, actions it can ask for, and the agent checking how it renders.",
-  },
-  {
-    slug: "live-nodes",
-    group: "Build",
-    source: { heading: "Live nodes: current data when a view opens" },
-    title: "Live nodes",
-    summary: "Nodes that re-run whenever a view that reads them opens: the view shows what it has at once, then updates.",
+    slug: "environment",
+    group: "Connecting data",
+    source: { doc: "environment.md" },
+    title: "Environment and secrets",
+    summary: "API keys, tokens and settings for your nodes: set in the workbench, kept out of code and masked in run logs, and shared by a hub group with its projects.",
   },
   {
     slug: "canvas",
-    group: "Build",
-    source: { heading: "The canvas: stages, views and activity" },
+    group: "Building apps",
+    source: { doc: "canvas.md" },
     title: "The canvas",
     summary: "Reading a big graph: stages that fold into one card, views drawn with what they read, lineage, what is running now, and a Notebook layout that reads the graph top to bottom.",
   },
   {
+    slug: "views",
+    group: "Building apps",
+    source: { doc: "views.md" },
+    summary: "Your own interface over node outputs, written as front-end code: React and TypeScript files, sandboxed and read-only, with links into the project, actions it can ask for, and the agent checking how it renders.",
+  },
+  {
+    slug: "publish-views",
+    group: "Building apps",
+    source: { doc: "publish-views.md" },
+    title: "Static / edge publishing",
+    summary: "Turn a view into a folder of static files for Cloudflare, Cloud Run or any CDN, with pre-materialized SQL, data-only refreshes, and DuckDB-WASM or origin fallback. Or publish the whole workbench, read-only.",
+  },
+  {
+    slug: "live-nodes",
+    group: "Building apps",
+    source: { doc: "live-nodes.md" },
+    title: "Live nodes",
+    summary: "Nodes that re-run whenever a view that reads them opens: the view shows what it has at once, then updates.",
+  },
+  {
     slug: "documents",
-    group: "Build",
-    source: { heading: "Documents: the project's README and its plan" },
+    group: "Building apps",
+    source: { doc: "documents.md" },
     title: "Documents",
     summary: "A README, a plan, a decision log and notes kept with the project: the Docs tab, links into the graph, versions, and the agent's tools for them.",
   },
   {
+    slug: "downloads",
+    group: "Building apps",
+    source: { doc: "downloads.md" },
+    summary: "Save any table as CSV, Excel, Parquet or JSON, and the project's code as a zip.",
+  },
+  {
+    slug: "agent",
+    group: "AI and agents",
+    source: { doc: "agent.md" },
+    summary: "The agent's tools, model providers, project notes, sessions, and outside MCP servers for it to use.",
+  },
+  {
+    slug: "mcp",
+    group: "AI and agents",
+    source: { doc: "mcp.md" },
+    title: "MCP",
+    summary: "Give Claude Code, Cursor or any MCP client the agent's tools with live workbench feedback, or call them with exuvia tool when MCP won't connect.",
+  },
+  {
     slug: "timeline",
-    group: "Build",
-    source: { heading: "Timeline: what the analysis said, run by run" },
+    group: "Automation and delivery",
+    source: { doc: "timeline.md" },
     title: "Timeline",
     summary: "Nodes post Markdown with exuvia.post, each with a view pinned to the data it showed then: the Timeline tab, who sees what, and the agent's read_timeline.",
   },
   {
     slug: "node-email",
-    group: "Build",
-    source: { heading: "Email: reports and alerts from a node" },
+    group: "Automation and delivery",
+    source: { doc: "node-email.md" },
     title: "Email from nodes",
     summary: "Nodes email Markdown reports with exuvia.email: tables, charts and pictures of views drawn by a headless browser, attachments, who gets it from a scheduled run or a test, and what became of each email.",
   },
   {
-    slug: "downloads",
-    group: "Build",
-    source: { heading: "Downloads" },
-    summary: "Save any table as CSV, Excel, Parquet or JSON, and the project's code as a zip.",
+    slug: "publishing",
+    group: "Automation and delivery",
+    source: { doc: "publishing.md" },
+    title: "Publishing",
+    summary: "Keep an Iceberg or Postgres table up to date from a node: each run sends only the partitions whose rows changed, with the credentials kept out of node code.",
   },
   {
-    slug: "agent",
-    group: "Build",
-    source: { heading: "The agent" },
-    summary: "The agent's tools, model providers, project notes, sessions, and outside MCP servers for it to use.",
-  },
-  {
-    slug: "execution-model",
-    group: "Run",
-    source: { heading: "Execution model" },
-    summary: "Content-addressed outputs, derived freshness, schedules, cascade, every version of the code, tags, and the history mirrored or backed up to git.",
-  },
-  {
-    slug: "command-line",
-    group: "Run",
-    source: { heading: "Command line" },
-    summary: "Every exuvia command, running a project without the UI in CI or from cron, and updating exuvia.",
-  },
-  {
-    slug: "architecture",
-    group: "Run",
-    source: { heading: "Architecture: control plane + executors" },
-    title: "Architecture",
-    summary: "The stateful control plane, stateless executors, and the executor protocol.",
+    slug: "deploy-free",
+    group: "Deployment and administration",
+    source: { doc: "deploy-free.md" },
+    title: "Deploy free",
+    summary: "Host a live, scheduled data app for $0 with no server: GitHub Actions runs the pipeline, Cloudflare serves the app. The two files, the two secrets, and what the free tiers leave out.",
   },
   {
     slug: "deploying",
-    group: "Run",
-    source: { heading: "Deploying" },
+    group: "Deployment and administration",
+    source: { doc: "deploying.md" },
     summary: "The published image, Compose, Swarm (with isolated executors) and Kubernetes hubs, native OIDC and proxy auth, signing-proxy S3 storage, SMTP email, and every environment variable.",
   },
   {
+    slug: "hub",
+    group: "Deployment and administration",
+    source: { doc: "hub.md" },
+    title: "Hub",
+    summary: "Serve every project under one directory from a single process, shared with people, grouped into folders, backed up to git, with views as apps, presence, locked projects, and read-only data API keys.",
+  },
+  {
     slug: "storage",
-    group: "Run",
-    source: { heading: "Storage: every output kept, as Parquet" },
+    group: "Deployment and administration",
+    source: { doc: "storage.md" },
     title: "Storage",
     summary: "Every run's output kept as Parquet, on disk or in your bucket: histories that grow, keys, compaction, and SQL over all of it.",
   },
   {
     slug: "records",
-    group: "Run",
-    source: { heading: "Records: SQLite, Postgres, or your own adapter" },
+    group: "Deployment and administration",
+    source: { doc: "records.md" },
     title: "Records",
     summary: "Where run history, schedules, sessions and code revisions are stored.",
   },
   {
-    slug: "hub",
-    group: "Run",
-    source: { heading: "Hub: many projects from one process" },
-    title: "Hub",
-    summary: "Serve every project under one directory from a single process, shared with people, grouped into folders, backed up to git, with views as apps, presence, locked projects, and read-only data API keys.",
+    slug: "command-line",
+    group: "Reference",
+    source: { doc: "command-line.md" },
+    summary: "Every exuvia command, running a project without the UI in CI or from cron, and updating exuvia.",
   },
   {
     slug: "http-api",
-    group: "Integrate",
-    source: { heading: "Embedding / using it inside another app" },
+    group: "Reference",
+    source: { doc: "http-api.md" },
     title: "HTTP API",
     summary: "Every route the UI uses, plus Arrow streams and stored Parquet files.",
   },
   {
-    slug: "mcp",
-    group: "Integrate",
-    source: { heading: "MCP: the agent's tools in your own agent" },
-    title: "MCP",
-    summary: "Give Claude Code, Cursor or any MCP client the agent's tools with live workbench feedback, or call them with exuvia tool when MCP won't connect.",
+    slug: "architecture",
+    group: "Reference",
+    source: { doc: "architecture.md" },
+    title: "Architecture",
+    summary: "The stateful control plane, stateless executors, and the executor protocol.",
+  },
+  {
+    slug: "execution-model",
+    group: "Reference",
+    source: { doc: "execution-model.md" },
+    summary: "Content-addressed outputs, derived freshness, schedules, cascade, every version of the code, tags, and the history mirrored or backed up to git.",
   },
   {
     slug: "status",
-    group: "Project",
-    source: { heading: "Status" },
+    group: "Reference",
+    source: { doc: "status.md" },
     summary: "Where exuvia stands and what it does not do yet.",
   },
 ];
@@ -276,8 +318,8 @@ const FIGURES: Record<string, Figure[]> = {
     {
       shot: "data-tab",
       after: "**Data**, in the project's bar",
-      alt: "The project's Data tab: the example's six tables down the left with their row counts, a query named Volatility by sector under them, and on the right that query, averaging 20-day volatility by sector and date over rolling_vol and universe, with its rows under it.",
-      caption: "The Data tab. Every table the graph builds, and a query of your own over them.",
+      alt: "The project's Data tab: the example's six tables, Public data and Connections & OAuth catalogs, and a query named Volatility by sector down the left, and on the right that query averaging 20-day volatility by sector and date over rolling_vol and universe with its rows under it.",
+      caption: "The Data tab. Every table the graph builds, external data sources, and a query of your own over local tables.",
     },
     {
       shot: "data-table",
@@ -289,7 +331,15 @@ const FIGURES: Record<string, Figure[]> = {
       shot: "files",
       after: "The workbench's side panel has four tabs",
       alt: "The Files tab of the side panel: nodes/, lib/ and views/vol_board/ as one tree. lib/stats.py is open in place of the graph, used by rolling_vol.",
-      caption: "The Files tab. A helper opens in place of the graph, with the nodes that import it.",
+      caption: "The Files tab, with a helper picked. It opens in place of the graph, with the nodes that import it.",
+    },
+  ],
+  "data-sources": [
+    {
+      shot: "data-sources",
+      after: "Reach the full-width explorer from the **Data** tab's left rail",
+      alt: "The Data tab showing Public S3 & Open Data under Public data: the left rail lists Tables, Public data, Connections & OAuth and Your queries; the main pane previews 20 live rows of open.media.netflix_top_10 with its DuckDB column types, a Bypass storage (-- store: view) switch, Copy SQL and a Create view node button.",
+      caption: "Data sources in the Data tab: live preview of a public S3 Parquet table with one-click view node creation (-- store: view).",
     },
   ],
   canvas: [
@@ -418,6 +468,10 @@ const PAGE_VIDEOS: Record<string, PageVideo[]> = {
   mcp: [
     { video: "own-agent", caption: "Claude Code sets exuvia up from one prompt, builds in the workbench and connects over MCP." },
   ],
+  "data-sources": [
+    { video: "nyc-taxi-geo", caption: "Public S3 & Open Data catalogs, -- store: view, automatic DuckDB spatial SQL, the offline NYC Taxi Map view, and MapLibre GL over GeoJSON." },
+    { video: "climate-warming", caption: "NOAA's temperature record since 1850, fetched by eleven Python and SQL files and drawn as a globe on a page with no server." },
+  ],
   canvas: [
     { video: "exploring-data", caption: "A node's data: quick insights, sorting and filtering, the chart, SQL, a filter in plain words and downloads." },
   ],
@@ -426,6 +480,12 @@ const PAGE_VIDEOS: Record<string, PageVideo[]> = {
   ],
   views: [
     { video: "views", caption: "The agent writes a view, it is edited by hand, reads a live node and opens as an app." },
+  ],
+  documents: [
+    { video: "project-docs", caption: "A project README and working plan kept beside the graph, with live links into nodes and views, versions, and the agent's document tools." },
+  ],
+  timeline: [
+    { video: "timeline", caption: "Nodes post Markdown findings with exuvia.post, each with a view pinned to the exact outputs of that run." },
   ],
   "run-parameters": [
     { video: "schedules", caption: "A schedule, a partitioned node, run parameters and replaying a range of dates." },
@@ -442,10 +502,12 @@ const PAGE_VIDEOS: Record<string, PageVideo[]> = {
   hub: [
     { video: "deploy-hub", caption: "Deploy a hub with Docker Compose." },
     { video: "team", caption: "Share projects, groups and the admin pages." },
+    { video: "fork", caption: "Make a copy of a project, and export or import across hubs." },
     { video: "data-api", caption: "Read its data from your own apps." },
   ],
   "http-api": [
     { video: "data-api", caption: "A data API key, queries over HTTP, Arrow from Python and caching." },
+    { video: "nyc-taxi-geo", caption: "Streaming RFC 7946 GeoJSON and sandboxed DuckDB ST_Intersects viewport queries into MapLibre GL." },
   ],
 };
 
@@ -512,7 +574,7 @@ function videoFigure(slug: string, name: string, caption: string, small = false)
  * under the docs group of the page each one walks through, two to a row.
  * Each caption links to that page.
  */
-function videosMarkdown(): string {
+function videosMarkdown(docHeadings: Map<string, string>): string {
   const videos = videoList();
   const caption = (summary: string) => {
     if (/["\]]/.test(summary)) throw new Error(`VIDEOS in site/src/lib/videos.ts: a summary can't hold " or ].`);
@@ -522,7 +584,7 @@ function videosMarkdown(): string {
   const parts = [
     "Short walkthroughs of exuvia, each a few minutes long and recorded in the real app. " +
       "Each one also plays on the docs page it walks through, linked under it. " +
-      `They are on YouTube too, on the [@lobstermp](${CHANNEL}) channel.`,
+      `They are on YouTube too, on the [@exuvia_run](${CHANNEL}) channel.`,
     ...videos.filter(([, v]) => !v.docs).map(([name, v]) => line(name, caption(v.summary))),
   ];
   const pages = new Map(PAGES.map((p) => [p.slug, p]));
@@ -534,7 +596,7 @@ function videosMarkdown(): string {
       shown
         .map(([name, v]) => {
           const page = pages.get(v.docs!)!;
-          const title = page.title ?? ("heading" in page.source ? page.source.heading : page.slug);
+          const title = page.title ?? ("doc" in page.source ? docHeadings.get(page.source.doc) : undefined) ?? page.slug;
           return line(name, `${caption(v.summary)} On [${title}](/docs/${page.slug}/).`);
         })
         .join("\n"),
@@ -556,7 +618,7 @@ function videoParagraph(slug: string, raw: string, inline: (text: string) => str
   if (!videos.every((v) => v)) return null;
   const small = videos.length > 1;
   const figures = videos.map((v) => videoFigure(slug, v![2], inline(v![3]), small)).join("");
-  const grid = slug === "videos" ? " video-grid" : "";
+  const grid = slug === "videos" || videos.length >= 4 ? " video-grid" : "";
   return small ? `<div class="video-row${grid}">\n${figures}</div>\n` : figures;
 }
 
@@ -568,25 +630,31 @@ function shotFigure(slug: string, name: string, alt: string, caption: string): s
   return `<figure class="shot"><img data-shot="${name}" alt="${alt}"><figcaption>${caption}</figcaption></figure>\n`;
 }
 
-/** README sections that are deliberately not published, and why. */
-const OMITTED: Record<string, string> = {
-  Why: "covered by the landing page",
-  "Quick start": "replaced by the Getting started tutorial, which has the same install commands",
-  Contributing: "notes for working on exuvia from a clone: dev tasks, building the image, the site, releasing",
-  License: "shown in the site footer",
-};
-
-export const GROUPS = ["Start", "Build", "Run", "Integrate", "Project"] as const;
-
-export type TocEntry = { id: string; text: string; depth: number };
+/**
+ * A place on a page that can be linked to. The docs open most paragraphs and
+ * list items with a few words in bold that name what follows, so those
+ * lead-ins (`lead`) are places too: a long section with no headings still has
+ * an outline, and the search can go to the passage. `level` counts from 0,
+ * the page's own top level. `at` is where it starts in the page's plain text,
+ * so that the search can tell which place a passage is in.
+ */
+export type TocEntry = { id: string; text: string; level: number; lead: boolean; at?: number };
 
 export type DocPage = {
   slug: string;
-  group: string;
+  group: DocGroup;
   title: string;
   summary: string;
   html: string;
   toc: TocEntry[];
+  /** The pages this one links to, and the pages that link to it, by slug and in the docs' order.
+   * The Videos page is on neither list: it links to every page it has a video of. */
+  linksTo: string[];
+  linkedFrom: string[];
+  /** Minutes to read it, at 220 words a minute. */
+  minutes: number;
+  /** Where its text is edited, on GitHub. */
+  source: string;
   /** Plain text for the search index. */
   text: string;
   /** The page as standalone Markdown for agents, served at /docs/<slug>.md. */
@@ -594,10 +662,11 @@ export type DocPage = {
 };
 
 const SITE_ROOT = process.cwd();
+const REPO_DOCS_DIR = path.join(SITE_ROOT, "..", "docs");
 
 /**
- * A heading's anchor, by GitHub's rule (which PyPI follows too), so a README
- * link works in all three places: lower case, punctuation dropped (letters,
+ * A heading's anchor, by GitHub's rule (which PyPI follows too), so a link
+ * works on GitHub and on this site: lower case, punctuation dropped (letters,
  * digits, `_` and `-` stay), and each space a hyphen. "Embedding / using it"
  * is `embedding--using-it`.
  */
@@ -621,66 +690,58 @@ function legacySlug(text: string): string {
     .replace(/\s+/g, "-");
 }
 
-/** Splits the README into its `## ` sections, ignoring `##` inside code fences. */
-function readmeSections(): Map<string, string> {
-  const lines = readFileSync(path.join(SITE_ROOT, "..", "README.md"), "utf8").split("\n");
-  const sections = new Map<string, string>();
-  let heading: string | null = null;
-  let body: string[] = [];
-  let fenced = false;
-  const flush = () => {
-    if (heading !== null) sections.set(heading, body.join("\n").trim());
-  };
-  for (const line of lines) {
-    if (line.trimStart().startsWith("```")) fenced = !fenced;
-    const m = !fenced && /^## (.+?)\s*$/.exec(line);
-    if (m) {
-      flush();
-      heading = m[1];
-      body = [];
-    } else if (heading !== null) {
-      body.push(line);
-    }
+type RepoDoc = { heading: string; body: string };
+
+/** Reads every top-level `docs/*.md` file (excluding subdirectories like `docs/design/`). */
+function repoDocs(): Map<string, RepoDoc> {
+  const docs = new Map<string, RepoDoc>();
+  for (const entry of readdirSync(REPO_DOCS_DIR, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
+    const raw = readFileSync(path.join(REPO_DOCS_DIR, entry.name), "utf8").replace(/\r\n/g, "\n");
+    const m = /^# (.+?)\s*\n+([\s\S]*)$/.exec(raw);
+    if (!m) throw new Error(`docs/${entry.name} must start with a "# Heading" line.`);
+    docs.set(entry.name, { heading: m[1], body: m[2].trim() });
   }
-  flush();
-  return sections;
+  return docs;
 }
 
-/** A README section, or one `### ` subsection of it. */
-function readmeText(heading: string, subheading?: string): string {
-  let text = (readmeSections().get(heading) ?? "").replace(/\r\n/g, "\n");
+/** A `docs/*.md` file's body, or one `## ` subsection of it. */
+function docText(file: string, subheading?: string): string {
+  const raw = readFileSync(path.join(REPO_DOCS_DIR, file), "utf8").replace(/\r\n/g, "\n");
+  let text = raw.replace(/^# .+?\n+/, "");
   if (subheading) {
-    const start = text.split("\n").findIndex((line) => line.trimEnd() === `### ${subheading}`);
-    text = start < 0 ? "" : text.split("\n").slice(start + 1).join("\n").split(/^### /m)[0];
+    const lines = text.split("\n");
+    const start = lines.findIndex((line) => line.trimEnd() === `## ${subheading}`);
+    text = start < 0 ? "" : lines.slice(start + 1).join("\n").split(/^## /m)[0];
   }
   return text;
 }
 
-/** The first ```text block of a README section (`file` unset), or its ```text file=<file> block. */
-function textBlock(heading: string, subheading?: string, file?: string): string {
-  const where = subheading ? `"## ${heading}" > "### ${subheading}"` : `"## ${heading}"`;
+/** The first ```text block of a docs file (`file` unset), or its ```text file=<file> block. */
+function textBlock(doc: string, subheading?: string, file?: string): string {
+  const where = subheading ? `docs/${doc} > "## ${subheading}"` : `docs/${doc}`;
   const info = file ? `text file=${file}` : "text";
   const open = info.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const block = new RegExp(`^\`\`\`${open}\n([\\s\\S]*?)\n\`\`\`$`, "m").exec(readmeText(heading, subheading));
-  if (!block) throw new Error(`README.md ${where} has no \`\`\`${info} block.`);
+  const block = new RegExp(`^\`\`\`${open}\n([\\s\\S]*?)\n\`\`\`$`, "m").exec(docText(doc, subheading));
+  if (!block) throw new Error(`${where} has no \`\`\`${info} block.`);
   return block[1];
 }
 
 /**
- * The setup prompt people paste into their coding agent, read from the README
- * so the landing page and the docs page show one text.
+ * The setup prompt people paste into their coding agent, read from
+ * docs/agent-setup.md so the landing page and the docs page show one text.
  */
 export function agentSetupPrompt(): string {
   return checkPrompt(textBlock(AGENT_SETUP));
 }
 
-/** The prompt that has an agent deploy a hub to a server or cluster, read from the README. */
+/** The prompt that has an agent deploy a hub to a server or cluster, read from docs/deploying.md. */
 export function agentDeployPrompt(): string {
-  const prompt = checkPrompt(textBlock(DEPLOY.heading, DEPLOY.subheading));
+  const prompt = checkPrompt(textBlock(DEPLOY.doc, DEPLOY.subheading));
   // The landing page fills in the reader's hostname and target by swapping these.
   if (!prompt.includes(EXAMPLE_HOSTNAME) || !prompt.includes(`${RAW}/agent/deploy/${DEPLOY_TARGETS[0].id}.txt`)) {
     throw new Error(
-      `The README's deploy prompt must name the host ${EXAMPLE_HOSTNAME} and ` +
+      `The deploy prompt in docs/${DEPLOY.doc} must name the host ${EXAMPLE_HOSTNAME} and ` +
         `${RAW}/agent/deploy/${DEPLOY_TARGETS[0].id}.txt: the landing page replaces them.`,
     );
   }
@@ -696,7 +757,7 @@ export type AgentFile = { path: string; text: string };
  * serves them too, for copies of the prompt that name exuvia.run.
  */
 export function agentFiles(): AgentFile[] {
-  const deploy = textBlock(DEPLOY.heading, DEPLOY.subheading, "agent/deploy/<target>.txt");
+  const deploy = textBlock(DEPLOY.doc, DEPLOY.subheading, "agent/deploy/<target>.txt");
   return [
     { path: "/agent/setup.txt", text: textBlock(AGENT_SETUP, undefined, "agent/setup.txt") + "\n" },
     ...DEPLOY_TARGETS.map((target) => ({
@@ -709,7 +770,7 @@ export function agentFiles(): AgentFile[] {
 /**
  * The repository's copy of the agent files, under `agent/` at its root: what
  * the prompts fetch, from raw.githubusercontent.com/rlancer/exuvia/main/agent/.
- * The build fails when the copy differs from what the README makes;
+ * The build fails when the copy differs from what the docs make;
  * `bun run agent-mirror` rewrites it.
  */
 export function checkAgentMirror(files: AgentFile[]): void {
@@ -734,13 +795,13 @@ export function checkAgentMirror(files: AgentFile[]): void {
   if (!stale.length) return;
   if (!write) {
     throw new Error(
-      `agent/ at the repository root is out of date with the README (${stale.join(", ")}): ` +
+      `agent/ at the repository root is out of date with docs/ (${stale.join(", ")}): ` +
         "run `bun run agent-mirror` in site/ and commit agent/.",
     );
   }
   for (const name of stale) {
     const at = path.join(dir, name);
-    if (!want.has(name)) throw new Error(`agent/${name} is not made by the README any more: delete it by hand.`);
+    if (!want.has(name)) throw new Error(`agent/${name} is not made by docs/ any more: delete it by hand.`);
     mkdirSync(path.dirname(at), { recursive: true });
     writeFileSync(at, want.get(name)!);
   }
@@ -756,11 +817,11 @@ function checkPrompt(prompt: string): string {
     const at = base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     for (const m of prompt.matchAll(new RegExp(`${at}(/\\S*)`, "g"))) {
       if (base === RAW && !m[1].startsWith("/agent/")) continue;
-      if (!made.has(m[1])) throw new Error(`A README prompt links to ${m[0]}, which the build does not make.`);
+      if (!made.has(m[1])) throw new Error(`An agent prompt links to ${m[0]}, which the build does not make.`);
     }
   }
   if (![...made].some((file) => prompt.includes(`${RAW}${file}`))) {
-    throw new Error("A README prompt must fetch its steps from the repository's copy (RAW in lib/project.ts).");
+    throw new Error("An agent prompt must fetch its steps from the repository's copy (RAW in lib/project.ts).");
   }
   return prompt;
 }
@@ -783,7 +844,7 @@ function stepsFor(steps: string, label: string): string {
     for (const t of DEPLOY_TARGETS) {
       const n = run.filter((l) => l === t.label).length;
       if (n !== 1) {
-        throw new Error(`The README's deploy steps name ${t.label} ${n} times in the items before "${where}".`);
+        throw new Error(`The deploy steps in docs/${DEPLOY.doc} name ${t.label} ${n} times in the items before "${where}".`);
       }
     }
     run = [];
@@ -809,13 +870,52 @@ function stepsFor(steps: string, label: string): string {
 }
 
 /**
- * The page's Markdown as an agent reads it on its own: a `# title` and the
- * summary on top, README headings moved up a level to sit under that title,
- * and README `#anchor` links pointed at the Markdown page that holds them.
- * Code fences are left exactly as written.
+ * Resolves a relative Markdown link inside `docs/*.md` (e.g. `hub.md#data-api`,
+ * `nodes.md`, `../CONTRIBUTING.md`) to either a `/docs/<slug>/` path or an
+ * external GitHub URL. Returns null if `href` is not a relative `.md` link.
  */
-function agentMarkdown(spec: PageSpec, title: string, markdown: string, anchors: Map<string, string>): string {
-  const fromReadme = "heading" in spec.source;
+function resolveRelativeMd(
+  href: string,
+  fromSlug: string,
+  docToSlug: Map<string, string>,
+  pageAnchors: Map<string, Map<string, string>>,
+): string | null {
+  const rootFile = /^\.\.\/([A-Za-z0-9_.-]+\.md)(#[^)\s]+)?$/.exec(href);
+  if (rootFile) {
+    const [, name, hash = ""] = rootFile;
+    if (!existsSync(path.join(SITE_ROOT, "..", name))) {
+      throw new Error(`"${fromSlug}" links to ${href}, but ${name} does not exist at the repository root.`);
+    }
+    return `${GITHUB}/blob/main/${name}${hash}`;
+  }
+  const sibling = /^([a-z0-9-]+\.md)(#([^)\s]+))?$/.exec(href);
+  if (!sibling) return null;
+  const [, file, , rawHash] = sibling;
+  const slug = docToSlug.get(file);
+  if (!slug) {
+    throw new Error(`"${fromSlug}" links to ${href}, which is not a published docs page.`);
+  }
+  if (!rawHash) return `/docs/${slug}/`;
+  const canonical = pageAnchors.get(slug)?.get(rawHash);
+  if (!canonical) {
+    throw new Error(`"${fromSlug}" links to ${href}, but #${rawHash} is not a heading on /docs/${slug}/.`);
+  }
+  return `/docs/${slug}/#${canonical}`;
+}
+
+/**
+ * The page's Markdown as an agent reads it on its own: a `# title` and the
+ * summary on top, and relative `.md` or `#anchor` links pointed at the
+ * Markdown page that holds them. Code fences are left exactly as written.
+ */
+function agentMarkdown(
+  spec: PageSpec,
+  title: string,
+  markdown: string,
+  anchors: Map<string, string>,
+  docToSlug: Map<string, string>,
+  pageAnchors: Map<string, Map<string, string>>,
+): string {
   // Screenshots are for the HTML page: an agent reading the Markdown gets the
   // text. A video becomes a link to it on YouTube.
   markdown = markdown
@@ -833,11 +933,19 @@ function agentMarkdown(spec: PageSpec, title: string, markdown: string, anchors:
       const fence = line.trimStart().startsWith("```");
       if (fence) fenced = !fenced;
       if (fenced || fence) return line;
-      if (fromReadme) line = line.replace(/^#(#{2,5}) /, "$1 ");
-      // The HTML renderer has already failed the build on an anchor or a
-      // /docs/<slug>/ link no page holds.
+      // The HTML renderer has already failed the build on broken links.
+      line = line.replace(/\]\(((?:\.\.\/)?[A-Za-z0-9_.-]+\.md(?:#[^)\s]+)?)\)/g, (all, href: string) => {
+        const target = resolveRelativeMd(href, spec.slug, docToSlug, pageAnchors);
+        if (!target) return all;
+        if (target.startsWith("http")) return `](${target})`;
+        const [page, hash] = target.split("#");
+        const slug = page.replace(/^\/docs\/|\/$/g, "");
+        return `](${absolute(markdownPath(slug))}${hash ? `#${hash}` : ""})`;
+      });
       line = line.replace(/\]\(\/docs\/([\w-]+)\/(#[^)\s]+)?\)/g, (_, slug: string, hash = "") => `](${absolute(markdownPath(slug))}${hash})`);
       return line.replace(/\]\(#([^)\s]+)\)/g, (_, id: string) => {
+        const local = pageAnchors.get(spec.slug)?.get(id);
+        if (local) return `](#${local})`;
         const [page, hash] = anchors.get(id)!.split("#");
         if (page === `/docs/${spec.slug}/`) return `](#${hash ?? id})`;
         const slug = page.replace(/^\/docs\/|\/$/g, "");
@@ -855,6 +963,68 @@ function inlineText(tokens: Tokens.Generic[] | undefined): string {
     .join("");
 }
 
+type Outlined = Tokens.Generic & { leadId?: string };
+
+/** The words in bold a paragraph or list item opens with, as an outline shows them, or null. */
+function leadText(tokens: Tokens.Generic[] | undefined): string | null {
+  const first = tokens?.[0];
+  if (first?.type === "text" && first.tokens) return leadText(first.tokens as Tokens.Generic[]);
+  if (first?.type === "paragraph") return leadText(first.tokens as Tokens.Generic[]);
+  if (first?.type !== "strong") return null;
+  const text = unescapeHtml(inlineText(first.tokens as Tokens.Generic[]))
+    .replace(/\s+/g, " ")
+    // `exuvia.email(to, subject, …)` is `exuvia.email()` in a list of places.
+    .replace(/^([\w.]+)\(.*\)$/, "$1()")
+    .replace(/[\s.:,;]+$/, "");
+  return text.length > 1 ? text : null;
+}
+
+/**
+ * The page's outline, from its top-level blocks: headings, and the lead-ins
+ * of paragraphs and list items. A lead-in's block is given the id it is
+ * linked by (`leadId`, which the renderer writes out).
+ */
+function outline(tokens: Tokens.Generic[]): TocEntry[] {
+  const depths = tokens.filter((t) => t.type === "heading").map((t) => t.depth as number);
+  const top = depths.length ? Math.min(...depths) : 0;
+  // A heading keeps its id; a lead-in that would share one is numbered.
+  const taken = new Set(tokens.filter((t) => t.type === "heading").map((t) => slugify(inlineText(t.tokens as Tokens.Generic[]))));
+  const toc: TocEntry[] = [];
+  let section = 0;
+  let underLead = false;
+  const lead = (block: Outlined, level: number): boolean => {
+    const text = leadText(block.tokens as Tokens.Generic[]);
+    if (!text) return false;
+    const base = slugify(text) || "part";
+    let id = base;
+    for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
+    taken.add(id);
+    block.leadId = id;
+    toc.push({ id, text, level, lead: true });
+    return true;
+  };
+  for (const token of tokens) {
+    if (token.type === "heading") {
+      const text = inlineText(token.tokens as Tokens.Generic[]);
+      const level = (token.depth as number) - top;
+      if (token.depth <= 4) toc.push({ id: slugify(text), text, level, lead: false });
+      section = level + 1;
+      underLead = false;
+    } else if (token.type === "paragraph") {
+      underLead = lead(token, section) || underLead;
+    } else if (token.type === "list") {
+      for (const item of token.items as Outlined[]) lead(item, underLead ? section + 1 : section);
+    }
+  }
+  return toc;
+}
+
+const unescapeHtml = (text: string) =>
+  text.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+
+/** The empty link beside a lead-in: a `#` drawn by the layout, shown on hover. */
+const pin = (id: string) => `<a class="pin" href="#${id}" aria-hidden="true" tabindex="-1"></a>`;
+
 let cache: Promise<DocPage[]> | undefined;
 
 export function getDocs(): Promise<DocPage[]> {
@@ -863,51 +1033,59 @@ export function getDocs(): Promise<DocPage[]> {
 }
 
 async function build(): Promise<DocPage[]> {
-  const sections = readmeSections();
-  const used = new Set(PAGES.flatMap((p) => ("heading" in p.source ? [p.source.heading] : [])));
+  const docs = repoDocs();
+  const docHeadings = new Map([...docs].map(([name, d]) => [name, d.heading]));
+  const docToSlug = new Map(PAGES.flatMap((p) => ("doc" in p.source ? [[p.source.doc, p.slug] as const] : [])));
 
-  for (const heading of sections.keys()) {
-    if (!used.has(heading) && !(heading in OMITTED)) {
-      throw new Error(
-        `README.md has a "## ${heading}" section the docs site does not know about. ` +
-          `Add it to PAGES or OMITTED in site/src/lib/docs.ts.`,
-      );
+  for (const file of docs.keys()) {
+    if (!docToSlug.has(file)) {
+      throw new Error(`docs/${file} is not listed in PAGES in site/src/lib/docs.ts.`);
     }
   }
-  for (const heading of [...used, ...Object.keys(OMITTED)]) {
-    if (!sections.has(heading)) {
-      throw new Error(`site/src/lib/docs.ts names a README section that no longer exists: "## ${heading}".`);
+  for (const file of docToSlug.keys()) {
+    if (!docs.has(file)) {
+      throw new Error(`site/src/lib/docs.ts names docs/${file}, which no longer exists.`);
     }
   }
 
   for (const [table, slugs] of [["FIGURES", Object.keys(FIGURES)], ["PAGE_VIDEOS", Object.keys(PAGE_VIDEOS)]] as const) {
     for (const slug of slugs) {
       const spec = PAGES.find((p) => p.slug === slug);
-      if (!spec || !("heading" in spec.source)) {
-        throw new Error(`${table} in site/src/lib/docs.ts names "${slug}", which is not a README page.`);
+      if (!spec || !("doc" in spec.source)) {
+        throw new Error(`${table} in site/src/lib/docs.ts names "${slug}", which is not a docs/ page.`);
       }
     }
   }
 
-  // README links are `#anchor` within one long file. Here each section is a
-  // page, so resolve an anchor to the page that now holds that heading.
+  // Anchor index: global `#anchor` map (for same-page links and getting-started.md)
+  // plus per-page heading map (for validating `other.md#anchor` links).
   const anchors = new Map<string, string>();
+  const pageAnchors = new Map<string, Map<string, string>>();
   const sources = PAGES.map((spec) => {
     const markdown =
-      "heading" in spec.source
-        ? sections.get(spec.source.heading)!
+      "doc" in spec.source
+        ? docs.get(spec.source.doc)!.body
         : "file" in spec.source
           ? readFileSync(path.join(SITE_ROOT, "src", "docs", spec.source.file), "utf8")
-          : videosMarkdown();
-    if ("heading" in spec.source) {
-      anchors.set(slugify(spec.source.heading), `/docs/${spec.slug}/`);
-      const legacy = legacySlug(spec.source.heading);
+          : videosMarkdown(docHeadings);
+    const local = new Map<string, string>();
+    pageAnchors.set(spec.slug, local);
+    if ("doc" in spec.source) {
+      const heading = docs.get(spec.source.doc)!.heading;
+      anchors.set(slugify(heading), `/docs/${spec.slug}/`);
+      const legacy = legacySlug(heading);
       if (!anchors.has(legacy)) anchors.set(legacy, `/docs/${spec.slug}/`);
     }
-    for (const m of markdown.matchAll(/^#{2,4} (.+?)\s*$/gm)) {
+    let fenced = false;
+    for (const line of markdown.split("\n")) {
+      if (line.trimStart().startsWith("```")) fenced = !fenced;
+      if (fenced) continue;
+      const m = /^#{2,4} (.+?)\s*$/.exec(line);
+      if (!m) continue;
       const text = m[1].replace(/`/g, "");
       const id = slugify(text);
       for (const alias of [id, legacySlug(text)]) {
+        if (!local.has(alias)) local.set(alias, id);
         if (!anchors.has(alias)) anchors.set(alias, `/docs/${spec.slug}/#${id}`);
       }
     }
@@ -916,34 +1094,98 @@ async function build(): Promise<DocPage[]> {
 
   const highlighter = await getHighlighter();
 
-  return sources.map(({ spec, markdown }) => {
-    const toc: TocEntry[] = [];
+  // Videos go in after the screenshots, so a video and a screenshot after
+  // the same paragraph show the video first.
+  const parsed = sources.map(({ spec, markdown }) => {
+    const shown = "doc" in spec.source ? withVideos(spec.slug, withFigures(spec.slug, markdown)) : markdown;
+    const tokens = new Marked({ gfm: true }).lexer(shown);
+    return { spec, markdown, tokens, toc: outline(tokens as Tokens.Generic[]) };
+  });
+
+  // The docs name other sections in quotes (`see "Keys"`), which plain Markdown
+  // readers show as text. Here the quoted name of a page, a heading or a
+  // lead-in is a link to it: on the same page first, then a page's title, then
+  // a heading or lead-in of another page, if only one page has it.
+  const pageTitles = new Map<string, string>();
+  for (const { slug, title, source } of PAGES) {
+    const heading = "doc" in source ? docHeadings.get(source.doc) : undefined;
+    for (const name of [title, heading]) if (name) pageTitles.set(name, slug);
+  }
+  const places = new Map<string, Set<string>>();
+  for (const { spec, toc } of parsed) {
+    if ("videos" in spec.source) continue;
+    for (const { id, text } of toc) {
+      if (!places.has(text)) places.set(text, new Set());
+      places.get(text)!.add(`/docs/${spec.slug}/#${id}`);
+    }
+  }
+  const quoted = (slug: string, name: string): string | undefined => {
+    const here = [...(places.get(name) ?? [])].filter((at) => at.startsWith(`/docs/${slug}/#`));
+    if (here.length) return here[0];
+    const page = pageTitles.get(name);
+    if (page) return page === slug ? undefined : `/docs/${page}/`;
+    const all = places.get(name);
+    return all?.size === 1 ? [...all][0] : undefined;
+  };
+
+  const pages = parsed.map(({ spec, markdown, tokens, toc }) => {
+    const links = new Set<string>();
+    /** A link to a page of the docs, root-relative, as this page writes it. */
+    const docHref = (target: string) => {
+      const slug = /^\/docs\/([\w-]+)\//.exec(target)?.[1];
+      if (slug && slug !== spec.slug) links.add(slug);
+      return target.startsWith(`/docs/${spec.slug}/#`) ? target.slice(target.indexOf("#")) : url(target);
+    };
+    // Set while a link's or heading's own words are written: no link goes inside one.
+    let inLink = false;
+    const asLink = (write: () => string) => {
+      const was = inLink;
+      inLink = true;
+      const out = write();
+      inLink = was;
+      return out;
+    };
     const marked = new Marked({
       gfm: true,
       renderer: {
         heading(token) {
           const text = inlineText(token.tokens as Tokens.Generic[]);
           const id = slugify(text);
-          // README sections start at h3 (their h2 is the page title), with
-          // h4 under them; the tutorial is its own file and starts at h2.
-          if (token.depth <= 4) toc.push({ id, text, depth: token.depth });
-          const inner = this.parser.parseInline(token.tokens);
+          const inner = asLink(() => this.parser.parseInline(token.tokens));
           return `<h${token.depth} id="${id}"><a class="anchor" href="#${id}">${inner}</a></h${token.depth}>\n`;
         },
         paragraph(token) {
           const videos = videoParagraph(spec.slug, token.raw, (text) => this.parser.parseInline(Lexer.lexInline(text)));
           if (videos) return videos;
           const shot = SHOT_IMAGE.exec(token.raw.trim());
-          if (!shot) return `<p>${this.parser.parseInline(token.tokens)}</p>\n`;
+          if (!shot) {
+            const { leadId } = token as Outlined;
+            const inner = this.parser.parseInline(token.tokens);
+            return leadId ? `<p id="${leadId}" class="lead-in">${pin(leadId)}${inner}</p>\n` : `<p>${inner}</p>\n`;
+          }
           const [, alt, name, caption] = shot;
           return shotFigure(spec.slug, name, escapeHtml(alt), this.parser.parseInline(Lexer.lexInline(caption)));
+        },
+        listitem(item) {
+          const { leadId } = item as Outlined;
+          const inner = this.parser.parse(item.tokens);
+          return leadId ? `<li id="${leadId}" class="lead-in">${pin(leadId)}${inner}</li>\n` : `<li>${inner}</li>\n`;
+        },
+        text(token) {
+          if ("tokens" in token && token.tokens) return this.parser.parseInline(token.tokens);
+          const text = "escaped" in token && token.escaped ? token.text : escapeHtml(token.text);
+          if (inLink) return text;
+          return text.replace(/&quot;([A-Z](?:(?!&quot;)[^]){2,80}?)&quot;/g, (all, name: string) => {
+            const target = quoted(spec.slug, unescapeHtml(name).replace(/\s+/g, " "));
+            return target ? `<a href="${escapeHtml(docHref(target))}">${name}</a>` : all;
+          });
         },
         image(token) {
           if (token.href.startsWith("shot:") || token.href.startsWith("video:")) {
             throw new Error(`"${spec.slug}" has a ${token.href.split(":")[0]}: image inside a paragraph. Give it a paragraph of its own.`);
           }
-          // The README points at diagrams on this site by full URL so PyPI and
-          // GitHub show them too; here they load from the build itself.
+          // Docs point at diagrams on this site by full URL so GitHub shows
+          // them too; here they load from the build itself.
           const href = token.href.startsWith(`${SITE}/`) ? url(token.href.slice(SITE.length)) : token.href;
           if (href !== token.href && !existsSync(path.join(SITE_ROOT, "public", token.href.slice(SITE.length)))) {
             throw new Error(`"${spec.slug}" shows ${token.href}, but site/public${token.href.slice(SITE.length)} does not exist.`);
@@ -957,21 +1199,29 @@ async function build(): Promise<DocPage[]> {
         },
         link(token) {
           let href = token.href;
-          if (href.startsWith("#")) {
-            const target = anchors.get(href.slice(1));
-            if (!target) {
-              throw new Error(`"${spec.slug}" links to ${href}, which is not on any published docs page.`);
+          const relTarget = resolveRelativeMd(href, spec.slug, docToSlug, pageAnchors);
+          if (relTarget) {
+            href = relTarget.startsWith("http") ? relTarget : docHref(relTarget);
+          } else if (href.startsWith("#")) {
+            const local = pageAnchors.get(spec.slug)?.get(href.slice(1));
+            if (local) {
+              href = `#${local}`;
+            } else {
+              const target = anchors.get(href.slice(1));
+              if (!target) {
+                throw new Error(`"${spec.slug}" links to ${href}, which is not on any published docs page.`);
+              }
+              href = docHref(target);
             }
-            href = target.startsWith(`/docs/${spec.slug}/#`) ? target.slice(target.indexOf("#")) : url(target);
           } else if (href.startsWith("/docs/")) {
             const slug = /^\/docs\/([\w-]+)\/(#.*)?$/.exec(href)?.[1];
             if (!slug || !PAGES.some((p) => p.slug === slug)) {
               throw new Error(`"${spec.slug}" links to ${href}, which is not a docs page.`);
             }
-            href = url(href);
+            href = docHref(href);
           }
           const external = /^https?:/.test(href);
-          const inner = this.parser.parseInline(token.tokens);
+          const inner = asLink(() => this.parser.parseInline(token.tokens));
           return `<a href="${escapeHtml(href)}"${external ? ' rel="noopener"' : ""}>${inner}</a>`;
         },
         table(token) {
@@ -984,21 +1234,30 @@ async function build(): Promise<DocPage[]> {
         },
       },
     });
-    // Videos go in after the screenshots, so a video and a screenshot after
-    // the same paragraph show the video first.
-    const shown = "heading" in spec.source ? withVideos(spec.slug, withFigures(spec.slug, markdown)) : markdown;
-    const html = marked.parse(shown, { async: false });
-    const title = spec.title ?? ("heading" in spec.source ? spec.source.heading : spec.slug);
-    const text = html
-      .replace(/<button[^>]*>.*?<\/button>/g, " ")
-      .replace(/<[^>]+>/g, " ")
-      .replace(/&lt;/g, "<")
-      .replace(/&gt;/g, ">")
-      .replace(/&quot;/g, '"')
-      .replace(/&#39;/g, "'")
-      .replace(/&amp;/g, "&")
+    const html = marked.parser(tokens);
+    const title = spec.title ?? ("doc" in spec.source ? docHeadings.get(spec.source.doc) : undefined) ?? spec.slug;
+    // Each place leaves a mark in the text (a control character, which no page
+    // holds), and the marks are taken out again as their offsets are read.
+    const [head, ...parts] = unescapeHtml(
+      html
+        .replace(/<button[^>]*>.*?<\/button>/g, " ")
+        .replace(/<(?:h[2-4]|p|li) id="([^"]+)"[^>]*>/g, " \u0001$1\u0002")
+        .replace(/<[^>]+>/g, " "),
+    )
       .replace(/\s+/g, " ")
-      .trim();
+      .trim()
+      .split("\u0001");
+    let text = head;
+    for (const part of parts) {
+      const [id, words] = part.split("\u0002");
+      const place = toc.find((t) => t.id === id);
+      if (place) place.at = text.length;
+      text += words.trimStart();
+    }
+    const source =
+      "doc" in spec.source
+        ? `${GITHUB}/blob/main/docs/${spec.source.doc}`
+        : `${GITHUB}/blob/main/site/${"file" in spec.source ? `src/docs/${spec.source.file}` : "src/lib/videos.ts"}`;
     return {
       slug: spec.slug,
       group: spec.group,
@@ -1006,8 +1265,23 @@ async function build(): Promise<DocPage[]> {
       summary: spec.summary,
       html,
       toc,
+      linksTo: PAGES.map((p) => p.slug).filter((slug) => links.has(slug) && slug !== "videos"),
+      linkedFrom: [] as string[],
+      minutes: Math.max(1, Math.round(text.split(" ").length / 220)),
+      source,
       text,
-      markdown: agentMarkdown(spec, title, "heading" in spec.source ? withVideos(spec.slug, markdown) : markdown, anchors),
+      markdown: agentMarkdown(
+        spec,
+        title,
+        "doc" in spec.source ? withVideos(spec.slug, markdown) : markdown,
+        anchors,
+        docToSlug,
+        pageAnchors,
+      ),
     };
   });
+  for (const page of pages) {
+    page.linkedFrom = pages.filter((p) => p.slug !== "videos" && p.linksTo.includes(page.slug)).map((p) => p.slug);
+  }
+  return pages;
 }

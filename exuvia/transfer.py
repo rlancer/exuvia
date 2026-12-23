@@ -50,7 +50,6 @@ import hmac
 import json
 import os
 import re
-import shutil
 import sqlite3
 import stat
 import tempfile
@@ -222,6 +221,8 @@ def build(
                     missing.append(rel)
                     return None
 
+                from .runner import manifest_part_rels
+
                 for rel in outputs:
                     raw = add_output(rel)
                     if raw is not None:
@@ -229,12 +230,8 @@ def build(
                             m = json.loads(raw)
                         except ValueError:
                             m = None
-                        if isinstance(m, dict) and isinstance(m.get("parts"), list):
-                            parent = Path(rel).parent.as_posix()
-                            for entry in m["parts"]:
-                                fname = entry.get("file") if isinstance(entry, dict) else None
-                                if isinstance(fname, str) and fname and "/" not in fname:
-                                    add_output(f"{parent}/parts/{fname}")
+                        for prel in manifest_part_rels(rel, m):
+                            add_output(prel)
                 info["outputs"] = len(outputs) - sum(1 for r in outputs if r in missing)
                 info["missing_outputs"] = missing
                 info["sharing"] = sharing
@@ -337,8 +334,13 @@ class Archive:
         info = self.files.get(RECORDS)
         if info is None:
             return False
+        written = 0
         with zipfile.ZipFile(self.path) as zf, zf.open(info) as src, open(dest, "wb") as out:
-            shutil.copyfileobj(src, out, 1 << 20)
+            while chunk := src.read(1 << 20):
+                written += len(chunk)
+                if written > self.size:
+                    raise TransferError("the archive holds more than its directory says", 413)
+                out.write(chunk)
         return True
 
 
@@ -405,8 +407,14 @@ def read_archive(path: Path, limit: int | None = None) -> Archive:
         info = found.pop(MANIFEST, None)
         if info is None:
             raise TransferError(f"not an exuvia export: it has no {MANIFEST} (the project's code download, or an export, has one)")
+        if info.file_size > (1 << 20):
+            raise TransferError(f"the archive's {MANIFEST} is too large", 413)
+        with zf.open(info) as mf:
+            raw_meta = mf.read((1 << 20) + 1)
+        if len(raw_meta) > (1 << 20):
+            raise TransferError(f"the archive's {MANIFEST} is too large", 413)
         try:
-            meta = json.loads(zf.read(info)[:1 << 20])
+            meta = json.loads(raw_meta)
         except ValueError as e:
             raise TransferError(f"the archive's {MANIFEST} is not JSON: {e}") from e
     if not isinstance(meta, dict):

@@ -1,0 +1,38 @@
+{
+  "name": "Global Climate Warming Explorer",
+  "params": {
+    "focus_year": {
+      "type": "string",
+      "default": "2025",
+      "description": "Year of live NOAA GHCN-Daily S3 Parquet scanned for extreme-heat days (>= 35 C)"
+    },
+    "baseline_start": {
+      "type": "number",
+      "default": 1961,
+      "description": "Start year of the climate normal baseline period (WMO standard: 1961)"
+    },
+    "baseline_end": {
+      "type": "number",
+      "default": 1990,
+      "description": "End year of the climate normal baseline period (WMO standard: 1990)"
+    },
+    "min_years": {
+      "type": "number",
+      "default": 40,
+      "description": "Minimum full years of continuous station coverage required for trend fitting"
+    }
+  },
+  "stages": {
+    "sources": {
+      "title": "Public data",
+      "description": "Natural Earth polygons, NOAA GHCN-Monthly v4 homogenized records (decade-partitioned), live GHCN-Daily S3 view, and the NOAAGlobalTemp land + ocean grid since 1850",
+      "nodes": ["world_countries", "ghcn_monthly", "daily_tmax", "planet_grid"]
+    },
+    "analytics": {
+      "title": "Warming analytics",
+      "description": "Per-station OLS warming trends, spatial country joins, warming stripes, Arctic amplification profile, and the whole planet month by month since 1850",
+      "nodes": ["station_trends", "country_warming", "warming_stripes", "latitude_profile", "station_decades", "planet_monthly", "planet_frames"]
+    }
+  },
+  "instructions": "Global Climate Warming Explorer uses NOAA GHCN-Monthly v4 homogenized temperatures (1950-present, partitioned by decade in ghcn_monthly) together with live NOAA GHCN-Daily TMAX Parquet on public S3 (daily_tmax, -- store: view) and Natural Earth 110m country polygons (world_countries). All temperatures are in degrees Celsius; warming slopes are in degrees Celsius per decade relative to each station's own calendar-month baseline (baseline_start..baseline_end) to avoid station-mix bias. planet_grid is a second record, NOAAGlobalTemp v6.1 (land and ocean, 5 degree cells, monthly since 1850); planet_monthly and planet_frames express it against 1850-1900, so never compare its numbers with the station anomalies directly."
+}

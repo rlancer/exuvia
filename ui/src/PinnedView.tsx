@@ -83,7 +83,7 @@ export default function PinnedView(props: {
       {/* Wheel and drag inside the view are the view's own: they do not pan the canvas. */}
       <div {...stylex.props(styles.body, props.fill ? styles.fill(props.height) : styles.size(props.width, props.height))}>
         {view.parse_error ? null : (
-          <ViewFrame key={view.hash} view={view} params={params} dark={dark} hidden={false} refreshing={refreshing} onParams={changeParams} onStatus={setStatus} surface="canvas" />
+          <ViewFrame key={view.hash} view={view} nodes={shown.nodes} params={params} dark={dark} hidden={false} refreshing={refreshing} onParams={changeParams} onStatus={setStatus} surface="canvas" />
         )}
       </div>
     </div>

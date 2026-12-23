@@ -9,10 +9,10 @@ name: Deploy exuvia site
 #              on workers.dev (in the job summary) that takes no production
 #              traffic. It needs the Worker to exist, i.e. one deploy from
 #              main first.
-# The docs pages are generated from README.md, so the README is a build
-# input: the build fails when a README section has no page mapping
-# (site/src/lib/docs.ts), and when agent/ (the agent files the README's
-# prompts fetch from GitHub) differs from what the README makes. This job is the site's typecheck + build check as well as its deploy.
+# The docs pages are generated from docs/*.md, so docs/ is a build
+# input: the build fails when a file in docs/ has no page mapping
+# (site/src/lib/docs.ts), and when agent/ (the agent files the docs'
+# prompts fetch from GitHub) differs from what the docs make. This job is the site's typecheck + build check as well as its deploy.
 #
 # Secrets (environments `production` and `development`):
 #   CLOUDFLARE_ACCOUNT_ID  the account that owns both zones
@@ -24,9 +24,21 @@ on:
   push:
     paths:
       - site/**
+      - docs/*.md
       - README.md
       - agent/**
+      - examples/climate_warming/**
+      - examples/world_soccer/**
+      - examples/satellites/**
+      - examples/nyc_taxi/**
+      - exuvia/view_publish.py
+      - exuvia/edge_view/**
+      - exuvia/workbench_publish.py
+      - ui/**
       - .github/workflows/deploy-site.yml
+  schedule:
+    # Weekly Monday refresh so the live climate, soccer, satellite and taxi demos stay current.
+    - cron: "0 8 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -42,7 +54,7 @@ jobs:
   deploy:
     name: Build + deploy exuvia site
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     environment: ${{ github.ref == 'refs/heads/main' && 'production' || 'development' }}
     env:
       PRODUCTION_URL: https://exuvia.run
@@ -67,12 +79,101 @@ jobs:
           key: bun-site-${{ runner.os }}-${{ hashFiles('site/bun.lock') }}
           restore-keys: bun-site-${{ runner.os }}-
 
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: true
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/exuvia/publish-view
+          key: publish-view-${{ runner.os }}-${{ hashFiles('exuvia/view_publish.py') }}
+          restore-keys: publish-view-${{ runner.os }}-
+
+      # The dots of the home page's hero, from the data the live apps published
+      # last. An app that changed shape, or a moment without the site, leaves
+      # the committed dots in place: fix tools/clouds.py then.
+      - name: Refresh the hero's dots
+        if: github.ref == 'refs/heads/main'
+        continue-on-error: true
+        run: uv run --script tools/clouds.py
+
       # SITE_URL makes the social-card and canonical URLs absolute. Previews
       # are built without it, so they never claim the production address.
       - name: Typecheck + build
         env:
           SITE_URL: ${{ github.ref == 'refs/heads/main' && env.PRODUCTION_URL || '' }}
         run: bun install --frozen-lockfile && bun run build
+
+      # The workbench the demos are shown in: the built UI, from CI's cache when
+      # ui/ did not change (ci.yml, the same key).
+      - name: Cache built UI
+        id: ui-static
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: exuvia/static
+          key: ui-static-${{ runner.os }}-${{ hashFiles('ui/package.json', 'ui/bun.lock', 'ui/bunfig.toml', 'ui/index.html', 'ui/tsconfig.json', 'ui/vite*.ts', 'ui/src/**') }}
+
+      - name: Build the UI
+        if: steps.ui-static.outputs.cache-hit != 'true'
+        working-directory: .
+        run: .github/scripts/ui-build.sh --build-only
+
+      # Run flagship example pipelines against live open data and bundle their
+      # React views as pure static edge assets under /demos/. With SITE_URL, as
+      # above, their links show each view's card.
+      - name: Build live static view demos
+        working-directory: .
+        env:
+          SITE_URL: ${{ github.ref == 'refs/heads/main' && env.PRODUCTION_URL || '' }}
+        run: |
+          # Run a copy of an example. Its data is on someone else's server, and a
+          # moment without it is waited out: a run after the first computes only
+          # what is still missing. The waits are in seconds.
+          run_example() {
+            local project="$RUNNER_TEMP/$1" wait
+            shift
+            for wait in "$@" 0; do
+              uv run --locked --no-dev exuvia run "$project" && return 0
+              [ "$wait" = 0 ] && return 1
+              echo "$project: trying again in ${wait}s"
+              sleep "$wait"
+            done
+          }
+          rm -rf "$RUNNER_TEMP/climate_warming" "$RUNNER_TEMP/world_soccer" "$RUNNER_TEMP/satellites" "$RUNNER_TEMP/nyc_taxi"
+          cp -r examples/climate_warming "$RUNNER_TEMP/climate_warming"
+          run_example climate_warming 30 90
+          uv run --locked --no-dev exuvia publish-view "$RUNNER_TEMP/climate_warming" living_planet \
+            --out site/dist/demos/climate-warming \
+            ${SITE_URL:+--public-url "$SITE_URL/demos/climate-warming/"} \
+            --chrome none \
+            --no-precompress
+          cp -r examples/world_soccer "$RUNNER_TEMP/world_soccer"
+          run_example world_soccer 30 90
+          uv run --locked --no-dev exuvia publish-view "$RUNNER_TEMP/world_soccer" every_match \
+            --out site/dist/demos/world-soccer \
+            ${SITE_URL:+--public-url "$SITE_URL/demos/world-soccer/"} \
+            --chrome none \
+            --no-precompress
+          cp -r examples/satellites "$RUNNER_TEMP/satellites"
+          run_example satellites 30 90
+          uv run --locked --no-dev exuvia publish-view "$RUNNER_TEMP/satellites" since_sputnik \
+            --out site/dist/demos/satellites \
+            ${SITE_URL:+--public-url "$SITE_URL/demos/satellites/"} \
+            --chrome none \
+            --no-precompress
+          cp -r examples/nyc_taxi "$RUNNER_TEMP/nyc_taxi"
+          # The city's file server turns away whoever asks too often: longer waits.
+          run_example nyc_taxi 60 120
+          uv run --locked --no-dev exuvia publish-view "$RUNNER_TEMP/nyc_taxi" drawn_by_cabs \
+            --out site/dist/demos/nyc-taxi \
+            ${SITE_URL:+--public-url "$SITE_URL/demos/nyc-taxi/"} \
+            --chrome none \
+            --no-precompress
+          # And each project's whole workbench, to look around in.
+          for project in climate_warming world_soccer satellites nyc_taxi; do
+            uv run --locked --no-dev exuvia publish-workbench "$RUNNER_TEMP/$project" \
+              --out "site/dist/demos/${project//_/-}/workbench"
+          done
 
       - name: Deploy to production
         if: github.ref == 'refs/heads/main'
@@ -88,14 +189,46 @@ jobs:
         if: github.ref == 'refs/heads/main'
         run: |
           echo "Deployed: $PRODUCTION_URL/" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Live demos: $PRODUCTION_URL/demos/climate-warming/ · $PRODUCTION_URL/demos/world-soccer/ · $PRODUCTION_URL/demos/satellites/ · $PRODUCTION_URL/demos/nyc-taxi/" | tee -a "$GITHUB_STEP_SUMMARY"
           # The old address is followed to the page it redirects to.
-          for url in "$PRODUCTION_URL" https://exuvia.lobster.mp; do
+          for url in \
+            "$PRODUCTION_URL/docs/getting-started/" \
+            "$PRODUCTION_URL/demos/climate-warming/" \
+            "$PRODUCTION_URL/demos/world-soccer/" \
+            "$PRODUCTION_URL/demos/satellites/" \
+            "$PRODUCTION_URL/demos/nyc-taxi/" \
+            "https://exuvia.lobster.mp/docs/getting-started/"; do
             for _ in $(seq 1 24); do
-              code=$(curl -sL -o /dev/null -w '%{http_code}' "$url/docs/getting-started/" || true)
+              code=$(curl -sL -o /dev/null -w '%{http_code}' "$url" || true)
               [ "$code" = "200" ] && continue 2
               sleep 5
             done
             echo "$url did not answer 200 (last status $code)"; exit 1
+          done
+          # A demo's page can be there a moment before the files it names.
+          for demo in climate-warming world-soccer satellites nyc-taxi; do
+            files=$(grep -ohE '(assets|data)/[A-Za-z0-9._-]+' "dist/demos/$demo/index.html" "dist/demos/$demo/manifest.json" | sort -u)
+            [ -n "$files" ] || { echo "$demo names no files"; exit 1; }
+            for file in $files; do
+              for _ in $(seq 1 24); do
+                code=$(curl -s -o /dev/null -w '%{http_code}' "$PRODUCTION_URL/demos/$demo/$file" || true)
+                [ "$code" = "200" ] && continue 2
+                sleep 5
+              done
+              echo "$demo/$file did not answer 200 (last status $code)"; exit 1
+            done
+          done
+          # The same for the workbenches, which name some hundreds of files each.
+          answers() {
+            curl -sf -o /dev/null --retry 24 --retry-delay 5 --retry-all-errors "$1" || { echo "$1 did not answer 200"; return 1; }
+          }
+          export -f answers
+          for demo in climate-warming world-soccer satellites nyc-taxi; do
+            echo "Workbench: $PRODUCTION_URL/demos/$demo/workbench/" | tee -a "$GITHUB_STEP_SUMMARY"
+            (cd "dist/demos/$demo/workbench" && find . -type f ! -name index.html -printf '%P\n') \
+              | sed "s|^|$PRODUCTION_URL/demos/$demo/workbench/|" \
+              | { echo "$PRODUCTION_URL/demos/$demo/workbench/"; cat; } \
+              | xargs -P 16 -I{} bash -c "answers {}"
           done
 
       # The alias is the branch name made DNS-safe, so each branch keeps one

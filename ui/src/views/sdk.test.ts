@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DateDay, Decimal, Field, Int64, Schema, Table, Timestamp, TimeUnit, Uint64, Utf8, makeData, makeVector, vectorFromArray } from "apache-arrow";
-import { rows } from "./sdk";
+import { internal, onRun, rows, run, runStatus, waitForRun, type RunRequest } from "./sdk";
 
 /** A 128-bit decimal column of unscaled values, as DuckDB sends a HUGEINT (scale 0) or a DECIMAL. */
 function decimals(values: (bigint | null)[], scale: number) {
@@ -94,5 +94,102 @@ describe("rows", () => {
       { d: "12345678901234567.12", tiny: 0 }, // the nearest double is 12345678901234568
       { d: null, tiny: 0 },
     ]);
+  });
+});
+
+describe("run tracking", () => {
+  it("supports all run() call forms, keeps started compatibility, and tracks requestId updates", async () => {
+    const calls: { method: string; args: unknown }[] = [];
+    internal.connect(
+      async (method, args) => {
+        calls.push({ method, args });
+        const a = args as { nodes?: string[]; refresh?: boolean };
+        return {
+          outcome: "started",
+          started: a.nodes ?? ["prices"],
+          requestId: "req-42",
+          params: { as_of: "2026-03-01" },
+          ...(a.refresh ? { refresh: true } : {}),
+        } as never;
+      },
+      { name: "board", title: "Board", entry: "App.tsx", reads: ["prices", "rolling_vol"], actions: ["run"], bundle: { ok: true, code: "", css: [], line_map: {}, npm: {} } },
+      { params: { as_of: "2026-03-01" }, specs: [] },
+      false,
+    );
+
+    // Existing callers destructuring `{ started }` keep working.
+    const { started } = await run();
+    expect(started).toEqual(["prices"]);
+    await run(["rolling_vol"]);
+    await run(["rolling_vol"], { refresh: true });
+    await run({ refresh: true });
+    await run({ nodes: ["prices"], refresh: true });
+    expect(calls).toEqual([
+      { method: "run", args: {} },
+      { method: "run", args: { nodes: ["rolling_vol"] } },
+      { method: "run", args: { nodes: ["rolling_vol"], refresh: true } },
+      { method: "run", args: { refresh: true } },
+      { method: "run", args: { nodes: ["prices"], refresh: true } },
+    ]);
+
+    expect(runStatus("unknown")).toBeNull();
+    await expect(waitForRun("unknown")).rejects.toThrow(/Unknown run request/);
+
+    const seen: RunRequest[] = [];
+    const unsub = onRun((r) => seen.push(r));
+    const base: RunRequest = {
+      id: "req-42",
+      status: "queued",
+      started: ["prices", "rolling_vol"],
+      params: { as_of: "2026-03-01" },
+      refresh: true,
+      progress: { completed: 0, total: 2, queued: 2, running: 0, succeeded: 0, failed: 0, cancelled: 0 },
+      nodes: { prices: "queued", rolling_vol: "queued" },
+      nodeProgress: {},
+      error: null,
+      startedAt: 100,
+      finishedAt: null,
+    };
+    internal.runUpdate(base);
+    expect(runStatus("req-42")?.status).toBe("queued");
+    expect(runStatus("req-42")?.nodeProgress).toEqual({});
+
+    const waiting = waitForRun("req-42");
+    internal.runUpdate({
+      ...base,
+      status: "running",
+      progress: { completed: 1, total: 2, queued: 0, running: 1, succeeded: 1, failed: 0, cancelled: 0 },
+      nodes: { prices: "succeeded", rolling_vol: "running" },
+      nodeProgress: {
+        rolling_vol: { completed: 320, total: 500, unit: "files", phase: "Parsing", attempt: 1, updatedAt: 180 },
+      },
+    });
+    expect(runStatus("req-42")?.nodeProgress.rolling_vol).toEqual({
+      completed: 320,
+      total: 500,
+      unit: "files",
+      phase: "Parsing",
+      attempt: 1,
+      updatedAt: 180,
+    });
+    // Switching view parameters mid-run does not alter the tracked request's bound params.
+    internal.changed([], { params: { as_of: "2026-03-02" }, specs: [] });
+    internal.runUpdate({
+      ...base,
+      status: "succeeded",
+      progress: { completed: 2, total: 2, queued: 0, running: 0, succeeded: 2, failed: 0, cancelled: 0 },
+      nodes: { prices: "succeeded", rolling_vol: "succeeded" },
+      nodeProgress: {},
+      finishedAt: 250,
+    });
+    const done = await waiting;
+    unsub();
+    expect(done.status).toBe("succeeded");
+    expect(done.params).toEqual({ as_of: "2026-03-01" });
+    expect(done.progress.completed).toBe(2);
+    expect(done.nodeProgress).toEqual({});
+    expect(seen.map((s) => s.status)).toEqual(["queued", "running", "succeeded"]);
+    // Calling waitForRun on an already-terminal request resolves immediately.
+    await expect(waitForRun("req-42")).resolves.toMatchObject({ id: "req-42", status: "succeeded" });
   });
 });

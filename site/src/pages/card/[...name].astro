@@ -5,17 +5,23 @@
 // public/og/<name>.png. These pages exist only under `astro dev`: a build
 // makes none of them.
 //
-// A card has no words on it: one picture, in the middle, so that it still
+// Nothing is written over a card: one picture, in the middle, so that it still
 // reads when a site crops the card or shows it as a thumbnail.
+//
+// /card/video-<name>/ is a walkthrough's poster, 1280 x 720, saved as
+// src/assets/videos/<name>.jpg.
 //
 // /card/<lockup>/ is the mark beside the name on nothing at all, which the
 // same command saves as a see-through PNG in public/brand/.
+import type { ImageMetadata } from "astro";
 import "../../styles/global.css";
-import CardSea from "../../components/CardSea.astro";
 import Mark from "../../components/Mark.astro";
-import { APP_PALETTE, LOBSTER, SIGNALS } from "../../lib/brand";
+import Sea from "../../components/Sea.astro";
+import { LOBSTER, NIGHT_PALETTE, SIGNALS } from "../../lib/brand";
 import { CARD, LOCKUPS, getCards, type Card, type Lockup } from "../../lib/cards";
 import { url } from "../../lib/paths";
+import { frameStyle, type Crop } from "../../lib/shots";
+import { POSTERS } from "../../lib/videos";
 import { STAGES } from "../../lib/poly";
 import { polySvg } from "../../lib/polysvg";
 
@@ -24,6 +30,7 @@ export async function getStaticPaths() {
   return [
     { params: { name: undefined }, props: {} },
     ...(await getCards()).map((card) => ({ params: { name: card.name }, props: { card } })),
+    ...Object.entries(POSTERS).map(([name, poster]) => ({ params: { name: `video-${name}` }, props: { poster } })),
     ...LOCKUPS.map((lockup) => ({ params: { name: lockup.name }, props: { lockup } })),
   ];
 }
@@ -31,10 +38,14 @@ export async function getStaticPaths() {
 interface Props {
   card?: Card;
   lockup?: Lockup;
+  poster?: { title: string; shot: string; crop: Crop };
 }
-const { card, lockup } = Astro.props;
-const sheet = card || lockup ? [] : await getCards();
-const look = card ? ["card", card.look] : lockup ? ["plate"] : ["sheet"];
+const { card, lockup, poster } = Astro.props;
+const shots = import.meta.glob<{ default: ImageMetadata }>("../../assets/shots/*.{png,jpg}", { eager: true });
+const posterShot = poster && shots[`../../assets/shots/${poster.shot}`]?.default;
+if (poster && !posterShot) throw new Error(`No screenshot src/assets/shots/${poster.shot} for a poster (src/lib/videos.ts).`);
+const sheet = card || lockup || poster ? [] : await getCards();
+const look = card ? ["card", card.look] : lockup ? ["plate"] : poster ? ["card", "poster"] : ["sheet"];
 
 // The lobster, lit; and an animal as the shell it left.
 const lobster = (unit: number) => polySvg("Homarus", { unit, solid: LOBSTER }).svg;
@@ -45,7 +56,7 @@ function whole(name: string) {
   const wide = shell(name, { fit: ROOM.width }, 2);
   return wide.height <= ROOM.height ? wide.svg : shell(name, { fit: (ROOM.width * ROOM.height) / wide.height }, 2).svg;
 }
-const swatches = [...SIGNALS, ...APP_PALETTE.filter((s) => ["--text", "--muted", "--line-strong", "--panel-2", "--bg-deep"].includes(s.token))];
+const swatches = [...SIGNALS, ...NIGHT_PALETTE.filter((s) => ["--text", "--muted", "--line-strong", "--panel-2", "--bg-deep"].includes(s.token))];
 ---
 
 <!doctype html>
@@ -69,8 +80,15 @@ const swatches = [...SIGNALS, ...APP_PALETTE.filter((s) => ["--text", "--muted",
     {
       card && (
         <>
-        {card.look === "sea" && <CardSea />}
-        {card.look === "sea" && <div class="art" set:html={lobster(44)} />}
+        {
+          card.look === "sea" && (
+            <>
+              <Sea />
+              <div class="light" data-figure="Homarus" />
+              <div class="floor" data-bed />
+            </>
+          )
+        }
         {
           card.look === "docs" && (
             <div class="art molts">
@@ -83,7 +101,7 @@ const swatches = [...SIGNALS, ...APP_PALETTE.filter((s) => ["--text", "--muted",
             </div>
           )
         }
-        {card.look === "group" && <div class="art outline" set:html={whole(card.animal)} />}
+        {card.look === "group" && <div class="art outline" set:html={whole(card.animal!)} />}
         {
           card.look === "brand" && (
             <div class="art plate-art">
@@ -101,7 +119,31 @@ const swatches = [...SIGNALS, ...APP_PALETTE.filter((s) => ["--text", "--muted",
     }
 
     {
-      !card && !lockup && (
+      card?.look === "app" && <img class="app" src={card.picture!.image.src} alt="" />
+    }
+    {
+      card?.look === "shot" && (
+        <div class="shot-frame" style={frameStyle(card.picture!.image, card.picture!.crop)}>
+          <img src={card.picture!.image.src} alt="" />
+        </div>
+      )
+    }
+    {
+      poster && posterShot && (
+        <>
+          <div class="shot-frame" style={frameStyle(posterShot, poster.crop)}>
+            <img src={posterShot.src} alt="" />
+          </div>
+          <div class="title">
+            <Mark size={64} />
+            <h1>{poster.title}</h1>
+          </div>
+        </>
+      )
+    }
+
+    {
+      !card && !lockup && !poster && (
         <>
         <h1>Social cards</h1>
         <p>
@@ -117,6 +159,13 @@ const swatches = [...SIGNALS, ...APP_PALETTE.filter((s) => ["--text", "--muted",
               <div class="frame">
                 <iframe src={url(`/card/${c.name}/`)} width={CARD.width} height={CARD.height} title={c.name} loading="lazy" />
               </div>
+            </li>
+          ))}
+          {Object.keys(POSTERS).map((name) => (
+            <li>
+              <a href={url(`/card/video-${name}/`)} data-poster={name}>
+                video-{name}
+              </a>
             </li>
           ))}
           {LOCKUPS.map((l) => (
@@ -143,12 +192,22 @@ const swatches = [...SIGNALS, ...APP_PALETTE.filter((s) => ["--text", "--muted",
     height: 630px;
     overflow: hidden;
   }
+  /* The home page's card: the lobster in lights, over the sea floor. */
+  .card .light {
+    position: absolute;
+    inset: 40px 130px 130px;
+  }
+  .card .floor {
+    position: absolute;
+    inset: auto 0 -40px;
+    height: 300px;
+  }
   .card .art svg {
     display: block;
     max-width: none;
   }
 
-  /* The docs' cards are on the app's canvas, in the app's palette. */
+  /* The docs' cards are the animals in outline, at night. */
   .card .molts {
     display: grid;
     justify-items: center;
@@ -165,6 +224,51 @@ const swatches = [...SIGNALS, ...APP_PALETTE.filter((s) => ["--text", "--muted",
   }
   .card .outline {
     color: var(--muted);
+  }
+  /* A part of the product, at night: the app, a little larger than the card
+     has room for below. */
+  .card.shot {
+    background: radial-gradient(60rem 34rem at 50% 0, #1c2f6b, #05070d 75%);
+    place-items: start center;
+  }
+  .card.shot .shot-frame {
+    width: 1000px;
+    margin-top: 56px;
+    border-radius: 16px;
+    box-shadow: 0 0 120px rgb(70 115 255 / 0.45);
+  }
+  /* A live app's own opening. */
+  .card .app {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: 50% 20%;
+  }
+  /* A walkthrough's poster: its title, and its subject running off the edge.
+     The foot of it is left to the play button. */
+  body.poster {
+    width: 1280px;
+    height: 720px;
+    background: radial-gradient(70rem 40rem at 85% 0, #1f3579, #070b17 78%);
+  }
+  .poster .shot-frame {
+    position: absolute;
+    top: 70px;
+    left: 520px;
+    width: 820px;
+    border-radius: 18px;
+    box-shadow: 0 0 140px rgb(70 115 255 / 0.5);
+  }
+  .poster .title {
+    position: absolute;
+    top: 78px;
+    left: 64px;
+    width: 420px;
+  }
+  .poster h1 {
+    margin-top: 34px;
+    font-size: 64px;
+    line-height: 1.06;
   }
   .card .plate-art {
     display: grid;

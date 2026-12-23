@@ -3,24 +3,36 @@ import * as stylex from "@stylexjs/stylex";
 import { colorVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
+import { Code } from "@astryxdesign/core/Code";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { Link } from "@astryxdesign/core/Link";
+import { List, ListItem } from "@astryxdesign/core/List";
 import { pixel, proportional, Table, type TableColumn } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { VStack } from "@astryxdesign/core/VStack";
-import { api, type LiveRow, type ScheduleRow, type ScheduleState } from "./api";
+import { api, type LiveRow, type ScheduleAuthorization, type ScheduleRow, type ScheduleState } from "./api";
 import { useAccess } from "./Access";
 import { IconClock, IconClose } from "./icons";
 import { failed } from "./toast";
+import { AppDialog } from "./ui/AppDialog";
 import { StateDot } from "./ui/state";
+import { useMe } from "./useMe";
 import { ago, until } from "./util";
 
 /** How many fires the Upcoming list shows, across every node. */
 const UPCOMING = 12;
+
+const PAUSE_REASONS: Record<string, string> = {
+  revoked: "revoked",
+  user_disabled: "user disabled",
+  access_lost: "edit access lost",
+  code_changed: "code or dependencies changed",
+  policy_violation: "output visibility policy",
+};
 
 /**
  * A fire time on the project's clock: "Mon 18:00" within the coming week,
@@ -68,14 +80,22 @@ export function Schedule(props: {
   onClose: () => void;
 }) {
   const { canEdit } = useAccess();
+  const me = useMe()?.user ?? null;
   const [sched, setSched] = useState<ScheduleState | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [authNode, setAuthNode] = useState<string | null>(null);
   // Relative times ("in 4m") move on without an event.
   const [, setNow] = useState(0);
   useEffect(() => {
     const t = window.setInterval(() => setNow((n) => n + 1), 30_000);
     return () => window.clearInterval(t);
   }, []);
+  const reload = () => {
+    api.schedule().then(
+      (s) => (setSched(s), setErr(null)),
+      (e: Error) => setErr(e.message),
+    );
+  };
   useEffect(() => {
     let on = true;
     api.schedule().then(
@@ -90,6 +110,8 @@ export function Schedule(props: {
   const tz = sched?.timezone ?? null;
   const clock = tz ? `${tz} time` : "this server's local time";
   const next = useMemo(() => upcoming(sched?.nodes ?? []), [sched]);
+  const showAuth = Boolean(sched?.can_authorize || sched?.nodes.some((n) => n.authorization && n.authorization.status !== "none"));
+  const canSignAuthorize = Boolean(canEdit && sched?.can_authorize && me?.uid);
 
   const open = (name: string) => (
     <Link onClick={() => props.onOpenNode(name)} tooltip="Open it on the graph">
@@ -159,6 +181,51 @@ export function Schedule(props: {
       width: proportional(1.3, { minWidth: 140 }),
       renderCell: (r) => <LastRun run={r.last} none="not yet" />,
     },
+    ...(showAuth
+      ? [
+          {
+            key: "authorization",
+            header: "Run identity",
+            width: proportional(1.6, { minWidth: 160 }),
+            renderCell: (r: ScheduleRow) => {
+              const a = r.authorization;
+              const status = a?.status ?? "none";
+              const actionLabel = status === "paused" ? "Reauthorize" : status === "active" ? "Manage" : "Authorize";
+              return (
+                <HStack gap={2} vAlign="center">
+                  <VStack gap={0.5}>
+                    {status === "active" && a?.authorized_by ? (
+                      <HStack gap={1.5} vAlign="center">
+                        <StateDot state="fresh" />
+                        <Text size="sm">as {a.authorized_by.name}</Text>
+                      </HStack>
+                    ) : status === "paused" ? (
+                      <Tooltip content={a?.message ?? "Delegated identity is paused"}>
+                        <HStack gap={1.5} vAlign="center">
+                          <StateDot state="failed" />
+                          <Text size="sm">paused · {PAUSE_REASONS[a?.reason ?? ""] ?? a?.reason ?? "needs review"}</Text>
+                        </HStack>
+                      </Tooltip>
+                    ) : (
+                      <Text type="supporting" color="secondary">
+                        none
+                      </Text>
+                    )}
+                    {a?.visibility.shared && status === "active" && (
+                      <Text type="supporting" color="secondary">
+                        shared outputs
+                      </Text>
+                    )}
+                  </VStack>
+                  {canSignAuthorize && !r.parse_error && (
+                    <Button size="sm" variant="ghost" label={actionLabel} onClick={() => setAuthNode(r.name)} />
+                  )}
+                </HStack>
+              );
+            },
+          } satisfies TableColumn<ScheduleRow>,
+        ]
+      : []),
     {
       key: "cascades",
       header: "Then runs",
@@ -261,6 +328,32 @@ export function Schedule(props: {
             description="EXUVIA_SCHEDULER=external: the times below are when it is due to call /api/schedule/tick."
           />
         )}
+        {sched?.output_policy === "private" && sched.restricted_outputs?.has_data && (
+          <Banner
+            status="warning"
+            title="Project sharing is locked while private delegated results exist"
+            description={
+              `This project holds ${sched.restricted_outputs.runs} restricted run(s)` +
+              (sched.restricted_outputs.state_nodes.length ? `, ${sched.restricted_outputs.state_nodes.length} node state(s)` : "") +
+              (sched.restricted_outputs.posts ? `, and ${sched.restricted_outputs.posts} post(s)` : "") +
+              " produced under EXUVIA_DELEGATED_OUTPUT_POLICY=private. Clear them before sharing the project with others."
+            }
+            endContent={
+              canEdit ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  label="Clear restricted outputs"
+                  clickAction={() =>
+                    api
+                      .clearDelegatedOutputs()
+                      .then(reload, failed("Couldn't clear restricted delegated outputs"))
+                  }
+                />
+              ) : undefined
+            }
+          />
+        )}
         {nothing ? (
           <EmptyState
             icon={<IconClock size={32} />}
@@ -313,7 +406,166 @@ export function Schedule(props: {
           )
         )}
       </div>
+      {authNode && (
+        <ScheduleAuthDialog
+          node={authNode}
+          meName={me?.id ?? "yourself"}
+          onChanged={reload}
+          onClose={() => setAuthNode(null)}
+        />
+      )}
     </section>
+  );
+}
+
+function ScheduleAuthDialog(props: { node: string; meName: string; onChanged: () => void; onClose: () => void }) {
+  const [info, setInfo] = useState<ScheduleAuthorization | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let on = true;
+    api.scheduleAuth(props.node).then(
+      (a) => on && (setInfo(a), setErr(null)),
+      (e: Error) => on && setErr(e.message),
+    );
+    return () => {
+      on = false;
+    };
+  }, [props.node]);
+
+  const act = async (call: () => Promise<ScheduleAuthorization>) => {
+    setBusy(true);
+    setErr(null);
+    try {
+      const next = await call();
+      setInfo(next);
+      props.onChanged();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const primaryLabel = info?.status === "paused" ? `Reauthorize as ${props.meName}` : `Authorize as ${props.meName}`;
+  const blockedByPolicy = Boolean(
+    info && info.visibility.policy === "private" && (info.visibility.enforceable === false || info.visibility.shared),
+  );
+
+  return (
+    <AppDialog
+      title={`Schedule identity · ${props.node}`}
+      subtitle="Let this scheduled node run with your identity for connected external services."
+      width={540}
+      onClose={props.onClose}
+      footer={
+        <>
+          {info?.status === "active" && (
+            <Button
+              variant="destructive"
+              label="Revoke"
+              isDisabled={busy}
+              onClick={() => act(() => api.revokeScheduleAuth(props.node, false))}
+            />
+          )}
+          {info?.status === "paused" && (
+            <Button
+              variant="ghost"
+              label="Clear delegation"
+              tooltip="Remove delegated identity and return this node to an ordinary schedule"
+              isDisabled={busy}
+              onClick={() => act(() => api.revokeScheduleAuth(props.node, true))}
+            />
+          )}
+          <Button variant="ghost" label="Close" onClick={props.onClose} />
+          {info && (
+            <Button
+              variant="primary"
+              label={primaryLabel}
+              isDisabled={busy || blockedByPolicy}
+              isLoading={busy}
+              onClick={() => act(() => api.authorizeSchedule(props.node, info.current_code_hash))}
+            />
+          )}
+        </>
+      }
+    >
+      <VStack gap={4}>
+        {err && <Banner status="error" title={err} />}
+        {info && (
+          <>
+            {info.status === "paused" && (
+              <Banner
+                status="warning"
+                title={`Delegated identity paused (${PAUSE_REASONS[info.reason ?? ""] ?? info.reason ?? "needs review"})`}
+                description={info.message ?? undefined}
+              />
+            )}
+            {info.status === "active" && info.authorized_by && (
+              <Banner
+                status="success"
+                title={`Authorized as ${info.authorized_by.name}`}
+                description={
+                  info.authorized_at
+                    ? `Approved ${ago(info.authorized_at)} for code hash ${info.approved_code_hash?.slice(0, 12)}. Downstream nodes and project copies never inherit this approval.`
+                    : undefined
+                }
+              />
+            )}
+            {blockedByPolicy && info.visibility.policy_error ? (
+              <Banner
+                status="error"
+                title="Private delegated output policy prevents approval"
+                description={info.visibility.policy_error}
+              />
+            ) : info.visibility.warning ? (
+              <Banner status="warning" title="Saved results are shared" description={info.visibility.warning} />
+            ) : (
+              <VStack gap={1}>
+                <Heading level={5} accessibilityLevel={4}>
+                  Who can see saved results
+                </Heading>
+                <Text type="supporting" color="secondary">
+                  {info.visibility.summary}
+                </Text>
+                {info.visibility.policy === "private" && (
+                  <Text type="supporting" color="secondary">
+                    Enforced by EXUVIA_DELEGATED_OUTPUT_POLICY=private: wider sharing of this project is blocked while private delegated runs or results exist, until you clear them.
+                  </Text>
+                )}
+              </VStack>
+            )}
+            {info.changed_files.length > 0 && (
+              <VStack gap={1}>
+                <Heading level={5} accessibilityLevel={4}>
+                  Changed since last approval
+                </Heading>
+                <List density="compact" hasDividers>
+                  {info.changed_files.map((f) => (
+                    <ListItem key={f} label={<Code>{f}</Code>} />
+                  ))}
+                </List>
+              </VStack>
+            )}
+            <VStack gap={1}>
+              <Heading level={5} accessibilityLevel={4}>
+                Covered code and dependencies
+              </Heading>
+              <Text type="supporting" color="secondary">
+                Any edit to these files pauses delegated execution until reauthorized (current hash{" "}
+                <Code>{info.current_code_hash.slice(0, 12)}</Code>).
+              </Text>
+              <List density="compact" hasDividers>
+                {info.covered_files.map((f) => (
+                  <ListItem key={f} label={<Code>{f}</Code>} />
+                ))}
+              </List>
+            </VStack>
+          </>
+        )}
+      </VStack>
+    </AppDialog>
   );
 }
 
@@ -330,7 +582,8 @@ function LastRun(props: { run: ScheduleRow["last"]; none: string }) {
     <HStack gap={1.5} vAlign="center">
       <StateDot state={r.status} />
       <Text type="supporting" color="secondary">
-        {r.status} · {ago(at)}
+        {r.status}
+        {r.authorized_by ? ` · as ${r.authorized_by}` : ""} · {ago(at)}
       </Text>
     </HStack>
   );

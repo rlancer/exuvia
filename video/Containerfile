@@ -1,0 +1,24 @@
+# Where the help videos record on a machine that can't film a terminal
+# (Windows: terminal.py needs a pseudo-terminal). README, "Recording in a
+# container". tools/container.mjs builds and runs it; the image holds the
+# tools only, and video/ is mounted at /video.
+FROM node:24-bookworm
+
+# chromium: the camera (CHROME_PATH). fonts-noto-core has Noto Sans Symbols 2,
+# without which Claude Code's status line (⏵⏵) is boxes on camera.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      chromium ffmpeg python3 python-is-python3 curl git ca-certificates \
+      fonts-noto-color-emoji fonts-noto-core \
+ && rm -rf /var/lib/apt/lists/*
+
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
+COPY --from=docker.io/oven/bun:1 /usr/local/bin/bun /usr/local/bin/bun
+
+# The `claude` own-agent starts on camera. Its sign-in is made once with
+# `node tools/container.mjs claude /login` and kept in a volume at /root/.claude.
+RUN curl -fsSL https://claude.ai/install.sh | bash
+ENV PATH="/root/.local/bin:${PATH}" \
+    CHROME_PATH=/usr/bin/chromium
+
+WORKDIR /video

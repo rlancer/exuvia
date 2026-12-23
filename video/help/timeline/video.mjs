@@ -222,8 +222,7 @@ export default async function film(s, { stage }) {
   const parameters = () => app.getByRole("button", { name: /^Parameters/ });
   await s.beat("replay", async () => {
     // A little ahead of the words: the dialog and its two dates take longer than the rest of the line.
-    await s.said("To get two weeks");
-    await s.click(parameters());
+    await s.click(parameters(), { on: "To get two weeks" });
     await s.click(app.getByRole("button", { name: "Replay…" }));
     const dialog = app.getByRole("dialog");
     const dates = dialog.getByPlaceholder("Select a date");
@@ -244,8 +243,7 @@ export default async function film(s, { stage }) {
     await s.fast(speed, () => app.getByText("Replayed as_of").waitFor({ timeout: 900000 }));
     await s.wait(0.6);
     await s.press("Escape");
-    await s.said("the Timeline tab counts");
-    await s.hover(top("Timeline"), 1.2, { dx: 0.8 });
+    await s.hover(top("Timeline"), 1.2, { dx: 0.8, on: "the Timeline tab counts" });
   });
 
   // ---- the Timeline tab ------------------------------------------------------------------
@@ -259,8 +257,7 @@ export default async function film(s, { stage }) {
     await s.said("Each post names");
     const alert = posts().filter({ hasText: ALERTS[0] }).first();
     await s.hover(alert.getByText(/replay/).first(), 1.6, { dx: 0.6 });
-    await s.said("Under the text");
-    await s.hover(alert.getByText("as of this run").first(), 1.2);
+    await s.hover(alert.getByText("as of this run").first(), 1.2, { on: "Under the text" });
   });
   const oldest = () => posts().filter({ hasText: `Volatility above 45% on ${OLDEST}` }).first();
   await s.beat("pinned", async () => {
@@ -271,8 +268,7 @@ export default async function film(s, { stage }) {
     await s.said("This is the board");
     await wheelTo(oldest(), 70);
     await s.hover(oldest().getByText("as of this run").first(), 1.5, { dx: 3 });
-    await s.said("Current version");
-    await s.click(oldest().getByRole("button", { name: "Current version" }));
+    await s.click(oldest().getByRole("button", { name: "Current version" }), { on: "Current version" });
     await app.locator("iframe").first().waitFor();
     await s.wait(1.2);
   });
@@ -291,38 +287,31 @@ export default async function film(s, { stage }) {
     await s.said("save");
     await save();
     if (!read("nodes/vol_alerts.py").includes("THRESHOLD = 0.40")) throw new Error("the edit didn't land: no THRESHOLD = 0.40 in nodes/vol_alerts.py");
-    await s.said("run it by hand");
-    await s.click(button("Run"));
+    await s.click(button("Run"), { on: "run it by hand" });
   });
   await s.beat("hidden", async () => {
     await s.click(tab("Runs"));
     const posted = app.getByText(/^Posted .*by hand/).first();
     await posted.waitFor({ timeout: 120000 });
     await s.hover(posted, 1.2, { dx: 0.3 });
-    await s.said("left off the timeline");
-    await s.click(top("Timeline"), { dx: 0.3 });
+    await s.click(top("Timeline"), { dx: 0.3, on: "left off the timeline" });
     await posts().first().waitFor();
     if (await posts().filter({ hasText: "by hand" }).count()) throw new Error("the post of the run by hand shows on the timeline without being asked for");
-    await s.said("Tick Runs started");
-    await s.click(filters().getByText("Runs started by someone too", { exact: true }));
+    await s.click(filters().getByText("Runs started by someone too", { exact: true }), { on: "Tick Runs started" });
     const mine = posts().filter({ hasText: "by hand" }).first();
     await mine.waitFor();
-    await s.said("marked by hand");
-    await s.hover(mine.getByText(/by hand/).first(), 1.5, { dx: 0.4 });
+    await s.hover(mine.getByText(/by hand/).first(), 1.5, { dx: 0.4, on: "marked by hand" });
   });
 
   // ---- filters, and the canvas's mark ------------------------------------------------------------
   await s.beat("filters", async () => {
     await s.click(filters().getByText("weekly_note", { exact: true }));
     await s.wait(0.9);
-    await s.said("or by stage");
-    await s.click(filters().getByText("Reports", { exact: true }));
-    await s.said("on the canvas");
-    await s.click(top("Graph"));
+    await s.click(filters().getByText("Reports", { exact: true }), { on: "or by stage" });
+    await s.click(top("Graph"), { on: "on the canvas" });
     const mark = button("vol_alerts's posts on the timeline");
     await s.hover(mark, 1);
-    await s.said("Click it");
-    await s.click(mark);
+    await s.click(mark, { on: "Click it" });
     await posts().first().waitFor();
     await s.wait(0.8);
   });

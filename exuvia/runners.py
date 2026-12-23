@@ -37,17 +37,22 @@ fails the run it held.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import re
 import secrets
+import shutil
+import tempfile
 import threading
 import time
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
 from .executor import ExecRequest, ExecResult
+from .run_progress import ProgressFn
 
 LogFn = Callable[[str], None]
 EXT = {"table": "parquet", "json": "json", "multi": "zip"}
@@ -108,6 +113,28 @@ def run_files(root: Path, node_path: str, helpers: list[str]) -> dict[str, str]:
     return out
 
 
+def _replace_file(src: Path, dst: Path) -> None:
+    """Atomically move ``src`` to ``dst``, staging on ``dst``'s filesystem
+    first if ``src`` lives on another mount (``EXDEV``)."""
+    try:
+        os.replace(src, dst)
+        return
+    except OSError as e:
+        if e.errno != errno.EXDEV:
+            raise
+    fd, tmp = tempfile.mkstemp(dir=dst.parent, prefix="runner-", suffix=".part")
+    try:
+        with os.fdopen(fd, "wb") as out, open(src, "rb") as inp:
+            shutil.copyfileobj(inp, out, length=1 << 20)
+        os.replace(tmp, dst)
+    except BaseException:
+        with suppress(FileNotFoundError):
+            os.unlink(tmp)
+        raise
+    with suppress(FileNotFoundError):
+        os.unlink(src)
+
+
 @dataclass
 class Job:
     id: str  # the run's id
@@ -117,6 +144,7 @@ class Job:
     spec: dict[str, Any]  # what the runner gets
     out_dir: Path
     on_log: LogFn
+    on_progress: ProgressFn | None = None
     created: float = field(default_factory=time.time)
     state: str = "waiting"  # waiting | claimed | done
     token: str = ""  # the claim: only that runner answers for the job
@@ -177,7 +205,7 @@ class Broker:
             "state": req.state,
             "timeout": req.timeout,
         }
-        job = Job(req.run_id, project, label, req.node, spec, req.out_dir, on_log)
+        job = Job(req.run_id, project, label, req.node, spec, req.out_dir, on_log, on_progress=req.on_progress)
         with self._lock:
             self._jobs[job.id] = job
             online = any(label in r.labels and time.time() - r.seen < ONLINE_S for r in self._runners.values())
@@ -260,8 +288,15 @@ class Broker:
             raise RunnerError(403, f"run {job_id} was claimed by another runner")
         return job
 
-    def log(self, job_id: str, token: str, runner_key: str, text: str) -> None:
-        """A heartbeat, with what the run printed since the last one."""
+    def log(
+        self,
+        job_id: str,
+        token: str,
+        runner_key: str,
+        text: str,
+        progress: dict[str, Any] | None = None,
+    ) -> None:
+        """A heartbeat, with what the run printed and any progress since the last one."""
         with self._lock:
             job = self._held(job_id, token, runner_key)
             job.seen = time.time()
@@ -270,26 +305,69 @@ class Broker:
                 r.seen = job.seen
         if text:
             job.on_log(text)
+        if progress is not None and job.on_progress is not None:
+            job.on_progress(progress)
 
-    def output(self, job_id: str, token: str, runner_key: str, kind: str, artifact_id: str, src: Path) -> None:
-        """Keep the output file the runner sent, at ``src``, once its bytes
-        hash to ``artifact_id`` (moved into the run's output folder)."""
+    def _check_output(self, job_id: str, token: str, runner_key: str, kind: str, artifact_id: str) -> Job:
         if kind not in EXT:
             raise RunnerError(400, f"kind must be one of {', '.join(EXT)}, not {kind!r}")
         if not re.fullmatch(r"[0-9a-f]{16}", artifact_id or ""):
             raise RunnerError(400, "artifact_id is the first 16 hex digits of the output's sha256")
         with self._lock:
-            job = self._held(job_id, token, runner_key)
+            return self._held(job_id, token, runner_key)
+
+    def output_dir(self, job_id: str, token: str, runner_key: str, kind: str, artifact_id: str) -> Path:
+        """Validate the claim and return the output folder where an upload
+        should be staged so moving it into place stays on the same filesystem."""
+        job = self._check_output(job_id, token, runner_key, kind, artifact_id)
+        job.out_dir.mkdir(parents=True, exist_ok=True)
+        return job.out_dir
+
+    def output(
+        self,
+        job_id: str,
+        token: str,
+        runner_key: str,
+        kind: str,
+        artifact_id: str,
+        src: Path,
+        *,
+        fmt: str | None = None,
+    ) -> None:
+        """Keep the output file the runner sent, at ``src``, once its bytes
+        hash to ``artifact_id`` (moved into the run's output folder). For a
+        manifest-backed multi-output (``fmt == 'manifest-bundle'``), verifies
+        and unpacks the manifest and every part file."""
+        import zipfile
+
+        from .executor import unpack_manifest_bundle
+
+        job = self._check_output(job_id, token, runner_key, kind, artifact_id)
+        if kind == "multi" and fmt == "manifest-bundle":
+            job.out_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                final_str = unpack_manifest_bundle(src, job.out_dir, artifact_id)
+            except (zipfile.BadZipFile, KeyError, ValueError, RuntimeError) as e:
+                raise RunnerError(422, f"invalid multi-output bundle: {e}") from None
+            with suppress(FileNotFoundError):
+                os.unlink(src)
+            with self._lock:
+                self._held(job_id, token, runner_key)
+                job.output = (kind, artifact_id, final_str)
+            return
         h = hashlib.sha256()
         with open(src, "rb") as f:
             for chunk in iter(lambda: f.read(1 << 20), b""):
                 h.update(chunk)
         if h.hexdigest()[:16] != artifact_id:
             raise RunnerError(422, "the output's bytes don't match its artifact_id: it was not kept")
+        with self._lock:
+            self._held(job_id, token, runner_key)
         job.out_dir.mkdir(parents=True, exist_ok=True)
         final = job.out_dir / f"{artifact_id}.{EXT[kind]}"
-        os.replace(src, final)
+        _replace_file(src, final)
         with self._lock:
+            self._held(job_id, token, runner_key)
             job.output = (kind, artifact_id, str(final))
 
     def finish(self, job_id: str, token: str, runner_key: str, result: dict[str, Any]) -> None:

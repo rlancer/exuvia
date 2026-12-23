@@ -62,7 +62,7 @@ from pathlib import Path
 from typing import Any
 
 REPO = Path(__file__).resolve().parents[2]
-README = REPO / "README.md"
+AGENT_SETUP = REPO / "docs" / "agent-setup.md"
 PROJECT = "my-research"
 PORTS = range(7420, 7440)
 SITE_STEPS = "https://raw.githubusercontent.com/rlancer/exuvia/main/agent/setup.txt"
@@ -79,30 +79,25 @@ def log(msg: str) -> None:
     print(f"[e2e] {msg}", flush=True)
 
 
-def readme_section(heading: str) -> str:
-    text = README.read_text(encoding="utf-8")
-    return text.split(f"## {heading}", 1)[1].split("\n## ", 1)[0]
-
-
 def setup_prompt(steps_url: str | None = None) -> str:
-    """The fenced ```text block under '## Set up with your agent', with its steps
-    URL pointed at ``steps_url`` when one is given."""
-    m = re.search(r"```text\n(.*?)```", readme_section("Set up with your agent"), re.S)
+    """The fenced ```text block in docs/agent-setup.md, with its steps URL
+    pointed at ``steps_url`` when one is given."""
+    m = re.search(r"```text\n(.*?)```", AGENT_SETUP.read_text(encoding="utf-8"), re.S)
     if not m:
-        raise SystemExit("no ```text block under 'Set up with your agent' in README.md")
+        raise SystemExit("no ```text block in docs/agent-setup.md")
     prompt = m.group(1).strip()
     if steps_url:
         if SITE_STEPS not in prompt:
-            raise SystemExit(f"the README's setup prompt no longer links to {SITE_STEPS}")
+            raise SystemExit(f"the setup prompt in docs/agent-setup.md no longer links to {SITE_STEPS}")
         prompt = prompt.replace(SITE_STEPS, steps_url)
     return prompt
 
 
 def setup_steps() -> str:
     """The ```text file=agent/setup.txt block: what the site serves at /agent/setup.txt."""
-    m = re.search(r"```text file=agent/setup\.txt\n(.*?)```", readme_section("Set up with your agent"), re.S)
+    m = re.search(r"```text file=agent/setup\.txt\n(.*?)```", AGENT_SETUP.read_text(encoding="utf-8"), re.S)
     if not m:
-        raise SystemExit("no ```text file=agent/setup.txt block under 'Set up with your agent' in README.md")
+        raise SystemExit("no ```text file=agent/setup.txt block in docs/agent-setup.md")
     return m.group(1)
 
 

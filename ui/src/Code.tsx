@@ -1,7 +1,7 @@
-import { useState } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { borderVars, colorVars, radiusVars, sizeVars, spacingVars, typeScaleVars, typographyVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { Button } from "@astryxdesign/core/Button";
+import { useCopy } from "./ui/useCopy";
 
 const styles = stylex.create({
   // One block on the code ground: the text, and the button that copies it in its corner.
@@ -46,22 +46,7 @@ const styles = stylex.create({
 
 /** A block of text to copy, with a button that copies it. */
 export function Code(props: { text: string; wrap?: boolean }) {
-  const [copied, setCopied] = useState(false);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(props.text);
-    } catch {
-      // No clipboard API (plain http on another host): copy through a selection.
-      const t = document.createElement("textarea");
-      t.value = props.text;
-      document.body.appendChild(t);
-      t.select();
-      document.execCommand("copy");
-      t.remove();
-    }
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  };
+  const [copied, copy] = useCopy();
   return (
     <div {...stylex.props(styles.block)}>
       <pre {...stylex.props(styles.text, props.wrap && styles.prose)}>
@@ -70,7 +55,7 @@ export function Code(props: { text: string; wrap?: boolean }) {
           : // Lines break only at spaces: a browser would also break after `-`, splitting `--url`.
             props.text.split(/( )/).map((part, i) => (part === " " ? " " : <span key={i} {...stylex.props(styles.tok)}>{part}</span>))}
       </pre>
-      <Button size="sm" label={copied ? "Copied" : "Copy"} onClick={copy} xstyle={styles.copy} />
+      <Button size="sm" label={copied ? "Copied" : "Copy"} onClick={() => copy(props.text)} xstyle={styles.copy} />
     </div>
   );
 }

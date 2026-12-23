@@ -60,6 +60,8 @@ class RunReq(BaseModel):
 class RunAllReq(BaseModel):
     targets: list[str] | None = None
     force: bool = False
+    # Re-run required non-push upstream ancestors of targets too, even when fresh.
+    force_upstream: bool = False
     params: dict[str, Any] | None = None
     wait: float | None = None
 
@@ -96,6 +98,10 @@ class StateReq(BaseModel):
 class ScheduleReq(BaseModel):
     paused: bool | None = None
     cron: str | None = None  # "" turns the schedule off; null drops the override
+
+
+class ScheduleAuthReq(BaseModel):
+    code_hash: str | None = None  # optional optimistic check against the code hash reviewed by the user
 
 
 def _node(ctx: Ctx, name: str) -> Any:
@@ -282,26 +288,65 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
     @r.post("/run")
     async def run_all(body: RunAllReq, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         """Bring the graph (or ``targets``) up to date for one parameter set.
-        Only stale nodes run unless ``force``."""
+        Only stale nodes run unless ``force`` or ``force_upstream``."""
         ws = ctx.ws
         params = resolve_params(ws, body.params)
         if body.targets is None:
             st = ws.status(params)
-            targets = list(st) if body.force else [n for n, s in st.items() if s["state"] in ("stale", "new", "failed")]
+            targets = (
+                list(st)
+                if (body.force or body.force_upstream)
+                else [n for n, s in st.items() if s["state"] in ("stale", "new", "failed")]
+            )
         else:
             targets = body.targets
             for t in targets:
                 _need(ws, t)
         if not targets:
-            return {"ok": True, "targets": targets, "params": params}
-        task = asyncio.create_task(ws.run(targets, params=params, force=set(targets) if body.force else set()))
+            return {"ok": True, "targets": targets, "params": params, "batch_id": None, "run_ids": {}, "started": []}
+        queued: dict[str, str] = {}
+        ready = asyncio.Event()
+
+        def _on_queued(ids: dict[str, str]) -> None:
+            queued.update(ids)
+            ready.set()
+
+        task = ws.spawn(
+            ws.run(
+                targets,
+                params=params,
+                force=set(targets) if (body.force or body.force_upstream) else set(),
+                force_upstream=body.force_upstream,
+                on_queued=_on_queued,
+            )
+        )
+        task.add_done_callback(lambda _: ready.set())
+        await ready.wait()
+        if task.done() and not task.cancelled():
+            exc = task.exception()
+            if exc is not None:
+                if isinstance(exc, KeyError):
+                    raise HTTPException(404, str(exc.args[0])) from exc
+                if isinstance(exc, ValueError):
+                    raise HTTPException(400, str(exc)) from exc
+                raise exc
+        first = ws.store.run(next(iter(queued.values()))) if queued else None
+        batch_id = first["batch_id"] if first else None
+        out: dict[str, Any] = {
+            "ok": True,
+            "targets": targets,
+            "params": params,
+            "batch_id": batch_id,
+            "run_ids": queued,
+            "started": list(queued),
+        }
         if body.wait is None:
-            return {"ok": True, "targets": targets, "params": params}
+            return out
         finals = await _await_run(task, body.wait)
         if finals is None:
-            return {"ok": True, "targets": targets, "params": params, "running": True}
+            return {**out, "running": True}
         ok, report = graph_report(ws, finals)
-        return {"ok": ok, "targets": targets, "params": params, "running": False, **report}
+        return {**out, "ok": ok, "running": False, **report}
 
     @r.post("/run-stale")
     async def run_stale(ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
@@ -375,12 +420,60 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
             ws.set_paused(name, body.paused)
         return {"ok": True, "schedule": ws.status().get(name, {}).get("schedule")}
 
+    @r.get("/nodes/{name}/schedule/authorization")
+    def schedule_authorization_get(name: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Delegated schedule authorization status for ``name`` (#576): who
+        authorized it, covered files, any pause reason and who can see saved
+        outputs (with a warning when shared)."""
+        try:
+            return ctx.ws.schedule_authorization(name)
+        except KeyError as e:
+            raise HTTPException(404, str(e.args[0])) from e
+
+    @r.post("/nodes/{name}/schedule/authorization")
+    def schedule_authorization_set(
+        name: str, body: ScheduleAuthReq | None = None, ctx: Ctx = Depends(get_ctx)
+    ) -> dict[str, Any]:
+        """Explicitly authorize scheduled node ``name`` to run with the
+        signed-in editor's identity for its current code and dependencies."""
+        req = body or ScheduleAuthReq()
+        try:
+            return ctx.ws.authorize_schedule(name, code_hash=req.code_hash)
+        except KeyError as e:
+            raise HTTPException(404, str(e.args[0])) from e
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        except PermissionError as e:
+            raise HTTPException(403, str(e)) from e
+        except RuntimeError as e:
+            raise HTTPException(409, str(e)) from e
+
+    @r.delete("/nodes/{name}/schedule/authorization")
+    def schedule_authorization_revoke(name: str, clear: bool = False, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Revoke delegated schedule authorization for ``name``. Keeps a paused
+        record by default so the UI and logs explain how to reauthorize; pass
+        ``?clear=true`` to remove delegation and return to an ordinary schedule."""
+        try:
+            return ctx.ws.revoke_schedule_authorization(name, clear=clear)
+        except KeyError as e:
+            raise HTTPException(404, str(e.args[0])) from e
+
+    @r.post("/delegation/clear-outputs")
+    async def clear_delegated_outputs(ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        """Clear all private delegated runs, unreferenced artifacts, derived
+        ``node_state``, and timeline posts so the project can be shared under
+        ``EXUVIA_DELEGATED_OUTPUT_POLICY=private`` (#588)."""
+        try:
+            return await asyncio.to_thread(ctx.ws.clear_restricted_outputs)
+        except RuntimeError as e:
+            raise HTTPException(409, str(e)) from e
+
 
 def history_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
     """Add the routes for past runs and the code's history to ``r``."""
     @r.get("/nodes/{name}/runs")
     def runs(name: str, ctx: Ctx = Depends(get_ctx)) -> list[dict[str, Any]]:
-        return ctx.ws.store.runs_for(name)
+        return [ctx.ws.progress.enrich_run(r) for r in ctx.ws.store.runs_for(name)]
 
     @r.get("/nodes/{name}/history")
     def history(name: str, ctx: Ctx = Depends(get_ctx)) -> list[dict[str, Any]]:
@@ -501,15 +594,16 @@ def history_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         return ctx.ws.snapshot()
 
     @r.get("/runs")
-    def recent_runs(ctx: Ctx = Depends(get_ctx)) -> list[dict[str, Any]]:
-        return ctx.ws.store.recent_runs()
+    def recent_runs(batch: str | None = None, ctx: Ctx = Depends(get_ctx)) -> list[dict[str, Any]]:
+        rows = ctx.ws.store.runs_by_batch(batch) if batch is not None else ctx.ws.store.recent_runs()
+        return [ctx.ws.progress.enrich_run(r) for r in rows]
 
     @r.get("/runs/{run_id}")
     def run_detail(run_id: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         row = ctx.ws.store.run(run_id)
         if row is None:
             raise HTTPException(404, "no such run")
-        return row
+        return ctx.ws.progress.enrich_run(row)
 
     @r.post("/runs/{run_id}/cancel")
     def cancel(run_id: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:

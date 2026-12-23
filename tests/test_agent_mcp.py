@@ -382,7 +382,7 @@ def test_a_server_that_fails_does_not_stop_the_turn(tmp_path):
     assert [e["type"] for e in events][-1] == "done"
     system, names = agent.provider.seen[0]
     assert "`lan`: not available this turn (10.0.0.1 is a private address" in system
-    assert set(names) == {t["name"] for t in TOOLS}
+    assert names == [t["name"] for t in agent._offered_tools()]
 
 
 # -- the API -----------------------------------------------------------------------

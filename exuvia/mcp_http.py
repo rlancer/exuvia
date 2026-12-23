@@ -16,6 +16,9 @@ runs are recorded with the origin ``mcp``. On a hub with sharing
 (sharing.py) a client sees only the projects its person can open, and in a
 project they can only view it gets the read-only tools.
 
+``?mode=compact`` after any of these addresses gives the client the compact
+tool list (guide.compact_tools), as ``exuvia mcp --compact`` does.
+
 The session manager is stateless: every POST stands alone, so any replica can
 answer it and a restart drops nothing. The tools never ask the client
 anything back, which is all a session would buy: ``request_secret`` answers
@@ -29,7 +32,9 @@ import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
+from urllib.parse import parse_qs
 
+from .guide import topic_text
 from .mcp_server import (
     HUB_API_TOOLS,
     HUB_PROJECT_CHANGES,
@@ -40,16 +45,20 @@ from .mcp_server import (
     ORIGIN,
     PROJECT_FREE,
     SHARING_TOOLS,
+    _confirm_entry,
     build_server,
     confirm_answer,
+    confirm_projects_answer,
     hub_api_call,
+    hub_brief,
     hub_instructions,
     hub_tool_list,
+    invalid_project_reason,
     made_project,
     needs_confirm,
+    parse_confirm_projects,
     project_free,
-    resource_links,
-    secret_request_links,
+    request_links,
     tool_result,
     unconfirmed,
 )
@@ -62,6 +71,8 @@ _base_url: contextvars.ContextVar[str] = contextvars.ContextVar("exuvia_mcp_base
 # The workbench of the project an endpoint serves: the endpoint's address
 # (_base) without the /mcp at its end (``<server>`` or ``<hub>/p/<project>``).
 _workbench: contextvars.ContextVar[str] = contextvars.ContextVar("exuvia_mcp_workbench", default="")
+# Whether the request asks for the compact tool list (?mode=compact).
+_compact: contextvars.ContextVar[bool] = contextvars.ContextVar("exuvia_mcp_compact", default=False)
 # The request's role in the project a /p/<id>/mcp request is about (sharing.py).
 _role: contextvars.ContextVar[str | None] = contextvars.ContextVar("exuvia_mcp_role", default="owner")
 
@@ -95,30 +106,46 @@ class ProjectBackend(Backend):
     request's path names."""
 
     def instructions_now(self) -> str:
-        return _ctx.get().agent.instructions()
+        return _ctx.get().agent.brief()
 
     async def instructions(self) -> str:
         return self.instructions_now()
 
+    async def guide(self, args: dict[str, Any]) -> tuple[bool, str]:
+        return _ctx.get().agent.guide(args)
+
     async def tools(self) -> list[dict[str, Any]]:
         role = _role.get()
         agent = _ctx.get().agent
-        return [t for t in _tool_defs() if _may(role, t["name"]) and agent.may_call(t["name"])]
+        return [t for t in agent.tools() if _may(role, t["name"])]
 
     async def call_tool(self, name: str, args: dict[str, Any]) -> tuple[bool, str]:
+        from .agent import _SPECS
+
+        if name not in _SPECS:
+            return False, f"unknown tool: {name}"
         if not _may(_role.get(), name):
             return False, _view_only(None)
-        from .agent import RESOURCE_TOOLS
 
         ok, text, extra = await _ctx.get().agent.call_tool(name, args, ORIGIN)
         if extra.get("images"):
             return tool_result(ok, text, extra)
-        if ok and name == "request_secret":
+        if ok:
             base = _workbench.get()
-            text = secret_request_links(text, base, f"--url {base}")
-        elif ok and name in RESOURCE_TOOLS:
-            text = resource_links(text, _workbench.get())
+            text = request_links(name, text, base, f"--url {base}")
         return ok, text
+
+
+def _hub_integrations(hub: Any) -> list[dict[str, Any]]:
+    """Hub-level integration catalog for authenticated non-link callers."""
+    from . import auth
+
+    ident = auth.current()
+    if ident is not None and ident.method == "link":
+        return []
+    if hub.integrations is None:
+        return []
+    return hub.integrations.catalog_summary()
 
 
 class HubLocalBackend(Backend):
@@ -136,7 +163,7 @@ class HubLocalBackend(Backend):
         self.confirmed = Confirmed()
 
     def instructions_now(self) -> str:
-        return hub_instructions(_base_url.get(), self.hub.visible())
+        return hub_brief(_base_url.get(), self.hub.visible(), _hub_integrations(self.hub))
 
     async def instructions(self) -> str:
         return self.instructions_now()
@@ -181,9 +208,11 @@ class HubLocalBackend(Backend):
 
     async def guide(self, args: dict[str, Any]) -> tuple[bool, str]:
         if not args.get("project"):
-            return True, self.instructions_now()
+            if args.get("topic") is not None:
+                return True, topic_text(args["topic"], await self.tools())
+            return True, hub_instructions(_base_url.get(), self.hub.visible(), _hub_integrations(self.hub))
         ctx, problem = await self._project(args["project"])
-        return (False, problem) if problem else (True, ctx.agent.instructions())
+        return (False, problem) if problem else ctx.agent.guide(args)
 
     def _entry(self, project: str) -> dict[str, Any]:
         """The hub's listing of ``project``, as the caller sees it."""
@@ -193,22 +222,57 @@ class HubLocalBackend(Backend):
         """The refusal of ``name``'s change to ``project`` when the caller has not confirmed it."""
         from . import auth
 
-        if self.confirmed.ok(auth.current_id() or "", project):
+        pid = project.strip()
+        if self.confirmed.ok(auth.current_id() or "", pid):
             return None
-        return unconfirmed(project, name, f"{_base_url.get()}/p/{project}/", self._entry(project).get("name"))
+        return unconfirmed(pid, name, f"{_base_url.get()}/p/{pid}/", self._entry(pid).get("name"))
 
     async def call_tool(self, name: str, args: dict[str, Any]) -> tuple[bool, str]:
         from . import auth
+        from .agent import _SPECS
 
         who = auth.current_id() or ""
         if name == "list_projects":
-            return True, json.dumps({"projects": self.hub.visible(), "templates": self.hub.templates()}, indent=1)
+            out: dict[str, Any] = {"projects": self.hub.visible(), "templates": self.hub.templates()}
+            catalog = _hub_integrations(self.hub)
+            if catalog:
+                out["integrations"] = catalog
+            return True, json.dumps(out, indent=1)
         if name == "confirm_project":
             _ctx, problem = await self._project(args.get("project"))
             if problem:
                 return False, problem
             self.confirmed.confirm(who, args["project"])
             return True, confirm_answer(self._entry(args["project"]), f"{_base_url.get()}/p/{args['project']}/")
+        if name == "confirm_projects":
+            requested, err = parse_confirm_projects(args.get("projects"))
+            if err is not None or requested is None:
+                return False, err or "projects must be a non-empty list"
+            visible = {p["id"]: p for p in self.hub.visible() if isinstance(p.get("id"), str)}
+            base = _base_url.get()
+            results: list[dict[str, Any]] = []
+            for pid in requested:
+                reason = invalid_project_reason(pid)
+                if reason is not None:
+                    results.append({"id": pid, "status": "invalid", "error": reason})
+                    continue
+                if not self.hub.exists(pid):
+                    results.append({
+                        "id": pid,
+                        "status": "missing",
+                        "error": f"no project {pid} on this hub: list_projects shows them",
+                    })
+                    continue
+                if self.role_of(pid) is None:
+                    results.append({
+                        "id": pid,
+                        "status": "forbidden",
+                        "error": f"PERMISSION: you don't have access to project {pid}; ask its owner to share it with you",
+                    })
+                    continue
+                self.confirmed.confirm(who, pid)
+                results.append({"status": "confirmed", **_confirm_entry(visible.get(pid, {"id": pid}), f"{base}/p/{pid}/")})
+            return confirm_projects_answer(results)
         if name in PROJECT_FREE:
             return await project_free(name, args, "hub")
         if name in HUB_API_TOOLS:
@@ -221,6 +285,21 @@ class HubLocalBackend(Backend):
             if made:  # a project the agent made is the one it means
                 self.confirmed.confirm(who, made)
             return ok, text
+        if name == "describe_integration" and not args.get("project"):
+            ident = auth.current()
+            if ident is not None and ident.method == "link":
+                return False, "PERMISSION: share links cannot inspect hub integrations"
+            if self.hub.integrations is None:
+                return False, "No hub integrations are configured on this server."
+            try:
+                payload = await self.hub.integrations.describe_integration(
+                    str(args.get("id") or ""), None, origin=_base_url.get()
+                )
+            except (KeyError, ValueError) as e:
+                return False, str(e.args[0] if e.args else e)
+            return True, json.dumps(payload)
+        if name not in _SPECS:
+            return False, f"unknown tool: {name}"
         args = dict(args)
         project = args.pop("project", None)
         ctx, problem = await self._project(project)
@@ -233,16 +312,13 @@ class HubLocalBackend(Backend):
             if refused:
                 return False, refused
             self.confirmed.confirm(who, project)  # still working in it: it stays confirmed
-        from .agent import RESOURCE_TOOLS
 
         ok, text, extra = await ctx.agent.call_tool(name, args, ORIGIN)
         if extra.get("images"):
             return tool_result(ok, text, extra)
-        if ok and name == "request_secret":
+        if ok:
             base = f"{_base_url.get()}/p/{project}"
-            text = secret_request_links(text, base, f"--url {base}")
-        elif ok and name in RESOURCE_TOOLS:
-            text = resource_links(text, f"{_base_url.get()}/p/{project}")
+            text = request_links(name, text, base, f"--url {base}")
         return ok, text
 
 
@@ -287,7 +363,7 @@ class McpEndpoint:
         role: Callable[[dict[str, Any]], str | None] | None = None,
     ):
         # Stateless: no connection to send the client a request on (elicitation).
-        self.server = build_server(backend, backend.instructions_now, elicit=False)
+        self.server = build_server(backend, backend.instructions_now, elicit=False, compact=_compact.get)
         self.resolve = resolve
         self.role = role
         self.manager: Any = None
@@ -320,6 +396,8 @@ class McpEndpoint:
         base = _base(scope)
         ctx_token, url_token = _ctx.set(ctx), _base_url.set(base)
         bench_token = _workbench.set(base + _route_path(scope).rstrip("/").removesuffix("/mcp"))
+        asked = parse_qs(scope.get("query_string", b"").decode("latin-1")).get("mode", [])
+        compact_token = _compact.set("compact" in asked)
         role_token = _role.set(self.role(scope) if self.role is not None else "owner")
         try:
             await self.manager.handle_request(scope, receive, send)
@@ -328,6 +406,7 @@ class McpEndpoint:
             _base_url.reset(url_token)
             _workbench.reset(bench_token)
             _role.reset(role_token)
+            _compact.reset(compact_token)
 
 
 MCP_METHODS = ["GET", "POST", "DELETE"]

@@ -692,11 +692,13 @@ def test_every_hub_store_round_trips_through_one_hub_db(tmp_path):
     """Each hub record store declares only its tables (db.HubRecordStore
     does the rest), and dump_to / replace_from carry every row of every
     store in HUB_STORES through one hub.db into another hub's database."""
+    from exuvia import envvars
     from exuvia.apphosts import AppStore
     from exuvia.auth import Identity
     from exuvia.datakeys import DataKeyStore
     from exuvia.db import HUB_STORES, HubRecordStore, SQLiteDatabase
     from exuvia.groups import GroupStore
+    from exuvia.integrations import IntegrationStore
     from exuvia.resources import ResourceStore
     from exuvia.sharing import SharingStore
     from exuvia.users import UserStore
@@ -709,6 +711,7 @@ def test_every_hub_store_round_trips_through_one_hub_db(tmp_path):
             "sharing": SharingStore(db, scope="h/", users=users),
             "groups": GroupStore(db, scope="h/", users=users),
             "resources": ResourceStore(db, scope="h/"),
+            "integrations": IntegrationStore(db, scope="h/"),
             "data_keys": DataKeyStore(db, scope="h/"),
             "apps": AppStore(db, scope="h/"),
         }
@@ -734,6 +737,23 @@ def test_every_hub_store_round_trips_through_one_hub_db(tmp_path):
     here["apps"].put("sales", "board", "vol_board", by=ann.id)
     here["resources"].create("TOKEN", "secret", "sealed", ann.id)
     here["resources"].access(here["resources"].catalog()[0]["id"], "sales", "granted", ann.id)
+    kr = envvars.Keyring(tmp_path / "kr")
+    here["integrations"].create(
+        iid="acme",
+        name="Acme",
+        description="",
+        mode="oauth",
+        env_var="ACME_TOKEN",
+        config={
+            "authorize_url": "https://idp.example/auth",
+            "token_url": "https://idp.example/token",
+            "client_id": "cid",
+        },
+        client_secret=None,
+        keyring=kr,
+        by=ann.id,
+    )
+    here["integrations"].save_connection("acme", "sales", kr, access_token="tok_1", by=ann.id)
     before = rows(here)
     assert all(any(tables.values()) for tables in before.values())  # something of each store to carry
 

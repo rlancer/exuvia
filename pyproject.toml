@@ -32,6 +32,7 @@ dependencies = [
     # botocore holds below 3.
     "tzdata>=2024.1",
     "websockets>=13",  # drives a headless Chrome over CDP for pictures in emails (exuvia/render.py); uvicorn[standard] has it too
+    "exuvia-rolldown>=0.1.0",  # in-process Rolldown bundler for views (exuvia/view_bundle.py)
 ]
 
 [project.optional-dependencies]
@@ -71,15 +72,19 @@ fallback-version = "0.0.0"
 cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true } }]
 
 [tool.hatch.build.targets.wheel]
-packages = ["exuvia"]
+packages = ["exuvia", "docs"]
+exclude = ["docs/design/**"]
 # The built UI is gitignored; `artifacts` ships it anyway. The sdist needs it
 # too because `uv build` builds the wheel from the sdist.
 artifacts = ["exuvia/static/**"]
 
+[tool.hatch.build.targets.wheel.sources]
+"docs" = "exuvia/_docs"
+
 [tool.hatch.build.targets.sdist]
 artifacts = ["exuvia/static/**"]
-# The website is not part of the package.
-exclude = ["/site"]
+# The website, internal design notes and companion Rust crates are not part of the package.
+exclude = ["/site", "/docs/design", "/crates"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,0 +1,124 @@
+{
+  "title": "NYC Taxi Geo Explorer",
+  "docs": "data-sources",
+  "voice": "The narration, one segment per beat of video.mjs, in order. `chapter` starts a YouTube chapter there; `pad` is the silence after the line before the next beat may start; a beat also waits for its actions to finish.",
+  "music": false,
+  "tail": 2,
+  "youtube": {
+    "title": "NYC Taxi Geo Explorer: public data catalogs, DuckDB spatial SQL & GeoJSON API | exuvia",
+    "description": "Walkthrough of Exuvia's bundled Public S3 & Open Data catalog, -- store: view live views, automatic DuckDB spatial SQL (ST_Union_Agg, ST_SimplifyPreserveTopology, ST_Centroid, ST_MakeLine), the offline NYC Taxi Map view, and streaming application/geo+json with ST_Intersects into MapLibre GL.\n\nTry it yourself: uvx exuvia serve examples/nyc_taxi\n\nTutorial: https://github.com/rlancer/exuvia/tree/main/examples/nyc_taxi\nData sources docs: https://exuvia.run/docs/data-sources/\nHTTP API docs: https://exuvia.run/docs/http-api/\nhttps://exuvia.run/",
+    "tags": [
+      "exuvia",
+      "duckdb",
+      "duckdb spatial",
+      "geojson",
+      "maplibre",
+      "geospatial",
+      "nyc taxi",
+      "sql",
+      "python",
+      "data pipeline",
+      "data apps",
+      "open data"
+    ]
+  },
+  "segments": [
+    {
+      "id": "intro",
+      "chapter": "Introduction",
+      "pad": 0.5,
+      "text": "Exuvia ships with built-in public data catalogs, native DuckDB spatial SQL, and a GeoJSON HTTP API. In this walkthrough we'll browse public S3 datasets, run the NYC Taxi Geo Explorer pipeline over nearly three million trips and two hundred sixty taxi zones, explore the offline map view, and stream live three-D layers into MapLibre GL."
+    },
+    {
+      "id": "publicdata",
+      "chapter": "Public data catalogs & live views",
+      "pad": 0.4,
+      "text": "Open the Data tab. Under Public data, Exuvia bundles zero-credential catalogs like Hugging Face Datasets and Public S3 and Open Data, right beside your own connections and OAuth sources."
+    },
+    {
+      "id": "previewtrips",
+      "pad": 0.4,
+      "text": "Open the nyc_taxi schema and preview yellow_2024_01: nearly three million January Yellow Taxi trips queried straight from public CloudFront Parquet, with every DuckDB column type shown live."
+    },
+    {
+      "id": "storeview",
+      "pad": 0.4,
+      "text": "Below the preview, Bypass storage is on by default. Creating a view node adds store colon view, so Exuvia saves only a two-hundred-row preview sample and pushes downstream filters straight into the remote Parquet file."
+    },
+    {
+      "id": "previewgeoms",
+      "pad": 0.4,
+      "text": "Go back and preview zone_geometries: the official NYC taxi zone polygons from NYC Open Data, loaded directly as WGS84 geometry through DuckDB spatial."
+    },
+    {
+      "id": "graph",
+      "chapter": "Run the spatial SQL pipeline",
+      "pad": 0.4,
+      "text": "Back on the graph, the NYC Taxi Geo Explorer project wires those public datasets into five SQL nodes across two stages. Yellow trips attaches public_s3 as a live view parameterized by month."
+    },
+    {
+      "id": "spatialsql",
+      "pad": 0.4,
+      "text": "Taxi zones merges multi-part island polygons with ST_Union_Agg, simplifies boundaries with ST_SimplifyPreserveTopology, and computes centroids with ST_Centroid. Downstream, top_corridors builds WGS84 line strings with ST_MakeLine. Exuvia detects ST functions and loads DuckDB's spatial extension automatically."
+    },
+    {
+      "id": "rungraph",
+      "pad": 0.5,
+      "text": "Click Run stale. All five nodes run in order: nearly three million trips aggregated into two hundred sixty zone polygons, twenty-four-hour borough rhythms, and the top one hundred pickup-to-dropoff corridors."
+    },
+    {
+      "id": "zonestats",
+      "pad": 0.4,
+      "text": "Open zone_stats's Data tab. Two hundred sixty rows and thirteen columns, storing pickups, revenue, average fare, tip rate, and each zone's native geometry in a compact Parquet output."
+    },
+    {
+      "id": "viewopen",
+      "chapter": "Offline NYC Taxi Map view",
+      "pad": 0.4,
+      "text": "Now open Views, and launch NYC Taxi Map as an app. Built-in Exuvia views run inside an offline sandbox with zero external tile requests, so this view queries zone_stats with ST_AsGeoJSON and projects all two hundred sixty polygons directly in SVG."
+    },
+    {
+      "id": "viewmetrics",
+      "pad": 0.4,
+      "text": "Switch metrics across the top: revenue, average fare, and average tip percent. The choropleth, summary cards, and ranked zone table all update together."
+    },
+    {
+      "id": "viewborough",
+      "pad": 0.5,
+      "text": "Filter by Manhattan to auto-zoom the map and scope the hourly pickup rhythm below. Click Midtown Center right on the map to inspect its pickups, revenue, and top corridors."
+    },
+    {
+      "id": "apicurl",
+      "chapter": "GeoJSON HTTP API",
+      "pad": 0.4,
+      "text": "Every spatial output is also served over Exuvia's HTTP API. Request a node's data with Accept application slash geo plus json, and Exuvia streams an RFC 7946 FeatureCollection: two hundred sixty zone polygons ready for any mapping client."
+    },
+    {
+      "id": "apibbox",
+      "pad": 0.5,
+      "text": "You can run sandboxed DuckDB spatial SQL over HTTP too. Posting a query with ST_Intersects and ST_MakeEnvelope returns only the thirty Midtown zones inside that bounding box, already formatted as GeoJSON."
+    },
+    {
+      "id": "mapload",
+      "chapter": "MapLibre GL 3D explorer",
+      "pad": 0.4,
+      "text": "Open the standalone MapLibre GL app included in the example. It streams zone_stats and top_corridors from Exuvia as GeoJSON, rendering two hundred sixty three-D extruded zones and one hundred corridors over a live basemap."
+    },
+    {
+      "id": "map3d",
+      "pad": 0.4,
+      "text": "Toggle three-D extrusion off to inspect the flat choropleth, switch the metric to revenue, and lift the extrusions back up so Midtown and the airports stand out in height and color."
+    },
+    {
+      "id": "mapbbox",
+      "pad": 0.5,
+      "text": "Zoom in on Midtown and click Query viewport. The app sends the map's bounding box to Exuvia's query endpoint, runs ST_Intersects with ST_MakeEnvelope in DuckDB in milliseconds, and redraws only the zones inside the frame."
+    },
+    {
+      "id": "outro",
+      "chapter": "Where to go next",
+      "pad": 0.8,
+      "text": "Run uvx exuvia serve examples slash nyc_taxi from the repo to try the whole pipeline yourself, or visit the docs for public data catalogs, spatial SQL, and the GeoJSON HTTP API."
+    }
+  ]
+}

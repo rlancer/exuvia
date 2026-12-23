@@ -84,7 +84,7 @@ def test_discovery_lists_good_and_broken_views(tmp_path):
                 "App.tsx": APP,
                 "components/Chart.tsx": "export const Chart = () => null;\n",
                 "styles.css": "div { color: red; }\n",
-                "logo.png": "not part of the view",
+                "logo.psd": "not part of the view",
                 "node_modules/x/index.js": "ignored\n",
             },
             "broken_json": {"view.json": "{not json", "App.tsx": APP},
@@ -175,6 +175,40 @@ def test_view_actions_name_what_it_may_ask_the_page(tmp_path):
     assert "actions" not in json.loads((root / "views" / "board" / "view.json").read_text())  # none: left out
     with pytest.raises(ValueError, match="`actions` must be"):
         ws.write_view_manifest("board", {"actions": "share"})
+
+
+def test_view_card_names_a_picture_and_an_edit_keeps_it(tmp_path):
+    """`card` names the picture a link to the published view shows. It stays through what the
+    workbench and the agent save, and so does `publish`, which the agent's tool does not take."""
+    root = project(tmp_path, {
+        "board": {"view.json": manifest(card="img/card.png", publish={"out": "dist"}), "App.tsx": APP},
+        "bad": {"view.json": manifest(card="../card.png"), "App.tsx": APP},
+        "plain": {"view.json": manifest(), "App.tsx": APP},
+    })
+    on_disk = lambda: json.loads((root / "views" / "board" / "view.json").read_text())  # noqa: E731
+    agent = Agent(Workspace(root))
+    ws = agent.ws
+    assert ws.graph.views["bad"].parse_error.startswith("`card` must be the path of a picture in the view")
+    assert ws.graph.views["plain"].card is None
+    board = ws.view_info("board")
+    assert board["card"] == "img/card.png" and board["state"] != "error"  # a missing picture stops only a publish
+
+    read = ws.read_view("board")["manifest"]
+    ws.write_view_manifest("board", {**read, "title": "Edited"})
+    assert on_disk()["card"] == "img/card.png" and on_disk()["publish"] == {"out": "dist"}
+    assert call(agent, "write_view", {"name": "board", "title": "By the agent", "reads": ["prices"]})[0]
+    assert on_disk() == {
+        "title": "By the agent", "description": "", "runtime": "react", "entry": "App.tsx", "reads": ["prices"],
+        "card": "img/card.png", "publish": {"out": "dist"},
+    }
+    assert call(agent, "write_view", {"name": "board", "reads": ["prices"], "card": "card.jpg"})[0]
+    assert on_disk()["card"] == "card.jpg"
+    ok, text, _ = call(agent, "write_view", {"name": "board", "card": "card.svg"})
+    assert not ok and "`card` must be" in text and on_disk()["card"] == "card.jpg"
+    assert call(agent, "write_view", {"name": "board", "reads": ["prices"], "card": ""})[0]
+    assert "card" not in on_disk() and on_disk()["publish"] == {"out": "dist"}
+    ws.write_view_manifest("board", {"reads": ["prices"]})
+    assert not {"card", "publish"} & set(on_disk())  # none: left out
 
 
 def test_views_do_not_ship_to_executors(tmp_path):
@@ -1139,3 +1173,100 @@ def test_a_view_reads_only_its_declared_nodes(tmp_path):
         client.put("/api/views/empty", json={"reads": ["later"]})
         assert client.post("/api/views/empty/query", json={"sql": "select 42"}).json()["rows"] == [[42]]
         assert client.post("/api/views/empty/query", json={"sql": f"select * from read_parquet('{posix}')"}).status_code == 400
+
+
+def test_run_returns_batch_id_runs_and_supports_force_upstream_refresh(tmp_path):
+    """POST /api/run returns batch_id, runs, and started when work is queued,
+    empty runs with batch_id=None when targets are already fresh, and with
+    force_upstream re-runs declared targets and their required non-push
+    upstream sources even when cached outputs are fresh (#642)."""
+    root = tmp_path / "p"
+    (root / "nodes").mkdir(parents=True)
+    (root / "exuvia.json").write_text(
+        json.dumps({"name": "vol", "params": {"as_of": {"type": "date", "default": "2026-03-01"}}}),
+        encoding="utf-8",
+    )
+    counter = root / "count.txt"
+    (root / "nodes" / "pushed_feed.py").write_text(
+        "import exuvia\n\n@exuvia.node(push=True)\ndef pushed_feed():\n    return None\n",
+        encoding="utf-8",
+    )
+    (root / "nodes" / "prices.py").write_text(
+        "import pathlib, exuvia\n\n"
+        "@exuvia.node(params=['as_of'])\n"
+        "def prices(pushed_feed):\n"
+        "    as_of = exuvia.param('as_of')\n"
+        f"    p = pathlib.Path({str(counter)!r})\n"
+        "    n = int(p.read_text()) + 1 if p.exists() else 1\n"
+        "    p.write_text(str(n))\n"
+        "    return {'as_of': str(as_of), 'n': n}\n",
+        encoding="utf-8",
+    )
+    (root / "nodes" / "rolling_vol.py").write_text(
+        "import exuvia\n\n"
+        "@exuvia.node()\n"
+        "def rolling_vol(prices):\n"
+        "    return {'as_of': prices['as_of'], 'vol': prices['n'] * 10}\n",
+        encoding="utf-8",
+    )
+
+    with TestClient(create_app(root)) as client:
+        # Push a value so pushed_feed has output without cascading; push nodes are never executed by /api/run.
+        r = client.post(
+            "/api/nodes/pushed_feed/push",
+            params={"cascade": "false"},
+            content=json.dumps({"ok": True}),
+            headers={"Content-Type": "application/json"},
+        )
+        assert r.status_code == 200, r.text
+
+        # First run: missing outputs -> queues prices and rolling_vol in one batch.
+        r1 = client.post("/api/run", json={"targets": ["rolling_vol"], "params": {"as_of": "2026-03-01"}, "wait": 60})
+        assert r1.status_code == 200, r1.text
+        d1 = r1.json()
+        assert d1["ok"] is True
+        assert d1["batch_id"]
+        assert d1["started"] == ["prices", "rolling_vol"]
+        assert set(d1["run_ids"]) == {"prices", "rolling_vol"}
+        assert d1["runs"] == {"prices": "success", "rolling_vol": "success"}
+        assert counter.read_text() == "1"
+
+        # GET /api/runs?batch=<batch_id> returns only that batch's runs.
+        batch_rows = client.get("/api/runs", params={"batch": d1["batch_id"]}).json()
+        assert [row["node"] for row in batch_rows] == ["prices", "rolling_vol"]
+        assert all(row["batch_id"] == d1["batch_id"] and row["status"] == "success" for row in batch_rows)
+
+        # Second run with default missing/stale mode: already fresh -> nothing queued.
+        r2 = client.post("/api/run", json={"targets": ["rolling_vol"], "params": {"as_of": "2026-03-01"}})
+        assert r2.status_code == 200
+        d2 = r2.json()
+        assert d2["batch_id"] is None
+        assert d2["run_ids"] == {}
+        assert d2["started"] == []
+        assert counter.read_text() == "1"
+
+        # Explicit upstream refresh: re-runs fresh prices and rolling_vol (skipping push node pushed_feed).
+        r3 = client.post(
+            "/api/run",
+            json={
+                "targets": ["rolling_vol"],
+                "force": True,
+                "force_upstream": True,
+                "params": {"as_of": "2026-03-01"},
+                "wait": 60,
+            },
+        )
+        assert r3.status_code == 200, r3.text
+        d3 = r3.json()
+        assert d3["ok"] is True
+        assert d3["batch_id"] and d3["batch_id"] != d1["batch_id"]
+        assert d3["started"] == ["prices", "rolling_vol"]
+        assert "pushed_feed" not in d3["run_ids"]
+        assert d3["run_ids"]["prices"] != d1["run_ids"]["prices"]
+        assert d3["run_ids"]["rolling_vol"] != d1["run_ids"]["rolling_vol"]
+        assert counter.read_text() == "2"
+
+        # Verify updated output reflects the fresh upstream execution.
+        data = client.get("/api/nodes/rolling_vol/data", params={"params": json.dumps({"as_of": "2026-03-01"})}).json()
+        assert data["value"] == {"as_of": "2026-03-01", "vol": 20}
+

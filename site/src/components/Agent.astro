@@ -1,0 +1,179 @@
+---
+import connect from "../assets/shots/connect.png";
+import agent from "../assets/shots/show-agent.png";
+import Shot from "./Shot.astro";
+import { url } from "../lib/paths";
+const providers = [
+  { name: "Claude", set: ["ANTHROPIC_API_KEY"] },
+  { name: "Any model on OpenRouter", set: ["OPENROUTER_API_KEY"] },
+  { name: "Your Portkey gateway", set: ["PORTKEY_API_KEY", "EXUVIA_MODEL"] },
+  { name: "A local or self-hosted model", set: ["EXUVIA_BASE_URL", "EXUVIA_MODEL"] },
+];
+---
+  <section class="agent reverse" id="agent">
+    <div class="wrap agent-grid">
+      <div>
+        <h2>Agents that build and test the whole app</h2>
+        <p class="intro">
+          Use the built-in agent or connect Claude Code, Cursor or Codex over MCP. Give the agent a task and follow its work on the canvas.
+        </p>
+        <ul class="habits">
+          <li>Checks real column names and types before writing a line of code.</li>
+          <li>Runs what it writes, reads tracebacks when a run fails, and verifies the output it made.</li>
+          <li>Tests the views it builds: reads console errors, takes screenshots, and clicks and types through UI controls.</li>
+          <li>Lights up the live canvas as it touches nodes — including over MCP from external coding agents.</li>
+          <li>Nodes themselves call models and tools with <code>exuvia.llm</code> and <code>llm.run_tools</code>.</li>
+          <li>Leaves behind plain Python, SQL and React files, with every save attributed and restorable.</li>
+        </ul>
+
+        <h3>Bring your own model</h3>
+        <table class="providers">
+          <thead>
+            <tr><th scope="col">Model</th><th scope="col">Set</th></tr>
+          </thead>
+          <tbody>
+            {
+              providers.map((p) => (
+                <tr>
+                  <th scope="row">{p.name}</th>
+                  <td>
+                    {p.set.map((name, i) => (
+                      <>
+                        {i > 0 && " and "}
+                        <code>{name}</code>
+                      </>
+                    ))}
+                  </td>
+                </tr>
+              ))
+            }
+          </tbody>
+        </table>
+        <p class="aside">
+          Any model with function calling works. <a href={url("/docs/agent/")}>Providers, project notes and sessions</a>
+        </p>
+      </div>
+
+      <figure class="transcript">
+        <Shot
+          image={agent}
+          crop={[862, 46, 336, 562]}
+          slot="380px"
+          phoneSlot="380px"
+          alt="The agent panel. The request: which teams spent the most days at number one? Add a node, with a bar chart. Its tool calls are folded into one line; then it says what the node sums, what it inherits, and the order: England, Brazil, Argentina, Scotland, Germany."
+        />
+        <figcaption>A real turn on the soccer example, with DeepSeek through OpenRouter.</figcaption>
+      </figure>
+    </div>
+    <div class="wrap own">
+      <Shot
+        image={connect}
+        crop={[410, 258, 620, 384]}
+        phone={[410, 258, 440, 384]}
+        slot="600px"
+        alt="The dialog that connects an agent to a hub: pick Claude Code, Codex, Antigravity or another, make a token, paste the setup, try it."
+      />
+      <div>
+        <h2>Or keep the agent you have</h2>
+        <p class="intro">
+          Pick it, make a token and paste the setup. Claude Code, Cursor, Codex or any other MCP client then works in
+          your projects as you, and the open canvas shows each change as it happens.
+        </p>
+        <p class="aside"><a href={url("/docs/mcp/")}>Every tool it gets over MCP</a></p>
+      </div>
+    </div>
+  </section>
+<style>
+  .own {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: clamp(2rem, 6vw, 5rem);
+    align-items: center;
+    margin-top: clamp(4rem, 9vw, 8rem);
+  }
+  h2 {
+    font-size: var(--step-3);
+  }
+  /* ---- agent -------------------------------------------------------------- */
+  .agent {
+    padding: clamp(4rem, 8vw, 6.5rem) 0;
+    border-top: var(--border);
+  }
+  .agent-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 380px;
+    gap: clamp(2rem, 6vw, 5rem);
+    align-items: start;
+  }
+  .intro {
+    max-width: 38rem;
+    margin-top: 1.1rem;
+    color: var(--muted);
+    font-size: var(--step-1);
+    line-height: 1.4;
+  }
+  .habits {
+    display: grid;
+    gap: 0.5rem;
+    max-width: 38rem;
+    margin: 1.75rem 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .habits li {
+    padding-left: 1.6rem;
+    background: linear-gradient(var(--accent), var(--accent)) 0 0.7em / 0.9rem 2px no-repeat;
+  }
+  .agent h3 {
+    margin-top: 2.5rem;
+    font-size: 1.5rem;
+  }
+  .providers {
+    width: 100%;
+    max-width: 38rem;
+    margin-top: 0.75rem;
+    border-collapse: collapse;
+    text-align: left;
+  }
+  .providers th,
+  .providers td {
+    padding: 0.55rem 0;
+    border-bottom: 1px solid var(--line);
+    font-weight: 400;
+  }
+  .providers thead th {
+    border-bottom: var(--border);
+    color: var(--muted);
+    font-weight: 600;
+  }
+  .providers td {
+    padding-left: 1rem;
+  }
+  .providers td,
+  .providers thead th:last-child {
+    text-align: right;
+  }
+  .aside {
+    max-width: 38rem;
+    margin-top: 0.9rem;
+    color: var(--muted);
+  }
+  .transcript {
+    margin: 0;
+  }
+  .transcript figcaption {
+    margin-top: 0.75rem;
+    color: var(--muted);
+  }
+  @media (max-width: 900px) {
+    .own {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .agent-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .transcript {
+      max-width: 380px;
+    }
+  }
+</style>

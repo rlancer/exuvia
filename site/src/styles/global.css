@@ -1,11 +1,14 @@
-/* The site wears the app's own skin (ui/src/theme/brand.ts, dark column): its
-   colours, its two typefaces and its token names, so the screenshots look like
-   part of the page. Inter is for reading; JetBrains Mono is for code and for
-   headings, the way the app sets a node's name. */
+/* The site is the hero of the home page carried on: night, and what matters
+   drawn in light. It has the app's two typefaces and its token names. Inter is
+   for reading; JetBrains Mono is for code and for headings, the way the app
+   sets a node's name. */
 @import "@fontsource-variable/inter/wght.css";
 @import "@fontsource-variable/inter/wght-italic.css";
 @import "@fontsource-variable/jetbrains-mono/wght.css";
 
+/* The app's own skin (ui/src/theme/brand.ts, dark column; ui/src/brand.test.ts
+   holds the two together). The brand page shows it, and what the site does not
+   change below it wears too. */
 :root {
   color-scheme: dark;
 
@@ -18,8 +21,7 @@
   --panel-2: #1d1f23;
   --line: #2a2c31;
   --line-strong: #3a3d44;
-  /* The bands that set a section apart: --panel and --bg-deep, except on a
-     page with the sea behind it (below), where they let it show through. */
+  /* The bands that set a section apart. The site's let the water through. */
   --band: var(--panel);
   --band-deep: var(--bg-deep);
   /* The dots of the app's canvas, and the nav bar's glass. */
@@ -61,17 +63,50 @@
   --step-0: 1.25rem;
   --step-1: 1.4rem;
   --step-2: 1.6rem;
-  --step-3: clamp(1.9rem, 1.3rem + 2.1vw, 2.9rem);
-  --step-4: clamp(2.3rem, 1rem + 4.2vw, 4.3rem);
+  --step-3: clamp(2.1rem, 1.3rem + 2.4vw, 3.4rem);
+  --step-4: clamp(2.6rem, 1rem + 4.3vw, 5rem);
 
   --wrap: 84rem;
   --gutter: clamp(1.25rem, 4vw, 2.5rem);
+}
+
+/* The site's own: the same roles, at night. The greys lean to the blue of the
+   water, and the grounds are the hero's. */
+body {
+  --bg: #05070d;
+  --bg-deep: #03050a;
+  --panel: #0a0f1b;
+  --panel-2: #131b2e;
+  --line: #1a2236;
+  --line-strong: #2d3956;
+  --band: transparent;
+  --band-deep: transparent;
+  --dots: #141c2f;
+  --bar: rgb(4 6 11 / 0.78);
+
+  --text: #e8eaf0;
+  --soft: #bcc3d3;
+  --muted: #a3a9b8;
+  --faint: #7c849a;
+
+  /* The hero's shelf: the line things hang from, and its light. */
+  --shelf: rgb(150 170 220 / 0.25);
+  --glow: 0 0 1.6rem rgb(111 155 255 / 0.35);
+
+  /* Redeclared so that they pick up the lines above. */
+  --border: 1px solid var(--line);
+  --border-strong: 1px solid var(--line-strong);
 }
 
 *,
 *::before,
 *::after {
   box-sizing: border-box;
+}
+
+/* The light around a picture may reach past the edge of the window. */
+main {
+  overflow-x: clip;
 }
 
 html {
@@ -86,42 +121,11 @@ html {
 body {
   margin: 0;
   background-color: var(--bg);
-  /* The app's canvas, behind everything that is not a panel. */
-  background-image: radial-gradient(circle, var(--dots) 1px, transparent 1.4px);
-  background-size: 20px 20px;
   color: var(--text);
   font-family: var(--sans);
   font-size: var(--step-0);
   line-height: 1.55;
   text-rendering: optimizeLegibility;
-}
-/* The landing page has the sea behind it (src/components/Sea.astro), and
-   takes its colours from the water: the greys lean to navy. The accent is
-   the lobster's blue here as everywhere. The docs keep the app's own greys,
-   to match the app they describe. */
-body:has(.sea) {
-  --bg: #0f131c;
-  --bg-deep: #0a0d14;
-  --panel: #151a26;
-  --panel-2: #1b2130;
-  --line: #262d3f;
-  --line-strong: #364058;
-  --band: rgb(21 26 38 / 0.66);
-  --band-deep: rgb(10 13 20 / 0.5);
-  --dots: #232a3b;
-  --bar: rgb(15 19 28 / 0.9);
-
-  --text: #e8eaf0;
-  --muted: #a3a9b8;
-  --faint: #767d8f;
-
-  /* Redeclared so that they pick up the lines above. */
-  --border: 1px solid var(--line);
-  --border-strong: 1px solid var(--line-strong);
-}
-/* Long reading (the docs) gets a plain ground. */
-body:has(.shell) {
-  background-image: none;
 }
 
 h1,
@@ -186,7 +190,7 @@ button {
   margin-inline: auto;
 }
 
-/* A band one step darker than the page, to set a section apart. */
+/* A section on a ground of its own, where the page has one to give. */
 .reverse {
   background: var(--band-deep);
   color: var(--text);
@@ -239,9 +243,104 @@ button {
 }
 .btn-primary:hover {
   background: var(--accent-hover);
+  box-shadow: var(--glow);
 }
 .btn-quiet:hover {
-  background: var(--panel);
+  background: rgb(111 155 255 / 0.12);
+}
+
+/* Tabs are the hero's row of apps: words on a line, and the line lit under the
+   one that is on. */
+[role="tablist"] {
+  display: flex;
+  gap: 1.9rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+  box-shadow: inset 0 -2px var(--shelf);
+}
+[role="tab"] {
+  flex: none;
+  padding: 0.55rem 0 0.75rem;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 1.12rem;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  word-spacing: -0.2em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.15s, box-shadow 0.15s;
+}
+[role="tab"]:hover {
+  color: var(--text);
+}
+[role="tab"][aria-selected="true"] {
+  color: var(--text);
+  box-shadow: inset 0 -2px var(--accent-hover);
+}
+[role="tab"]:focus-visible {
+  outline-offset: -3px;
+}
+
+/* Where the canvas can't be drawn, neither can the figures nor the sea floor. */
+[data-unlit] :is([data-figure], [data-bed]) {
+  display: none !important;
+}
+[data-unlit] footer {
+  padding-top: 3.5rem !important;
+}
+
+/* An empty box that Sea.astro draws a figure of light in. */
+[data-figure] {
+  cursor: grab;
+  touch-action: pan-y;
+}
+[data-figure]:active {
+  cursor: grabbing;
+}
+
+/* A part of a screenshot at a size it can be read at (src/lib/shots.ts): the
+   picture is larger than its frame, and moved to where the part is. */
+.shot-frame {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  overflow: hidden;
+  aspect-ratio: var(--ratio);
+  border: 1px solid rgb(111 155 255 / 0.38);
+  border-radius: 0.7rem;
+  background: #111214;
+  box-shadow: 0 1.2rem 4rem -1rem rgb(70 115 255 / 0.35);
+  transition: border-color 0.15s;
+}
+.shot-frame > img {
+  position: absolute;
+  top: var(--y);
+  left: var(--x);
+  display: block;
+  width: var(--width);
+  max-width: none;
+  height: auto;
+}
+.shot-frame[data-zoom-shot] {
+  cursor: zoom-in;
+}
+.shot-frame[data-zoom-shot]:hover,
+a:hover > .shot-frame {
+  border-color: var(--accent);
+}
+@media (max-width: 700px) {
+  .shot-frame {
+    aspect-ratio: var(--p-ratio);
+  }
+  .shot-frame > img {
+    top: var(--p-y);
+    left: var(--p-x);
+    width: var(--p-width);
+  }
 }
 
 /* Videos (src/lib/videos.ts): a 16:9 box holding the poster until a click

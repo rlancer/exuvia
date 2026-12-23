@@ -201,12 +201,13 @@ class GroupStore(HubRecordStore):
         return self._snapshot_with(gid) is not None
 
     def role(self, gid: str, ident: Identity | None) -> str | None:
-        """The request's role on a group: the operator (nobody signed in) and
-        admins own every group."""
+        """The request's role on a group: the operator (nobody signed in)
+        owns every group, and so does an admin on the admin page
+        (``Identity.acts_everywhere``)."""
         snap = self._snapshot_with(gid)
         if snap is None:
             return None
-        if ident is None or ident.role == "admin":
+        if ident is None or ident.acts_everywhere:
             return "owner"
         return self._role_in(snap, gid, ident)
 
@@ -295,7 +296,7 @@ class GroupStore(HubRecordStore):
             "select group_id, count(*) as n from project_group_env where scope=? group by group_id", (self.scope,))}
         out = []
         for gid, g in snap.groups.items():
-            role = "owner" if ident is None or ident.role == "admin" else self._role_in(snap, gid, ident)
+            role = "owner" if ident is None or ident.acts_everywhere else self._role_in(snap, gid, ident)
             if role is None:
                 continue
             out.append({
@@ -464,7 +465,9 @@ class GroupVars:
     def env_vars(self) -> list[dict[str, Any]]:
         return self.store.env_rows(self.gid)
 
-    def set_env_var(self, name: str, value: str, secret: bool, updated_by: str | None = None) -> None:
+    def set_env_var(
+        self, name: str, value: str, secret: bool, updated_by: str | None = None, locked: bool = False
+    ) -> None:
         s = self.store
         s._q(
             "insert into project_group_env (scope, group_id, name, value, secret, updated_at, updated_by) "
@@ -495,7 +498,9 @@ class HubVars:
     def env_vars(self) -> list[dict[str, Any]]:
         return self.store.hub_env_rows()
 
-    def set_env_var(self, name: str, value: str, secret: bool, updated_by: str | None = None) -> None:
+    def set_env_var(
+        self, name: str, value: str, secret: bool, updated_by: str | None = None, locked: bool = False
+    ) -> None:
         s = self.store
         s._q(
             "insert into hub_env (scope, name, value, secret, updated_at, updated_by) values (?,?,?,?,?,?) "

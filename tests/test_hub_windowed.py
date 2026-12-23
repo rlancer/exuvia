@@ -260,11 +260,16 @@ def check_places(page, scope: str) -> None:
 
 def test_the_home_list_tabs_through_every_project(page, hub):
     base, _ = hub
+    # Shorter viewport draws ~17 rows at first (still > 5 and << N), so 25 rows each way crosses
+    # well past the drawn window in one uninterrupted burst without spending minutes on hundreds
+    # of tooltip open/close cycles under parallel CPU load (#553).
+    page.cmd("Emulation.setDeviceMetricsOverride", {"width": 1400, "height": 500, "deviceScaleFactor": 1, "mobile": False})
     open_page(page, base + "/", "main")
     check_places(page, "main")
-    # A row here has four places Tab stops (its link, Rename, Group, Delete), each a while to focus (its
-    # tooltip): 40 rows each way is still well past the ~24 rows drawn at first and crosses a full burst.
-    tab_through(page, "main", rows=40)
+    drawn = len(places(page, "main"))
+    rows = max(25, drawn + 6)
+    assert drawn < rows < N
+    tab_through(page, "main", rows=rows)
 
 
 def test_the_nav_tabs_through_every_project(page, hub):

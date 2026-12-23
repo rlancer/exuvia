@@ -5,6 +5,8 @@ import { sizedWindow, windowWith, type RowWindow } from "../rowWindow";
 
 /** From this many rows on, a list draws only the rows in view: a hub of hundreds of projects is not hundreds of rows drawn at once. */
 const WINDOW_FROM = 60;
+/** Rows to draw ahead when Tab crosses the drawn window edge, avoiding a flushSync on every row during fast Tabbing. */
+const KEY_OVERSCAN = 10;
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])';
 const ALL_ROWS: RowWindow = { start: 0, end: Number.MAX_SAFE_INTEGER, padTop: 0, padBottom: 0 };
 
@@ -134,7 +136,8 @@ export function WindowedRows<T>(props: {
     for (let k = at + step; k >= 0 && k < rows.length; k += step) if (tabStops(rows[k]).length) return;
     for (let i = back ? win.start - 1 : win.end; i >= 0 && i < items.length; i += back ? -1 : 1) {
       e.preventDefault();
-      if (focusRow(i, back, (w) => windowWith(w, i, heightsNow.current))) return;
+      const ahead = back ? Math.max(0, i - KEY_OVERSCAN) : Math.min(items.length - 1, i + KEY_OVERSCAN);
+      if (focusRow(i, back, (w) => windowWith(w, ahead, heightsNow.current))) return;
     }
   };
   // Focus coming in from outside onto the first or last row drawn, while rows are left out before or after

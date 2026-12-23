@@ -1226,12 +1226,20 @@ export function Storage(props: {
                         },
                         {
                           key: "cached",
-                          header: "Cache",
+                          header: "Status",
                           width: pixel(104),
                           align: "end",
                           renderCell: (cf) => (
                             <Text type="supporting" color="secondary">
-                              {cf.cached ? "cached" : "remote only"}
+                              {cf.status === "uploaded"
+                                ? cf.cached
+                                  ? "cached"
+                                  : "remote only"
+                                : cf.status === "local_only"
+                                  ? "local"
+                                  : cf.status === "unaccounted"
+                                    ? "missing"
+                                    : cf.status}
                             </Text>
                           ),
                         },

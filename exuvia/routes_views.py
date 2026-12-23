@@ -8,16 +8,32 @@ Added to ``project_router`` (server.py) by ``view_routes`` and
 from __future__ import annotations
 
 import asyncio
+import os
 from typing import Any, Callable
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from . import timeline
-from .arrowstream import wants_arrow
-from .http_util import arrow_response, partition_range, query_params, resolve_params
+from . import auth, outputs, timeline
+from .arrowstream import MEDIA_TYPE as ARROW_STREAM, wants_arrow
+from .dataapi import volatile as volatile_sql
+from .http_util import (
+    PRIVATE_IMMUTABLE,
+    VIEW_CACHE_MB,
+    FastJSON,
+    ResponseCache,
+    arrow_response,
+    etag_matches,
+    need_partitioned,
+    partition_range,
+    query_params,
+    read_stream_bounded,
+    resolve_params,
+    weak_etag,
+)
 from .npm import NpmError
-from .outputs import json_limit, say_truncated
+from .outputs import json_limit, output_parts, say_truncated
 from .routes_base import Ctx, FileWrite
 from .routes_data import QueryExport, QueryReq, _export_format, _export_output, _table_export
 
@@ -62,9 +78,55 @@ class ViewRefresh(BaseModel):
     params: dict[str, Any] | None = None
 
 
-def view_routes(r: APIRouter, get_ctx: Callable[..., Any], data: Callable[..., Any]) -> None:
+def _run_cached(
+    cache: ResponseCache,
+    key: tuple[Any, ...],
+    headers: dict[str, str],
+    produce: Callable[[], tuple[bytes | None, str, Any]],
+) -> Response:
+    """Serve ``key`` from ``cache`` with in-flight coalescing.
+
+    ``produce`` returns ``(body_or_none, media_type, fallback_response)``:
+    when ``body`` is bytes, it is stored in ``cache`` (within budget) and
+    returned as a ``Response``; when ``body`` is ``None``, ``fallback_response``
+    (e.g. a streaming response larger than ``cache.max_entry``) is returned
+    directly without caching."""
+    hit = cache.get(key)
+    if hit is not None:
+        return Response(hit[0], media_type=hit[1], headers=headers)
+    if cache.budget <= 0:
+        body, media_type, fallback = produce()
+        return Response(body, media_type=media_type, headers=headers) if body is not None else fallback
+    flight, leads = cache.flight(key)
+    if not leads:
+        flight.done.wait(60.0)
+        if flight.answer is not None:
+            return Response(flight.answer[0], media_type=flight.answer[1], headers=headers)
+        body, media_type, fallback = produce()
+        return Response(body, media_type=media_type, headers=headers) if body is not None else fallback
+    answer: tuple[bytes, str, str | None] | None = None
+    try:
+        body, media_type, fallback = produce()
+        if body is not None:
+            tag = headers.get("ETag")
+            cache.put(key, body, media_type, tag)
+            answer = (body, media_type, tag)
+            return Response(body, media_type=media_type, headers=headers)
+        return fallback
+    finally:
+        cache.land(key, flight, answer)
+
+
+def view_routes(
+    r: APIRouter,
+    get_ctx: Callable[..., Any],
+    data: Callable[..., Any],
+    cache: ResponseCache | None = None,
+) -> None:
     """Add the views' routes to ``r``. ``data`` is the ``/nodes/{name}/data``
     route's function (routes_data.data_routes), which a view's data answers with."""
+    view_cache = cache if cache is not None else ResponseCache(int(VIEW_CACHE_MB * 2**20))
+
     # -- views (views/<name>/: a manifest + UI source files) -----------------------
     def _view_call(fn: Callable[..., Any], *args: Any) -> Any:
         """Bad names and paths are 400, a view or file that is not there 404."""
@@ -81,10 +143,19 @@ def view_routes(r: APIRouter, get_ctx: Callable[..., Any], data: Callable[..., A
         as ``views`` in ``GET /project``)."""
         return {"views": ctx.ws.views(resolve_params(ctx.ws, query_params(params)))}
 
-    @r.get("/views/{name}")
-    def view_get(name: str, params: str | None = None, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+    @r.get("/views/{name}", response_model=None)
+    def view_get(name: str, request: Request, params: str | None = None, ctx: Ctx = Depends(get_ctx)) -> Any:
         """One view: its entry, the parsed manifest and every file's source."""
-        return _view_call(ctx.ws.read_view, name, resolve_params(ctx.ws, query_params(params)))
+        _view_call(ctx.ws.project.view_dir, name)
+        resolved = resolve_params(ctx.ws, query_params(params))
+        info = _view_call(ctx.ws.view_info, name, resolved)
+        tag = weak_etag(
+            "view", name, info["hash"], info["state"], info["reason"], info["outputs"], info["live"], info["browser"],
+        )
+        headers = {"ETag": tag, "Cache-Control": "private, no-cache"}
+        if etag_matches(request.headers.get("if-none-match"), tag):
+            return Response(status_code=304, headers=headers)
+        return FastJSON(_view_call(ctx.ws.read_view, name, resolved), headers=headers)
 
     @r.put("/views/{name}")
     def view_put(name: str, body: dict[str, Any] = Body(...), ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
@@ -156,16 +227,75 @@ def view_routes(r: APIRouter, get_ctx: Callable[..., Any], data: Callable[..., A
         from last: what the agent's ``read_view_log`` reads."""
         return _view_call(ctx.ws.view_log, name)
 
-    @r.get("/views/{name}/packages")
-    async def view_packages(name: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+    @r.get("/views/{name}/packages", response_model=None)
+    async def view_packages(
+        name: str,
+        request: Request,
+        v: str | None = None,
+        ctx: Ctx = Depends(get_ctx),
+    ) -> Any:
         """The npm modules a view imports (from the project's package.json),
         for the page to post into the view's frame with its files:
         ``entries`` (import -> module id), ``modules`` (module id -> source),
         ``errors`` (import -> why it could not be fetched) and ``declared``."""
+        def _run() -> Response:
+            _view_call(ctx.ws.project.view_dir, name)
+            info = _view_call(ctx.ws.view_info, name)
+            digest = info["hash"]
+            tag = weak_etag("view_packages", name, digest)
+            cc = PRIVATE_IMMUTABLE if v and v == digest else "private, no-cache"
+            headers = {"ETag": tag, "Cache-Control": cc}
+            if etag_matches(request.headers.get("if-none-match"), tag):
+                return Response(status_code=304, headers=headers)
+            key = (id(ctx.ws), "view_packages", name, digest)
+
+            def produce() -> tuple[bytes | None, str, Any]:
+                res = _view_call(ctx.ws.view_packages, name)
+                resp = FastJSON(res, headers=headers)
+                # Don't cache transient CDN fetch errors so a retry can recover.
+                if res.get("errors"):
+                    return None, "application/json", resp
+                return bytes(resp.body), "application/json", resp
+
+            return _run_cached(view_cache, key, headers, produce)
+
         try:
-            return await asyncio.to_thread(_view_call, ctx.ws.view_packages, name)
+            return await asyncio.to_thread(_run)
         except NpmError as e:
             raise HTTPException(400, str(e)) from e
+
+    @r.get("/views/{name}/bundle", response_model=None)
+    async def view_bundle(
+        name: str,
+        request: Request,
+        v: str | None = None,
+        ctx: Ctx = Depends(get_ctx),
+    ) -> Any:
+        """A view compiled in Python with Rolldown (``exuvia/view_bundle.py``):
+        ``ok``, ``code`` (CJS), ``css``, ``css_warnings``, ``line_map``,
+        ``npm`` (Tier-1 pre-compiled CJS packages) and ``error``."""
+        def _run() -> Response:
+            _view_call(ctx.ws.project.view_dir, name)
+            info = _view_call(ctx.ws.view_info, name)
+            digest = info["hash"]
+            tag = weak_etag("view_bundle", name, digest)
+            cc = PRIVATE_IMMUTABLE if v and v == digest else "private, no-cache"
+            headers = {"ETag": tag, "Cache-Control": cc}
+            if etag_matches(request.headers.get("if-none-match"), tag):
+                return Response(status_code=304, headers=headers)
+            key = (id(ctx.ws), "view_bundle", name, digest)
+
+            def produce() -> tuple[bytes | None, str, Any]:
+                res = _view_call(ctx.ws.view_bundle, name)
+                transient = res.pop("has_cdn_errors", False)
+                resp = FastJSON(res, headers=headers)
+                if transient:
+                    return None, "application/json", resp
+                return bytes(resp.body), "application/json", resp
+
+            return _run_cached(view_cache, key, headers, produce)
+
+        return await asyncio.to_thread(_run)
 
     # What a view's iframe may read: only the nodes in its manifest's `reads`.
     @r.get("/views/{name}/data/{node}", response_model=None)
@@ -178,37 +308,180 @@ def view_routes(r: APIRouter, get_ctx: Callable[..., Any], data: Callable[..., A
         params: str | None = None,
         part: str | None = None,
         partitions: str | None = None,
+        v: str | None = None,
         ctx: Ctx = Depends(get_ctx),
     ) -> Any:
-        """``GET /nodes/{node}/data`` for a view: 403 unless the view reads ``node``."""
+        """``GET /nodes/{node}/data`` for a view: 403 unless the view reads ``node``.
+        Answers with an ``ETag`` over the node's content-addressed output (and
+        ``304 Not Modified`` on ``If-None-Match``), coalesces concurrent reads
+        in memory, and marks the response immutable when ``v`` matches the
+        current ``artifact_id``."""
+        from .geojson import MEDIA_TYPE as GEOJSON_MEDIA_TYPE, GeoJSONError, GeoJSONStream, wants_geojson
+        from .http_util import geojson_response
+
         try:
             ctx.ws.view_node(name, node)
         except KeyError as e:
             raise HTTPException(404, f"no view {name}") from e
         except PermissionError as e:
             raise HTTPException(403, str(e)) from e
-        return data(
-            request, node, limit=limit, offset=offset, params=params, run_id=None, part=part,
-            partitions=partitions, ctx=ctx,
-        )
+        resolved = resolve_params(ctx.ws, query_params(params))
+        rng = partition_range(partitions)
+        need_partitioned(ctx.ws, node, rng, None)
+        ls = ctx.ws._output_run(node, resolved, None)
+        aid = ls.get("artifact_id") if ls else None
+        part_ok = True
+        if ls and part is not None:
+            part_ok = ls.get("kind") == "multi" and any(p["name"] == part for p in output_parts(ls.get("schema")))
+        if not ls or not aid or not part_ok:
+            return data(
+                request, node, limit=limit, offset=offset, params=params, run_id=None, part=part,
+                partitions=partitions, ctx=ctx,
+            )
+        accept = request.headers.get("accept")
+        fmt = "arrow" if wants_arrow(accept) else "geojson" if wants_geojson(accept) else "json"
+        tag = weak_etag("view_data", name, node, ls.get("id"), aid, ls.get("version"), part, rng, limit, offset, fmt)
+        cc = PRIVATE_IMMUTABLE if v and v == aid else "private, no-cache"
+        headers = {"ETag": tag, "Cache-Control": cc, "Vary": "Accept"}
+        if etag_matches(request.headers.get("if-none-match"), tag):
+            return Response(status_code=304, headers=headers)
+        key = (id(ctx.ws), "view_data", node, ls.get("id"), aid, ls.get("version"), part, rng, limit, offset, fmt)
+
+        def produce() -> tuple[bytes | None, str, Any]:
+            if fmt == "arrow":
+                try:
+                    stream = ctx.ws.preview_arrow(
+                        node, limit=limit, offset=offset, params=resolved, run_id=None, part=part, partitions=rng
+                    )
+                except PermissionError as e:
+                    raise HTTPException(403, str(e)) from e
+                if stream is not None:
+                    body, rest = read_stream_bounded(stream, view_cache.max_entry)
+                    if body is not None:
+                        return body, ARROW_STREAM, None
+                    return None, ARROW_STREAM, arrow_response(rest, headers)  # type: ignore[arg-type]
+            elif fmt == "geojson":
+                try:
+                    stream = ctx.ws.preview_arrow(
+                        node, limit=limit, offset=offset, params=resolved, run_id=None, part=part, partitions=rng
+                    )
+                except PermissionError as e:
+                    raise HTTPException(403, str(e)) from e
+                if stream is not None:
+                    try:
+                        gstream = GeoJSONStream(stream, geometry_col=None)
+                        body, rest = read_stream_bounded(gstream, view_cache.max_entry)
+                    except GeoJSONError as e:
+                        raise HTTPException(e.status, str(e)) from e
+                    if body is not None:
+                        return body, GEOJSON_MEDIA_TYPE, None
+                    return None, GEOJSON_MEDIA_TYPE, geojson_response(rest, headers)
+            resp = data(
+                request, node, limit=limit, offset=offset, params=params, run_id=None, part=part,
+                partitions=partitions, ctx=ctx,
+            )
+            if isinstance(resp, Response):
+                for hk, hv in headers.items():
+                    resp.headers[hk] = hv
+                return bytes(resp.body), resp.media_type or "application/json", resp
+            return None, "application/json", resp
+
+        return _run_cached(view_cache, key, headers, produce)
+
+    def _run_view_query(
+        name: str,
+        sql: str,
+        limit: int | None,
+        params: dict[str, Any] | None,
+        geometry: str | None,
+        v: str | None,
+        request: Request,
+        ctx: Ctx,
+    ) -> Any:
+        from .geojson import MEDIA_TYPE as GEOJSON_MEDIA_TYPE, GeoJSONError, GeoJSONStream, wants_geojson
+        from .http_util import geojson_response
+
+        try:
+            reads = ctx.ws._view_reads(name)
+        except KeyError as e:
+            raise HTTPException(404, f"no view {name}") from e
+        resolved = resolve_params(ctx.ws, params)
+        accept = request.headers.get("accept")
+        fmt = "arrow" if wants_arrow(accept) else "geojson" if wants_geojson(accept) else "json"
+        rows = limit if fmt in ("arrow", "geojson") else json_limit(limit, 500)
+        cacheable = not volatile_sql(sql)
+
+        def execute(headers: dict[str, str] | None) -> tuple[bytes | None, str, Any]:
+            try:
+                if fmt == "arrow":
+                    stream = ctx.ws.view_query_arrow(name, sql, limit=limit, params=resolved)
+                    if headers is None:
+                        return None, ARROW_STREAM, arrow_response(stream)
+                    body, rest = read_stream_bounded(stream, view_cache.max_entry)
+                    if body is not None:
+                        return body, ARROW_STREAM, None
+                    return None, ARROW_STREAM, arrow_response(rest, headers)  # type: ignore[arg-type]
+                if fmt == "geojson":
+                    stream = ctx.ws.view_query_arrow(name, sql, limit=limit, params=resolved)
+                    gstream = GeoJSONStream(stream, geometry_col=geometry)
+                    if headers is None:
+                        return None, GEOJSON_MEDIA_TYPE, geojson_response(gstream)
+                    body, rest = read_stream_bounded(gstream, view_cache.max_entry)
+                    if body is not None:
+                        return body, GEOJSON_MEDIA_TYPE, None
+                    return None, GEOJSON_MEDIA_TYPE, geojson_response(rest, headers)
+                out = say_truncated(
+                    ctx.ws.view_query(name, sql, limit=rows or 0, params=resolved), limit, rows or 0, 0,
+                    f"POST /api/views/{name}/query/export",
+                )
+                resp = FastJSON(out, headers=headers or {"Cache-Control": "no-store", "Vary": "Accept"})
+                return bytes(resp.body), "application/json", resp
+            except KeyError as e:
+                raise HTTPException(404, f"no view {name}") from e
+            except GeoJSONError as e:
+                raise HTTPException(e.status, str(e)) from e
+            except Exception as e:
+                raise HTTPException(400, f"{type(e).__name__}: {e}") from e
+
+        if not cacheable:
+            body, media_type, fallback = execute(None)
+            return fallback if fallback is not None else Response(
+                body, media_type=media_type, headers={"Cache-Control": "no-store", "Vary": "Accept"},
+            )
+        fp = outputs.outputs_fingerprint(ctx.ws, resolved, only=reads)
+        tag = weak_etag("view_query", name, fp, sql, rows, fmt, geometry)
+        public_cache = os.environ.get("EXUVIA_PUBLIC_VIEW_CACHE", "").lower() in ("1", "true", "yes") and auth.current() is None
+        if v and v == fp:
+            cc = "public, max-age=31536000, immutable" if public_cache else PRIVATE_IMMUTABLE
+        else:
+            cc = "public, no-cache" if public_cache else "private, no-cache"
+        headers = {"ETag": tag, "Cache-Control": cc, "Vary": "Accept"}
+        if etag_matches(request.headers.get("if-none-match"), tag):
+            return Response(status_code=304, headers=headers)
+        key = (id(ctx.ws), "view_query", name, fp, sql, rows, fmt, geometry)
+        return _run_cached(view_cache, key, headers, lambda: execute(headers))
 
     @r.post("/views/{name}/query", response_model=None)
     def view_query(name: str, body: QueryReq, request: Request, ctx: Ctx = Depends(get_ctx)) -> Any:
         """``POST /query`` for a view: the SQL sees only the nodes in the
         view's ``reads`` (plus their ``__runs`` history), and the connection
         cannot open any other file, the network or an extension."""
-        try:
-            if wants_arrow(request.headers.get("accept")):
-                return arrow_response(ctx.ws.view_query_arrow(name, body.sql, limit=body.limit, params=body.params))
-            rows = json_limit(body.limit, 500)
-            return say_truncated(
-                ctx.ws.view_query(name, body.sql, limit=rows, params=body.params), body.limit, rows, 0,
-                f"POST /api/views/{name}/query/export",
-            )
-        except KeyError as e:
-            raise HTTPException(404, f"no view {name}") from e
-        except Exception as e:
-            raise HTTPException(400, f"{type(e).__name__}: {e}") from e
+        return _run_view_query(name, body.sql, body.limit, body.params, body.geometry, None, request, ctx)
+
+    @r.get("/views/{name}/query", response_model=None)
+    def view_query_get(
+        name: str,
+        request: Request,
+        sql: str = Query(...),
+        limit: int | None = Query(None, ge=0),
+        params: str | None = None,
+        geometry: str | None = None,
+        v: str | None = None,
+        ctx: Ctx = Depends(get_ctx),
+    ) -> Any:
+        """``POST /views/{name}/query`` as a GET, so browsers and caches can
+        revalidate with ``If-None-Match`` (304 without running DuckDB)."""
+        return _run_view_query(name, sql, limit, query_params(params), geometry, v, request, ctx)
 
     @r.post("/views/{name}/refresh")
     async def view_refresh(name: str, body: ViewRefresh, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
@@ -239,6 +512,7 @@ def view_routes(r: APIRouter, get_ctx: Callable[..., Any], data: Callable[..., A
         part: str | None = None,
         filename: str | None = None,
         partitions: str | None = None,
+        geometry: str | None = None,
         ctx: Ctx = Depends(get_ctx),
     ) -> Any:
         """``GET /nodes/{node}/export`` for a view: 403 unless the view reads ``node``."""
@@ -249,7 +523,9 @@ def view_routes(r: APIRouter, get_ctx: Callable[..., Any], data: Callable[..., A
         except PermissionError as e:
             raise HTTPException(403, str(e)) from e
         resolved = resolve_params(ctx.ws, query_params(params))
-        return _export_output(ctx.ws, node, format, resolved, None, part, filename, partition_range(partitions))
+        return _export_output(
+            ctx.ws, node, format, resolved, None, part, filename, partition_range(partitions), geometry=geometry
+        )
 
     @r.post("/views/{name}/query/export", response_model=None)
     def view_query_export(name: str, body: QueryExport, ctx: Ctx = Depends(get_ctx)) -> Any:
@@ -261,7 +537,7 @@ def view_routes(r: APIRouter, get_ctx: Callable[..., Any], data: Callable[..., A
             raise HTTPException(404, f"no view {name}") from e
         except Exception as e:
             raise HTTPException(400, f"{type(e).__name__}: {e}") from e
-        return _table_export(stream, fmt, body.filename or f"{name}-query")
+        return _table_export(stream, fmt, body.filename or f"{name}-query", geometry=body.geometry)
 
 def timeline_routes(r: APIRouter, get_ctx: Callable[..., Any], data: Callable[..., Any]) -> None:
     """Add the timeline's routes to ``r``. ``data`` as for ``view_routes``."""

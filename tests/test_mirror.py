@@ -363,7 +363,7 @@ def test_mirroring_a_served_project_from_the_command_line(served, tmp_path):
     assert out.returncode == 1 and "not both" in out.stderr
 
 
-def test_a_fresh_repository_fetches_only_what_it_needs(tmp_path):
+def test_a_fresh_repository_fetches_only_what_it_needs(tmp_path, monkeypatch):
     sales, marketing = project(tmp_path / "sales"), project(tmp_path / "marketing")
     remote = tmp_path / "remote.git"
     git(tmp_path, "init", "-q", "--bare", str(remote))
@@ -371,16 +371,23 @@ def test_a_fresh_repository_fetches_only_what_it_needs(tmp_path):
     m = tmp_path / "m"
     mirror(LocalSource(tmp_path / "sales"), m, remote=str(remote), prefix="sales")
     sales.create_tag("v1")
+    # Distinct saved_at per save so all 30 become separate commits in one fast-import push
+    # instead of spawning 30 full git mirror round-trips (which timed out on Windows, #537).
+    base_time = time.time()
     for i in range(30):
+        monkeypatch.setattr("exuvia.store.time.time", lambda t=base_time + (i + 1) * 0.01: t)
         save(sales, "nums", V1.replace("[1, 2, 3]", f"[{i}]"))
-        mirror(LocalSource(tmp_path / "sales"), m, remote=str(remote), prefix="sales")
+    monkeypatch.undo()
+    mirror(LocalSource(tmp_path / "sales"), m, remote=str(remote), prefix="sales")
     mirror(LocalSource(tmp_path / "marketing"), m, remote=str(remote), prefix="marketing")
     total = int(git(remote, "rev-list", "--count", "exuvia"))
     assert total == 32
 
     # A new save, mirrored by a job with an empty repository (a CI job, a container):
     # it fetches the branch's tip, then deeper only until it finds sales' last commit.
+    monkeypatch.setattr("exuvia.store.time.time", lambda: base_time + 1.0)
     save(sales, "nums", V2)
+    monkeypatch.undo()
     before = git(remote, "rev-parse", "exuvia")
     fresh = tmp_path / "fresh"
     out = mirror(LocalSource(tmp_path / "sales"), fresh, remote=str(remote), prefix="sales")

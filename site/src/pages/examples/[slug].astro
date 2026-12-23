@@ -1,0 +1,66 @@
+---
+import Explore from "../../layouts/Explore.astro";
+import DeployOwn from "../../components/DeployOwn.astro";
+import Facts from "../../components/Facts.astro";
+import Preview from "../../components/Preview.astro";
+import { gallery } from "../../lib/examples";
+import { codeFigure, getHighlighter } from "../../lib/highlight";
+import { videoPlayer, VIDEOS } from "../../lib/videos";
+import { GITHUB } from "../../lib/project";
+import { url } from "../../lib/paths";
+
+export function getStaticPaths() {
+  return gallery.map(item => ({ params: { slug: item.id }, props: { item } }));
+}
+const { item } = Astro.props;
+const highlighter = await getHighlighter();
+const player = item.video && (await videoPlayer(item.video, "(max-width: 800px) 90vw, 40vw"));
+---
+<Explore title={item.title} description={item.summary} section="All examples" parent="/examples/" card={item.live && `example-${item.id}`}>
+  {item.liveUrl && (
+    <Fragment slot="actions">
+    {item.live && <Facts facts={item.live.facts} />}
+    <div class="actions">
+      <a class="btn btn-primary" href={url(item.liveUrl)}>Open live app →</a>
+      {item.live && <a class="btn btn-quiet" href={url(`${item.liveUrl}workbench/`)}>Look inside the project</a>}
+      {item.repoPath && <a class="btn btn-quiet" href={`${GITHUB}/tree/main/${item.repoPath}`}>View source</a>}
+      {item.live && <a class="btn btn-quiet" href="#deploy">Deploy your own</a>}
+    </div>
+    </Fragment>
+  )}
+  <Preview slot="visual" item={item} />
+  <div class="wrap">
+    <ol>
+      {item.steps.map(([label, body, doc]) => (
+        <li><h2>{label}</h2><p>{body}</p><a href={url(`/docs/${doc}/`)}>Read the guide →</a></li>
+      ))}
+    </ol>
+    {item.live && item.repoPath && <DeployOwn id={item.id} repoPath={item.repoPath} view={item.live.view} />}
+    <div class="start">
+      <section>
+        {item.repoPath && <>
+          <h2>Run the example</h2>
+          <p>From a checkout of <a href={`${GITHUB}/tree/main/${item.repoPath}`}>the exuvia repository</a>, start the workbench with uv.</p>
+          <Fragment set:html={codeFigure(highlighter, `uvx exuvia serve ${item.repoPath}`, "bash")} />
+        </>}
+        <h2>Build with an agent</h2>
+        <p><a href={url("/get-started/#agent-setup")}>Connect your agent</a> and paste this prompt.</p>
+        <Fragment set:html={codeFigure(highlighter, item.prompt, "text")} />
+      </section>
+      {item.video && <section><h2>{VIDEOS[item.video].title}</h2><Fragment set:html={player} /></section>}
+    </div>
+  </div>
+</Explore>
+<style>
+  .actions { display: flex; flex-wrap: wrap; gap: .9rem; margin-top: 1.7rem; }
+  ol, .start { display: grid; gap: 3rem; padding: 3.5rem 0; margin: 0; }
+  ol { grid-template-columns: repeat(3,minmax(0,1fr)); list-style: none; counter-reset: step; }
+  li::before { display: block; counter-increment: step; content: counter(step, decimal-leading-zero); color: var(--accent); font: 600 1.1rem var(--mono); margin-bottom: 1rem; }
+  h2 { font-size: var(--step-2); margin-bottom: 1rem; }
+  p { color: var(--muted); margin-bottom: 1rem; }
+  a:not(.btn) { color: var(--accent-hover); }
+  .start { grid-template-columns: repeat(2,minmax(0,1fr)); border-top: var(--border); }
+  section :global(.code) { margin-bottom: 2rem; }
+  section :global(pre) { white-space: pre-wrap; overflow-wrap: anywhere; }
+  @media (max-width: 800px) { ol, .start { grid-template-columns: minmax(0,1fr); } }
+</style>

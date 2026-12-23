@@ -72,7 +72,7 @@ describe("a script on its way to the frame and back", () => {
       onStatus: () => {},
       open: async () => {},
       session: null as never,
-      act: { copyLink: async () => "", share: async () => {}, run: async (nodes) => nodes },
+      act: { copyLink: async () => "", share: async () => {}, run: async ({ nodes, params }) => ({ outcome: "started", started: nodes, requestId: "b1", params }) },
     };
     const b = new ViewBridge(frame, { name: "board", reads: [], outputs: [] } as never, { params: {}, specs: [] }, false, options);
     const page = new EventTarget();

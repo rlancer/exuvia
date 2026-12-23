@@ -1,0 +1,35 @@
+{
+ "rings": {
+  "duration": 6.4
+ },
+ "spiral": {
+  "duration": 3.736
+ },
+ "page": {
+  "duration": 8.699
+ },
+ "graph": {
+  "duration": 9.77
+ },
+ "grid": {
+  "duration": 8.49
+ },
+ "maps": {
+  "duration": 7.993
+ },
+ "globe": {
+  "duration": 12.199
+ },
+ "stations": {
+  "duration": 14.132
+ },
+ "publish": {
+  "duration": 11.546
+ },
+ "explore": {
+  "duration": 6.374
+ },
+ "end": {
+  "duration": 3.918
+ }
+}

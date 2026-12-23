@@ -12,6 +12,7 @@ import { buildTree, countFiles, parents, projectFiles, type FileRef, type TreeDi
 import { IconChevronRight, IconDoc, IconDownload, IconFile, IconFolder, IconPlus } from "./icons";
 import { codeArchiveUrl, saveUrl } from "./download";
 import { useAccess } from "./Access";
+import { useNodeUnsaved } from "./nodeDrafts";
 import { StateDot } from "./ui/state";
 import { NewDocDialog, useDocs } from "./Doc";
 
@@ -218,7 +219,8 @@ function FileRow({ file, depth, ctx }: { file: TreeFile; depth: number; ctx: Tre
   const helper = r.kind === "lib" ? ctx.helpers.get(r.path) : undefined;
   const doc = r.kind === "doc" ? ctx.docs.get(r.path) : undefined;
   const on = ctx.current === file.path;
-  const dirty = file.path in helperDrafts;
+  const nodeUnsaved = useNodeUnsaved(r.kind === "node" ? r.node : null);
+  const dirty = nodeUnsaved || file.path in helperDrafts;
   const where = r.kind === "node" ? "on the graph" : r.kind === "view" ? "in the view's Code tab" : r.kind === "doc" ? "to read" : "in the editor";
   const about = [
     node && `${node.name} · ${node.state}${node.reason ? ` · ${node.reason}` : ""}`,

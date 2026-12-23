@@ -1,53 +1,53 @@
 {
  "intro": {
-  "duration": 14.55
+  "duration": 14.524
  },
  "project": {
-  "duration": 11.05
+  "duration": 11.18
  },
  "run": {
-  "duration": 6.034
- },
- "shape": {
-  "duration": 13.923
- },
- "full": {
-  "duration": 6.4
- },
- "insights": {
-  "duration": 12.904
- },
- "sort": {
-  "duration": 7.993
- },
- "colfilter": {
-  "duration": 7.001
- },
- "token": {
   "duration": 5.956
  },
+ "shape": {
+  "duration": 13.845
+ },
+ "full": {
+  "duration": 6.426
+ },
+ "insights": {
+  "duration": 12.8
+ },
+ "sort": {
+  "duration": 8.176
+ },
+ "colfilter": {
+  "duration": 6.949
+ },
+ "token": {
+  "duration": 5.878
+ },
  "sqlfilter": {
-  "duration": 9.691
+  "duration": 9.979
  },
  "chart": {
-  "duration": 10.971
+  "duration": 10.893
  },
  "download": {
-  "duration": 10.762
- },
- "file": {
-  "duration": 3.03
- },
- "sqleditor": {
-  "duration": 13.009
- },
- "prompt": {
   "duration": 10.789
  },
+ "file": {
+  "duration": 3.056
+ },
+ "sqleditor": {
+  "duration": 13.218
+ },
+ "prompt": {
+  "duration": 10.815
+ },
  "promptsql": {
-  "duration": 8.385
+  "duration": 8.281
  },
  "outro": {
-  "duration": 10.867
+  "duration": 10.58
  }
 }

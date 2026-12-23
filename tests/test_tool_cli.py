@@ -275,3 +275,19 @@ def test_the_guide_of_a_server_that_is_not_running_is_not_an_answer():
     assert guide.returncode == 2 and guide.stdout == "" and "could not reach exuvia" in guide.stderr
     raw = tool("--url", f"http://127.0.0.1:{port}", "guide", "--json")
     assert raw.returncode == 2 and json.loads(raw.stdout)["ok"] is False
+
+
+# A pipe on Windows is cp1252 with errors='surrogateescape' by default, not 'strict'.
+@pytest.mark.parametrize("errors", ["strict", "surrogateescape"])
+def test_guide_handles_non_utf8_stdout_encoding(served, errors):
+    """Legacy Windows cp1252 piped stdout must not crash on Unicode arrows in the guide (#559)."""
+    url, _ = served
+    full = {k: v for k, v in os.environ.items() if k not in ("EXUVIA_URL", "NO_PROXY", "no_proxy")}
+    full.update({"HTTP_PROXY": DEAD_PROXY, "HTTPS_PROXY": DEAD_PROXY, "PYTHONIOENCODING": f"cp1252:{errors}"})
+    r = subprocess.run(
+        [sys.executable, "-m", "exuvia.cli", "tool", "--url", url, "guide"],
+        capture_output=True, encoding="cp1252", env=full, timeout=60,
+    )
+    assert r.returncode == 0, r.stderr
+    assert "How exuvia works" in r.stdout
+

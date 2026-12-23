@@ -33,6 +33,7 @@ class RunnerClaim(BaseModel):
 class RunnerLog(BaseModel):
     token: str
     text: str = ""
+    progress: dict[str, Any] | None = None
 
 
 class RunnerResult(BaseModel):
@@ -97,7 +98,9 @@ def _runner_routes(
         """What the run printed, and a heartbeat. 410 once the run is no
         longer the runner's (cancelled, or given up on): stop it."""
         try:
-            await asyncio.to_thread(broker.log, job_id, body.token, runner_key() + name_of(request), body.text[:1_000_000])
+            await asyncio.to_thread(
+                broker.log, job_id, body.token, runner_key() + name_of(request), body.text[:1_000_000], body.progress
+            )
         except RunnerError as e:
             raise fail(e) from None
         return {"ok": True}
@@ -107,8 +110,17 @@ def _runner_routes(
         job_id: str, request: Request, token: str = Query(...), kind: str = Query(...), artifact_id: str = Query(...)
     ) -> dict[str, Any]:
         """The run's output file as the body; kept only if its bytes hash to ``artifact_id``."""
+        runner = runner_key() + name_of(request)
         limit = max_bytes()
-        fd, tmp = tempfile.mkstemp(prefix="runner-", suffix=".part")
+        try:
+            out_dir = await asyncio.to_thread(broker.output_dir, job_id, token, runner, kind, artifact_id)
+            try:
+                fd, tmp = tempfile.mkstemp(dir=out_dir, prefix="runner-", suffix=".part")
+            except FileNotFoundError:
+                out_dir = await asyncio.to_thread(broker.output_dir, job_id, token, runner, kind, artifact_id)
+                fd, tmp = tempfile.mkstemp(dir=out_dir, prefix="runner-", suffix=".part")
+        except RunnerError as e:
+            raise fail(e) from None
         size = 0
         try:
             with os.fdopen(fd, "wb") as f:
@@ -118,7 +130,8 @@ def _runner_routes(
                         raise HTTPException(413, f"the output is bigger than {limit // (1024 * 1024)} MB (EXUVIA_PUSH_MAX_MB)")
                     f.write(chunk)
             await asyncio.to_thread(
-                broker.output, job_id, token, runner_key() + name_of(request), kind, artifact_id, Path(tmp)
+                broker.output, job_id, token, runner, kind, artifact_id, Path(tmp),
+                fmt=request.headers.get("x-exuvia-format"),
             )
         except RunnerError as e:
             raise fail(e) from None

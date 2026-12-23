@@ -1,0 +1,89 @@
+---
+import ConnectorIcon from "../components/ConnectorIcon.astro";
+import Explore from "../layouts/Explore.astro";
+import { catalog } from "../lib/connectors";
+import { url } from "../lib/paths";
+---
+<Explore figure="Ceratiocaris" title="Connectors" section="Platform overview" parent="/product/"
+  description="Find a data source, choose where to store results or connect an agent. Each entry shows the connection method and links to setup instructions.">
+  <div class="wrap catalog">
+    <div class="tools">
+      <input type="search" aria-label="Search connectors" placeholder="Search connectors" />
+      <select aria-label="Filter by category">
+        <option value="">All categories</option>
+        {catalog.map(group => <option>{group.title}</option>)}
+      </select>
+      <button type="button" class="btn btn-quiet" hidden>Clear filters</button>
+    </div>
+    <p role="status" class="sr-only"></p>
+    {catalog.map(group => (
+      <section data-group={group.title}>
+        <h2>{group.title}</h2>
+        <div class="entries">
+          {group.entries.map(([title, method, body, doc, icon]) => (
+            <a href={url(`/docs/${doc.includes("#") ? doc : doc + "/"}`)}>
+              <h3>
+                <ConnectorIcon icon={icon} />
+                {title}
+              </h3>
+              <p>{body}</p>
+              <span class="mono">{method} <b aria-hidden="true">↗</b></span>
+            </a>
+          ))}
+        </div>
+      </section>
+    ))}
+    <aside>
+      <h2>Don’t see your data source?</h2>
+      <p>If Python can read it, you can use it in exuvia. <a href={url("/docs/packages/")}>Install a package</a>,
+        save credentials as <a href={url("/docs/environment/")}>project secrets</a> and <a href={url("/docs/nodes/")}>write a node</a>.</p>
+    </aside>
+  </div>
+</Explore>
+<script>
+  const catalog = document.querySelector(".catalog")!;
+  const query = catalog.querySelector("input")!;
+  const category = catalog.querySelector("select")!;
+  const clear = catalog.querySelector("button")!;
+  const status = catalog.querySelector<HTMLElement>('[role="status"]')!;
+  function filter() {
+    const search = query.value.trim().toLowerCase();
+    let count = 0;
+    for (const section of catalog.querySelectorAll<HTMLElement>("[data-group]")) {
+      const matches = !category.value || category.value === section.dataset.group;
+      let shown = 0;
+      for (const link of section.querySelectorAll("a")) {
+        link.hidden = !matches || !`${section.dataset.group} ${link.textContent}`.toLowerCase().includes(search);
+        if (!link.hidden) shown++;
+      }
+      section.hidden = !shown;
+      count += shown;
+    }
+    status.textContent = count ? `${count} matching entries` : "No matches. Try another name or clear the filters.";
+    status.classList.toggle("sr-only", count > 0);
+    clear.hidden = !query.value && !category.value;
+  }
+  query.addEventListener("input", filter);
+  category.addEventListener("change", filter);
+  clear.addEventListener("click", () => {
+    query.value = category.value = "";
+    filter();
+    query.focus();
+  });
+  filter();
+</script>
+<style>
+  .catalog [hidden] { display: none; }
+  .tools { display: flex; gap: .8rem; flex-wrap: wrap; margin-block: 2rem; }
+  input, select { background: var(--panel); border: var(--border-strong); border-radius: .55rem; font: inherit; padding: .65rem 1rem; max-width: 100%; }
+  input { flex: 1 1 16rem; min-width: 0; }
+  section, aside { margin-block: 3rem; }
+  .entries { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%,24rem),1fr)); gap: 1rem; margin-top: 1.5rem; }
+  .entries a { display: flex; flex-direction: column; padding: 1.6rem; background: var(--panel); border: var(--border); border-radius: .75rem; text-decoration: none; }
+  .entries a:hover { border-color: var(--accent); background: var(--panel-2); }
+  h3, span { display: flex; align-items: center; gap: .8rem; }
+  h3 { font-size: var(--step-1); }
+  span { margin-top: auto; justify-content: space-between; font-size: 1rem; color: var(--accent-hover); }
+  p { max-width: 65ch; margin-block: .9rem 1.3rem; color: var(--muted); }
+  aside a { color: var(--text); }
+</style>

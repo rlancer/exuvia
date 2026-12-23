@@ -47,3 +47,9 @@ export function recentWork(projects: HubProject[], now = Date.now() / 1000): Hub
     .sort((a, b) => newest(a.edited_at, b.edited_at) || byName(a, b))
     .slice(0, RECENT_MAX);
 }
+
+/** Whether a project has all of what was typed: in its name, id, group, or its owner's name or email. */
+export function matches(p: HubProject, typed: string): boolean {
+  const has = [p.name, p.id, p.group?.name, p.owner?.name, p.owner?.email].filter(Boolean).join(" ").toLowerCase();
+  return typed.toLowerCase().split(/\s+/).every((word) => has.includes(word));
+}

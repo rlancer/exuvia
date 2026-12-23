@@ -5,6 +5,7 @@ import { GITHUB, PYPI } from "../lib/project";
 ---
 
 <footer class="reverse">
+  <div class="bed" data-bed aria-hidden="true"></div>
   <div class="wrap grid">
     <div class="about">
       <a class="brand" href={url("/")}><Mark size={22} /><span>exuvia</span></a>
@@ -13,6 +14,19 @@ import { GITHUB, PYPI } from "../lib/project";
         Apache-2.0 license at <span class="mono">exuvia.run</span>.
       </p>
     </div>
+    <nav aria-label="Product">
+      <h2>Product</h2>
+      <a href={url("/product/")}>Overview</a>
+      <a href={url("/features/")}>All features</a>
+      <a href={url("/connectors/")}>Connectors</a>
+      <a href={url("/examples/")}>Examples</a>
+      <a href={url("/demos/climate-warming/")}>Live climate demo</a>
+      <a href={url("/demos/world-soccer/")}>Live soccer demo</a>
+      <a href={url("/demos/satellites/")}>Live satellites demo</a>
+      <a href={url("/demos/nyc-taxi/")}>Live NYC taxi demo</a>
+      <a href={url("/compare/")}>Comparisons</a>
+      <a href={url("/changelog/")}>Changelog</a>
+    </nav>
     <nav aria-label="Docs">
       <h2>Learn</h2>
       <a href={url("/docs/getting-started/")}>Getting started</a>
@@ -25,6 +39,8 @@ import { GITHUB, PYPI } from "../lib/project";
     <nav aria-label="Operate">
       <h2>Run</h2>
       <a href={url("/docs/execution-model/")}>Execution model</a>
+      <a href={url("/docs/deploy-free/")}>Deploy for $0</a>
+      <a href={url("/docs/publish-views/")}>Static views</a>
       <a href={url("/docs/publishing/")}>Publishing</a>
       <a href={url("/docs/hub/")}>Hub and sharing</a>
       <a href={url("/docs/deploying/")}>Deploying</a>
@@ -37,6 +53,7 @@ import { GITHUB, PYPI } from "../lib/project";
       <a href={PYPI} rel="noopener">exuvia on PyPI</a>
       <a href={url("/llms.txt")}>llms.txt for agents</a>
       <a href={url("/about/")}>About</a>
+      <a href={url("/built-on/")}>Built on</a>
       <a href={url("/contact/")}>Contact</a>
       <a href={url("/brand/")}>Brand</a>
       <a href={url("/privacy/")}>Privacy</a>
@@ -53,9 +70,21 @@ import { GITHUB, PYPI } from "../lib/project";
     color: var(--muted);
     font-size: 1.1rem;
   }
+  /* Every page but the docs ends on the sea floor (Sea.astro draws it). */
+  .bed {
+    display: none;
+    height: clamp(17rem, 30vw, 27rem);
+  }
+  :global(body:has(.sea)) footer {
+    padding-top: 0;
+    border-top: 0;
+  }
+  :global(body:has(.sea)) .bed {
+    display: block;
+  }
   .grid {
     display: grid;
-    grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 2fr) repeat(4, minmax(0, 1fr));
     gap: 2.5rem;
   }
   .brand {
@@ -92,7 +121,7 @@ import { GITHUB, PYPI } from "../lib/project";
     color: var(--text);
     text-decoration: underline;
   }
-  @media (max-width: 760px) {
+  @media (max-width: 940px) {
     .grid {
       grid-template-columns: 1fr 1fr;
     }

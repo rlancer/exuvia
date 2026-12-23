@@ -1,0 +1,7 @@
+{
+  "title": "Global Warming Explorer",
+  "description": "Interactive world warming choropleth, Ed Hawkins-style warming stripes (1950-present), Arctic amplification latitude profile, and live NOAA S3 extreme-heat stats.",
+  "runtime": "react",
+  "entry": "App.tsx",
+  "reads": ["country_warming", "station_trends", "warming_stripes", "latitude_profile"]
+}

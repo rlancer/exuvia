@@ -23,15 +23,14 @@ from typing import Any
 from . import outputs, sqlcatalog, timeline
 from .arrowstream import ArrowStream
 from .artifacts import (
-    MEMORY_CACHE_ENTRY_MAX, LocalStore, ObjectStore, artifact_key, artifact_store, direct_read_enabled,
-    memory_cache, trim_cache,
+    CACHE_GRACE_S, MEMORY_CACHE_ENTRY_MAX, artifact_key, artifact_store, direct_read_enabled, memory_cache, trim_cache,
 )
 from .keys import KeyViolation, enforce_file
 from .outputs import output_parts
 from .partitioned import Manifest, PartitionError, Writer, commit, in_range, prune, sort_values
 from .runner import (
-    PART_EXT, PART_NAME, _ZIP_EPOCH, _member_part, finite, is_manifest, manifest_part_path, pack_manifest_zip,
-    read_manifest,
+    PART_EXT, PART_NAME, _ZIP_EPOCH, _member_part, finite, is_manifest, manifest_part_path, manifest_part_rels,
+    pack_manifest_zip, read_manifest,
 )
 
 _ALL_ROWS = 2**62  # the limit of an offset-only read
@@ -45,14 +44,6 @@ class NodeOutputsMixin:
     both made by ``Workspace.__init__``). Uses the workspace's ``project``,
     ``store``, ``graph`` and ``bus``, and its ``resolve_params()`` and
     ``node_params()``."""
-
-    def output_store(self) -> ObjectStore:
-        """Unified ``ObjectStore`` for this project: the configured remote
-        store (S3) when present, or a ``LocalStore`` over ``.exuvia/artifacts``."""
-        remote = artifact_store()
-        if remote is not None:
-            return remote
-        return LocalStore(self.project.state_dir / "artifacts", self.project.root.name)
 
     def _rel(self, path: str | None) -> str | None:
         """Artifact paths are stored relative to the project root so a project
@@ -80,7 +71,8 @@ class NodeOutputsMixin:
         if not local.exists():
             self._download(rel, local)
         elif is_manifest(rel):
-            self._ensure_manifest_parts(rel, local)
+            if not self._ensure_manifest_parts(rel, local):
+                return ""
             if artifact_store() is not None:
                 with suppress(OSError):
                     os.utime(local)
@@ -445,6 +437,22 @@ class NodeOutputsMixin:
         found = self.part_file(run, part)
         return (str(found[0]), found[1], False) if found else None
 
+    def _fetch_cached_bytes(self, cache_key: str, s3_key: str | None) -> bytes | None:
+        pid = self.project.root.name
+        cached = memory_cache().get(pid, cache_key)
+        if cached is not None:
+            return cached
+        store = artifact_store()
+        if store is None or s3_key is None:
+            return None
+        try:
+            data = store.get_bytes(s3_key, max_bytes=MEMORY_CACHE_ENTRY_MAX, verify_hash=True)
+        except Exception:  # noqa: BLE001 - fall back to full download
+            return None
+        if data is not None:
+            memory_cache().put(pid, cache_key, data)
+        return data
+
     def _read_json_bytes(self, rel: str, *, part: str | None = None, run: dict[str, Any] | None = None) -> bytes | None:
         """Read a JSON output (or JSON part of a multi-output run) from local
         disk, the byte-limited memory cache, or S3 in a single digest-checked
@@ -462,18 +470,10 @@ class NodeOutputsMixin:
                         with suppress(OSError):
                             os.utime(local_part)
                     return local_part.read_bytes()
-                store = artifact_store()
                 pkey = self._part_key(node, entry)
-                if store is not None and pkey is not None:
-                    cached = memory_cache().get(pid, pkey)
-                    if cached is not None:
-                        return cached
-                    try:
-                        data = store.get_bytes(pkey, max_bytes=MEMORY_CACHE_ENTRY_MAX, verify_hash=True)
-                    except Exception:  # noqa: BLE001 - fall back to full part download
-                        data = None
+                if pkey is not None:
+                    data = self._fetch_cached_bytes(pkey, pkey)
                     if data is not None:
-                        memory_cache().put(pid, pkey, data)
                         return data
                 found = self.part_file(run, part)
                 return found[0].read_bytes() if found else None
@@ -486,19 +486,11 @@ class NodeOutputsMixin:
             if local_zip.is_file():
                 found = self.part_file(run, part)
                 return found[0].read_bytes() if found else None
-            store = artifact_store()
-            entry = self._manifest_part(self._multi_manifest(rel), part) if store is not None else None
+            entry = self._manifest_part(self._multi_manifest(rel), part) if artifact_store() is not None else None
             pkey = self._part_key(node, entry) if entry is not None else None
-            if store is not None and pkey is not None:
-                cached = memory_cache().get(pid, pkey)
-                if cached is not None:
-                    return cached
-                try:
-                    data = store.get_bytes(pkey, max_bytes=MEMORY_CACHE_ENTRY_MAX, verify_hash=True)
-                except Exception:  # noqa: BLE001 - fall back to full part download
-                    data = None
+            if pkey is not None:
+                data = self._fetch_cached_bytes(pkey, pkey)
                 if data is not None:
-                    memory_cache().put(pid, pkey, data)
                     return data
             found = self.part_file(run, part)
             return found[0].read_bytes() if found else None
@@ -509,19 +501,9 @@ class NodeOutputsMixin:
                 with suppress(OSError):
                     os.utime(local)
             return local.read_bytes()
-        cached = memory_cache().get(pid, rel)
-        if cached is not None:
-            return cached
-        store = artifact_store()
-        key = artifact_key(pid, rel) if store is not None else None
-        if store is not None and key is not None:
-            try:
-                data = store.get_bytes(key, max_bytes=MEMORY_CACHE_ENTRY_MAX, verify_hash=True)
-            except Exception:  # noqa: BLE001 - fall back to _local_file download
-                data = None
-            if data is not None:
-                memory_cache().put(pid, rel, data)
-                return data
+        data = self._fetch_cached_bytes(rel, artifact_key(pid, rel) if artifact_store() is not None else None)
+        if data is not None:
+            return data
         path = self._local_file(rel)
         return Path(path).read_bytes() if path and Path(path).is_file() else None
 
@@ -536,7 +518,9 @@ class NodeOutputsMixin:
                 if not store.fetch(key, local):
                     print(f"exuvia: output {rel} is not in {store.describe()}", file=sys.stderr)
                     return
-                self._ensure_manifest_parts(rel, local)
+                if not self._ensure_manifest_parts(rel, local):
+                    with suppress(OSError):
+                        local.unlink(missing_ok=True)
                 return
             if rel.endswith(".zip"):
                 manifest = self._multi_manifest(rel)
@@ -688,30 +672,56 @@ class NodeOutputsMixin:
 
     def _evictable_stored_paths(self) -> set[str]:
         """Every project-relative artifact path safely stored in S3, including
-        individual part files referenced by stored multi-output manifests."""
+        individual part files referenced by stored multi-output manifests,
+        minus any part file still referenced by a local-only manifest."""
         recs = self.store.stored_records()
         paths = set(recs)
         for rel, rec in recs.items():
-            manifest = rec.get("manifest")
-            if not (isinstance(manifest, dict) and isinstance(manifest.get("parts"), list)):
+            paths.update(manifest_part_rels(rel, rec.get("manifest")))
+        protected: set[str] = set()
+        for rel in self.store.unstored_outputs():
+            if not is_manifest(rel):
                 continue
-            parent = Path(rel).parent.as_posix()
-            for entry in manifest["parts"]:
-                fname = entry.get("file") if isinstance(entry, dict) else None
-                if isinstance(fname, str) and fname and "/" not in fname:
-                    paths.add(f"{parent}/parts/{fname}")
-        return paths
+            local = self.project.root / rel
+            if not local.is_file():
+                continue
+            with suppress(OSError, ValueError):
+                protected.update(manifest_part_rels(rel, read_manifest(local)))
+        return paths - protected
+
+    def _sweep_staged_zips(self, *, now: float | None = None) -> tuple[int, int]:
+        zips = self.project.state_dir / "staging" / "zips"
+        if not zips.is_dir():
+            return 0, 0
+        now = time.time() if now is None else now
+        files = freed = 0
+        for p in zips.iterdir():
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            if not p.is_file() or st.st_mtime >= now - CACHE_GRACE_S:
+                continue
+            try:
+                p.unlink()
+            except OSError:
+                continue
+            files += 1
+            freed += st.st_size
+        return files, freed
 
     def trim_cache(self) -> tuple[int, int]:
         """Sweep uploaded local copies of outputs past ``CACHE_GRACE_S``
-        (artifacts.trim_cache). Never runs without a remote store and never
-        deletes local-only or failed uploads. (files, bytes) deleted. Blocking."""
+        (artifacts.trim_cache) and stale staged download zips. Never runs
+        without a remote store and never deletes local-only or failed uploads.
+        (files, bytes) deleted. Blocking."""
         if artifact_store() is None:
             return 0, 0
         deleted, freed = trim_cache(self.project.root, self._evictable_stored_paths(), 0)
+        z_deleted, z_freed = self._sweep_staged_zips()
         if deleted:
-            outputs.outputs_pool().invalidate_project(self.project.root.name)
-        return deleted, freed
+            outputs.invalidate_project(self.project.root.name)
+        return deleted + z_deleted, freed + z_freed
 
     async def _trim_cache_loop(self) -> None:
         while True:
@@ -735,7 +745,11 @@ class NodeOutputsMixin:
         return None
 
     def _partitioned_read(
-        self, ls: dict[str, Any], partitions: tuple[str | None, str | None] | None
+        self,
+        ls: dict[str, Any],
+        partitions: tuple[str | None, str | None] | None,
+        *,
+        s3_cfg: dict[str, Any] | None = None,
     ) -> tuple[Any, Any, int, dict[str, Any]] | None:
         """For a partitioned run: (connection, relation over its files, total
         rows, meta), keeping only the partitions in ``partitions`` (lo, hi)
@@ -760,16 +774,16 @@ class NodeOutputsMixin:
                 con = outputs.reader()
                 return con, None, total, meta
             srcs, any_remote = self.table_sources(ls)
-            s3_cfg = outputs.s3_query_config() if any_remote else None
-            con = outputs.reader(s3_cfg=s3_cfg) if s3_cfg is not None else outputs.reader()
+            cfg = (s3_cfg if s3_cfg is not None else outputs.s3_query_config()) if any_remote else None
+            con = outputs.reader(s3_cfg=cfg) if cfg is not None else outputs.reader()
             try:
                 return con, con.read_parquet(srcs, union_by_name=True).limit(0), total, meta
             except BaseException:
                 con.close()
                 raise
         srcs, any_remote = self.table_sources(ls, lo, hi)
-        s3_cfg = outputs.s3_query_config() if any_remote else None
-        con = outputs.reader(s3_cfg=s3_cfg) if s3_cfg is not None else outputs.reader()
+        cfg = (s3_cfg if s3_cfg is not None else outputs.s3_query_config()) if any_remote else None
+        con = outputs.reader(s3_cfg=cfg) if cfg is not None else outputs.reader()
         try:
             rel = con.read_parquet(srcs, union_by_name=True)
             if keep is not None:
@@ -806,18 +820,28 @@ class NodeOutputsMixin:
         meta = {"run_id": ls["id"], "run_params": ls.get("params") or {}, "finished_at": ls.get("finished_at")}
         kind = ls["kind"]
         total = ls.get("rows")
-        read = self._partitioned_read(ls, partitions)
-        if read is not None:
-            con, rel, total, extra = read
-            try:
-                if part is not None:
-                    raise KeyError(f"{name} has a single output, not several: leave out part")
-                if rel is None:
-                    return {"kind": "table", "columns": [], "rows": [], "total": total, **meta, **extra}
-                rel = rel.limit(int(limit), int(offset))
-                return {"kind": "table", **outputs.json_table(rel, raw), "total": total, **meta, **extra}
-            finally:
-                con.close()
+        if self.is_partitioned(ls):
+            if part is not None:
+                raise KeyError(f"{name} has a single output, not several: leave out part")
+            for attempt in range(2):
+                s3_cfg = outputs.s3_query_config()
+                con = None
+                try:
+                    read = self._partitioned_read(ls, partitions, s3_cfg=s3_cfg)
+                    assert read is not None
+                    con, rel, total, extra = read
+                    if rel is None:
+                        return {"kind": "table", "columns": [], "rows": [], "total": total, **meta, **extra}
+                    rel = rel.limit(int(limit), int(offset))
+                    return {"kind": "table", **outputs.json_table(rel, raw), "total": total, **meta, **extra}
+                except Exception as e:
+                    if not attempt and outputs.refresh_s3_credentials(e, s3_cfg):
+                        outputs.reset_readers()
+                        continue
+                    raise
+                finally:
+                    if con is not None:
+                        con.close()
         is_remote = False
         path: str | None = None
         if kind == "multi":
@@ -854,14 +878,20 @@ class NodeOutputsMixin:
             rel_path = ls.get("artifact_path")
             if rel_path:
                 path, is_remote = self.parquet_source(rel_path)
-        if kind == "table":
-            s3_cfg = outputs.s3_query_config() if is_remote else None
-            con = outputs.reader(s3_cfg=s3_cfg) if s3_cfg is not None else outputs.reader()
-            try:
-                rel = con.sql(f"select * from read_parquet(?) limit {int(limit)} offset {int(offset)}", params=[path])
-                return {"kind": "table", **outputs.json_table(rel, raw), "total": total, **meta}
-            finally:
-                con.close()
+        if kind == "table" and path:
+            for attempt in range(2):
+                s3_cfg = outputs.s3_query_config() if is_remote else None
+                con = outputs.reader(s3_cfg=s3_cfg) if s3_cfg is not None else outputs.reader()
+                try:
+                    rel = con.sql(f"select * from read_parquet(?) limit {int(limit)} offset {int(offset)}", params=[path])
+                    return {"kind": "table", **outputs.json_table(rel, raw), "total": total, **meta}
+                except Exception as e:
+                    if not attempt and outputs.refresh_s3_credentials(e, s3_cfg):
+                        outputs.reset_readers()
+                        continue
+                    raise
+                finally:
+                    con.close()
         return {"kind": "none", "value": None, **meta}
 
     def preview_arrow(
@@ -882,23 +912,37 @@ class NodeOutputsMixin:
             return None
         total = ls.get("rows")
         extra: dict[str, Any] = {}
-        read = self._partitioned_read(ls, partitions)
-        if read is not None:
-            con, rel, total, extra = read
-            if rel is None or part is not None:
-                con.close()
-                return None  # nothing to stream: preview answers
-            try:
-                if limit is not None or offset:
-                    rel = rel.limit(_ALL_ROWS if limit is None else int(limit), int(offset))
-                meta = {
-                    "kind": "table", "total": total, "run_id": ls["id"], "run_params": ls.get("params") or {},
-                    "finished_at": ls.get("finished_at"), **extra,
-                }
-                return ArrowStream(rel, meta, owner=con)
-            except BaseException:
-                con.close()
-                raise
+        if self.is_partitioned(ls):
+            if part is not None:
+                return None  # preview raises KeyError
+            for attempt in range(2):
+                s3_cfg = outputs.s3_query_config()
+                con = None
+                try:
+                    read = self._partitioned_read(ls, partitions, s3_cfg=s3_cfg)
+                    assert read is not None
+                    con, rel, total, extra = read
+                    if rel is None:
+                        con.close()
+                        return None  # nothing to stream: preview answers
+                    if limit is not None or offset:
+                        rel = rel.limit(_ALL_ROWS if limit is None else int(limit), int(offset))
+                    meta = {
+                        "kind": "table", "total": total, "run_id": ls["id"], "run_params": ls.get("params") or {},
+                        "finished_at": ls.get("finished_at"), **extra,
+                    }
+                    return ArrowStream(rel, meta, owner=con)
+                except Exception as e:
+                    if con is not None:
+                        con.close()
+                    if not attempt and outputs.refresh_s3_credentials(e, s3_cfg):
+                        outputs.reset_readers()
+                        continue
+                    raise
+                except BaseException:
+                    if con is not None:
+                        con.close()
+                    raise
         is_remote = False
         if ls["kind"] == "multi" and part is not None:
             found_s = self.part_source(ls, part, allow_direct_s3=direct_read_enabled() and outputs.httpfs_available())
@@ -914,24 +958,32 @@ class NodeOutputsMixin:
             path, is_remote = self.parquet_source(rel_path)
         else:
             return None
-        s3_cfg = outputs.s3_query_config() if is_remote else None
-        con = outputs.reader(s3_cfg=s3_cfg) if s3_cfg is not None else outputs.reader()
-        try:
-            rel = con.sql("select * from read_parquet(?)", params=[path])
-            if limit is not None or offset:
-                rel = rel.limit(_ALL_ROWS if limit is None else int(limit), int(offset))
-            meta = {
-                "kind": "table",
-                "total": total,
-                "run_id": ls["id"],
-                "run_params": ls.get("params") or {},
-                "finished_at": ls.get("finished_at"),
-                **extra,
-            }
-            return ArrowStream(rel, meta, owner=con)
-        except BaseException:
-            con.close()
-            raise
+        for attempt in range(2):
+            s3_cfg = outputs.s3_query_config() if is_remote else None
+            con = outputs.reader(s3_cfg=s3_cfg) if s3_cfg is not None else outputs.reader()
+            try:
+                rel = con.sql("select * from read_parquet(?)", params=[path])
+                if limit is not None or offset:
+                    rel = rel.limit(_ALL_ROWS if limit is None else int(limit), int(offset))
+                meta = {
+                    "kind": "table",
+                    "total": total,
+                    "run_id": ls["id"],
+                    "run_params": ls.get("params") or {},
+                    "finished_at": ls.get("finished_at"),
+                    **extra,
+                }
+                return ArrowStream(rel, meta, owner=con)
+            except Exception as e:
+                con.close()
+                if not attempt and outputs.refresh_s3_credentials(e, s3_cfg):
+                    outputs.reset_readers()
+                    continue
+                raise
+            except BaseException:
+                con.close()
+                raise
+        raise AssertionError("unreachable")
 
     def table_stats(
         self,
@@ -997,8 +1049,14 @@ class NodeOutputsMixin:
             return None
         if run["kind"] == "multi" and is_manifest(path):
             zip_dest = self.project.state_dir / "staging" / "zips" / f"{node}-{artifact_id}.zip"
-            if not zip_dest.is_file():
-                pack_manifest_zip(path, zip_dest)
+            if zip_dest.is_file():
+                with suppress(OSError):
+                    os.utime(zip_dest, None)
+            else:
+                try:
+                    pack_manifest_zip(path, zip_dest)
+                except FileNotFoundError:
+                    return None
             return zip_dest, "multi"
         return Path(path), run["kind"]
 
@@ -1060,6 +1118,7 @@ class NodeOutputsMixin:
         until: float | None = None,
         scope: str = "project",
         post_id: str | None = None,
+        spatial: bool = False,
     ) -> tuple[Any, tuple[Any, ...], dict[str, Any] | None]:
         """A fresh cursor on a bounded, reused locked DuckDB database for
         this exact project, view scope, parameters and output versions."""
@@ -1068,12 +1127,14 @@ class NodeOutputsMixin:
         pid = self.project.root.name
         only_key = tuple(sorted(only)) if only is not None else None
         params_key = json.dumps(resolved, sort_keys=True, default=str)
-        pool_key = ("ws", pid, id(self), scope, only_key, params_key, post_id, s3_cfg is not None)
+        pool_key = ("ws", pid, id(self), scope, only_key, params_key, post_id, s3_cfg is not None, spatial)
         stamp = (id(self), self.bus.version, direct_read_enabled())
         creds_fp = s3_cfg["fingerprint"] if s3_cfg is not None else None
 
         def build() -> tuple[Any, str]:
-            con = outputs.outputs_db(self, resolved, only=only, pinned=pinned, until=until, s3_cfg=s3_cfg)
+            con = outputs.outputs_db(
+                self, resolved, only=only, pinned=pinned, until=until, s3_cfg=s3_cfg, spatial=spatial
+            )
             return con, ""
 
         cur, _ = outputs.outputs_pool().open(
@@ -1101,20 +1162,17 @@ class NodeOutputsMixin:
         scope: str = "project",
         post_id: str | None = None,
     ) -> dict[str, Any]:
+        spatial = outputs.sql_needs_spatial(sql)
         for attempt in range(2):
             cur, pool_key, s3_cfg = self._pooled_cursor(
-                params, only=only, pinned=pinned, until=until, scope=scope, post_id=post_id
+                params, only=only, pinned=pinned, until=until, scope=scope, post_id=post_id, spatial=spatial
             )
             try:
                 cur.execute("begin transaction read only")
                 outputs.check_read_only_sql(cur, sql)
                 return outputs.query_json(cur, sql, limit, offset, raw=raw, explain=explain)
             except Exception as e:
-                if not attempt and s3_cfg is not None and outputs.is_s3_credential_error(e):
-                    store = artifact_store()
-                    if store is not None:
-                        used = (s3_cfg["key_id"], s3_cfg["secret"], s3_cfg.get("session_token"))
-                        store.credentials.refresh(used)
+                if not attempt and outputs.refresh_s3_credentials(e, s3_cfg):
                     outputs.outputs_pool().invalidate(pool_key)
                     continue
                 raise
@@ -1136,9 +1194,10 @@ class NodeOutputsMixin:
         scope: str = "project",
         post_id: str | None = None,
     ) -> ArrowStream:
+        spatial = outputs.sql_needs_spatial(sql)
         for attempt in range(2):
             cur, pool_key, s3_cfg = self._pooled_cursor(
-                params, only=only, pinned=pinned, until=until, scope=scope, post_id=post_id
+                params, only=only, pinned=pinned, until=until, scope=scope, post_id=post_id, spatial=spatial
             )
             try:
                 cur.execute("begin transaction read only")
@@ -1146,11 +1205,7 @@ class NodeOutputsMixin:
                 return outputs.query_arrow(cur, sql, limit, offset, explain=explain)
             except Exception as e:
                 cur.close()
-                if not attempt and s3_cfg is not None and outputs.is_s3_credential_error(e):
-                    store = artifact_store()
-                    if store is not None:
-                        used = (s3_cfg["key_id"], s3_cfg["secret"], s3_cfg.get("session_token"))
-                        store.credentials.refresh(used)
+                if not attempt and outputs.refresh_s3_credentials(e, s3_cfg):
                     outputs.outputs_pool().invalidate(pool_key)
                     continue
                 raise
@@ -1226,12 +1281,6 @@ class NodeOutputsMixin:
         return self._run_pooled_arrow(
             sql, limit, 0, None, snap["params"], only=reads, pinned=runs, until=at, scope="post", post_id=post_id
         )
-
-    def _post_db(self, post_id: str) -> Any:
-        runs, at = timeline.pinned_runs(self, post_id)
-        snap = timeline.view_snapshot(self, post_id)
-        reads = [n for n in snap["reads"] if n in self.graph.nodes]
-        return outputs.outputs_db(self, snap["params"], only=reads, pinned=runs, until=at)
 
     def query(
         self, sql: str, limit: int = 500, params: dict[str, Any] | None = None, offset: int = 0, raw: bool = False

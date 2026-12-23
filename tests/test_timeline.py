@@ -102,6 +102,8 @@ def test_a_successful_run_keeps_its_posts_with_the_view_pinned(tmp_path):
         assert {f["path"]: f["source"] for f in old["sources"]}["App.tsx"] == APP_V1
         assert {f["path"]: f["source"] for f in new["sources"]}["App.tsx"] == APP_V2
         assert old["entry"] == "App.tsx" and old["reads"] == ["level"] and old["hash"] != new["hash"]
+        assert old["bundle"]["ok"] is True and new["bundle"]["ok"] is True
+        assert old["bundle"]["code"] != new["bundle"]["code"]
         assert old["outputs"][0]["run_id"] == level_run["id"] and old["outputs"][0]["kind"] == "table"
 
         for post, want in ((first, 7), (second, 9)):

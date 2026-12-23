@@ -14,6 +14,7 @@ import { VStack } from "@astryxdesign/core/VStack";
 import { HUB_PROJECT, sharingApi, type Access, type ProjectLock, type Role } from "./api";
 import { HUB_HOME } from "./appHost";
 import { Mark } from "./Brand";
+import { adminProjects, workbenchUrl } from "./hubUrls";
 import { setRunGate } from "./runGate";
 import { notifyError } from "./toast";
 
@@ -82,6 +83,21 @@ export function RunConfirm(props: { children: ReactNode }) {
   );
 }
 
+/** Over the workbench of a project an admin opened from the admin page: that they are in it as an admin, whose it is, and the way out. */
+export function AdminBanner() {
+  const { access } = useAccess();
+  if (access?.admin !== "on") return null;
+  return (
+    <div {...stylex.props(styles.strip, styles.asAdmin)} role="status">
+      <Text xstyle={styles.words}>
+        <Text weight="semibold">You're here as an admin.</Text>{" "}
+        {`${access.owner ? `This is ${access.owner.name}'s project` : "Nobody owns this project"}, and you can change anything in it.`}
+      </Text>
+      <Button size="sm" label="Leave admin access" tooltip="Go back to what you can see and do here without it" href={`${workbenchUrl(HUB_PROJECT!)}?admin=0`} />
+    </div>
+  );
+}
+
 const ownerName = (a: Access | null) => a?.owner?.name ?? "its owner";
 
 /**
@@ -125,6 +141,7 @@ export function ViewOnlyBanner() {
         ) : (
           <Button size="sm" label="Request edit access" clickAction={ask} />
         ))}
+      {access.admin === "off" && <Button size="sm" variant="ghost" label="Find it in Admin" href={adminProjects(HUB_PROJECT!)} />}
     </div>
   );
 }
@@ -187,6 +204,7 @@ export function NoAccess(props: { access: Access | null; error?: string }) {
             {err && <Banner role="alert" status="error" title={err} />}
             <HStack gap={2} hAlign="end">
               <Button variant={canAsk ? "ghost" : "secondary"} href={HUB_HOME} label="All projects" />
+              {a?.admin === "off" && <Button href={adminProjects(HUB_PROJECT!)} label="Find it in Admin" />}
               {canAsk && <Button type="submit" variant="primary" label="Request access" isDisabled={busy} />}
             </HStack>
           </VStack>
@@ -216,6 +234,8 @@ const styles = stylex.create({
     borderBottomStyle: "solid",
     borderBottomColor: colorVars["--color-border"],
   },
+  // Unlike the view-only strip's: this one can change someone else's project.
+  asAdmin: { backgroundColor: colorVars["--color-warning-muted"] },
   words: { flexGrow: 1, flexShrink: 1, flexBasis: "240px", minWidth: 0 },
   // The whole page: one card in the middle of it.
   page: {

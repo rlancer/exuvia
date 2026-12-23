@@ -1,5 +1,5 @@
-"""`exuvia setup antigravity`: local mcp_config.json merging and --cloud repo
-skill scaffolding for Antigravity Remote Agents."""
+"""`exuvia setup antigravity` (local mcp_config.json merging and --cloud repo
+skill scaffolding) and `exuvia setup claude --cloud` (.mcp.json for Claude Code cloud sessions)."""
 
 import json
 import os
@@ -19,14 +19,15 @@ def setup_cli(*args, env=None, stdin=None, cwd=None, home=None):
         full["USERPROFILE"] = str(home)
     if env:
         full.update(env)
+    kw = {"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}
     return subprocess.run(
         [sys.executable, "-m", "exuvia.cli", "setup", "antigravity", *args],
         capture_output=True,
         text=True,
         env=full,
-        input=stdin,
         cwd=cwd,
         timeout=60,
+        **kw,
     )
 
 
@@ -279,3 +280,105 @@ def test_setup_antigravity_validation_errors(tmp_path):
     r = setup_cli("--url", "https://exuvia.example.com", "--config", str(bad), home=tmp_path)
     assert r.returncode != 0 and "not valid JSON" in r.stderr
     assert bad.read_text(encoding="utf-8") == "{not valid json"
+
+
+def claude_cli(*args, env=None, cwd=None, umask=-1):
+    full = {k: v for k, v in os.environ.items() if k not in ("EXUVIA_URL", "EXUVIA_API_TOKEN", "EXUVIA_API_TOKEN_FILE")}
+    full.update(env or {})
+    kw = {"umask": umask} if os.name != "nt" and umask >= 0 else {}
+    return subprocess.run(
+        [sys.executable, "-m", "exuvia.cli", "setup", "claude", *args],
+        capture_output=True, text=True, env=full, cwd=cwd, stdin=subprocess.DEVNULL, timeout=60, **kw,
+    )
+
+
+def _current_umask() -> int:
+    mask = os.umask(0)
+    os.umask(mask)
+    return mask
+
+
+def test_setup_claude_cloud_writes_mcp_json_with_env_token(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".mcp.json").write_text(json.dumps({"mcpServers": {"github": {"command": "gh-mcp"}}}), encoding="utf-8")
+
+    # A token in the environment is never written into the committed file.
+    secret = "exv_cloud_secret_should_not_appear_42"
+    r = claude_cli("--cloud", "--url", "https://exuvia.dunderquest.com/p/ops", cwd=repo,
+                   env={"EXUVIA_API_TOKEN": secret})
+    assert r.returncode == 0, r.stderr
+    raw = (repo / ".mcp.json").read_text(encoding="utf-8")
+    assert secret not in raw and secret not in r.stdout + r.stderr
+    data = json.loads(raw)
+    assert data["mcpServers"]["github"] == {"command": "gh-mcp"}
+    assert data["mcpServers"]["exuvia"] == {
+        "type": "http",
+        "url": "https://exuvia.dunderquest.com/p/ops/mcp",
+        "headers": {"Authorization": "Bearer ${EXUVIA_API_TOKEN:-}"},
+    }
+    if os.name != "nt":
+        assert stat.S_IMODE((repo / ".mcp.json").stat().st_mode) == (0o666 & ~_current_umask())
+        # Under a normal umask (0022), .mcp.json is not restricted to 0600 like secret configs (#618).
+        r_mode = claude_cli("--cloud", "--url", "https://exuvia.dunderquest.com/p/ops", cwd=repo, umask=0o022)
+        assert r_mode.returncode == 0, r_mode.stderr
+        assert stat.S_IMODE((repo / ".mcp.json").stat().st_mode) & 0o044
+    assert "Added MCP server 'exuvia'" in r.stdout
+    assert "choose Edit" in r.stdout and "EXUVIA_API_TOKEN=<that exv_... token>" in r.stdout
+    assert "Start a new session" in r.stdout and "Claude Code cloud" in r.stdout
+    # No .claude/settings.json: none is made, and the approval is explained instead.
+    assert not (repo / ".claude").exists()
+    assert '"enabledMcpjsonServers": ["exuvia"]' in r.stdout
+
+    # With .claude/settings.json the server is approved there, once, keeping other settings.
+    (repo / ".claude").mkdir()
+    settings = repo / ".claude" / "settings.json"
+    settings.write_text(json.dumps({"permissions": {"allow": ["Bash"]}, "enabledMcpjsonServers": ["other"]}),
+                        encoding="utf-8")
+    for _ in range(2):
+        r2 = claude_cli("--cloud", "--url", "https://exuvia.dunderquest.com/mcp", "--env-var", "HUB_TOKEN",
+                        "--dir", str(repo))
+        assert r2.returncode == 0, r2.stderr
+    assert "Updated MCP server 'exuvia'" in r2.stdout
+    assert json.loads(settings.read_text(encoding="utf-8")) == {
+        "permissions": {"allow": ["Bash"]}, "enabledMcpjsonServers": ["other", "exuvia"]}
+    assert json.loads((repo / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]["exuvia"] == {
+        "type": "http",
+        "url": "https://exuvia.dunderquest.com/mcp",
+        "headers": {"Authorization": "Bearer ${HUB_TOKEN:-}"},
+    }
+
+
+def test_setup_claude_validation_and_gitignore(tmp_path):
+    r = claude_cli("--url", "https://exuvia.example.com", cwd=tmp_path)
+    assert r.returncode != 0 and "--cloud" in r.stderr and "claude mcp add" in r.stderr
+    r = claude_cli("--cloud", cwd=tmp_path)
+    assert r.returncode != 0 and "exuvia setup claude: give the hub or project address" in r.stderr
+    r = claude_cli("--cloud", "--url", "https://exuvia.example.com", "--env-var", "not a name", cwd=tmp_path)
+    assert r.returncode != 0 and "--env-var" in r.stderr
+    (tmp_path / ".mcp.json").write_text("[1]", encoding="utf-8")
+    r = claude_cli("--cloud", "--url", "https://exuvia.example.com", cwd=tmp_path)
+    assert r.returncode != 0 and "must contain a JSON object" in r.stderr
+    assert (tmp_path / ".mcp.json").read_text(encoding="utf-8") == "[1]"
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    (repo / ".gitignore").write_text(".mcp.json\n", encoding="utf-8")
+    r = claude_cli("--cloud", "--url", "https://exuvia.example.com", cwd=repo)
+    assert r.returncode == 0, r.stderr
+    assert ".mcp.json is ignored by git" in r.stderr
+
+
+def test_the_null_device_is_not_a_terminal():
+    """On Windows NUL is a character device, so isatty() is True for it: a
+    prompt must not take it for a person at a keyboard (#541)."""
+    from exuvia.terminal import is_terminal
+
+    with open(os.devnull) as null:
+        assert not is_terminal(null)
+    r = subprocess.run(
+        [sys.executable, "-c", "import sys; from exuvia.terminal import is_terminal; print(is_terminal(sys.stdin))"],
+        capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60,
+    )
+    assert r.stdout.strip() == "False", r.stderr

@@ -121,16 +121,13 @@ export default async function film(s, { stage }) {
 
   await s.beat("canvas", async () => {
     await s.hover(node("hello"), 0.4, { dx: 0.3 });
-    await s.said("Select it");
-    await s.click(node("hello"), { dx: 0.3 });
-    await s.said("Then run");
-    await s.click(button("Run"));
+    await s.click(node("hello"), { dx: 0.3, on: "Select it" });
+    await s.click(button("Run"), { on: "Then run" });
   });
   await s.beat("output", async () => {
     await node("hello").filter({ hasText: "fresh" }).waitFor();
     await s.click(tab("Data"));
-    await s.said("Runs keeps");
-    await s.click(tab("Runs"));
+    await s.click(tab("Runs"), { on: "Runs keeps" });
   });
   await s.beat("watch", async () => {
     await s.click(tab("Code"));
@@ -143,8 +140,7 @@ export default async function film(s, { stage }) {
     await s.click(button("New node"));
     await s.click(dialog.getByPlaceholder("rolling_corr"));
     await s.type("squares");
-    await s.said("Its input");
-    await s.hover(dialog.getByRole("button", { name: "hello", exact: true }), 0.8);
+    await s.hover(dialog.getByRole("button", { name: "hello", exact: true }), 0.8, { on: "Its input" });
     await s.click(dialog.getByPlaceholder("What this node produces"));
     await s.type("Keep the rows of hello where y is above a threshold.", { cps: 22 });
     await s.click(dialog.getByRole("button", { name: "Create" }));
@@ -172,7 +168,13 @@ export default async function film(s, { stage }) {
     await editor().waitFor();
     await s.wait(0.4);
     const [line] = find("nodes/summary.sql", "select");
-    await replace("nodes/summary.sql", [line, 0], [line, "end"], "select count(*) as n, sum(y) as total\nfrom squares");
+    await replace("nodes/summary.sql", [line, 0], [line, "end"], "select count(*) as n, sum(y) as total");
+    await s.pause(200);
+    if (await app.locator(".cm-tooltip-autocomplete").isVisible()) await s.press("Escape", 150);
+    await s.press("Enter");
+    await s.type("from squares", { cps: 14 });
+    await s.pause(200);
+    if (await app.locator(".cm-tooltip-autocomplete").isVisible()) await s.press("Escape", 150);
     await save();
   });
 
@@ -181,8 +183,7 @@ export default async function film(s, { stage }) {
     await s.hover(node("hello"), 0.3, { dx: 0.5, dy: 0.2 });
     await s.hover(node("squares"), 0.3, { dx: 0.5, dy: 0.2 });
     await s.hover(node("summary"), 0.3, { dx: 0.5, dy: 0.2 });
-    await s.said("Run summary");
-    await s.click(button("Run"));
+    await s.click(button("Run"), { on: "Run summary" });
     await node("summary").filter({ hasText: "fresh" }).waitFor({ timeout: 60000 });
   });
   await s.beat("result", async () => {

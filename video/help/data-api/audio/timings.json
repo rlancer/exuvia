@@ -1,38 +1,38 @@
 {
  "intro": {
-  "duration": 19.017
+  "duration": 19.148
  },
  "makekey": {
-  "duration": 11.912
+  "duration": 11.703
  },
  "keyshown": {
-  "duration": 19.017
+  "duration": 19.357
  },
  "export": {
-  "duration": 11.442
+  "duration": 11.416
  },
  "query": {
-  "duration": 11.442
+  "duration": 11.416
  },
  "arrow": {
-  "duration": 14.263
+  "duration": 14.367
  },
  "arrowrun": {
-  "duration": 9.221
+  "duration": 9.117
  },
  "cache": {
   "duration": 8.96
  },
  "notmodified": {
-  "duration": 11.807
+  "duration": 11.546
  },
  "immutable": {
-  "duration": 11.807
+  "duration": 11.886
  },
  "usage": {
-  "duration": 8.934
+  "duration": 9.038
  },
  "outro": {
-  "duration": 12.826
+  "duration": 12.669
  }
 }

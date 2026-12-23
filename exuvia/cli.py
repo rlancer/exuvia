@@ -6,9 +6,14 @@
     exuvia run [dir] [node...]   run nodes headlessly (CI / cron friendly);
                                  --param as_of=2026-03-02 replays a parameter set
     exuvia status [dir]          print node freshness
+    exuvia publish-view [dir] <view> --out <dir>  build a static/edge bundle for a view
+    exuvia publish-workbench [dir] --out <dir>    the whole workbench as static files, to look at
     exuvia mcp [dir | --url URL] the agent's tools for MCP clients (Claude Code, Cursor, ...)
     exuvia tool [name] [--url URL] the same tools from a terminal, one call per command (no MCP needed)
     exuvia setup antigravity --url URL  configure Antigravity (local MCP config, or --cloud repo skill)
+    exuvia setup codex --url URL        configure Codex with OS credential store + http_headers_helper
+    exuvia setup cloudflare [dir]       write the files that deploy a view with GitHub Actions + Cloudflare
+    exuvia mcp-headers --url URL        print JSON Authorization header from OS credential store (for Codex)
     exuvia mirror <dest>         the project's code history as git commits; --remote / --github push them; --json
     exuvia push NODE FILE [NODE FILE ...] --url URL  upload push nodes' outputs, then cascade once
     exuvia executor              run nodes for a remote control plane (HTTP service)
@@ -128,6 +133,36 @@ def _cli_params(pairs: list[str] | None) -> dict[str, str]:
     return out
 
 
+# What a project's .gitignore keeps out of git: exuvia's state, secrets, uv's environment.
+IGNORED = (".exuvia/", ".env", ".venv/")
+
+
+def _ignore(path: Path) -> None:
+    """Add what is missing of IGNORED to a .gitignore, keeping what is there.
+    The file is only ever appended to, as bytes, so its encoding, its line
+    endings and every rule the person wrote stay. A line that already names
+    an entry counts whatever its spelling (``/.env``, ``.venv/*``), and so
+    does one that un-ignores it (``!.env``): a rule added below would undo
+    that choice."""
+    old = path.read_bytes() if path.exists() else b""
+    lines = old.removeprefix(b"\xef\xbb\xbf").split(b"\n")
+    missing = []
+    for entry in IGNORED:
+        name = re.escape(entry.rstrip("/").encode())
+        # `.env/` is only a folder of that name, so it does not stand for `.env`.
+        tail = rb"(/\*{0,2})?" if entry.endswith("/") else rb""
+        if not any(re.fullmatch(rb"!?(\*\*/|/)?" + name + tail + rb" *\r?", line) for line in lines):
+            missing.append(entry.encode())
+    if not missing:
+        return
+    eol = b"\r\n" if lines[0].endswith(b"\r") else b"\n"
+    start = eol if old and not old.endswith(b"\n") else b""
+    with path.open("ab") as f:
+        f.write(start + b"".join(entry + eol for entry in missing))
+    if old.startswith((b"\xff\xfe", b"\xfe\xff")):  # what `echo x > .gitignore` writes in Windows PowerShell
+        print(f"warning: {path} is UTF-16, which git cannot read: save it as UTF-8, or its own rules ignore nothing")
+
+
 def cmd_init(args: argparse.Namespace) -> None:
     root = Path(args.dir)
     p = Project(root)
@@ -142,7 +177,7 @@ def cmd_init(args: argparse.Namespace) -> None:
         from .packages import PYPROJECT_TEMPLATE, dist_name
 
         pyproject.write_text(PYPROJECT_TEMPLATE.format(name=dist_name(p.root.name)), encoding="utf-8")
-    (root / ".gitignore").write_text(".exuvia/\n.env\n.venv/\n", encoding="utf-8")
+    _ignore(root / ".gitignore")
     print(f"Initialized exuvia project at {p.root}\n  exuvia serve {args.dir}")
 
 
@@ -159,8 +194,12 @@ def cmd_serve(args: argparse.Namespace) -> None:
     from .server import create_app
 
     app = create_app(root)
-    print(f"exuvia · {root.name} · http://{args.host}:{args.port}")
-    serving.run(app, args.host, args.port)
+    serving.run(
+        app,
+        args.host,
+        args.port,
+        on_started=lambda port: print(f"exuvia · {root.name} · http://{args.host}:{port}", flush=True),
+    )
 
 
 def cmd_hub(args: argparse.Namespace) -> None:
@@ -177,8 +216,12 @@ def cmd_hub(args: argparse.Namespace) -> None:
     from .server import create_hub_app
 
     app = create_hub_app(root, args.templates or os.environ.get("EXUVIA_TEMPLATES_DIR"))
-    print(f"exuvia hub · {root} · http://{args.host}:{args.port}")
-    serving.run(app, args.host, args.port)
+    serving.run(
+        app,
+        args.host,
+        args.port,
+        on_started=lambda port: print(f"exuvia hub · {root} · http://{args.host}:{port}", flush=True),
+    )
 
 
 def cmd_run(args: argparse.Namespace) -> None:
@@ -293,7 +336,7 @@ def cmd_backfill(args: argparse.Namespace) -> None:
 def cmd_status(args: argparse.Namespace) -> None:
     from .workspace import Workspace
 
-    ws = Workspace(Path(args.dir).resolve())
+    ws = Workspace(Path(args.dir).resolve(), recover_interrupted=False)
     st = ws.status(_cli_params(args.param))
     if args.json:
         print(json.dumps(st, default=str, indent=2))
@@ -301,6 +344,93 @@ def cmd_status(args: argparse.Namespace) -> None:
     for name in ws.graph.topo_order() if not ws.graph.cycle_members() else sorted(ws.graph.nodes):
         s = st[name]
         print(f"{s['state']:>8}  {name}" + (f"  ({s['reason']})" if s.get("reason") else ""))
+
+
+def _cli_param_sets(specs: list[str] | None) -> list[dict[str, str]]:
+    """``--param-set a=1,b=2`` (repeatable) -> list of parameter dicts."""
+    out: list[dict[str, str]] = []
+    for raw in specs or []:
+        row: dict[str, str] = {}
+        for item in raw.split(","):
+            item = item.strip()
+            if not item:
+                continue
+            key, sep, value = item.partition("=")
+            if not sep or not key.strip():
+                raise SystemExit(f"--param-set expects k=v[,k2=v2...], got {raw!r}")
+            row[key.strip()] = value.strip()
+        if row:
+            out.append(row)
+    return out
+
+
+def cmd_publish_view(args: argparse.Namespace) -> None:
+    from .view_publish import PublishViewError, publish_view
+
+    root = Path(args.dir).resolve()
+    _load_dotenv(root)
+    out = Path(args.out).resolve() if args.out else (root / "dist" / args.view)
+    try:
+        res = publish_view(
+            root,
+            args.view,
+            out,
+            data_only=args.data_only,
+            server=args.server,
+            query_mode=args.query_mode,
+            origin_url=args.origin_url,
+            duckdb_url=args.duckdb_url,
+            public_url=args.public_url,
+            table_format=args.table_format,
+            inline_limit=args.inline_limit,
+            params=_cli_params(args.param),
+            param_sets=_cli_param_sets(args.param_set),
+            all_params=args.all_params,
+            chrome=args.chrome,
+            precompress=args.precompress,
+        )
+    except PublishViewError as e:
+        if args.json:
+            _json_error(str(e))
+        raise SystemExit(str(e)) from e
+
+    if args.json:
+        print(json.dumps(res, indent=2))
+        return
+    mode_tag = "data-only refresh" if res["data_only"] else "published"
+    br_note = f", {res['cold_load_br_bytes'] / 1024:.1f} KiB Brotli" if res["cold_load_br_bytes"] is not None else ""
+    assets = res["assets"]
+    asset_note = f", {len(assets)} picture, font and other files {sum(a['bytes'] for a in assets) / 1024:.1f} KiB" if assets else ""
+    print(
+        f"{mode_tag} {res['view']} -> {res['out']} "
+        f"(query_mode={res['query_mode']}, format={res['format']}, "
+        f"{res['cold_load_requests']} cold-load reqs, {res['cold_load_raw_bytes'] / 1024:.1f} KiB raw{br_note}{asset_note})"
+    )
+    for w in res["warnings"]:
+        print(f"warning: {w}", file=sys.stderr)
+
+
+def cmd_publish_workbench(args: argparse.Namespace) -> None:
+    from .workbench_publish import PublishWorkbenchError, publish_workbench
+
+    root = Path(args.dir).resolve()
+    _load_dotenv(root)
+    out = Path(args.out).resolve() if args.out else (root / "dist" / "workbench")
+    try:
+        res = publish_workbench(root, out, docs_url=args.docs_url)
+    except PublishWorkbenchError as e:
+        if args.json:
+            _json_error(str(e))
+        raise SystemExit(str(e)) from e
+    if args.json:
+        print(json.dumps(res, indent=2))
+        return
+    print(
+        f"published the workbench of {res['project']} -> {res['out']} "
+        f"({res['files']} files, {res['bytes'] / 2**20:.1f} MiB, {res['data_bytes'] / 2**20:.1f} of them data)"
+    )
+    if res["missing"]:
+        print(f"warning: no output to show for {', '.join(res['missing'])}: run the project first", file=sys.stderr)
 
 
 def cmd_mcp(args: argparse.Namespace) -> None:
@@ -315,7 +445,7 @@ def cmd_mcp(args: argparse.Namespace) -> None:
         os.environ.setdefault("EXUVIA_SCHEDULER", "external")
     from .mcp_server import main as mcp_main
 
-    mcp_main(args.dir, args.url)
+    mcp_main(args.dir, args.url, args.compact)
 
 
 def cmd_push(args: argparse.Namespace) -> None:
@@ -511,14 +641,17 @@ def cmd_users(args: argparse.Namespace) -> None:
 def cmd_executor(args: argparse.Namespace) -> None:
     import os
 
-    import uvicorn
-
+    from . import serving
     from .executor_service import create_executor_app
 
     if not os.environ.get("EXUVIA_EXECUTOR_TOKEN") and args.host not in ("127.0.0.1", "localhost"):
         print("warning: EXUVIA_EXECUTOR_TOKEN is not set and the executor is listening beyond localhost", file=sys.stderr)
-    print(f"exuvia executor · http://{args.host}:{args.port}")
-    uvicorn.run(create_executor_app(), host=args.host, port=args.port, log_level="warning")
+    serving.run(
+        create_executor_app(),
+        args.host,
+        args.port,
+        on_started=lambda port: print(f"exuvia executor · http://{args.host}:{port}", flush=True),
+    )
 
 
 def main() -> None:
@@ -586,12 +719,83 @@ def main() -> None:
     p.add_argument("--param", action="append", metavar="NAME=VALUE", help="status for this parameter set")
     p.set_defaults(fn=cmd_status)
 
+    p = sub.add_parser(
+        "publish-view",
+        help="pre-bundle an unmodified view and its content-addressed data into a portable static/edge directory",
+    )
+    p.add_argument("dir", help="the project folder (e.g. . or examples/climate_warming)")
+    p.add_argument("view", help="the view's name under views/<name>/")
+    p.add_argument("-o", "--out", metavar="DIR", help="output directory (default: <project>/dist/<view>)")
+    p.add_argument(
+        "--data-only", action="store_true",
+        help="refresh content-addressed data artifacts, the manifest and the page's title and card without rebuilding JS",
+    )
+    p.add_argument(
+        "--server", action="store_true",
+        help="also emit a zero-dependency Node 22 static server (server.mjs + package.json) for Cloud Run --no-build",
+    )
+    p.add_argument(
+        "--query-mode", choices=["auto", "static", "duckdb-wasm", "origin", "hybrid"], default="auto",
+        help="how to handle dynamic useQuery(sql) calls (default: auto)",
+    )
+    p.add_argument(
+        "--origin-url", metavar="URL",
+        help="Exuvia origin URL for edge-cached GET /api/views/{name}/query fallback",
+    )
+    p.add_argument("--duckdb-url", metavar="URL", help="custom DuckDB-WASM ESM bundle URL")
+    p.add_argument(
+        "--public-url", metavar="URL",
+        help="the address the bundle will be served at (https://example.com/app/): the picture named by \"card\" in "
+        "view.json shows in chat apps and social sites only with it. --data-only keeps the one published before",
+    )
+    p.add_argument(
+        "--format", dest="table_format", choices=["auto", "columnar", "arrow"], default="auto",
+        help="table artifact encoding: auto (compact columnar unless apache-arrow is imported), columnar or arrow",
+    )
+    p.add_argument(
+        "--inline-limit", type=int, default=16384, metavar="BYTES",
+        help="inline data artifacts at or below this byte size directly in index.html (default: 16384; 0 disables)",
+    )
+    p.add_argument("--param", action="append", metavar="NAME=VALUE", help="default parameter override, repeatable")
+    p.add_argument(
+        "--param-set", action="append", metavar="K=V[,K2=V2...]",
+        help="additional parameter combination to pre-export for useParams, repeatable",
+    )
+    p.add_argument(
+        "--all-params", action="store_true",
+        help="export every historical parameter combination stored for the view's read nodes",
+    )
+    p.add_argument(
+        "--chrome", choices=["minimal", "none"],
+        help="minimal floating theme/parameter pill (default) or none. --data-only keeps the one published before",
+    )
+    p.add_argument("--precompress", action="store_true", default=None, help="write .br and .gz sidecars")
+    p.add_argument("--no-precompress", dest="precompress", action="store_false", help="skip .br and .gz sidecars")
+    p.add_argument("--json", action="store_true", help="print a JSON summary")
+    p.set_defaults(fn=cmd_publish_view)
+
+    p = sub.add_parser(
+        "publish-workbench",
+        help="write a project's whole workbench as static files: everything to look at, and no server to run it",
+    )
+    p.add_argument("dir", nargs="?", default=".", help="the project folder (default: .)")
+    p.add_argument("-o", "--out", metavar="DIR", help="output directory (default: <project>/dist/workbench)")
+    p.add_argument(
+        "--docs-url", metavar="URL", default="https://exuvia.run/docs/getting-started/",
+        help="where the page sends someone who tries what needs a server (default: %(default)s)",
+    )
+    p.add_argument("--json", action="store_true", help="print a JSON summary")
+    p.set_defaults(fn=cmd_publish_workbench)
+
     p = sub.add_parser("mcp", help="serve a project's agent tools to MCP clients over stdio")
     p.add_argument("dir", nargs="?", help="project to open in this process (default: .)")
     p.add_argument("--url", metavar="URL",
                    help="relay to a running `exuvia serve` (its address) or hub project (<hub>/p/<project>) instead; "
                         "sends EXUVIA_API_TOKEN when set")
     p.add_argument("--executor", metavar="URL", help="run nodes on a remote `exuvia executor` (env EXUVIA_EXECUTOR_URL)")
+    p.add_argument("--compact", action="store_true",
+                   help="offer the tools nearly every task uses and the rest behind `read` and `write`, for a client that "
+                        "puts every tool's schema in the model's context")
     p.set_defaults(fn=cmd_mcp)
 
     p = sub.add_parser("push", help="upload a push node's output to a running exuvia (from the machine that has the data)")
@@ -682,17 +886,34 @@ def main() -> None:
     p = sub.add_parser("secrets-key", help="print a new key for EXUVIA_SECRETS_KEY (encrypts the projects' secrets)")
     p.set_defaults(fn=cmd_secrets_key)
 
+    _safe_stdio()
     args = ap.parse_args()
     try:
-        if args.cmd != "setup":
+        if args.cmd not in ("setup", "mcp-headers"):
             load_secret_files()
-        if args.cmd not in ("secrets-key", "setup"):
+        if args.cmd not in ("secrets-key", "setup", "mcp-headers"):
             check_secrets_key()
     except SystemExit as e:
         if args.cmd == "mirror" and args.json and isinstance(e.code, str):
             _json_error(e.code)  # `mirror --json` answers in JSON, a bad setting too
         raise
     args.fn(args)
+
+
+def _safe_stdio() -> None:
+    """Keep CLI output from crashing with UnicodeEncodeError when stdout or
+    stderr uses a legacy non-UTF-8 code page (e.g. piped Windows cp1252; #559).
+    A pipe there is opened with errors='surrogateescape', not 'strict', and
+    that fails on a character the code page lacks all the same."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        encoding = (getattr(stream, "encoding", None) or "").lower().replace("-", "").replace("_", "")
+        if (callable(reconfigure) and not encoding.startswith("utf")
+                and getattr(stream, "errors", None) in ("strict", "surrogateescape")):
+            try:
+                reconfigure(errors="replace")
+            except (OSError, ValueError):
+                pass
 
 
 if __name__ == "__main__":

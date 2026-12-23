@@ -3,37 +3,46 @@
     python tools/audio.py                    # the narration that is missing or whose text changed, music if missing, the mix
     python tools/audio.py --dry-run          # what that would generate, and how many characters it costs
     python tools/audio.py voice [id ...]     # the narration again (these segments, or every one)
-    python tools/audio.py music              # the music again
+    python tools/audio.py music              # the music again (--lyria: from OpenRouter's Lyria, which bills that account)
     python tools/audio.py mix                # only the mix, from the files in audio/
 
     python tools/audio.py --script help/getting-started/script.json voice     # a help video's narration
     python tools/audio.py --script help/getting-started/script.json --timeline out/help/getting-started/timeline.json mix
+    python tools/audio.py --script help/climate-warming/script.json           # a rendered film in help/: everything, like the overview
 
 Writes audio/voice-<id>.mp3 per segment of script.json, audio/voices.json (the
-text each of those was made from, so a run only pays for lines that changed),
+voice and text each of those was made from, so a run only pays for lines that changed),
 audio/music.<ext>, audio/timings.json (each segment's length, which sets the
 length of its scene: src/main.js reads it), audio/mix.wav (what
 tools/render.mjs puts under the picture) and out/exuvia-overview.srt
 (captions to upload with the video).
 
-The narration is ElevenLabs text to speech, the music its music endpoint
-(with OpenRouter's Lyria as the fallback when the account has no music). The
+The narration is ElevenLabs text to speech, the music its music endpoint.
+OpenRouter's Lyria makes the music instead when --lyria asks for it, never by
+itself: it bills another account. The
 API keys come from the network proxy this runs behind, which adds them to
 requests that carry a placeholder; without that proxy, ELEVENLABS_API_KEY
 and OPENROUTER_API_KEY in the environment are sent instead.
-EXUVIA_VIDEO_VOICE_ID picks the voice (default Matilda),
-EXUVIA_VIDEO_VOICE_MODEL the model (default eleven_v4).
+EXUVIA_VIDEO_VOICE_ID picks the voice (default the script's `voice_id`, or
+Matilda), EXUVIA_VIDEO_VOICE_MODEL the model (default eleven_v4).
 A help video (help/<name>/script.json, see help/tools/record.mjs) uses the
 same voice: --script names its script, its audio/ folder sits beside it, its
 captions go to out/help/<name>.srt (or wherever --captions says), and it has
 no music. --timeline gives the moment each line starts in the recording
-(record.mjs writes it), in place of laying the lines end to end.
+(record.mjs writes it), in place of laying the lines end to end. A script in
+help/ with a `lead` is a film rendered by tools/render.mjs, not a recording:
+its lines are laid end to end like the overview's, and its `music` is the
+prompt for its own. With `one_take`, every line is read in one request and cut
+apart after, so the voice keeps one pitch and pace from line to line; a changed
+line then voices them all. `music_at` starts the music that many seconds in, at
+its own tempo, in place of stretching it to the film's length.
 
 Standard library and ffmpeg only.
 """
 import base64
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.error
@@ -67,9 +76,10 @@ ELEVENLABS = "https://api.elevenlabs.io/v1"
 OPENROUTER = "https://openrouter.ai/api/v1"
 # The proxy replaces the placeholders with the real keys. Where there is no proxy, the keys are read
 # from the environment; none is ever in this file.
-ELEVENLABS_HEADERS = {"xi-api-key": os.environ.get("ELEVENLABS_API_KEY") or "proxy-injected"}
+ELEVENLABS_HEADERS = {
+    "xi-api-key": os.environ.get("ELEVENLABS_API_KEY") or os.environ.get("ELEVEN_RAW_API_KEY") or "proxy-injected"
+}
 OPENROUTER_HEADERS = {"Authorization": f"Bearer {os.environ.get('OPENROUTER_API_KEY') or 'proxy-injected'}"}
-VOICE = os.environ.get("EXUVIA_VIDEO_VOICE_ID", "XrExE9yKIg1WjnnlVkGX")  # Matilda
 VOICE_MODEL = os.environ.get("EXUVIA_VIDEO_VOICE_MODEL", "eleven_v4")
 LYRIA = os.environ.get("EXUVIA_VIDEO_MUSIC_MODEL", "google/lyria-3-pro-preview")
 MUSIC_PROMPT = (
@@ -83,9 +93,16 @@ MUSIC_PROMPT = (
 )
 
 script = json.loads(SCRIPT.read_text(encoding="utf-8"))
+MATILDA = "XrExE9yKIg1WjnnlVkGX"
+VOICE = os.environ.get("EXUVIA_VIDEO_VOICE_ID") or script.get("voice_id", MATILDA)
+ONE_TAKE = script.get("one_take", False)
 WANTS_MUSIC = script.get("music", True)
+if isinstance(WANTS_MUSIC, str):
+    MUSIC_PROMPT = WANTS_MUSIC
+RECORDED = HELP and "lead" not in script
 segments = script["segments"]
 MADE_FROM = AUDIO / "voices.json"
+MUSIC_AT = script.get("music_at")
 
 
 class Refused(Exception):
@@ -114,15 +131,78 @@ def made_from():
     return json.loads(MADE_FROM.read_text(encoding="utf-8")) if MADE_FROM.exists() else {}
 
 
+def made_with(segment):
+    return {"voice": VOICE, "text": segment["text"]}
+
+
 def stale(only):
-    """The segments to voice: `only` if given, else those with no file or whose text changed since theirs was made."""
-    have = made_from()
+    """The segments to voice: `only` if given, else those with no file, or made from another text or by another voice."""
+    # An entry that is only a text is from before voices were kept, when there was one.
+    have = {k: v if isinstance(v, dict) else {"voice": MATILDA, "text": v} for k, v in made_from().items()}
     if only:
-        return [s for s in segments if s["id"] in only]
-    return [s for s in segments if not (AUDIO / f"voice-{s['id']}.mp3").exists() or have.get(s["id"]) != s["text"]]
+        todo = [s for s in segments if s["id"] in only]
+    else:
+        todo = [s for s in segments if not (AUDIO / f"voice-{s['id']}.mp3").exists() or have.get(s["id"]) != made_with(s)]
+    return segments if ONE_TAKE and todo else todo
+
+
+def silences(path):
+    """Where nobody speaks: (start, end) in seconds."""
+    run = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-af", "silencedetect=noise=-50dB:d=0.25", "-f", "null", "-"],
+        capture_output=True, text=True, check=True,
+    )
+    starts = [float(t) for t in re.findall(r"silence_start: (-?[\d.]+)", run.stderr)]
+    ends = [float(t) for t in re.findall(r"silence_end: ([\d.]+)", run.stderr)]
+    return list(zip(starts, ends, strict=False))
+
+
+def one_take():
+    """Every line in one request, cut apart at the silences between them."""
+    url = f"{ELEVENLABS}/text-to-speech/{VOICE}/with-timestamps?output_format=mp3_44100_128"
+    body = {
+        "text": "\n\n".join(s["text"] for s in segments),
+        "model_id": VOICE_MODEL,
+        "voice_settings": {"stability": 0.75, "similarity_boost": 0.8},
+    }
+    try:
+        with post(url, body, ELEVENLABS_HEADERS) as response:
+            answer = json.load(response)
+    except Refused as error:
+        sys.exit(f"voice: {error}")
+    times = answer["alignment"]
+    if "".join(times["characters"]) != body["text"]:
+        sys.exit("voice: the times that came back are not for the text that was sent")
+    take = AUDIO / "take.mp3"
+    take.write_bytes(base64.b64decode(answer["audio_base64"]))
+    # The times are a few tenths of a second off, enough to cut into a word. They say which silence
+    # is between two lines; the silence itself says where to cut.
+    quiet = silences(take)
+    starts, ends, first = [quiet[0][1] if quiet and quiet[0][0] <= 0 else 0.0], [], 0
+    for segment in segments[:-1]:
+        first += len(segment["text"]) + 2
+        about = times["character_start_times_seconds"][first]
+        gap = min(quiet, key=lambda q: abs(q[1] - about), default=None)
+        if gap is None or abs(gap[1] - about) > 0.4:
+            sys.exit(f"voice: no silence after {segment['id']}, at about {about:.2f} s of {take}")
+        ends.append(gap[0])
+        starts.append(gap[1])
+    ends.append(quiet[-1][0] if quiet and quiet[-1][0] > starts[-1] and quiet[-1][1] > seconds(take) - 0.1 else seconds(take))
+    for segment, start, end in zip(segments, starts, ends, strict=True):
+        target = AUDIO / f"voice-{segment['id']}.mp3"
+        length = end - start + 0.1
+        fades = f"afade=t=in:d=0.02,afade=t=out:st={length - 0.05:.3f}:d=0.05"
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-y", "-ss", f"{max(0, start - 0.03):.3f}", "-t", f"{length:.3f}", "-i", str(take), "-af", fades, "-b:a", "192k", str(target)],
+            check=True,
+        )
+        print(f"{target.name}: {seconds(target):.2f} s ({len(segment['text'])} characters)")
+    MADE_FROM.write_text(json.dumps({s["id"]: made_with(s) for s in segments}, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 def voice(todo):
+    if ONE_TAKE and todo:
+        return one_take()
     have = made_from()
     for segment in todo:
         target = AUDIO / f"voice-{segment['id']}.mp3"
@@ -140,7 +220,7 @@ def voice(todo):
             check=True,
         )
         raw.unlink()
-        have[segment["id"]] = segment["text"]
+        have[segment["id"]] = made_with(segment)
         MADE_FROM.write_text(json.dumps(have, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
         print(f"{target.name}: {seconds(target):.2f} s ({len(segment['text'])} characters)")
 
@@ -159,8 +239,9 @@ def timeline():
     at, rows = 0.0, []
     for segment in segments:
         length = seconds(AUDIO / f"voice-{segment['id']}.mp3")
-        rows.append({"id": segment["id"], "at": at + script["lead"], "duration": length, "text": segment["text"]})
-        at += script["lead"] + length + segment["pad"]
+        lead = segment.get("lead", script["lead"])
+        rows.append({"id": segment["id"], "at": at + lead, "duration": length, "text": segment["text"]})
+        at += lead + length + segment["pad"]
     return rows, at
 
 
@@ -216,13 +297,9 @@ def music_lyria(total):
 
 def music(total):
     try:
-        music_elevenlabs(total)
+        (music_lyria if LYRIA_ASKED else music_elevenlabs)(total)
     except Refused as error:
-        print(f"ElevenLabs music: {error}\nfalling back to {LYRIA} through OpenRouter", file=sys.stderr)
-        try:
-            music_lyria(total)
-        except Refused as again:
-            sys.exit(str(again))
+        sys.exit(f"music: {error}")
 
 
 def stamp(t):
@@ -234,6 +311,24 @@ def write_timings():
     """Each segment's length, which the overview's scenes (src/main.js) and a help video's beats are timed by."""
     lengths = {s["id"]: {"duration": round(seconds(AUDIO / f"voice-{s['id']}.mp3"), 3)} for s in segments}
     (AUDIO / "timings.json").write_text(json.dumps(lengths, indent=1) + "\n", encoding="utf-8")
+
+
+def loudness(*paths):
+    """The loudness of these files, one after another, in LUFS."""
+    inputs = [part for path in paths for part in ("-i", str(path))]
+    joined = "".join(f"[{i}]" for i in range(len(paths))) + f"concat=n={len(paths)}:v=0:a=1,ebur128=framelog=quiet[o]"
+    run = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-nostats", *inputs, "-filter_complex", joined, "-map", "[o]", "-f", "null", "-"],
+        capture_output=True, text=True, check=True,
+    )
+    return float(re.findall(r"I:\s+(-?[\d.]+) LUFS", run.stderr)[-1])
+
+
+def encode(inputs, graph, label, total, target, *codec):
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", graph, "-map", f"[{label}]", "-t", f"{total:.3f}", "-ar", "48000", *codec, str(target)],
+        check=True,
+    )
 
 
 def mix(rows, total):
@@ -252,28 +347,37 @@ def mix(rows, total):
     graph = ";".join(chains) + f";{voices}amix=inputs={n}:normalize=0,apad=whole_dur={total:.3f},asplit=2[voice][key]"
     if WANTS_MUSIC and music_file():
         inputs += ["-i", str(music_file())]
+        level = -16 - loudness(*(AUDIO / f"voice-{row['id']}.mp3" for row in rows))
         # Slowed or sped up by a few percent at most, so that its last chord rings out as the picture fades.
         tempo = max(0.94, min(1.06, seconds(music_file()) / (total + 1.5)))
-        # The music sits under the voice and ducks while it speaks; it fades out with the picture.
+        fit = f"atempo={tempo:.4f}" if MUSIC_AT is None else f"adelay={round(MUSIC_AT * 1000)}:all=1"
+        # The music sits 9 dB under the voice and dips a little, slowly, while it speaks: more than that is
+        # heard as pumping. It fades out with the picture.
         graph += (
-            f";[{n}]aresample=48000,aformat=channel_layouts=stereo,atempo={tempo:.4f},atrim=0:{total:.3f},volume=0.42,"
-            f"afade=t=in:d=1.2,afade=t=out:st={total - 2.5:.3f}:d=2.5[bed]"
-            ";[bed][key]sidechaincompress=threshold=0.02:ratio=8:attack=40:release=700[ducked]"
-            ";[voice][ducked]amix=inputs=2:normalize=0[sum]"
+            f";[{n}]aresample=48000,aformat=channel_layouts=stereo,{fit},apad,atrim=0:{total:.3f},"
+            f"volume={-25 - loudness(music_file()):.2f}dB,afade=t=in:d=1.5,afade=t=out:st={total - 2.5:.3f}:d=2.5[bed]"
+            f";[voice]volume={level:.2f}dB[said];[key]volume={level:.2f}dB[cue]"
+            ";[bed][cue]sidechaincompress=threshold=0.03:ratio=1.8:attack=250:release=1500:knee=6[ducked]"
+            ";[said][ducked]amix=inputs=2:normalize=0[sum]"
         )
     else:
         graph += ";[key]anullsink;[voice]anull[sum]"
-    graph += ";[sum]loudnorm=I=-14:TP=-1.5:LRA=11,alimiter=limit=0.89[out]"
-    subprocess.run(
-        ["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", graph, "-map", "[out]", "-t", f"{total:.3f}", "-ar", "48000", str(AUDIO / "mix.wav")],
-        check=True,
-    )
+    target = AUDIO / "mix.wav"
+    if WANTS_MUSIC and music_file():
+        # One gain for the whole film: loudnorm would ride the level, and the music would swell where nobody speaks.
+        whole = AUDIO / "sum.wav"
+        encode(inputs, graph, "sum", total, whole, "-c:a", "pcm_f32le")
+        encode(["-i", str(whole)], f"[0]volume={-14 - loudness(whole):.2f}dB,alimiter=limit=0.8:attack=5:release=80:level=0[out]", "out", total, target)
+        whole.unlink()
+    else:
+        encode(inputs, graph + ";[sum]loudnorm=I=-14:TP=-1.5:LRA=11,alimiter=limit=0.89[out]", "out", total, target)
     print(f"mix.wav: {total:.2f} s")
 
 
 AUDIO.mkdir(exist_ok=True)
 dry = "--dry-run" in argv
-step, *ids = [a for a in argv if a != "--dry-run"] or ["all"]
+LYRIA_ASKED = "--lyria" in argv
+step, *ids = [a for a in argv if a not in ("--dry-run", "--lyria")] or ["all"]
 if step not in ("all", "voice", "music", "mix"):
     sys.exit(__doc__)
 todo = stale(set(ids) or {s["id"] for s in segments}) if step == "voice" else stale(None) if step == "all" else []
@@ -285,12 +389,14 @@ if dry:
         print("and the music")
     sys.exit(0)
 voice(todo)
-if HELP and not TIMELINE:
+if RECORDED and not TIMELINE:
     # A help video is recorded to these lengths first (help/tools/record.mjs), and mixed from what it recorded.
     write_timings()
     if step == "mix":
         sys.exit("a help video's mix needs --timeline: help/tools/record.mjs passes it")
     sys.exit(0)
+if old := stale(None):
+    sys.exit(f"these lines are missing, or made from another text or by another voice: {', '.join(s['id'] for s in old)}. Run the voice step first.")
 rows, total = timeline()
 if step == "music" or (step == "all" and WANTS_MUSIC and not music_file()):
     music(total)

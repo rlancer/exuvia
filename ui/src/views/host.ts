@@ -14,13 +14,13 @@ import { api, apiUrl, type ProjectView, type ViewData } from "../api";
 import { noteInput } from "../awake";
 import { docNameOf, docPathOf } from "../docLinks";
 import { saveQuery, saveUrl, viewExportUrl } from "../download";
+import { SNAPSHOT, snapshotRoot } from "../snapshot";
 import {
   CHANNEL,
-  NO_PACKAGES,
   isToHost,
   type ActionKind,
+  type CompiledBundle,
   type ConsoleMessage,
-  type PackageModules,
   type ErrorPhase,
   type Method,
   type OpenKind,
@@ -28,6 +28,8 @@ import {
   type ParamsState,
   type RequestArgs,
   type ResultOf,
+  type RunRequest,
+  type RunResult,
   type ScriptOutcome,
   type ToFrameBody,
   type ToHost,
@@ -55,7 +57,7 @@ a{color:var(--accent)}:where(a.exv-link){text-underline-offset:2px;cursor:pointe
 /** Where the page fetches the runtime script (built into exuvia/static/view-runtime/, served under the API). */
 export function runtimeUrl(): string {
   const build = typeof __EXUVIA_BUILD__ === "string" ? __EXUVIA_BUILD__ : "dev";
-  return apiUrl(`/api/view-runtime/runtime.js?b=${build}`);
+  return SNAPSHOT ? `${snapshotRoot()}view-runtime/runtime.js?b=${build}` : apiUrl(`/api/view-runtime/runtime.js?b=${build}`);
 }
 
 let runtimeSource: Promise<string> | null = null;
@@ -85,8 +87,9 @@ function nonce(): string {
 /**
  * The iframe document: theme variables and a bootstrap script, nothing else.
  * The frame fetches nothing (a sandboxed frame's opaque origin would not be
- * allowed to reach a local server anyway): its CSP names no URL at all, so
- * a view cannot reach the API, the internet or anything else, and lets only
+ * allowed to reach a local server anyway): its CSP names no address, only
+ * bytes the frame already holds (data: and blob:, the view's own pictures,
+ * fonts, sounds and models), so a view cannot reach the API, the internet or anything else, and lets only
  * the bootstrap (by nonce) and code it evaluates (the runtime, then the
  * view's compiled files) run. `dark`: the page's theme, written on the root
  * so the frame's first paint is already in it (the runtime keeps it in step
@@ -98,8 +101,9 @@ export function frameDocument(dark = false, n = nonce()): string {
     `script-src 'nonce-${n}' 'unsafe-eval'`,
     "style-src 'unsafe-inline'",
     "img-src data: blob:",
-    "font-src data:",
-    "connect-src 'none'",
+    "font-src data: blob:",
+    "media-src data: blob:",
+    "connect-src data: blob:",
     "form-action 'none'",
     "base-uri 'none'",
   ].join("; ");
@@ -136,13 +140,22 @@ export interface BridgeOptions {
   activated?: () => boolean;
 }
 
+/** Arguments handed to the page's `run` action once the bridge has checked manifest, click, and reads. */
+export interface PageRunRequest {
+  nodes: string[];
+  params: Params;
+  refresh: boolean;
+  /** Why `nodes` is empty when `refresh` is false (still passed to the page so authorization is checked first). */
+  emptyReason?: "already_fresh" | "already_running";
+}
+
 /** The page's side of a view's actions, once the bridge has let one through. */
 export interface PageActions {
   /** Copy the view's address; resolves with it. */
   copyLink: () => Promise<string>;
   share: () => Promise<void>;
-  /** Ask the person to confirm running `nodes` at `params`; resolves with the nodes started (none: they said no, or `nodes` is empty). Rejects when this person may not run. */
-  run: (nodes: string[], params: Params) => Promise<string[]>;
+  /** Ask the person to confirm running `nodes` at `params`; resolves with a distinct outcome and optional requestId. Rejects when this person may not run. */
+  run: (req: PageRunRequest) => Promise<RunResult>;
 }
 
 /**
@@ -163,14 +176,36 @@ export function actionRefusal(view: Pick<ProjectView, "name" | "actions">, kind:
   return (view.actions ?? []).includes(kind) ? null : `View ${view.name} does not declare the action ${kind}: add it to "actions" in view.json.`;
 }
 
-/** What `run()` with no list runs: the read nodes with no output for these parameters, or an out-of-date one, that are not already on their way. */
-export function nodesToRun(view: Pick<ProjectView, "outputs">): string[] {
-  return view.outputs.filter((o) => (o.state !== "fresh" || !o.artifact_id) && o.state !== "running" && o.state !== "queued").map((o) => o.node);
+/**
+ * Pick which read nodes to run for a `run()` call: with `refresh`, every
+ * target (or every read node) runs even when fresh; otherwise only targets
+ * that are missing or stale and not already queued or running.
+ */
+export function selectNodesToRun(
+  view: Pick<ProjectView, "outputs">,
+  asked?: string[],
+  refresh = false,
+): { nodes: string[]; emptyReason?: "already_fresh" | "already_running" } {
+  const targets = asked !== undefined ? [...new Set(asked.map((n) => splitOutput(n).node))] : view.outputs.map((o) => o.node);
+  if (refresh) {
+    return targets.length ? { nodes: targets } : { nodes: [], emptyReason: "already_fresh" };
+  }
+  const byNode = new Map(view.outputs.map((o) => [o.node, o]));
+  const nodes = targets.filter((n) => {
+    const o = byNode.get(n);
+    return !o || ((o.state !== "fresh" || !o.artifact_id) && o.state !== "running" && o.state !== "queued");
+  });
+  if (nodes.length) return { nodes };
+  const anyBusy = targets.some((n) => {
+    const o = byNode.get(n);
+    return o?.state === "running" || o?.state === "queued";
+  });
+  return { nodes: [], emptyReason: anyBusy ? "already_running" : "already_fresh" };
 }
 
-/** A view's files and data from somewhere other than the live view routes (a timeline post, pinned). */
+/** A view's compiled bundle and data from somewhere other than the live view routes (a timeline post, pinned). */
 export interface ViewSource {
-  files: () => Promise<{ name: string; title: string; entry: string; reads: string[]; files: Record<string, string> }>;
+  bundle: () => Promise<{ name: string; title: string; entry: string; reads: string[]; bundle: CompiledBundle }>;
   data: (node: string, part: string | null) => Promise<ViewData>;
   query: (sql: string) => Promise<ArrayBuffer>;
   /** What the view is told when it asks to change its parameters or download: it shows one fixed moment. */
@@ -277,6 +312,11 @@ export class ViewBridge {
     this.post({ type: "refreshing", nodes });
   }
 
+  /** Push the latest status and progress of a tracked `run()` request to the frame (`useRun`, `onRun`, `waitForRun`). */
+  postRunUpdate(run: RunRequest): void {
+    this.post({ type: "runUpdate", run });
+  }
+
   /** Who is looking, or what the view may ask for, changed (`useSession`). */
   setSession(session: ViewSession): void {
     if (JSON.stringify(session) === JSON.stringify(this.session)) return;
@@ -316,21 +356,28 @@ export class ViewBridge {
     if (msg.type === "ready") {
       this.opts.onStatus({ phase: "loading" });
       try {
-        // The npm modules come with the files: the frame fetches nothing itself.
+        // The pre-compiled Rolldown bundle and Tier-1 npm modules come in one request: the frame fetches nothing itself.
         const source = this.opts.source;
-        const [got, packages] = await Promise.all([
-          source
-            ? source.files()
-            : api.view(this.view.name).then((v) => {
-                const files: Record<string, string> = {};
-                v.sources.forEach((f) => (files[f.path] = f.source));
-                return { name: v.name, title: v.title, entry: v.entry, reads: v.reads, files };
-              }),
-          api.viewPackages(this.view.name).catch((e: Error): PackageModules => ({ ...NO_PACKAGES, error: e.message })),
-        ]);
+        const got = source
+          ? await source.bundle()
+          : await api.viewBundle(this.view.name, this.view.hash).then((b) => ({
+              name: b.name,
+              title: b.title,
+              entry: b.entry,
+              reads: b.reads,
+              bundle: {
+                ok: b.ok,
+                code: b.code,
+                css: b.css,
+                css_warnings: b.css_warnings,
+                line_map: b.line_map,
+                npm: b.npm,
+                error: b.error,
+              },
+            }));
         this.post({
           type: "load",
-          view: { ...got, docs: this.view.docs ?? [], actions: this.view.actions ?? [], packages },
+          view: { ...got, docs: this.view.docs ?? [], actions: this.view.actions ?? [] },
           params: this.params,
           dark: this.dark,
           refreshing: this.refreshing,
@@ -400,14 +447,16 @@ export class ViewBridge {
           return null;
         }
         if (source) throw new Error(source.fixed);
-        const asked = (args as RequestArgs["run"]).nodes;
+        const runArgs = args as RequestArgs["run"];
+        const asked = runArgs.nodes;
+        const refresh = Boolean(runArgs.refresh);
         for (const n of asked ?? []) {
           const why = refusal(this.view, n);
           if (why) throw new Error(why);
         }
         // Even with nothing to run, the page says whether this person may: the answer doesn't depend on the data's state.
-        const nodes = asked ? [...new Set(asked.map((n) => splitOutput(n).node))] : nodesToRun(this.view);
-        return { started: await this.opts.act.run(nodes, this.params.params) };
+        const { nodes, emptyReason } = selectNodesToRun(this.view, asked, refresh);
+        return this.opts.act.run({ nodes, params: this.params.params, refresh, emptyReason });
       }
       case "doc": {
         // The document as it is now, also in a timeline post's view: documents are not pinned with it.
@@ -449,7 +498,7 @@ export class ViewBridge {
         const key = `${asked}@${artifact_id}`;
         let hit = this.cache.get(key);
         if (!hit) {
-          const got = source ? source.data(node, part) : api.viewData(name, node, this.params.params, part ?? undefined);
+          const got = source ? source.data(node, part) : api.viewData(name, node, this.params.params, part ?? undefined, artifact_id);
           hit = got.then((d) => {
             if (d.kind === "table") return d.arrow;
             if (d.kind === "json") return d.value;

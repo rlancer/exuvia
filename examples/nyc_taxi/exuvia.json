@@ -1,0 +1,38 @@
+{
+  "name": "New York, drawn by its cabs",
+  "params": {
+    "friday": {
+      "type": "str",
+      "default": "2010-10-15",
+      "description": "The day the story drives through, and its month draws the city. Any day of 2010, the last year with exact GPS spots"
+    },
+    "month": {
+      "type": "str",
+      "default": "2024-01",
+      "description": "The month the zone map covers: any from 2011-01, in which rides have zones"
+    }
+  },
+  "stages": {
+    "sources": {
+      "title": "Public data",
+      "description": "Trip records of the NYC Taxi & Limousine Commission: exact spots from 2010, zones since, and every file's row count",
+      "nodes": ["gps_rides", "latest_rides", "ride_counts", "taxi_zones", "yellow_trips"]
+    },
+    "friday": {
+      "title": "One Friday in 2010",
+      "description": "The city as its cabs draw it, and every ride of one day in it",
+      "nodes": ["city_print", "friday_rides", "friday_hours", "busiest_corners", "crossings", "friday_pack"]
+    },
+    "today": {
+      "title": "The latest Friday",
+      "description": "Cabs, Uber and Lyft on the newest day published, placed on the streets",
+      "nodes": ["zone_spots", "zone_squares", "latest_pack"]
+    },
+    "analytics": {
+      "title": "Zone map",
+      "description": "One month by taxi zone, with polygons for the GeoJSON API",
+      "nodes": ["zone_stats", "hourly_borough", "top_corridors"]
+    }
+  },
+  "instructions": "New York's taxi rides from the trip records of the NYC Taxi & Limousine Commission (nyc.gov/tlc). Files of 2009 and 2010 have the exact spot where a ride began and ended; later ones only the taxi zone. gps_rides is one month of 2010 and friday_rides one day of it, 5 a.m. to 5 a.m., with only the rides that have both spots: about 3% do not, so use friday_hours for totals. latest_rides is the newest Friday the city has published, yellow cabs (kind = 'cab') and Uber and Lyft (kind = 'app'). ride_counts has the number of rides per month and kind since 2009: yellow, green, fhvhv (Uber and Lyft since February 2019) and fhv (other for-hire cars, and Uber and Lyft too before that). Positions x and y are meters east and north of 40.75 N, 73.98 W."
+}

@@ -76,9 +76,7 @@ async def node_report(
     # Off the loop: reading an output may download it first.
     preview = await asyncio.to_thread(ws.preview, target, limit=head, params=params)
     # A cached run made nothing: the output's shape is the run that made it.
-    made = run
-    if run.get("status") == "cached":
-        made = ws.store.last_success(target, ws.node_params(target, params)[1]) or run
+    made = ws.store.last_success(target, ws.node_params(target, params)[1]) or run if run.get("status") == "cached" else run
     out: dict[str, Any] = {"runs": summary, "run_id": run.get("id"), "rows": made.get("rows"), "schema": made.get("schema")}
     if run.get("params"):
         out["run_params"] = run["params"]

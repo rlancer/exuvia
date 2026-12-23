@@ -358,6 +358,35 @@ def post(markdown: str, *, view: str | None = None) -> None:
     posts.append({"markdown": markdown, "view": view})
 
 
+def progress(
+    completed: int | float,
+    total: int | float | None = None,
+    unit: str | None = None,
+    phase: str | None = None,
+) -> None:
+    """Report application progress from a running Python node, for views
+    (``useRun``, ``onRun``, ``runStatus``) and the workbench.
+
+    ``completed`` is how much work is done (``>= 0``); ``total`` is the
+    expected total (or ``None`` when unknown). ``unit`` names what is counted
+    (for example ``"files"`` or ``"tickers"``) and ``phase`` is a short
+    optional label for the current step.
+
+    Updates are rate-limited and coalesced automatically, keyed by run and
+    attempt, and cleared on retry, cancellation, failure or completion.
+    Outside a node run (a REPL, a unit test) arguments are validated and
+    nothing else happens.
+    """
+    from .run_progress import normalize
+
+    norm = normalize(completed, total, unit, phase)
+    rt = _runtime
+    if rt is None:
+        return
+    writer = rt.get("progress")
+    if writer is not None:
+        writer.report_normalized(norm)
+
 
 def email(
     to: str | list[str],
@@ -486,3 +515,44 @@ def param(name: str, default: Any = _MISSING) -> Any:
         )
     value = rt["params"][name]
     return default if value is None and default is not _MISSING else value
+
+
+class RunIdentityError(RuntimeError):
+    """Raised by :func:`exuvia.identity_token` when run identity is unavailable
+    or not authorized for the current run attempt."""
+
+
+def identity_token(audience: str) -> str:
+    """Short-lived signed assertion proving this run attempt's user and hub
+    context to an external service configured for ``audience`` (#577).
+
+    Raises :class:`RunIdentityError` when called outside a node run, when run
+    identity is not enabled on the server (``EXUVIA_RUN_IDENTITY_AUDIENCES``),
+    when ``audience`` is not configured, or when the current run has no
+    authorized user identity (for example an ordinary schedule, a live view
+    refresh, a cascade, or a delegated schedule whose approval was revoked or
+    invalidated by a code change). Never falls back to a shared account.
+    """
+    if not isinstance(audience, str) or not audience.strip():
+        raise RunIdentityError("exuvia.identity_token() requires a non-empty audience string")
+    audience = audience.strip()
+    rt = _runtime
+    if rt is None:
+        raise RunIdentityError("exuvia.identity_token() is only available inside a node run")
+    info = rt.get("run_identity")
+    if not isinstance(info, dict) or not info.get("enabled"):
+        raise RunIdentityError(
+            "run identity assertions are not enabled on this server "
+            "(configure EXUVIA_RUN_IDENTITY_AUDIENCES on the hub)"
+        )
+    audiences = info.get("audiences") or []
+    if audience not in audiences:
+        raise RunIdentityError(
+            f"audience {audience!r} is not configured on this server (EXUVIA_RUN_IDENTITY_AUDIENCES)"
+        )
+    tokens = info.get("tokens")
+    if isinstance(tokens, dict) and isinstance(tokens.get(audience), str) and tokens[audience]:
+        return tokens[audience]
+    reason = info.get("reason") or "this run has no authorized user identity"
+    raise RunIdentityError(str(reason))
+

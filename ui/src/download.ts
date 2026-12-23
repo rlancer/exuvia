@@ -9,6 +9,7 @@
  */
 import { apiUrl, getGraphParams } from "./api";
 import { noteAnswer } from "./session";
+import { apiFetch, needsServer, SNAPSHOT } from "./snapshot";
 
 export type TableFormat = "csv" | "xlsx" | "parquet" | "json";
 
@@ -89,6 +90,7 @@ export function saveAs(href: string, filename: string): void {
 
 /** Have the browser save what a GET of `url` answers (the server names the file). */
 export function saveUrl(url: string): void {
+  if (SNAPSHOT) return void needsServer("Downloading");
   click(url);
 }
 
@@ -116,7 +118,7 @@ export async function saveQuery(
   const path = o.view ? `/api/views/${encodeURIComponent(o.view)}/query/export` : "/api/query/export";
   // A view's query is at the view's set; any other at what the graph is shown at.
   const asked = o.params ?? (o.view ? undefined : getGraphParams());
-  const res = await fetch(apiUrl(path), {
+  const res = await apiFetch(apiUrl(path), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ sql, format, params: asked && Object.keys(asked).length ? asked : null, filename: o.filename ?? null }),

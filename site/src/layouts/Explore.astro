@@ -1,0 +1,87 @@
+---
+import Base from "./Base.astro";
+import Lightbox from "../components/Lightbox.astro";
+import { url } from "../lib/paths";
+
+interface Props {
+  title: string;
+  description: string;
+  section?: string;
+  parent?: string;
+  /** What Sea.astro draws beside the title: see data-figure there. */
+  figure?: string;
+  /** The social card a link to this page unfolds into (src/lib/cards.ts). */
+  card?: string;
+}
+const { title, description, section, parent, figure, card } = Astro.props;
+---
+<Base title={`${title} | exuvia`} description={description} card={card}>
+  <header class:list={["intro", { split: Astro.slots.has("visual"), drawn: figure }]}>
+    <div class="wrap">
+      <div>
+        {section && (parent ? <a class="eyebrow" href={url(parent)}>← {section}</a> : <span class="eyebrow">{section}</span>)}
+        <h1>{title}</h1>
+        <p>{description}</p>
+        <slot name="actions" />
+      </div>
+      <slot name="visual" />
+      {figure && <div class="figure" data-figure={figure} aria-hidden="true"></div>}
+    </div>
+  </header>
+  <slot />
+  <div class="wrap next">
+    <h2>Build your first data app</h2>
+    <div>
+      <a class="btn btn-primary" href={url("/get-started/")}>Get started</a>
+      <a class="btn btn-quiet" href={url("/docs/")}>Read the docs →</a>
+    </div>
+  </div>
+  <Lightbox />
+</Base>
+
+<style>
+  .intro {
+    padding-block: clamp(3rem, 7vw, 6.5rem);
+  }
+  .drawn .wrap {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    gap: clamp(1.5rem, 4vw, 4rem);
+    align-items: center;
+  }
+  .figure {
+    height: clamp(17rem, 29vw, 27rem);
+    margin-block: -3rem;
+  }
+  .split .wrap {
+    display: grid;
+    grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr);
+    gap: clamp(2rem, 5vw, 5rem);
+    align-items: center;
+  }
+  .eyebrow {
+    display: inline-block;
+    color: var(--accent-hover);
+    font: 600 1rem var(--mono);
+    margin-bottom: 1.35rem;
+    text-decoration: none;
+  }
+  a.eyebrow:hover { text-decoration: underline; }
+  h1 { font-size: var(--step-4); line-height: 1.02; overflow-wrap: anywhere; }
+  .split h1 { font-size: clamp(2.6rem, 1rem + 3.4vw, 4.1rem); }
+  .intro p { max-width: 34rem; color: var(--soft); line-height: 1.42; margin-top: 1.4rem; font-size: var(--step-1); }
+  .next {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 1.5rem;
+    margin-top: 3rem;
+    padding-top: 2.2rem;
+    border-top: 2px solid var(--shelf);
+  }
+  @media (max-width: 850px) {
+    .split .wrap, .drawn .wrap { grid-template-columns: minmax(0, 1fr); }
+    .figure { height: min(62vw, 20rem); margin-block: 0; }
+  }
+</style>

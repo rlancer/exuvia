@@ -16,7 +16,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { VStack } from "@astryxdesign/core/VStack";
 import { adminApi, type BackupProject, type BackupStatus, type MirrorOverview } from "./api";
-import { workbenchUrl } from "./HubNav";
+import { adminUrl } from "./hubUrls";
 import { IconDownload } from "./icons";
 import { useNarrowSection } from "./narrowSection";
 import { notifyError } from "./toast";
@@ -135,7 +135,7 @@ export function GitBackupPanel() {
       width: proportional(1.2, { minWidth: 160 }),
       renderCell: (p) => (
         <VStack gap={0}>
-          <Link href={workbenchUrl(p.id)} maxLines={1}>
+          <Link href={adminUrl(p.id)} maxLines={1}>
             {p.name}
           </Link>
           <Text type="code" color="secondary" maxLines={1}>

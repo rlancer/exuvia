@@ -1,5 +1,5 @@
 /**
- * exuvia's videos on YouTube (channel @lobstermp), made in `video/` at the
+ * exuvia's videos on YouTube (channel @exuvia_run), made in `video/` at the
  * root of the repo, and the player the site shows them in.
  *
  * The player is light: a poster and a play button that link to the video on
@@ -7,12 +7,15 @@
  * (the script in layouts/Base.astro), so a visitor who never presses play
  * loads nothing from YouTube. Without JavaScript the link opens YouTube.
  *
- * Each poster is `src/assets/videos/<name>.jpg`, 1280x720: a frame of the
- * video's own title card, the same picture as its thumbnail on YouTube.
+ * Each poster is `src/assets/videos/<name>.jpg`, 1280x720. The two films have
+ * their own. A walkthrough's is its subject beside its title (POSTERS, drawn
+ * by pages/card/[...name].astro and photographed by `bun tools/capture.mjs
+ * cards`): fifteen title cards in a row all look like the same video.
  */
 import type { ImageMetadata } from "astro";
 import { getImage } from "astro:assets";
 import { escapeHtml } from "./highlight";
+import type { Crop } from "./shots";
 
 export type Video = {
   /** The YouTube video ID. */
@@ -29,71 +32,106 @@ export type Video = {
 
 export const VIDEOS = {
   "exuvia-overview": {
-    id: "umKwE1bLPIU",
-    title: "exuvia: the notebook for the AI era",
-    length: "2:22",
-    summary: "Why a graph of steps and views beats cells that do both, and what comes with it: plain Python and SQL files, every output kept, schedules per node and an agent that works in the graph.",
+    id: "vPdba9qX-E0",
+    title: "exuvia: the AI data app development platform",
+    length: "2:29",
+    summary: "One graph of Python and SQL nodes, Parquet outputs for every run, React views served as apps, and AI agents working directly in the graph.",
   },
   "getting-started": {
-    id: "8K_UnMj2qSo",
+    id: "1pMPWj2TL2Y",
     title: "Getting started with exuvia",
-    length: "5:30",
+    length: "7:05",
     summary: "The tutorial as a video: install exuvia, build a three-node graph, put a view on it and turn on the agent.",
     docs: "getting-started",
   },
   "own-agent": {
-    id: "n7oHYUviErw",
+    id: "ucGJXvoezHA",
     title: "Build with your own agent: Claude Code and MCP",
-    length: "2:26",
+    length: "2:29",
     summary: "Claude Code sets exuvia up from one prompt, builds in the workbench and connects over MCP.",
     docs: "agent-setup",
   },
+  "nyc-taxi-geo": {
+    id: "WXc280hYBDI",
+    title: "NYC Taxi Geo Explorer: public data catalogs, DuckDB spatial SQL & GeoJSON API",
+    length: "5:26",
+    summary: "Public S3 & Open Data catalogs, -- store: view, automatic DuckDB spatial SQL, the offline NYC Taxi Map view, and streaming GeoJSON into MapLibre GL.",
+    docs: "data-sources",
+  },
+  "climate-warming": {
+    id: "xyVGri4ct10",
+    title: "Every month since 1850: how it was made",
+    length: "1:53",
+    summary: "How NOAA's whole temperature record becomes a globe you can turn: eleven Python and SQL files, a WebGL view with no graphics library, and a page published for $0.",
+    docs: "data-sources",
+  },
   "exploring-data": {
-    id: "gNZc5SuTq50",
+    id: "GVyz1egg0uM",
     title: "Exploring a node's data",
-    length: "3:10",
+    length: "3:58",
     summary: "A node's data: quick insights, sorting and filtering, the chart, SQL, a filter in plain words and downloads.",
     docs: "canvas",
   },
   views: {
-    id: "cWMWF9QFfLo",
+    id: "RH2ROaCR1TI",
     title: "Building a view",
-    length: "3:04",
+    length: "3:27",
     summary: "The agent writes a view, it is edited by hand, reads a live node and opens as an app.",
     docs: "views",
   },
+  "project-docs": {
+    id: "s3fre9CiSlY",
+    title: "Project documents",
+    length: "2:28",
+    summary: "A project README and working plan kept beside the graph, with live links into nodes and views, versions, and the agent's document tools.",
+    docs: "documents",
+  },
+  timeline: {
+    id: "2PmSUEO1aJg",
+    title: "The timeline",
+    length: "3:12",
+    summary: "Nodes post Markdown findings with exuvia.post, each with a view pinned to the exact outputs of that run.",
+    docs: "timeline",
+  },
   schedules: {
-    id: "HVYO4pXs7nU",
+    id: "vDUsbDpVMxQ",
     title: "Schedules and backfills",
-    length: "2:58",
+    length: "3:16",
     summary: "A schedule, a partitioned node, run parameters and replaying a range of dates.",
     docs: "run-parameters",
   },
   history: {
-    id: "vGsrCefQ6oI",
+    id: "oepsSAfsnRM",
     title: "History and versions",
-    length: "1:59",
+    length: "2:08",
     summary: "Every save kept, a version named with a tag, going back, and the history mirrored into git.",
     docs: "execution-model",
   },
   "deploy-hub": {
-    id: "f-HWV5B7a8o",
+    id: "9y6nRc0ClGk",
     title: "Deploy an exuvia hub with Docker Compose",
-    length: "3:09",
+    length: "3:08",
     summary: "A hub from the Compose file: start it, open it and sign in.",
     docs: "deploying",
   },
   team: {
-    id: "VY_DhVtJ8SA",
+    id: "439E3xt59Ts",
     title: "Share exuvia with your team",
-    length: "3:01",
+    length: "3:40",
     summary: "Share projects, groups and the admin pages.",
     docs: "hub",
   },
+  fork: {
+    id: "GnQA2GaXsMY",
+    title: "Make a copy",
+    length: "3:57",
+    summary: "Make a copy of a project on a hub: its code as a new project of your own, plus exporting and importing projects across hubs.",
+    docs: "hub",
+  },
   "data-api": {
-    id: "VaXhQBbXBvo",
+    id: "zg9268v38eI",
     title: "Read exuvia data from your own apps",
-    length: "2:38",
+    length: "2:45",
     summary: "A data API key, queries over HTTP, Arrow from Python and caching.",
     docs: "hub",
   },
@@ -102,7 +140,7 @@ export const VIDEOS = {
 export type VideoName = keyof typeof VIDEOS;
 
 /** The YouTube channel the videos are on. */
-export const CHANNEL = "https://www.youtube.com/@lobstermp";
+export const CHANNEL = "https://www.youtube.com/@exuvia_run";
 
 export function isVideoName(name: string): name is VideoName {
   return name in VIDEOS;
@@ -143,3 +181,20 @@ export async function videoPlayer(name: VideoName, sizes: string): Promise<strin
 export function videoList(): [VideoName, Video][] {
   return Object.entries(VIDEOS) as [VideoName, Video][];
 }
+
+/** What a walkthrough's poster says, and the part of a screenshot in src/assets/shots/ it shows. */
+export const POSTERS: Partial<Record<VideoName, { title: string; shot: string; crop: Crop }>> = {
+  "getting-started": { title: "Getting started", shot: "tutorial-graph.png", crop: [130, 208, 520, 390] },
+  "own-agent": { title: "Build with your own agent", shot: "connect.png", crop: [410, 258, 512, 384] },
+  "nyc-taxi-geo": { title: "NYC Taxi Geo Explorer", shot: "nyc-taxi.jpg", crop: [250, 0, 390, 292] },
+  "exploring-data": { title: "Exploring a node’s data", shot: "show-data.png", crop: [706, 150, 452, 339] },
+  views: { title: "Building a view", shot: "show-view.png", crop: [262, 282, 600, 450] },
+  "project-docs": { title: "Project documents", shot: "docs-tab.png", crop: [240, 100, 640, 480] },
+  timeline: { title: "The timeline", shot: "show-timeline.png", crop: [270, 176, 560, 420] },
+  schedules: { title: "Schedules and backfills", shot: "show-canvas.png", crop: [796, 92, 330, 247] },
+  history: { title: "History and versions", shot: "show-history.png", crop: [706, 84, 452, 339] },
+  "deploy-hub": { title: "Deploy a hub", shot: "admin-keys.png", crop: [0, 0, 640, 480] },
+  team: { title: "Share it with your team", shot: "share.png", crop: [440, 68, 560, 420] },
+  fork: { title: "Make a copy", shot: "hub.png", crop: [470, 60, 640, 480] },
+  "data-api": { title: "Read your data from your own apps", shot: "data-keys.png", crop: [398, 236, 480, 360] },
+};

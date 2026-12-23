@@ -16,16 +16,19 @@ import math
 import os
 import re
 import sys
+import tempfile
 import threading
 import time as _time
 import weakref
 from collections import OrderedDict
 from datetime import date, datetime, time
 from decimal import Decimal
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
 from .arrowstream import ArrowStream
 from .artifacts import ArtifactStoreError, artifact_store, direct_read_enabled
+from .geojson import is_geometry_type, wkb_to_geojson
 from .runner import PART_EXT
 
 if TYPE_CHECKING:
@@ -35,15 +38,36 @@ HISTORY_VIEW_LIMIT = 400  # parameter sets unioned into a `<node>__runs` view
 POOL_MAX_DEFAULT = 16
 POOL_REVALIDATE_S = 5.0
 
-# DuckDB catalog functions that inspect connection secrets or cross-connection
-# file caches: blocked from user SQL so credentials and other paths stay hidden.
+# DuckDB catalog and spatial I/O functions that inspect connection secrets,
+# cross-connection file caches, or open local/remote files via GDAL: blocked
+# from user SQL as defense-in-depth alongside enable_external_access = false.
 _FORBIDDEN_FUNCTIONS = frozenset({
     "duckdb_secrets",
     "which_secret",
     "duckdb_secret_types",
     "duckdb_secret_type_parameters",
     "duckdb_external_file_cache",
+    "st_read",
+    "st_read_meta",
+    "st_readosm",
+    "st_readshp",
+    "shapefile_meta",
 })
+
+def sql_needs_spatial(sql: str) -> bool:
+    """Whether ``sql`` invokes a DuckDB spatial ``ST_*`` function and needs the
+    sandboxed ``spatial`` extension loaded on the query connection."""
+    if not sql or "st_" not in sql.lower():
+        return False
+    import duckdb
+
+    from .sqltokens import tokenize
+
+    try:
+        names = [t.name for t in tokenize(sql)]
+    except duckdb.Error:
+        return False
+    return any(n.lower().startswith("st_") and len(n) > 3 for n in names if n)
 
 
 def outputs_db(
@@ -54,6 +78,7 @@ def outputs_db(
     until: float | None = None,
     *,
     s3_cfg: dict[str, Any] | None = None,
+    spatial: bool = False,
 ) -> Any:
     """A DuckDB connection with every table output as a view.
 
@@ -81,7 +106,7 @@ def outputs_db(
     does not see runs that came after it.
     """
     cfg = s3_query_config() if s3_cfg is None else s3_cfg
-    con = outputs_connection(s3_cfg=cfg)
+    con = outputs_connection(s3_cfg=cfg, spatial=spatial)
     try:
         files = add_output_views(
             ws, con, params, only=only, pinned=pinned, until=until, allow_direct_s3=cfg is not None
@@ -267,6 +292,17 @@ def json_table(rel: Any, raw: bool, limit: int | None = None, offset: int = 0) -
     if limit is not None:
         page = {"truncated": len(rows) > limit, "limit": limit}
         rows = rows[:limit]
+    geom_cols = [i for i, c in enumerate(columns) if is_geometry_type(c["type"])]
+    if geom_cols and rows:
+        converted = []
+        for r in rows:
+            vals = list(r)
+            for idx in geom_cols:
+                v = vals[idx]
+                if isinstance(v, (bytes, bytearray, memoryview)):
+                    vals[idx] = wkb_to_geojson(v)
+            converted.append(vals)
+        rows = converted
     return {"columns": columns, "rows": rows if raw else jsonable([list(r) for r in rows]), **page}
 
 
@@ -343,34 +379,32 @@ def check_user_sql(sql: str) -> None:
     on string literals or comments."""
     import duckdb
 
+    from .sqltokens import tokenize
+
     try:
-        tokens = duckdb.tokenize(sql)
+        names = [t.name for t in tokenize(sql)]
     except duckdb.Error:
         return  # let DuckDB report the syntax error itself
-    ident_kinds = (duckdb.token_type.identifier, duckdb.token_type.keyword)
-    for i, (pos, kind) in enumerate(tokens):
-        if kind not in ident_kinds:
-            continue
-        stop = tokens[i + 1][0] if i + 1 < len(tokens) else len(sql)
-        raw = sql[pos:stop].strip()
-        if len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"':
-            raw = raw[1:-1].replace('""', '"')
-        if raw.lower() in _FORBIDDEN_FUNCTIONS:
-            raise duckdb.PermissionException(f"{raw} is not accessible from queries")
+    for name in names:
+        if name and name.lower() in _FORBIDDEN_FUNCTIONS:
+            raise duckdb.PermissionException(f"{name} is not accessible from queries")
 
 
-def check_read_only_sql(con: Any, sql: str) -> None:
-    """Ensure ``sql`` is at most one SELECT (or EXPLAIN) statement before
-    running on a reused connection cursor."""
+def check_read_only_sql(con: Any, sql: str, *, allow_empty: bool = True) -> None:
+    """Ensure ``sql`` is a single SELECT (or EXPLAIN) statement before running
+    on a reused connection cursor."""
     import duckdb
 
     statements = con.extract_statements(sql)
+    if not statements:
+        if not allow_empty:
+            raise ValueError("sql must be a SELECT statement")
+        return
     if len(statements) > 1:
         raise duckdb.PermissionException("send one SELECT statement per request")
-    if len(statements) == 1:
-        kind = str(statements[0].type).rsplit(".", 1)[-1]
-        if kind not in ("SELECT", "EXPLAIN"):
-            raise duckdb.PermissionException(f"queries are read-only: only SELECT runs here, not {kind}")
+    kind = str(statements[0].type).rsplit(".", 1)[-1]
+    if kind not in ("SELECT", "EXPLAIN"):
+        raise duckdb.PermissionException(f"queries are read-only: only SELECT runs here, not {kind}")
 
 
 def _sql(con: Any, sql: str, explain: Explain | None = None) -> Any:
@@ -464,48 +498,143 @@ def _history_union(runs: list[tuple[str, dict[str, Any]]]) -> str:
 _httpfs_lock = threading.Lock()
 _httpfs_ready: bool | None = None
 _httpfs_warned = False
+_httpfs_ext_dir: str | None = None
+
+
+def _fallback_httpfs_dir() -> str:
+    """A writable directory for DuckDB extensions when HOME is read-only."""
+    base = Path(tempfile.gettempdir())
+    if hasattr(os, "getuid"):
+        uid = os.getuid()
+        candidate = base / f"exuvia-duckdb-extensions-{uid}"
+        try:
+            os.makedirs(candidate, mode=0o700, exist_ok=True)
+            st = os.lstat(candidate)
+            if not candidate.is_symlink() and st.st_uid == uid:
+                return str(candidate)
+        except OSError:
+            pass
+        return tempfile.mkdtemp(prefix="exuvia-duckdb-extensions-")
+    candidate = base / "exuvia-duckdb-extensions"
+    candidate.mkdir(parents=True, exist_ok=True)
+    return str(candidate)
+
+
+def _try_load_extension(name: str, ext_dir: str | None) -> tuple[bool, Exception | None]:
+    import duckdb
+
+    cfg: dict[str, Any] = {"autoinstall_known_extensions": False, "autoload_known_extensions": False}
+    if ext_dir:
+        cfg["extension_directory"] = ext_dir
+    con = duckdb.connect(config=cfg)
+    try:
+        try:
+            con.execute(f"load {name}")
+            return True, None
+        except duckdb.Error:
+            pass
+        try:
+            con.execute(f"install {name}")
+            con.execute(f"load {name}")
+            return True, None
+        except duckdb.Error as e:
+            return False, e
+    finally:
+        con.close()
+
+
+def _try_load_httpfs(ext_dir: str | None) -> tuple[bool, Exception | None]:
+    return _try_load_extension("httpfs", ext_dir)
 
 
 def httpfs_available() -> bool:
     """Whether DuckDB's native ``httpfs`` extension can be loaded (installing
-    it once on first opt-in if needed). Cached per process."""
-    global _httpfs_ready, _httpfs_warned
+    it once on first use if needed, falling back to a writable extension
+    directory when HOME is read-only). Cached per process."""
+    global _httpfs_ready, _httpfs_warned, _httpfs_ext_dir
     with _httpfs_lock:
         if _httpfs_ready is not None:
             return _httpfs_ready
-        import duckdb
+        custom = os.environ.get("EXUVIA_DUCKDB_EXTENSION_DIR", "").strip()
+        candidates: list[str | None] = [custom] if custom else [None]
+        last_err: Exception | None = None
+        for idx in range(2):
+            if idx == 1:
+                if custom:
+                    break
+                try:
+                    candidates.append(_fallback_httpfs_dir())
+                except OSError as e:
+                    last_err = e
+                    break
+            ext_dir = candidates[idx]
+            ok, err = _try_load_httpfs(ext_dir)
+            if ok:
+                _httpfs_ext_dir = ext_dir
+                _httpfs_ready = True
+                return True
+            last_err = err
+        if not _httpfs_warned:
+            _httpfs_warned = True
+            print(
+                f"exuvia: direct S3 reads unavailable (could not load DuckDB httpfs: {last_err}); "
+                "falling back to local downloads",
+                file=sys.stderr,
+            )
+        _httpfs_ext_dir = None
+        _httpfs_ready = False
+        return False
 
-        con = duckdb.connect(config={"autoinstall_known_extensions": False, "autoload_known_extensions": False})
-        try:
-            try:
-                con.execute("load httpfs")
-                _httpfs_ready = True
+
+_spatial_lock = threading.Lock()
+_spatial_ready: bool | None = None
+_spatial_warned = False
+_spatial_ext_dir: str | None = None
+
+
+def spatial_available() -> bool:
+    """Whether DuckDB's native ``spatial`` extension can be loaded for read-only
+    ``ST_*`` spatial SQL over node outputs. Cached per process; set
+    ``EXUVIA_DUCKDB_SPATIAL=off`` to disable."""
+    if os.environ.get("EXUVIA_DUCKDB_SPATIAL", "").strip().lower() in ("0", "false", "no", "off"):
+        return False
+    global _spatial_ready, _spatial_warned, _spatial_ext_dir
+    with _spatial_lock:
+        if _spatial_ready is not None:
+            return _spatial_ready
+        custom = os.environ.get("EXUVIA_DUCKDB_EXTENSION_DIR", "").strip()
+        candidates: list[str | None] = [custom] if custom else [None]
+        last_err: Exception | None = None
+        for idx in range(2):
+            if idx == 1:
+                if custom:
+                    break
+                try:
+                    candidates.append(_fallback_httpfs_dir())
+                except OSError as e:
+                    last_err = e
+                    break
+            ext_dir = candidates[idx]
+            ok, err = _try_load_extension("spatial", ext_dir)
+            if ok:
+                _spatial_ext_dir = ext_dir
+                _spatial_ready = True
                 return True
-            except duckdb.Error:
-                pass
-            try:
-                con.execute("install httpfs")
-                con.execute("load httpfs")
-                _httpfs_ready = True
-                return True
-            except duckdb.Error as e:
-                if not _httpfs_warned:
-                    _httpfs_warned = True
-                    print(
-                        f"exuvia: direct S3 reads unavailable (could not load DuckDB httpfs: {e}); "
-                        "falling back to local downloads",
-                        file=sys.stderr,
-                    )
-                _httpfs_ready = False
-                return False
-        finally:
-            con.close()
+            last_err = err
+        if not _spatial_warned:
+            _spatial_warned = True
+            print(
+                f"exuvia: DuckDB spatial functions unavailable (could not load spatial: {last_err})",
+                file=sys.stderr,
+            )
+        _spatial_ext_dir = None
+        _spatial_ready = False
+        return False
 
 
 def s3_query_config() -> dict[str, Any] | None:
     """Current S3 configuration for DuckDB direct reads, or None when direct
-    reads are off, unsupported (proxy signing, missing httpfs) or credentials
-    cannot be resolved."""
+    reads are off, httpfs is unavailable, or credentials cannot be resolved."""
     if not direct_read_enabled() or not httpfs_available():
         return None
     store = artifact_store()
@@ -524,6 +653,19 @@ def is_s3_credential_error(err: BaseException) -> bool:
         tok in msg
         for tok in ("HTTP 401", "HTTP 403", "ExpiredToken", "InvalidToken", "TokenRefreshRequired", "InvalidAccessKeyId")
     )
+
+
+def refresh_s3_credentials(err: BaseException, s3_cfg: dict[str, Any] | None) -> bool:
+    """If ``err`` looks like an expired S3 credential error for a SigV4 ``s3_cfg``,
+    refresh credentials and return True when the retry should run. Safe on
+    proxy-signed (``mode == 'http'``) configs, which have no SigV4 keys."""
+    if s3_cfg is None or s3_cfg.get("mode", "s3") != "s3" or not is_s3_credential_error(err):
+        return False
+    store = artifact_store()
+    if store is None:
+        return False
+    used = (s3_cfg["key_id"], s3_cfg["secret"], s3_cfg.get("session_token"))
+    return bool(store.credentials.refresh(used))
 
 
 def _configure_s3(con: Any, s3_cfg: dict[str, Any]) -> None:
@@ -559,37 +701,57 @@ _reader_lock = threading.Lock()
 
 
 def reader(s3_cfg: dict[str, Any] | None = None) -> Any:
-    """A cursor on the DuckDB database the server keeps for reading output
-    files by paths it chose itself: a node's rows, its Arrow stream, its
-    column summary. Opening a database costs tens of milliseconds and starts
-    a pool of threads; a cursor on an open one costs microseconds. Never for
-    SQL a client sends: that runs in ``outputs_db``'s sandbox."""
+    """A refcounted cursor on the DuckDB database the server keeps for reading
+    output files by paths it chose itself: a node's rows, its Arrow stream, its
+    column summary. Opening a database costs tens of milliseconds and starts a
+    pool of threads; a cursor on an open one costs microseconds. Never for SQL
+    a client sends: that runs in ``outputs_db``'s sandbox."""
     global _reader, _s3_reader
+    retired: Any = None
     with _reader_lock:
         if s3_cfg is not None:
             fp = s3_cfg["fingerprint"]
             if _s3_reader is None or _s3_reader[0] != fp:
-                _s3_reader = (fp, outputs_connection(s3_cfg=s3_cfg))
-            return _s3_reader[1].cursor()
-        if _reader is None:
-            _reader = outputs_connection()
-        return _reader.cursor()
+                if _s3_reader is not None:
+                    retired = _s3_reader[1]
+                entry = _PoolEntry((), "", fp, _time.monotonic(), outputs_connection(s3_cfg=s3_cfg), "", frozenset())
+                _s3_reader = (fp, entry)
+            cur = _s3_reader[1].cursor()
+        else:
+            if _reader is None:
+                _reader = _PoolEntry((), "", None, _time.monotonic(), outputs_connection(), "", frozenset())
+            cur = _reader.cursor()
+    if retired is not None:
+        retired.retire()
+    return cur
 
 
 def reset_readers() -> None:
     """Drop retained internal readers (tests, or after S3 credential refresh)."""
     global _reader, _s3_reader
+    retired: list[Any] = []
     with _reader_lock:
-        _reader = None
-        _s3_reader = None
+        if _reader is not None:
+            retired.append(_reader)
+            _reader = None
+        if _s3_reader is not None:
+            retired.append(_s3_reader[1])
+            _s3_reader = None
+    for entry in retired:
+        entry.retire()
 
 
-def outputs_connection(s3_cfg: dict[str, Any] | None = None) -> Any:
+def outputs_connection(s3_cfg: dict[str, Any] | None = None, *, spatial: bool = False) -> Any:
     """A DuckDB connection for SQL over outputs: no extension installs or
     loads itself (see ``outputs_db``). When ``s3_cfg`` is given, loads
-    ``httpfs`` and configures the S3 secret before the caller locks it."""
+    ``httpfs`` and configures the S3 secret before the caller locks it.
+    When ``spatial`` is True (and available), loads DuckDB's ``spatial``
+    extension so ``ST_*`` geometry functions run inside the locked sandbox
+    (while GDAL file readers stay blocked by ``lock_outputs`` and
+    ``check_user_sql``)."""
     import duckdb
 
+    load_spatial = spatial and spatial_available()
     # async_threads: DuckDB's own pool for I/O it can wait on (remote files),
     # 16 threads per database unless set. Local-only connections need 1;
     # direct S3 connections use a modest pool for parallel range fetches.
@@ -598,16 +760,21 @@ def outputs_connection(s3_cfg: dict[str, Any] | None = None) -> Any:
         "autoload_known_extensions": False,
         "async_threads": 4 if s3_cfg is not None else 1,
     }
+    ext_dir = (_httpfs_ext_dir if s3_cfg is not None else None) or (_spatial_ext_dir if load_spatial else None)
+    if ext_dir:
+        cfg["extension_directory"] = ext_dir
     limit = os.environ.get("EXUVIA_DUCKDB_MEMORY_LIMIT", "").strip()
     if limit:
         cfg["memory_limit"] = limit
     con = duckdb.connect(config=cfg)
-    if s3_cfg is not None:
-        try:
+    try:
+        if s3_cfg is not None:
             _configure_s3(con, s3_cfg)
-        except BaseException:
-            con.close()
-            raise
+        if load_spatial:
+            con.execute("load spatial")
+    except BaseException:
+        con.close()
+        raise
     return con
 
 
@@ -757,44 +924,51 @@ class OutputsPool:
             return hit
         with self._lock:
             building = self._building.setdefault(key, threading.Lock())
-        with building:
-            hit = self.kept(key, stamp, creds_fp)
-            if hit is not None:
-                return hit
-            fp = fingerprint_fn()
-            now = _time.monotonic()
-            with self._lock:
-                existing = self._cons.get(key)
-                if existing is not None and existing.fp == fp and existing.creds_fp == creds_fp:
-                    # Outputs and credentials did not change: keep the warm DB and its file cache.
-                    existing.stamp = stamp
-                    existing.checked_at = now
+        try:
+            with building:
+                hit = self.kept(key, stamp, creds_fp)
+                if hit is not None:
+                    return hit
+                fp = fingerprint_fn()
+                now = _time.monotonic()
+                with self._lock:
+                    existing = self._cons.get(key)
+                    if existing is not None and existing.fp == fp and existing.creds_fp == creds_fp:
+                        # Outputs and credentials did not change: keep the warm DB and its file cache.
+                        existing.stamp = stamp
+                        existing.checked_at = now
+                        self._cons.move_to_end(key)
+                        self.hits += 1
+                        return existing.cursor(), existing.digest
+                con, digest = build_fn()
+                entry = _PoolEntry(stamp, fp, creds_fp, _time.monotonic(), con, digest, projects)
+                retired: list[_PoolEntry] = []
+                with self._lock:
+                    self.builds += 1
+                    prev = self._cons.get(key)
+                    if prev is not None:
+                        retired.append(prev)
+                    self._cons[key] = entry
                     self._cons.move_to_end(key)
-                    self.hits += 1
-                    return existing.cursor(), existing.digest
-            con, digest = build_fn()
-            entry = _PoolEntry(stamp, fp, creds_fp, _time.monotonic(), con, digest, projects)
-            retired: list[_PoolEntry] = []
+                    limit = self.max_size
+                    while len(self._cons) > limit:
+                        old_key, old_entry = self._cons.popitem(last=False)
+                        self._building.pop(old_key, None)
+                        retired.append(old_entry)
+                    cur = entry.cursor()
+                for r in retired:
+                    r.retire()
+                return cur, digest
+        except Exception:
             with self._lock:
-                self.builds += 1
-                prev = self._cons.get(key)
-                if prev is not None:
-                    retired.append(prev)
-                self._cons[key] = entry
-                self._cons.move_to_end(key)
-                limit = self.max_size
-                while len(self._cons) > limit:
-                    old_key, old_entry = self._cons.popitem(last=False)
-                    self._building.pop(old_key, None)
-                    retired.append(old_entry)
-                cur = entry.cursor()
-            for r in retired:
-                r.retire()
-            return cur, digest
+                if key not in self._cons and self._building.get(key) is building:
+                    self._building.pop(key, None)
+            raise
 
     def invalidate(self, key: tuple[Any, ...]) -> None:
         with self._lock:
             old = self._cons.pop(key, None)
+            self._building.pop(key, None)
         if old is not None:
             old.retire()
 
@@ -817,9 +991,9 @@ class OutputsPool:
         for r in retired:
             r.retire()
 
-    def connections_for(self, project_id: str) -> list[Any]:
+    def cursors_for(self, project_id: str) -> list[Any]:
         with self._lock:
-            return [entry.con for entry in self._cons.values() if project_id in entry.projects]
+            return [entry.cursor() for entry in self._cons.values() if project_id in entry.projects]
 
     def __del__(self) -> None:
         try:
@@ -843,8 +1017,17 @@ def register_pool(pool: OutputsPool) -> None:
         _extra_pools.add(pool)
 
 
-def _con_cache_entries(con: Any) -> list[tuple[str, int]]:
-    cur = con.cursor()
+def invalidate_project(project_id: str) -> None:
+    """Invalidate pooled DuckDB connections for ``project_id`` across the
+    workspace pool and every registered extra pool (including Data API)."""
+    _workspace_pool.invalidate_project(project_id)
+    with _pools_lock:
+        extra = list(_extra_pools)
+    for pool in extra:
+        pool.invalidate_project(project_id)
+
+
+def _cursor_cache_entries(cur: Any) -> list[tuple[str, int]]:
     try:
         rows = cur.execute("select path, nr_bytes from duckdb_external_file_cache()").fetchall()
         return [(str(p), int(b or 0)) for p, b in rows]
@@ -858,15 +1041,15 @@ def project_cache_stats(project_id: str, *, project_root: str | None = None, s3_
     """In-memory DuckDB external file cache bytes currently held for ``project_id``
     across pooled query connections and the shared preview reader. Only entries
     matching this project's S3 prefix or local root are counted."""
-    cons: list[Any] = list(_workspace_pool.connections_for(project_id))
+    cursors: list[Any] = list(_workspace_pool.cursors_for(project_id))
     with _pools_lock:
         for p in list(_extra_pools):
-            cons.extend(p.connections_for(project_id))
+            cursors.extend(p.cursors_for(project_id))
     with _reader_lock:
         if _s3_reader is not None:
-            cons.append(_s3_reader[1])
+            cursors.append(_s3_reader[1].cursor())
         if _reader is not None:
-            cons.append(_reader)
+            cursors.append(_reader.cursor())
 
     root_norm = (project_root.rstrip("/") + "/") if project_root else None
     s3_norm = (s3_prefix.rstrip("/") + "/") if s3_prefix else None
@@ -874,8 +1057,8 @@ def project_cache_stats(project_id: str, *, project_root: str | None = None, s3_
     remote_paths: set[str] = set()
     local_paths: set[str] = set()
     active_cons = 0
-    for con in cons:
-        entries = _con_cache_entries(con)
+    for cur in cursors:
+        entries = _cursor_cache_entries(cur)
         matched = False
         for path, nbytes in entries:
             if nbytes <= 0:

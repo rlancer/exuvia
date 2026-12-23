@@ -36,6 +36,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+from .terminal import is_terminal
+
 ORIGIN = "cli"
 
 
@@ -84,7 +86,7 @@ def read_value(args: argparse.Namespace, stdin: Any = None) -> str:
             raise SystemExit(f"{path} is not a text file: put a binary key in as base64 text") from e
     if args.stdin:
         return stdin.read()
-    if not stdin.isatty():
+    if not is_terminal(stdin):
         raise SystemExit(
             "no terminal to type the value in: run this in your own terminal, or pass --from-file PATH "
             "or --stdin. Never put the value on the command line."
@@ -274,3 +276,7 @@ def print_state(state: dict[str, Any], where: str) -> None:
     for r in state.get("requests", []):
         why = f": {r['reason']}" if r.get("reason") else ""
         print(f"waiting to be set: {r['name']}{why}  (exuvia env set {r['name']} ...)")
+    for c in state.get("changes", []):
+        why = f": {c['reason']}" if c.get("reason") else ""
+        was = "unset" if c.get("current") is None else repr(c["current"])
+        print(f"waiting for approval: {c['name']} {was} -> {c['value']!r}{why}  (approve it in the workbench)")

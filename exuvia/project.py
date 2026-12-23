@@ -8,6 +8,7 @@ matching referenced identifiers against the other node names.
 from __future__ import annotations
 
 import ast
+import base64
 import hashlib
 import json
 import os
@@ -20,7 +21,7 @@ from collections import deque
 from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, tzinfo
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
 from . import attach, destinations, filestamp
@@ -61,11 +62,31 @@ VIEW_DIR = "views"
 VIEW_MANIFEST = "view.json"
 VIEW_RUNTIMES = ("react",)
 VIEW_DEFAULT_ENTRY = "App.tsx"
-# The files a view is made of: text the browser-side runtime compiles or serves.
-VIEW_SUFFIXES = (".tsx", ".ts", ".jsx", ".js", ".css", ".json", ".html", ".md", ".svg")
+# The files a view is made of: text the browser-side runtime compiles or serves,
+VIEW_TEXT_SUFFIXES = (".tsx", ".ts", ".jsx", ".js", ".css", ".json", ".html", ".md", ".svg")
+# and its assets: pictures, fonts, sounds and 3D models, by media type. Bytes on
+# disk; wherever a view's file is text (the API, its saved versions, the frame
+# it renders in) an asset is its data: URL (asset_text, asset_bytes).
+VIEW_ASSETS = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".avif": "image/avif",
+    ".gif": "image/gif",
+    ".woff2": "font/woff2",
+    ".mp3": "audio/mpeg",
+    ".glb": "model/gltf-binary",
+}
+VIEW_SUFFIXES = (*VIEW_TEXT_SUFFIXES, *VIEW_ASSETS)
 VIEW_ENTRY_SUFFIXES = (".tsx", ".ts", ".jsx", ".js")
 VIEW_FILE_MAX_BYTES = 512 * 1024
-VIEW_MANIFEST_KEYS = ("title", "description", "runtime", "entry", "reads", "docs", "actions", "canvas")
+VIEW_ASSET_MAX_BYTES = 5 * 1024 * 1024  # one asset
+VIEW_ASSETS_MAX_BYTES = 20 * 1024 * 1024  # all of one view's
+VIEW_MANIFEST_KEYS = ("title", "description", "runtime", "entry", "reads", "docs", "actions", "canvas", "card", "publish")
+# The picture a link to the published view unfurls with (`card` in view.json):
+# the types every chat app and social site shows.
+VIEW_CARD_SUFFIXES = (".png", ".jpg", ".jpeg")
 # What a view may ask the page to do (`actions` in view.json), by the name of
 # the `exuvia` function that asks. The page does each in its own UI, after a
 # click in the view, and only for someone allowed to.
@@ -135,6 +156,10 @@ class Node:
     # What a SQL node attaches before it runs (attach.py), by the name its
     # SQL reads it under: a DuckDB attach target or a connector.
     attach: dict[str, str] = field(default_factory=dict)
+    # Storage mode for SQL nodes: "parquet" (default, full output stored) or
+    # "view" (bypass full storage; save a 200-row preview sample and push
+    # downstream queries live through a DuckDB TEMP VIEW).
+    store: str = "parquet"
     connection: str | None = None  # SQL source read by the hub
     # "<destination>:<table>": where each new output is published after it
     # is stored (publishing.py, destinations.py).
@@ -175,6 +200,10 @@ class View:
     # Pinned on the canvas: rendered live in a card of this size. None: the
     # canvas shows it as a small card under the nodes it reads.
     canvas: dict[str, int] | None = None
+    # The picture among its files that a link to it unfurls with, once published.
+    card: str | None = None
+    # Static/edge publish target config for automatic post-run data-only refreshes.
+    publish: dict[str, Any] | None = None
     files: list[str] = field(default_factory=list)
     hash: str = ""
     parse_error: str | None = None
@@ -807,14 +836,21 @@ class Project:
         base = self.views_dir / name
         view = View(name=name, path=f"{VIEW_DIR}/{name}", title=name, files=self.view_files(name))
         h = hashlib.sha256()
+        errors: list[str] = []
+        assets = 0
         for rel in view.files:
             try:
                 data = (base / rel).read_bytes()
             except OSError:
                 continue  # removed mid-scan; the next reload sees it gone
             h.update(rel.encode() + b"\0" + hashlib.sha256(data).digest())
+            if is_asset(rel):
+                assets += len(data)
+                if len(data) > VIEW_ASSET_MAX_BYTES:
+                    errors.append(_asset_too_big(rel, len(data)))
         view.hash = h.hexdigest()[:16]
-        errors: list[str] = []
+        if assets > VIEW_ASSETS_MAX_BYTES:
+            errors.append(_assets_too_big(assets))
         if not NODE_NAME.match(name):
             errors.append("Folder name must be a snake_case identifier.")
         manifest = base / VIEW_MANIFEST
@@ -837,6 +873,8 @@ class Project:
             view.docs = clean["docs"]
             view.actions = clean["actions"]
             view.canvas = clean["canvas"]
+            view.card = clean["card"]
+            view.publish = clean["publish"]
         if not errors and view.entry not in view.files:
             errors.append(f"Entry file {view.entry} does not exist.")
         unknown = [r for r in view.reads if r not in nodes]
@@ -846,13 +884,26 @@ class Project:
         return view
 
     def read_view_file(self, name: str, rel: str) -> str:
+        """The text of a view's file; an asset's is its data: URL."""
         p = self.view_file_path(name, rel)
         if not p.is_file():
             raise KeyError(rel)
-        return p.read_text(encoding="utf-8")
+        return code_text(p, rel)
 
     def write_view_file(self, name: str, rel: str, source: str) -> Path:
+        """Write one file of a view: its text, or an asset's data: URL."""
         p = self.view_file_path(name, rel)
+        if is_asset(rel):
+            data = asset_bytes(rel, source)
+            if len(data) > VIEW_ASSET_MAX_BYTES:
+                raise ValueError(_asset_too_big(rel, len(data)))
+            base = self.view_dir(name)
+            others = sum((base / f).stat().st_size for f in self.view_files(name) if is_asset(f) and f != rel)
+            if others + len(data) > VIEW_ASSETS_MAX_BYTES:
+                raise ValueError(f"{rel} not written: {_assets_too_big(others + len(data))}")
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(data)
+            return p
         if len(source.encode("utf-8")) > VIEW_FILE_MAX_BYTES:
             raise ValueError(f"view files are at most {VIEW_FILE_MAX_BYTES // 1024} KB")
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -886,6 +937,10 @@ class Project:
             del clean["canvas"]  # not pinned: leave the key out of the file
         elif clean["canvas"] == VIEW_CANVAS_DEFAULT:
             clean["canvas"] = True
+        if clean["card"] is None:
+            del clean["card"]  # no picture for its links: leave the key out of the file
+        if clean["publish"] is None:
+            del clean["publish"]  # no static publish target: leave the key out of the file
         p = self.view_file_path(name, VIEW_MANIFEST)
         base.mkdir(parents=True, exist_ok=True)
         p.write_text(json.dumps(clean, indent=2) + "\n", encoding="utf-8", newline="\n")
@@ -1391,8 +1446,15 @@ def _parse_sql(node: Node, text: str) -> None:
             if alias in node.attach:
                 raise ValueError(f"`attach`: {alias} is attached twice; give each database its own name.")
             node.attach[alias] = source
-    if node.connection and (node.attach or node.runs_on or node.params):
-        raise ValueError("A hub connection reads one source query. Use attach, runs_on or params on a separate node.")
+        elif key == "store":
+            mode = val.strip().lower()
+            if mode not in ("parquet", "view"):
+                raise ValueError(f"`store` must be 'parquet' or 'view', not {val!r}.")
+            node.store = mode
+    if node.connection and (node.attach or node.runs_on or node.params or node.store != "parquet"):
+        raise ValueError("A hub connection reads one source query. Use attach, store, runs_on or params on a separate node.")
+    if node.store == "view" and (node.partition_by or node.key or node.merge or node.publish or node.runs_on):
+        raise ValueError("`-- store: view` bypasses full storage and cannot be combined with partition_by, key, merge, publish, or runs_on.")
     # Markdown, as a Python node's docstring is: its lines and blank lines kept.
     node.description = "\n".join(desc).strip()
     _check_key(node)
@@ -1432,6 +1494,68 @@ def sql_deps(text: str, names: set[str], attached: set[str] | None = None) -> li
         if ident in names and ident not in found:
             found.append(ident)
     return found
+
+
+def is_asset(rel: str) -> bool:
+    """Whether ``rel`` is a view's asset (VIEW_ASSETS): bytes, not text."""
+    return PurePosixPath(rel).suffix in VIEW_ASSETS
+
+
+def _mb(n: int) -> str:
+    return f"{n / (1024 * 1024):.1f}".removesuffix(".0") + " MB"
+
+
+def _asset_too_big(rel: str, size: int) -> str:
+    return (
+        f"{rel} is {_mb(size)}: a view's picture, font, sound or model is at most {_mb(VIEW_ASSET_MAX_BYTES)}. "
+        "Make it smaller (a .webp or .avif picture at the size it is shown)."
+    )
+
+
+def _assets_too_big(size: int) -> str:
+    return f"the view's pictures, fonts, sounds and models are {_mb(size)} together, and a view has at most {_mb(VIEW_ASSETS_MAX_BYTES)}."
+
+
+def asset_text(rel: str, data: bytes) -> str:
+    """An asset as text: its data: URL, of the media type its name says."""
+    return f"data:{VIEW_ASSETS[PurePosixPath(rel).suffix]};base64,{base64.b64encode(data).decode('ascii')}"
+
+
+def asset_bytes(rel: str, text: str) -> bytes:
+    """The bytes of asset ``rel`` from its data: URL. ValueError for any other text."""
+    head, comma, body = text.partition(",") if isinstance(text, str) else ("", "", "")
+    if head.startswith("data:") and head.endswith(";base64") and comma:
+        try:
+            return base64.b64decode("".join(body.split()), validate=True)
+        except ValueError:
+            pass
+    raise ValueError(
+        f"{rel} is not text: give its bytes as a data: URL (data:{VIEW_ASSETS[PurePosixPath(rel).suffix]};base64,...)"
+    )
+
+
+def asset_note(rel: str, text: str) -> str:
+    """An asset in a line for a reader of text (a model): what it is and its size, not its bytes."""
+    size = len(asset_bytes(rel, text))
+    return f"({VIEW_ASSETS[PurePosixPath(rel).suffix]}, {size / 1024:.1f} KB: not text, not shown)"
+
+
+def code_text(path: Path, rel: str) -> str:
+    """One of the project's code files as the text its saved versions hold:
+    a view's asset (``rel`` under ``views/``, or in a view's folder) is its
+    data: URL. ValueError for a file that is not text, and for an asset too
+    big to keep."""
+    if not is_asset(rel):
+        return path.read_text(encoding="utf-8")
+    size = path.stat().st_size
+    if size > VIEW_ASSET_MAX_BYTES:
+        raise ValueError(_asset_too_big(rel, size))
+    return asset_text(rel, path.read_bytes())
+
+
+def code_bytes(rel: str, text: str) -> bytes:
+    """The bytes of a saved version of code file ``rel``: what code_text read."""
+    return asset_bytes(rel, text) if is_asset(rel) else text.encode("utf-8")
 
 
 def _view_parts(rel: str) -> list[str]:
@@ -1565,6 +1689,8 @@ def check_view_manifest(raw: Any) -> tuple[dict[str, Any], list[str]]:
         "docs": [],
         "actions": [],
         "canvas": None,
+        "card": None,
+        "publish": None,
     }
     if not isinstance(raw, dict):
         return clean, [f"{VIEW_MANIFEST} must be a JSON object."]
@@ -1626,6 +1752,23 @@ def check_view_manifest(raw: Any) -> tuple[dict[str, Any], list[str]]:
             clean["canvas"] = view_canvas(canvas)
         except ValueError as e:
             problems.append(str(e))
+    card = raw.get("card")
+    if card is not None:
+        try:
+            if not isinstance(card, str) or not card.endswith(VIEW_CARD_SUFFIXES):
+                raise ValueError
+            _view_parts(card)
+            clean["card"] = card
+        except ValueError:
+            problems.append(
+                f"`card` must be the path of a picture in the view ending in {', '.join(VIEW_CARD_SUFFIXES)}, e.g. card.png."
+            )
+    pub = raw.get("publish")
+    if pub is not None:
+        if isinstance(pub, dict) and isinstance(pub.get("out"), str) and pub["out"].strip():
+            clean["publish"] = dict(pub)
+        else:
+            problems.append('`publish` must be an object with a non-empty `out` directory path.')
     return clean, problems
 
 
@@ -1688,7 +1831,7 @@ RUN_OPTIONS = ("retries", "retry_delay", "overlap", "timeout")
 # Header settings a SQL node's leading `--` lines can make, and the ones of
 # them an empty value leaves out (that line is then description).
 _SQL_SETTINGS = {"schedule", "cascade", "params", "live", "partition_by", "key", "merge", "connection"}
-_SQL_SETTINGS_WITH_VALUE = {"chart", "tags", "on_duplicate", "runs_on", "attach", "publish", *RUN_OPTIONS}
+_SQL_SETTINGS_WITH_VALUE = {"chart", "tags", "on_duplicate", "runs_on", "attach", "publish", "store", *RUN_OPTIONS}
 MAX_RETRIES = 10
 MAX_TIMEOUT = 86400
 OVERLAP_POLICIES = ("queue", "skip")

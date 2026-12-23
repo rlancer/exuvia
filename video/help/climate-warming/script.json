@@ -1,0 +1,97 @@
+{
+  "title": "Every month since 1850: how it was made",
+  "docs": "data-sources",
+  "voice": "The narration, one segment per scene of film/film.ts, in order. `lead` is the picture before the line, `pad` the silence after it; `chapter` starts a YouTube chapter there. `voice_id` is George, a British storyteller.",
+  "voice_id": "JBFqnCBsd6RMkjVDRZzb",
+  "one_take": true,
+  "music": "Solo felt piano with a warm, quiet string ensemble underneath, for a short documentary about the Earth. 66 BPM, D major, 4/4. One simple four-chord progression played as slow, wide, sustained chords, repeated throughout, with a spare three-note motif in the piano that returns unchanged. Starts with piano alone; strings join softly at about 25 seconds; cellos add warmth from 55 seconds; fullest and most hopeful from 95 seconds; ends on one held D major chord that rings out and fades to silence. Intimate, real acoustic instruments recorded close, natural room. Steady and calm, leaves space for a narrator. Instrumental. No drums, no percussion, no ticking, no synthesizer, no arpeggios, no key change, no sudden changes, no vocals.",
+  "music_at": 1.8,
+  "youtube": {
+    "title": "How we built a living globe of every month since 1850 | exuvia",
+    "description": "Every month of the planet's temperature since 1850, on a globe you can turn: what it shows, and how it was made. Eleven Python and SQL files fetch NOAA's public record, a React and WebGL view draws it with no graphics library, and the whole thing is published as static files that refresh every Monday for $0.\n\nOpen it: https://exuvia.run/demos/climate-warming/\nThe source: https://github.com/rlancer/exuvia/tree/main/examples/climate_warming\nPublish your own for $0: https://exuvia.run/docs/deploy-free/\nhttps://exuvia.run/\n\nData: NOAAGlobalTemp v6.1 and GHCN-Monthly v4 (NOAA). Relief and city lights: NASA. Coastlines: Natural Earth.",
+    "tags": [
+      "exuvia",
+      "climate data",
+      "data visualization",
+      "webgl",
+      "noaa",
+      "climate spiral",
+      "3d globe",
+      "python",
+      "sql",
+      "duckdb",
+      "react",
+      "claude code",
+      "open data",
+      "data apps"
+    ]
+  },
+  "segments": [
+    {
+      "id": "rings",
+      "chapter": "Every month since 1850",
+      "lead": 2.6,
+      "pad": 1.0,
+      "text": "This is every month of the planet's temperature, since eighteen fifty. One ring is one year."
+    },
+    {
+      "id": "spiral",
+      "lead": 0.8,
+      "pad": 1.4,
+      "text": "Stand the rings on end, and you can watch the months climb."
+    },
+    {
+      "id": "page",
+      "lead": 0.9,
+      "pad": 0.7,
+      "text": "It's a live web page. There's no server behind it, and it costs nothing to host. We built it with exuvia and Claude Code. Here's how."
+    },
+    {
+      "id": "graph",
+      "chapter": "Eleven files, one graph",
+      "pad": 0.7,
+      "text": "It starts with eleven small files, Python and SQL. Each one is a step, and together they make a graph that exuvia runs in order."
+    },
+    {
+      "id": "grid",
+      "pad": 0.7,
+      "text": "One of them downloads NOAA's whole record: five and a half million readings, land and sea, back to January, eighteen fifty."
+    },
+    {
+      "id": "maps",
+      "chapter": "177 maps become a globe",
+      "pad": 0.9,
+      "text": "The next boils that down to one small map a year. A hundred and seventy-seven maps, in less space than a phone photo."
+    },
+    {
+      "id": "globe",
+      "pad": 0.8,
+      "text": "Then the view wraps them around the Earth. First the mountains and the city lights. Then the heat, a year at a time. No graphics library: every shader was written for this page."
+    },
+    {
+      "id": "stations",
+      "chapter": "6,000 stations take off",
+      "pad": 1.0,
+      "text": "Nearly six thousand weather stations rise where they really stand. Then they fly off the map, and line up by how far each one has moved from its own normal. Decade by decade, almost all of them move the same way."
+    },
+    {
+      "id": "publish",
+      "chapter": "Published for $0",
+      "pad": 0.8,
+      "text": "One command turns all of it into plain files. Every Monday, GitHub runs the graph again on fresh data, and Cloudflare serves the result. The bill is zero dollars."
+    },
+    {
+      "id": "explore",
+      "chapter": "Try it",
+      "pad": 1.2,
+      "text": "So go and turn it yourself. Click anywhere on Earth, and see what has happened there since eighteen fifty."
+    },
+    {
+      "id": "end",
+      "lead": 0.6,
+      "pad": 3.6,
+      "text": "Every month since eighteen fifty. Made with exuvia."
+    }
+  ],
+  "lead": 0.35
+}

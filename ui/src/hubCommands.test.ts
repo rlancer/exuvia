@@ -25,6 +25,12 @@ describe("hub commands", () => {
     expect(shown.map((c) => !!c.isTypedOnly)).toEqual([false, true, true]);
   });
 
+  it("keeps what is only open to everyone on the hub until something is typed, after the person's own", () => {
+    const mixed = { ...listing, projects: [project("open", 99, { named: false }), project("own", 1, { named: true })] };
+    const shown = hubCommands(mixed, { place: { page: "home" }, isAdmin: true }).filter((c) => c.group === "Projects");
+    expect(shown.map((c) => [c.id, !!c.isTypedOnly])).toEqual([["project:own", false], ["project:open", true]]);
+  });
+
   it("finds a project by its group, and offers the groups and the pages it is not on", () => {
     const all = hubCommands(listing, { place: { page: "home" }, isAdmin: true });
     expect(all.find((c) => c.id === "project:mid")?.keywords).toContain("Research");

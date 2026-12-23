@@ -307,7 +307,9 @@ def test_storage_respects_permissions_share_links_and_uri_visibility(tmp_path, m
             monkeypatch.setenv("EXUVIA_STORAGE_SHOW_URIS", "off")
             assert client.get("/p/p1/api/storage", headers=root).json()["remote"]["prefix_uri"] is None
             # Verify S3 response also respects URI visibility and never leaks credentials or signed URLs.
-            v_off = client.post("/p/p1/api/storage/verify", headers=root).json()
+            # (An admin verifies it with their admin access: on their own they may only view it.)
+            assert client.post("/p/p1/api/storage/verify", headers=root).status_code == 403
+            v_off = client.post("/p/p1/api/storage/verify", headers={**root, "X-Exuvia-Admin": "p1"}).json()
             raw = json.dumps(v_off)
             assert "secret" not in raw and "Signature=" not in raw
             assert all(it["uri"] is None for it in v_off["items"])
@@ -324,3 +326,58 @@ def test_a_folder_link_is_not_counted(tmp_path):
     (tmp_path / "p" / "kept.bin").write_bytes(b"x" * 10)
     link_folder(tmp_path / "p" / "leaks", tmp_path / "outside")
     assert storage._walk(tmp_path / "p")[:2] == (10, 1)
+
+
+def test_multi_output_parts_counted_in_local_storage(tmp_path):
+    """Multi-output parts under .exuvia/artifacts/<node>/parts/ are included in
+    local cache size, durable local size, and Parquet stats."""
+    proj = tmp_path / "multi"
+    proj.mkdir()
+    write(proj, "nodes/bundle.py", '''
+        import exuvia
+
+        @exuvia.node()
+        def bundle():
+            import pandas as pd
+            return {
+                "summary": {"ok": True, "n": 3},
+                "detail": pd.DataFrame({"k": ["a", "b", "c"], "v": [1, 2, 3]}),
+            }
+    ''')
+    with TestClient(create_app(proj)) as client:
+        assert client.post("/api/nodes/bundle/run", json={"wait": 60}).json()["ok"]
+        art_dir = proj / ".exuvia" / "artifacts" / "bundle"
+        manifest = next(art_dir.glob("*.manifest.json"))
+        part_files = list((art_dir / "parts").iterdir())
+        assert len(part_files) == 2
+        expected_bytes = manifest.stat().st_size + sum(p.stat().st_size for p in part_files)
+
+        st = client.get("/api/storage").json()
+        assert st["local_cache"]["files"] == 3
+        assert st["local_cache"]["bytes"] == expected_bytes
+        assert st["local_cache"]["pinned_files"] == 3
+        assert st["local_cache"]["pinned_bytes"] == expected_bytes
+        assert st["parquet"]["files"] == 1
+        assert st["parquet"]["rows"] == 3
+        node_row = next(n for n in st["nodes"] if n["name"] == "bundle")
+        assert node_row["local_files"] == 3
+        assert node_row["local_bytes"] == expected_bytes
+        assert node_row["durable_bytes"] == expected_bytes
+
+
+def test_single_project_app_closes_store_on_lifespan_exit():
+    """Single-project app lifespan must close the SQLite store on exit so
+    exuvia.db is not held open on Windows (#561)."""
+    import sqlite3
+    import tempfile
+
+    import pytest
+
+    with tempfile.TemporaryDirectory() as root:
+        app = create_app(root)
+        with TestClient(app) as client:
+            assert client.get("/api/project").status_code == 200
+        with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+            app.state.ws.store.db.query("select 1")
+
+

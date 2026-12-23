@@ -79,8 +79,7 @@ export default async function film(s, { stage }) {
   // ---- what Ben sees, and a request ---------------------------------------------
   await s.show(ben);
   await s.beat("benhome", async () => {
-    await s.said("Ana made Revenue");
-    await s.hover(row(ben, "Revenue"), 1);
+    await s.hover(row(ben, "Revenue"), 1, { on: "Ana made Revenue" });
     await s.said("Forecast");
     await s.move(640, 520);
   });
@@ -88,10 +87,8 @@ export default async function film(s, { stage }) {
     await s.click(row(ben, "Revenue").getByRole("link"));
     await node(ben, "by_region").waitFor();
     await s.click(node(ben, "by_region"), { dx: 0.3 });
-    await s.said("view only");
-    await s.hover(ben.getByText("View only.", { exact: false }).first(), 0.8);
-    await s.said("One click");
-    await s.click(button(ben, "Request edit access"));
+    await s.hover(ben.getByText("View only.", { exact: false }).first(), 0.8, { on: "view only" });
+    await s.click(button(ben, "Request edit access"), { on: "One click" });
     await s.wait(0.8);
   });
 
@@ -101,18 +98,14 @@ export default async function film(s, { stage }) {
   const share = ana.getByRole("dialog");
   await s.beat("anarequest", async () => {
     await s.hover(row(ana, "Revenue").getByText("1 request"), 0.8);
-    await s.said("Share dialog");
-    await s.click(row(ana, "Revenue").getByRole("button", { name: "Share" }));
+    await s.click(row(ana, "Revenue").getByRole("button", { name: "Share" }), { on: "Share dialog" });
     await share.getByRole("button", { name: "Approve" }).waitFor();
-    await s.said("add people");
-    await s.hover(share.getByPlaceholder("Name or email"), 0.8);
+    await s.hover(share.getByPlaceholder("Name or email"), 0.8, { on: "add people" });
   });
   await s.beat("approve", async () => {
     await s.click(share.getByRole("button", { name: "Approve" }));
-    await s.said("General access");
-    await s.hover(share.getByRole("heading", { name: "General access" }), 0.8);
-    await s.said("share link");
-    await s.hover(share.getByRole("button", { name: "Create link" }), 0.6);
+    await s.hover(share.getByRole("heading", { name: "General access" }), 0.8, { on: "General access" });
+    await s.hover(share.getByRole("button", { name: "Create link" }), 0.6, { on: "share link" });
     await s.click(share.getByRole("button", { name: "Done" }));
   });
 
@@ -134,8 +127,7 @@ export default async function film(s, { stage }) {
   const dialog = ana.getByRole("dialog");
   await s.beat("group", async () => {
     await s.hover(row(ana, "Forecast"), 0.8);
-    await s.said("That's what a group");
-    await s.hover(ana.getByRole("heading", { name: "Groups" }), 1);
+    await s.hover(ana.getByRole("heading", { name: "Groups" }), 1, { on: "That's what a group" });
   });
   await s.beat("groupmake", async () => {
     await s.click(button(ana, "New group"));
@@ -143,8 +135,7 @@ export default async function film(s, { stage }) {
     await s.type("Research");
     await s.click(dialog.getByRole("button", { name: "Create" }));
     await dialog.getByRole("radio", { name: /^People/ }).waitFor();
-    await s.said("adds Ben");
-    await s.click(dialog.getByRole("radio", { name: /^People/ }));
+    await s.click(dialog.getByRole("radio", { name: /^People/ }), { on: "adds Ben" });
     await s.click(dialog.getByPlaceholder("Name or email"));
     await s.type("ben", { cps: 10 });
     await s.click(ana.getByRole("option", { name: /ben@example.com/ }).first());
@@ -160,8 +151,7 @@ export default async function film(s, { stage }) {
     await s.click(dialog.getByLabel("Value", { exact: true }));
     await s.type("mdk_live_7f3a91c2e8", { cps: 14 });
     await s.click(dialog.getByRole("button", { name: "Add", exact: true }));
-    await s.said("The warning");
-    await s.hover(dialog.getByText(/Everyone who can edit a project in this group/), 1.2);
+    await s.hover(dialog.getByText(/Everyone who can edit a project in this group/), 1.2, { on: "The warning" });
   });
   await s.beat("groupadd", async () => {
     await s.click(dialog.getByRole("radio", { name: /^Projects/ }));
@@ -194,13 +184,11 @@ export default async function film(s, { stage }) {
   await s.beat("admin", async () => {
     await s.click(section("Users"));
     await s.wait(0.6);
-    await s.said("make someone else");
-    await s.hover(ana.getByRole("main").getByText("ben@example.com").first(), 1);
+    await s.hover(ana.getByRole("main").getByText("ben@example.com").first(), 1, { on: "make someone else" });
   });
   await s.beat("adminprojects", async () => {
     await s.click(section("Projects"));
-    await s.said("Storage");
-    await s.click(section("Storage"));
+    await s.click(section("Storage"), { on: "Storage" });
     await s.wait(0.8);
   });
   await s.beat("adminkeys", async () => {

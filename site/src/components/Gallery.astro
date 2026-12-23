@@ -1,0 +1,52 @@
+---
+import { gallery } from "../lib/examples";
+import { url } from "../lib/paths";
+import Preview from "./Preview.astro";
+import Facts from "./Facts.astro";
+interface Props { compact?: boolean; items?: typeof gallery }
+const { compact, items = gallery } = Astro.props;
+---
+<div class:list={["gallery", { compact, single: items.length === 1 }]}>
+  {items.slice(0, compact ? 4 : undefined).map(item => (
+    <article class="card" style={item.glow && `--app: ${item.glow}`}>
+      <a class="media" href={url(`/examples/${item.id}/`)} aria-label={item.title}>
+        <Preview item={item} />
+      </a>
+      <div class="body">
+        <span class="mono">{item.liveUrl ? "Live app · Runnable project" : item.preview ? "Build guide" : "Runnable project"}</span>
+        <h2><a href={url(`/examples/${item.id}/`)}>{item.title} →</a></h2>
+        <p>{item.summary}</p>
+        {!compact && item.live && <Facts facts={item.live.facts} />}
+        {item.liveUrl && <a class="live mono" href={url(item.liveUrl)}>Open live app →</a>}
+        {item.live && <a class="live mono" href={url(`${item.liveUrl}workbench/`)}>Look inside →</a>}
+      </div>
+    </article>
+  ))}
+</div>
+<style>
+  .gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4.5rem 2.4rem; padding-block: 3rem; }
+  .media, h2 a { text-decoration: none; }
+  /* A live app gives off its own light, more of it when it is pointed at. */
+  .media { position: relative; display: block; isolation: isolate; }
+  .media::before { content: ""; position: absolute; inset: -14% -12%; z-index: -1; background: radial-gradient(closest-side, rgb(var(--app, 111 155 255) / .42), transparent); opacity: .5; transition: opacity .3s; }
+  .card:not([style]) .media::before { opacity: 0; }
+  .card:hover .media::before { opacity: 1; }
+  .card:hover h2 a { color: var(--accent-hover); }
+  span { display: block; margin-block: 1.3rem .6rem; color: var(--accent-hover); font-size: 1rem; }
+  h2 { font-size: var(--step-2); }
+  p { color: var(--muted); margin-top: .7rem; max-width: 48ch; }
+  .live { display: inline-block; margin: 1rem 1.6rem 0 0; color: var(--accent-hover); font-size: 1rem; font-weight: 600; text-decoration: none; }
+  .live:hover { text-decoration: underline; }
+  @media (min-width: 681px) {
+    .single .card {
+      display: grid;
+      grid-column: 1 / -1;
+      grid-template-columns: 1.2fr 1fr;
+      gap: 3rem;
+      align-items: center;
+    }
+    .single .card h2 { font-size: var(--step-3); }
+    .single .card span { margin-top: 0; }
+  }
+  @media (max-width: 680px) { .gallery { grid-template-columns: minmax(0, 1fr); } }
+</style>

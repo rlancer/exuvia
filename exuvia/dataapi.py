@@ -75,18 +75,25 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import __version__, auth, hosting
 from .arrowstream import wants_arrow
+from .geojson import (
+    MEDIA_TYPE as GEOJSON_MEDIA_TYPE,
+    GeoJSONError,
+    GeoJSONStream,
+    is_geojson_object,
+    wants_geojson,
+)
 from fastapi.responses import FileResponse
 
 from .http_util import (
-    ARTIFACT_EXTENSIONS, ARTIFACT_KINDS, ARTIFACT_MEDIA_TYPES, FastJSON, arrow_response, need_partitioned,
-    partition_range, query_params, resolve_params,
+    ARTIFACT_EXTENSIONS, ARTIFACT_KINDS, ARTIFACT_MEDIA_TYPES, FastJSON, arrow_response, geojson_response,
+    need_partitioned, partition_range, query_params, resolve_params,
 )
-from .artifacts import artifact_store
 from .datakeys import MAX_PROJECTS, TURNED_AWAY, DataKey, DataKeyStore, clean_projects, looks_like_key
 from .sharing import at_least
 from .outputs import (
-    NoOutput, OutputsPool, is_s3_credential_error, json_limit, lock_outputs, no_table, output_parts,
-    outputs_connection, outputs_fingerprint, query_arrow, query_json, register_pool, s3_query_config, say_truncated,
+    NoOutput, OutputsPool, check_read_only_sql, json_limit, lock_outputs, no_table, output_parts,
+    outputs_connection, outputs_fingerprint, query_arrow, query_json, refresh_s3_credentials, register_pool,
+    s3_query_config, say_truncated, sql_needs_spatial,
 )
 from .workspace import Workspace
 
@@ -110,7 +117,7 @@ DATA_WORKERS = int(os.environ.get("EXUVIA_DATA_WORKERS") or max(16, 2 * (os.cpu_
 # asking the hub again; as long again it may answer with it while it fetches
 # a new one (stale-while-revalidate). 0: every use is checked first (no-cache).
 CACHE_SECONDS = float(os.environ.get("EXUVIA_DATA_CACHE_SECONDS") or 0)
-# An answer depends on the request's key and on Accept (JSON or Arrow).
+# An answer depends on the request's key and on Accept (JSON, Arrow, or GeoJSON).
 VARY = "Authorization, Accept"
 # Functions whose value changes between two runs of the same query over the
 # same data: a query using one has no ETag (and is never cached). False
@@ -143,9 +150,12 @@ class DataKeyPatch(BaseModel):
 
 class DataQueryReq(BaseModel):
     sql: str = Field(description='One SELECT (or EXPLAIN). Each project is a catalog: `"sales".orders`.')
-    limit: int | None = Field(None, ge=0, description="Rows to return. JSON: 500 unless given, 5000 at most. Arrow: every row unless given.")
+    limit: int | None = Field(None, ge=0, description="Rows to return. JSON: 500 unless given, 5000 at most. Arrow / GeoJSON: every row unless given.")
     projects: list[str] | None = Field(
         None, description="The projects to attach. Default: the key's projects whose id appears in `sql`."
+    )
+    geometry: str | None = Field(
+        None, description="Geometry column name for `Accept: application/geo+json` (auto-detected when omitted)."
     )
 
 
@@ -199,7 +209,7 @@ class DataProjects(BaseModel):
 
 class QueryAnswer(BaseModel):
     columns: list[Column]
-    rows: list[list[Any]] = Field(description="Values as JSON: decimals as numbers, dates and times as ISO 8601 text, NaN as null.")
+    rows: list[list[Any]] = Field(description="Values as JSON: decimals as fixed-point strings, dates and times as ISO 8601 text, GEOMETRY as GeoJSON objects, NaN as null.")
     projects: list[str] = Field(description="The projects that were attached.")
     truncated: bool = Field(description="Whether more rows follow than `rows` holds.")
     limit: int = Field(description="The rows the answer was cut to: `limit` as asked, 500 unless given, 5000 at most.")
@@ -227,7 +237,18 @@ class Problem(BaseModel):
     detail: str
 
 
-ARROW_DOC = {"application/vnd.apache.arrow.stream": {"schema": {"type": "string", "format": "binary"}}}
+STREAM_DOC = {
+    "application/vnd.apache.arrow.stream": {"schema": {"type": "string", "format": "binary"}},
+    "application/geo+json": {
+        "schema": {
+            "type": "object",
+            "properties": {
+                "type": {"type": "string", "enum": ["FeatureCollection"]},
+                "features": {"type": "array", "items": {"type": "object"}},
+            },
+        }
+    },
+}
 PROBLEMS: dict[int | str, dict[str, Any]] = {
     400: {"model": Problem, "description": "Bad SQL, a statement that isn't a SELECT, or bad parameters."},
     401: {"model": Problem, "description": "No data key, or an unknown or revoked one."},
@@ -243,10 +264,14 @@ account menu, **Data API keys**). Start with `GET /api/data/projects` to see the
 projects and their nodes, then read a node's output, or run one SQL `SELECT`
 across projects with `POST /api/data/query`: each project is a DuckDB catalog
 named after it (`"sales".orders`, `"sales".orders__runs`, `"sales".prices.close`).
+DuckDB spatial `ST_*` functions (`ST_Intersects`, `ST_MakeEnvelope`, `ST_SimplifyPreserveTopology`,
+`ST_Centroid`, `ST_Distance`, ...) run inside the read-only query sandbox.
 
-Every data route answers JSON, or an Arrow IPC stream (typed columns, every row)
-with `Accept: application/vnd.apache.arrow.stream`. The key never changes
-anything and never reads more than the person who made it can open."""
+Every data route answers JSON, an Arrow IPC stream (typed columns including
+GeoArrow `geoarrow.wkb`, every row) with `Accept: application/vnd.apache.arrow.stream`,
+or an RFC 7946 GeoJSON `FeatureCollection` with `Accept: application/geo+json`
+(auto-detecting `GEOMETRY`, GeoJSON text, or `lon`/`lat` columns). The key never
+changes anything and never reads more than the person who made it can open."""
 
 
 # A request's data key and the projects it may read now.
@@ -266,14 +291,11 @@ def check_select(cur: Any, sql: str) -> None:
     import duckdb
 
     try:
-        statements = cur.extract_statements(sql)
+        check_read_only_sql(cur, sql, allow_empty=False)
+    except duckdb.PermissionException as e:
+        raise ValueError(str(e).replace("queries are", "the data API is")) from e
     except duckdb.Error as e:
         raise ValueError(f"{type(e).__name__}: {e}") from e
-    if len(statements) != 1:
-        raise ValueError("send one SELECT statement per request")
-    kind = str(statements[0].type).rsplit(".", 1)[-1]
-    if kind not in ("SELECT", "EXPLAIN"):
-        raise ValueError(f"the data API is read-only: only SELECT runs here, not {kind}")
 
 
 def named_in(sql: str, projects: tuple[str, ...] | list[str]) -> list[str]:
@@ -328,30 +350,32 @@ class QueryConnections:
         return tuple(out)
 
     @staticmethod
-    def _pool_key(workspaces: dict[str, Workspace], direct: bool) -> tuple[Any, ...]:
-        return ("data", tuple(sorted(workspaces)), direct)
+    def _pool_key(workspaces: dict[str, Workspace], direct: bool, spatial: bool = False) -> tuple[Any, ...]:
+        return ("data", tuple(sorted(workspaces)), direct, spatial)
 
-    def cursor(self, workspaces: dict[str, Workspace]) -> Any:
+    def cursor(self, workspaces: dict[str, Workspace], *, spatial: bool = False) -> Any:
         """A cursor on a connection with each project's outputs in a catalog
         named after it. Blocking (a build may download outputs)."""
-        return self.open(workspaces)[0]
+        return self.open(workspaces, spatial=spatial)[0]
 
-    def kept(self, workspaces: dict[str, Workspace]) -> tuple[Any, str] | None:
+    def kept(self, workspaces: dict[str, Workspace], *, spatial: bool = False) -> tuple[Any, str] | None:
         """``open`` when the connection is kept and current; None when it
         would have to be built."""
         s3_cfg = s3_query_config()
         creds_fp = s3_cfg["fingerprint"] if s3_cfg is not None else None
         self._pool.ttl = CACHE_TTL
-        return self._pool.kept(self._pool_key(workspaces, s3_cfg is not None), self._stamp(workspaces), creds_fp)
+        return self._pool.kept(
+            self._pool_key(workspaces, s3_cfg is not None, spatial), self._stamp(workspaces), creds_fp
+        )
 
-    def open(self, workspaces: dict[str, Workspace]) -> tuple[Any, str]:
+    def open(self, workspaces: dict[str, Workspace], *, spatial: bool = False) -> tuple[Any, str]:
         """``cursor``, and a digest of what the connection reads: its views,
         each project's files named relative to the project (content-
         addressed), so the same data has the same digest in every process.
         Blocking."""
         s3_cfg = s3_query_config()
         creds_fp = s3_cfg["fingerprint"] if s3_cfg is not None else None
-        key = self._pool_key(workspaces, s3_cfg is not None)
+        key = self._pool_key(workspaces, s3_cfg is not None, spatial)
         stamp = self._stamp(workspaces)
         self._pool.ttl = CACHE_TTL
         return self._pool.open(
@@ -359,13 +383,14 @@ class QueryConnections:
             stamp=stamp,
             creds_fp=creds_fp,
             fingerprint_fn=lambda: self._fingerprint(workspaces),
-            build_fn=lambda: self._build(tuple(sorted(workspaces)), workspaces, s3_cfg),
+            build_fn=lambda: self._build(tuple(sorted(workspaces)), workspaces, s3_cfg, spatial=spatial),
             projects=frozenset(workspaces),
         )
 
     def invalidate(self, workspaces: dict[str, Workspace]) -> None:
         for direct in (False, True):
-            self._pool.invalidate(self._pool_key(workspaces, direct))
+            for spatial in (False, True):
+                self._pool.invalidate(self._pool_key(workspaces, direct, spatial))
 
     @staticmethod
     def _digest(statements: list[str], workspaces: dict[str, Workspace]) -> str:
@@ -375,9 +400,14 @@ class QueryConnections:
         return hashlib.blake2b(text.encode(), digest_size=16).hexdigest()
 
     def _build(
-        self, key: tuple[str, ...], workspaces: dict[str, Workspace], s3_cfg: dict[str, Any] | None
+        self,
+        key: tuple[str, ...],
+        workspaces: dict[str, Workspace],
+        s3_cfg: dict[str, Any] | None,
+        *,
+        spatial: bool = False,
     ) -> tuple[Any, str]:
-        con = outputs_connection(s3_cfg=s3_cfg)
+        con = outputs_connection(s3_cfg=s3_cfg, spatial=spatial)
         try:
             rec = Recorder(con)  # what the views are made of, for the digest
             files: list[str] = []
@@ -684,11 +714,6 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
     # reads every node's last run, so it is kept until the project changes
     # (or CACHE_TTL passes: a default parameter like "today" moves on its own).
     described: dict[str, tuple[tuple[int, int], float, list[dict[str, Any]]]] = {}
-    # project -> the lock held while its listing is built: requests that find
-    # it stale together wait for one describe() instead of each running their
-    # own (every listing expires CACHE_TTL after it was built, so 32 clients
-    # listing 40 projects ran up to 32 x 40 of them, each through the
-    # database connection, which a shared database has one of per process).
     describing: dict[str, threading.Lock] = {}
     describing_lock = threading.Lock()
 
@@ -867,6 +892,7 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
             ident = auth.Identity(
                 user=user.name if user else None, email=user.email if user else None, method="data_key",
                 uid=key.owner_id, role=user.role if user else None,
+                acting=(auth.EVERYWHERE,),  # an admin's key keeps reading the projects it was made for
             )
         out = []
         for p in key.projects:
@@ -888,6 +914,17 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
             except Exception as e:  # noqa: BLE001 - a count not written must not fail the request; it is kept for next time
                 print(f"exuvia: could not write data key usage: {e}", file=sys.stderr)
 
+    def key_identity(key: DataKey) -> auth.Identity | None:
+        if not key.owner_id:
+            return None
+        user = hub.users.get(key.owner_id) if hub.users is not None else None
+        if hub.users is not None and (user is None or user.disabled):
+            raise HTTPException(403, "the person who made this data key can no longer sign in: it reads nothing")
+        return auth.Identity(
+            user=user.name if user else None, email=user.email if user else None, method="data_key",
+            uid=key.owner_id, role=user.role if user else None, acting=(auth.EVERYWHERE,),
+        )
+
     async def key_projects(
         request: Request,
         creds: HTTPAuthorizationCredentials | None = Security(bearer),
@@ -905,7 +942,10 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
         # The request counts once it is answered: a failure in it (here or in the route) counts as an error.
         ok = False
         try:
-            yield key, await blocking(readable, key)
+            projects = await blocking(readable, key)
+            ident = await blocking(key_identity, key)
+            with auth.signed_in(ident):
+                yield key, projects
             ok = True
         finally:
             await count(key.id, query, ok)
@@ -959,23 +999,26 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
 
     @app.get(
         PREFIX + "projects/{project}/nodes/{node}",
-        responses={200: {"model": NodeOutput, "content": ARROW_DOC, "headers": cached_doc}, **NOT_MODIFIED, **PROBLEMS}, **route,
+        responses={200: {"model": NodeOutput, "content": STREAM_DOC, "headers": cached_doc}, **NOT_MODIFIED, **PROBLEMS}, **route,
     )
     async def data_node(
         project: str,
         node: str,
         request: Request,
-        limit: int | None = Query(None, ge=0, description="JSON: 200 rows unless given, 5000 at most. Arrow: every row unless given."),
+        limit: int | None = Query(None, ge=0, description="JSON: 200 rows unless given, 5000 at most. Arrow / GeoJSON: every row unless given."),
         offset: int = Query(0, ge=0, description="Rows to skip first."),
         params: str | None = Query(None, description="Run parameters as a JSON object; default: the project's defaults."),
         part: str | None = Query(None, description="One output of a node with several."),
         partitions: str | None = Query(None, description="For a partitioned node: `lo..hi` (either end optional) or one value."),
+        geometry: str | None = Query(None, description="Geometry column name for `Accept: application/geo+json` (auto-detected when omitted)."),
         if_none_match: str | None = INM,
         access: Access = Depends(key_projects),
     ) -> Any:
-        """A node's output: JSON rows, or with `Accept:
-        application/vnd.apache.arrow.stream` an Arrow stream of every row.
-        A JSON output is answered as JSON whatever `Accept` says."""
+        """A node's output: JSON rows, an Arrow stream with `Accept:
+        application/vnd.apache.arrow.stream`, or an RFC 7946 GeoJSON
+        FeatureCollection with `Accept: application/geo+json`. A JSON output is
+        answered as JSON (or `application/geo+json` when it is already a GeoJSON
+        object)."""
         projects = access[1]
         ws = await workspace(project, projects)
         if node not in ws.graph.nodes:
@@ -983,21 +1026,33 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
         resolved = resolve_params(ws, query_params(params))
         rng = partition_range(partitions)
         need_partitioned(ws, node, rng, None)
-        arrow = wants_arrow(request.headers.get("accept"))
+        accept = request.headers.get("accept")
+        fmt = "arrow" if wants_arrow(accept) else "geojson" if wants_geojson(accept) else "json"
 
         def read() -> Any:
             # The tag before the answer: a run finishing in between leaves a
             # newer answer under an older tag (asked again, it differs), never
             # an older answer under the newer tag.
-            tag = etag("node", project, node, output_run(project, ws, node, resolved), limit, offset, resolved, part, rng, arrow)
+            tag = etag("node", project, node, output_run(project, ws, node, resolved), limit, offset, resolved, part, rng, fmt, geometry)
             if matches(if_none_match, tag):
                 return not_modified(tag)
             give = slots.take(access[0].id)
             try:
-                if arrow:
-                    stream = ws.preview_arrow(node, limit=limit, offset=offset, params=resolved, part=part, partitions=rng)
+                if fmt in ("arrow", "geojson"):
+                    try:
+                        stream = ws.preview_arrow(node, limit=limit, offset=offset, params=resolved, part=part, partitions=rng)
+                    except PermissionError as e:
+                        raise HTTPException(403, str(e)) from e
                     if stream is not None:
-                        answer = arrow_response(Finally(stream, give), caching(tag))  # gives the slot back once read
+                        if fmt == "arrow":
+                            answer = arrow_response(Finally(stream, give), caching(tag))  # gives the slot back once read
+                            give = None
+                            return answer
+                        try:
+                            gstream = GeoJSONStream(stream, geometry_col=geometry)
+                        except GeoJSONError as e:
+                            raise HTTPException(e.status, str(e)) from e
+                        answer = geojson_response(Finally(gstream, give), caching(tag))
                         give = None
                         return answer
                 rows = json_limit(limit, 200)
@@ -1005,9 +1060,13 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
                     out = ws.preview(node, limit=rows, offset=offset, params=resolved, part=part, partitions=rng, raw=True)
                 except KeyError as e:
                     raise HTTPException(404, str(e.args[0])) from e
+                except PermissionError as e:
+                    raise HTTPException(403, str(e)) from e
                 if out.get("kind") is None:
                     # No output: not an empty table, which an app could not tell from one with no rows.
                     raise HTTPException(409, no_table(ws, node, resolved, catalog=project) or f"{node} has no output yet")
+                if fmt == "geojson" and out.get("kind") == "json" and is_geojson_object(out.get("value")):
+                    return FastJSON(out["value"], media_type=GEOJSON_MEDIA_TYPE, headers=caching(tag))
                 return FastJSON(say_truncated(out, limit, rows, offset, None), headers=caching(tag))
             finally:
                 if give is not None:
@@ -1050,7 +1109,10 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
             raise HTTPException(404, f"no node {node} in project {project}")
         artifact_id, _, ext = filename.rpartition(".")
         kind = ARTIFACT_KINDS.get(ext)
-        found = await blocking(ws.artifact_file, node, artifact_id) if kind and artifact_id else None
+        try:
+            found = await blocking(ws.artifact_file, node, artifact_id) if kind and artifact_id else None
+        except PermissionError as e:
+            raise HTTPException(403, str(e)) from e
         return artifact_answer(found, kind, f'"{artifact_id}"', if_none_match, f"{filename} of {node}")
 
     @app.get(part_path, responses=artifact_doc, tags=["data"], response_model=None)
@@ -1066,7 +1128,10 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
             raise HTTPException(404, f"no node {node} in project {project}")
         part, _, ext = filename.rpartition(".")
         kind = ARTIFACT_KINDS.get(ext)
-        found = await blocking(ws.artifact_file, node, artifact_id, part) if kind in ("table", "json") and part else None
+        try:
+            found = await blocking(ws.artifact_file, node, artifact_id, part) if kind in ("table", "json") and part else None
+        except PermissionError as e:
+            raise HTTPException(403, str(e)) from e
         return artifact_answer(found, kind, f'"{artifact_id}/{part}"', if_none_match, f"{artifact_id}/{filename} of {node}")
 
     # HEAD too (a client checking a file's size before ranged reads), left out of the spec.
@@ -1075,7 +1140,7 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
 
     async def answer_query(
         sql: str, limit: int | None, asked: list[str] | None, request: Request, access: Access,
-        if_none_match: str | None,
+        if_none_match: str | None, geometry: str | None = None,
     ) -> Any:
         projects = access[1]
         if asked is not None:
@@ -1086,9 +1151,11 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
         else:
             chosen = named_in(sql, projects)
         workspaces = {pid: (await hub.get(pid)).ws for pid in chosen}
-        arrow = wants_arrow(request.headers.get("accept"))
-        rows = limit if arrow else json_limit(limit, JSON_ROWS)
+        accept = request.headers.get("accept")
+        fmt = "arrow" if wants_arrow(accept) else "geojson" if wants_geojson(accept) else "json"
+        rows = limit if fmt in ("arrow", "geojson") else json_limit(limit, JSON_ROWS)
         cacheable = not volatile(sql)
+        spatial = sql_needs_spatial(sql)
 
         def explain(name: str) -> str | None:
             """Why the SQL's missing table ``name`` is a node with nothing to
@@ -1097,14 +1164,14 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
             return "; ".join(reasons) or None
 
         def tagged(digest: str) -> str | None:
-            return etag("query", digest, sql, rows, chosen, arrow) if cacheable else None
+            return etag("query", digest, sql, rows, chosen, fmt, geometry) if cacheable else None
 
         def execute() -> Any:
             import duckdb
 
             if if_none_match and cacheable:
                 # A 304 from a kept connection takes no slot: it costs next to nothing.
-                hit = connections.kept(workspaces)
+                hit = connections.kept(workspaces, spatial=spatial)
                 if hit is not None:
                     hit[0].close()
                     tag = tagged(hit[1])
@@ -1119,37 +1186,39 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
                     cur = None
                     timer = None
                     try:
-                        cur, digest = connections.open(workspaces)
+                        cur, digest = connections.open(workspaces, spatial=spatial)
                         tag = tagged(digest)
                         if matches(if_none_match, tag):
                             return not_modified(tag)  # type: ignore[arg-type]
                         read_only(cur)
                         check_select(cur, sql)
                         timer = deadline(cur, QUERY_TIMEOUT)
-                        if arrow:
+                        if fmt == "arrow":
                             stream = query_arrow(cur, sql, rows, explain=explain)  # closes the cursor when it has been read
                             streaming = True
                             return arrow_response(Finally(stream, give), caching(tag))  # gives the slot back once read
+                        if fmt == "geojson":
+                            stream = query_arrow(cur, sql, rows, explain=explain)
+                            gstream = GeoJSONStream(stream, geometry_col=geometry)
+                            streaming = True
+                            return geojson_response(Finally(gstream, give), caching(tag))
                         out = say_truncated(query_json(cur, sql, rows, raw=True, explain=explain), limit, rows, 0, None)
                         return FastJSON({**out, "projects": chosen}, headers=caching(tag))
                     except Exception as e:
-                        if not attempt and is_s3_credential_error(e):
+                        if not attempt and refresh_s3_credentials(e, s3_query_config()):
                             if timer is not None:
                                 timer.cancel()
                                 timer = None
                             if cur is not None:
                                 cur.close()
                                 cur = None
-                            s3_cfg = s3_query_config()
-                            s3_store = artifact_store()
-                            if s3_store is not None and s3_cfg is not None:
-                                used = (s3_cfg["key_id"], s3_cfg["secret"], s3_cfg.get("session_token"))
-                                s3_store.credentials.refresh(used)
                             connections.invalidate(workspaces)
                             continue
                         raise
             except HTTPException:
                 raise
+            except GeoJSONError as e:
+                raise HTTPException(e.status, str(e)) from e
             except NoOutput as e:
                 raise HTTPException(409, str(e)) from e
             except duckdb.InterruptException as e:
@@ -1161,7 +1230,7 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
                 raise HTTPException(400, str(e) if type(e) is ValueError else f"{type(e).__name__}: {e}") from e
             finally:
                 if timer is not None:
-                    timer.cancel()  # Arrow: the first rows are in; the client's reading paces the rest
+                    timer.cancel()  # Arrow / GeoJSON: the first rows are in; the client's reading paces the rest
                 if not streaming:
                     give()
                     if cur is not None:
@@ -1177,7 +1246,7 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
             """``execute``, through the result cache for a JSON answer: a
             hit takes no slot, and a miss that finds the same query running
             waits for it."""
-            if arrow or not cacheable or results.budget <= 0:
+            if fmt != "json" or not cacheable or results.budget <= 0:
                 return execute()
             key = (QueryConnections._stamp(workspaces), sql, rows, tuple(chosen))
             kept = results.get(key)
@@ -1200,7 +1269,7 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
 
         return await blocking(run)
 
-    query_doc = {200: {"model": QueryAnswer, "content": ARROW_DOC, "headers": cached_doc}, **PROBLEMS}
+    query_doc = {200: {"model": QueryAnswer, "content": STREAM_DOC, "headers": cached_doc}, **PROBLEMS}
 
     @app.post(PREFIX + "query", responses=query_doc, **route)
     async def data_query(body: DataQueryReq, request: Request, access: Access = Depends(key_projects)) -> Any:
@@ -1209,18 +1278,22 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
         output of a node with several, `"<project>".<node>__runs` for every
         parameter set it ran with. JSON: the first `limit` rows (500 unless
         given, 5000 at most). With `Accept:
-        application/vnd.apache.arrow.stream`: every row unless `limit`.
-        The answer's ETag is the one `GET /api/data/query` answers 304 to
-        (caches keep GET answers, not POST ones)."""
-        return await answer_query(body.sql, body.limit, body.projects, request, access, None)
+        application/vnd.apache.arrow.stream` or `Accept: application/geo+json`:
+        every row unless `limit`. DuckDB spatial `ST_*` functions run inside the
+        read-only sandbox. The answer's ETag is the one `GET /api/data/query`
+        answers 304 to (caches keep GET answers, not POST ones)."""
+        return await answer_query(body.sql, body.limit, body.projects, request, access, None, geometry=body.geometry)
 
     @app.get(PREFIX + "query", responses={**query_doc, **NOT_MODIFIED}, **route)
     async def data_query_get(
         request: Request,
         sql: str = Query(description='One SELECT (or EXPLAIN). Each project is a catalog: `"sales".orders`.'),
-        limit: int | None = Query(None, ge=0, description="Rows to return. JSON: 500 unless given, 5000 at most. Arrow: every row unless given."),
+        limit: int | None = Query(None, ge=0, description="Rows to return. JSON: 500 unless given, 5000 at most. Arrow / GeoJSON: every row unless given."),
         projects: list[str] | None = Query(
             None, description="The projects to attach (repeat it for several). Default: the key's projects whose id appears in `sql`."
+        ),
+        geometry: str | None = Query(
+            None, description="Geometry column name for `Accept: application/geo+json` (auto-detected when omitted)."
         ),
         if_none_match: str | None = INM,
         access: Access = Depends(key_projects),
@@ -1231,7 +1304,7 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
         limited in length (about 8 KB behind nginx) and the SQL lands in
         access logs: POST a query that is long or names what it shouldn't.
         A query using a function like `now()` or `random()` has no ETag."""
-        return await answer_query(sql, limit, projects, request, access, if_none_match)
+        return await answer_query(sql, limit, projects, request, access, if_none_match, geometry=geometry)
 
     spec_cache: dict[str, dict[str, Any]] = {}
 

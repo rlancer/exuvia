@@ -245,7 +245,7 @@ const MARKS_SQL = [
 const CODE_CRON = `@exuvia.node(schedule="0 17 * * 1-5")
 def prices(universe):
     ...`;
-const TITLE_WORDS = ["Notebooks ", "for ", "<em>the </em>", "<em>AI </em>", "<em>era.</em>"];
+const TITLE_WORDS = ["The ", "AI ", "data ", "app ", "<em>development </em>", "<em>platform.</em>"];
 $("#title-line").innerHTML = TITLE_WORDS.map((word) => `<span>${word}</span>`).join("");
 
 const ARTIFACTS = [
@@ -333,7 +333,7 @@ $("#api-cmd").innerHTML = API_LINES.map((line) => `<span class="line">${line}</s
 const MCP_TOOLS = "list_nodes read_node write_node run_node query_data write_view list_revisions restore_node request_packages docs".split(" ");
 $("#mcp-tools").innerHTML = MCP_TOOLS.map((tool) => `<span>${tool}</span>`).join("");
 const MCP_CMD = "uvx exuvia mcp --url http://127.0.0.1:7420";
-const wires = [198, 328, 458, 588].map((y) => {
+const wires = [154, 260, 366, 472, 578].map((y) => {
   const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
   path.setAttribute("d", `M550 ${y}C680 ${y} 660 360 780 360`);
   path.setAttribute("pathLength", "1");
@@ -371,7 +371,7 @@ const SCENES = {
     $("#title-line").childNodes.forEach((word, i) => show(word, prog(lt, 1.0 + i * 0.13, 1.5 + i * 0.13, out), 18));
     // The two halves, as the narration names them.
     const [graph, rule, views] = $("#title-split").children;
-    const [at, viewsAt] = [said("title", "a graph"), said("title", "and views")];
+    const [at, viewsAt] = [said("title", "one graph"), said("title", "and views")];
     show(graph, prog(lt, at, at + 0.6, out));
     rule.style.opacity = prog(lt, at + 0.2, at + 0.8);
     show(views, prog(lt, viewsAt, viewsAt + 0.6, out));
@@ -427,7 +427,7 @@ const SCENES = {
       [cut, 0.6, 0.36, 1.62],
     ]);
     const ring = $("#run-ring");
-    ring.style.left = "68.3%";
+    ring.style.left = "66.0%";
     ring.style.top = "12.3%";
     const click = (lt - 0.15 * d) / 0.8;
     ring.style.opacity = click > 0 && click < 1 ? 1 - click : 0;
@@ -521,7 +521,7 @@ const SCENES = {
     ]);
     $("#notebook-after").style.opacity = prog(lt, swap - 0.2, swap + 0.25, linear);
     const ring = $("#notebook-ring");
-    ring.style.cssText = "left:12.2%;top:5.4%;width:12.6%;height:3.6%";
+    ring.style.cssText = "left:28.0%;top:5.5%;width:11.6%;height:3.4%";
     ring.style.opacity = prog(lt, 0.12 * d, 0.2 * d) * (1 - prog(lt, swap + 0.6, swap + 1.1));
   },
 
@@ -547,17 +547,17 @@ const SCENES = {
     const k = prog(lt, 0.08 * a, 0.3 * a, linear);
     $("#agent-typed").innerHTML = escape(PROMPT.slice(0, Math.floor(PROMPT.length * k))) + (k < 1 ? '<span class="caret"></span>' : "");
     $("#agent-tools").childNodes.forEach((chip, i) => show(chip, prog(lt, (0.33 + i * 0.045) * a, (0.33 + i * 0.045) * a + 0.4, out)));
-    // The drawdown node the agent made, on the canvas (agent.png: x 223-504, y 845-946 of 2880x1800).
+    // The drawdown node the agent made, on the canvas (agent.png).
     const ring = $("#agent-ring");
-    ring.style.cssText = "left:7.3%;top:46.3%;width:10.6%;height:6.9%";
+    ring.style.cssText = "left:3.4%;top:45.2%;width:9.7%;height:6.4%";
     ring.style.opacity = prog(lt, 0.64 * a, 0.7 * a) * (0.65 + 0.35 * Math.sin((lt - 0.64 * a) * 5));
 
     const u = lt - cut;
-    const at = ["built-in", "Claude Code", "Cursor", "Codex"].map((name) => said("agent", name) - cut - 0.15);
+    const at = ["built-in", "Claude Code", "Antigravity", "Cursor", "Codex"].map((name) => said("agent", name) - cut - 0.15);
     [...$("#mcp-clients").children].forEach((pill, i) => show(pill, prog(u, at[i], at[i] + 0.45, out)));
     wires.forEach((wire, i) => (wire.style.strokeDashoffset = 1 - prog(u, at[i] + 0.25, at[i] + 0.85)));
     show($("#mcp-server"), prog(u, 0.1, 0.7, out));
-    const tools = at[2] + 0.3;
+    const tools = at[3] + 0.3;
     trunk.style.strokeDashoffset = 1 - prog(u, tools, tools + 0.6);
     $("#mcp-tools").childNodes.forEach((tool, i) => show(tool, prog(u, tools + 0.3 + i * 0.1, tools + 0.65 + i * 0.1, out), 12));
     show($("#mcp-term"), prog(u, at[1], at[1] + 0.5, out));
@@ -624,7 +624,7 @@ const SCENES = {
     const hub = prog(lt, hubAt, hubAt + 0.8, out);
     // The terminal steps aside for the hub, which needs the height of the stage.
     show($("#scale-term"), prog(lt, 0, 0.6, out) * (1 - prog(lt, hubAt - 0.1, hubAt + 0.4)));
-    const lines = ["uvx exuvia init my-research", "uvx exuvia serve my-research"];
+    const lines = ["uvx exuvia init my-app", "uvx exuvia serve my-app"];
     const [one, two] = [prog(lt, 0.1 * hubAt, 0.45 * hubAt, linear), prog(lt, 0.5 * hubAt, 0.85 * hubAt, linear)];
     const caret = '<span class="caret"></span>';
     let html = `<span class="dollar">$</span> ${lines[0].slice(0, Math.floor(lines[0].length * one))}${one < 1 ? caret : ""}`;

@@ -19,7 +19,7 @@ def nums():
     return {"n": 1}
 '''
 ALICE = {"X-Forwarded-User": "alice", "X-Forwarded-Email": "alice@example.com"}
-NO_HOST = {"home": None, "actions": [], "project_ids": "chosen"}  # no app hosts it (test_hosting.py)
+NO_HOST = {"home": None, "actions": [], "account_links": [], "project_ids": "chosen"}  # no app hosts it (test_hosting.py)
 
 
 @pytest.fixture
@@ -149,7 +149,10 @@ def test_the_api_token_still_lets_agents_in(headers_mode, tmp_path, monkeypatch)
         assert client.get("/api/project").status_code == 401
         bearer = {"Authorization": "Bearer s3cret"}
         assert client.get("/api/project", headers=bearer).status_code == 200
-        assert client.get("/api/me", headers=bearer).json() == {"auth": "headers", "user": None, "tokens": True, "mirrors": False, "host": NO_HOST}
+        assert client.get("/api/me", headers=bearer).json() == {
+            "auth": "headers", "user": None, "tokens": True, "mirrors": False,
+            "host": NO_HOST, "run_identity": {"enabled": False},
+        }
         assert client.get("/api/project", headers={"Authorization": "Bearer wrong"}).status_code == 401
         assert client.get("/api/project", headers=ALICE).status_code == 200
         # The token's browser sign-in still works, for someone outside the proxy.
@@ -199,7 +202,7 @@ def test_a_render_pass_lets_the_browser_read_a_view_and_nothing_else(headers_mod
         # What the page of the view as an app loads to draw it.
         assert client.get("/?app=board", headers=given).text.endswith("<title>workbench</title>")
         assert client.get("/assets/index.js", headers=given).text == "ui()"
-        for path in ("/api/project", "/api/views/board", "/api/views/board/packages", "/api/views/board/data/nums"):
+        for path in ("/api/project", "/api/views/board", "/api/views/board/bundle", "/api/views/board/packages", "/api/views/board/data/nums"):
             assert client.get(path, headers=given).status_code == 200, path
         r = client.post("/api/views/board/query", json={"sql": "select n from nums"}, headers=given)
         assert r.status_code == 200 and r.json()["rows"] == [[1]]
@@ -308,7 +311,7 @@ def test_with_an_api_token_the_browser_gets_a_pass_not_the_token(mode, headers_m
 
         # The view's page and what it reads.
         assert client.get("/?app=board", headers=given).text.endswith("<title>workbench</title>")
-        for path in ("/api/project", "/api/views/board", "/api/views/board/packages", "/api/views/board/data/nums"):
+        for path in ("/api/project", "/api/views/board", "/api/views/board/bundle", "/api/views/board/packages", "/api/views/board/data/nums"):
             assert client.get(path, headers=given).status_code == 200, path
         r = client.post("/api/views/board/query", json={"sql": "select n from nums"}, headers=given)
         assert r.status_code == 200 and r.json()["rows"] == [[1]]
@@ -430,7 +433,10 @@ def test_me_without_auth(tmp_path, monkeypatch):
     for name in ("EXUVIA_AUTH", "EXUVIA_API_TOKEN"):
         monkeypatch.delenv(name, raising=False)
     with TestClient(create_app(tmp_path / "p")) as client:
-        assert client.get("/api/me", headers=ALICE).json() == {"auth": "none", "user": None, "tokens": False, "mirrors": False, "host": NO_HOST}  # headers not trusted
+        assert client.get("/api/me", headers=ALICE).json() == {
+            "auth": "none", "user": None, "tokens": False, "mirrors": False,
+            "host": NO_HOST, "run_identity": {"enabled": False},
+        }  # headers not trusted
 
 
 def test_hub_with_header_auth(headers_mode, tmp_path, monkeypatch):
@@ -545,3 +551,37 @@ def test_rejected_bearer_401_with_api_token_mode(tmp_path, monkeypatch):
         assert "Authorization: Bearer" in detail and "rejected" in detail
         assert bad_exv not in detail
 
+
+
+def test_empty_or_unexpanded_bearer_says_no_token_was_sent(headers_mode, tmp_path, monkeypatch):
+    """A client whose config fills the token from an unset environment variable
+    (e.g. a committed .mcp.json with ``Bearer ${EXUVIA_API_TOKEN:-}``) sends an
+    empty or literal ``${...}`` Bearer: the 401 says no token was sent, rather
+    than that a wrong one was."""
+    monkeypatch.setenv("EXUVIA_PUBLIC_URL", "https://exuvia.dunderquest.com")
+    with TestClient(create_hub_app(tmp_path / "hub")) as hub:
+        for sent, var in (("", "EXUVIA_API_TOKEN"), ("${EXUVIA_API_TOKEN:-}", "EXUVIA_API_TOKEN"),
+                          ("${MY_TOKEN}", "MY_TOKEN"), ("$OTHER_TOKEN", "OTHER_TOKEN")):
+            for path in ("/api/projects", "/mcp", "/p/wf/mcp"):
+                r = hub.get(path, headers={"Authorization": f"Bearer {sent}"})
+                assert r.status_code == 401, (sent, path)
+                detail = r.json()["detail"]
+                assert detail.startswith("No token was sent (Authorization: Bearer was "), detail
+                assert f"Is {var} set in this environment?" in detail
+                assert "non-exv_" not in detail and "not signed in" not in detail
+
+
+def test_empty_bearer_with_api_token_mode(tmp_path, monkeypatch):
+    for name in ("EXUVIA_AUTH", "EXUVIA_PUBLIC_URL", "EXUVIA_DB"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("EXUVIA_API_TOKEN", "real-hub-secret")
+    with TestClient(create_app(tmp_path / "p")) as client:
+        r = client.get("/api/project", headers={"Authorization": "Bearer "})
+        assert r.status_code == 401
+        assert r.json()["detail"].startswith("No token was sent (Authorization: Bearer was empty).")
+        r = client.get("/api/project", headers={"Authorization": "Bearer ${EXUVIA_API_TOKEN:-}"})
+        assert r.status_code == 401
+        assert "unexpanded $EXUVIA_API_TOKEN" in r.json()["detail"]
+        # The right token still gets in.
+        assert client.get("/api/project", headers={"Authorization": "Bearer real-hub-secret"}).status_code == 200
+        assert "it must hold the server's API token." in r.json()["detail"]

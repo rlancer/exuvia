@@ -1,0 +1,229 @@
+---
+import Explore from "../layouts/Explore.astro";
+import Workflows from "../components/Workflows.astro";
+import Evolution from "../components/Evolution.astro";
+import Compare from "../components/Compare.astro";
+import { url } from "../lib/paths";
+// Five comparisons consolidated into one tabbed matrix so the page stays crisp
+// without losing technical depth.
+const comparisons = [
+  {
+    id: "services",
+    label: "A service per app",
+    aria: "exuvia beside running each app as a service of its own",
+    columns: ["A service per app", "exuvia"],
+    rows: [
+      ["Opening it", "Loads its data, or keeps a copy of it in memory", "Asks for the rows it shows, from data prepared ahead of time"],
+      ["The data", "One copy in the memory of every app", "Parquet on disk or in your bucket, read by one hub"],
+      ["Running it", "A Docker image and a running process per app", "One hub; a view has no build step and no backend"],
+      ["Fresh data", "A cron job per app, or a restart", "A schedule per node; what depends on it can run again by itself"],
+      ["Who can open it", "Written into each app", "One sign-in, owner, editor and viewer roles, groups, and links that expire"],
+      ["The code", "A repository per app, and git for everyone who writes one", "Every save kept with its author, a diff and restore, and copied to git if you want it there"],
+    ],
+  },
+  {
+    id: "ai-tools",
+    label: "AI chat & coding agents",
+    aria: "exuvia beside AI chat and standalone coding agents",
+    columns: ["AI chat with connectors", "A coding agent on its own", "exuvia"],
+    rows: [
+      [
+        "How it is built",
+        "Tool calls inside one conversation",
+        "A new repo written from scratch",
+        "Python, SQL and React files in one project graph",
+      ],
+      [
+        "Running it again",
+        "Ask again and get a different answer",
+        "Wire up cron, retries and script order yourself",
+        "Run any node live, by hand or on a schedule; dependencies run first",
+      ],
+      [
+        "Last week's numbers",
+        "Buried in a chat transcript",
+        "Overwritten unless you built storage for them",
+        "Kept as Parquet per run date, queryable across every run",
+      ],
+      [
+        "The app",
+        "A reply in a chat thread",
+        "A separate backend, auth layer and front end per tool",
+        "React views served as standalone apps with no backend to write",
+      ],
+      [
+        "Shipping to a team",
+        "Paste screenshots or chat links",
+        "Host, secure and maintain one more service per app",
+        "Built-in OIDC sign-in, sharing, app hostnames, email briefings and a Data API",
+      ],
+      [
+        "What you are left with",
+        "A conversation",
+        "A growing pile of one-off apps",
+        "Plain files on one self-hosted platform, with every version kept",
+      ],
+    ],
+  },
+  {
+    id: "notebooks",
+    label: "Notebooks & orchestrators",
+    aria: "exuvia beside notebooks and orchestrators",
+    columns: ["Notebooks", "Orchestrators", "exuvia"],
+    rows: [
+      ["Unit of work", "A cell", "A task or an asset", "A node file and a React view"],
+      ["Dependencies", "Hidden state, or reactive cells", "Declared in code", "Function parameters and SQL table names"],
+      ["Scheduling", "None", "The whole DAG, or asset jobs", "Per node, by cron or live when a view opens"],
+      ["Iteration loop", "Fast", "Slow: deploy first", "Fast: edit, run, inspect data and UI"],
+      ["Reading it", "Top to bottom", "A DAG diagram and a run log", "A canvas, or the same graph as a notebook"],
+      [
+        "Outputs",
+        "In memory, gone on kernel restart",
+        "Whatever each task writes, wherever it writes it",
+        "Parquet for every run, in your bucket, queryable with SQL",
+      ],
+      [
+        "Apps and UI",
+        "Widgets and HTML built from Python",
+        "None: build a separate web app",
+        "Views: TypeScript, React and CSS served as standalone apps",
+      ],
+      [
+        "Telling people",
+        "Export and send it yourself",
+        "An email when a task fails",
+        "Email reports with charts and view pictures, a timeline, and a Data API",
+      ],
+      ["On disk", "Notebook JSON", "A Python package", "Plain Python, SQL and React files"],
+    ],
+  },
+  {
+    id: "lake",
+    label: "DIY data lake",
+    aria: "exuvia beside a data lake you assemble",
+    columns: ["A lake you assemble", "exuvia"],
+    rows: [
+      ["Getting data in", "Ingestion jobs to write, schedule and watch", "A node returns rows, and its schedule runs it"],
+      ["File layout", "Partitions, file sizes and compaction jobs to tune", "A partition column, compacted as it grows"],
+      ["Duplicates", "Found later, in a total that came out double", "A key, checked across history before anything is stored"],
+      ["Last month's numbers", "Snapshots until a retention job removes them", "Every run's Parquet output, kept by content hash"],
+      ["Which code made a table", "A lineage tool wired up after the fact", "Recorded on every run with the exact inputs it read"],
+      [
+        "Querying & publishing",
+        "A catalog and query engine to operate",
+        "DuckDB over every output, a cross-project Data API, or publish to Iceberg and Postgres",
+      ],
+    ],
+  },
+  {
+    id: "git",
+    label: "Git-only analysis",
+    aria: "Keeping analysis code in git beside exuvia's history",
+    columns: ["Analysis code in git", "exuvia"],
+    rows: [
+      ["Saving a version", "A commit, when someone remembers to make one", "Every save by anyone or any agent, kept as it happens"],
+      ["The data it produced", "Left out of the repo, or overwritten in a bucket", "Kept for every run, linked to the code that made it"],
+      ["Which code made this number", "Line up timestamps with commits and guess", "Recorded on the run with the upstream hashes it read"],
+      ["Edits by an AI agent", "Mixed into your working tree", "Attributed to the agent and restorable in one click"],
+      ["Backups & branches", "Manual pushes and merges", "Automatic hub git backups and mirrors when you want git too"],
+    ],
+  },
+];
+
+---
+<Explore figure="molt" title="How exuvia compares" section="Resources"
+  description="Compare how an analysis becomes a scheduled app, where its data lives and what you can recover when something changes.">
+  <div class="wrap">
+      <div class="compare-tabs" data-tabs>
+        <div class="tablist" role="tablist" aria-label="Compare exuvia against">
+          {
+            comparisons.map((c, i) => (
+              <button
+                type="button"
+                role="tab"
+                id={`cmp-tab-${c.id}`}
+                aria-controls={`cmp-panel-${c.id}`}
+                aria-selected={i === 0 ? "true" : "false"}
+                tabindex={i === 0 ? 0 : -1}
+              >
+                {c.label}
+              </button>
+            ))
+          }
+        </div>
+        {
+          comparisons.map((c, i) => (
+            <div role="tabpanel" id={`cmp-panel-${c.id}`} aria-labelledby={`cmp-tab-${c.id}`} hidden={i !== 0}>
+              <Compare label={c.aria} columns={c.columns} rows={c.rows} />
+            </div>
+          ))
+        }
+      </div>
+  </div>
+  <section class="between open" id="ai">
+    <div class="wrap">
+      <header>
+        <h2>One platform instead of a dozen one-off data apps</h2>
+        <p>
+          Teams building data tools with AI usually land in one of two traps: chat answers that disappear tomorrow, or
+          a growing pile of separate full-stack apps to host, auth and maintain. exuvia gives you and your agents one
+          platform to build on instead.
+        </p>
+      </header>
+      <Workflows />
+      <p class="keep">
+        Bring the coding agent you already use. exuvia exposes its full toolset as an{" "}
+        <a href={url("/docs/mcp/")}>MCP server</a>, so Claude Code, Cursor or Codex builds data apps in the graph
+        instead of wiring up backends from scratch.
+      </p>
+    </div>
+  </section>
+
+  <Evolution />
+</Explore>
+<style>
+  section > .wrap > header {
+    max-width: 46rem;
+  }
+  h2 {
+    font-size: var(--step-3);
+  }
+  section > .wrap > header p {
+    max-width: 44rem;
+    margin-top: 1.1rem;
+    font-size: var(--step-1);
+    line-height: 1.4;
+  }
+
+  /* ---- comparison --------------------------------------------------------- */
+  .between {
+    padding: clamp(4rem, 8vw, 6.5rem) 0;
+    border-top: var(--border);
+    background: var(--band);
+  }
+  .between.open {
+    background: transparent;
+  }
+  .between header p {
+    color: var(--muted);
+  }
+  .keep {
+    max-width: 46rem;
+    margin-top: 1.75rem;
+    color: var(--muted);
+  }
+  .keep a {
+    text-decoration-color: var(--accent);
+    text-decoration-thickness: 2px;
+  }
+  .compare-tabs {
+    margin-top: 2rem;
+  }
+  .compare-tabs [role="tabpanel"][hidden] {
+    display: none;
+  }
+  .compare-tabs :global(.table-scroll) {
+    margin-top: 1.5rem;
+  }
+  .compare-tabs { margin-block: 3rem; }
+</style>

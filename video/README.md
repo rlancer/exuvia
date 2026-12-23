@@ -19,8 +19,8 @@ captions are drawn by the page in the site's colours and typefaces.
 
 The sound comes from ElevenLabs (`tools/audio.py`): the narration from its
 text to speech (the Matilda voice, `eleven_v4`), one file per segment of
-`script.json`, and the music from its music endpoint, with Google's Lyria
-through OpenRouter as the fallback if the account has no music. Each scene
+`script.json`, and the music from its music endpoint, or from Google's Lyria
+through OpenRouter when `audio.py music --lyria` asks for it. Each scene
 lasts as long as its line takes to say, so the narration is generated first
 and the picture follows it. `said(id, phrase)` in `main.js` puts a moment of
 a scene on a word of its line.
@@ -29,10 +29,10 @@ a scene on a word of its line.
 
 Needs ffmpeg on the PATH and Chrome or Edge (or `CHROME_PATH` naming a
 Chromium). The sound needs network access to `api.elevenlabs.io` (and
-`openrouter.ai` for the fallback) through a proxy that adds the API keys:
+`openrouter.ai` for `--lyria`) through a proxy that adds the API keys:
 `audio.py` sends a placeholder for it to replace. Without that proxy, put
 the keys in the environment (`ELEVENLABS_API_KEY`, and `OPENROUTER_API_KEY`
-for the fallback) and `audio.py` sends those. The narration is billed by
+for `--lyria`) and `audio.py` sends those. The narration is billed by
 the character, about 1,600 for the whole script.
 
 ```bash
@@ -49,8 +49,9 @@ node tools/render.mjs --fps 60           # out/exuvia-overview.mp4
 - `node tools/render.mjs --stills 3,17.5,60` writes single frames to
   `out/stills/`, and `--stills scenes` two per scene.
 - `python tools/audio.py` only voices the segments that have no file yet or
-  whose text changed since theirs was made (`audio/voices.json` keeps the
-  text each was made from), so editing one line pays for one line.
+  whose text or voice changed since theirs was made (`audio/voices.json` keeps
+  what each was made from), so editing one line pays for one line. No mix is
+  made from lines that no longer match the script.
   `voice nodes run` voices those segments again whatever they say; `music`
   makes new music; `mix` only mixes. Render again afterwards: the scene
   lengths follow `audio/timings.json`.
@@ -94,16 +95,18 @@ shot from `video/shots/`, and the site's is used for it.
 | `audio/voices.json` | the text each narration file was made from. Not in git, like the audio |
 | `assets/` | the mark, the lobster and its shell, exported from `site/src/lib/brand.ts` and `polysvg.ts`; `sea.jpg`, the backdrop, generated with `tools/gen_image.py` from the site's home card |
 | `audio/timings.json` | the length of each narration segment as last generated. The audio itself is not in git |
-| `tools/` | `audio.py`, `render.mjs`, `gen_image.py` |
+| `tools/` | `audio.py`, `render.mjs`, `gen_image.py`; `container.mjs`, which runs a command in the container `Containerfile` makes ([Recording in a container](#recording-in-a-container)) |
 | `shots/` | the product shots at 3x, for a 4K render; not in git |
 | `out/` | what the tools write; not in git |
 
 ### Uploading
 
-Upload `out/exuvia-overview.mp4` and add `out/exuvia-overview.srt` as its
-English captions; for 4K, `out/exuvia-overview_4k.mp4` and
-`out/exuvia-overview_4k.srt`. A render at a scale other than 1 or 2 is named
-for its height (`--scale 3` writes `_3240p`).
+Upload from the repo root with `uv run scripts/youtube_upload.py exuvia-overview`
+(see `video/AGENTS.md` for first-time `--auth` setup and options). It picks
+`out/exuvia-overview_4k.mp4` (or `~/Videos/exuvia-overview_4k.mp4`), its
+`.srt` English captions, and `site/src/assets/videos/exuvia-overview.jpg`
+as the thumbnail. A render at a scale other than 1 or 2 is named for its
+height (`--scale 3` writes `_3240p`).
 
 ## Help videos
 
@@ -129,9 +132,12 @@ actions while it is said, and ends when both the line (and its pause) and
 the actions are done. A run or the agent may take longer than the line; the
 picture goes on and the next line waits for it. The moment each beat started
 is written to `out/help/<name>/timeline.json`, and `tools/audio.py` lays each
-voice file there, so the sound follows the picture. `said(phrase)` waits for
-a word of the current line (estimated from where it sits in the text), and
-`fast(4, fn)` plays a long wait four times faster, with a badge saying so.
+voice file there, so the sound follows the picture. `said(phrase, { lead })`
+waits for a word of the current line (estimated from where it sits in the text,
+optionally `lead` seconds ahead), pointer actions (`click`, `hover`, `point`,
+`move`) accept `{ on: phrase }` to glide ahead so the click lands right on the
+spoken word, and `fast(4, fn)` plays a long wait four times faster, with a
+badge saying so.
 
 Everything on screen is real. Commands run in bash with a fresh home folder
 (`/tmp/exuvia-<name>`, so the paths exuvia prints stay short) and uv's own
@@ -196,7 +202,8 @@ A video of a change that isn't released yet runs the checkout instead of
 `EXUVIA` (`EXUVIA="uv run --project /path/to/exuvia exuvia"`, after `mise
 run ui-build` there). Those three start exuvia off camera and show no
 terminal, so they also record on Windows; the terminal is bash in a
-pseudo-terminal, which Windows doesn't have.
+pseudo-terminal, which Windows doesn't have (see
+[Recording in a container](#recording-in-a-container)).
 
 Two people signed in at once each get a browser window of their own:
 `studio.window({ label })` is a context with its own cookies, its pages
@@ -210,8 +217,95 @@ which start from the hub `deploy-hub` ends with, `deploy-hub/hub.mjs`)
 run `deploy/compose.yaml` for real, so they need a running Docker daemon
 with Compose, and the network to pull the published images.
 
+### A film of a view: `climate-warming`
+
+`help/climate-warming` is not a recording. It is a film like the overview, a
+page that is a pure function of time, and its globe is the demo's own:
+`film/film.ts` imports the engine, shaders, colours and data code of
+`examples/climate_warming/views/living_planet` and moves the camera itself,
+so a change to the view is in the next render. Around the globe it shows real
+footage, which `capture.mjs` takes: the workbench running the graph, and the
+published page's controls and explore mode, filmed on a clock it steps frame
+by frame, so a machine without a graphics card films it smoothly too.
+
+```bash
+# in the repo root: a clean copy of the project, served, for its first run
+cp -r examples/climate_warming /tmp/climate && uv run exuvia serve /tmp/climate --port 7431
+# in video/, while it is served
+node help/climate-warming/capture.mjs run http://127.0.0.1:7431
+# then its published page, from the repo root, and from video/ the rest of the footage (about five minutes)
+uv run exuvia publish-view /tmp/climate living_planet --chrome none --no-precompress --out /tmp/climate-page
+node help/climate-warming/capture.mjs page /tmp/climate-page
+
+python tools/audio.py --script help/climate-warming/script.json   # narration, music and mix, as for the overview
+node tools/render.mjs --film climate-warming --stills scenes      # out/help/stills/
+node tools/render.mjs --film climate-warming --scale 2 --workers 4   # out/help/climate-warming_4k.mp4, .srt and -chapters.txt
+```
+
+A script's `voice_id` picks its narrator (Matilda without one; this film has
+George). A script in `help/` with a `lead` is a film: `audio.py` lays its lines end
+to end, and its `music` is the prompt for its own score. `--poster` also
+writes the video's poster for the site.
+
+With `one_take` the whole narration is read in one request and cut apart at the
+silences between the lines, so the voice doesn't shift from line to line;
+changing one line voices them all again. `music_at` is when the music starts, in
+seconds. The published film keeps the picture that `audio/timings.json` was
+written for: its later narration was laid at the same starts with `--timeline`,
+so making the narration again moves the scenes by a few tenths of a second.
+
+The film also has a silent loop, for wherever a moving picture of the globe is
+wanted. Its last second fades into its first:
+
+```bash
+node tools/render.mjs --film climate-warming --clip loop
+ffmpeg -i out/help/climate-warming-loop.mp4 -filter_complex \
+  "[0]split[a][b];[a]trim=1:15,setpts=PTS-STARTPTS[a];[b]trim=0:1,setpts=PTS-STARTPTS[b];[a][b]xfade=duration=1:offset=13,scale=1600:900" \
+  -an -c:v libx264 -preset veryslow -crf 27 -pix_fmt yuv420p -movflags +faststart out/help/climate-warming-seamless.mp4
+```
+
+### Which machine records which
+
+| Videos | Need | Windows | Linux, macOS | The container |
+|---|---|---|---|---|
+| `project-docs`, `timeline`, `fork` | Chrome | yes | yes | yes, with `uvx exuvia` (the checkout isn't in it) |
+| `getting-started`, `exploring-data`, `history`, `schedules`, `views` | a terminal | no | yes | yes |
+| `own-agent` | a terminal, and `claude` signed in | no | yes | yes, after `claude /login` in it once |
+| `deploy-hub`, `team`, `data-api` | Docker with Compose | no | yes | no: it has no Docker |
+
+### Recording in a container
+
+On Windows, the videos that film a terminal record in a Linux container:
+`Containerfile` here is Debian with Node, Chromium (as `CHROME_PATH`),
+ffmpeg, Python, uv, bun and Claude Code, and the Noto fonts the terminal
+needs (without Noto Sans Symbols 2, Claude Code's `⏵⏵` status line is
+boxes on camera). `tools/container.mjs` builds the image the first time it
+is used and runs a command in it, with this folder mounted at `/video`, so a
+take's files land in `out/` here as they would on Linux. It takes Podman,
+or Docker where there is no Podman (`CONTAINER_ENGINE` names either), and
+the machine's Node or Bun:
+
+```bash
+cd video
+node tools/container.mjs claude /login                         # once: the sign-in own-agent's `claude` uses
+node tools/container.mjs node help/tools/record.mjs own-agent --draft
+node tools/container.mjs node help/tools/record.mjs own-agent --scale 3
+node tools/container.mjs                                       # a shell in it
+node tools/container.mjs --build                               # the image again (a newer Claude Code, say)
+```
+
+Two volumes outlive each run: `exuvia-video-modules`, the container's own
+`node_modules` (installed with bun on each start, quickly once it is
+there), and `exuvia-video-claude`, its `/root/.claude`, where the sign-in
+stays. `ELEVENLABS_API_KEY` and `OPENROUTER_API_KEY` go in when they are
+set outside, so `audio.py` runs in it too. The container has
+`--shm-size=2g`, as Chromium needs more shared memory than the default.
+
 ### Uploading
 
-Upload `out/help/<name>.mp4` (or `<name>_4k.mp4`) with the `.srt` of the
-same name as its English captions, and paste its `-chapters.txt` into the
-description.
+Upload from the repo root with `uv run scripts/youtube_upload.py <name>`
+(see `video/AGENTS.md` for `--auth`, `--dry-run`, `--update`, and
+`--captions`). It picks `out/help/<name>_4k.mp4` (or
+`~/Videos/<name>_4k.mp4`), uploads the sibling `.srt` as English captions,
+appends `-chapters.txt` to the description, and sets
+`site/src/assets/videos/<name>.jpg` as the thumbnail.

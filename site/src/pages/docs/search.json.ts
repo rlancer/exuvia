@@ -9,7 +9,7 @@ export const GET: APIRoute = async () => {
     url: url(`/docs/${d.slug}/`),
     title: d.title,
     group: d.group,
-    headings: d.toc.map(({ id, text }) => ({ id, text })),
+    headings: d.toc.map(({ id, text, at, lead }) => ({ id, text, at, ...(lead && { lead }) })),
     text: d.text,
   }));
   return new Response(JSON.stringify(index), { headers: { "Content-Type": "application/json" } });

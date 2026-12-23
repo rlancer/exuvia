@@ -2,6 +2,7 @@
 import "../styles/global.css";
 import Nav from "../components/Nav.astro";
 import Footer from "../components/Footer.astro";
+import Sea from "../components/Sea.astro";
 import { CARD, getCard } from "../lib/cards";
 import { url } from "../lib/paths";
 import { GITHUB, SITE } from "../lib/project";
@@ -77,7 +78,7 @@ const structuredData =
     <meta name="description" content={description} />
     {canonical && <link rel="canonical" href={canonical} />}
     <link rel="icon" href={url("/favicon.svg")} type="image/svg+xml" />
-    <meta name="theme-color" content="#111214" />
+    <meta name="theme-color" content="#04060b" />
     {/* How a link to this page unfolds when it is shared: Open Graph, which
          most sites read, and the few names X asks for by its own. */}
     <meta property="og:site_name" content="exuvia" />
@@ -102,6 +103,8 @@ const structuredData =
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
+    {/* Long reading gets a plain ground. */}
+    {current !== "docs" && <Sea dive={current === "home"} />}
     <Nav current={current} />
     <main id="main">
       <slot />
@@ -152,7 +155,7 @@ const structuredData =
         frame.focus();
       });
 
-      // Tabs (`[data-tabs]`, on the landing page): click or arrow keys move the
+      // Tabs (`[data-tabs]`): click or arrow keys move the
       // selection, one panel shows.
       for (const root of document.querySelectorAll<HTMLElement>("[data-tabs]")) {
         const tabs = [...root.querySelectorAll<HTMLButtonElement>('[role="tab"]')];

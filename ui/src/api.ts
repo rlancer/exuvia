@@ -1,9 +1,10 @@
 import type { SqlDictionary, SqlTable } from "./sqlComplete";
-import type { SavedEvent } from "./chat";
-import type { ActionKind, PackageModules, RequestSeen, StepResult, ViewStep } from "./views/protocol";
+import type { SavedEvent, Usage } from "./chat";
+import type { ActionKind, CompiledBundle, RequestSeen, StepResult, ViewStep } from "./views/protocol";
 import { noteAnswer } from "./session";
 import { APP_HOST } from "./appHost";
 import { runAllowed } from "./runGate";
+import { apiFetch, SNAPSHOT } from "./snapshot";
 
 export type State = "fresh" | "stale" | "new" | "failed" | "error" | "queued" | "running";
 
@@ -24,6 +25,17 @@ export interface Column {
   rows?: number | null;
 }
 
+/** Live application progress reported by a running Python node (`exuvia.progress(...)`). */
+export interface RunProgressSnapshot {
+  completed: number;
+  total: number | null;
+  unit: string | null;
+  phase: string | null;
+  attempt: number;
+  seq: number;
+  updated_at: number;
+}
+
 export interface RunRow {
   id: string;
   node: string;
@@ -37,9 +49,61 @@ export interface RunRow {
   error?: string | null;
   log?: string;
   artifact_id?: string | null;
+  /** Current or latest attempt number (1-indexed) while running or retrying. */
+  attempt?: number | null;
+  /** Live application progress while running (`exuvia.progress(...)`), null otherwise. */
+  progress?: RunProgressSnapshot | null;
   /** The signed-in person who started it, or whose run cascaded into it. */
   started_by?: string | null;
+  /** Delegated schedule: the person who authorized the scheduled run (separate from trigger). */
+  authorized_by?: string | null;
+  /** Delegated schedule: the authorizing user's stable hub ID. */
+  authorized_by_user?: string | null;
 }
+
+/** `POST /api/run`: the targets asked for, the batch created (null when nothing needed running), and its queued run IDs. */
+export interface RunBatchResponse {
+  ok: boolean;
+  targets: string[];
+  params: Record<string, unknown>;
+  batch_id: string | null;
+  run_ids: Record<string, string>;
+  started: string[];
+}
+
+/** Who can view a project's saved outputs, for delegated schedule warnings (#576). */
+export type ScheduleVisibility = {
+  shared: boolean;
+  general: string;
+  owner: { id: string; name: string; email: string | null } | null;
+  members: { principal: string; id: string | null; name: string; email: string | null; role: string }[];
+  active_links: number;
+  group: { id: string; name: string; shared: boolean } | null;
+  policy?: "off" | "private";
+  enforceable?: boolean;
+  policy_error?: string | null;
+  admin_access?: string;
+  summary: string;
+  warning: string | null;
+};
+
+/** Optional delegated schedule authorization for one scheduled node (#576). */
+export type ScheduleAuthorization = {
+  node: string;
+  status: "none" | "active" | "paused";
+  reason: "revoked" | "user_disabled" | "access_lost" | "code_changed" | "policy_violation" | null;
+  message: string | null;
+  reauthorize_hint: string | null;
+  authorized_by: { id: string; name: string; email: string | null } | null;
+  authorized_at: number | null;
+  revoked_at: number | null;
+  revoked_by: string | null;
+  approved_code_hash: string | null;
+  current_code_hash: string;
+  covered_files: string[];
+  changed_files: string[];
+  visibility: ScheduleVisibility;
+};
 
 /** One scheduled node in `GET /api/schedule`; times are Unix seconds. */
 export type ScheduleRow = {
@@ -58,6 +122,8 @@ export type ScheduleRow = {
   cascades: string[];
   state: State | null;
   parse_error: string | null;
+  /** Optional delegated identity authorization for this scheduled node. */
+  authorization?: ScheduleAuthorization;
 };
 
 /** A live node in `GET /api/schedule`: it runs when a view that depends on it opens. */
@@ -75,6 +141,19 @@ export interface ScheduleState {
   /** The clock crons are read on; null is the server's local time. */
   timezone: string | null;
   scheduler: "internal" | "external";
+  /** True when the server identifies signed-in users and supports delegated schedules. */
+  can_authorize?: boolean;
+  /** True when external-service run identity assertions are enabled on the hub. */
+  run_identity_enabled?: boolean;
+  /** Delegated output visibility policy (`off` or `private`). */
+  output_policy?: "off" | "private";
+  /** Summary of saved restricted delegated outputs (blocks wider sharing until cleared). */
+  restricted_outputs?: {
+    has_data: boolean;
+    runs: number;
+    state_nodes: string[];
+    posts: number;
+  };
   nodes: ScheduleRow[];
   live: LiveRow[];
 }
@@ -302,6 +381,7 @@ export interface StorageState {
 export interface GraphNode {
   name: string;
   kind: "python" | "sql";
+  store?: "parquet" | "view";
   path: string;
   deps: string[];
   description: string;
@@ -322,6 +402,8 @@ export interface GraphNode {
   code_hash: string;
   finished_at: number | null;
   last_run: RunRow | null;
+  /** Live application progress while the node is running (`exuvia.progress(...)`). */
+  progress?: RunProgressSnapshot | null;
   schedule: { cron: string; paused: boolean; next: number | null } | null;
   /** Re-run when a view that depends on it is opened: null when not live, else the seconds an output stays recent enough. */
   live?: number | null;
@@ -335,6 +417,8 @@ export interface GraphNode {
   merge?: boolean;
   /** The last run failed importing something not installed: the package that likely provides it. */
   missing_package?: { module: string; package: string } | null;
+  /** Its output is uploaded with `exuvia push`, never computed here. */
+  push?: boolean;
   /** Its newest post to the timeline from a run exuvia started (`at`, epoch seconds) and how many it has; null: none. */
   posted?: { at: number; count: number } | null;
 }
@@ -411,6 +495,8 @@ export type EnvVar = {
   value: string | null;
   /** False for a secret this server cannot decrypt (its key is gone): it has to be entered again. */
   readable: boolean;
+  /** True when agents may not propose changes to this plain variable via request_env (#609). */
+  locked?: boolean;
   updated_at: number | null;
   updated_by: string | null;
 };
@@ -418,11 +504,26 @@ export type EnvVar = {
 /** A request to set a secret, from the agent or an MCP client (`request_secret`): its name and why, never a value. */
 export type EnvRequest = { name: string; reason: string; origin: string; at: number };
 
+/** A proposed new value for a plain variable, from the agent or an MCP client (`request_env`),
+ * waiting for a person to approve it: nothing changes until they do. */
+export type EnvChange = {
+  name: string;
+  /** The proposed value. */
+  value: string;
+  /** Its value now; null when it is not set. */
+  current: string | null;
+  /** Where the value now comes from, when not the project's own: approving sets the project's, which replaces it. */
+  source?: "group" | "hub";
+  reason: string;
+  origin: string;
+  at: number;
+};
+
 /** A variable a hub project gets from its group or from the hub itself (exuvia/groups.py), read-only here. */
 export type InheritedVar = EnvVar &
   (
     | { source: "group"; group: GroupRef }
-    | { source: "hub"; restricted?: boolean }
+    | { source: "hub"; restricted?: boolean; integration?: string }
   ) & {
     /** A closer layer sets the same name and wins: the project, or for a hub variable the project's group. */
     overridden: boolean;
@@ -436,6 +537,8 @@ export type GroupRef = { id: string; name: string };
 export type EnvState = {
   variables: EnvVar[];
   requests: EnvRequest[];
+  /** Proposed changes to plain variables waiting for approval (a project's only). */
+  changes?: EnvChange[];
   group?: GroupRef | null;
   inherited?: InheritedVar[];
 };
@@ -634,6 +737,17 @@ export interface TimelinePage {
   counts: { nodes: Record<string, number>; nodes_by_hand: Record<string, number>; by_hand: number; total: number } | null;
 }
 
+/** `GET /api/views/{name}/bundle`: a server-compiled view bundle (`exuvia/view_bundle.py`). */
+export interface ViewBundleResponse extends CompiledBundle {
+  name: string;
+  title: string;
+  entry: string;
+  reads: string[];
+  docs?: string[];
+  actions?: ActionKind[];
+  hash: string;
+}
+
 /** `GET /api/timeline/{id}/view`: a post's view at its pinned files and runs. */
 export interface PostView {
   post: string;
@@ -648,6 +762,7 @@ export interface PostView {
   outputs: (ViewOutput & { run_id: string | null })[];
   params: Record<string, unknown>;
   sources: { path: string; source: string }[];
+  bundle?: CompiledBundle | null;
   problem: string | null;
   created_at: number;
 }
@@ -782,6 +897,9 @@ function send(method: string, url: string, body?: unknown, accept?: string): Pro
 /** The `X-Exuvia-Origin` the workbench sends: revisions it saves say `ui`. */
 export const UI_ORIGIN = "ui";
 
+/** The hub's admin page (main.tsx): what it asks for, it asks as an admin. Everywhere else an admin has their own access, like anyone. */
+export const ADMIN_PAGE = typeof document !== "undefined" && document.querySelector('meta[name="exuvia-hub"]')?.getAttribute("content") === "admin";
+
 async function sendTo(
   method: string,
   url: string,
@@ -789,13 +907,15 @@ async function sendTo(
   accept?: string,
   auth?: string,
   origin?: string,
+  asAdmin = ADMIN_PAGE,
 ): Promise<Response> {
   const headers: Record<string, string> = {};
   if (accept) headers.Accept = accept;
   if (auth) headers.Authorization = `Bearer ${auth}`;
   if (origin) headers["X-Exuvia-Origin"] = origin;
+  if (asAdmin) headers["X-Exuvia-Admin"] = "*";
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  const res = await fetch(url, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
+  const res = await apiFetch(url, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
   // A token being checked (the hub's token form) that is turned away is a wrong token, not a lapsed sign-in.
   if (!auth || res.ok) noteAnswer(res.status);
   if (!res.ok) {
@@ -852,7 +972,9 @@ async function nodeData(name: string, limit: number, part?: string, offset = 0, 
   const res = await send("GET", `/api/nodes/${name}/data?${q}`, undefined, `${ARROW_STREAM}, application/json`);
   if (!isArrow(res)) return res.json() as Promise<Preview>;
   const { arrowMeta, readArrow, toGrid } = await arrow();
-  const table = await readArrow(res);
+  const read = await readArrow(res);
+  // A published workbench's file has more rows than were asked for (snapshot.ts).
+  const table = SNAPSHOT ? read.slice(offset, offset + limit) : read;
   const meta = arrowMeta(table);
   return { kind: "table", total: meta.total ?? table.numRows, run_id: meta.run_id, ...toGrid(table) };
 }
@@ -868,11 +990,19 @@ const paramsQuery = (params?: Record<string, unknown>) =>
   params && Object.keys(params).length ? `?params=${encodeURIComponent(JSON.stringify(params))}` : "";
 
 /** A node's output through the view-scoped route (403 unless the view reads it);
- * `part` picks one output of a node with several. */
-async function viewData(view: string, node: string, params?: Record<string, unknown>, part?: string): Promise<ViewData> {
+ * `part` picks one output of a node with several; `version` (artifact id) lets
+ * the server mark the answer immutable when it matches the current output. */
+async function viewData(
+  view: string,
+  node: string,
+  params?: Record<string, unknown>,
+  part?: string,
+  version?: string,
+): Promise<ViewData> {
   const q = new URLSearchParams();
   if (params && Object.keys(params).length) q.set("params", JSON.stringify(params));
   if (part) q.set("part", part);
+  if (version) q.set("v", version);
   const qs = q.toString();
   const url = `/api/views/${view}/data/${encodeURIComponent(node)}${qs ? `?${qs}` : ""}`;
   const res = await send("GET", url, undefined, `${ARROW_STREAM}, application/json`);
@@ -881,6 +1011,20 @@ async function viewData(view: string, node: string, params?: Record<string, unkn
   if (body.kind === "json") return { kind: "json", value: body.value };
   if (body.kind === "table") throw new Error("expected an Arrow answer");
   return { kind: null };
+}
+
+/** Short view SQL queries go over GET so browsers can revalidate with ETag / 304;
+ * longer ones fall back to POST to stay well below proxy URL length limits. */
+const VIEW_QUERY_GET_MAX = 2048;
+
+async function viewQuery(view: string, sql: string, params?: Record<string, unknown>): Promise<ArrayBuffer> {
+  const q = new URLSearchParams({ sql });
+  if (params && Object.keys(params).length) q.set("params", JSON.stringify(params));
+  const qs = q.toString();
+  if (qs.length <= VIEW_QUERY_GET_MAX) {
+    return (await send("GET", `/api/views/${view}/query?${qs}`, undefined, ARROW_STREAM)).arrayBuffer();
+  }
+  return (await send("POST", `/api/views/${view}/query`, { sql, params: params ?? null }, ARROW_STREAM)).arrayBuffer();
 }
 
 /** A node's output at the run a post's view pinned. */
@@ -894,21 +1038,54 @@ async function postData(post: string, node: string, part?: string): Promise<View
   return { kind: null };
 }
 
+/** Conditional GET /api/project using ETag / 304 so polling skips unchanged payloads. */
+async function projectPoll(
+  params?: Record<string, unknown>,
+  etag?: string | null,
+): Promise<{ changed: true; project: Project; etag: string | null } | { changed: false; etag: string | null }> {
+  const headers: Record<string, string> = { "X-Exuvia-Origin": UI_ORIGIN };
+  if (etag) headers["If-None-Match"] = etag;
+  const res = await apiFetch(apiUrl(`/api/project${paramsQuery(params)}`), { method: "GET", headers });
+  if (res.status === 304) {
+    noteAnswer(200);
+    return { changed: false, etag: res.headers.get("ETag") ?? etag ?? null };
+  }
+  noteAnswer(res.status);
+  if (!res.ok) {
+    let msg = res.statusText;
+    let detail: unknown;
+    try {
+      detail = (await res.json()).detail;
+      if (typeof detail === "string") msg = detail;
+      else if (detail && typeof (detail as { message?: unknown }).message === "string") msg = (detail as { message: string }).message;
+    } catch {
+      /* not json */
+    }
+    throw new ApiError(msg, res.status, detail);
+  }
+  return { changed: true, project: (await res.json()) as Project, etag: res.headers.get("ETag") };
+}
+
 export const api = {
   config: () => req<{ ai_enabled: boolean; model: string; project: string }>("GET", "/api/config"),
   project: (params?: Record<string, unknown>) => req<Project>("GET", `/api/project${paramsQuery(params)}`),
+  projectPoll,
   /** Rename the project (its display name; empty: its id). */
   rename: (name: string) => req<Project>("PATCH", "/api/project", { name }),
   view: (name: string) => req<ViewSources>("GET", `/api/views/${name}`),
-  /** Write one file of a view (`App.tsx`, `components/Chart.tsx`, `view.json`); answers the view as listed. */
+  /** Write one file of a view (`App.tsx`, `components/Chart.tsx`, `view.json`; a picture or font from its data: URL); answers the view as listed. */
   saveViewFile: (name: string, path: string, source: string) =>
     req<ProjectView>("PUT", `/api/views/${name}/files/${path.split("/").map(encodeURIComponent).join("/")}`, { source }),
-  /** The text of one file of a view; `path` is relative to the view's folder. */
+  /** Delete one file of a view; its saved versions stay in the history. */
+  deleteViewFile: (name: string, path: string) =>
+    req<ProjectView>("DELETE", `/api/views/${name}/files/${path.split("/").map(encodeURIComponent).join("/")}`),
+  /** The text of one file of a view (a picture's or font's data: URL); `path` is relative to the view's folder. */
   viewFile: async (name: string, path: string) =>
     (await req<{ source: string }>("GET", `/api/views/${name}/files/${path.split("/").map(encodeURIComponent).join("/")}`)).source,
   viewData,
   /** The npm modules a view imports, for its frame (see views/loader.ts). */
-  viewPackages: (name: string) => req<PackageModules>("GET", `/api/views/${name}/packages`),
+  viewBundle: (name: string, version?: string) =>
+    req<ViewBundleResponse>("GET", `/api/views/${name}/bundle${version ? `?v=${encodeURIComponent(version)}` : ""}`),
   /** What this page saw rendering a version (`hash`) of a view: how its errors reach the server and the agent. */
   reportView: (name: string, report: ViewReport) => req<{ ok: boolean }>("POST", `/api/views/${name}/report`, report),
   logView: (name: string, log: ViewLog) => req<{ ok: boolean }>("POST", `/api/views/${name}/log`, log),
@@ -919,8 +1096,7 @@ export const api = {
   refreshView: (name: string, params: Record<string, unknown>) =>
     req<ViewRefresh>("POST", `/api/views/${name}/refresh`, { params: Object.keys(params).length ? params : null }),
   /** DuckDB SQL that sees only the view's `reads`; the whole result as Arrow bytes. */
-  viewQuery: async (view: string, sql: string, params?: Record<string, unknown>) =>
-    (await send("POST", `/api/views/${view}/query`, { sql, params: params ?? null }, ARROW_STREAM)).arrayBuffer(),
+  viewQuery,
   /** The timeline: posts newest first, filtered by node or stage; `by_hand` adds posts from runs someone asked for. */
   timeline: (f: { nodes?: string[]; stage?: string | null; run?: string; byHand?: boolean; before?: number; limit?: number } = {}) => {
     const q = new URLSearchParams();
@@ -986,13 +1162,18 @@ export const api = {
   // Runs wait for the page's confirmation when the project asks for one (runGate.ts).
   run: (name: string, force = true, fullRefresh = false) =>
     runReq("POST", `/api/nodes/${name}/run`, { force, ...(fullRefresh && { full_refresh: true }), params: graphParamsBody() }),
-  /** Bring `targets` up to date (stale ancestors included) for one parameter set. */
-  runWith: (targets: string[], params: Record<string, unknown>) =>
-    runReq("POST", "/api/run", { targets, force: false, params: Object.keys(params).length ? params : null }),
+  /** Bring `targets` up to date (stale ancestors included) for one parameter set; with `forceUpstream`, re-run fresh targets and their required upstream sources too. */
+  runWith: (targets: string[], params: Record<string, unknown>, opts?: { force?: boolean; forceUpstream?: boolean }) =>
+    runReq<RunBatchResponse>("POST", "/api/run", {
+      targets,
+      force: Boolean(opts?.force || opts?.forceUpstream),
+      ...(opts?.forceUpstream ? { force_upstream: true } : {}),
+      params: Object.keys(params).length ? params : null,
+    }),
   /** Run every stale, new or failed node, at the graph's parameters. */
-  runStale: () => runReq<{ targets: string[] }>("POST", "/api/run", { force: false, params: graphParamsBody() }),
+  runStale: () => runReq<RunBatchResponse>("POST", "/api/run", { force: false, params: graphParamsBody() }),
   /** Run every node, fresh ones too, at the graph's parameters. */
-  runAll: () => runReq<{ targets: string[] }>("POST", "/api/run", { force: true, params: graphParamsBody() }),
+  runAll: () => runReq<RunBatchResponse>("POST", "/api/run", { force: true, params: graphParamsBody() }),
   /** Replay the graph for a list (or date range) of one parameter's values (`POST /api/backfill`). */
   backfill: (b: { param: string; values?: unknown[]; start?: string; end?: string; weekdays?: boolean; targets?: string[] | null; force?: boolean }) =>
     runReq<Backfill>("POST", "/api/backfill", { ...b, params: graphParamsBody() }),
@@ -1002,6 +1183,13 @@ export const api = {
   storage: () => req<StorageState>("GET", "/api/storage"),
   verifyStorage: () => req<StorageVerifyResult>("POST", "/api/storage/verify"),
   pause: (name: string, paused: boolean) => req("POST", `/api/nodes/${name}/schedule`, { paused }),
+  scheduleAuth: (name: string) => req<ScheduleAuthorization>("GET", `/api/nodes/${encodeURIComponent(name)}/schedule/authorization`),
+  authorizeSchedule: (name: string, codeHash?: string) =>
+    req<ScheduleAuthorization>("POST", `/api/nodes/${encodeURIComponent(name)}/schedule/authorization`, codeHash ? { code_hash: codeHash } : {}),
+  revokeScheduleAuth: (name: string, clear = false) =>
+    req<ScheduleAuthorization>("DELETE", `/api/nodes/${encodeURIComponent(name)}/schedule/authorization${clear ? "?clear=true" : ""}`),
+  clearDelegatedOutputs: () =>
+    req<{ ok: boolean; runs: number; state_nodes: number; posts: number }>("POST", "/api/delegation/clear-outputs"),
   data: (name: string, limit = 200, part?: string) => nodeData(name, limit, part),
   /** `limit` rows of a table output from row `offset` on, of the run `runId` made (so pages of one output agree). */
   rows: async (name: string, o: { offset: number; limit: number; part?: string; runId?: string }) =>
@@ -1018,6 +1206,7 @@ export const api = {
     (await req<{ where: string }>("POST", `/api/nodes/${name}/filter`, { prompt, part: part ?? null, params: graphParamsBody() })).where,
   runs: (name: string) => req<RunRow[]>("GET", `/api/nodes/${name}/runs`),
   recentRuns: () => req<RunRow[]>("GET", "/api/runs"),
+  batchRuns: (batchId: string) => req<RunRow[]>("GET", `/api/runs?batch=${encodeURIComponent(batchId)}`),
   runDetail: (id: string) => req<RunRow>("GET", `/api/runs/${id}`),
   cancel: (id: string) => req("POST", `/api/runs/${id}/cancel`),
   /** `limit` rows of a query's result (500 unless given), from row `offset` on. */
@@ -1071,13 +1260,86 @@ export const api = {
   /** Add packages (each checked on the CDN; one without a version is pinned) and/or remove them. */
   npmEdit: (b: { add?: string[]; remove?: string[] }) => req<NpmState>("POST", "/api/npm", b),
   env: () => req<EnvState>("GET", "/api/env"),
-  /** Add or change a variable; without `value` the saved one is kept (to make a plain variable secret). */
-  setEnv: (name: string, b: { value?: string; secret: boolean }) =>
+  /** Add or change a variable; without `value` the saved one is kept (to make a plain variable secret or toggle locked). */
+  setEnv: (name: string, b: { value?: string; secret: boolean; locked?: boolean }) =>
     req<EnvState>("PUT", `/api/env/${encodeURIComponent(name)}`, b),
   removeEnv: (name: string) => req<EnvState>("DELETE", `/api/env/${encodeURIComponent(name)}`),
   /** Turn down a request to set a secret (the agent's request_secret). */
   dismissEnvRequest: (name: string) => req<EnvState>("DELETE", `/api/env/requests/${encodeURIComponent(name)}`),
+  /** Approve a proposed change (the agent's request_env); `value` is the one shown, so a proposal changed since is refused. */
+  approveEnvChange: (name: string, value: string) =>
+    req<EnvState>("POST", `/api/env/changes/${encodeURIComponent(name)}`, { value }),
+  /** Turn down a proposed change (the agent's request_env). */
+  declineEnvChange: (name: string) => req<EnvState>("DELETE", `/api/env/changes/${encodeURIComponent(name)}`),
+  catalogs: () => req<CatalogList>("GET", "/api/catalogs"),
+  browseCatalog: (id: string, opts?: { schema?: string; table?: string; limit?: number }) => {
+    const q = new URLSearchParams();
+    if (opts?.schema) q.set("schema", opts.schema);
+    if (opts?.table) q.set("table", opts.table);
+    if (opts?.limit) q.set("limit", String(opts.limit));
+    const qs = q.toString();
+    return req<CatalogBrowseResult>("GET", `/api/catalogs/${encodeURIComponent(id)}/browse${qs ? `?${qs}` : ""}`);
+  },
+  installCatalog: (body: { manifest: Record<string, unknown> }) =>
+    req<CatalogList & { installed: DataCatalog }>("POST", "/api/catalogs/install", body),
+  removeCatalog: (id: string) => req<CatalogList>("DELETE", `/api/catalogs/${encodeURIComponent(id)}`),
 };
+
+/** A file in the project's `catalogs/` that is not a valid manifest, and why. */
+export interface InvalidCatalog {
+  file: string;
+  /** The catalog it means to define; the file's name when that cannot be read. */
+  id: string;
+  error: string;
+}
+
+export interface CatalogList {
+  catalogs: DataCatalog[];
+  invalid: InvalidCatalog[];
+}
+
+export interface CatalogBrowseResult {
+  catalog: string;
+  name: string;
+  level: "schemas" | "tables" | "preview";
+  schema?: string;
+  table?: string;
+  description?: string;
+  qualified?: string;
+  note?: string;
+  needs_config?: boolean;
+  missing_env?: string[];
+  schemas?: { name: string; table_count?: number; description?: string }[];
+  tables?: { schema: string; name: string; kind: string; format: string; description?: string; qualified: string }[];
+  columns?: { name: string; type: string }[];
+  rows?: unknown[][];
+  limit?: number;
+  sql?: string;
+  materialized_sql?: string;
+}
+
+export interface DataCatalog {
+  id: string;
+  name: string;
+  description: string;
+  kind: "declarative" | "connector";
+  auth: "none" | "oauth" | "env";
+  default_alias: string;
+  source?: string;
+  ready: boolean;
+  missing_env: string[];
+  table_count: number;
+  attach_line: string;
+  example_sql: string;
+  removable: boolean;
+  setup_notes?: string;
+  integration_id?: string;
+  integration_connected?: boolean;
+  tables?: { schema: string; name: string; uri: string; format: string; description?: string }[];
+  templates?: { schema: string; name: string; uri_template: string; params: Record<string, string>; format: string; description?: string }[];
+  sample_tables?: { name: string; description?: string }[];
+  env_status?: { name: string; required: boolean; secret: boolean; default?: string; description?: string; is_set: boolean }[];
+}
 
 /** Who this page is signed in as (`GET /api/me`, on the server itself, not under a project). */
 export interface Me {
@@ -1107,17 +1369,45 @@ export interface HostLink {
   /** For an action, a template: `{project}` and `{params}` are filled in (hostActionUrl). */
   url: string;
   description: string | null;
+  /** When set, clicking asks for explicit user confirmation and mints a single-use handoff (#587). */
+  handoff?: {
+    origin: string;
+    callback: string;
+    audience: string;
+    action: string;
+  };
 }
 
-/** `GET /api/me`'s `host`: set by the server's EXUVIA_HOME_URL, EXUVIA_ACTIONS and EXUVIA_PROJECT_IDS. */
+/** `GET /api/me`'s `host`: set by the server's EXUVIA_HOME_URL, EXUVIA_ACTIONS, EXUVIA_ACCOUNT_LINKS and EXUVIA_PROJECT_IDS. */
 export interface HostInfo {
   home: HostLink | null;
   actions: HostLink[];
+  account_links?: HostLink[];
   /** `generated`: the server picks a new project's id, so the dialogs ask for a name only. */
   project_ids: "chosen" | "generated";
 }
 
 export const me = async () => (await sendTo("GET", "/api/me")).json() as Promise<Me>;
+
+/** Confirm and start a short-lived single-use project identity handoff (#587). */
+export async function hostActionHandoff(project: string, label: string, tx?: string): Promise<{
+  redirect_url: string;
+  tx: string;
+  expires_at: number;
+  destination_origin: string;
+  callback: string;
+  audience: string;
+  action: string;
+  project: string;
+  project_instance: string;
+}> {
+  const res = await sendTo("POST", `/api/projects/${encodeURIComponent(project)}/actions/handoff`, {
+    label,
+    tx,
+    confirmed: true,
+  });
+  return res.json();
+}
 
 /** One of the signed-in person's agent tokens: never the token itself. */
 export interface AgentToken {
@@ -1348,6 +1638,8 @@ export interface HubProject {
   description?: string;
   /** With sharing on: the caller's role, the owner, general access, and whether it is shared by name or link. */
   access?: Role;
+  /** Whether it is the caller's own or shared with them (by name, through its group or by a link); false: only open to everyone signed in. */
+  named?: boolean;
   owner?: Person | null;
   general?: GeneralAccess;
   shared?: boolean;
@@ -1425,12 +1717,16 @@ export interface Access {
   link?: boolean;
   owner?: Person | null;
   general?: GeneralAccess;
+  /** For an admin who doesn't own it: whether they are in it with their admin access, or only with the role they'd have anyway. */
+  admin?: "on" | "off";
   can_request?: boolean;
   requested?: { role: Role; message: string; created_at: number } | null;
   /** The group the project is in, and the caller's role on it (null: none). */
   group?: (GroupRef & { access: Role | null }) | null;
   /** Its code is managed outside the hub (exuvia/locks.py): it can be run here, not changed. */
   locked?: ProjectLock | null;
+  /** Opaque hub-managed project instance ID (#585; omitted for share-link-only callers). */
+  project_instance?: string;
 }
 
 /** Where a locked project's code comes from, and what to confirm before each run (null: nothing). */
@@ -1594,6 +1890,103 @@ export const resourceApi = {
   access: (id: string, project: string, action: "grant" | "revoke" | "dismiss") =>
     json<AdminResource[]>(sendTo(action === "grant" ? "PUT" : "DELETE",
       `${adminResources}/${id}/${action === "dismiss" ? "requests" : "grants"}/${encodeURIComponent(project)}`)),
+};
+
+export type IntegrationMode = "oauth";
+export interface AdminIntegration {
+  id: string;
+  name: string;
+  description: string;
+  mode: IntegrationMode;
+  env_var: string;
+  config: Record<string, unknown>;
+  has_client_secret: boolean;
+  has_spec?: boolean;
+  managed?: boolean;
+  callback_url: string;
+  connected_projects: number;
+  connections: { project: string; account: string | null; expires_at: number | null; connected_at: number; connected_by: string | null }[];
+}
+export interface IntegrationPlugin {
+  schema_version: number;
+  id: string;
+  name: string;
+  description: string;
+  mode: IntegrationMode;
+  env_var: string;
+  config: Record<string, unknown>;
+  supports_dcr: boolean;
+  needs_client_id: boolean;
+  source?: string;
+  installed?: boolean;
+  managed?: boolean;
+  callback_url: string;
+}
+export interface ProjectIntegration {
+  id: string;
+  name: string;
+  description: string;
+  mode: IntegrationMode;
+  env_var: string;
+  env?: Record<string, string>;
+  callback_url: string;
+  connected: boolean;
+  account: string | null;
+  expires_at: number | null;
+  expired: boolean;
+  has_refresh_token: boolean;
+  refresh_error?: string | null;
+  refresh_failed_at?: number | null;
+  needs_reconnect?: boolean;
+  connected_at: number | null;
+  connected_by: string | null;
+}
+interface IntegrationSaveBody {
+  id?: string;
+  name: string;
+  description: string;
+  mode: IntegrationMode;
+  env_var: string;
+  config: Record<string, unknown>;
+  client_secret?: string;
+  clear_client_secret?: boolean;
+}
+interface IntegrationPreviewBody {
+  plugin?: string;
+  url?: string;
+  manifest?: Record<string, unknown>;
+}
+interface IntegrationInstallBody extends IntegrationPreviewBody {
+  id?: string;
+  scopes?: string;
+  client_id?: string;
+  client_secret?: string;
+  auto_register?: boolean;
+}
+interface IntegrationInstallResult {
+  installed: { id: string; name: string; registered: boolean; callback_url: string };
+  integrations: AdminIntegration[];
+}
+interface IntegrationStartResult {
+  mode: IntegrationMode;
+  state: string;
+  callback_url: string;
+  url: string;
+}
+const adminIntegrations = "/api/admin/integrations";
+const projectIntegrations = `/api/projects/${encodeURIComponent(HUB_PROJECT ?? "")}/integrations`;
+export const integrationApi = {
+  admin: () => json<AdminIntegration[]>(sendTo("GET", adminIntegrations)),
+  plugins: () => json<IntegrationPlugin[]>(sendTo("GET", `${adminIntegrations}/plugins`)),
+  preview: (body: IntegrationPreviewBody) => json<IntegrationPlugin>(sendTo("POST", `${adminIntegrations}/preview`, body)),
+  install: (body: IntegrationInstallBody) => json<IntegrationInstallResult>(sendTo("POST", `${adminIntegrations}/install`, body)),
+  manifest: (id: string) => json<Record<string, unknown>>(sendTo("GET", `${adminIntegrations}/${encodeURIComponent(id)}/manifest`)),
+  save: (id: string | undefined, body: IntegrationSaveBody) =>
+    json<AdminIntegration[]>(sendTo(id ? "PUT" : "POST", id ? `${adminIntegrations}/${encodeURIComponent(id)}` : adminIntegrations, body)),
+  remove: (id: string) => json<AdminIntegration[]>(sendTo("DELETE", `${adminIntegrations}/${encodeURIComponent(id)}`)),
+  project: () => json<ProjectIntegration[]>(sendTo("GET", projectIntegrations)),
+  start: (id: string) => json<IntegrationStartResult>(sendTo("POST", `${projectIntegrations}/${encodeURIComponent(id)}/start`, {})),
+  disconnect: (id: string) => json<ProjectIntegration[]>(sendTo("DELETE", `${projectIntegrations}/${encodeURIComponent(id)}`)),
 };
 
 /** The hub's own variables (`/api/hub/env`): everyone on the hub reads them, admins change them. */
@@ -1807,9 +2200,11 @@ export const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 /** The hub's own API (`/api/projects`), for the hub's home page at `/`. */
 export const hubApi = {
-  /** Every project and template; `token` checks a token before the browser keeps it. */
+  /** The projects the person can open, an admin too (their own access, on every page), and the templates; `token` checks a token before the browser keeps it. */
   projects: async (token?: string) =>
-    (await sendTo("GET", "/api/projects", undefined, undefined, token)).json() as Promise<HubListing>,
+    (await sendTo("GET", "/api/projects", undefined, undefined, token, undefined, false)).json() as Promise<HubListing>,
+  /** Every project and group on the hub, for the admin page. */
+  allProjects: async () => (await sendTo("GET", "/api/projects", undefined, undefined, undefined, undefined, true)).json() as Promise<HubListing>,
   /** The projects an outside agent is working in now, by id: cheap, for the home page to ask often. */
   working: async () => ((await sendTo("GET", "/api/working")).json() as Promise<{ working: Record<string, HubWorking> }>),
   /** `group`: a group the caller edits, to create the project in. */
@@ -1884,6 +2279,7 @@ export type AgentEvent =
   | { type: "tool_start"; id: string; name: string }
   | { type: "tool"; id: string; name: string; input: Record<string, unknown> }
   | { type: "tool_result"; id: string; name: string; ok: boolean; summary: string; node?: string }
+  | ({ type: "usage" } & Usage)
   | { type: "error"; error: string }
   | { type: "done" };
 
@@ -1893,7 +2289,7 @@ export async function streamAgent(
   onEvent: (e: AgentEvent) => void,
   signal: AbortSignal,
 ): Promise<void> {
-  const res = await fetch(apiUrl("/api/agent"), {
+  const res = await apiFetch(apiUrl("/api/agent"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),

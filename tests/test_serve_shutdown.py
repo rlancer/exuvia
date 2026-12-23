@@ -94,3 +94,110 @@ def test_a_signal_after_shutdown_is_ignored_until_the_process_ends():
     finally:
         for sig, handler in saved.items():
             signal.signal(sig, handler)
+
+
+def test_on_started_waits_for_lifespan_and_socket_bind():
+    """`serving._Server` invokes `on_started` only after lifespan startup and
+    socket bind succeed, with the actual listening port (and skips it when the
+    port cannot be bound)."""
+    import asyncio
+    from contextlib import asynccontextmanager
+
+    import uvicorn
+    from fastapi import FastAPI
+
+    from exuvia import serving
+
+    events: list[tuple[str, int | None]] = []
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        events.append(("lifespan_enter", None))
+        await asyncio.sleep(0.05)
+        events.append(("lifespan_ready", None))
+        yield
+
+    app = FastAPI(lifespan=lifespan)
+
+    async def run_once() -> None:
+        config = uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning")
+
+        def on_started(port: int) -> None:
+            events.append(("started", port))
+            # The socket must already be accepting TCP connections here.
+            with socket.create_connection(("127.0.0.1", port), timeout=2):
+                pass
+            server.should_exit = True
+
+        server = serving._Server(config, app, on_started=on_started)
+        await server.serve()
+
+    asyncio.run(run_once())
+    assert [name for name, _ in events] == ["lifespan_enter", "lifespan_ready", "started"]
+    bound_port = events[-1][1]
+    assert isinstance(bound_port, int) and bound_port > 0
+
+
+@pytest.mark.parametrize(
+    ("subcmd", "health_path"),
+    [
+        ("serve", "/api/project"),
+        ("hub", "/api/projects"),
+        ("executor", "/healthz"),
+    ],
+)
+def test_cli_prints_address_only_once_listening(tmp_path, subcmd, health_path):
+    """The first stdout line carrying the URL must only appear once the server
+    is bound and accepting connections — no retry loop needed."""
+    import re
+
+    args = [sys.executable, "-m", "exuvia.cli", subcmd]
+    if subcmd == "serve":
+        root = tmp_path / "proj"
+        Project(root).write_node("hello", "import exuvia\n\n\n@exuvia.node()\ndef hello():\n    return 1\n")
+        args.append(str(root))
+    elif subcmd == "hub":
+        args.append(str(tmp_path / "hub"))
+    args.extend(["--host", "127.0.0.1", "--port", "0"])
+
+    proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        assert proc.stdout is not None
+        line = proc.stdout.readline()
+        assert line, f"no startup line printed; stderr={proc.stderr.read() if proc.stderr else ''}"
+        m = re.search(r"http://127\.0\.0\.1:(\d+)", line)
+        assert m, f"unexpected startup line: {line!r}"
+        port = int(m.group(1))
+        assert port > 0
+        # Must answer immediately on the very first attempt, with no retry loop.
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}{health_path}", timeout=5) as resp:
+            assert resp.status == 200
+    finally:
+        proc.send_signal(signal.SIGTERM)
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
+def test_serve_does_not_print_address_when_port_is_in_use(tmp_path):
+    """If the port cannot be bound, `exuvia serve` exits without printing a
+    misleading listening address."""
+    root = tmp_path / "proj"
+    Project(root).write_node("hello", "import exuvia\n\n\n@exuvia.node()\ndef hello():\n    return 1\n")
+    blocker = socket.socket()
+    blocker.bind(("127.0.0.1", 0))
+    blocker.listen(1)
+    port = blocker.getsockname()[1]
+    try:
+        r = subprocess.run(
+            [sys.executable, "-m", "exuvia.cli", "serve", str(root), "--host", "127.0.0.1", "--port", str(port)],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert r.returncode != 0
+        assert f"http://127.0.0.1:{port}" not in r.stdout
+    finally:
+        blocker.close()
+

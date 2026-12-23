@@ -2,6 +2,7 @@
 
     exuvia tool --url URL                         list the tools
     exuvia tool --url URL guide                   how exuvia works, and this project's notes
+    exuvia tool --url URL guide -a topic=views    one topic of it, with that topic's tools
     exuvia tool --url URL run_node --schema       a tool's description and input schema
     exuvia tool --url URL run_node -a name=prices
     exuvia tool --url URL write_node '{"name": "x", "kind": "sql", "source": "select 1"}'
@@ -43,6 +44,7 @@ def add_parser(sub: Any) -> None:
                     "With no tool name, list them.",
         epilog="examples:\n"
                "  exuvia tool --url https://hub.example.com/p/research guide\n"
+               "  exuvia tool guide -a topic=views\n"
                "  exuvia tool run_node --schema\n"
                "  exuvia tool run_node -a name=prices -a wait_seconds=120\n"
                "  echo '{\"name\": \"x\", \"kind\": \"sql\", \"source\": \"select 1\"}' | exuvia tool write_node -",
@@ -129,7 +131,7 @@ async def _backend(url: str | None, project: str | None, allow_http: bool = Fals
         )
     _load_dotenv(root)
     os.environ.setdefault("EXUVIA_SCHEDULER", "external")  # schedules belong to `exuvia serve`
-    backend = LocalBackend(root)
+    backend = LocalBackend(root, recover_interrupted=False)
     with _quiet():
         await backend.start()
     return backend
@@ -187,6 +189,11 @@ async def _run(url: str | None, project: str | None, name: str | None, tool_inpu
         return 2
     finally:
         await backend.stop()
+    if name == "guide":
+        from .setup_skill import stale
+
+        for note in stale(Path(project or ".")):  # what sent the agent here may be of an older exuvia
+            print(f"exuvia tool: {note}", file=sys.stderr)
     pictures = _save_pictures(name, res.images)
     if raw:
         print(json.dumps({"ok": res.ok, "text": res.text, **({"pictures": pictures} if pictures else {})}))

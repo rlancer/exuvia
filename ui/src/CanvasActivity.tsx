@@ -11,6 +11,7 @@ import { Text } from "@astryxdesign/core/Text";
 import type { GraphNode } from "./api";
 import { activity } from "./canvasGraph";
 import { ago, until } from "./util";
+import { formatRunProgress } from "./runProgress";
 import { IconActivity, IconClose } from "./icons";
 import { StateDot } from "./ui/state";
 
@@ -116,7 +117,9 @@ export function ActivityPanel(props: {
               row(
                 n,
                 n.state === "running"
-                  ? `running ${since(n.last_run?.started_at, now)}${n.last_run?.trigger ? ` · ${n.last_run.trigger}` : ""}`
+                  ? n.progress
+                    ? `${formatRunProgress(n.progress, { compact: true })} · ${since(n.last_run?.started_at, now)}`
+                    : `running ${since(n.last_run?.started_at, now)}${n.last_run?.trigger ? ` · ${n.last_run.trigger}` : ""}`
                   : `queued ${since(n.last_run?.queued_at, now)}`,
               ),
             ),

@@ -66,6 +66,9 @@ TABLES = {
     logic_hash text,        -- code_hash with descriptions taken out (project.logic_text): what freshness compares
     emails text,            -- json [{subject, to, status, error, refused, left_out}]: what became of each exuvia.email (mail.Outcomes)
     cascade_from text,      -- a cascade's: json {node, id, trigger} of the run that set it off (trigger as timeline.as_trigger resolves it)
+    authorized_by text,     -- delegated schedule: the user who authorized it, by name (delegation.py)
+    authorized_by_user text, -- delegated schedule: the authorizing user's stable hub id (users.py)
+    restricted_to_user text, -- private delegated output policy (#588): stable hub id of the only non-admin user who may view this run's output
     primary key (project, id)
 )""",
     "schedules": """create table if not exists schedules (
@@ -79,6 +82,18 @@ TABLES = {
     node text not null,
     cron text not null,
     last_fired double precision not null,   -- also "first seen" for a new/changed cron
+    primary key (project, node)
+)""",
+    "schedule_authorizations": """create table if not exists schedule_authorizations (
+    project text not null default '',
+    node text not null,
+    user_id text not null,                  -- authorizing user's stable hub id (users.py)
+    user_name text not null,                -- their display name when they authorized it
+    code_hash text not null,                -- files_hash of approved node, helpers, ancestors and dependencies
+    covered_files text not null,            -- json {rel_path: sha256}
+    authorized_at double precision not null,
+    revoked_at double precision,            -- null while active; set when revoked so delegation stays paused
+    revoked_by text,                        -- who revoked it (user id or name)
     primary key (project, node)
 )""",
     "agent_sessions": """create table if not exists agent_sessions (
@@ -148,6 +163,7 @@ TABLES = {
     secret integer not null default 1,   -- 1: never shown again once saved, and hidden in run logs
     updated_at double precision not null,
     updated_by text,           -- the signed-in person who last set it, by name (see auth.py)
+    locked integer not null default 0,   -- 1: agents may not propose changes via request_env (#609)
     primary key (project, name)
 )""",
     # A partitioned node's output (partitioned.py), one manifest version per
@@ -280,7 +296,8 @@ TITLE_CHARS = 80
 
 RUN_COLS = (
     "id,node,batch_id,trigger,status,queued_at,started_at,finished_at,"
-    "artifact_id,kind,rows,error,params,params_key,started_by,started_by_user,version,partition_by,unique_key,emails,cascade_from"
+    "artifact_id,kind,rows,error,params,params_key,started_by,started_by_user,"
+    "authorized_by,authorized_by_user,restricted_to_user,version,partition_by,unique_key,emails,cascade_from"
 )
 
 # Every runs column except ``project`` and ``log``: for status, output views and
@@ -288,11 +305,14 @@ RUN_COLS = (
 RUN_NO_LOG_COLS = (
     "id,node,batch_id,trigger,status,queued_at,started_at,finished_at,"
     "code_hash,inputs,artifact_id,artifact_path,kind,rows,schema,error,"
-    "params,params_key,started_by,started_by_user,version,partition_by,"
-    "unique_key,logic_hash,emails,cascade_from"
+    "params,params_key,started_by,started_by_user,authorized_by,authorized_by_user,"
+    "restricted_to_user,version,partition_by,unique_key,logic_hash,emails,cascade_from"
 )
 
-_LAST_RUN_COLS = "id,status,trigger,queued_at,started_at,finished_at,error,rows,params,params_key"
+_LAST_RUN_COLS = (
+    "id,status,trigger,queued_at,started_at,finished_at,error,rows,params,params_key,"
+    "started_by,started_by_user,authorized_by,authorized_by_user,restricted_to_user"
+)
 _LAST_ATTEMPT_WHERE = (
     "status in ('success','failed') and not (status='failed' and error='cancelled' and started_at is null)"
 )
@@ -497,9 +517,34 @@ def _stored_artifacts_metadata(db: Database) -> None:
     db.query(TABLES["artifact_upload_failures"])
 
 
+def _add_schedule_authorizations(db: Database) -> None:
+    """Step 9: delegated schedule identity authorizations (#576) and separate
+    authorizing-user columns on runs."""
+    cols = db.columns("runs")
+    for col in ("authorized_by", "authorized_by_user"):
+        if cols and col not in cols:
+            db.query(f"alter table runs add column {col} text")
+    db.query(TABLES["schedule_authorizations"])
+
+
+def _runs_add_restricted_to_user(db: Database) -> None:
+    """Step 10: private delegated output policy (#588)."""
+    cols = db.columns("runs")
+    if cols and "restricted_to_user" not in cols:
+        db.query("alter table runs add column restricted_to_user text")
+
+
+def _env_vars_add_locked(db: Database) -> None:
+    """Step 11: per-variable lock stopping agents from proposing changes via request_env (#609)."""
+    cols = db.columns("env_vars")
+    if cols and "locked" not in cols:
+        db.query("alter table env_vars add column locked integer not null default 0")
+
+
 STEPS: tuple[Migration, ...] = (
     _baseline, _add_posts, _runs_add_emails, _add_indexes, _runs_add_cascade_from, _add_state_and_publishing,
-    _agent_sessions_add_seen, _stored_artifacts_metadata,
+    _agent_sessions_add_seen, _stored_artifacts_metadata, _add_schedule_authorizations, _runs_add_restricted_to_user,
+    _env_vars_add_locked,
 )
 
 
@@ -523,9 +568,19 @@ class Store:
         self._owns_db = owns_db
         prepare(db)
 
-    def fail_interrupted(self) -> None:
+    def fail_interrupted(self, exclude_run_ids: set[str] | None = None) -> None:
         """Runs left queued or running by a process that died never finish;
-        mark them failed. Only the process now serving the project calls this."""
+        mark them failed, leaving any run currently active on another replica
+        (``exclude_run_ids``) untouched."""
+        skip = sorted(exclude_run_ids or ())
+        if skip:
+            ph = ",".join("?" for _ in skip)
+            self._q(
+                f"update runs set status='failed', error='interrupted (server restarted)', finished_at=? "
+                f"where project=? and status in ('queued','running') and id not in ({ph})",
+                (time.time(), self.scope, *skip),
+            )
+            return
         self._q(
             "update runs set status='failed', error='interrupted (server restarted)', finished_at=? "
             "where project=? and status in ('queued','running')",
@@ -566,17 +621,24 @@ class Store:
         started_by: str | None = None,
         started_by_user: str | None = None,
         cascade_from: dict[str, Any] | None = None,
+        authorized_by: str | None = None,
+        authorized_by_user: str | None = None,
+        restricted_to_user: str | None = None,
     ) -> str:
         """A queued run. ``cascade_from``: for a cascade, the run that set it
-        off, ``{node, id, trigger}``."""
+        off, ``{node, id, trigger}``. ``authorized_by`` / ``authorized_by_user``:
+        for a delegated scheduled run, the user who authorized it (separate
+        from ``trigger`` and ``started_by``)."""
         run_id = uuid.uuid4().hex[:12]
         self._q(
             "insert into runs (project, id, node, batch_id, trigger, status, queued_at, params, params_key, "
-            "started_by, started_by_user, cascade_from) values (?,?,?,?,?,?,?,?,?,?,?,?)",
+            "started_by, started_by_user, cascade_from, authorized_by, authorized_by_user, restricted_to_user) "
+            "values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 self.scope, run_id, node, batch_id, trigger, "queued", time.time(),
                 json.dumps(params or {}, sort_keys=True), params_key, started_by, started_by_user,
                 json.dumps(cascade_from, sort_keys=True) if cascade_from else None,
+                authorized_by, authorized_by_user, restricted_to_user,
             ),
         )
         return run_id
@@ -623,6 +685,13 @@ class Store:
     def recent_runs(self, limit: int = 50) -> list[dict[str, Any]]:
         rows = self._q(
             f"select {RUN_COLS} from runs where project=? order by queued_at desc limit ?", (self.scope, limit)
+        )
+        return [_row(r) for r in rows]
+
+    def runs_by_batch(self, batch_id: str) -> list[dict[str, Any]]:
+        rows = self._q(
+            f"select {RUN_COLS} from runs where project=? and batch_id=? order by queued_at asc",
+            (self.scope, batch_id),
         )
         return [_row(r) for r in rows]
 
@@ -901,6 +970,13 @@ class Store:
         )
         self._q("delete from artifact_upload_failures where project=? and path=?", (self.scope, path))
 
+    def set_stored_bytes(self, path: str, size: int) -> None:
+        """Backfill durable byte size on an already-recorded remote artifact without overwriting ``uploaded_at``."""
+        self._q(
+            "update stored_artifacts set bytes=? where project=? and path=? and bytes is null",
+            (int(size), self.scope, path),
+        )
+
     def record_upload_failure(self, path: str, error: str, *, attempted_at: float | None = None) -> None:
         when = time.time() if attempted_at is None else attempted_at
         self._q(
@@ -909,9 +985,6 @@ class Store:
             (self.scope, path, str(error)[:1000], when),
         )
 
-    def clear_upload_failure(self, path: str) -> None:
-        self._q("delete from artifact_upload_failures where project=? and path=?", (self.scope, path))
-
     def upload_failures(self) -> dict[str, dict[str, Any]]:
         rows = self._q(
             "select path, error, attempted_at from artifact_upload_failures where project=?",
@@ -919,8 +992,16 @@ class Store:
         )
         return {r["path"]: {"error": r["error"], "attempted_at": r["attempted_at"]} for r in rows}
 
-    def stored_paths(self) -> set[str]:
-        return {r["path"] for r in self._q("select path from stored_artifacts where project=?", (self.scope,))}
+    def stored_paths(self, *, include_parts: bool = False) -> set[str]:
+        if not include_parts:
+            return {r["path"] for r in self._q("select path from stored_artifacts where project=?", (self.scope,))}
+        from .runner import manifest_part_rels
+
+        recs = self.stored_records()
+        paths = set(recs)
+        for rel, rec in recs.items():
+            paths.update(manifest_part_rels(rel, rec.get("manifest")))
+        return paths
 
     def stored_records(self) -> dict[str, dict[str, Any]]:
         """Every output recorded in the remote store: path -> {bytes, uploaded_at, manifest}."""
@@ -1101,6 +1182,169 @@ class Store:
                 return r["file"]
         return None
 
+    def restricted_summary(self) -> dict[str, Any]:
+        """Summary of private delegated runs, outputs, derived state, and posts
+        recorded in this project (#588)."""
+        rows = self._q(
+            "select id, node, status, restricted_to_user from runs "
+            "where project=? and restricted_to_user is not null",
+            (self.scope,),
+        )
+        if not rows:
+            return {
+                "has_data": False,
+                "owners": [],
+                "runs": 0,
+                "in_flight": 0,
+                "nodes": [],
+                "state_nodes": [],
+                "posts": 0,
+            }
+        run_ids = [r["id"] for r in rows]
+        owners = sorted({r["restricted_to_user"] for r in rows if r.get("restricted_to_user")})
+        nodes = sorted({r["node"] for r in rows if r.get("node")})
+        in_flight = sum(1 for r in rows if r.get("status") in ("queued", "running"))
+        state_nodes = sorted(
+            {
+                r["node"]
+                for r in self._q(
+                    "select node, run_id from node_state where project=? and run_id is not null",
+                    (self.scope,),
+                )
+                if r["run_id"] in run_ids
+            }
+        )
+        posts_count = sum(
+            1
+            for r in self._q("select run_id from posts where project=?", (self.scope,))
+            if r["run_id"] in run_ids
+        )
+        return {
+            "has_data": True,
+            "owners": owners,
+            "runs": len(rows),
+            "in_flight": in_flight,
+            "nodes": nodes,
+            "state_nodes": state_nodes,
+            "posts": posts_count,
+        }
+
+    def has_restricted_outputs(self) -> bool:
+        """Whether any private delegated run/output/state exists in this project (#588)."""
+        return bool(
+            self._q("select 1 from runs where project=? and restricted_to_user is not null limit 1", (self.scope,))
+        )
+
+    def clear_restricted_data(self) -> dict[str, Any]:
+        """Delete all private delegated runs, their derived state, posts,
+        partitioned versions, and publish records (#588).
+
+        Refuses with ``RuntimeError`` while any restricted run is still queued
+        or running. Returns counts plus project-relative artifact paths that are
+        no longer referenced by any remaining run (so the caller can unlink them
+        locally and from S3).
+        """
+        from .runner import manifest_part_rels
+
+        with self.db.transaction():
+            rows = self._q(
+                "select id, node, params_key, status, artifact_path, version "
+                "from runs where project=? and restricted_to_user is not null",
+                (self.scope,),
+            )
+            if not rows:
+                return {"runs": 0, "state_nodes": 0, "posts": 0, "unreferenced_paths": []}
+            if any(r.get("status") in ("queued", "running") for r in rows):
+                raise RuntimeError(
+                    "A private delegated run is still in progress: wait for it to finish or cancel it before clearing restricted outputs."
+                )
+            rids = {r["id"] for r in rows}
+            candidate_paths: set[str] = set()
+            part_keys: set[tuple[str, str]] = set()
+            for r in rows:
+                if r.get("artifact_path"):
+                    candidate_paths.add(r["artifact_path"])
+                if r.get("version") is not None:
+                    part_keys.add((r["node"], r.get("params_key") or ""))
+
+            # Gather part files referenced by stored manifests of candidate paths.
+            stored_recs = self.stored_records()
+            for rel in list(candidate_paths):
+                rec = stored_recs.get(rel)
+                if rec:
+                    candidate_paths.update(manifest_part_rels(rel, rec.get("manifest")))
+
+            # Delete derived state, posts, publish records, and partitioned manifests for affected nodes.
+            state_rows = self._q(
+                "select node, run_id from node_state where project=? and run_id is not null",
+                (self.scope,),
+            )
+            cleared_states = 0
+            for sr in state_rows:
+                if sr["run_id"] in rids:
+                    self._q("delete from node_state where project=? and node=?", (self.scope, sr["node"]))
+                    cleared_states += 1
+
+            post_rows = self._q("select id, run_id from posts where project=?", (self.scope,))
+            cleared_posts = 0
+            for pr in post_rows:
+                if pr["run_id"] in rids:
+                    self._q("delete from posts where project=? and id=?", (self.scope, pr["id"]))
+                    cleared_posts += 1
+
+            for rid in rids:
+                self._q("delete from publish_status where project=? and run_id=?", (self.scope, rid))
+
+            for node, pkey in part_keys:
+                for fr in self._q(
+                    "select distinct file from output_files where project=? and node=? and params_key=?",
+                    (self.scope, node, pkey),
+                ):
+                    candidate_paths.add(fr["file"])
+                self._q(
+                    "delete from output_partitions where project=? and node=? and params_key=?",
+                    (self.scope, node, pkey),
+                )
+                self._q(
+                    "delete from output_files where project=? and node=? and params_key=?",
+                    (self.scope, node, pkey),
+                )
+                self._q(
+                    "delete from published where project=? and node=? and params_key=?",
+                    (self.scope, node, pkey),
+                )
+
+            self._q("delete from runs where project=? and restricted_to_user is not null", (self.scope,))
+
+            # Keep any artifact path still referenced by a remaining non-restricted run or chunk.
+            still_used: set[str] = {
+                r["artifact_path"]
+                for r in self._q(
+                    "select distinct artifact_path from runs where project=? and artifact_path is not null",
+                    (self.scope,),
+                )
+            }
+            still_used.update(
+                r["file"]
+                for r in self._q("select distinct file from output_files where project=?", (self.scope,))
+            )
+            for rel in list(still_used):
+                rec = stored_recs.get(rel)
+                if rec:
+                    still_used.update(manifest_part_rels(rel, rec.get("manifest")))
+
+            unreferenced = sorted(candidate_paths - still_used)
+            for rel in unreferenced:
+                self._q("delete from stored_artifacts where project=? and path=?", (self.scope, rel))
+                self._q("delete from artifact_upload_failures where project=? and path=?", (self.scope, rel))
+
+        return {
+            "runs": len(rows),
+            "state_nodes": cleared_states,
+            "posts": cleared_posts,
+            "unreferenced_paths": unreferenced,
+        }
+
     # -- schedules ---------------------------------------------------------
     def paused(self) -> set[str]:
         return {r["node"] for r in self._q("select node from schedules where project=? and paused=1", (self.scope,))}
@@ -1122,6 +1366,78 @@ class Store:
             "on conflict(project, node) do update set cron=excluded.cron, last_fired=excluded.last_fired",
             (self.scope, node, cron, last_fired),
         )
+
+    # -- schedule identity authorizations (delegation.py) -------------------
+    def schedule_authorization(self, node: str) -> dict[str, Any] | None:
+        rows = self._q(
+            "select node, user_id, user_name, code_hash, covered_files, authorized_at, revoked_at, revoked_by "
+            "from schedule_authorizations where project=? and node=?",
+            (self.scope, node),
+        )
+        if not rows:
+            return None
+        r = dict(rows[0])
+        r["covered_files"] = json.loads(r["covered_files"]) if r.get("covered_files") else {}
+        return r
+
+    def schedule_authorizations(self) -> dict[str, dict[str, Any]]:
+        rows = self._q(
+            "select node, user_id, user_name, code_hash, covered_files, authorized_at, revoked_at, revoked_by "
+            "from schedule_authorizations where project=?",
+            (self.scope,),
+        )
+        out: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            r = dict(row)
+            r["covered_files"] = json.loads(r["covered_files"]) if r.get("covered_files") else {}
+            out[r["node"]] = r
+        return out
+
+    def set_schedule_authorization(
+        self,
+        node: str,
+        *,
+        user_id: str,
+        user_name: str,
+        code_hash: str,
+        covered_files: dict[str, str],
+        authorized_at: float | None = None,
+    ) -> dict[str, Any]:
+        prev = self.schedule_authorization(node) if authorized_at is None else None
+        when = time.time() if authorized_at is None else authorized_at
+        if prev is not None and when <= prev["authorized_at"]:
+            when = prev["authorized_at"] + 1e-6
+        self._q(
+            "insert into schedule_authorizations("
+            "project, node, user_id, user_name, code_hash, covered_files, authorized_at, revoked_at, revoked_by"
+            ") values(?,?,?,?,?,?,?,null,null) "
+            "on conflict(project, node) do update set "
+            "user_id=excluded.user_id, user_name=excluded.user_name, code_hash=excluded.code_hash, "
+            "covered_files=excluded.covered_files, authorized_at=excluded.authorized_at, "
+            "revoked_at=null, revoked_by=null",
+            (self.scope, node, user_id, user_name, code_hash, json.dumps(covered_files, sort_keys=True), when),
+        )
+        row = self.schedule_authorization(node)
+        assert row is not None
+        return row
+
+    def revoke_schedule_authorization(
+        self, node: str, *, revoked_by: str | None = None, revoked_at: float | None = None
+    ) -> dict[str, Any] | None:
+        when = time.time() if revoked_at is None else revoked_at
+        self._q(
+            "update schedule_authorizations set revoked_at=?, revoked_by=? "
+            "where project=? and node=? and revoked_at is null",
+            (when, revoked_by, self.scope, node),
+        )
+        return self.schedule_authorization(node)
+
+    def delete_schedule_authorization(self, node: str) -> bool:
+        had = bool(
+            self._q("select 1 from schedule_authorizations where project=? and node=?", (self.scope, node))
+        )
+        self._q("delete from schedule_authorizations where project=? and node=?", (self.scope, node))
+        return had
 
     # -- node state (exuvia.state()) ---------------------------------------
     def node_state(self, node: str) -> dict[str, Any] | None:
@@ -1290,17 +1606,20 @@ class Store:
     def env_vars(self) -> list[dict[str, Any]]:
         """Every variable, by name, with its value: for runs, never for clients."""
         rows = self._q(
-            "select name, value, secret, updated_at, updated_by from env_vars where project=? order by name",
+            "select name, value, secret, locked, updated_at, updated_by from env_vars where project=? order by name",
             (self.scope,),
         )
-        return [{**r, "secret": bool(r["secret"])} for r in rows]
+        return [{**r, "secret": bool(r["secret"]), "locked": bool(r.get("locked"))} for r in rows]
 
-    def set_env_var(self, name: str, value: str, secret: bool, updated_by: str | None = None) -> None:
+    def set_env_var(
+        self, name: str, value: str, secret: bool, updated_by: str | None = None, locked: bool = False
+    ) -> None:
         self._q(
-            "insert into env_vars (project, name, value, secret, updated_at, updated_by) values (?,?,?,?,?,?) "
+            "insert into env_vars (project, name, value, secret, locked, updated_at, updated_by) "
+            "values (?,?,?,?,?,?,?) "
             "on conflict (project, name) do update set value=excluded.value, secret=excluded.secret, "
-            "updated_at=excluded.updated_at, updated_by=excluded.updated_by",
-            (self.scope, name, value, int(secret), time.time(), updated_by),
+            "locked=excluded.locked, updated_at=excluded.updated_at, updated_by=excluded.updated_by",
+            (self.scope, name, value, int(secret), int(locked), time.time(), updated_by),
         )
 
     def reseal_env_var(self, name: str, old: str, new: str) -> None:
@@ -1370,13 +1689,13 @@ class Store:
         return [_revision(r) for r in rows]
 
     def code_revision_of(self, digest: str, *, node: str | None = None, path: str | None = None) -> dict[str, Any] | None:
-        """The newest revision of node ``node`` (or of file ``path``) that
-        recorded the content ``digest``; None when none did."""
+        """The newest revision of node ``node`` (or of file ``path``, or of
+        any file) that recorded the content ``digest``; None when none did."""
         column, value = ("node", node) if node is not None else ("path", path)
         rows = self._q(
-            f"select {REVISION_COLUMNS} from code_revisions where project=? and {column}=? and hash=? "
-            "order by saved_at desc, id desc limit 1",
-            (self.scope, value, digest),
+            f"select {REVISION_COLUMNS} from code_revisions where project=? and hash=? "
+            f"{f'and {column}=? ' if value is not None else ''}order by saved_at desc, id desc limit 1",
+            (self.scope, digest, *([value] if value is not None else [])),
         )
         return _revision(rows[0]) if rows else None
 
@@ -1529,6 +1848,8 @@ def stored_paths_at(db: Path) -> set[str]:
     files referenced by stored multi-output manifests."""
     import sqlite3
 
+    from .runner import manifest_part_rels
+
     con = sqlite3.connect(db)
     try:
         out: set[str] = set()
@@ -1543,12 +1864,7 @@ def stored_paths_at(db: Path) -> set[str]:
                     m = json.loads(raw_m)
                 except ValueError:
                     continue
-                if isinstance(m, dict) and isinstance(m.get("parts"), list):
-                    parent = Path(rel).parent.as_posix()
-                    for entry in m["parts"]:
-                        fname = entry.get("file") if isinstance(entry, dict) else None
-                        if isinstance(fname, str) and fname and "/" not in fname:
-                            out.add(f"{parent}/parts/{fname}")
+                out.update(manifest_part_rels(rel, m))
         return out
     except sqlite3.OperationalError:
         return set()  # created before the remote store existed

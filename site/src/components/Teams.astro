@@ -1,0 +1,148 @@
+---
+// A team's hub, on the Teams page: what people see, what an app of theirs
+// reads, and what it takes to run one. What it says is the README's "Hub" and
+// "Deploying".
+import adminKeys from "../assets/shots/admin-keys.png";
+import dataKeys from "../assets/shots/data-keys.png";
+import hub from "../assets/shots/hub.png";
+import { codeFigure, getHighlighter } from "../lib/highlight";
+import { url } from "../lib/paths";
+import Compare from "./Compare.astro";
+import Shot from "./Shot.astro";
+
+const h = await getHighlighter();
+const compose = codeFigure(
+  h,
+  `curl -O https://raw.githubusercontent.com/rlancer/exuvia/main/deploy/compose.yaml
+echo "EXUVIA_API_TOKEN=$(openssl rand -hex 16)" > .env
+docker compose up -d --wait --pull always`,
+  "bash",
+);
+
+/** What becomes of each part of an app that runs as a service of its own. */
+const moves = [
+  ["The code that loads its data", "A node: a Python function or a SQL file. It runs on a schedule, and its output is kept as Parquet."],
+  ["The cache", "Nothing to keep. The output is on disk or in your bucket, and a view asks for the rows it shows."],
+  ["The pages", "A view, written in React. Give your coding agent the old code and have it write the view over MCP."],
+  ["The Dockerfile", "Nothing. The hub is the one service, and a view can have an address of its own on it."],
+  ["The login and the list of users", "The Share dialog: people and groups who can view or edit, and links that expire."],
+  ["The passwords it needs", "Secrets of the project, or of its group when several apps use the same ones."],
+  ["The repository", "The project’s history: every save with its author, a diff and a way back. The hub can copy it to git."],
+];
+
+const run = [
+  ["Sign-in you already have", "Okta, Entra, Google, Keycloak or Auth0 over OIDC, or the headers of the SSO proxy in front of the hub.", "/docs/deploying/#schedules-auth-and-settings"],
+  ["Compose, Swarm or Kubernetes", "One service with a volume and a health check. CI brings each of the three up and tests it.", "/docs/deploying/"],
+  ["Untrusted code, elsewhere", "Local nodes run as the hub’s operating system user. Point the hub at an executor to run them in containers away from it.", "/docs/execution-model/"],
+  ["Backed up to git", "The hub mirrors every project’s code to a repository of yours, a few minutes after it changes.", "/docs/execution-model/#the-history-in-git-exuvia-mirror-for-code-backups"],
+];
+---
+
+<section>
+  <div class="wrap pair">
+    <div>
+      <h2>Everyone’s projects behind one sign-in</h2>
+      <p>
+        A project is private until its owner shares it. Editors work in it together, viewers read it, and a group keeps
+        related projects and their secrets in one folder.
+      </p>
+      <p>
+        See who else has a project open. When two people save the same node, the later save stops and shows the
+        difference instead of overwriting the first.
+      </p>
+      <a href={url("/docs/hub/")}>How a hub works →</a>
+    </div>
+    <Shot
+      image={hub}
+      crop={[470, 55, 760, 456]}
+      phone={[470, 55, 500, 440]}
+      slot="620px"
+      alt="The hub's home page for one person: the project they worked on last, then Customer churn, Credit risk and Markets, each with its node count, its owner and who can open it."
+    />
+  </div>
+</section>
+
+<section id="move">
+  <div class="wrap">
+    <h2>Move an app you already run</h2>
+    <p>
+      Most internal data apps are the same few parts: something that loads data, a cache, some pages, a Dockerfile and
+      a list of who may come in. On a hub most of them go away.
+    </p>
+    <Compare label="Where each part of an app goes on a hub" columns={["On a hub"]} rows={moves} />
+    <p>
+      A view reads and never writes. An app that changes a database, or isn’t Python underneath, stays a service, and can
+      read a hub’s outputs over the Data API.
+    </p>
+  </div>
+</section>
+
+<section>
+  <div class="wrap pair flip">
+    <div>
+      <h2>The same data in your own apps</h2>
+      <p>
+        Make a read-only key for the projects an app needs and query them with SQL over HTTP. The dialog writes the
+        prompt that hands the key to your coding agent.
+      </p>
+      <p>An admin sees every key on the hub: whose it is, what it reads and how much it is used.</p>
+      <a href={url("/docs/hub/#data-api-read-only-keys-for-your-own-apps")}>The Data API →</a>
+    </div>
+    <div class="stack">
+      <Shot
+        image={dataKeys}
+        crop={[398, 68, 644, 420]}
+        phone={[398, 236, 460, 372]}
+        slot="560px"
+        alt="The Data API keys dialog with a new key for a sales dashboard, and a prompt to paste into a coding agent that says how to use it."
+      />
+      <Shot
+        class="over"
+        image={adminKeys}
+        crop={[510, 470, 900, 180]}
+        phone={[510, 470, 460, 180]}
+        slot="460px"
+        alt="The admin's table of keys: risk dashboard, churn alerts and sales dashboard, with requests today, over 7 and over 30 days."
+      />
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>Three commands to a hub</h2>
+    <div class="deploy" set:html={compose} />
+    <dl>
+      {run.map(([title, body, path]) => (
+        <div><dt><a href={url(path)}>{title}</a></dt><dd>{body}</dd></div>
+      ))}
+    </dl>
+  </div>
+</section>
+
+<style>
+  section { padding-block: clamp(4rem, 8vw, 6.5rem); border-top: var(--border); }
+  .pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: clamp(2rem, 5vw, 5rem); align-items: center; }
+  h2 { font-size: var(--step-3); }
+  p { margin-top: 1.1rem; max-width: 38rem; color: var(--soft); }
+  .pair a { display: inline-block; margin-top: 1.4rem; color: var(--accent-hover); }
+  .stack { padding-bottom: 5rem; }
+  /* The admin's side of the same keys, laid over the corner of the dialog. */
+  .stack :global(.over) { position: absolute; right: -1.5rem; bottom: 0; width: 78%; }
+  .stack { position: relative; }
+  .deploy { max-width: 56rem; margin-top: 2rem; }
+  dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 2.5rem; margin: 3rem 0 0; }
+  dt { font-weight: 600; }
+  dt a { text-decoration-color: var(--accent); text-decoration-thickness: 2px; }
+  dd { margin: .5rem 0 0; color: var(--muted); font-size: 1.12rem; }
+  @media (min-width: 901px) {
+    .flip { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
+    .flip > :last-child { order: -1; }
+    .flip .stack :global(.over) { right: auto; left: -1.5rem; }
+  }
+  @media (max-width: 900px) {
+    .pair { grid-template-columns: minmax(0, 1fr); }
+    .stack { padding-bottom: 0; }
+    .stack :global(.over) { position: relative; right: 0; width: 100%; margin-top: 1rem; }
+  }
+</style>

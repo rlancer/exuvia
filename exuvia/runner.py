@@ -301,6 +301,19 @@ def manifest_part_path(manifest_path: str | Path, entry: dict[str, Any]) -> Path
     return Path(manifest_path).parent / "parts" / file_name
 
 
+def manifest_part_rels(rel: str, manifest: Any) -> list[str]:
+    """Project-relative ``<parent>/parts/<file>`` paths referenced by ``manifest``."""
+    if not (isinstance(manifest, dict) and isinstance(manifest.get("parts"), list)):
+        return []
+    parent = Path(rel).parent.as_posix()
+    out: list[str] = []
+    for entry in manifest["parts"]:
+        fname = entry.get("file") if isinstance(entry, dict) else None
+        if isinstance(fname, str) and fname and "/" not in fname and "\\" not in fname and fname not in (".", ".."):
+            out.append(f"{parent}/parts/{fname}")
+    return out
+
+
 def pack_manifest_zip(manifest_path: str | Path, dest: Path) -> None:
     """Build a deterministic ``<part>.parquet`` / ``<part>.json`` zip from a
     manifest and its local part files (used for HTTP ``.zip`` downloads and
@@ -861,12 +874,48 @@ def _sql_literal(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
-def _sql_inputs(con: Any, inputs: dict[str, Any], scratch: Path) -> None:
+VIEW_PREVIEW_ROWS = 200
+
+
+def _sql_param_literal(value: Any) -> str:
+    if value is None:
+        return "NULL"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return str(value)
+    return _sql_literal(str(value))
+
+
+def _bind_view_params(sql: str, params: dict[str, Any] | None) -> str:
+    """Substitute declared scalar ``$param`` placeholders into a SQL view body."""
+    if not params:
+        return sql
+    out = sql
+    for k, v in params.items():
+        out = re.sub(rf"\${re.escape(k)}\b", lambda _m, lit=_sql_param_literal(v): lit, out)
+    return out
+
+
+def _sql_inputs(
+    con: Any,
+    inputs: dict[str, Any],
+    scratch: Path,
+    *,
+    attached: Any = None,
+    downstream_sql: str = "",
+) -> None:
     """Each upstream table as a view named after its node, read from its
     Parquet file(s) where they are: no copy in memory, and DuckDB's own types.
+    An upstream ``-- store: view`` node is registered as a live DuckDB TEMP VIEW
+    (after attaching its sources) so filters and projections push straight down.
     A node with several outputs is a schema holding a view per table part.
     JSON outputs, and upstreams with no output, are not readable from SQL."""
+    view_deps: list[tuple[str, dict[str, Any]]] = []
     for dep, i in inputs.items():
+        if i.get("view"):
+            view_deps.append((dep, i["view"]))
+            continue
         name = '"' + dep.replace('"', '""') + '"'
         paths, kind = i.get("paths"), i.get("kind")
         if paths is not None and kind == "table":  # a partitioned output: its chunk files
@@ -911,6 +960,17 @@ def _sql_inputs(con: Any, inputs: dict[str, Any], scratch: Path) -> None:
                         alias = '"' + f"{dep}.{part}".replace('"', '""') + '"'
                         con.execute(f'create view {alias} as select * from {name}."{part}"')
 
+    if view_deps:
+        combined_sql = "\n".join([downstream_sql, *(v.get("sql", "") for _, v in view_deps)])
+        if attached is not None:
+            for _dep, v in view_deps:
+                for alias, source in (v.get("attach") or {}).items():
+                    attached.attach(alias, source, sql=combined_sql)
+        for dep, v in view_deps:
+            name = '"' + dep.replace('"', '""') + '"'
+            vsql = _without_trailing_terminators(_bind_view_params(str(v.get("sql") or ""), v.get("params")))
+            con.execute(f"create or replace temp view {name} as {vsql}")
+
 
 def _without_trailing_terminators(sql: str) -> str:
     """``sql`` without the semicolons and comments after its last statement.
@@ -918,16 +978,13 @@ def _without_trailing_terminators(sql: str) -> str:
     and fails on them when it reads that relation again."""
     import duckdb
 
-    tokens = duckdb.tokenize(sql)
+    from .sqltokens import tokenize
+
+    tokens = tokenize(sql)
     end = len(tokens)
-    while end:
-        pos, kind = tokens[end - 1]
-        stop = tokens[end][0] if end < len(tokens) else len(sql)
-        if kind == duckdb.token_type.comment or set(sql[pos:stop].strip()) == {";"}:
-            end -= 1
-        else:
-            break
-    return sql[: tokens[end][0]] if end < len(tokens) else sql
+    while end and (tokens[end - 1].kind == duckdb.token_type.comment or set(tokens[end - 1].text) == {";"}):
+        end -= 1
+    return sql[: tokens[end].start] if end < len(tokens) else sql
 
 
 def _project_on_path(root: Path) -> None:
@@ -980,10 +1037,17 @@ def _run_sql(
     sources: dict[str, str] | None = None,
     *,
     memory_limit: str | None = None,
+    project_root: Path | None = None,
+    store_mode: str = "parquet",
 ) -> dict[str, Any]:
     """Run a SQL node in DuckDB and write its result straight to Parquet with
     COPY. The rows never become a DataFrame, so every column keeps its DuckDB
     type (DATE, DECIMAL, nullable integers, time zones, lists, structs).
+
+    When ``store_mode == "view"``, full storage is bypassed: only a bounded
+    preview sample (``VIEW_PREVIEW_ROWS`` rows) and the full schema are stored
+    for the Data tab, while downstream nodes query the source live with full
+    predicate and projection pushdown.
 
     Parameters bind as in ``con.execute``: DuckDB named parameters, used by
     the last statement. The statements before it run first; the last one's
@@ -999,11 +1063,15 @@ def _run_sql(
             _configure_duckdb(con, scratch_dir, memory_limit)
             from exuvia import attach
 
-            attached = attach.Attached(con, print)
+            attached = attach.Attached(con, print, project_root=project_root)
             for alias, source in (sources or {}).items():
-                attached.attach(alias, source)
-            _sql_inputs(con, inputs, scratch_dir)
+                attached.attach(alias, source, sql=sql)
+            _sql_inputs(con, inputs, scratch_dir, attached=attached, downstream_sql=sql)
             sql = _without_trailing_terminators(sql)
+            from exuvia import catalogs, outputs
+
+            if outputs.sql_needs_spatial(sql):
+                catalogs.ensure_extension(con, "spatial")
             result = con.sql(sql, params=params) if params else con.sql(sql)
             if result is None:
                 raise TypeError("A SQL node ends with a query: the rows it returns are the node's output.")
@@ -1012,11 +1080,23 @@ def _run_sql(
             os.close(fd)
             tmp_path = Path(tmp)
             try:
-                [(rows,)] = con.execute(
-                    f"copy (select * from __exuvia_result) to {_sql_literal(tmp_path.as_posix())} ({DUCKDB_PARQUET})"
-                ).fetchall()
-                described = con.execute(f"describe select * from read_parquet({_sql_literal(tmp_path.as_posix())})")
-                schema = [{"name": r[0], "type": r[1]} for r in described.fetchall()]
+                if store_mode == "view":
+                    described = con.execute("describe select * from __exuvia_result")
+                    schema = [{"name": r[0], "type": r[1]} for r in described.fetchall()]
+                    [(rows,)] = con.execute(
+                        f"copy (select * from __exuvia_result limit {VIEW_PREVIEW_ROWS}) "
+                        f"to {_sql_literal(tmp_path.as_posix())} ({DUCKDB_PARQUET})"
+                    ).fetchall()
+                    print(
+                        f"exuvia: store=view (saved {int(rows)}-row preview sample; "
+                        "full output not stored — downstream nodes query live)"
+                    )
+                else:
+                    [(rows,)] = con.execute(
+                        f"copy (select * from __exuvia_result) to {_sql_literal(tmp_path.as_posix())} ({DUCKDB_PARQUET})"
+                    ).fetchall()
+                    described = con.execute(f"describe select * from read_parquet({_sql_literal(tmp_path.as_posix())})")
+                    schema = [{"name": r[0], "type": r[1]} for r in described.fetchall()]
                 con.close()
                 return {"kind": "table", **_keep(tmp_path, out_dir, "parquet"), "rows": int(rows), "schema": schema}
             finally:
@@ -1104,10 +1184,20 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
     # module is imported, so module-level code reads them too.
     os.environ.update(spec.get("env") or {})
     params = spec.get("params") or {}
-    exuvia._runtime = {"node": spec["node"], "params": params}  # what exuvia.param() reads
+    exuvia._runtime = {
+        "node": spec["node"],
+        "params": params,
+        "run_identity": spec.get("run_identity"),
+    }  # what exuvia.param() and exuvia.identity_token() read
     # What the node kept from its last runs (exuvia.state()); saved by the
     # control plane only if this run succeeds.
     exuvia._runtime["state"] = exuvia.State(spec.get("state") if isinstance(spec.get("state"), dict) else None)
+    progress_writer = None
+    if spec.get("progress_path"):
+        from exuvia.run_progress import ProgressWriter
+
+        progress_writer = ProgressWriter(Path(spec["progress_path"]))
+        exuvia._runtime["progress"] = progress_writer
     partition_by = spec.get("partition_by")
     have: list[str] = list(spec.get("partitions") or [])
     if partition_by:
@@ -1128,35 +1218,75 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
         header = sql_header(sql)
         if header.connection:
             raise ValueError("Run this SQL source on a hub with access to its connection.")
-        if header.attach:
+        has_view_inputs = any(i.get("view") for i in spec["inputs"].values())
+        if header.attach or has_view_inputs:
             _project_on_path(root)  # a connector under lib/
         return _run_sql(
-            sql, used, spec["inputs"], Path(spec["out_dir"]), header.attach, memory_limit=memory_limit
+            sql,
+            used,
+            spec["inputs"],
+            Path(spec["out_dir"]),
+            header.attach,
+            memory_limit=memory_limit,
+            project_root=root,
+            store_mode=header.store,
         )
-    fn = _load_python_node(root, root / spec["path"], spec["node"])
-    hints = _resolve_hints(fn)
-    with tempfile.TemporaryDirectory(prefix="exuvia-py-") as scratch:
-        scratch_dir = Path(scratch)
-        con = _configure_default_duckdb(scratch_dir, memory_limit)
-        try:
-            inputs = {
-                dep: load_artifact(
-                    i.get("path"),
-                    i.get("kind"),
-                    i.get("paths"),
-                    hint=hints.get(dep),
-                    scratch=scratch_dir,
-                    dep=dep,
-                )
-                for dep, i in spec["inputs"].items()
-            }
-            value = fn(**_typed_inputs(fn, inputs, hints=hints))
-            if partition_by:
-                _check_partitioned(value, partition_by)
-            saved = save_artifact(value, Path(spec["out_dir"]))
-        finally:
-            if con is not None:
-                _reset_duckdb(con, memory_limit=bool(memory_limit))
+    try:
+        fn = _load_python_node(root, root / spec["path"], spec["node"])
+        hints = _resolve_hints(fn)
+        with tempfile.TemporaryDirectory(prefix="exuvia-py-") as scratch:
+            scratch_dir = Path(scratch)
+            con = _configure_default_duckdb(scratch_dir, memory_limit)
+            try:
+                has_view_inputs = any(i.get("view") for i in spec["inputs"].values())
+                if has_view_inputs and con is not None:
+                    from exuvia import attach
+
+                    _project_on_path(root)
+                    attached = attach.Attached(con, print, project_root=root)
+                    _sql_inputs(con, spec["inputs"], scratch_dir, attached=attached)
+                inputs = {}
+                for dep, i in spec["inputs"].items():
+                    if i.get("transitive"):
+                        continue
+                    if i.get("view") and con is not None:
+                        rel = con.sql(f'select * from "{dep.replace(chr(34), chr(34) * 2)}"')
+                        target = _table_target(hints.get(dep))
+                        if target == "duckdb":
+                            inputs[dep] = rel
+                        elif target == "pyarrow_table":
+                            inputs[dep] = rel.arrow()
+                        elif target == "pyarrow_reader":
+                            inputs[dep] = rel.record_batch()
+                        elif target == "polars_df":
+                            import polars as pl
+
+                            inputs[dep] = pl.from_arrow(rel.arrow())
+                        elif target == "polars_lazy":
+                            import polars as pl
+
+                            inputs[dep] = pl.from_arrow(rel.arrow()).lazy()
+                        else:
+                            inputs[dep] = rel.df()
+                    else:
+                        inputs[dep] = load_artifact(
+                            i.get("path"),
+                            i.get("kind"),
+                            i.get("paths"),
+                            hint=hints.get(dep),
+                            scratch=scratch_dir,
+                            dep=dep,
+                        )
+                value = fn(**_typed_inputs(fn, inputs, hints=hints))
+                if partition_by:
+                    _check_partitioned(value, partition_by)
+                saved = save_artifact(value, Path(spec["out_dir"]))
+            finally:
+                if con is not None:
+                    _reset_duckdb(con, memory_limit=bool(memory_limit))
+    finally:
+        if progress_writer is not None:
+            progress_writer.close()
     # What the node published with exuvia.post and exuvia.email: kept with
     # the run, only if it succeeds.
     extra = {k: exuvia._runtime[k] for k in ("posts", "emails") if exuvia._runtime.get(k)}
@@ -1283,17 +1413,83 @@ def _peak_rss_mb() -> int | None:
     return int(round(rss / (1024 * 1024) if sys.platform == "darwin" else rss / 1024))
 
 
+class _Stacks:
+    """For exuvia's own test suite (pool._stacks_args): a file that says what
+    this runner is doing (``doing``) and, for as long as it goes on doing it,
+    the stacks of all its threads every ``after`` seconds.
+
+    They are taken by a thread that holds the GIL, not by faulthandler's
+    timer: that one reads the frames of threads as they run, which crashes a
+    busy process now and then (an access violation, seen while pandas was
+    being imported on Python 3.14). Faulthandler is only there for when this
+    thread cannot run for six times as long: something keeps the GIL, so
+    nothing runs."""
+
+    def __init__(self, path: str, after: float):
+        import faulthandler
+        import threading
+        import time
+
+        self._faulthandler, self._threading, self._time = faulthandler, threading, time  # no import while it watches
+        self._file = open(path, "a", encoding="utf-8")
+        self._after = after
+        self._since = time.monotonic()
+        threading.Thread(target=self._watch, name="exuvia stacks", daemon=True).start()
+
+    def doing(self, what: str) -> None:
+        self._since = self._time.monotonic()
+        self._write(f"{self._time.strftime('%H:%M:%S')} {what}\n")
+
+    def _write(self, text: str) -> None:
+        self._file.write(text)
+        self._file.flush()
+
+    def _watch(self) -> None:
+        while True:
+            self._faulthandler.dump_traceback_later(self._after * 6, repeat=True, file=self._file)
+            wait = self._since + self._after - self._time.monotonic()
+            if wait > 0:
+                self._time.sleep(wait)
+                continue
+            self._since = self._time.monotonic()
+            self._write(self._dump())
+
+    def _dump(self) -> str:
+        """Written as faulthandler writes them: no source lines, which would have to be read."""
+        out = [f"Timeout ({self._after:g} s)!"]
+        for ident, frame in sys._current_frames().items():
+            if ident == self._threading.get_ident():
+                continue
+            thread = self._threading._active.get(ident)  # not enumerate(): its lock may be what hangs
+            out.append(f"Thread {ident:#x} [{thread.name if thread else '?'}] (most recent call first):")
+            f: Any = frame
+            while f is not None:
+                out.append(f'  File "{f.f_code.co_filename}", line {f.f_lineno} in {f.f_code.co_name}')
+                f = f.f_back
+        return "\n".join(out) + "\n"
+
+
+def _nothing(what: str) -> None:
+    pass
+
+
 def main() -> None:
     """``runner <spec.json>`` runs immediately. ``runner --warm`` pre-imports
     the heavy data libraries, then blocks until the parent writes a spec path
     to stdin, runs that one node, and exits — a single-use, pre-warmed worker.
     """
+    doing = _nothing
     if sys.argv[1] == "--warm":
+        if len(sys.argv) > 3:
+            doing = _Stacks(sys.argv[2], float(sys.argv[3])).doing
+            del sys.argv[2:]
         for mod in WARM_IMPORTS:
+            doing(f"importing {mod}")
             try:
                 importlib.import_module(mod)
             except ImportError:
                 pass
+        doing("waiting for its spec (a warm runner may wait for long)")
         line = sys.stdin.readline().strip()
         if not line:  # parent shut down the pool
             return
@@ -1301,6 +1497,7 @@ def main() -> None:
     else:
         spec_path = sys.argv[1]
     spec = json.loads(Path(spec_path).read_text(encoding="utf-8"))
+    doing(f"running the node {spec['node']}")
     try:
         result = {"ok": True, **execute(spec)}
     except BaseException as e:  # noqa: BLE001 — report everything to the parent
@@ -1314,6 +1511,7 @@ def main() -> None:
         if peak >= PEAK_RSS_LOG_MB:
             print(f"exuvia: peak memory {peak} MB", flush=True)
     Path(spec["result_path"]).write_text(json.dumps(result), encoding="utf-8")
+    doing("done, exiting")
 
 
 if __name__ == "__main__":

@@ -33,6 +33,7 @@ from typing import Any, Callable, Protocol
 
 from . import filestamp, packages
 from .pool import WarmPool, kill
+from .run_progress import ProgressFn, ProgressWatcher
 from .project import VIEW_DIR, is_link
 from .runner import DUCKDB_PARQUET
 
@@ -42,6 +43,10 @@ SKIP_DIRS = {"__pycache__", "node_modules"}
 
 # Per-run cap on stored/streamed log text; 0 turns the cap off.
 MAX_LOG_BYTES = int(os.environ.get("EXUVIA_MAX_LOG_KB", "1024")) * 1024
+
+# How long a run waits, once its runner has ended, for output from a process
+# the node started and left running; counted from the last thing printed.
+LEFTOVER_S = 5.0
 
 LogFn = Callable[[str], None]
 
@@ -154,12 +159,17 @@ class ExecRequest:
     partitions: list[str] = field(default_factory=list)
     # What the node kept from its last runs (exuvia.state()).
     state: dict[str, Any] = field(default_factory=dict)
+    # Short-lived per-attempt run identity assertions (run_identity.py), kept
+    # out of env/os.environ and read inside the node via exuvia.identity_token().
+    run_identity: dict[str, Any] | None = None
     # Seconds the attempt may take (the node's ``timeout``); None: RUN_TIMEOUT_S.
     timeout: float | None = None
     # Whether the run was cancelled before its process started (the control
     # plane's view): checked before starting it, so a cancel that arrives
     # while inputs are read or packages install is not lost.
     cancelled: Callable[[], bool] | None = None
+    # Live application progress callback from ``exuvia.progress(...)`` (progress.py).
+    on_progress: ProgressFn | None = None
 
     @property
     def time_limit(self) -> float:
@@ -214,6 +224,74 @@ class Executor(Protocol):
 
 
 # -- local ------------------------------------------------------------------
+class _Output:
+    """Reads a runner's output on a thread of its own, a line at a time, into
+    ``on_log``. The pipe ends only when every process that holds it has
+    ended, and what a node starts holds it too: a run that read to the end
+    would wait for a process its node had left running, however long."""
+
+    def __init__(self, stream: Any, on_log: LogFn, on_error: Callable[[], None]):
+        self._stream = stream
+        self._on_log: LogFn | None = on_log
+        self._on_error = on_error
+        self._error: BaseException | None = None
+        self._rest = bytearray()  # an unfinished line
+        self._lock = threading.Lock()
+        self._quiet_since: float | None = time.monotonic()  # None: handling output now
+        self.thread = threading.Thread(target=self._read, daemon=True)
+        self.thread.start()
+
+    def _read(self) -> None:
+        with self._stream:
+            while chunk := self._stream.read1(65536):
+                if self._on_log is None:
+                    continue  # nobody listens any more: keep nothing
+                self._quiet_since = None
+                with self._lock:
+                    end = chunk.rfind(b"\n") + 1
+                    if end:
+                        self._emit(bytes(self._rest) + chunk[:end])
+                        self._rest.clear()
+                    self._rest += chunk[end:]
+                self._quiet_since = time.monotonic()
+        with self._lock:
+            self._emit(bytes(self._rest))
+
+    def _emit(self, data: bytes) -> None:
+        for raw in io.BytesIO(data):  # one line a call: that is what gets redacted
+            if self._on_log is None:
+                return
+            try:
+                self._on_log(raw.decode("utf-8", errors="replace"))
+            except BaseException as e:  # noqa: BLE001 - raised again on the run's own thread, by finish()
+                self._error, self._on_log = e, None
+                self._on_error()
+
+    def finish(self) -> bool:
+        """Call once the runner has ended: wait for the rest of its output.
+        False when something else still holds the pipe and has been quiet
+        for LEFTOVER_S; nothing goes to ``on_log`` after that, but the pipe
+        is still read, so the process is not held up."""
+        ended = time.monotonic()
+        while True:
+            quiet = self._quiet_since
+            wait = LEFTOVER_S if quiet is None else max(quiet, ended) + LEFTOVER_S - time.monotonic()
+            if wait <= 0:
+                break
+            self.thread.join(wait)
+            if not self.thread.is_alive():
+                break
+        left = self.thread.is_alive()
+        with self._lock:
+            if left:
+                self._emit(bytes(self._rest))
+            self._rest.clear()
+            self._on_log = None
+        if self._error is not None:
+            raise self._error
+        return not left
+
+
 class LocalExecutor:
     def __init__(
         self, cwd: Path, workers: int, packages_dir: Path | None = None, pool: WarmPool | None = None,
@@ -231,6 +309,7 @@ class LocalExecutor:
         # Workspace): installs through it show up in the workbench.
         self.packages: packages.Packages | None = None
         self._procs: dict[str, Any] = {}
+        self._left: set[Any] = set()  # runners that ended and left something running
         self._starting: set[str] = set()  # runs in execute() whose process has not started yet
         self._cancelled: set[str] = set()
         self._lock = threading.Lock()
@@ -241,7 +320,9 @@ class LocalExecutor:
 
     def close(self) -> None:
         """Stop this executor's runs, and its own pool (a shared one stays)."""
-        for p in list(self._procs.values()):
+        with self._lock:
+            procs = [*self._procs.values(), *self._left]
+        for p in procs:
             kill(p)
         if self._owns_pool:
             self.pool.close()
@@ -272,6 +353,7 @@ class LocalExecutor:
             return ExecResult(ok=False, error=f"the packages in {packages.PYPROJECT} could not be installed: {_summary(str(e))}")
         with tempfile.TemporaryDirectory(prefix="exuvia-") as tmp:
             result_path = Path(tmp) / "result.json"
+            progress_path = Path(tmp) / "progress.json"
             spec = {
                 "root": str(req.root),
                 "site": str(site) if site else None,
@@ -279,7 +361,13 @@ class LocalExecutor:
                 "kind": req.kind,
                 "path": req.path,
                 "inputs": {
-                    d: {"path": i.get("path"), "kind": i["kind"], **({"paths": i["paths"]} if "paths" in i else {})}
+                    d: {
+                        "path": i.get("path"),
+                        "kind": i["kind"],
+                        **({"paths": i["paths"]} if "paths" in i else {}),
+                        **({"view": i["view"]} if "view" in i else {}),
+                        **({"transitive": True} if i.get("transitive") else {}),
+                    }
                     for d, i in req.inputs.items()
                 },
                 "params": req.params,
@@ -287,9 +375,11 @@ class LocalExecutor:
                 "partition_by": req.partition_by,
                 "partitions": req.partitions,
                 "state": req.state,
+                "run_identity": req.run_identity,
                 "duckdb_memory_limit": os.environ.get("EXUVIA_DUCKDB_MEMORY_LIMIT", "").strip() or None,
                 "out_dir": str(req.out_dir),
                 "result_path": str(result_path),
+                "progress_path": str(progress_path),
             }
             spec_path = Path(tmp) / "spec.json"
             spec_path.write_text(json.dumps(spec), encoding="utf-8")
@@ -300,6 +390,9 @@ class LocalExecutor:
                 proc = self.pool.take()
                 self._procs[req.run_id] = proc
             assert proc.stdin and proc.stdout
+            watcher = ProgressWatcher(progress_path, req.on_progress) if req.on_progress is not None else None
+            if watcher is not None:
+                watcher.start()
             proc.stdin.write(f"{spec_path}\n".encode())
             proc.stdin.close()
             timed_out = threading.Event()
@@ -309,19 +402,31 @@ class LocalExecutor:
                 kill(proc)
 
             timer = threading.Timer(req.time_limit, time_up)
+            timer.daemon = True
             timer.start()
+            left = False
+            output = _Output(proc.stdout, on_log, on_error=lambda: kill(proc))
             try:
-                for raw in iter(proc.stdout.readline, b""):
-                    on_log(raw.decode("utf-8", errors="replace"))
                 code = proc.wait()
+                late = timed_out.is_set()  # not when only what the node left running is stopped below
+                left = not output.finish()
+                if left:
+                    self._leave(proc, output, timer)
+                    on_log(
+                        "\nexuvia: the runner has ended, but a process the node started is still running, and what it "
+                        "prints from now on is not kept: wait for it in the node\n"
+                    )
             finally:
-                timer.cancel()
+                if not left:
+                    timer.cancel()
+                if watcher is not None:
+                    watcher.stop()
                 with self._lock:
                     self._procs.pop(req.run_id, None)
 
             if req.run_id in self._cancelled:
                 return ExecResult(ok=False, error="cancelled")
-            if timed_out.is_set():
+            if late:
                 why = "the node's timeout" if req.timeout else "EXUVIA_RUN_TIMEOUT; set timeout= on the node to change it"
                 error = f"timed out after {req.time_limit:g}s ({why})"
                 on_log(f"\nexuvia: {error}: the attempt was stopped\n")
@@ -341,6 +446,20 @@ class LocalExecutor:
                         )
                 return ExecResult(ok=False, error=exit_reason(code))
             return ExecResult.from_runner(json.loads(result_path.read_text(encoding="utf-8")))
+
+    def _leave(self, proc: Any, output: _Output, timer: threading.Timer) -> None:
+        """The run is over, what its node started is not: it may go on, up to
+        the time the run had (``timer`` ends it) or until this executor closes."""
+        with self._lock:
+            self._left.add(proc)
+
+        def gone() -> None:
+            output.thread.join()
+            timer.cancel()
+            with self._lock:
+                self._left.discard(proc)
+
+        threading.Thread(target=gone, daemon=True).start()
 
     def cancel(self, run_id: str) -> bool:
         """Stop a run: kill its process, or keep it from starting while its
@@ -558,9 +677,15 @@ class RemoteExecutor:
                 "kind": req.kind,
                 "path": req.path,
                 "inputs": {
-                    d: {"kind": i["kind"], "chunks": chunked[d]}
-                    if d in chunked
-                    else {"kind": i["kind"], "has_file": bool(i.get("path")) or i.get("paths") is not None}
+                    d: {
+                        **(
+                            {"kind": i["kind"], "chunks": chunked[d]}
+                            if d in chunked
+                            else {"kind": i["kind"], "has_file": bool(i.get("path")) or i.get("paths") is not None}
+                        ),
+                        **({"view": i["view"]} if "view" in i else {}),
+                        **({"transitive": True} if i.get("transitive") else {}),
+                    }
                     for d, i in req.inputs.items()
                 },
                 "params": req.params,
@@ -568,6 +693,7 @@ class RemoteExecutor:
                 "partition_by": req.partition_by,
                 "partitions": req.partitions,
                 "state": req.state,
+                "run_identity": req.run_identity,
                 "timeout": req.timeout,
             }
             result: dict[str, Any] | None = None
@@ -586,6 +712,9 @@ class RemoteExecutor:
                     ev = json.loads(line)
                     if ev["type"] == "log":
                         on_log(ev["text"])
+                    elif ev["type"] == "progress" and req.on_progress is not None:
+                        if isinstance(ev.get("progress"), dict):
+                            req.on_progress(ev["progress"])
                     elif ev["type"] == "result":
                         result = ev["result"]
             if result is None:
@@ -639,51 +768,100 @@ class RemoteExecutor:
 
     @staticmethod
     def _unpack_manifest_bundle(bundle_path: Path, out_dir: Path, artifact_id: str) -> str:
-        mname = f"{artifact_id}.manifest.json"
-        parts_dir = out_dir / "parts"
-        parts_dir.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(bundle_path) as z:
-            raw_manifest = z.read(mname)
-            if hashlib.sha256(raw_manifest).hexdigest()[:16] != artifact_id:
-                raise RuntimeError("manifest hash mismatch after download")
-            manifest = json.loads(raw_manifest)
-            for entry in manifest.get("parts") or ():
-                fname = str(entry["file"])
-                sha = str(entry.get("sha256") or fname.split(".", 1)[0])
-                dest = parts_dir / fname
-                if dest.is_file():
-                    continue
-                fd, ptmp = tempfile.mkstemp(dir=parts_dir, suffix=".part")
-                os.close(fd)
-                ph = hashlib.sha256()
-                try:
-                    with z.open(f"parts/{fname}") as src, open(ptmp, "wb") as dst:
-                        while chunk := src.read(1024 * 1024):
-                            ph.update(chunk)
-                            dst.write(chunk)
-                    if ph.hexdigest()[:16] != sha:
-                        raise RuntimeError(f"part hash mismatch for {fname}")
-                    os.replace(ptmp, dest)
-                finally:
-                    if os.path.exists(ptmp):
-                        os.unlink(ptmp)
-        mfinal = out_dir / mname
-        if not mfinal.is_file():
-            fd, mtmp = tempfile.mkstemp(dir=out_dir, suffix=".manifest.tmp")
-            os.close(fd)
-            try:
-                Path(mtmp).write_bytes(raw_manifest)
-                os.replace(mtmp, mfinal)
-            finally:
-                if os.path.exists(mtmp):
-                    os.unlink(mtmp)
-        return str(mfinal)
+        return unpack_manifest_bundle(bundle_path, out_dir, artifact_id)
 
     def cancel(self, run_id: str) -> bool:
         try:
             return self.http.post(f"/v1/runs/{run_id}/cancel").json().get("ok", False)
         except Exception:  # noqa: BLE001 - best effort: an executor that can't be reached has nothing to stop
             return False
+
+
+_SAFE_PART_FILE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_HEX16 = re.compile(r"^[0-9a-f]{16}$")
+
+
+def pack_manifest_bundle(manifest_path: Path, dest: Path) -> Path:
+    """Atomically bundle a manifest-backed multi-output (the manifest plus its
+    referenced part files) into a ``ZIP_STORED`` archive at ``dest``."""
+    from .runner import manifest_part_path, read_manifest
+
+    mpath = manifest_path.resolve()
+    manifest = read_manifest(mpath)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=dest.parent, prefix=".bundle-", suffix=".zip")
+    os.close(fd)
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as z:
+            z.write(mpath, mpath.name)
+            seen_files: set[str] = set()
+            for entry in manifest["parts"]:
+                fname = str(entry["file"])
+                if fname in seen_files:
+                    continue
+                seen_files.add(fname)
+                z.write(manifest_part_path(mpath, entry), f"parts/{fname}")
+        os.replace(tmp, dest)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    return dest
+
+
+def unpack_manifest_bundle(bundle_path: Path, out_dir: Path, artifact_id: str) -> str:
+    """Verify and atomically unpack a manifest-bundle zip into ``out_dir``,
+    returning the path to ``<artifact_id>.manifest.json``."""
+    if not _HEX16.fullmatch(artifact_id):
+        raise RuntimeError(f"invalid manifest artifact_id: {artifact_id!r}")
+    mname = f"{artifact_id}.manifest.json"
+    parts_dir = (out_dir / "parts").resolve()
+    parts_dir.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(bundle_path) as z:
+        raw_manifest = z.read(mname)
+        if hashlib.sha256(raw_manifest).hexdigest()[:16] != artifact_id:
+            raise RuntimeError("manifest hash mismatch after download")
+        manifest = json.loads(raw_manifest)
+        if not isinstance(manifest, dict) or not isinstance(manifest.get("parts"), list):
+            raise RuntimeError("malformed manifest in bundle")
+        for entry in manifest["parts"]:
+            if not isinstance(entry, dict):
+                raise RuntimeError("malformed manifest part entry")
+            fname = entry.get("file")
+            if not isinstance(fname, str) or not _SAFE_PART_FILE.fullmatch(fname) or ".." in fname:
+                raise RuntimeError(f"unsafe part filename in manifest: {fname!r}")
+            sha = str(entry.get("sha256") or fname.split(".", 1)[0])
+            if not _HEX16.fullmatch(sha) or fname.split(".", 1)[0] != sha:
+                raise RuntimeError(f"invalid part hash for {fname!r}")
+            dest = (parts_dir / fname).resolve()
+            if not dest.is_relative_to(parts_dir):
+                raise RuntimeError(f"unsafe part path in manifest: {fname!r}")
+            if dest.is_file():
+                continue
+            fd, ptmp = tempfile.mkstemp(dir=parts_dir, suffix=".part")
+            os.close(fd)
+            ph = hashlib.sha256()
+            try:
+                with z.open(f"parts/{fname}") as src, open(ptmp, "wb") as dst:
+                    while chunk := src.read(1024 * 1024):
+                        ph.update(chunk)
+                        dst.write(chunk)
+                if ph.hexdigest()[:16] != sha:
+                    raise RuntimeError(f"part hash mismatch for {fname}")
+                os.replace(ptmp, dest)
+            finally:
+                if os.path.exists(ptmp):
+                    os.unlink(ptmp)
+    mfinal = out_dir / mname
+    if not mfinal.is_file():
+        fd, mtmp = tempfile.mkstemp(dir=out_dir, suffix=".manifest.tmp")
+        os.close(fd)
+        try:
+            Path(mtmp).write_bytes(raw_manifest)
+            os.replace(mtmp, mfinal)
+        finally:
+            if os.path.exists(mtmp):
+                os.unlink(mtmp)
+    return str(mfinal)
 
 
 CHUNK_ID = re.compile(r"^[0-9a-f]{16}$")

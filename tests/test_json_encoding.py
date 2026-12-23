@@ -158,3 +158,14 @@ def test_a_wide_random_answer_is_the_same_bytes(con):
     raw = query_json(con, sql, 5000, raw=True)
     assert len(raw["rows"]) == 5000
     assert encode_json(raw) == before(query_json(con, sql, 5000))
+
+
+def test_dataapi_schema_matches_decimal_string_encoding(con):
+    from exuvia.dataapi import QueryAnswer
+
+    desc = QueryAnswer.model_json_schema()["properties"]["rows"]["description"]
+    assert "decimals as fixed-point strings" in desc
+    assert "decimals as numbers" not in desc
+    payload = json.loads(encode_json(query_json(con, "select 123.450::decimal(10,3) as amount", 10, raw=True)))
+    assert payload["rows"] == [["123.450"]]
+

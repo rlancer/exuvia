@@ -16,8 +16,8 @@
     {"id": "params", "chapter": "Run parameters", "pad": 0.4, "text": "moves reads the run parameter. The params line declares it, and the query uses dollar as of: each rate on that date, and how far it moved from the business day before."},
     {"id": "runparam", "pad": 0.4, "text": "From a terminal, run it for one date with dash dash param."},
     {"id": "perday", "pad": 0.5, "text": "Its output is kept once per value. A run for another date doesn't overwrite this one, and running the same date again finds it fresh."},
-    {"id": "backfill", "chapter": "Replay a range of dates", "pad": 0.4, "text": "To replay a range, post the parameter and two dates to the backfill endpoint of the HTTP API. Exuvia runs moves for every weekday in between."},
-    {"id": "progress", "pad": 0.4, "text": "Its progress is on the same address. Ten days, none failed, and the twentieth was skipped because it was already fresh."},
+    {"id": "backfill", "chapter": "Replay a range of dates", "pad": 0.4, "text": "To replay a range, open Parameters in the workbench, pick Replay, and enter two dates. Exuvia runs moves for every weekday in between, and the same replay is available over the HTTP API."},
+    {"id": "progress", "pad": 0.4, "text": "Progress shows right under Parameters. Ten days ran, none failed, and the twentieth was skipped because it was already fresh."},
     {"id": "series", "chapter": "Every run in one table", "pad": 0.5, "text": "Each date is its own output. In SQL, moves underscore underscore runs puts them all in one table, with the date in an as of column: a time series for free."},
     {"id": "slot", "pad": 0.5, "text": "One more thing about schedules: a scheduled run is for its slot. If Friday's five o'clock run starts late, or only on Monday, as of is still Friday."},
     {"id": "outro", "chapter": "Where to go next", "pad": 0.8, "text": "The docs go further: keys, merging partial days, full refreshes, retries, and webhooks when a scheduled run fails."}

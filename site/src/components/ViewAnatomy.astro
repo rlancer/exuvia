@@ -1,4 +1,5 @@
 ---
+import { url } from "../lib/paths";
 // The example project's view, annotated: the one in the Workbench screenshots.
 import Anatomy from "./Anatomy.astro";
 import { c, f, k, ref, s, x } from "../lib/anatomy";
@@ -96,9 +97,11 @@ const notes = [
       and sharing, or query the same outputs over the read-only Data API in JSON, Arrow or Parquet.
     </p>
     <p class="links">
-      <a href="/docs/views/">How views work</a>
-      <a href="/docs/hub/#apps-at-addresses-of-their-own">Views as standalone apps</a>
-      <a href="/docs/http-api/#binary-data-arrow-and-parquet">Reading outputs over HTTP</a>
+      <a href={url("/demos/climate-warming/")}>Live static app demo</a>
+      <a href={url("/docs/views/")}>How views work</a>
+      <a href={url("/docs/publish-views/")}>Static / edge publishing</a>
+      <a href={url("/docs/hub/#apps-at-addresses-of-their-own")}>Views as standalone apps</a>
+      <a href={url("/docs/http-api/#binary-data-arrow-and-parquet")}>Reading outputs over HTTP</a>
     </p>
   </div>
 </Anatomy>

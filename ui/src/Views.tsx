@@ -31,6 +31,9 @@ import { HistoryBrowser } from "./History";
 import { useAccess } from "./Access";
 import { declined } from "./runGate";
 import { codeGroup, DownloadMenu, viewOutputGroups } from "./Export";
+import { ASSET_ACCEPT, assetName, assetProblem, assetUse, isAsset, readAsset } from "./views/assets";
+import { holdUnsaved } from "./unsaved";
+import { AssetPreview } from "./ui/AssetPreview";
 import { CodeEditor } from "./ui/CodeEditor";
 import { StateDot, statusOf, statusText } from "./ui/state";
 
@@ -75,6 +78,8 @@ export function Views(props: {
   open?: OpenView | null;
   /** Told which view is shown. */
   onShown?: (view: string | null) => void;
+  /** A view picked here, in the list or the tabs. */
+  onPick?: (view: string) => void;
 }) {
   const { project, dark, onOpenNode, open, onShown } = props;
   const [overrides, setOverrides] = useState<Params>({});
@@ -94,14 +99,9 @@ export function Views(props: {
   const [openFiles, setOpenFiles] = useState<Record<string, string>>({});
   useEffect(() => void (keptDrafts = drafts), [drafts]);
   useEffect(() => void (keptPane = pane), [pane]);
-  // Unsaved edits: ask before the page goes away.
+  // Unsaved edits, shown or left when Views closes: the browser asks before the page goes away.
   const anyDraft = Object.keys(drafts).length > 0;
-  useEffect(() => {
-    if (!anyDraft) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [anyDraft]);
+  useEffect(() => holdUnsaved("views/", anyDraft), [anyDraft]);
 
   /** Set (or with `null`, drop) the unsaved text of one file of one view. */
   const setDraft = useCallback((viewName: string, path: string, text: string | null) => {
@@ -141,6 +141,11 @@ export function Views(props: {
     setParamErr(null);
   });
 
+  const pick = (name: string) => {
+    setSelected(name);
+    props.onPick?.(name);
+  };
+
   const narrow = useMediaQuery("(max-width: 1100px)");
   // Nothing to list: the main area has the whole width (and says what a view is).
   const alone = views.length === 0 && (narrow || at !== null);
@@ -149,7 +154,7 @@ export function Views(props: {
   return (
     <div {...stylex.props(styles.views, alone && styles.viewsAlone)}>
       {alone ? null : narrow ? (
-        <TabList value={view?.name ?? ""} onChange={setSelected} aria-label="Views" hasDivider xstyle={styles.strip}>
+        <TabList value={view?.name ?? ""} onChange={pick} aria-label="Views" hasDivider xstyle={styles.strip}>
           {views.map((v) => (
             <Tab key={v.name} value={v.name} label={v.title || v.name} icon={<StateDot state={v.state} />} endContent={unsaved(v)} />
           ))}
@@ -168,7 +173,7 @@ export function Views(props: {
               <ListItem
                 key={v.name}
                 isSelected={view?.name === v.name}
-                onClick={() => setSelected(v.name)}
+                onClick={() => pick(v.name)}
                 align="first-line"
                 startContent={<StateDot state={v.state} />}
                 label={
@@ -474,6 +479,7 @@ function ViewPane(props: {
           <ViewFrame
             key={view.hash}
             view={view}
+            nodes={props.nodes}
             params={params}
             dark={dark}
             hidden={pane !== "view"}
@@ -587,6 +593,8 @@ ${addErr}`}
 /**
  * The Code pane: the view's files, one open in an editor. Saving writes the
  * file (PUT /api/views/{name}/files/{path}); the new hash rebuilds the frame.
+ * A picture, font, sound or model is shown in place of the editor, and added
+ * by dropping it on the pane or picking it (Add files).
  */
 function ViewCode(props: {
   view: ProjectView;
@@ -650,12 +658,77 @@ function ViewCode(props: {
     }
   };
 
+  /** Save picked or dropped files into the view's folder, and open the last one. */
+  const add = async (list: File[]) => {
+    if (!canEdit || busy || !list.length) return;
+    setBusy(true);
+    const problems: string[] = [];
+    let last: string | null = null;
+    for (const f of list) {
+      const path = assetName(f.name);
+      const problem = assetProblem(f);
+      if (problem) {
+        problems.push(problem);
+        continue;
+      }
+      try {
+        const source = await readAsset(f);
+        await api.saveViewFile(view.name, path, source);
+        setSaved((s) => ({ ...s, [path]: source }));
+        last = path;
+      } catch (e) {
+        problems.push(`${f.name}: ${(e as Error).message}`);
+      }
+    }
+    setErr(problems.join("\n") || null);
+    setBusy(false);
+    if (last) props.onFile(last);
+  };
+
+  const remove = async (path: string) => {
+    setDeleting(false);
+    setBusy(true);
+    setErr(null);
+    try {
+      await api.deleteViewFile(view.name, path);
+      setSaved((s) => Object.fromEntries(Object.entries(s ?? {}).filter(([p]) => p !== path)));
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const picker = useRef<HTMLInputElement>(null);
+  const [dropping, setDropping] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const asset = !!current && isAsset(current);
   const narrow = useMediaQuery("(max-width: 1100px)");
   const [discarding, setDiscarding] = useState(false);
   const unsavedDot = (f: string) => (f in drafts ? <StatusDot variant="accent" label="Unsaved changes" tooltip="Unsaved changes" /> : undefined);
 
   return (
-    <div {...stylex.props(styles.code)}>
+    <div
+      {...stylex.props(styles.code, dropping && styles.dropping)}
+      // Before the editor, which would paste a dropped file's bytes as text.
+      onDragOverCapture={(e) => {
+        if (!canEdit || !e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = "copy";
+        setDropping(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false);
+      }}
+      onDropCapture={(e) => {
+        if (!canEdit || !e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setDropping(false);
+        void add([...e.dataTransfer.files]);
+      }}
+    >
       {narrow ? (
         <TabList value={current ?? ""} onChange={props.onFile} aria-label={`Files of ${view.name}`} size="sm" hasDivider xstyle={styles.strip}>
           {files.map((f) => (
@@ -691,7 +764,9 @@ function ViewCode(props: {
         }}
       >
         {err && <Banner status="error" container="section" title={err} />}
-        {current ? (
+        {asset && saved?.[current] ? (
+          <AssetPreview key={current} path={current} source={saved[current]} use={assetUse(current)} />
+        ) : current ? (
           <CodeEditor
             key={current}
             value={text}
@@ -709,9 +784,36 @@ function ViewCode(props: {
             {current ? `${view.path}/${current}` : view.path}
           </Text>
           <HStack gap={2} vAlign="center" xstyle={styles.fixed}>
-            <Text type="supporting" color="secondary">
-              {dirty ? `unsaved · ${MOD}S save` : "saved"}
-            </Text>
+            {canEdit && (
+              <>
+                <input
+                  ref={picker}
+                  type="file"
+                  multiple
+                  hidden
+                  accept={ASSET_ACCEPT}
+                  aria-label="Files to add to the view"
+                  onChange={(e) => {
+                    const list = [...(e.currentTarget.files ?? [])];
+                    e.currentTarget.value = "";
+                    void add(list);
+                  }}
+                />
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  label="Add files"
+                  tooltip="Add pictures, fonts, sounds or 3D models to this view, or drop them on this pane"
+                  isDisabled={busy}
+                  onClick={() => picker.current?.click()}
+                />
+              </>
+            )}
+            {!asset && (
+              <Text type="supporting" color="secondary">
+                {dirty ? `unsaved · ${MOD}S save` : "saved"}
+              </Text>
+            )}
             <Button
               size="sm"
               variant="ghost"
@@ -726,7 +828,9 @@ function ViewCode(props: {
               <Button size="sm" variant="ghost" label="Discard" tooltip="Throw away the unsaved edits to this file" isDisabled={busy} onClick={() => setDiscarding(true)} />
             )}
             {canEdit && unsaved.length > 1 && <Button size="sm" label={`Save all (${unsaved.length})`} isDisabled={busy} onClick={() => save(unsaved)} />}
-            {canEdit ? (
+            {canEdit && asset ? (
+              <Button size="sm" variant="destructive" label="Delete" tooltip="Delete this file; History brings it back" isDisabled={busy} onClick={() => setDeleting(true)} />
+            ) : canEdit ? (
               <Button size="sm" variant={dirty ? "primary" : "secondary"} label="Save" isDisabled={!dirty || busy} onClick={() => save([current!])} />
             ) : (
               <Text type="supporting" color="secondary">
@@ -736,6 +840,17 @@ function ViewCode(props: {
           </HStack>
         </div>
       </div>
+      {deleting && asset && (
+        <AlertDialog
+          isOpen
+          onOpenChange={setDeleting}
+          title={`Delete ${current}?`}
+          description="Code that imports it stops working until it is back. Its saved versions stay in the History tab, which can restore it."
+          actionLabel="Delete"
+          actionVariant="destructive"
+          onAction={() => void remove(current)}
+        />
+      )}
       {discarding && dirty && (
         <AlertDialog
           isOpen
@@ -831,6 +946,13 @@ const styles = stylex.create({
     gridTemplateRows: { default: "minmax(0, 1fr)", [NARROW]: "auto minmax(0, 1fr)" },
     flexGrow: 1,
     minHeight: 0,
+  },
+  // Files are over the pane: dropping them adds them to the view.
+  dropping: {
+    outlineWidth: "2px",
+    outlineStyle: "solid",
+    outlineColor: colorVars["--color-accent"],
+    outlineOffset: "-2px",
   },
   files: {
     borderInlineEndWidth: "1px",

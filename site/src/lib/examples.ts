@@ -1,0 +1,196 @@
+import type { ImageMetadata } from "astro";
+import climateWarmingShot from "../assets/shots/climate-warming.png";
+import nycTaxiShot from "../assets/shots/nyc-taxi.jpg";
+import satellitesShot from "../assets/shots/satellites.jpg";
+import worldSoccerShot from "../assets/shots/world-soccer.jpg";
+import viewsShot from "../assets/shots/views.png";
+import { examples } from "./navigation";
+import type { Crop } from "./shots";
+import type { VideoName } from "./videos";
+
+type Recipe = {
+  summary: string;
+  video?: VideoName;
+  steps: [string, string, string][];
+  prompt: string;
+  repoPath?: string;
+  liveUrl?: string;
+  /** The colour a live app is known by, as red, green and blue: the light its picture gives off. */
+  glow?: string;
+  /** A live app's facts, and the view its deploy files publish. */
+  live?: { view: string; facts: [string, string][] };
+  image?: ImageMetadata;
+  /** The part of a screenshot of the workbench to show (components/Shot.astro). */
+  crop?: Crop;
+  imageAlt?: string;
+  preview?: { label: string; value: string; rows: [string, number][] };
+};
+const recipes: Record<keyof typeof examples, Recipe> = {
+  "climate-warming": {
+    summary: "Turn 177 years of NOAA temperature maps into a living 3D globe: scroll through every month since 1850, then click anywhere on Earth for its own history.",
+    video: "climate-warming",
+    repoPath: "examples/climate_warming",
+    liveUrl: "/demos/climate-warming/",
+    glow: "255 106 40",
+    live: {
+      view: "living_planet",
+      facts: [
+        ["Data", "NOAA, NASA and Natural Earth, open data"],
+        ["Size", "5.5M grid readings since 1850, 5,900+ stations"],
+        ["Refresh", "Every Monday, on a cron"],
+        ["Download", "About 750 KiB"],
+        ["Hosting", "$0, no server"],
+      ],
+    },
+    image: climateWarmingShot,
+    imageAlt: "The Earth at night glowing with heat, circled by rings of monthly temperatures from 1850 to now that turn from blue to orange",
+    steps: [
+      ["Ingest NOAA data", "Python nodes download NOAA's land and ocean grid since 1850 and its homogenized station records, while a live SQL view scans GHCN-Daily Parquet straight on public S3.", "data-sources"],
+      ["Model and join", "NumPy fits per-station warming slopes and seasonal splits across 5,900+ stations, then DuckDB Spatial joins them onto Natural Earth country polygons.", "nodes"],
+      ["Publish to the edge", "Bundle the React and WebGL globe with exuvia publish-view and serve the whole interactive app as static files with no backend.", "deploy-free"],
+    ],
+    prompt: "Open examples/climate_warming in this checkout. Run the graph, open the Every month since 1850 view and explore the globe. Then run exuvia publish-view examples/climate_warming living_planet --chrome none --out dist to build a standalone static bundle.",
+  },
+  "world-soccer": {
+    summary: "Put every men's international since 1872 on one soccer field: scroll through 154 years of matches, then pick a team and see how it got where it is.",
+    repoPath: "examples/world_soccer",
+    liveUrl: "/demos/world-soccer/",
+    glow: "52 200 110",
+    live: {
+      view: "every_match",
+      facts: [
+        ["Data", "International results by Mart Jürisoo and contributors, CC0"],
+        ["Size", "50,000+ matches, 337 teams"],
+        ["Refresh", "Every Monday, on a cron"],
+        ["Download", "About 640 KiB"],
+        ["Hosting", "$0, no server"],
+      ],
+    },
+    image: worldSoccerShot,
+    imageAlt: "A soccer field seen from the stand, each stripe of grass a decade, with every international match since 1872 as white dots that spread out toward the present",
+    steps: [
+      ["Attach the results", "A small JSON file makes the public results a data catalog of the project, and one SQL node reads all of them with no credentials.", "data-sources"],
+      ["Rate every team", "A Python node works out both teams' Elo ratings after every match. SQL and Python nodes on top of it find the spells at number one and the World Cup's biggest upsets.", "nodes"],
+      ["Publish to the edge", "Bundle the React and WebGL field with exuvia publish-view and serve it as static files with no backend.", "deploy-free"],
+    ],
+    prompt: "Open examples/world_soccer in this checkout. Run the graph, open the Every match since 1872 view and compare the United States with Mexico. Then run exuvia publish-view examples/world_soccer every_match --chrome none --out dist to build a standalone static bundle.",
+  },
+  satellites: {
+    summary: "Watch the sky fill up around the Earth, from Sputnik alone to more than 34,000 satellites, rockets and pieces of debris, and see what was in orbit on the day you were born.",
+    repoPath: "examples/satellites",
+    liveUrl: "/demos/satellites/",
+    glow: "80 135 255",
+    live: {
+      view: "since_sputnik",
+      facts: [
+        ["Data", "GCAT by Jonathan McDowell, CC BY 4.0"],
+        ["Size", "72,000+ objects since 1957"],
+        ["Refresh", "Every Monday, on a cron"],
+        ["Download", "About 1.2 MiB"],
+        ["Hosting", "$0, no server"],
+      ],
+    },
+    image: satellitesShot,
+    imageAlt: "The Earth from space inside a shell of tens of thousands of dots: blue satellites close in, orange debris around them, and a thin ring far out",
+    steps: [
+      ["Attach the catalog", "A small JSON file makes the public satellite catalog a data catalog of the project, and SQL nodes read it with no credentials.", "data-sources"],
+      ["Work out each life", "SQL nodes turn it into one row per object: what it is, when it went up and came down, and how high it flew. Others find the breakups that left the most debris.", "nodes"],
+      ["Publish to the edge", "Bundle the React and WebGL view with exuvia publish-view and serve it as static files with no backend.", "deploy-free"],
+    ],
+    prompt: "Open examples/satellites in this checkout. Run the graph, open the Everything since Sputnik view and show only the debris of Fengyun 1C. Then run exuvia publish-view examples/satellites since_sputnik --chrome none --out dist to build a standalone static bundle.",
+  },
+  "nyc-taxi": {
+    summary: "See New York drawn by nothing but the spots where people got in and out of a cab: scroll through one Friday of 2010 ride by ride, on to Uber and Lyft today, then drop a pin on your own corner.",
+    video: "nyc-taxi-geo",
+    repoPath: "examples/nyc_taxi",
+    liveUrl: "/demos/nyc-taxi/",
+    glow: "255 190 20",
+    live: {
+      view: "drawn_by_cabs",
+      facts: [
+        ["Data", "NYC TLC trip records, open data"],
+        ["Size", "27.7M GPS spots, 560,000 rides in one day"],
+        ["Refresh", "Every Monday, on a cron"],
+        ["Download", "About 4.6 MiB, the first picture in 0.8"],
+        ["Hosting", "$0, no server"],
+      ],
+    },
+    image: nycTaxiShot,
+    imageAlt: "Manhattan, Brooklyn and Queens in black ink on taxi yellow, every street made of the spots where taxi rides began or ended",
+    steps: [
+      ["Attach public Parquet", "SQL nodes read the city's trip records from the bundled public_s3 catalog with no credentials: a month of 2010 with exact GPS spots, and the newest Friday with Uber and Lyft.", "data-sources"],
+      ["Draw the city", "Python nodes print 27.7 million spots as ink on paper and learn the way over each river from the cabs that crossed it. SQL nodes count the day in steps of ten minutes.", "nodes"],
+      ["Publish to the edge", "Bundle the React and WebGL view with exuvia publish-view and serve it as static files with no backend.", "deploy-free"],
+    ],
+    prompt: "Open examples/nyc_taxi in this checkout. Run the graph, open the New York, drawn by its cabs view and pick the corner where most rides began after midnight. Then run exuvia publish-view examples/nyc_taxi drawn_by_cabs --chrome none --out dist to build a standalone static bundle.",
+  },
+  markets: {
+    summary: "Rank sectors by volatility, inspect individual stocks and flag moves above a threshold.",
+    video: "views",
+    repoPath: "examples/markets",
+    image: viewsShot,
+    crop: [252, 190, 836, 522],
+    imageAlt: "The Volatility board: eight tickers, sectors ranked by average volatility, and a chart of the one picked",
+    steps: [
+      ["Generate prices", "The weekday schedule adds synthetic closing prices for eight tickers. The first run fills in the history.", "partitioned-nodes"],
+      ["Calculate risk", "Python computes returns and 20-day volatility. A SQL query joins the results to the sector list.", "nodes"],
+      ["Open the board", "Select a sector in the React view. The alert node posts the board to the timeline when annualized volatility exceeds 40%.", "timeline"],
+    ],
+    prompt: "Open examples/markets in this checkout. Run the graph, open the volatility board and verify that selecting a sector changes the chart. Explain how vol_alerts decides when to post.",
+  },
+  operations: {
+    summary: "Give operations a live backlog by region and let a manager drill into late orders.",
+    video: "exploring-data",
+    preview: { label: "Open orders", value: "128", rows: [["West", 62], ["Central", 41], ["East", 25]] },
+    steps: [
+      ["Read orders", "Attach the orders database read-only in SQL. Supply the connection password through a project secret.", "attach"],
+      ["Refresh on demand", "Group open orders by region and age. Set a five-minute freshness window for the query.", "live-nodes"],
+      ["Find delays", "Show the oldest orders first and let viewers select a region to filter the table.", "views"],
+    ],
+    prompt: "Build an operations dashboard in exuvia. Start with synthetic orders with id, region, created_at, promised_at and status. Use a live SQL node with a 300-second freshness window. Show open orders by region, flag overdue orders and verify that filtering a region updates both the count and the table.",
+  },
+  review: {
+    summary: "Classify incoming documents and send ambiguous results to a human review queue.",
+    video: "own-agent",
+    preview: { label: "Awaiting review", value: "16", rows: [["Invoices", 8], ["Contracts", 5], ["Other", 3]] },
+    steps: [
+      ["Track new documents", "Start with a table of document IDs and text. Keep a cursor so the next scheduled run knows where to resume.", "state"],
+      ["Classify each record", "Call a model from a Python node. Save the label, rationale and review flag with each document ID.", "nodes"],
+      ["Review exceptions", "Put flagged records first in a view that shows the original text beside the suggested label.", "views"],
+    ],
+    prompt: "Create a scheduled exuvia document review workflow with synthetic invoices and contracts. Use a mock classifier until I configure a model. Store the document ID, text, label, rationale and review flag. Build a queue that opens the selected document and test it with an ambiguous record.",
+  },
+  briefing: {
+    summary: "Summarize yesterday’s performance and keep the original chart with every briefing.",
+    video: "timeline",
+    preview: { label: "Daily revenue", value: "$18,240", rows: [["Online", 10240], ["Retail", 6200], ["Partners", 1800]] },
+    steps: [
+      ["Roll up revenue", "Aggregate daily sales by channel and calculate the change from the prior day.", "nodes"],
+      ["Keep the evidence", "Post a short summary and a chart to the timeline. Each post keeps the output versions it used.", "timeline"],
+      ["Deliver the report", "Configure mail delivery and include a screenshot of the same chart in the morning email.", "node-email"],
+    ],
+    prompt: "Build a daily revenue briefing in exuvia with synthetic sales. Compare yesterday with the previous day by channel, create a React chart and post it to the timeline with a short summary. Prepare an email preview without sending anything.",
+  },
+  quality: {
+    summary: "Catch duplicate keys and missing values before they reach a shared report.",
+    video: "schedules",
+    preview: { label: "Checks passed", value: "24 / 27", rows: [["Orders", 9], ["Accounts", 8], ["Products", 7]] },
+    steps: [
+      ["Profile the input", "Compute a daily count of missing values and duplicate IDs for each incoming table.", "partitioned-nodes"],
+      ["Protect downstream data", "Require a unique key on the cleaned output so duplicate records fail validation.", "keys"],
+      ["Investigate an alert", "Post the failing checks to the timeline with a link to the affected run and inspect its inputs.", "timeline"],
+    ],
+    prompt: "Build an exuvia data quality monitor over synthetic orders, accounts and products. Track daily null counts and duplicate IDs. Record the check results before validating the cleaned output. Show failing checks in a React view and test with one duplicate order.",
+  },
+};
+
+export const gallery = (Object.keys(examples) as (keyof typeof examples)[]).map(id => ({
+  id, title: examples[id], ...recipes[id],
+}));
+
+/** The gallery in the order /examples/ shows it: what can be opened, then run, then built. */
+export const groups = [
+  { title: "Live apps", about: "Open one now. Each is a project in the repository, built by GitHub Actions and served by Cloudflare for $0.", items: gallery.filter(item => item.live) },
+  { title: "Run it yourself", about: "A project to open in the workbench on your machine, with synthetic data.", items: gallery.filter(item => item.repoPath && !item.live) },
+  { title: "Build guides", about: "Patterns to build with your coding agent. The previews show sample data.", items: gallery.filter(item => !item.repoPath) },
+];

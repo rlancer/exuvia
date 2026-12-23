@@ -37,7 +37,7 @@ def nums():
 TOTAL = "select sum(n) as s from nums\n"
 TOOL_NAMES = {"guide", *(t["name"] for t in TOOLS)}
 HUB_TOOL_NAMES = {
-    "list_projects", "confirm_project", "create_project", "fork_project", "export_project", "list_people", "list_groups", "get_group", "create_group", "update_group",
+    "list_projects", "confirm_project", "confirm_projects", "create_project", "fork_project", "export_project", "list_people", "list_groups", "get_group", "create_group", "update_group",
     "delete_group", "set_group_member", "set_project_group", "get_project_sharing", "set_project_member",
     "set_project_access",
 }
@@ -83,7 +83,9 @@ def check(seen: dict) -> None:
     assert seen["tools"]["write_node"].annotations.read_only_hint is False
     schema = seen["tools"]["run_node"].input_schema
     assert schema["required"] == ["name"] and "params" in schema["properties"]
-    assert "How exuvia works" in seen["guide"] and seen["guide"] == seen["instructions"]
+    # A client is told in a few lines what this is; the guide tool has how it works.
+    assert "How exuvia works" in seen["guide"] and "How exuvia works" not in seen["instructions"]
+    assert "call `guide` with the topic of the task" in seen["instructions"]
     assert not seen["wrote"].is_error and json.loads(text(seen["wrote"]))["written"] == "nums"
     out = json.loads(text(seen["ran"]))
     assert not seen["ran"].is_error and out["runs"] == {"nums": "success", "total": "success"}
@@ -336,7 +338,7 @@ def test_a_hub_url_relays_to_every_project(hub_served):
     assert hint["list_projects"] and hint["get_group"] and hint["read_node"] and hint["guide"]
     assert not hint["create_project"] and not hint["delete_group"] and not hint["write_node"]
     assert "project" not in tools["docs"].input_schema["properties"]  # about exuvia, not a project
-    assert not seen["docs"].is_error and text(seen["docs"]).startswith("### Kerberos")
+    assert not seen["docs"].is_error and text(seen["docs"]).startswith("## Kerberos")
     assert "no projects yet" in seen["instructions"]
     assert json.loads(seen["empty"])["projects"] == []
 
@@ -549,7 +551,7 @@ def test_a_hub_answers_mcp_over_http(hub_served):
 
     tools, nodes, instructions, asked, hub_asked = asyncio.run(one_project())
     assert tools == TOOL_NAMES and [n["name"] for n in nodes] == ["nums"]
-    assert "How exuvia works" in instructions
+    assert "exuvia, a DAG workbench" in instructions
     # No back-channel over the stateless endpoint: the link is in the answer.
     assert asked["workbench"] == f"{hub_served}/p/books/#env=API_KEY"
     assert asked["terminal"] == f"exuvia env set API_KEY --url {hub_served}/p/books"
@@ -794,6 +796,80 @@ def test_request_secret_on_a_local_project_points_at_the_terminal(tmp_path):
     ok, out = asyncio.run(go())
     res = json.loads(out)
     assert ok and "workbench" not in res and res["terminal"] == f"exuvia env set FRED_API_KEY {shell_quote(str(root))}"
+
+
+# -- request_env: a plain variable changes only when the user approves -------------------
+
+def test_request_env_asks_the_client_to_open_the_workbench_to_approve(served):
+    """#607: the proposal goes to the workbench for the user to approve;
+    the agent gets the link (and a client with URL elicitation asks the
+    user to open it), and nothing changes until it is approved."""
+    import httpx
+    import mcp_types as types
+
+    url, _root = served
+    httpx.put(f"{url}/api/env/AUTO_PUBLISH_ENABLED", json={"value": "false", "secret": False})
+    asked = []
+
+    async def on_elicit(_ctx, params):
+        asked.append(params)
+        return types.ElicitResult(action="accept")
+
+    params = StdioServerParameters(command=sys.executable, args=["-m", "exuvia.cli", "mcp", "--url", url])
+    change = {"name": "AUTO_PUBLISH_ENABLED", "value": "true", "reason": "publish the daily video"}
+
+    async def go():
+        async with Client(params, elicitation_callback=on_elicit) as client:
+            eliciting = await client.call_tool("request_env", change)
+        async with Client(params) as plain:
+            linked = await plain.call_tool("request_env", change)
+            httpx.post(f"{url}/api/env/changes/AUTO_PUBLISH_ENABLED", json={"value": "true"})
+            approved = await plain.call_tool("request_env", change)
+        return eliciting, linked, approved
+
+    try:
+        eliciting, linked, approved = asyncio.run(go())
+        [params] = asked
+        assert params.mode == "url" and params.url == f"{url}/#env=AUTO_PUBLISH_ENABLED"
+        assert "'false'" in params.message and "'true'" in params.message and "daily video" in params.message
+        res = json.loads(text(eliciting))
+        assert res["status"] == "pending" and res["user"] == "opened the link to answer it"
+        res = json.loads(text(linked))
+        assert res["status"] == "pending" and "user" not in res
+        assert res["workbench"] == f"{url}/#env=AUTO_PUBLISH_ENABLED" and res["workbench"] in res["message"]
+        assert json.loads(text(approved))["status"] == "approved"
+    finally:
+        httpx.delete(f"{url}/api/env/AUTO_PUBLISH_ENABLED")
+
+
+def test_request_env_on_a_local_project_points_at_the_terminal(tmp_path):
+    from exuvia.mcp_server import LocalBackend
+
+    root = project(tmp_path / "local")
+
+    async def go():
+        backend = LocalBackend(root)
+        await backend.start()
+        try:
+            return await backend.call("request_env", {"name": "REGION", "value": "eu-west-1", "reason": "x"})
+        finally:
+            await backend.stop()
+
+    ok, out = asyncio.run(go())
+    res = json.loads(out)
+    assert ok and "workbench" not in res and res["terminal"] == f"exuvia env set REGION --plain {shell_quote(str(root))}"
+    assert "'eu-west-1'" in res["message"]
+
+
+def test_request_env_on_a_hub_links_the_projects_workbench(a_hub, monkeypatch):
+    monkeypatch.setenv("EXUVIA_PUBLIC_URL", "https://exuvia.example.com")
+    with TestClient(a_hub) as hub:
+        mcp_call(hub, "/mcp", "create_project", {"id": "books", "name": "Books"})
+        mcp_call(hub, "/mcp", "confirm_project", {"project": "books"})
+        asked = mcp_call(hub, "/mcp", "request_env", {"project": "books", "name": "REGION", "value": "eu", "reason": "x"})
+        assert asked["status"] == "pending" and asked["workbench"] == "https://exuvia.example.com/p/books/#env=REGION"
+        asked = mcp_call(hub, "/p/books/mcp", "request_env", {"name": "MODE", "value": "fast", "reason": "x"})
+        assert asked["workbench"] == "https://exuvia.example.com/p/books/#env=MODE"
 
 
 @pytest.mark.parametrize("name", ["plain", "two words", "it's", "a & b", "a;b", "100%", "a$HOME", "a`b", ""])
@@ -1094,4 +1170,31 @@ def test_mcp_resource_tools_on_standalone_project(tmp_path):
     enriched = json.loads(resource_links(json.dumps({"resources": [], "message": "Done."}), "https://hub.example/p/a/"))
     assert enriched["workbench"] == "https://hub.example/p/a/#env"
     assert "https://hub.example/p/a/#env" in enriched["message"]
+
+
+def test_hub_backend_confirm_strips_whitespace_and_guide_validates_project(hub_served):
+    """Whitespace around a project id cannot bypass confirm_project on HubBackend,
+    and guide() rejects invalid project ids before constructing a URL."""
+    import httpx
+
+    from exuvia.mcp_server import HubBackend
+
+    r = httpx.post(f"{hub_served}/api/projects", json={"id": "books"}, headers={"Authorization": "Bearer s3cret"})
+    assert r.status_code == 200
+
+    async def go():
+        backend = HubBackend(hub_served, "s3cret", confirm=True)
+        await backend.start()
+        try:
+            # Invalid project id in guide() must fail locally without hitting /p/...
+            bad_guide = await backend.guide({"project": "../admin"})
+            assert bad_guide[0] is False
+
+            # Whitespace-padded project id on a HUB_PROJECT_CHANGES tool must still trigger CONFIRM_PROJECT!
+            res = await backend.call_tool("set_project_access", {"project": " books ", "access": "view"})
+            assert res.ok is False and res.text.startswith("CONFIRM_PROJECT:")
+        finally:
+            await backend.http.aclose()
+
+    asyncio.run(go())
 

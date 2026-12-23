@@ -9,6 +9,7 @@ import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { Link } from "@astryxdesign/core/Link";
+import { ProgressBar } from "@astryxdesign/core/ProgressBar";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { Text } from "@astryxdesign/core/Text";
 import { api, type GraphNode, type Preview, type Project, type ProjectDoc, type ProjectView } from "./api";
@@ -18,6 +19,7 @@ import { OutputChartPick, OutputRows, useOutputTable } from "./OutputTable";
 import { PAGE_ROWS } from "./rowWindow";
 import { notebook, type Cell, type Section } from "./notebookOrder";
 import { fmtNum } from "./util";
+import { formatRunProgress } from "./runProgress";
 import { Ago } from "./clock";
 import { failed } from "./toast";
 import { IconChevronRight, IconCode, IconCollapse, IconContents, IconDoc, IconLayers, IconPlay, IconUncollapse, IconWindow } from "./icons";
@@ -560,6 +562,8 @@ const NodeCell = memo(function NodeCell(props: {
   const [code, setCode] = useState(false);
   const busy = node.state === "running" || node.state === "queued";
   const status = statusOf(node.state);
+  const prog = node.state === "running" ? node.progress ?? null : null;
+  const hasTotal = prog !== null && prog.total !== null && prog.total > 0;
   const problem = node.parse_error || (node.state === "failed" || node.state === "error" ? node.reason : null);
   const meta = [node.rows != null ? `${fmtNum(node.rows)} rows` : null, node.output_kind === "multi" ? `${node.schema?.length ?? 0} outputs` : null].filter(Boolean);
   const finished = !busy && !!node.finished_at;
@@ -588,9 +592,9 @@ const NodeCell = memo(function NodeCell(props: {
           {node.state}
         </Text>
         <Text type="supporting" color="secondary" hasTabularNumbers maxLines={1} xstyle={styles.meta}>
-          {meta.join(" · ")}
+          {prog ? formatRunProgress(prog, { compact: true }) : meta.join(" · ")}
           {/* When it last ran, kept true by the clock without drawing the cell again. */}
-          {finished ? <>{meta.length ? " · " : ""}<Ago ts={node.finished_at} /></> : null}
+          {!prog && finished ? <>{meta.length ? " · " : ""}<Ago ts={node.finished_at} /></> : null}
         </Text>
         <span {...stylex.props(styles.grow)} />
         {canRun && (
@@ -607,7 +611,11 @@ const NodeCell = memo(function NodeCell(props: {
           </HStack>
         )}
       </div>
-      {busy && <div {...stylex.props(nodeCard.busyBar)} />}
+      {hasTotal ? (
+        <ProgressBar label={`${node.name} progress`} isLabelHidden value={Math.min(prog.completed, prog.total!)} max={prog.total!} />
+      ) : (
+        busy && <div {...stylex.props(nodeCard.busyBar)} />
+      )}
       {open && (
       <div {...stylex.props(styles.cellBody)}>
         {node.description ? (

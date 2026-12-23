@@ -4,13 +4,13 @@ node's ``timeout``, and logs that keep what a failed node printed."""
 
 import asyncio
 import json
-import sys
+import threading
 import time
 from types import SimpleNamespace
 
 import pytest
 
-from exuvia import mcp_server
+from exuvia import executor, mcp_server
 from exuvia.agent import Agent, _validate
 from exuvia.executor import exit_reason
 from exuvia.project import Project
@@ -201,20 +201,128 @@ def test_a_node_timeout_stops_a_hung_attempt(tmp_path):
     assert "the attempt was stopped" in ws.store.run(res["id"])["log"]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a runner's children are killed with its process group (POSIX)")
+def beats(tmp_path, wait):
+    """A node that starts a process of its own, which holds the runner's
+    output pipe and appends to the returned file for as long as it lives.
+    ``wait``: whether the node waits for it."""
+    beat = tmp_path / "beat"
+    child = f"""import time
+for _ in range(1200):
+    with open({str(beat)!r}, "a") as f:
+        f.write(".")
+    time.sleep(0.1)
+"""
+    body = f"""import subprocess, sys, time
+    from pathlib import Path
+    print("starting a child", flush=True)
+    child = subprocess.Popen([sys.executable, "-c", {child!r}])
+    while not Path({str(beat)!r}).exists():
+        time.sleep(0.05)
+    print("no newline at the end", end="", flush=True)
+    {"child.wait()" if wait else ""}
+    return pd.DataFrame({{'x': [1]}})"""
+    py(tmp_path, "shell", body=body, kw="timeout=20" if wait else "timeout=600")
+    return beat
+
+
+def stopped(beat):
+    """Whether the child is gone: nothing more is written for a while."""
+    size = beat.stat().st_size
+    time.sleep(1.5)
+    return beat.stat().st_size == size
+
+
 def test_a_timeout_ends_a_node_that_started_a_process_of_its_own(tmp_path):
     """The child holds the runner's output pipe: killing the runner alone
     left the run waiting for as long as the child lived."""
-    body = """import subprocess, sys
-    print("starting a child", flush=True)
-    subprocess.run([sys.executable, "-c", "import time; time.sleep(120)"])
-    return pd.DataFrame({'x': [1]})"""
-    py(tmp_path, "shell", body=body, kw="timeout=3")
+    beat = beats(tmp_path, wait=True)
     ws = Workspace(tmp_path)
     started = time.monotonic()
     res = run(ws, ["shell"])["shell"]
     assert time.monotonic() - started < 60
-    assert (res["status"], res["error"]) == ("failed", "timed out after 3s (the node's timeout)")
+    assert (res["status"], res["error"]) == ("failed", "timed out after 20s (the node's timeout)")
+    assert "still running" not in ws.store.run(res["id"])["log"]  # its output ended: the child went with the runner
+    assert stopped(beat)
+
+
+def test_cancelling_ends_what_the_node_started(tmp_path):
+    beat = beats(tmp_path, wait=True)
+    agent = Agent(Workspace(tmp_path))
+
+    async def steps(call):
+        _, started = await call("run_node", {"name": "shell", "wait_seconds": 0})
+        await until(beat.exists)
+        ok, out = await call("cancel_run", {"run_id": started["run_id"]})
+        assert ok and out["error"] == "cancelled"
+
+    in_loop(agent, steps)
+    assert stopped(beat)
+
+
+@pytest.mark.parametrize("end", ["time limit", "close"])
+def test_a_run_ends_with_its_node_not_with_a_process_the_node_left_running(tmp_path, monkeypatch, end):
+    """The run used to wait for the child, up to the node's timeout, and
+    then failed, though its result was there."""
+    timers = []
+
+    class Timer(threading.Timer):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            timers.append(self)
+
+    monkeypatch.setattr(executor.threading, "Timer", Timer)
+    monkeypatch.setattr(executor, "LEFTOVER_S", 1.0)
+    beat = beats(tmp_path, wait=False)
+    ws = Workspace(tmp_path)
+    started = time.monotonic()
+    res = run(ws, ["shell"])["shell"]
+    assert time.monotonic() - started < 60
+    assert res["status"] == "success"
+    log = ws.store.run(res["id"])["log"].replace("\r\n", "\n")
+    assert "starting a child\nno newline at the end\n" in log and "still running" in log
+    assert not stopped(beat)  # left alone...
+
+    left = ws.executor._left
+    assert len(left) == 1
+    if end == "close":
+        ws.executor.close()
+    else:  # ...for as long as the run could have taken
+        limit = next(t for t in timers if t.interval == 600)
+        assert limit.daemon and not limit.finished.is_set()
+        limit.function()
+    assert stopped(beat)
+    deadline = time.monotonic() + 30
+    while left and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not left
+
+
+def test_a_log_that_cannot_be_kept_fails_the_run_and_stops_its_node(tmp_path):
+    beat = beats(tmp_path, wait=True)
+    ex = executor.LocalExecutor(tmp_path / "cwd", 0)
+
+    def on_log(text):
+        raise RuntimeError("disk full")
+
+    req = executor.ExecRequest("r", "shell", "python", "nodes/shell.py", tmp_path, tmp_path / "out", timeout=600)
+    with pytest.raises(RuntimeError, match="disk full"):
+        ex.execute(req, on_log)
+    assert not ex._procs and not ex._left
+    assert not beat.exists() or stopped(beat)
+
+
+def test_output_arrives_a_line_at_a_time_and_whole():
+    """However the pipe cuts it: each line is redacted on its own."""
+    chunks = [b"a\nb", b"b", b"b\r\n\n", "é".encode()[:1], "é".encode()[1:], b"\nlast"]
+
+    class Stream:
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def read1(self, n): return chunks.pop(0) if chunks else b""
+
+    got = []
+    assert executor._Output(Stream(), got.append, lambda: None).finish()
+    assert got == ["a\n", "bbb\r\n", "\n", "é\n", "last"]
 
 
 def test_cancelling_a_run_queued_behind_another_leaves_the_first_in_flight(tmp_path):

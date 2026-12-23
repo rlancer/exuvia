@@ -5,9 +5,14 @@ the built-in agent has (agent.TOOL_SPECS): list, read and write nodes, helpers
 and views, arrange nodes in stages, run a node and follow or cancel its runs,
 query outputs, define parameters, browse and restore revisions, tag the
 project's code, see packages and secrets by name, and read exuvia's docs. The
-agent's instructions (how exuvia works, this project's parameters and notes)
-are the server's ``instructions``, and the ``guide`` tool returns them too,
-for clients that do not pass instructions to their model.
+server's ``instructions`` say in a few lines what exuvia is and to read the
+``guide`` tool, which returns how exuvia works with this project's parameters
+and notes: whole, one topic, or one tool's schema (guide.py).
+
+With ``--compact`` (``?mode=compact`` over HTTP) the client gets the tools
+nearly every task uses, and the rest behind ``read`` and ``write``
+(guide.compact_tools): for a client that puts every tool's schema in the
+model's context, where the whole list is some 10,000 tokens of each request.
 
 Three ways to reach projects:
 
@@ -48,14 +53,21 @@ from pathlib import Path
 from dataclasses import dataclass
 from typing import Any
 
+from .guide import (
+    BRIEF_MAX, TOOL_ARG, TOPIC_ARG, clip, compact_tools, expand_call, guide_args, integrations_line, tool_answer, topic_problem, topic_text, topics_line,
+)
+
 ORIGIN = "mcp"
 GUIDE_TOOL = {
     "name": "guide",
     "description": (
         "How exuvia works and how to write this project's nodes, helpers, views and parameters, "
-        "with the project's own parameters and notes. Read it before you write or change anything."
+        "with the project's own parameters and notes. Read it, or the `topic` of the task, before you write or "
+        "change anything."
     ),
-    "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
+    "input_schema": {
+        "type": "object", "properties": {"topic": TOPIC_ARG, "tool": TOOL_ARG}, "additionalProperties": False,
+    },
 }
 REMOTE_TIMEOUT = 900.0  # a run_node call waits for the run to finish (wait_seconds, at most 900)
 # While a tool call is still going, a progress notification this often (when
@@ -64,14 +76,18 @@ REMOTE_TIMEOUT = 900.0  # a run_node call waits for the run to finish (wait_seco
 HEARTBEAT_S = 15.0
 
 # A hub's own tools (HubBackend), besides every project tool with a `project` argument.
+# Keep this short: it is repeated on ~60 project tools in hub_tool_list. The full
+# project-selection rule lives in hub_instructions, list_projects, and NO_PROJECT.
 PROJECT_ARG = {
     "type": "string",
-    "description": (
-        "The project's id, as list_projects shows it: the project the user named, or the one this "
-        "conversation already works in. If the user has not said which and the hub has more than one, "
-        "ask them first; never pick one yourself."
-    ),
+    "description": "Project id (from list_projects); ask them first if unclear.",
 }
+OPTIONAL_PROJECT_ARG = {
+    "type": "string",
+    "description": "Optional project id (from list_projects) to include connection status.",
+}
+# Project tools that also work hub-wide without a `project` argument.
+HUB_OPTIONAL_PROJECT = frozenset({"describe_integration"})
 # A project tool called without `project`, on a hub.
 NO_PROJECT = (
     "INVALID_INPUT: name the project as `project` (its id; list_projects shows them). "
@@ -81,9 +97,11 @@ HUB_TOOLS: list[dict[str, Any]] = [
     {
         "name": "list_projects",
         "description": (
-            "The projects on this exuvia hub (id, name, number of nodes) and the templates a new one can "
-            "start from. Every other tool works in one project, named by its `project` argument. The list "
-            "is not a choice: its order means nothing, so when the user has not said which project to "
+            "The projects on this exuvia hub (id, name, number of nodes, and connected hub integration ids "
+            "when integrations are configured), the templates a new one can start from, and the hub's "
+            "configured integrations catalog when any exist. Every other tool works in one project, named "
+            "by its `project` argument (except `guide` and `describe_integration`, where `project` is optional). "
+            "The list is not a choice: its order means nothing, so when the user has not said which project to "
             "work in, show them the projects and ask."
         ),
         "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
@@ -342,7 +360,35 @@ CONFIRM_TOOL: dict[str, Any] = {
         "additionalProperties": False,
     },
 }
+CONFIRM_PROJECTS_TOOL: dict[str, Any] = {
+    "name": "confirm_projects",
+    "description": (
+        "Confirm a specific set of projects you are about to change in one step, once the user has reviewed "
+        "and approved that exact list (for example, rerunning checks across several projects). Before you call "
+        "it, show each project's name, id and workbench link together (list_projects gives them), let the user "
+        "narrow the list, and confirm only the projects they approved; never call it on their behalf without "
+        "asking, and never pass wildcards or try to select every project implicitly. Keep using confirm_project "
+        "for a single project. Each approved project keeps its own "
+        f"{int(CONFIRM_IDLE_S // 60)}-minute inactivity timer (activity in one does not extend another), and "
+        "normal permission checks still apply on every call. Returns a status for each requested project so you "
+        "can report which ones are confirmed and which still need attention."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "projects": {
+                "type": "array",
+                "items": {"type": "string"},
+                "minItems": 1,
+                "description": "Explicit project ids on this hub, as list_projects shows them (no wildcards).",
+            },
+        },
+        "required": ["projects"],
+        "additionalProperties": False,
+    },
+}
 HUB_TOOLS.insert(1, CONFIRM_TOOL)
+HUB_TOOLS.insert(2, CONFIRM_PROJECTS_TOOL)
 HUB_TOOL_NAMES = frozenset(t["name"] for t in HUB_TOOLS)
 # The hub tools that change a project (its group or who can open it): confirmed first, as project tools are.
 HUB_PROJECT_CHANGES = {"set_project_group", "set_project_member", "set_project_access"}
@@ -359,11 +405,12 @@ def needs_confirm(name: str) -> bool:
 
 
 class Confirmed:
-    """The projects an agent has confirmed (confirm_project), by who it signs
-    in as (``who``: a person's name, "" for the API token or nobody), each
-    with when it was last confirmed or worked in. A relay (``exuvia mcp
-    --url``) is one agent's session and keeps its own; the hub's ``/mcp``
-    serves every client statelessly and keeps one per person, in the process."""
+    """The projects an agent has confirmed (confirm_project / confirm_projects),
+    by who it signs in as (``who``: a person's name, "" for the API token or
+    nobody), each with when it was last confirmed or worked in. A relay
+    (``exuvia mcp --url``) is one agent's session and keeps its own; the hub's
+    ``/mcp`` serves every client statelessly and keeps one per person, in the
+    process."""
 
     def __init__(self) -> None:
         self._at: dict[tuple[str, str], float] = {}
@@ -397,19 +444,75 @@ def unconfirmed(project: str, name: str, workbench: str, title: str | None = Non
     )
 
 
-def confirm_answer(entry: dict[str, Any], workbench: str) -> str:
-    """confirm_project's answer: the project, from the hub's listing."""
+def _confirm_entry(entry: dict[str, Any], workbench: str) -> dict[str, Any]:
     out = {k: entry.get(k) for k in ("id", "name", "description", "nodes") if entry.get(k) not in (None, "")}
     owner = entry.get("owner")
     if isinstance(owner, dict) and owner.get("name"):
         out["owner"] = owner["name"]
     out["workbench"] = workbench
+    return out
+
+
+def confirm_answer(entry: dict[str, Any], workbench: str) -> str:
+    """confirm_project's answer: the project, from the hub's listing."""
+    out = _confirm_entry(entry, workbench)
     out["message"] = (
         f"Confirmed: you may change {entry.get('name') or entry['id']} ({entry['id']}) while you keep working in it "
         f"(it lapses after {int(CONFIRM_IDLE_S // 60)} minutes without a call there). Tell the user you are starting "
         "in it, with its link: its workbench lights up while you work."
     )
     return json.dumps(out, indent=1)
+
+
+def parse_confirm_projects(raw: Any) -> tuple[list[Any] | None, str | None]:
+    """Validate and deduplicate ``confirm_projects``'s ``projects`` argument."""
+    if not isinstance(raw, list) or not raw:
+        return None, "projects must be a non-empty list of explicit project ids on this hub (no wildcards): list_projects shows them"
+    seen: set[str] = set()
+    ordered: list[Any] = []
+    for item in raw:
+        if isinstance(item, str):
+            if item in seen:
+                continue
+            seen.add(item)
+        ordered.append(item)
+    return ordered, None
+
+
+def invalid_project_reason(project: Any) -> str | None:
+    """Why ``project`` is not a valid explicit project id for confirm_projects, or None."""
+    from .hub import PROJECT_ID
+
+    if isinstance(project, str) and any(c in project for c in "*?"):
+        return f"wildcards like {project!r} are not allowed: pass explicit project ids as list_projects shows them"
+    if not isinstance(project, str) or not PROJECT_ID.match(project):
+        return f"invalid project id {project!r}: pass explicit project ids as list_projects shows them"
+    return None
+
+
+def confirm_projects_answer(results: list[dict[str, Any]]) -> tuple[bool, str]:
+    """``confirm_projects``'s structured per-project answer."""
+    confirmed = [r["id"] for r in results if r["status"] == "confirmed"]
+    attention = [r["id"] for r in results if r["status"] != "confirmed"]
+    mins = int(CONFIRM_IDLE_S // 60)
+    if confirmed and not attention:
+        msg = (
+            f"Confirmed {len(confirmed)} project(s): {', '.join(confirmed)} (each lapses after {mins} minutes "
+            "without a call in that project; activity in one does not extend another). Tell the user which projects "
+            "you are starting in, with their links."
+        )
+    elif confirmed:
+        msg = (
+            f"Confirmed {len(confirmed)} project(s) ({', '.join(confirmed)}); {len(attention)} still need attention "
+            f"({', '.join(str(x) for x in attention)}). Each confirmed project keeps its own {mins}-minute inactivity "
+            "timer."
+        )
+    else:
+        msg = f"No projects were confirmed; {len(attention)} need attention ({', '.join(str(x) for x in attention)})."
+    return bool(confirmed), json.dumps(
+        {"confirmed": confirmed, "needs_attention": attention, "projects": results, "message": msg},
+        indent=1,
+    )
 
 
 def made_project(name: str, ok: bool, text: str) -> str | None:
@@ -436,10 +539,13 @@ HUB_GUIDE_TOOL = {
     "name": "guide",
     "description": (
         "With `project`: how exuvia works and how to write that project's nodes, helpers, views and parameters, "
-        "with the project's own parameters and notes; read it before you write or change anything there. "
-        "Without: how this hub works and its projects."
+        "with the project's own parameters and notes; read it, or the `topic` of the task, before you write or change "
+        "anything there. Without: how this hub works and its projects."
     ),
-    "input_schema": {"type": "object", "properties": {"project": PROJECT_ARG}, "additionalProperties": False},
+    "input_schema": {
+        "type": "object", "properties": {"project": PROJECT_ARG, "topic": TOPIC_ARG, "tool": TOOL_ARG},
+        "additionalProperties": False,
+    },
 }
 
 
@@ -626,25 +732,33 @@ async def hub_api_call(name: str, args: dict[str, Any], request: HubRequest, bas
         answer = {**answer, "workbench": f"{base_url}/p/{answer['id']}/"}
     if name == "export_project" and isinstance(answer, dict) and isinstance(answer.get("path"), str) and base_url:
         answer = {**answer, "url": f"{base_url}{answer['path']}"}
-    return True, json.dumps(answer, indent=1)
+    return True, json.dumps(answer, separators=(",", ":"))
 
 
 def hub_tool_list(project_tools: list[dict[str, Any]], hidden: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
     """A hub's tools: its own but ``hidden``, then each project tool with a
-    required ``project`` (but those in PROJECT_FREE as they are)."""
+    required ``project`` (or optional for HUB_OPTIONAL_PROJECT; PROJECT_FREE as they are)."""
     out = [t for t in HUB_TOOLS if t["name"] not in hidden]
     for t in project_tools:
         if t["name"] in PROJECT_FREE:
             out.append({"name": t["name"], "description": t["description"], "input_schema": t["input_schema"]})
             continue
         schema = dict(t["input_schema"])
-        schema["properties"] = {"project": PROJECT_ARG, **schema.get("properties", {})}
-        schema["required"] = ["project", *schema.get("required", [])]
+        if t["name"] in HUB_OPTIONAL_PROJECT:
+            schema["properties"] = {"project": OPTIONAL_PROJECT_ARG, **schema.get("properties", {})}
+            schema["required"] = list(schema.get("required", []))
+        else:
+            schema["properties"] = {"project": PROJECT_ARG, **schema.get("properties", {})}
+            schema["required"] = ["project", *schema.get("required", [])]
         out.append({"name": t["name"], "description": t["description"], "input_schema": schema})
     return out
 
 
-def hub_instructions(url: str, projects: list[dict[str, Any]] | str) -> str:
+def hub_instructions(
+    url: str,
+    projects: list[dict[str, Any]] | str,
+    integrations: list[dict[str, Any]] | None = None,
+) -> str:
     """What an agent connected to a whole hub is told; ``projects`` is the
     hub's project list, or why it is not available."""
     if isinstance(projects, str):
@@ -652,16 +766,36 @@ def hub_instructions(url: str, projects: list[dict[str, Any]] | str) -> str:
     elif not projects:
         listing = "It has no projects yet: create_project makes one."
     else:
-        rows = "\n".join(
-            f"- {p['id']}: {p['name']} ({p['nodes']} nodes)" + (f": {p['description']}" if p.get("description") else "")
-            for p in projects
-        )
+        def _row(p: dict[str, Any]) -> str:
+            meta = f"{p['nodes']} nodes"
+            integs = p.get("integrations")
+            if integs:
+                meta += f"; integrations: {', '.join(integs)}"
+            desc = f": {p['description']}" if p.get("description") else ""
+            return f"- {p['id']}: {p['name']} ({meta}){desc}"
+
+        rows = "\n".join(_row(p) for p in projects)
         listing = f"Its projects:\n{rows}"
+    integ_section = ""
+    if integrations:
+        def _irow(it: dict[str, Any]) -> str:
+            desc = f" — {it['description']}" if it.get("description") else ""
+            spec_hint = (
+                f" (call `describe_integration(id={it['id']!r})` for API endpoints and schemas)"
+                if it.get("has_spec")
+                else ""
+            )
+            return f"- `{it['id']}` ({it['name']}, {it['mode']}): populates `os.environ[{it['env_var']!r}]`{desc}{spec_hint}"
+
+        integ_section = "\n\nHub integrations (available to projects in Data → Connections & OAuth):\n" + "\n".join(
+            _irow(it) for it in integrations
+        )
     return (
         f"An exuvia hub at {url}: many exuvia projects (DAG workbenches of Python and SQL nodes), each "
         f"with its own nodes, runs, outputs and views, and its workbench at {url}/p/<project>/. "
         "Every project tool takes the project's id as `project`; `docs` (exuvia's documentation, the `exuvia` "
-        "command line included) and `version` (which exuvia this is and how to update it) need none. "
+        "command line included) and `version` (which exuvia this is and how to update it) need none, and "
+        "`describe_integration` takes `project` optionally (omit `project` to inspect a hub integration's API spec). "
         "Before you write or change anything in a project, call `guide` with that `project`: it says how "
         "exuvia works and holds the project's own "
         "parameters and notes. Work in the project the user names, or the one this conversation already "
@@ -670,7 +804,9 @@ def hub_instructions(url: str, projects: list[dict[str, Any]] | str) -> str:
         "never the first one listed just because it is first. With exactly one project, use it. "
         "Then confirm it: before your first change to a project (writing, deleting or running anything in it), "
         "tell the user its name, id and workbench link, ask whether that is the project they mean, and once they "
-        "say yes call `confirm_project` with it. Until then every change there is refused with CONFIRM_PROJECT, "
+        "say yes call `confirm_project` with it (or, when the user wants to work across a specific set of projects, "
+        "show all of their names, ids and links together, let them narrow the list, and call `confirm_projects` "
+        "with only the explicit ids they approved). Until then every change there is refused with CONFIRM_PROJECT, "
         "and reading is not. "
         "When the user asks, create_project makes a project and fork_project copies one's code into a new one; "
         "export_project gives a link to a project's export, for create_project's from_export on another hub or a "
@@ -680,8 +816,39 @@ def hub_instructions(url: str, projects: list[dict[str, Any]] | str) -> str:
         "is shared with (get_project_sharing, set_project_member, set_project_access; list_people finds someone). "
         "For an app or notebook of the user's own that should read outputs from several projects, the hub has "
         "read-only data API keys, which the person makes in the workbench: see `docs` topic `Data API`. "
-        f"{listing}"
+        f"{listing}{integ_section}"
     )
+
+
+def hub_brief(
+    url: str, projects: list[dict[str, Any]] | str, integrations: list[dict[str, Any]] | None = None,
+) -> str:
+    """What a client connected to a whole hub is told when it connects:
+    hub_instructions in short (guide.py says why), with as many of its
+    projects as fit."""
+    text = (
+        f"An exuvia hub at {url}: many exuvia projects, each a DAG workbench of Python and SQL nodes (data pipelines) with "
+        "React views (dashboards, apps) on their outputs. Use these tools for data, pipeline, schedule or dashboard work "
+        "there. Every project tool takes the project's id as `project`. Before you write or change anything in a project, "
+        "call `guide` with that `project` and the topic of the task: exuvia has its own conventions, so don't guess them.\n\n"
+        "- Work in the project the user names, or the one this conversation already works in. When neither says which and "
+        "the hub has more than one, ask the user which one before you call any project tool: never pick one yourself, and "
+        "never the first one listed just because it is first.\n"
+        "- Before your first change to a project, tell the user its name, id and workbench link "
+        f"({url}/p/<project>/), ask whether that is the project they mean, and once they say yes call `confirm_project` "
+        "(`confirm_projects` for an exact list they approved). Until then every change there is refused with "
+        "CONFIRM_PROJECT; reading is not.\n"
+        "- Create or fork a project, or change its group or sharing, only when the user asks.\n\n"
+        f"Topics of `guide`: {topics_line()}. With `tool`, one tool's exact schema. Without `project` or a topic: how this "
+        "hub works, its projects and its integrations."
+    ) + integrations_line(integrations)
+    if isinstance(projects, str):
+        return f"{text}\n\n(The project list is not available: {projects}.)"
+    if not projects:
+        return f"{text}\n\nIt has no projects yet: create_project makes one."
+    head = "\n\nIts projects:\n"
+    rows = "\n".join(f"- {p['id']}: {p['name']}" for p in projects)
+    return text + head + clip(rows, BRIEF_MAX - len(text) - len(head), f"({len(projects)} in all: list_projects shows them)")
 
 
 def shell_quote(path: str, windows: bool = os.name == "nt") -> str:
@@ -723,6 +890,48 @@ def secret_request_links(text: str, workbench: str | None, terminal: str) -> str
     return json.dumps(res)
 
 
+def env_change_links(text: str, workbench: str | None, terminal: str) -> str:
+    """A ``request_env`` answer that waits for the user, with where they
+    approve it: the workbench's Environment dialog opened on the variable
+    (``workbench``: the project's address, when known), or else, for a
+    project folder no workbench serves, the command that sets it in their
+    own terminal (``terminal``: ``exuvia env set``'s arguments after the
+    name)."""
+    try:
+        res = json.loads(text)
+    except ValueError:
+        return text
+    if not isinstance(res, dict) or res.get("status") != "pending":
+        return text
+    name = res["name"]
+    if workbench:
+        res["workbench"] = f"{workbench.rstrip('/')}/#env={name}"
+        where = f"at {res['workbench']} (the workbench's Environment dialog), where they approve or decline it"
+    else:
+        res["terminal"] = f"exuvia env set {name} --plain{(' ' + terminal) if terminal else ''}"
+        where = f"in their own terminal with `{res['terminal']}`, typing {res['value']!r} when it asks"
+    res["message"] = (
+        f"{res['message']} They answer it {where}. Never run that yourself; call request_env again with the same "
+        "value to see whether they approved it."
+    )
+    return json.dumps(res)
+
+
+def request_links(name: str, text: str, workbench: str | None, terminal: str) -> str:
+    """A tool's answer with the links its tool gives the user: where to
+    set a secret (request_secret), approve a change (request_env) or see
+    the project's resources."""
+    from .agent import RESOURCE_TOOLS
+
+    if name == "request_secret":
+        return secret_request_links(text, workbench, terminal)
+    if name == "request_env":
+        return env_change_links(text, workbench, terminal)
+    if name in RESOURCE_TOOLS:
+        return resource_links(text, workbench)
+    return text
+
+
 def resource_links(text: str, workbench: str | None) -> str:
     """Attach the project's Settings → Environment link (``workbench``) to a
     ``list_resources``, ``request_resource`` or ``withdraw_resource_request``
@@ -743,17 +952,25 @@ def resource_links(text: str, workbench: str | None) -> str:
 
 
 def url_elicitation(text: str) -> tuple[str, str] | None:
-    """(message, url) for a ``request_secret`` answer that has a workbench
-    link, to ask the user through the client (MCP URL-mode elicitation)."""
+    """(message, url) for a ``request_secret`` or ``request_env`` answer
+    that has a workbench link, to ask the user through the client (MCP
+    URL-mode elicitation)."""
     import json
 
     try:
         res = json.loads(text)
     except ValueError:
         return None
-    if not isinstance(res, dict) or res.get("status") != "requested" or not res.get("workbench"):
+    if not isinstance(res, dict) or res.get("status") not in ("requested", "pending") or not res.get("workbench"):
         return None
     why = f": {res['reason']}" if res.get("reason") else ""
+    if res["status"] == "pending":
+        was = "unset" if res.get("current") is None else repr(res["current"])
+        return (
+            f"Approve changing {res['name']} from {was} to {res['value']!r} in exuvia{why}. You approve or decline it "
+            "in exuvia.",
+            res["workbench"],
+        )
     return f"Set the secret {res['name']} in exuvia{why}. You enter it in exuvia, not here.", res["workbench"]
 
 
@@ -793,8 +1010,9 @@ def _images(raw: Any) -> tuple[dict[str, str], ...]:
 class Backend:
     """The tool-call layer the MCP server (build_server) and ``exuvia tool``
     (toolcli.py) share. A backend says what it offers (``instructions``,
-    ``tools``) and answers ``call_tool``; ``guide`` is the guide tool's
-    answer (by default the instructions)."""
+    the few lines a client gets when it connects, and ``tools``) and answers
+    ``call_tool`` and the ``guide`` tool (``tool`` in it is answered here,
+    from the tools)."""
 
     guide_tool: dict[str, Any] = GUIDE_TOOL
 
@@ -808,7 +1026,14 @@ class Backend:
         raise NotImplementedError
 
     async def guide(self, args: dict[str, Any]) -> tuple[bool, str] | ToolResult:
-        return True, await self.instructions()
+        raise NotImplementedError
+
+    async def _guide_call(self, args: dict[str, Any]) -> tuple[bool, str] | ToolResult:
+        args = guide_args(args)
+        if args.get("tool"):
+            return tool_answer(args["tool"], await self.list_tools())
+        problem = topic_problem(args["topic"]) if args.get("topic") is not None else None
+        return (False, problem) if problem else await self.guide(args)
 
     async def list_tools(self, include_guide: bool = True, *, live: bool = False) -> list[dict[str, Any]]:
         """Every tool, the guide first unless ``include_guide`` is false.
@@ -819,7 +1044,7 @@ class Backend:
 
     async def call(self, name: str, args: dict[str, Any]) -> ToolResult:
         """Call tool ``name``, the guide included."""
-        res = await (self.guide(args) if name == self.guide_tool["name"] else self.call_tool(name, args))
+        res = await (self._guide_call(args) if name == self.guide_tool["name"] else self.call_tool(name, args))
         return res if isinstance(res, ToolResult) else ToolResult(*res)
 
     def unreachable(self, e: Exception) -> str:
@@ -833,11 +1058,11 @@ class Backend:
 class LocalBackend(Backend):
     """A project opened in this process."""
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, *, recover_interrupted: bool = True):
         from .agent import Agent
         from .workspace import Workspace
 
-        self.ws = Workspace(root)
+        self.ws = Workspace(root, recover_interrupted=recover_interrupted)
         self.agent = Agent(self.ws, command="mcp")
 
     async def start(self) -> None:
@@ -847,19 +1072,20 @@ class LocalBackend(Backend):
         await self.ws.stop()
 
     async def instructions(self) -> str:
-        return self.agent.instructions()
+        return self.agent.brief()
+
+    async def guide(self, args: dict[str, Any]) -> tuple[bool, str] | ToolResult:
+        return self.agent.guide(args)
 
     async def tools(self) -> list[dict[str, Any]]:
-        from .agent import TOOLS
-
-        return TOOLS
+        return self.agent.tools()
 
     async def call_tool(self, name: str, args: dict[str, Any]) -> tuple[bool, str] | ToolResult:
         ok, text, extra = await self.agent.call_tool(name, args, ORIGIN)
         if extra.get("images"):
             return tool_result(ok, text, extra)
-        if ok and name == "request_secret":
-            text = secret_request_links(text, None, shell_quote(str(self.ws.project.root)))
+        if ok:
+            text = request_links(name, text, None, shell_quote(str(self.ws.project.root)))
         return ok, text
 
 
@@ -956,7 +1182,8 @@ class RemoteBackend(_Relay):
         from .remote import Unreachable
 
         try:
-            return (await self._load_guide())["instructions"]
+            guide = await self._load_guide()
+            return guide.get("brief") or guide["instructions"]  # an older server has only the whole guide
         except Unreachable as e:
             return self.offline_message(e)
 
@@ -968,7 +1195,12 @@ class RemoteBackend(_Relay):
         from .remote import Unreachable
 
         try:
-            return True, (await self._load_guide())["instructions"]
+            if args.get("topic") is None:
+                return True, (await self._load_guide())["instructions"]
+            r = await self.http.get(f"{self.api}/guide", params={"topic": args["topic"]})
+            if r.status_code != 200:
+                return False, f"HTTP {r.status_code}: {r.text[:2000]}"
+            return True, r.json()["instructions"]
         except Unreachable as e:
             return ToolResult(False, self.offline_message(e), unreachable=True)
 
@@ -997,14 +1229,10 @@ class RemoteBackend(_Relay):
         res = await self._post(name, args)
         if not res.ok or res.images:
             return res
-        from .agent import RESOURCE_TOOLS
-
         ok, text = res
-        if ok and name == "request_secret":
+        if ok:
             base = self.api.removesuffix("/api")
-            text = secret_request_links(text, base, f"--url {base}")
-        elif ok and name in RESOURCE_TOOLS:
-            text = resource_links(text, self.api.removesuffix("/api"))
+            text = request_links(name, text, base, f"--url {base}")
         return ok, text
 
     async def _post(self, name: str, args: dict[str, Any]) -> ToolResult:
@@ -1097,13 +1325,25 @@ class HubBackend(_Relay):
 
     async def instructions(self) -> str:
         listing = await self._projects()
-        return hub_instructions(self.url, listing.text if isinstance(listing, ToolResult) else listing["projects"])
+        if isinstance(listing, ToolResult):
+            return hub_brief(self.url, listing.text)
+        return hub_brief(self.url, listing["projects"], listing.get("integrations"))
 
     async def guide(self, args: dict[str, Any]) -> tuple[bool, str] | ToolResult:
-        project = args.get("project")
+        from .hub import PROJECT_ID
+
+        project, topic = args.get("project"), args.get("topic")
+        if not project and topic is not None:
+            return True, topic_text(topic, await self.tools())
         if not project:
-            return True, await self.instructions()
-        r = await self._request("GET", f"{self.url}/p/{project}/api/guide", also=(404,))
+            listing = await self._projects()
+            if isinstance(listing, ToolResult):
+                return True, hub_instructions(self.url, listing.text)
+            return True, hub_instructions(self.url, listing["projects"], listing.get("integrations"))
+        if not isinstance(project, str) or not PROJECT_ID.match(project):
+            return False, NO_PROJECT
+        where = f"{self.url}/p/{project}/api/guide" + (f"?topic={topic}" if topic is not None else "")
+        r = await self._request("GET", where, also=(404,))
         if isinstance(r, ToolResult):
             return r
         if r.status_code == 404:
@@ -1126,18 +1366,22 @@ class HubBackend(_Relay):
         """The refusal of ``name``'s change to ``project`` when it is not confirmed; None when it may go ahead."""
         from .hub import PROJECT_ID
 
-        # An id that is not one is the call's own error to give (hub_api_call, NO_PROJECT).
-        if not self.confirm or not isinstance(project, str) or not PROJECT_ID.match(project):
+        # hub_api_call strips project ids, so strip here before matching too.
+        if not self.confirm or not isinstance(project, str):
             return None
-        if self.confirmed.ok("", project):
+        pid = project.strip()
+        if not PROJECT_ID.match(pid):
             return None
-        entry = await self._entry(project)
+        if self.confirmed.ok("", pid):
+            return None
+        entry = await self._entry(pid)
         if isinstance(entry, ToolResult):
             return entry
-        return ToolResult(False, unconfirmed(project, name, f"{self.url}/p/{project}/", entry.get("name")))
+        return ToolResult(False, unconfirmed(pid, name, f"{self.url}/p/{pid}/", entry.get("name")))
 
     async def call_tool(self, name: str, args: dict[str, Any]) -> tuple[bool, str] | ToolResult:
         import json
+        from urllib.parse import quote
 
         from .hub import PROJECT_ID
         from .remote import Unreachable
@@ -1152,6 +1396,31 @@ class HubBackend(_Relay):
                     return entry
                 self.confirmed.confirm("", entry["id"])
                 return True, confirm_answer(entry, f"{self.url}/p/{entry['id']}/")
+            if name == "confirm_projects":
+                requested, err = parse_confirm_projects(args.get("projects"))
+                if err is not None or requested is None:
+                    return False, err or "projects must be a non-empty list"
+                listing = await self._projects()
+                if isinstance(listing, ToolResult):
+                    return listing
+                by_id = {p["id"]: p for p in listing.get("projects", []) if isinstance(p.get("id"), str)}
+                results: list[dict[str, Any]] = []
+                for pid in requested:
+                    reason = invalid_project_reason(pid)
+                    if reason is not None:
+                        results.append({"id": pid, "status": "invalid", "error": reason})
+                        continue
+                    entry = by_id.get(pid)
+                    if entry is None:
+                        results.append({
+                            "id": pid,
+                            "status": "missing",
+                            "error": f"no project {pid} on this hub: list_projects shows them",
+                        })
+                        continue
+                    self.confirmed.confirm("", pid)
+                    results.append({"status": "confirmed", **_confirm_entry(entry, f"{self.url}/p/{pid}/")})
+                return confirm_projects_answer(results)
             if name == "version":  # the hub's and this machine's
                 return await relay_version(await self._hub_about(), self.url, args)
             if name in PROJECT_FREE:  # the docs of this install, which may be a different version than the hub
@@ -1165,6 +1434,22 @@ class HubBackend(_Relay):
                 if made:  # a project the agent made is the one it means
                     self.confirmed.confirm("", made)
                 return ok, text
+            if name == "describe_integration" and not args.get("project"):
+                iid = str(args.get("id") or "").strip()
+                if not iid:
+                    return False, "INVALID_INPUT: `id` is required"
+                r = await self._request("GET", f"{self.url}/api/integrations/{quote(iid, safe='')}/spec", also=(400, 403, 404))
+                if isinstance(r, ToolResult):
+                    return r
+                if r.status_code != 200:
+                    try:
+                        detail = r.json().get("detail") or r.text
+                    except ValueError:
+                        detail = r.text
+                    return False, str(detail)
+                return True, r.text
+            if self._project_tools is not None and name not in {t["name"] for t in self._project_tools}:
+                return False, f"unknown tool: {name}"
             args = dict(args)
             project = args.pop("project", None)
             if not isinstance(project, str) or not PROJECT_ID.match(project):
@@ -1187,13 +1472,9 @@ class HubBackend(_Relay):
         ok, text = bool(body.get("ok")), str(body.get("text", ""))
         if body.get("images"):
             return ToolResult(ok, text, images=_images(body["images"]))
-        from .agent import RESOURCE_TOOLS
-
-        if ok and name == "request_secret":
+        if ok:
             base = f"{self.url}/p/{project}"
-            text = secret_request_links(text, base, f"--url {base}")
-        elif ok and name in RESOURCE_TOOLS:
-            text = resource_links(text, f"{self.url}/p/{project}")
+            text = request_links(name, text, base, f"--url {base}")
         return ok, text
 
 
@@ -1216,14 +1497,18 @@ async def remote_backend(url: str, token: str | None) -> RemoteBackend | HubBack
 
 
 ELICIT_KEY = "open_workbench"
+ELICITING_TOOLS = ("request_secret", "request_env")
 USER_ANSWER = {"accept": "opened the link to set it", "decline": "declined to open the link"}
+# For request_env, opening the link is not an answer: they approve or decline it there.
+USER_ANSWER_CHANGE = {"accept": "opened the link to answer it", "decline": "declined to open the link"}
 
 
 def _with_answer(text: str, action: str) -> str:
     import json
 
     res = json.loads(text)
-    res["user"] = USER_ANSWER.get(action, "dismissed the prompt")
+    answers = USER_ANSWER_CHANGE if res.get("status") == "pending" else USER_ANSWER
+    res["user"] = answers.get(action, "dismissed the prompt")
     return json.dumps(res)
 
 
@@ -1251,7 +1536,7 @@ async def _elicit_secret(ctx: Any, params: Any, text: str) -> Any:
     if not session.can_send_request:
         return types.InputRequiredResult(
             input_requests={ELICIT_KEY: types.ElicitRequest(params=types.ElicitRequestURLParams(message=message, url=url))},
-            request_state="request_secret",
+            request_state=params.name,
         )
     try:
         answer = await session.elicit_url(
@@ -1284,13 +1569,19 @@ async def _with_heartbeat(ctx: Any, call: Any) -> Any:
             task.cancel()
 
 
-def build_server(backend: Backend, instructions: str | Callable[[], str], *, elicit: bool = True) -> Any:
+def build_server(
+    backend: Backend, instructions: str | Callable[[], str], *, elicit: bool = True,
+    compact: Callable[[], bool] = lambda: False,
+) -> Any:
     """The MCP server for ``backend``: its tools plus ``guide``. Given a
     function, the instructions are worked out again at each ``initialize``
     (the HTTP endpoint, exuvia/mcp_http.py, serves many clients from one
     server, and a hub's projects come and go). ``elicit``: ask the client
     to open the workbench for a requested secret (``request_secret``), which
-    needs a connection that can send the client a request (stdio)."""
+    needs a connection that can send the client a request (stdio).
+    ``compact``: whether this client asked for the compact tool list
+    (guide.compact_tools); asked at each request, as the HTTP endpoint
+    serves both kinds from one server."""
     from importlib.metadata import version
 
     import mcp.types as types
@@ -1315,11 +1606,13 @@ def build_server(backend: Backend, instructions: str | Callable[[], str], *, eli
 
     async def list_tools(_ctx: Any, _params: Any) -> types.ListToolsResult:
         defs = await backend.list_tools()
+        if compact():
+            defs = compact_tools(defs, read_only)
         return types.ListToolsResult(
             tools=[
                 types.Tool(
                     name=t["name"], description=t["description"], input_schema=t["input_schema"],
-                    annotations=types.ToolAnnotations(read_only_hint=read_only(t["name"])),
+                    annotations=types.ToolAnnotations(read_only_hint=t["name"] == "read" or read_only(t["name"])),
                 )
                 for t in defs
             ]
@@ -1327,13 +1620,18 @@ def build_server(backend: Backend, instructions: str | Callable[[], str], *, eli
 
     async def call_tool(ctx: Any, params: types.CallToolRequestParams) -> Any:
         images: tuple[dict[str, str], ...] = ()
-        if params.name == backend.guide_tool["name"]:
-            ok, text = await backend.call(params.name, params.arguments or {})
+        name, args, problem = params.name, params.arguments or {}, None
+        if compact():
+            name, args, problem = expand_call(name, args, read_only)
+        if problem:
+            ok, text = False, problem
+        elif name == backend.guide_tool["name"]:
+            ok, text = await backend.call(name, args)
         else:
-            res = await _with_heartbeat(ctx, backend.call(params.name, params.arguments or {}))
+            res = await _with_heartbeat(ctx, backend.call(name, args))
             ok, text = res
             images = getattr(res, "images", ())
-            if ok and params.name == "request_secret" and elicit:
+            if ok and name in ELICITING_TOOLS and elicit:
                 asked = await _elicit_secret(ctx, params, text)
                 if not isinstance(asked, str):
                     return asked  # the client asks the user, then calls again
@@ -1351,7 +1649,7 @@ def build_server(backend: Backend, instructions: str | Callable[[], str], *, eli
     )
 
 
-async def serve_stdio(backend: LocalBackend | RemoteBackend | HubBackend) -> None:
+async def serve_stdio(backend: LocalBackend | RemoteBackend | HubBackend, compact: bool = False) -> None:
     from mcp.server.stdio import stdio_server
 
     remote = isinstance(backend, (RemoteBackend, HubBackend))
@@ -1363,13 +1661,13 @@ async def serve_stdio(backend: LocalBackend | RemoteBackend | HubBackend) -> Non
         if not remote:
             await backend.start()
         try:
-            server = build_server(backend, await backend.instructions())
+            server = build_server(backend, await backend.instructions(), compact=lambda: compact)
             await server.run(read, write, server.create_initialization_options())
         finally:
             await backend.stop()
 
 
-def main(directory: str | None, url: str | None) -> None:
+def main(directory: str | None, url: str | None, compact: bool = False) -> None:
     """``exuvia mcp``: serve one project, or a hub's projects, over stdio.
     Everything but the MCP wire goes to stderr."""
     try:
@@ -1395,7 +1693,7 @@ def main(directory: str | None, url: str | None) -> None:
         where = str(root)
     print(f"exuvia mcp: serving {where} over stdio", file=sys.stderr)
     try:
-        asyncio.run(serve_stdio(backend))
+        asyncio.run(serve_stdio(backend, compact))
     except KeyboardInterrupt:
         pass
     except RuntimeError as e:

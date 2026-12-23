@@ -22,6 +22,7 @@ presence, the agent's chat and the UI.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import os
 import re
@@ -29,12 +30,13 @@ import time as _time
 from contextlib import asynccontextmanager, closing, suppress
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import _STARTED, __version__, auth, dataapi, hosting, locks, mcp_http, presence, serving
+from . import _STARTED, __version__, auth, dataapi, delegation, hosting, locks, mcp_http, presence, run_identity, serving
 from .activity import ActivityStore
 from .apphosts import AppStore, apps_config
 from .backup import Backup, BackupStore
@@ -51,7 +53,9 @@ from .routes_auth import _browser_open, _install_common, _operator_or_admin, _to
 from .routes_base import Ctx, _origin
 from .routes_data import data_routes, query_routes
 from .routes_hub import _hub_routes
+from .integrations import IntegrationStore
 from .resources import ResourceStore
+from .routes_integrations import integration_routes
 from .routes_resources import resource_routes
 from .routes_project import project_routes
 from .routes_runners import _runner_routes
@@ -59,12 +63,13 @@ from .routes_runs import history_routes, run_routes
 from .routes_sharing import _group_routes, _sharing_routes
 from .routes_views import timeline_routes, view_routes
 from .groups import open_groups
-from .http_util import static_file, NO_CACHE, UIAssets, gzip_file
+from .http_util import NO_CACHE, PRIVATE_IMMUTABLE, VIEW_CACHE_MB, ResponseCache, UIAssets, gzip_file, static_file
 from .sharing import at_least, open_sharing
 from .users import open_users
-from .workspace import SCHEDULER, Workspace
+from .workspace import Workspace, scheduler_mode
 
 STATIC = Path(__file__).parent / "static"
+_RUNTIME_BUILD = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 
 class PresenceReq(BaseModel):
@@ -116,7 +121,7 @@ class _ClosingStream(StreamingResponse):
             await self.body_iterator.aclose()  # type: ignore[attr-defined]
 
 
-def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
+def project_router(get_ctx: Callable[..., Any], view_cache: ResponseCache | None = None) -> APIRouter:
     """Every route that acts on one project. Mounted at ``/api`` for a single
     project and at ``/p/{project}/api`` in a hub."""
     async def locked(request: Request, ctx: Ctx = Depends(get_ctx)) -> None:
@@ -138,18 +143,23 @@ def project_router(get_ctx: Callable[..., Any]) -> APIRouter:
     project_routes(r, get_ctx)
     run_routes(r, get_ctx)
     data = data_routes(r, get_ctx)
-    view_routes(r, get_ctx, data)
+    view_routes(r, get_ctx, data, cache=view_cache)
 
     @r.get("/view-runtime/runtime.js", response_model=None)
-    async def view_runtime(request: Request, ctx: Ctx = Depends(get_ctx)) -> Response:
+    async def view_runtime(request: Request, b: str | None = None, ctx: Ctx = Depends(get_ctx)) -> Response:
         """The views runtime: the script a host page posts into a view's
         sandboxed frame (``ui/vite.runtime.config.ts``). Served under the API
         so a page that embeds a headless exuvia (a hub behind a proxy) gets
-        the runtime that matches the server it talks to. Gzipped: 1.5 MB."""
+        the runtime that matches the server it talks to. Gzipped: 1.5 MB.
+
+        When the page passes its build stamp (``?b=<build>``, other than
+        ``dev``), the browser may keep it for a year without revalidating;
+        unversioned requests revalidate with ``ETag`` / ``304``."""
         f = STATIC / "view-runtime" / "runtime.js"
         if not f.is_file():
             raise HTTPException(404, "the views runtime is not built: run `bun run build` in exuvia/ui")
-        return await gzip_file(FileResponse(f, media_type="text/javascript", headers=NO_CACHE), request.headers)
+        headers = {"Cache-Control": PRIVATE_IMMUTABLE} if (b and b != "dev" and _RUNTIME_BUILD.match(b)) else NO_CACHE
+        return await gzip_file(FileResponse(f, media_type="text/javascript", headers=headers), request.headers)
 
     timeline_routes(r, get_ctx, data)
     history_routes(r, get_ctx)
@@ -325,6 +335,12 @@ def create_app(root: str | Path) -> FastAPI:
     app = FastAPI(title="exuvia", lifespan=lifespan)
     # One project: the user list lives in its database (or the shared one).
     users = open_users(ws.store.db) if auth.identifies_people() else None
+    issuer = run_identity.from_env(ws.project.state_dir)
+    if users is not None:
+        ws.user_lookup = users.get
+    ws.visibility_info = lambda _uid=None: delegation.default_visibility(identifies_people=users is not None)
+    ws.run_identity = issuer
+    ws.active_attempts = run_identity.ActiveAttemptStore(ws.store.db, scope=ws.store.scope)
     # With any auth on (a sign-in proxy, OIDC, an API token), the headless
     # browser drawing a view (render.py) gets a pass of its own per picture
     # (auth.RenderPasses, mail.render_access): the view's page and its reads,
@@ -333,7 +349,10 @@ def create_app(root: str | Path) -> FastAPI:
     passes = auth.RenderPasses() if auth.identifies_people() or os.environ.get("EXUVIA_API_TOKEN") else None
     if passes is not None:
         ws.render_access = passes.issue
-    _install_common(app, users, render_passes=passes)
+    _install_common(
+        app, users, render_passes=passes, run_identity_issuer=issuer,
+        live_attempt_check=ws.verify_live_attempt,
+    )
     ws.runners = Broker()
     # Whoever gets in can change this one project, and so take its runs.
     _runner_routes(app, ws.runners, lambda _project: True, _operator_or_admin)
@@ -341,7 +360,9 @@ def create_app(root: str | Path) -> FastAPI:
     ctx.agent.mcp = _open_agent_mcp(ws.store.db, users)
     _agent_mcp_routes(app, ctx.agent.mcp)
     app.state.ws = ws
-    app.include_router(project_router(lambda: ctx), prefix="/api")
+    view_cache = ResponseCache(int(VIEW_CACHE_MB * 2**20))
+    app.state.view_cache = view_cache
+    app.include_router(project_router(lambda: ctx, view_cache=view_cache), prefix="/api")
     mcp_http.add_routes(app, "", mcp)  # MCP over HTTP (mcp_http.py), before the UI's catch-all
 
     # Liveness for container platforms (no auth, like the hub's and the executor's).
@@ -413,6 +434,12 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
     if hub.sharing is not None:
         hub.sharing.groups = hub.groups
     hub.resources = ResourceStore(hub.groups.db, scope=hub.groups.scope)
+    hub.integrations = IntegrationStore(hub.groups.db, scope=hub.groups.scope)
+    hub.project_instances = run_identity.ProjectInstanceStore(hub.groups.db, scope=hub.groups.scope)
+    hub.handoffs = run_identity.HandoffStore(hub.groups.db, scope=hub.groups.scope)
+    hub.active_attempts = run_identity.ActiveAttemptStore(hub.groups.db, scope=hub.groups.scope)
+    for pid in hub.ids():
+        hub.project_instances.ensure(pid)
     hub.seal_group_env()
     hub.activity = ActivityStore(hub.groups.db, scope=hub.groups.scope)
     hub.data_keys = DataKeyStore(hub.groups.db, scope=hub.groups.scope)
@@ -438,6 +465,14 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
         without sharing (nobody has to get in)."""
         return hub.sharing.current_role(project) if hub.sharing is not None else "owner"
 
+    def runner_role(project: str) -> str | None:
+        """The role a runner's owner takes a project's runs with: an admin's
+        runner serves every project."""
+        ident = auth.current()
+        if hub.sharing is None or ident is None:
+            return "owner"
+        return hub.sharing.role(project, dataclasses.replace(ident, acting=(auth.EVERYWHERE,)))
+
     def denial(project: str, role: str | None, need: str) -> str:
         if role is None:
             ident = auth.current()
@@ -445,7 +480,7 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
             return f"you don't have access to project {project}: ask its owner to share it with you{ask}"
         if need == "editor":
             return f"you can view project {project} but not change it: ask its owner for edit access"
-        return f"only the owner of project {project} (or a hub admin) can do that"
+        return f"only the owner of project {project} (or a hub admin, from the admin page) can do that"
 
     def require(project: str, need: str) -> str:
         """The request's role on an existing project, at least ``need``
@@ -497,7 +532,7 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
         hub.backup.start()
         if hub.mirrors is not None:
             hub.mirrors.start()
-        if SCHEDULER == "internal":
+        if scheduler_mode() == "internal":
             # Each workspace runs its own schedule loop, so every project
             # with a schedule is loaded, in the background; the others, and
             # all of them with an external scheduler, load on first use.
@@ -506,8 +541,13 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
             yield
         await hub.close()
 
+    hub.run_identity = run_identity.from_env(hub.root / ".exuvia")
     app = FastAPI(title="exuvia hub", lifespan=lifespan)
-    _install_common(app, hub.users, "hub", hub.sharing)
+    _install_common(
+        app, hub.users, "hub", hub.sharing, run_identity_issuer=hub.run_identity,
+        live_attempt_check=hub.verify_live_attempt,
+        handoff_redeemer=hub.redeem_handoff,
+    )
     app.state.hub = hub
     hub.app = app  # the hub's MCP calls its API in process (mcp_http.HubLocalBackend)
     hub.mcp =_open_agent_mcp(hub.root / HUB_USERS_DB, hub.users)
@@ -515,7 +555,7 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
     dataapi.install(app, hub, role_on, is_admin)
     # A runner takes runs only from projects its owner can edit (runners.py).
     _runner_routes(
-        app, hub.runners, lambda p: hub.exists(p) and at_least(role_on(p), "editor"), is_admin,
+        app, hub.runners, lambda p: hub.exists(p) and at_least(runner_role(p), "editor"), is_admin,
         lambda p: hub.exists(p) and role_on(p) is not None,
     )
 
@@ -547,14 +587,25 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
             signed_in = bool(ident and ident.uid)
             out["can_request"] = signed_in and hub.sharing.people and role != "owner"
             out["requested"] = hub.sharing.request_of(project, ident.uid) if signed_in else None  # type: ignore[union-attr]
+            if ident is not None and ident.role == "admin":
+                # An admin who is not its owner: whether they are in it with their
+                # admin access ("on"), or only with the role they'd have anyway.
+                if hub.sharing.own_role(project, ident) != "owner":
+                    out["admin"] = "on" if ident.acts_on(project) else "off"
         group = hub.groups.group_of(project) if role else None
         out["group"] = {**group, "access": hub.groups.role(group["id"], ident)} if group else None
+        if role and (ident is None or ident.method != "link"):
+            pi = hub.project_instance(project)
+            if pi is not None:
+                out["project_instance"] = pi
         # Code managed elsewhere (locks.py): the page shows it and offers no edits.
         lock = hub.locks.get(project) if role else None
         out["locked"] = lock.as_dict() if lock else None
         return out
 
-    app.include_router(project_router(get_ctx), prefix="/p/{project}/api")
+    view_cache = ResponseCache(int(VIEW_CACHE_MB * 2**20))
+    app.state.view_cache = view_cache
+    app.include_router(project_router(get_ctx, view_cache=view_cache), prefix="/p/{project}/api")
     mcp_http.add_routes(app, "", hub_mcp)
     mcp_http.add_routes(app, "/p/{project}", project_mcp)
 
@@ -564,6 +615,7 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
 
     _hub_routes(app, hub, require, note_use, is_admin, require_admin)
     resource_routes(app, hub, require, require_admin)
+    integration_routes(app, hub, require, require_admin)
     _sharing_routes(app, hub, require, sharing_store)
     _group_routes(app, hub, require, role_on)
     _app_routes(app, hub, require, apps_cfg, require_admin)
@@ -604,6 +656,35 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
             """The admin page: the page itself says who may use it (its API is admins only)."""
             return marked(HUB_ADMIN_META)
 
+        def admin_access(project: str, request: Request) -> RedirectResponse:
+            """``?admin=1`` (a project's link on the admin page): an admin
+            opens the project with their admin access, kept in a cookie of
+            this browser for ADMIN_COOKIE_SECONDS; ``?admin=0`` leaves it.
+            Then on to the same address without it, or back to the admin page
+            where they have no access of their own."""
+            rest = urlencode([(k, v) for k, v in request.query_params.multi_items() if k != "admin"])
+            to = request.url.path + (f"?{rest}" if rest else "")
+            ident = auth.current()
+            if hub.sharing is None or ident is None or ident.role != "admin":
+                return RedirectResponse(to, 303)
+            on = request.query_params["admin"] == "1"
+            own = hub.sharing.own_role(project, ident)
+            if not on and own is None:
+                to = "/admin?section=projects"
+            # Only projects the hub has, named as it names them: nothing else in the request reaches the cookie.
+            known = {p: p for p in hub.ids()}
+            before = auth.admin_cookie_projects(request.cookies.get(auth.ADMIN_COOKIE))
+            kept = [known[p] for p in before if p in known and p != project]
+            if on and own != "owner" and project in known:
+                kept.append(known[project])
+            resp = RedirectResponse(to, 303)
+            resp.set_cookie(
+                auth.ADMIN_COOKIE, ".".join(kept[-auth.ADMIN_COOKIE_MAX:]), path="/",
+                max_age=auth.ADMIN_COOKIE_SECONDS if kept else 0,
+                httponly=True, samesite="lax", secure=request.url.scheme == "https",
+            )
+            return resp
+
         @app.get("/p/{project}", include_in_schema=False)
         def project_page_slash(project: str) -> RedirectResponse:
             return RedirectResponse(f"/p/{project}/")
@@ -617,6 +698,8 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
             if authorized(request) and not hub.exists(project):
                 raise HTTPException(404, f"no project {project}")
             host_app = request.scope.get(APP_SCOPE)
+            if host_app is None and "admin" in request.query_params:
+                return admin_access(project, request)
             if host_app is not None and apps_cfg is not None:  # an app's own host: its page at /
                 return marked(_app_meta(host_app, apps_cfg))
             return FileResponse(STATIC / "index.html", headers=NO_CACHE)

@@ -1,6 +1,6 @@
 /**
  * Captures the site's product screenshots from a running exuvia, and the
- * social cards from the site's own /card/ pages. Uses the Chrome (or Edge)
+ * social cards and video posters from the site's own /card/ pages. Uses the Chrome (or Edge)
  * already on the machine, or the browser CHROME_PATH names, so there is no
  * browser download. Every product shot is 1440x900 at twice the pixels, in
  * the dark theme, and lands in src/assets/shots/.
@@ -10,11 +10,11 @@
  *   # in exuvia/site/
  *   node tools/capture.mjs app http://127.0.0.1:7431
  *       -> workbench, downloads, data, history, packages, files, views, view-code, data-tab,
- *          data-table, timeline, docs-tab, notebook, storage, agent, agent-panel
+ *          data-table, data-sources, timeline, docs-tab, notebook, storage, agent
  *
  *   # a hub on an empty directory, with sign-in from headers, ada as admin, and an agent key set
  *   EXUVIA_AUTH=headers EXUVIA_ADMINS=ada uv run exuvia hub /tmp/hub --port 7432
- *   node tools/capture.mjs hub http://127.0.0.1:7432           -> hub, share, data-keys, admin-keys
+ *   node tools/capture.mjs hub http://127.0.0.1:7432           -> hub, share, data-keys, admin-keys, connect
  *
  *   # either mode at 3x, somewhere else: the overview video's 4K shots, beside the site's, not over them
  *   node tools/capture.mjs app http://127.0.0.1:7431 --scale 3 --out ../video/shots
@@ -23,9 +23,19 @@
  *   uv run exuvia init /tmp/my-research && uv run exuvia serve /tmp/my-research --port 7433
  *   node tools/capture.mjs tutorial http://127.0.0.1:7433      -> tutorial-graph, tutorial-view
  *
+ *   # a scratch copy of the soccer example, run, with an agent key set: what the product pages show close up
+ *   cp -r ../examples/world_soccer /tmp/soccer && uv run exuvia run /tmp/soccer && uv run exuvia serve /tmp/soccer --port 7434
+ *   node tools/capture.mjs showcase http://127.0.0.1:7434
+ *       -> show-canvas, show-data, show-sql, show-prompt, show-agent, show-view, show-timeline,
+ *          show-history, show-storage; `--only show-sql,show-view` retakes just those. 1200x750, so that text is still text on a page (components/Shot.astro)
+ *
+ *   # the live apps, as the public site serves them: five silent seconds of each, scrolled. Needs ffmpeg
+ *   node tools/capture.mjs loops https://exuvia.run            -> src/assets/loops/<app>.mp4
+ *
  *   # with the site itself running (npm run dev): the card pages exist only under `astro dev`
  *   node tools/capture.mjs cards http://localhost:4380  -> public/og/<card>.png, one for every card in
- *                                                          src/lib/cards.ts, and public/brand/<lockup>.png
+ *                                                          src/lib/cards.ts,
+ *                                                          public/brand/<lockup>.png and src/assets/videos/<video>.jpg
  *
  * Each product mode changes the project it runs against, which is why they
  * want scratch copies. `app` adds lib/stats.py, makes rolling_vol use it (so
@@ -38,7 +48,9 @@
  * group, shares one, and makes data API keys (ada, the admin, makes one in the dialog).
  * `tutorial` writes every `file=` block of src/docs/getting-started.md.
  */
+import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
@@ -52,17 +64,21 @@ const option = (name, fallback) => (flags.includes(`--${name}`) ? flags[flags.in
 // per CSS pixel: 2 by default (2880x1800), 3 for 4320x2700. The layout is the same 1440x900 either way.
 const SHOTS = path.resolve(option("out", path.join(SITE, "src/assets/shots")));
 const SCALE = +option("scale", 2);
-if (!["app", "hub", "tutorial", "cards"].includes(mode) || !address) {
-  console.error("usage: node tools/capture.mjs app <exuvia url> [--no-agent] | hub <hub url> | tutorial <exuvia url> | cards <site url>");
+if (!["app", "hub", "tutorial", "showcase", "loops", "cards"].includes(mode) || !address) {
+  console.error("usage: node tools/capture.mjs app <exuvia url> [--no-agent] | hub <hub url> | tutorial <exuvia url> | showcase <exuvia url> [--no-agent] | loops <site url> | cards <site url>");
   process.exit(2);
 }
 const base = address.replace(/\/+$/, "");
 
 async function launch() {
-  if (process.env.CHROME_PATH) return chromium.launch({ executablePath: process.env.CHROME_PATH });
+  // A view's frame is a process of its own, and one that draws with WebGL is photographed at half its size
+  // when only the page is told of SCALE: the whole browser is.
+  const args = [`--force-device-scale-factor=${mode === "showcase" ? SCALE : 1}`];
+  if (mode === "loops") args.push("--enable-webgl", "--ignore-gpu-blocklist"); // A machine with no GPU draws them too, slowly.
+  if (process.env.CHROME_PATH) return chromium.launch({ executablePath: process.env.CHROME_PATH, args });
   for (const channel of ["chrome", "msedge"]) {
     try {
-      return await chromium.launch({ channel });
+      return await chromium.launch({ channel, args });
     } catch {
       /* try the next installed browser */
     }
@@ -103,9 +119,9 @@ async function runStale(prefix = "", headers = {}) {
   }, 120);
 }
 
-async function workbench({ headers, height = 900 } = {}) {
+async function workbench({ headers, width = 1440, height = 900 } = {}) {
   const context = await browser.newContext({
-    viewport: { width: 1440, height },
+    viewport: { width, height },
     deviceScaleFactor: SCALE,
     colorScheme: "dark",
     extraHTTPHeaders: headers,
@@ -242,7 +258,34 @@ async function app() {
   await page.getByRole("columnheader", { name: /^vol_20d/ }).waitFor();
   await shot(page, "data-table");
 
+  // Data sources: Public data & Connections & OAuth explorer (live preview of Public S3 when reachable, else overview).
+  await page.getByText("Public S3 & Open Data", { exact: true }).first().click();
+  await page.getByRole("heading", { name: "Public S3 & Open Data" }).waitFor({ timeout: 15_000 });
+  try {
+    await page.getByRole("button", { name: "Open" }).first().waitFor({ timeout: 10_000 });
+    await page.getByText("media", { exact: true }).first().click();
+    await page.getByRole("button", { name: "Preview" }).first().waitFor({ timeout: 10_000 });
+    await page.getByRole("button", { name: "Preview" }).first().click();
+    await page.getByRole("button", { name: "Create view node" }).waitFor({ timeout: 30_000 });
+  } catch {
+    await page.getByRole("button", { name: "All sources" }).click();
+    await page.getByRole("heading", { name: "Data sources" }).waitFor({ timeout: 10_000 });
+  }
+  await page.mouse.move(10, 10);
+  await shot(page, "data-sources");
+
   // Timeline: what vol_alerts posted, with the Volatility board pinned to that run's data.
+  // On some calendar dates the synthetic random walk sits just under 40% vol on the latest day;
+  // if vol_alerts stayed quiet, lower its threshold on this scratch copy so the screenshot has a post.
+  const { posts } = await api("GET", "/api/timeline?include_manual=true");
+  if (!posts?.length) {
+    const { source: alertSrc } = await api("GET", "/api/nodes/vol_alerts");
+    await api("PUT", "/api/nodes/vol_alerts", {
+      source: alertSrc.replace("0.40", "0.35").replace("above 40%", "above 35%"),
+      kind: "python",
+    });
+    await runStale();
+  }
   await page.goto(base);
   await page.getByRole("tab", { name: /^Timeline/ }).click();
   const manualToggle = page.getByLabel("Runs started by someone too");
@@ -346,7 +389,6 @@ async function agentTurn(page) {
   }
   await page.waitForTimeout(1200);
   await shot(page, "agent");
-  await shot(page, "agent-panel", side(page));
 }
 
 // -- hub: projects, people and sharing -------------------------------------------
@@ -474,6 +516,14 @@ async function hub() {
   await keysPage.goto(`${base}/admin?section=keys`);
   await keysPage.getByText("risk dashboard").first().waitFor();
   await shot(keysPage, "admin-keys");
+
+  // Connecting an agent of one's own: pick it, and follow its steps.
+  await home.goto(base);
+  await home.getByRole("button", { name: "Account" }).click();
+  await home.getByText("Connect an agent…").click();
+  await home.getByRole("dialog").waitFor();
+  await home.setViewportSize({ width: 1440, height: 900 });
+  await shot(home, "connect");
 }
 
 // -- tutorial: the getting-started project -----------------------------------------
@@ -510,6 +560,204 @@ async function tutorial() {
   await shot(page, "tutorial-view");
 }
 
+// -- showcase: a real project, close up ----------------------------------------------
+
+/** A node that posts to the timeline, so there is something on it. */
+const UPSET_POST = `"""Posts the most unexpected World Cup result to the timeline."""
+import exuvia
+
+
+@exuvia.node()
+def upset_report(world_cup, match_pack, teams, number_one):
+    wins = world_cup.dropna(subset=["winner_expected"]).sort_values("winner_expected")
+    top = wins.head(5)
+    first = top.iloc[0]
+    lines = "\\n".join(
+        f"- **{m.winner}** beat {m.away_team if m.winner == m.home_team else m.home_team} in {m.year}: {m.winner_expected:.0%}"
+        for m in top.itertuples()
+    )
+    exuvia.post(
+        f"**{first.winner}** in {first.year} is still the biggest World Cup upset: "
+        f"the ratings gave them {first.winner_expected:.0%} of the points.\\n\\n{lines}",
+        view="every_match",
+    )
+    return top[["match_date", "home_team", "away_team", "winner", "winner_expected"]]
+`;
+
+/** ratings.py with one rule changed, for History to show. */
+function capMargin(source) {
+  const changed = source
+    .replace('"""How much a winning margin adds."""', '"""How much a winning margin adds: past ten goals, nothing more."""')
+    .replace("(11 + goals) / 8", "(11 + min(goals, 10)) / 8");
+  if (!changed.includes("min(goals, 10)")) throw new Error("examples/world_soccer/nodes/ratings.py changed: update capMargin() in tools/capture.mjs.");
+  return changed;
+}
+
+async function showcase() {
+  const { source } = await api("GET", "/api/nodes/ratings");
+  if (!source.includes("min(goals, 10)")) await api("PUT", "/api/nodes/ratings", { source: capMargin(source), kind: "python" });
+  await api("PUT", "/api/nodes/upset_report", { source: UPSET_POST, kind: "python" });
+  await api("PUT", "/api/stages/report", { title: "Report", nodes: ["upset_report"] });
+  await runStale();
+
+  let page;
+  // A browser of its own for each shot: the workbench remembers which panels were folded. One at a time,
+  // or the others show as people looking at the project.
+  const open = async (hash = "", { keepSide = false } = {}) => {
+    await page?.context().close();
+    page = await workbench({ width: 1200, height: 750 });
+    await page.goto(`${base}/${hash}`);
+    const fold = page.getByRole("button", { name: "Collapse the side panel" });
+    await fold.waitFor();
+    if (!keepSide) await fold.click();
+    await rest();
+  };
+  // The pointer off every button, so that no tooltip shows.
+  const rest = async (ms = 900) => {
+    await page.mouse.move(600, 748);
+    await page.waitForTimeout(ms);
+  };
+  const pick = async (name, tabName) => {
+    await page.locator(".react-flow__node").getByText(name, { exact: true }).first().click();
+    await page.getByRole("tablist", { name: new RegExp(`^${name}:`) }).getByRole("tab", { name: new RegExp(`^${tabName}`) }).click();
+    await rest();
+  };
+
+  // The node the agent made, once it has.
+  const known = ["matches", "match_pack", "number_one", "ratings", "scorelines", "teams", "world_cup", "upset_report"];
+  const added = async () => (await api("GET", "/api/project")).nodes.map((n) => n.name).find((n) => !known.includes(n));
+
+  const shots = {
+    async "show-agent"() {
+      const ask = "Which teams spent the most days at number one? Add a node, with a bar chart";
+      await open("", { keepSide: true });
+      // A second picture of the same turn costs nothing: the conversation is kept.
+      if (!(await added())) {
+        await side(page).getByRole("textbox").fill(ask);
+        await page.getByRole("button", { name: "Send", exact: true }).click();
+        await page.getByRole("button", { name: "Stop", exact: true }).waitFor({ timeout: 15_000 });
+        await page.getByRole("button", { name: "Stop", exact: true }).waitFor({ state: "detached", timeout: 300_000 });
+      } else {
+        await side(page).getByText(ask.slice(0, 30)).first().click(); // under "Recent chats"
+      }
+      const made = await added();
+      if (!made) throw new Error("the agent made no node: read its answer in the workbench, and run this again");
+      await pick(made, "Data");
+      await page.locator(".vega-embed canvas, .vega-embed svg").first().waitFor();
+      await side(page).getByText(ask).first().evaluate((el) => el.scrollIntoView({ block: "start" }));
+      await rest(1500);
+    },
+    // The canvas with nothing beside it.
+    async "show-canvas"() {
+      await open();
+      await page.getByText("Query outputs", { exact: true }).locator("xpath=following::button[1]").click();
+      await page.getByRole("button", { name: /fit view/i }).click();
+      // Picked, ratings lights up what it reads and everything that reads it.
+      await page.locator(".react-flow__node").getByText("ratings", { exact: true }).first().click();
+      await rest(1200);
+    },
+    async "show-data"() {
+      await open();
+      await pick((await added()) ?? "number_one", "Data");
+      await rest(1500);
+    },
+    // A filter in words: the model writes the SQL.
+    async "show-prompt"() {
+      await open();
+      await pick("number_one", "Data");
+      await page.getByText("Prompt", { exact: true }).first().click();
+      const box = page.getByPlaceholder(/^Filter: say which rows/);
+      await box.fill("Brazil, over a year");
+      await box.press("Enter");
+      await page.getByText(/^Filtered where/).first().waitFor({ timeout: 120_000 });
+      await rest(2000);
+    },
+    async "show-history"() {
+      await open();
+      await pick("ratings", "History");
+      await page.getByText("vs previous").first().waitFor();
+    },
+    async "show-sql"() {
+      await open();
+      await page.getByRole("tab", { name: /^Data/ }).first().click();
+      await page.getByRole("textbox", { name: "The query's name" }).fill("Biggest World Cup upsets");
+      await page.locator(".cm-content").first().click();
+      await page.keyboard.press("ControlOrMeta+A");
+      await page.keyboard.insertText(
+        "select cast(year as varchar) as cup, winner,\n       if(winner = home_team, away_team, home_team) as beat,\n       round(100 * winner_expected) as expected_pct\nfrom world_cup\nwhere winner is not null\norder by winner_expected",
+      );
+      await page.keyboard.press("Escape"); // the list of columns to complete
+      await page.getByRole("button", { name: "Run query" }).click();
+      await page.getByText(/^[\d,]+ rows/).first().waitFor();
+      await rest();
+    },
+    async "show-view"() {
+      await open();
+      await page.getByRole("tab", { name: /^Views/ }).click();
+      await page.locator("iframe").filter({ visible: true }).first().waitFor();
+      await rest(24_000); // The view plays through the years as it opens.
+    },
+    async "show-timeline"() {
+      await open();
+      await page.getByRole("tab", { name: /^Timeline/ }).click();
+      const manual = page.getByLabel("Runs started by someone too");
+      if ((await manual.count()) && !(await manual.isChecked())) await manual.check();
+      await page.getByText("biggest World Cup upset").first().waitFor();
+      await rest(24_000);
+    },
+    async "show-storage"() {
+      await open("#storage");
+      await page.getByText("Outputs by node").waitFor();
+      await rest();
+    },
+  };
+  const only = option("only", "").split(",").filter(Boolean);
+  for (const [name, take] of Object.entries(shots)) {
+    if (only.length ? !only.includes(name) : flags.includes("--no-agent") && ["show-agent", "show-prompt"].includes(name)) continue;
+    await take();
+    await shot(page, name);
+  }
+}
+
+// -- loops: the live apps, moving ----------------------------------------------------
+
+/** The stretch of each app's page that tells its story, in pixels scrolled at 960 x 600. */
+const STRETCHES = {
+  "climate-warming": [500, 5200],
+  "world-soccer": [4300, 8000],
+  satellites: [6000, 12000],
+  "nyc-taxi": [8000, 11600],
+};
+const LOOP = { frames: 80, rate: 16 }; // Five seconds: longer than that, moving pictures need a pause button.
+
+async function loops() {
+  const out = path.join(SITE, "src/assets/loops");
+  await fs.mkdir(out, { recursive: true });
+  const only = option("only", "").split(",").filter(Boolean);
+  await Promise.all(
+    Object.entries(STRETCHES).map(async ([app, [from, to]]) => {
+      if (only.length && !only.includes(app)) return;
+      const frames = await fs.mkdtemp(path.join(os.tmpdir(), `loop-${app}-`));
+      const page = await browser.newPage({ viewport: { width: 960, height: 600 } });
+      await page.goto(`${base}/demos/${app}/`);
+      await page.waitForTimeout(5000);
+      for (let i = 0; i < LOOP.frames; i++) {
+        await page.evaluate((top) => scrollTo({ top, behavior: "instant" }), from + ((to - from) * i) / (LOOP.frames - 1));
+        await page.waitForTimeout(i ? 60 : 4000); // The first is a jump, and the app takes a while to follow.
+        await page.screenshot({ path: path.join(frames, `${String(i).padStart(3, "0")}.jpg`), type: "jpeg", quality: 94 });
+      }
+      await page.close();
+      const video = path.join(out, `${app}.mp4`);
+      execFileSync("ffmpeg", [
+        ...["-v", "error", "-y", "-framerate", String(LOOP.rate), "-i", path.join(frames, "%03d.jpg")],
+        ...["-an", "-c:v", "libx264", "-preset", "veryslow", "-crf", "30", "-pix_fmt", "yuv420p", "-movflags", "+faststart", video],
+      ]);
+      await fs.rm(frames, { recursive: true });
+      console.log(`wrote ${app}.mp4, ${Math.round((await fs.stat(video)).size / 1024)} KB`);
+    }),
+  );
+}
+
 // -- cards: the social cards and lockups -------------------------------------------
 
 /**
@@ -529,16 +777,23 @@ async function cards() {
     await page.waitForTimeout(200);
   };
 
-  const context = await browser.newContext({ viewport: { width: 1200, height: 630 }, deviceScaleFactor: 1 });
+  const context = await browser.newContext({ viewport: { width: 1200, height: 630 }, deviceScaleFactor: 1, reducedMotion: "reduce" });
   const page = await context.newPage();
   await open(page);
   const names = await page.locator("a[data-card]").evaluateAll((links) => links.map((a) => a.dataset.card));
   const lockups = await page.locator("a[data-lockup]").evaluateAll((links) => links.map((a) => a.dataset.lockup));
   for (const name of names) {
     await open(page, name);
-    // A card is flat colour and a few gradients: 256 colours hold it at a fraction of the size.
+    // A card is flat colour and a few gradients: 256 colours hold it at a fraction of the size. The one in
+    // dots of light is all blues, and gets fewer. Some sites unfold no picture over 300 KB: a live app full
+    // of dots gives up its dithering, and then some colours, to fit.
     const shot = await page.screenshot();
-    await sharp(shot).png({ palette: true, colours: 256, effort: 10 }).toFile(path.join(og, `${name}.png`));
+    let png;
+    for (const look of name === "home" ? [{ colours: 16 }] : [{ colours: 256 }, { quality: 60, dither: 0 }, { quality: 40, dither: 0 }]) {
+      png = await sharp(shot).png({ palette: true, effort: 10, ...look }).toBuffer();
+      if (png.length < 300_000) break;
+    }
+    await fs.writeFile(path.join(og, `${name}.png`), png);
   }
   for (const file of await fs.readdir(og)) {
     if (!names.includes(path.basename(file, ".png"))) await fs.rm(path.join(og, file));
@@ -552,12 +807,27 @@ async function cards() {
     await large.locator("[data-shot]").screenshot({ path: path.join(brand, `${name}.png`), omitBackground: true });
   }
   console.log(`wrote ${lockups.length} lockups to public/brand/`);
+
+  // The walkthroughs' posters.
+  const videos = path.join(SITE, "src/assets/videos");
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await open(page);
+  const posters = await page.locator("a[data-poster]").evaluateAll((links) => links.map((a) => a.dataset.poster));
+  // All of them, and then the files: the dev server reloads its pages when a picture of the site changes.
+  const taken = [];
+  for (const name of posters) {
+    await open(page, `video-${name}`);
+    taken.push([name, await page.screenshot()]);
+  }
+  await page.close();
+  for (const [name, png] of taken) await sharp(png).jpeg({ quality: 86, mozjpeg: true }).toFile(path.join(videos, `${name}.jpg`));
+  console.log(`wrote ${posters.length} posters to src/assets/videos/`);
 }
 
 // Last, so every constant above is defined before a mode runs.
 const browser = await launch();
 try {
-  await { app, hub, tutorial, cards }[mode]();
+  await { app, hub, tutorial, showcase, loops, cards }[mode]();
 } finally {
   await browser.close();
 }

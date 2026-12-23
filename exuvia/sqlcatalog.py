@@ -35,9 +35,9 @@ def dictionary() -> dict[str, Any]:
     example}``; kind is scalar, aggregate, window or table), keywords (and
     the reserved ones) and type names: the same for every project, so read
     once per process."""
-    from .outputs import outputs_connection
+    from .outputs import _FORBIDDEN_FUNCTIONS, outputs_connection
 
-    con = outputs_connection()
+    con = outputs_connection(spatial=True)
     try:
         rows = con.execute(
             "select function_name, function_type, parameters, parameter_types, varargs, return_type, "
@@ -46,8 +46,9 @@ def dictionary() -> dict[str, Any]:
             "order by function_name, function_oid"
         ).fetchall()
         functions: dict[str, dict[str, Any]] = {}
-        for name, kind, params, types, varargs, returns, description, examples in rows:
-            if not _NAMED.match(name) or _COLLATIONS.match(name):
+        for raw_name, kind, params, types, varargs, returns, description, examples in rows:
+            name = raw_name.lower()
+            if not _NAMED.match(name) or _COLLATIONS.match(name) or name in _FORBIDDEN_FUNCTIONS:
                 continue
             f = functions.setdefault(
                 name,

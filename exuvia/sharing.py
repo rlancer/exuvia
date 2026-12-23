@@ -30,8 +30,12 @@ A hub project is one workflow, and it is shared the way a document is:
   their group role on it: ``viewer`` stays ``viewer``, ``editor`` and the
   group's owner get ``editor``.
 
-Hub admins (users.py) and callers with the hub's API token can do anything
-on every project. Roles are ranked ``viewer`` < ``editor`` < ``owner``, and a
+Callers with the hub's API token can do anything on every project. So can a
+hub admin (users.py), where they ask to: the admin page does, and a project
+opened from it (``Identity.acting``). Everywhere else an admin has the role
+the rules give them, like anyone, so their home page and agents show and
+change what is theirs. Background work (schedules, runners, data keys) never
+asks: it keeps an admin's full reach. Roles are ranked ``viewer`` < ``editor`` < ``owner``, and a
 person gets the highest role any rule gives them.
 
 The rules live beside the user list: the hub's ``.exuvia/hub.db`` or the
@@ -48,7 +52,7 @@ import secrets
 import threading
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -182,12 +186,17 @@ class Rules:
     def role_of(self, ident: Identity) -> str | None:
         """What this person gets from the project's own rules (admins and
         links are the caller's business)."""
-        if ident.uid and ident.uid == self.owner_id:
+        return higher(self.named_role(ident), GENERAL_ROLE[self.general] if ident.uid else None)
+
+    def named_role(self, ident: Identity) -> str | None:
+        """What the project gives this person by name (its owner, or someone
+        it is shared with), not what everyone signed in gets."""
+        if not ident.uid:
+            return None
+        if ident.uid == self.owner_id:
             return "owner"
-        role = GENERAL_ROLE[self.general] if ident.uid else None
-        if ident.uid:
-            role = higher(role, self.members.get(user_principal(ident.uid)))
-        if ident.email and ident.uid:
+        role = self.members.get(user_principal(ident.uid))
+        if ident.email:
             role = higher(role, self.members.get(email_principal(ident.email)))
         return role
 
@@ -254,11 +263,10 @@ class SharingStore(HubRecordStore):
     def role(self, project: str, ident: Identity | None) -> str | None:
         """The role this request has on ``project``. Nobody signed in is the
         operator (the hub's API token, or a hub nobody signs in to): owner.
-        Admins are owners everywhere; the project's group adds the role it
-        gives (groups.py); a share link adds ``viewer`` on its own project."""
-        if ident is None:
-            return "owner"
-        if ident.role == "admin":
+        So is an admin where the request uses their admin access
+        (``Identity.acting``); the project's group adds the role it gives
+        (groups.py); a share link adds ``viewer`` on its own project."""
+        if ident is None or ident.acts_on(project):
             return "owner"
         role = self.rules(project).role_of(ident) if ident.uid else None
         if self.groups is not None and ident.uid:
@@ -266,6 +274,22 @@ class SharingStore(HubRecordStore):
         if ident.link == project:
             role = higher(role, "viewer")
         return role
+
+    def own_role(self, project: str, ident: Identity | None) -> str | None:
+        """The role without any admin access."""
+        return self.role(project, replace(ident, acting=()) if ident is not None else None)
+
+    def _by_name(self, project: str, ident: Identity | None) -> bool:
+        """Whether the project is this person's own or shared with them (by
+        name, through its group or by a link), and not just open to everyone
+        signed in. The operator's, and everyone's on a hub without people."""
+        if ident is None or not self.people:
+            return True
+        return bool(
+            self.rules(project).named_role(ident)
+            or (self.groups is not None and self.groups.project_role(project, ident))
+            or ident.link == project
+        )
 
     def current_role(self, project: str) -> str | None:
         return self.role(project, auth.current())
@@ -439,8 +463,13 @@ class SharingStore(HubRecordStore):
     def overview(self, projects: list[str], ident: Identity | None) -> dict[str, dict[str, Any]]:
         """For a project list: each visible project's owner, general access,
         whether it is shared and the caller's role (a project the caller has
-        no role on is left out). Pending requests are counted for those who
-        can answer them."""
+        no role on is left out), and in ``named`` whether it is theirs or
+        shared with them, or only open to everyone signed in. Pending
+        requests are counted for those who can answer them. An admin gets
+        their own role and projects, unless the request uses admin access
+        everywhere (the admin page): then every project, as its owner."""
+        if ident is not None and not ident.acts_everywhere:
+            ident = replace(ident, acting=())
         if not projects:
             return {}
         owners = {r["project"]: r for r in self._q(
@@ -463,6 +492,7 @@ class SharingStore(HubRecordStore):
             owner = row["owner_id"] if row else None
             out[pid] = {
                 "access": role,
+                "named": self._by_name(pid, ident),
                 "owner": self._person(owner),
                 "general": row["general"] if row else default_general(),
                 "shared": pid in shared,

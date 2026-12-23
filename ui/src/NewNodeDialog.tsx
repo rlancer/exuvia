@@ -26,6 +26,7 @@ const styles = stylex.create({
 export function NewNodeDialog(props: {
   nodes: GraphNode[];
   initialDeps: string[];
+  onBrowseSources?: () => void;
   onClose: () => void;
   onCreated: (name: string) => void;
 }) {
@@ -59,6 +60,7 @@ export function NewNodeDialog(props: {
       onSubmit={submit}
       footer={(formId) => (
         <>
+          {props.onBrowseSources && <Button variant="secondary" label="From a data source…" onClick={props.onBrowseSources} />}
           <Button variant="ghost" label="Cancel" onClick={props.onClose} />
           <Button variant="primary" type="submit" form={formId} label="Create" isDisabled={!name || taken} isLoading={busy} />
         </>

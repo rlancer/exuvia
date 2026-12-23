@@ -1,0 +1,46 @@
+---
+import Explore from "../../layouts/Explore.astro";
+import Shot from "../../components/Shot.astro";
+import { tours } from "../../lib/products";
+import { url } from "../../lib/paths";
+---
+<Explore figure="Homarus" title="From a query to a shared app" section="Platform overview"
+  description="Follow a project through exuvia. Each step uses the same graph, so you can inspect a result, change the code and see what needs to run again.">
+  <div class="wrap">
+    {tours.map((tour, i) => (
+      <a href={url(`/product/${tour.id}/`)}>
+        <Shot image={tour.image} alt={tour.alt} crop={tour.crop} phone={tour.phone} slot="620px" zoom={false} eager={i === 0} />
+        <div>
+          <span class="mono">0{i + 1}</span>
+          <h2>{tour.title} →</h2>
+          <p>{tour.summary}</p>
+        </div>
+      </a>
+    ))}
+    <div class="more">
+      <a class="btn btn-primary" href={url("/features/")}>See all features</a>
+      <a class="btn btn-quiet" href={url("/connectors/")}>Explore connectors →</a>
+    </div>
+  </div>
+</Explore>
+<style>
+  .wrap > a {
+    display: grid;
+    grid-template-columns: 1.2fr 1fr;
+    align-items: center;
+    gap: clamp(1.25rem, 5vw, 5rem);
+    text-decoration: none;
+    padding-block: 4rem;
+    border-bottom: var(--border);
+  }
+  span, a:hover h2 { color: var(--accent-hover); }
+  h2 { margin-block: .7rem 1rem; font-size: var(--step-3); }
+  p { color: var(--muted); max-width: 48ch; }
+  /* The picture changes sides, so that five in a row do not read as a list. */
+  @media (min-width: 741px) {
+    .wrap > a:nth-of-type(even) { grid-template-columns: 1fr 1.2fr; }
+    .wrap > a:nth-of-type(even) > :global(.shot-frame) { order: 1; }
+  }
+  .more { padding-block: 2rem; }
+  @media (max-width: 740px) { .wrap > a { grid-template-columns: minmax(0,1fr); } }
+</style>
