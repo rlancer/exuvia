@@ -37,7 +37,7 @@ const POSES: Record<CloudName, Pose> = {
 };
 const AWAY = 6;
 /** Seconds for one cloud to turn into the next. */
-const MOLT = 2.6;
+export const MOLT = 2.6;
 
 interface Cloud {
   name: CloudName;
