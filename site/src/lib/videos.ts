@@ -38,7 +38,7 @@ export const VIDEOS = {
     summary: "One number in a live app, traced back through its graph to the Python and SQL files behind it. Then an agent adds to it, each run is kept, and it ships.",
   },
   "getting-started": {
-    id: "1pMPWj2TL2Y",
+    id: "qojcQ0HxkF8",
     title: "Getting started with exuvia",
     length: "2:18",
     summary: "One question to a live data app: the agent charts this week's earthquakes and builds an app on them, you change it by hand, and it is ready to host for free.",
