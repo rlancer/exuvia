@@ -218,12 +218,16 @@ jobs:
             done
           done
           # The same for the workbenches, which name some hundreds of files each.
+          answers() {
+            curl -sf -o /dev/null --retry 24 --retry-delay 5 --retry-all-errors "$1" || { echo "$1 did not answer 200"; return 1; }
+          }
+          export -f answers
           for demo in climate-warming world-soccer satellites nyc-taxi; do
             echo "Workbench: $PRODUCTION_URL/demos/$demo/workbench/" | tee -a "$GITHUB_STEP_SUMMARY"
             (cd "dist/demos/$demo/workbench" && find . -type f ! -name index.html -printf '%P\n') \
               | sed "s|^|$PRODUCTION_URL/demos/$demo/workbench/|" \
               | { echo "$PRODUCTION_URL/demos/$demo/workbench/"; cat; } \
-              | xargs -P 16 -I{} sh -c 'curl -sf -o /dev/null --retry 24 --retry-delay 5 --retry-all-errors "$1" || { echo "$1 did not answer 200"; exit 1; }' _ {}
+              | xargs -P 16 -I{} bash -c "answers {}"
           done
 
       # The alias is the branch name made DNS-safe, so each branch keeps one
