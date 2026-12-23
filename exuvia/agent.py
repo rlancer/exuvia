@@ -36,7 +36,7 @@ from .npm import NpmError
 from .npm import declared as npm_declared
 from .packages import PackagesError, agent_mode, missing_package
 from .project import (
-    NODE_NAME, NODE_SUFFIXES, README, VIEW_DIR, _hash, asset_note, coerce_param, doc_path, doc_summary, is_asset,
+    NODE_NAME, NODE_SUFFIXES, README, VIEW_ACTIONS, VIEW_DIR, _hash, asset_note, coerce_param, doc_path, doc_summary, is_asset,
 )
 from .report import log_tail, node_report
 from .locks import LOCKED_TOOLS
@@ -450,7 +450,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
                 "docs": {"type": "array", "items": {"type": "string"}, "description": "doc names readable via useDoc"},
                 "actions": {
                     "type": "array",
-                    "items": {"type": "string", "enum": ["copyLink", "share", "run"]},
+                    "items": {"type": "string", "enum": list(VIEW_ACTIONS)},
                     "description": "allowed click actions",
                 },
                 "entry": {"type": "string", "description": "default App.tsx"},
