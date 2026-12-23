@@ -862,3 +862,87 @@ def test_catalog_browse_and_store_view_end_to_end(tmp_path: Path) -> None:
             assert py_rows == [[100, expected_sum]]
     finally:
         srv.shutdown()
+
+
+def test_python_view_input_cleans_up_default_duckdb_connection(tmp_path: Path) -> None:
+    """Running a Python node with chained `-- store: view` inputs via
+    ``runner.execute`` must drop its temp views and detach its catalog alias
+    from DuckDB's default connection when finished (#726)."""
+    from exuvia import runner
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    pq.write_table(
+        pa.table({"id": list(range(50)), "amount": [i * 2 for i in range(50)]}),
+        data_dir / "events.parquet",
+    )
+    srv, base_url = _serve_dir(data_dir)
+    prev_cwd = os.getcwd()
+    try:
+        proj = tmp_path / "proj"
+        (proj / "nodes").mkdir(parents=True)
+        (proj / "catalogs").mkdir()
+        (proj / "catalogs" / "events_cat.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "id": "events_cat",
+                    "name": "Events",
+                    "kind": "declarative",
+                    "default_alias": "ev",
+                    "tables": [
+                        {
+                            "schema": "raw",
+                            "name": "events",
+                            "uri": f"{base_url}/events.parquet",
+                            "format": "parquet",
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        (proj / "nodes" / "py_tail_count.py").write_text(
+            "import duckdb\nimport exuvia\n\n@exuvia.node()\n"
+            "def py_tail_count(tail_events: duckdb.DuckDBPyRelation):\n"
+            "    return duckdb.sql('select count(*) as n, sum(amount) as total from tail_events')\n",
+            encoding="utf-8",
+        )
+        spec = {
+            "root": str(proj),
+            "node": "py_tail_count",
+            "kind": "python",
+            "path": "nodes/py_tail_count.py",
+            "out_dir": str(proj / ".exuvia" / "artifacts" / "py_tail_count"),
+            "inputs": {
+                "raw_events": {
+                    "path": None,
+                    "kind": "table",
+                    "transitive": True,
+                    "view": {"sql": "select * from ev.raw.events", "attach": {"ev": "events_cat"}, "params": {}},
+                },
+                "tail_events": {
+                    "path": None,
+                    "kind": "table",
+                    "view": {"sql": "select * from raw_events where id >= 40", "attach": {}, "params": {}},
+                },
+            },
+            "params": {},
+            "env": {},
+        }
+        # Run twice in the same process: second run would collide if `ev` stayed attached.
+        for _ in range(2):
+            res = runner.execute(spec)
+            assert res["rows"] == 1
+            con = duckdb.default_connection()
+            dbs = {r[0] for r in con.execute("select database_name from duckdb_databases()").fetchall()}
+            assert "ev" not in dbs
+            temp_views = {
+                r[2]
+                for r in con.execute("show all tables").fetchall()
+                if r[0] == "temp" and r[1] == "main"
+            }
+            assert "raw_events" not in temp_views and "tail_events" not in temp_views
+    finally:
+        os.chdir(prev_cwd)
+        srv.shutdown()

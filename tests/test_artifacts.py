@@ -527,6 +527,27 @@ def test_outputs_made_before_the_store_are_uploaded_later(tmp_path, s3):
         assert not any("/artifacts/" in n for n in exported_names(fresh.get("/api/hub/export").content))
 
 
+def test_unexpected_executor_error_does_not_leave_hub_busy(tmp_path, s3, monkeypatch):
+    """An unexpected exception out of the executor (e.g. a Windows temp-dir
+    PermissionError or broken pipe) must mark the run failed and clear
+    _inflight instead of leaving the run stuck running and the hub busy (#727)."""
+    with TestClient(create_hub_app(tmp_path / "hub", template(tmp_path))) as hub:
+        hub.post("/api/projects", json={"id": "wf", "template": "dated"})
+        assert hub.get("/p/wf/api/project").status_code == 200
+        ws = hub.app.state.hub._ctxs["wf"].ws
+
+        def boom(req, on_log):
+            raise PermissionError("simulated temp dir lock")
+
+        monkeypatch.setattr(ws.executor, "execute", boom)
+        r = hub.post("/p/wf/api/run", json={"params": {"as_of": "2026-03-02"}})
+        assert r.status_code == 200
+        wait_idle(hub, timeout=15)
+        runs = hub.get("/p/wf/api/nodes/prices/runs").json()
+        assert runs and runs[0]["status"] == "failed"
+        assert "PermissionError" in (runs[0]["error"] or "")
+
+
 def test_missing_local_copy_is_downloaded_for_downstream_runs(tmp_path, s3):
     root = tmp_path / "hub"
     with TestClient(create_hub_app(root, template(tmp_path))) as hub:

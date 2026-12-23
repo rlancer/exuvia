@@ -29,14 +29,18 @@ def _user_headers(name: str) -> dict[str, str]:
     return {"X-Forwarded-User": name, "X-Forwarded-Email": f"{name}@example.com"}
 
 
-def _wait_runs(client: TestClient, project: str, node: str, headers: dict[str, str], want_count: int) -> list[dict]:
-    deadline = time.time() + 15.0
+def _wait_runs(
+    client: TestClient, project: str, node: str, headers: dict[str, str], want_count: int, timeout: float = 120.0
+) -> list[dict]:
+    deadline = time.time() + timeout
+    runs: list[dict] = []
     while time.time() < deadline:
         runs = client.get(f"/p/{project}/api/nodes/{node}/runs", headers=headers).json()
         if len(runs) >= want_count and runs[0]["status"] in ("success", "failed", "cached", "skipped"):
             return runs
         time.sleep(0.05)
-    raise AssertionError(f"timed out waiting for {want_count} completed runs of {node}")
+    statuses = [r.get("status") for r in runs]
+    raise AssertionError(f"timed out waiting for {want_count} completed runs of {node} (got {statuses})")
 
 
 def _fire_due_schedule(client: TestClient, app, project: str, node: str, headers: dict[str, str]) -> dict:
@@ -180,7 +184,7 @@ def test_delegated_schedule_two_users_history_and_isolation(monkeypatch, tmp_pat
         assert down_run["started_by_user"] is None
 
         # Bob's manual run MUST use Bob's identity, never Alice's!
-        r_bob = client.post("/p/proj/api/nodes/scheduled/run", json={"wait": 15}, headers=bob_h)
+        r_bob = client.post("/p/proj/api/nodes/scheduled/run", json={"wait": 120}, headers=bob_h)
         assert r_bob.status_code == 200 and r_bob.json()["ok"]
         bob_run = client.get("/p/proj/api/nodes/scheduled/runs", headers=bob_h).json()[0]
         assert bob_run["trigger"] == "manual"

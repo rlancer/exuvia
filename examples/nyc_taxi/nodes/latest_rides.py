@@ -6,6 +6,8 @@ that has both. They say which of 263 zones a ride began and ended in, not where.
 
 from __future__ import annotations
 
+import time
+
 import duckdb
 import exuvia
 import pandas as pd
@@ -21,12 +23,14 @@ def _published(con: duckdb.DuckDBPyConnection, kind: str, month: str) -> bool:
         if "404" in str(error) or "403" in str(error):
             return False
         raise
+    finally:
+        time.sleep(0.2)
 
 
-@exuvia.node(schedule="0 7 * * 1", retries=3, retry_delay=60)
+@exuvia.node(schedule="0 7 * * 1", retries=3, retry_delay=15)
 def latest_rides() -> pd.DataFrame:
     con = duckdb.connect()
-    con.execute("install httpfs; load httpfs")
+    con.execute("install httpfs; load httpfs; set http_retry_backoff = 2.0")
     now = pd.Timestamp.now("UTC").tz_localize(None)
     months = [(now - pd.DateOffset(months=back)).strftime("%Y-%m") for back in range(9)]
     month = next((m for m in months if _published(con, "fhvhv", m) and _published(con, "yellow", m)), None)

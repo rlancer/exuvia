@@ -267,6 +267,23 @@ body {
 .planet .film:hover span {
   background: #fff;
 }
+/* Inside the workbench's sandbox (or when the poster cannot load), show the link bar alone rather than an empty black frame. */
+.planet .film.film-link {
+  display: inline-flex;
+  width: auto;
+  aspect-ratio: auto;
+  margin: 0 0 36px;
+  border-color: var(--ink);
+  background: var(--ink);
+}
+.planet .film.film-link span {
+  position: static;
+  padding: 0 20px;
+}
+.planet .film.film-link:hover {
+  border-color: #fff;
+  background: #fff;
+}
 .planet .film:focus-visible {
   outline: 2px solid var(--hot);
   outline-offset: 4px;
