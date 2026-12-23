@@ -106,7 +106,7 @@ class ProjectBackend(Backend):
     async def tools(self) -> list[dict[str, Any]]:
         role = _role.get()
         agent = _ctx.get().agent
-        return [t for t in _tool_defs() if _may(role, t["name"]) and agent.may_call(t["name"])]
+        return [t for t in agent.tools() if _may(role, t["name"])]
 
     async def call_tool(self, name: str, args: dict[str, Any]) -> tuple[bool, str]:
         from .agent import _SPECS

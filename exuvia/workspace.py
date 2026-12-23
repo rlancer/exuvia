@@ -128,7 +128,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
     def __init__(
         self, root: str | Path, origin: str = "load", packages_store: Path | None = None, npm_store: Path | None = None,
         pool: WarmPool | None = None, author: tuple[str | None, str | None] = (None, None),
-        active_attempts: Any = None,
+        active_attempts: Any = None, recover_interrupted: bool = True,
     ):
         """``origin`` labels code found changed since the last recorded
         revision when the project loads (a template applied, an import, edits
@@ -143,8 +143,9 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         # Held while project files are written and reloaded (see editing()).
         self._edit_lock = threading.RLock()
         self.store = open_store(self.project)
-        skip_ids = active_attempts.active_run_ids(self.project.root.name) if active_attempts is not None else None
-        self.store.fail_interrupted(exclude_run_ids=skip_ids)
+        if recover_interrupted:
+            skip_ids = active_attempts.active_run_ids(self.project.root.name) if active_attempts is not None else None
+            self.store.fail_interrupted(exclude_run_ids=skip_ids)
         # Encrypts the project's secrets (envvars.py). A malformed
         # EXUVIA_SECRETS_KEY stops the project from loading.
         self.keyring = envvars.Keyring(self.project.state_dir)

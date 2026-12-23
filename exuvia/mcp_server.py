@@ -64,20 +64,15 @@ REMOTE_TIMEOUT = 900.0  # a run_node call waits for the run to finish (wait_seco
 HEARTBEAT_S = 15.0
 
 # A hub's own tools (HubBackend), besides every project tool with a `project` argument.
+# Keep this short: it is repeated on ~60 project tools in hub_tool_list. The full
+# project-selection rule lives in hub_instructions, list_projects, and NO_PROJECT.
 PROJECT_ARG = {
     "type": "string",
-    "description": (
-        "The project's id, as list_projects shows it: the project the user named, or the one this "
-        "conversation already works in. If the user has not said which and the hub has more than one, "
-        "ask them first; never pick one yourself."
-    ),
+    "description": "Project id (from list_projects); ask them first if unclear.",
 }
 OPTIONAL_PROJECT_ARG = {
     "type": "string",
-    "description": (
-        "Optional project id (from list_projects) to also include that project's connection status. "
-        "Omit to inspect the hub integration's API descriptor without choosing a project."
-    ),
+    "description": "Optional project id (from list_projects) to include connection status.",
 }
 # Project tools that also work hub-wide without a `project` argument.
 HUB_OPTIONAL_PROJECT = frozenset({"describe_integration"})
@@ -722,7 +717,7 @@ async def hub_api_call(name: str, args: dict[str, Any], request: HubRequest, bas
         answer = {**answer, "workbench": f"{base_url}/p/{answer['id']}/"}
     if name == "export_project" and isinstance(answer, dict) and isinstance(answer.get("path"), str) and base_url:
         answer = {**answer, "url": f"{base_url}{answer['path']}"}
-    return True, json.dumps(answer, indent=1)
+    return True, json.dumps(answer, separators=(",", ":"))
 
 
 def hub_tool_list(project_tools: list[dict[str, Any]], hidden: frozenset[str] = frozenset()) -> list[dict[str, Any]]:
@@ -1009,11 +1004,11 @@ class Backend:
 class LocalBackend(Backend):
     """A project opened in this process."""
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, *, recover_interrupted: bool = True):
         from .agent import Agent
         from .workspace import Workspace
 
-        self.ws = Workspace(root)
+        self.ws = Workspace(root, recover_interrupted=recover_interrupted)
         self.agent = Agent(self.ws, command="mcp")
 
     async def start(self) -> None:
@@ -1026,9 +1021,7 @@ class LocalBackend(Backend):
         return self.agent.instructions()
 
     async def tools(self) -> list[dict[str, Any]]:
-        from .agent import TOOLS
-
-        return TOOLS
+        return self.agent.tools()
 
     async def call_tool(self, name: str, args: dict[str, Any]) -> tuple[bool, str] | ToolResult:
         ok, text, extra = await self.agent.call_tool(name, args, ORIGIN)

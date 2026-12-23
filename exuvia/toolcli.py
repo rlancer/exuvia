@@ -129,7 +129,7 @@ async def _backend(url: str | None, project: str | None, allow_http: bool = Fals
         )
     _load_dotenv(root)
     os.environ.setdefault("EXUVIA_SCHEDULER", "external")  # schedules belong to `exuvia serve`
-    backend = LocalBackend(root)
+    backend = LocalBackend(root, recover_interrupted=False)
     with _quiet():
         await backend.start()
     return backend

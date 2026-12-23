@@ -336,7 +336,7 @@ def cmd_backfill(args: argparse.Namespace) -> None:
 def cmd_status(args: argparse.Namespace) -> None:
     from .workspace import Workspace
 
-    ws = Workspace(Path(args.dir).resolve())
+    ws = Workspace(Path(args.dir).resolve(), recover_interrupted=False)
     st = ws.status(_cli_params(args.param))
     if args.json:
         print(json.dumps(st, default=str, indent=2))
