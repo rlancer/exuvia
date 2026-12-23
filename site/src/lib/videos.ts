@@ -38,10 +38,10 @@ export const VIDEOS = {
     summary: "One number in a live app, traced back through its graph to the Python and SQL files behind it. Then an agent adds to it, each run is kept, and it ships.",
   },
   "getting-started": {
-    id: "1pMPWj2TL2Y",
+    id: "qojcQ0HxkF8",
     title: "Getting started with exuvia",
-    length: "7:05",
-    summary: "The tutorial as a video: install exuvia, build a three-node graph, put a view on it and turn on the agent.",
+    length: "2:18",
+    summary: "One question to a live data app: the agent charts this week's earthquakes and builds an app on them, you change it by hand, and it is ready to host for free.",
     docs: "getting-started",
   },
   "own-agent": {
@@ -182,9 +182,10 @@ export function videoList(): [VideoName, Video][] {
   return Object.entries(VIDEOS) as [VideoName, Video][];
 }
 
-/** What a walkthrough's poster says, and the part of a screenshot in src/assets/shots/ it shows. */
+/** What a walkthrough's poster says, and the part of a screenshot in src/assets/shots/ it shows.
+ * tutorial-app.png is the app the agent made in the take of getting-started that is on YouTube. */
 export const POSTERS: Partial<Record<VideoName, { title: string; shot: string; crop: Crop }>> = {
-  "getting-started": { title: "Getting started", shot: "tutorial-graph.png", crop: [130, 208, 520, 390] },
+  "getting-started": { title: "Getting started", shot: "tutorial-app.png", crop: [40, 10, 700, 525] },
   "own-agent": { title: "Build with your own agent", shot: "connect.png", crop: [410, 258, 512, 384] },
   "nyc-taxi-geo": { title: "NYC Taxi Geo Explorer", shot: "nyc-taxi.jpg", crop: [250, 0, 390, 292] },
   "exploring-data": { title: "Exploring a node’s data", shot: "show-data.png", crop: [706, 150, 452, 339] },

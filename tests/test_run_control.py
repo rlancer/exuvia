@@ -347,6 +347,26 @@ def test_cancelling_a_run_queued_behind_another_leaves_the_first_in_flight(tmp_p
     assert not ws.busy and not ws._inflight and not ws._unfinished
 
 
+def test_a_workspace_is_busy_until_its_last_node_has_run(tmp_path, monkeypatch):
+    """The check before each node runs (is it fresh by now?) took the node out
+    of the runs in flight for a moment. Asked from another thread just then,
+    with nothing else left to run, a hub said it was idle."""
+    py(tmp_path, "src")
+    write(tmp_path, "doubled.sql", "select x * 2 as y from src")
+    ws = Workspace(tmp_path)
+    status, seen = ws.status, []
+
+    def looked_at(*args, **kwargs):
+        if ws._unfinished:
+            seen.append(ws.busy)
+        return status(*args, **kwargs)
+
+    monkeypatch.setattr(ws, "status", looked_at)
+    assert run(ws, ["doubled"])["doubled"]["status"] == "success"
+    assert seen and all(seen)
+    assert not ws.busy
+
+
 def test_timeout_parses_from_python_and_sql(tmp_path):
     py(tmp_path, "a", kw="timeout=300")
     py(tmp_path, "b")

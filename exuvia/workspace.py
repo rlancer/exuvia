@@ -795,13 +795,15 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
     # -- status ------------------------------------------------------------
     def status(
         self, params: dict[str, Any] | None = None, only: str | None = None,
-        known: dict[str, dict[str, Any]] | None = None,
+        known: dict[str, dict[str, Any]] | None = None, at_rest: str | None = None,
     ) -> dict[str, dict[str, Any]]:
         """Per-node status for one parameter set (the defaults when omitted),
         computed in topological order so staleness propagates. ``only``: just
         that node and its ancestors, all its own status depends on; with
         ``known``, the statuses of some of those ancestors, taken as they are
-        instead of computed again with their own ancestors (see run)."""
+        instead of computed again with their own ancestors (see run).
+        ``at_rest``: a node whose run in flight is not looked at, so its state
+        is that of its output."""
         g = self.graph
         params = self.resolve_params(params)
         out: dict[str, dict[str, Any]] = {}
@@ -886,7 +888,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 if state != "error":
                     state, reason = "failed", la.get("error")
             node_progress = None
-            if (name, key) in self._inflight:
+            if name != at_rest and (name, key) in self._inflight:
                 rid = self._inflight[(name, key)]
                 if lr and lr["id"] == rid:
                     state = lr["status"]
@@ -1092,12 +1094,6 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 self.reload()
         return self.read_doc(rel)
 
-    def is_fresh(
-        self, name: str, params: dict[str, Any] | None = None, known: dict[str, dict[str, Any]] | None = None
-    ) -> bool:
-        only = name if name in self.graph.nodes else None
-        return self.status(params, only=only, known=known).get(name, {}).get("state") == "fresh"
-
     # -- execution ---------------------------------------------------------
     async def run(
         self,
@@ -1269,7 +1265,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                     # it takes none of this machine's run slots.
                     async with self._slots if not node.runs_on else contextlib.nullcontext():
                         if attempt == 1 and name not in force and self._is_fresh_ignoring_inflight(
-                            name, key, params, known_for(name)
+                            name, params, known_for(name)
                         ):
                             return self._finish(run_id, name, key, status="cached")
                         if run_id in self._cancelled:
@@ -2007,14 +2003,12 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         self._unfinished.setdefault((name, key), []).append(run_id)
 
     def _is_fresh_ignoring_inflight(
-        self, name: str, key: str, params: dict[str, Any], known: dict[str, dict[str, Any]] | None = None
+        self, name: str, params: dict[str, Any], known: dict[str, dict[str, Any]] | None = None
     ) -> bool:
-        run_id = self._inflight.pop((name, key), None)
-        try:
-            return self.is_fresh(name, params, known)
-        finally:
-            if run_id:
-                self._inflight[(name, key)] = run_id
+        # _inflight is not touched: ``busy`` reads it from other threads, and a
+        # hub that looks idle here may be stopped with this node still to run.
+        only = name if name in self.graph.nodes else None
+        return self.status(params, only=only, known=known, at_rest=name).get(name, {}).get("state") == "fresh"
 
     def _cascade_set(self, changed: list[str]) -> set[str]:
         out: set[str] = set()
