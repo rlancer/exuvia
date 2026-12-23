@@ -24,7 +24,7 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any, AsyncIterator
 
-from . import auth, docs, feedback, timeline
+from . import auth, datafiles, docs, feedback, timeline
 from .agent_mcp import McpServers, Toolbox
 from .agent_mcp import enabled as mcp_enabled
 from .llm import DYNAMIC_SYSTEM_SPLIT, AnthropicProvider, OpenAICompatProvider, Provider, resolve_provider
@@ -655,6 +655,21 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {"sql": {"type": "string"}, "params": {"type": "object"}},
             "required": ["sql"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "read_data_file",
+        "read_only": True,
+        "editor_only": True,
+        "handler": "_tool_read_data_file",
+        "description": (
+            "Look into a data file in the project (CSV, TSV, Parquet; JSON under `data/`) before writing a node that reads "
+            "it: row count, each column's type, nulls and values with their counts, first rows. No `path`: list them."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"path": {"type": "string", "description": "e.g. data/orders.csv"}},
             "additionalProperties": False,
         },
     },
@@ -1709,7 +1724,8 @@ class Agent:
                     result = ws.write_helper(path, args["source"])
                     self._saw(key, ws.read_helper(path)["source"])
         except ValueError as e:
-            return False, str(e), {}
+            hint = "; `read_data_file` looks into a data file" if name == "read_file" and datafiles.looks_like_data(path) else ""
+            return False, f"{e}{hint}", {}
         except KeyError:
             return False, f"no file {path}", {}
         if result["parse_error"]:
@@ -1836,7 +1852,10 @@ class Agent:
         try:
             res = await asyncio.to_thread(ws.query, args["sql"], limit=50, params=args.get("params"))
         except Exception as e:  # noqa: BLE001 - duckdb, parameter and SQL errors go back to the model
-            return False, f"{type(e).__name__}: {e}", {}
+            text = f"{type(e).__name__}: {e}"
+            if "Permission Error" in text and datafiles.looks_like_data(args["sql"]):
+                text += "\nThis reads node outputs only; `read_data_file` looks into a data file in the project."
+            return False, text, {}
         cols = [c["name"] for c in res["columns"]]
         rows = [dict(zip(cols, r, strict=True)) for r in res["rows"]]
         shown = _leading_rows(rows, ANSWER_MAX - 200)
@@ -1852,6 +1871,16 @@ class Agent:
                 "than reading them all)"
             )
         return True, text, {}
+
+    async def _tool_read_data_file(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
+        root = self.ws.project.root
+        if not args.get("path"):
+            return True, json.dumps(await asyncio.to_thread(datafiles.listing, root)), {}
+        try:
+            out = await asyncio.to_thread(datafiles.look, root, args["path"])
+        except ValueError as e:
+            return False, str(e), {}
+        return True, json.dumps(out, ensure_ascii=False, separators=(",", ":")), {}
 
     def _tool_define_param(self, name: str, args: dict[str, Any], origin: str) -> tuple[bool, str, dict[str, Any]]:
         ws = self.ws
@@ -2443,11 +2472,15 @@ class Agent:
             return False, str(e), {}
         except KeyError as e:
             return False, f"not found: {e.args[0]}", {}
-        info = await self._rendered(view, info)
+        compile_err = ws.check_view_compile(view) if info.get("state") != "error" else None
+        if compile_err is None:
+            info = await self._rendered(view, info)
         # A view is often written in pieces (manifest, then entry), so a view
         # that is not complete yet is reported, not treated as a failure.
         summary = {k: info[k] for k in ("name", "reads", "files", "state", "reason")}
         summary["browser"] = _browser_note(info)
+        if compile_err is not None:
+            summary["compile_error"] = compile_err
         try:
             said = _console_lines(ws.view_log(view)["entries"])
         except KeyError:

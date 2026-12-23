@@ -312,12 +312,26 @@ def view_snapshot(ws: "Workspace", post_id: str) -> dict[str, Any]:
             entry["parts"] = o["parts"]
         outputs.append(entry)
     hashed = hashlib.sha256(json.dumps(snap.get("files") or {}, sort_keys=True).encode()).hexdigest()[:16]
+    bundle: dict[str, Any] | None = None
+    entry_file = snap.get("entry")
+    if entry_file and sources:
+        from .npm import NpmError, bare_imports
+        from .project import is_asset
+        from .view_bundle import bundle_view_sources
+
+        files_map = {s["path"]: s["source"] for s in sources}
+        code_map = {p: s for p, s in files_map.items() if not is_asset(p)}
+        try:
+            pkgs = ws.npm.modules(bare_imports(code_map))
+        except NpmError as e:
+            pkgs = {"declared": [], "entries": {}, "modules": {}, "errors": {}, "error": str(e)}
+        bundle = bundle_view_sources(entry_file, files_map, packages=pkgs, npm=ws.npm)
     return {
         "post": row["id"],
         "name": snap.get("name"),
         "title": snap.get("title") or snap.get("name"),
         "description": snap.get("description") or "",
-        "entry": snap.get("entry"),
+        "entry": entry_file,
         "reads": snap.get("reads") or [],
         "docs": snap.get("docs") or [],
         "actions": snap.get("actions") or [],
@@ -325,6 +339,7 @@ def view_snapshot(ws: "Workspace", post_id: str) -> dict[str, Any]:
         "outputs": outputs,
         "params": snap.get("params") or {},
         "sources": sources,
+        "bundle": bundle,
         "problem": snap.get("problem"),
         "created_at": row.get("created_at"),
     }

@@ -31,6 +31,10 @@ of one still going) and `cancel_run`, `read_timeline` (what the nodes
 posted, see "Timeline"), `define_param` /
 `delete_param`, `rename_project` (its display name; see [Renaming a project](hub.md#renaming-a-project)), `backfill` (replay a date range or list of a parameter's
 values, see "Run parameters and replays"), `query_data` (DuckDB over every node's current output),
+`read_data_file` (a CSV, TSV or Parquet file in the project, or JSON under
+`data/`: its columns, the values in each and how often, values that are one
+word spelled differently, and its first rows, so that a node filters on what
+the file says; for editors, not viewers),
 `list_packages`, `request_packages` and `add_view_packages` (see "Packages"), `list_env`,
 `describe_integration` (inspecting a hub integration's API descriptor / OpenAPI spec and project connection status without exposing secrets),
 `list_catalogs`, `describe_catalog` and `browse_catalog` (discovering and live-browsing bundled, host and project-local data catalog plugins — public S3, Hugging Face, BigQuery Public Data, Iceberg REST — with their schemas, tables, column types, sample rows, env readiness and `-- attach:` / `-- store: view` snippets) and

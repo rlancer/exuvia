@@ -58,6 +58,7 @@ function verb(tool: string): string {
     run_node: "Running",
     cancel_run: "Cancelling a run of",
     query_data: "Querying the data",
+    read_data_file: "Looking into a data file",
     screenshot_view: "Looking at",
     interact_view: "Trying out",
     request_secret: "Asking for the secret",

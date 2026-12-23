@@ -1,6 +1,6 @@
 import type { SqlDictionary, SqlTable } from "./sqlComplete";
 import type { SavedEvent, Usage } from "./chat";
-import type { ActionKind, PackageModules, RequestSeen, StepResult, ViewStep } from "./views/protocol";
+import type { ActionKind, CompiledBundle, RequestSeen, StepResult, ViewStep } from "./views/protocol";
 import { noteAnswer } from "./session";
 import { APP_HOST } from "./appHost";
 import { runAllowed } from "./runGate";
@@ -737,6 +737,17 @@ export interface TimelinePage {
   counts: { nodes: Record<string, number>; nodes_by_hand: Record<string, number>; by_hand: number; total: number } | null;
 }
 
+/** `GET /api/views/{name}/bundle`: a server-compiled view bundle (`exuvia/view_bundle.py`). */
+export interface ViewBundleResponse extends CompiledBundle {
+  name: string;
+  title: string;
+  entry: string;
+  reads: string[];
+  docs?: string[];
+  actions?: ActionKind[];
+  hash: string;
+}
+
 /** `GET /api/timeline/{id}/view`: a post's view at its pinned files and runs. */
 export interface PostView {
   post: string;
@@ -751,6 +762,7 @@ export interface PostView {
   outputs: (ViewOutput & { run_id: string | null })[];
   params: Record<string, unknown>;
   sources: { path: string; source: string }[];
+  bundle?: CompiledBundle | null;
   problem: string | null;
   created_at: number;
 }
@@ -1072,8 +1084,8 @@ export const api = {
     (await req<{ source: string }>("GET", `/api/views/${name}/files/${path.split("/").map(encodeURIComponent).join("/")}`)).source,
   viewData,
   /** The npm modules a view imports, for its frame (see views/loader.ts). */
-  viewPackages: (name: string, version?: string) =>
-    req<PackageModules>("GET", `/api/views/${name}/packages${version ? `?v=${encodeURIComponent(version)}` : ""}`),
+  viewBundle: (name: string, version?: string) =>
+    req<ViewBundleResponse>("GET", `/api/views/${name}/bundle${version ? `?v=${encodeURIComponent(version)}` : ""}`),
   /** What this page saw rendering a version (`hash`) of a view: how its errors reach the server and the agent. */
   reportView: (name: string, report: ViewReport) => req<{ ok: boolean }>("POST", `/api/views/${name}/report`, report),
   logView: (name: string, log: ViewLog) => req<{ ok: boolean }>("POST", `/api/views/${name}/log`, log),

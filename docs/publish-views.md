@@ -12,7 +12,7 @@ exuvia publish-view examples/climate_warming living_planet --out dist
 At build time, `publish-view`:
 
 - Pre-bundles the view once against a lightweight standalone `exuvia` edge SDK,
-  tree-shaking out the workbench UI, Sucrase, and unused builtins like
+  tree-shaking out the workbench UI and unused builtins like
   `vega-embed` or `apache-arrow`.
 - Pre-materializes static `useQuery("SELECT ...")` SQL literals in DuckDB and
   writes content-addressed columnar artifacts (`data/<hash>.col.json`) plus

@@ -131,6 +131,8 @@ function toolLabel(it: Extract<Item, { kind: "tool" }>): string {
     }
     case "query_data":
       return `query: ${String(i.sql ?? "").replace(/\s+/g, " ").slice(0, 80)}`;
+    case "read_data_file":
+      return i.path ? `looked into ${i.path}` : "looked at the data files";
     case "list_files":
       return "looked at the helper files";
     case "read_file":

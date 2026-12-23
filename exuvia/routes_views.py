@@ -264,6 +264,39 @@ def view_routes(
         except NpmError as e:
             raise HTTPException(400, str(e)) from e
 
+    @r.get("/views/{name}/bundle", response_model=None)
+    async def view_bundle(
+        name: str,
+        request: Request,
+        v: str | None = None,
+        ctx: Ctx = Depends(get_ctx),
+    ) -> Any:
+        """A view compiled in Python with Rolldown (``exuvia/view_bundle.py``):
+        ``ok``, ``code`` (CJS), ``css``, ``css_warnings``, ``line_map``,
+        ``npm`` (Tier-1 pre-compiled CJS packages) and ``error``."""
+        def _run() -> Response:
+            _view_call(ctx.ws.project.view_dir, name)
+            info = _view_call(ctx.ws.view_info, name)
+            digest = info["hash"]
+            tag = weak_etag("view_bundle", name, digest)
+            cc = PRIVATE_IMMUTABLE if v and v == digest else "private, no-cache"
+            headers = {"ETag": tag, "Cache-Control": cc}
+            if etag_matches(request.headers.get("if-none-match"), tag):
+                return Response(status_code=304, headers=headers)
+            key = (id(ctx.ws), "view_bundle", name, digest)
+
+            def produce() -> tuple[bytes | None, str, Any]:
+                res = _view_call(ctx.ws.view_bundle, name)
+                transient = res.pop("has_cdn_errors", False)
+                resp = FastJSON(res, headers=headers)
+                if transient:
+                    return None, "application/json", resp
+                return bytes(resp.body), "application/json", resp
+
+            return _run_cached(view_cache, key, headers, produce)
+
+        return await asyncio.to_thread(_run)
+
     # What a view's iframe may read: only the nodes in its manifest's `reads`.
     @r.get("/views/{name}/data/{node}", response_model=None)
     def view_data(
