@@ -15,7 +15,7 @@
  * say), with a badge that says so: the clock the beats keep is the video's,
  * not the wall's.
  */
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -54,6 +54,7 @@ export class Studio {
     this.frames = []; // [video seconds, file]
     this.beats = []; // {id, at, duration}
     this.children = [];
+    this.cards = new Map(); // a title card's page -> [from, to] in video seconds, each time it was on screen
     this.pointer = new WeakMap();
     // The video's clock: wall time, slowed to 1/factor inside fast().
     this.factor = slow;
@@ -163,7 +164,7 @@ export class Studio {
       badge.id = "__helpFast";
       badge.textContent = `${f}× speed`;
       badge.style.cssText =
-        "position:fixed;right:16px;bottom:16px;z-index:2147483646;padding:4px 10px;border-radius:6px;" +
+        "position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:2147483646;padding:4px 10px;border-radius:6px;" +
         "font:600 13px system-ui,sans-serif;color:#fff;background:rgba(15,19,28,.82);pointer-events:none;";
       document.documentElement.appendChild(badge);
     }, factor);
@@ -227,12 +228,16 @@ export class Studio {
     return context;
   }
 
-  /** A title card (card.html): the help video's name and its docs page. */
+  /** A title card (card.html): the help video's name, its docs page and a drawing in dots (`art`, see card.js). */
   async card(params) {
+    // Every video with a card has the same script, so it is bundled once a recording.
+    this.bundled ??= execFileSync("bun", ["build", path.join(HELP, "tools", "card.js"), "--format=iife", "--outfile", path.join(HELP, "..", "shots", "card.js")], { stdio: ["ignore", "ignore", "inherit"] }) ?? true;
     const url = pathToFileURL(path.join(HELP, "tools", "card.html"));
     for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
     const page = await this.newPage(url.href);
-    await page.evaluate(() => document.fonts.ready);
+    await page.evaluate(() => window.__cardReady);
+    await page.evaluate(() => window.__cardSeek(0));
+    this.cards.set(page, []);
     return page;
   }
 
@@ -242,8 +247,15 @@ export class Studio {
       await this.cdp.send("Page.stopScreencast").catch(() => {});
       await this.cdp.detach().catch(() => {});
     }
+    this.cdp = null;
+    this.endCard();
     this.page = page;
     await page.bringToFront();
+    if (this.cards.has(page)) {
+      // Drawn after the take, a frame at a time (drawCards): only when it is on screen matters now.
+      this.cards.get(page).push([this.now(), null]);
+      return;
+    }
     this.cdp = await page.context().newCDPSession(page);
     this.cdp.on("Page.screencastFrame", ({ data, metadata, sessionId }) => {
       this.cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
@@ -258,6 +270,25 @@ export class Studio {
       maxHeight: VIEWPORT.height * this.scale,
     });
     await this.pace(page);
+  }
+
+  endCard() {
+    const spans = this.cards.get(this.page);
+    if (spans?.length) spans.at(-1)[1] ??= this.now();
+  }
+
+  /** The title cards' frames, for as long as each was on screen. Call when the film is over. */
+  async drawCards({ fps = 30 } = {}) {
+    for (const [page, spans] of this.cards)
+      for (const [from, to] of spans) {
+        await page.bringToFront();
+        for (let i = 0; i / fps < to - from; i++) {
+          await page.evaluate((t) => window.__cardSeek(t), i / fps);
+          const file = path.join(this.framesDir, `${String(this.frames.length).padStart(6, "0")}.jpg`);
+          await page.screenshot({ path: file, type: "jpeg", quality: 92 });
+          this.frames.push([from + i / fps, file]);
+        }
+      }
   }
 
   // ---- the hand on the mouse ---------------------------------------------
@@ -381,20 +412,27 @@ export class Studio {
       if (!el) throw new Error(`no line ${line}`);
       const text = el.textContent;
       const at = col === "end" ? text.length : col === "indent" ? text.length - text.trimStart().length : col;
-      // Walk the line's text nodes to the one that holds the column.
+      // The character at the column, among the line's text nodes, and its left edge. An empty range
+      // before it would be at the end of the row above where a long line wraps just there.
       const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-      let left = at, node;
-      while ((node = walker.nextNode())) {
-        if (left <= node.length) break;
-        left -= node.length;
-      }
       const range = document.createRange();
-      if (!node) {
+      let left = at, node, last;
+      while ((node = walker.nextNode()) && left >= node.length) {
+        left -= node.length;
+        last = node;
+      }
+      if (node) {
+        range.setStart(node, left);
+        range.setEnd(node, left + 1);
+      } else if (last?.length) {
+        range.setStart(last, last.length - 1); // the end of the line: the last character's right edge
+        range.setEnd(last, last.length);
+        const rect = [...range.getClientRects()].at(-1) ?? range.getBoundingClientRect();
+        return { x: rect.right, y: rect.top + rect.height / 2 };
+      } else {
         const box = el.getBoundingClientRect();
         return { x: box.left + 2, y: box.top + box.height / 2 };
       }
-      range.setStart(node, left);
-      range.setEnd(node, left);
       const rect = range.getClientRects()[0] ?? range.getBoundingClientRect();
       return { x: rect.left, y: rect.top + rect.height / 2 };
     }, [handle, line, col]);

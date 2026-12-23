@@ -66,19 +66,23 @@ fs.mkdirSync(stage, { recursive: true });
 const { default: film } = await import(pathToFileURL(path.join(dir, "video.mjs")).href); // a URL: on Windows a path is no module specifier
 // Headless Chrome's screencast sends frames at the layout's size (1280x720) whatever the page's
 // device scale factor, unless the whole browser is told the scale: hence the flag.
-const browser = await launch({ args: [`--force-device-scale-factor=${scale}`] });
+// The title card reads the dots of a live app from the site's folder, file to file.
+const browser = await launch({ args: [`--force-device-scale-factor=${scale}`, "--allow-file-access-from-files"] });
 const studio = new Studio({ browser, script, timings, frames, scale, slow });
 await studio.open();
 let failed = null;
+let end = 0;
 try {
   await film(studio, { stage, draft });
   await studio.wait(script.tail ?? 1.5);
 } catch (error) {
   failed = error;
 } finally {
+  end = studio.now();
+  studio.endCard();
   studio.close();
 }
-const end = studio.now();
+await studio.drawCards({ fps: draft ? 12 : 30 });
 await new Promise((resolve) => setTimeout(resolve, 500)); // the last frames to reach the disk
 await browser.close();
 if (failed) {
@@ -87,7 +91,13 @@ if (failed) {
 }
 
 // The frames as the camera saw them, each held until the next: a concat list, made constant-rate by ffmpeg.
-const list = studio.frames.filter(([t]) => t >= 0).sort((a, b) => a[0] - b[0]);
+// The video shows 30 frames a second. In a stretch played fast the camera takes hundreds, and ffmpeg would read every one:
+// of those within a 60th of a second, only the last is kept.
+const slot = ([t]) => Math.floor(t * 60);
+const list = studio.frames
+  .filter(([t]) => t >= 0)
+  .sort((a, b) => a[0] - b[0])
+  .filter((frame, i, all) => i === all.length - 1 || slot(all[i + 1]) !== slot(frame));
 if (!list.length) process.exit(1);
 const lines = ["ffconcat version 1.0"];
 for (let i = 0; i < list.length; i++) {
