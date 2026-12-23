@@ -104,8 +104,8 @@ export const text = (string, { px, x = 960, y = 540, weight = 700, family = "Jet
 
 // ---- the clouds of the live apps, the home page's own ---------------------------
 
-export async function cloud(name) {
-  const response = await fetch(`../../site/src/assets/clouds/${name}.bin`);
+export async function cloud(name, from = "../../site/src/assets/clouds") {
+  const response = await fetch(`${from}/${name}.bin`);
   const raw = new Uint8Array(await new Response(response.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
   const { reach, orbits, palette } = facts[name];
   const p = new Float32Array(DOTS * 3);
