@@ -979,7 +979,7 @@ def _preview_image(raw: bytes, media_type: str) -> dict[str, Any]:
 
         with Image.open(io.BytesIO(raw)) as im:
             width, height = im.size
-    except Exception:
+    except (ImportError, OSError, ValueError):
         pass
     return {"kind": "image", "media_type": media_type, "width": width, "height": height}
 
@@ -1017,7 +1017,7 @@ def extract_preview(raw: bytes, filename: str, media_type: str) -> dict[str, Any
             or ext in (".md", ".markdown", ".txt", ".json", ".log", ".yaml", ".yml", ".xml", ".sql", ".py", ".ini", ".toml")
         ):
             return _preview_text(raw, filename, mtype)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — untrusted/corrupt files must degrade gracefully to fallback metadata
         return {"kind": "fallback", "reason": f"preview unavailable ({type(e).__name__}: {e})"}
     return {"kind": "fallback", "reason": None}
 

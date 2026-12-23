@@ -325,7 +325,7 @@ def test_source_files_all_formats_roundtrip_and_versioning(tmp_path: Path):
 
         data = client.get("/api/views/audit/data/evidence").json()
         cols = [c["name"] for c in data["columns"]]
-        by_key = {dict(zip(cols, row))["source_key"]: dict(zip(cols, row))["source_id"] for row in data["rows"]}
+        by_key = {dict(zip(cols, row, strict=True))["source_key"]: dict(zip(cols, row, strict=True))["source_id"] for row in data["rows"]}
 
         # 1. Byte-for-byte round-trip for CSV with preamble & duplicate headers + unknown binary!
         for fname in ("erp.csv", "blob.custombin", "report.pdf", "model.xlsx", "audit.docx", "deck.pptx", "mail.eml", "outlook.msg"):
@@ -424,7 +424,7 @@ def test_source_files_all_formats_roundtrip_and_versioning(tmp_path: Path):
         assert client.post("/api/nodes/evidence/run", json={"force": True}).status_code == 200
         _wait_fresh(client)
         data2 = client.get("/api/views/audit/data/evidence").json()
-        by_key2 = {dict(zip(cols, row))["source_key"]: dict(zip(cols, row))["source_id"] for row in data2["rows"]}
+        by_key2 = {dict(zip(cols, row, strict=True))["source_key"]: dict(zip(cols, row, strict=True))["source_id"] for row in data2["rows"]}
         v2_id = by_key2["erp.csv"]
         assert v2_id != v1_id
         assert client.get(f"/api/views/audit/source-files/{v1_id}/download").content == raw_csv

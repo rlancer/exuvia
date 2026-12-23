@@ -109,6 +109,76 @@ exuvia push model_scores scores.csv --url https://exuvia.example.com/p/research 
 To have the hub schedule the node and keep its code, and the desktop only
 run it, use a runner instead (below).
 
+## Scoped data publishers
+
+When an external system or analyst only needs to update one or more push
+nodes without becoming a full project editor, a project owner can grant
+**scoped publisher access** from **Share → Data publishers** (or
+`POST /api/projects/{project}/publishers`):
+
+- **Per-node scope.** A publisher grant — either a dedicated bearer token
+  (`exp_...`, shown once at creation) or a grant to a hub user — names the
+  exact push nodes it may update. It cannot read project code, environment
+  secrets, views, or other nodes, and cannot run or edit anything else.
+- **Schema validation.** Push nodes can declare an expected schema so
+  malformed payloads are rejected before committing:
+
+  ```python
+  @exuvia.node(push=True, schema={"ticker": "str", "price": "float"})
+  def desk_prices():
+      ...
+  ```
+
+## Incremental key retraction
+
+A keyed push node (`push=True, key=[...]`) can retract specific records
+without re-uploading the entire table:
+
+```python
+exuvia.retract(
+    "https://exuvia.example.com/p/research",
+    "model_scores",
+    [{"id": "rec_104"}, {"id": "rec_109"}],
+    note="vendor correction",
+)
+```
+
+```bash
+exuvia push model_scores --retract retracted_keys.json --url https://exuvia.example.com/p/research
+```
+
+Over HTTP, call `POST /api/nodes/{name}/retract` with `{"keys": [...], "params": {...}, "note": "..."}` (or pass `?retract=` alongside a push to upsert and retract in one run). Each push or retraction returns a `receipt` (`inserted`, `updated`, `retracted`, `active_rows`). Retracted keys disappear from the active output while prior runs stay in history; to reverse a mistaken withdrawal, push the key again.
+
+## Atomic multi-node push batches
+
+When several push nodes must advance together so downstream joins never see
+a mix of old and new versions, pass `atomic=True` to `push_many` (or
+`--atomic` on the CLI, or `POST /api/push-batches` over HTTP):
+
+```python
+exuvia.push_many(
+    "https://exuvia.example.com/p/research",
+    {"lookup_a": a, "facts": facts},
+    atomic=True,
+    idempotency_key="2026-11-20-close",
+)
+```
+
+Every node in the batch is validated (format, schema, keys, publisher scope)
+before any node commits. If any item fails, no node advances and downstream
+outputs stay on their previous consistent versions. Supplying an
+`idempotency_key` (`--idempotency-key`) makes retries safe without creating
+duplicate runs.
+
+## Uploading versioned source files
+
+Push nodes and scoped publishers can attach untouched source files (PDF,
+DOCX, XLSX, CSV, PPTX, EML, MSG, images, or any binary) to a push run via
+`exuvia.push_file(...)` or `POST /api/nodes/{name}/files`. Pass `?stage=true`
+to upload files first and reference their returned `exf_...` IDs in
+`?attach_files=` on `POST /api/nodes/{name}/push` so table rows and source
+files commit together in one versioned run (see [Views](views.md#versioned-source-files)).
+
 ## Runners: nodes that run on someone's desktop
 
 A push node needs a script of your own on the desktop. A **runner** runs

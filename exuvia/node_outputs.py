@@ -18,7 +18,7 @@ import time
 import zipfile
 from contextlib import suppress
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from . import outputs, sqlcatalog, timeline
 from .arrowstream import ArrowStream

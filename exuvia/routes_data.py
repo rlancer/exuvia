@@ -16,12 +16,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
-
-def _content_disposition(filename: str) -> str:
-    ascii_name = "".join(c if 32 <= ord(c) < 127 and c not in ('"', "\\") else "_" for c in filename) or "file"
-    utf8_name = quote(filename, safe="")
-    return f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{utf8_name}'
-
 from . import llm, rowfilter, sqlcatalog
 from .arrowstream import ArrowStream, wants_arrow
 from .exports import ExportError, check_format, file_response, file_stem, json_response, slug, table_response
@@ -40,6 +34,12 @@ from .outputs import json_limit, say_truncated
 from .retention import OutputExpiredError
 from .routes_base import Ctx, _need
 from .workspace import Workspace
+
+
+def _content_disposition(filename: str) -> str:
+    ascii_name = "".join(c if 32 <= ord(c) < 127 and c not in ('"', "\\") else "_" for c in filename) or "file"
+    utf8_name = quote(filename, safe="")
+    return f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{utf8_name}'
 
 
 class QueryReq(BaseModel):

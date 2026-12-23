@@ -284,6 +284,15 @@ dataclass is called with the fields as keywords, one level deep. When the
 output does not fit the class, the run fails and says which parameter it
 could not build.
 
+**Versioned source files.** A Python node can attach raw source files of any
+type (PDF, Word, Excel, CSV, PowerPoint, EML, Outlook `.msg`, images, or
+arbitrary binaries) with `exuvia.attach_file(data_or_path, filename=..., media_type=...)`
+(alias `exuvia.file(...)`). The returned `SourceFile` carries an opaque
+`exf_...` id (use `sf.id` in table columns or return `sf.to_dict()` in JSON
+outputs). Files are stored byte-for-byte on run success, versioned with the
+run, and rendered safely in views with `<DocumentViewer />` (see
+[Views](views.md#versioned-source-files)).
+
 **Shared helpers** — code several nodes need lives in Python modules under
 `lib/` (`lib/stats.py`, `lib/vol/surface.py`; no `__init__.py` needed), and
 nodes import it with plain import statements:

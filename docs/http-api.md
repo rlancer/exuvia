@@ -80,6 +80,15 @@ headlessly or iframe the UI:
 | `POST /api/agent` | SSE: agent turn |
 | `GET /api/agent` | saved conversations, latest first (`?limit=`): id, title, when, who started it, whether a turn is running |
 | `GET/DELETE /api/agent/{session_id}`, `POST .../cancel` | saved transcript, clear it, stop a turn |
+| `GET/POST /api/projects/{project}/publishers`, `DELETE .../publishers/{id}` | list / create (bearer token `exp_...` shown once, or user grant) / revoke scoped push-node publisher grants (owner/admin; see [Push nodes](push-nodes.md#scoped-data-publishers)) |
+| `POST /api/nodes/{name}/retract` | incrementally retract keys (`{"keys": [...], "params": {...}, "note": "..."}`) from a keyed push node; returns a structured `receipt` (`inserted`, `updated`, `retracted`, `active_rows`) |
+| `POST /api/push-batches` | opt-in atomic multi-node push batch (`items`, optional `idempotency_key`, `cascade`); validates every node before committing all together and running one cascade |
+| `GET/PUT /api/storage/retention`, `POST /api/storage/retention/preview`, `POST /api/storage/retention/apply` | read / update per-project output retention policy, preview eligible superseded runs, or apply expiration and reclaim storage (owner/admin; expired outputs return `410 Gone`; see [Storage](storage.md#output-retention-and-expiration)) |
+| `GET /api/projects/{project}/apps/{view}/access`, `PUT .../access/outputs`, `POST .../access/grants`, `DELETE .../access/grants/{id}` | inspect browser payload summary, approve view outputs/docs, and grant or revoke app-only reader access for users or groups (owner/admin; see [App-scoped reader access](hub.md#app-scoped-reader-access)) |
+| `GET/PUT /api/project/external-links`, `POST /api/views/{name}/external-link` | read / set project approved HTTPS citation domains (owner), and verify an external citation URL against hub + project allowlists and declared read outputs |
+| `GET /api/views/{name}/docs/{path}` | read a document declared in a view's `docs` (available to app-scoped readers when approved) |
+| `POST /api/nodes/{name}/files` | upload a raw versioned source file for a push node (`?stage=true` to attach later via `?attach_files=` on `/push`, or standalone / bound to `run_id`) |
+| `GET /api/source-files/{id}[/preview\|/download\|/attachments/{att_id}/(preview\|download)]`, `GET /api/views/{name}/source-files/{id}...` | inspect metadata, safe server-extracted preview, nested email attachments, or byte-for-byte original download for a versioned source file (`404` missing, `410` expired, `403` unauthorized) |
 
 Requests that change code may send `X-Exuvia-Origin` (letters, digits, `-`,
 `_`; e.g. `ui` or `mcp`) to label the revisions they create; otherwise they

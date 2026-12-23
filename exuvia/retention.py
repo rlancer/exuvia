@@ -29,7 +29,6 @@ import json
 import shutil
 import time
 from contextlib import suppress
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import auth, outputs

@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import threading
 import time
@@ -16,9 +15,7 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
-import exuvia
-from exuvia.cli import main as cli_main
-from exuvia.pushing import PushError, encode
+from exuvia.pushing import encode
 from exuvia.server import create_app, create_hub_app
 
 

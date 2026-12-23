@@ -229,8 +229,36 @@ and pushes, not by other engines writing into a table, and other tools read
 the files rather than a table format with a catalog (Iceberg, Delta). To
 keep a table in a lake or warehouse up to date from a node, publish to it
 (see [Publishing](publishing.md)).
-Nothing is ever removed to save space, so a node that runs often grows;
-Storage shows by how much. For large external catalog reads that should not
-be copied into Exuvia's Parquet store, add `-- store: view` to a SQL node to
-save only a 200-row preview sample and push downstream filters straight to
-the source (see [Bypassing storage for big data](data-sources.md#bypassing-storage-for-big-data)).
+Nothing is ever removed automatically by default, so a node that runs often
+grows; Storage shows by how much. For large external catalog reads that
+should not be copied into Exuvia's Parquet store, add `-- store: view` to a
+SQL node to save only a 200-row preview sample and push downstream filters
+straight to the source (see [Bypassing storage for big data](data-sources.md#bypassing-storage-for-big-data)).
+
+## Output retention and expiration
+
+By default, every project keeps all historical outputs forever. Project
+owners and hub admins can configure an explicit retention policy under
+**Storage** (`#storage`) or via `GET`/`PUT /api/storage/retention`:
+
+- **Policy settings.** Set `keep_versions` (number of superseded versions to
+  keep per node and parameter set) and/or `max_age_days` (maximum age for
+  superseded outputs), with optional per-node overrides.
+- **Protected outputs.** Retention never expires the current output for any
+  parameter set, outputs pinned by timeline posts, runs currently in flight,
+  or content-addressed files (artifacts, multi-output parts, partition
+  chunks, versioned source files) still referenced by a protected run.
+- **Preview before applying.** `POST /api/storage/retention/preview` (or
+  **Preview expiration** in Storage) reports the exact superseded runs,
+  bytes, and files eligible to expire without deleting anything.
+  `POST /api/storage/retention/apply` (or **Apply retention**) expires those
+  runs, reclaims local and object-store files, invalidates DuckDB and
+  in-memory caches, and records an entry in `retention_audits` without
+  retaining the expired payload.
+- **410 Gone for expired versions.** Requests for an expired output or
+  source file return HTTP `410 Gone` (distinct from `404 Not Found`) so
+  callers and views know the version existed and was retired.
+- **Limits.** Expiration applies only to superseded outputs stored in this
+  project. Downstream derived outputs computed earlier, external exports,
+  and off-site backups or object-store versioned replicas are not deleted.
+
