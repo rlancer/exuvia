@@ -14,7 +14,7 @@ import path from "node:path";
 const DOCS = "exuvia.run/docs/getting-started";
 const APP = "http://127.0.0.1:7420/";
 const QUESTION = "Chart this week's earthquakes around the world, and refresh them every morning.";
-const MORE = "Make it an app. Add one SQL node with the quakes of magnitude 4.5 and up, and a view of them: a big world map, with the countries from the public data drawn in, and a list of the biggest. Write the 4.5 in the SQL only, and have the view just count the rows it gets.";
+const MORE = "Make it an app. Add one SQL node with the quakes of magnitude 4.5 and up, and a view of them: a big world map, with the countries from the public data drawn in, and a list of the biggest. Keep the 4.5 in the SQL only: the app's text says how many strong quakes there are, and never names the limit.";
 
 export default async function film(s, { stage }) {
   const project = path.join(stage, "quakes");
@@ -94,9 +94,10 @@ export default async function film(s, { stage }) {
     await s.press("Enter");
   });
   await s.beat("build", () => s.fast(16, answered));
-  const second = nodeFile(".sql")?.replace(/\.sql$/, "");
+  // The agent may write a SQL node for the map's countries too: the one to change is the one with the 4.5.
+  const second = files("nodes").find((f) => f.endsWith(".sql") && read(`nodes/${f}`).some((l) => l.includes("4.5")))?.replace(/\.sql$/, "");
   const view = files("views").find((v) => fs.existsSync(path.join(project, "views", v, "view.json")));
-  if (!second || !view) throw new Error("the agent wrote no SQL node or no view: film it again");
+  if (!second || !view) throw new Error("the agent wrote no SQL node with 4.5 in it, or no view: film it again");
   const { title } = JSON.parse(read(`views/${view}/view.json`).join("\n"));
   const lines = read(`nodes/${second}.sql`);
   const line = lines.findIndex((l) => !l.trim().startsWith("--") && l.includes("4.5")) + 1;
@@ -105,7 +106,7 @@ export default async function film(s, { stage }) {
 
   let live; // the app, in a tab of its own
   // The app must not go on saying 4.5 after the change below.
-  for (const file of files(`views/${view}`).filter((f) => /\.(tsx?|json)$/.test(f)))
+  for (const file of files(`views/${view}`).filter((f) => /\.tsx?$/.test(f)))
     if (read(`views/${view}/${file}`).some((l) => /\b4\.5\b/.test(l))) console.warn(`views/${view}/${file} says 4.5: look at the app after the change`);
 
   await s.beat("app", async () => {

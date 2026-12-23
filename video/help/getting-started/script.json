@@ -6,9 +6,9 @@
   "music": false,
   "tail": 2,
   "segments": [
-    {"id": "intro", "chapter": "From a question to an app", "pad": 0.5, "text": "Let's take one question, and turn it into a live data app. You need a terminal, and a key for an AI model."},
+    {"id": "intro", "chapter": "From a question to an app", "pad": 0.5, "text": "Let's take one question, and turn it into a live data app. You need a terminal with uv installed, and a key for an AI model."},
     {"id": "key", "chapter": "Start exuvia", "pad": 0.3, "text": "First, the key. This one's for OpenRouter. A Claude key works too."},
-    {"id": "serve", "pad": 0.4, "text": "Then uvx exuvia serve, and a name for the project. There's nothing to install first: uv downloads exuvia, and prints an address to open."},
+    {"id": "serve", "pad": 0.4, "text": "Then uvx exuvia serve, and a name for the project. That downloads exuvia, starts it, and prints an address to open."},
     {"id": "ask", "chapter": "Ask for something", "pad": 0.3, "text": "It opens on one question: what do you want to build? Let's chart this week's earthquakes around the world, and refresh them every morning."},
     {"id": "work", "pad": 0.4, "text": "The agent finds the data, writes a file, runs it, and checks what came back. Every step shows up as it happens."},
     {"id": "node", "chapter": "See what it made", "pad": 0.4, "text": "Here's what it made: one node. A node is a file, this one in Python, and it gets the earthquakes from the U.S. Geological Survey."},
