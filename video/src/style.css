@@ -42,7 +42,7 @@ h1, h2 { font-family: var(--mono); font-weight: 700; letter-spacing: -0.03em; li
 #legend small { display: block; margin-top: 18px; font-size: 22px; color: var(--muted); }
 
 #app { width: 1920px; height: 1140px; }
-#app canvas { position: absolute; left: 0; top: 60px; }
+#app canvas { position: absolute; left: 0; top: 60px; width: 1920px; height: 1080px; }
 .address { position: absolute; inset: 0 0 auto; height: 60px; display: flex; align-items: center; justify-content: center; background: #131b2e; font: 500 28px var(--mono); color: var(--soft); }
 .dots { position: absolute; left: 26px; display: flex; gap: 12px; }
 .dots i { width: 16px; height: 16px; border-radius: 50%; background: var(--line); }

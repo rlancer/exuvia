@@ -297,6 +297,8 @@ function path(t, keys) {
   }
   return now;
 }
+// As many pixels as the footage has, so a 4K render shows all of them.
+[$("#footage").width, $("#footage").height] = [footage[0].naturalWidth, footage[0].naturalHeight];
 const film = $("#footage").getContext("2d");
 let shown = -1;
 const typed = (string, t, from, over) => string.slice(0, Math.round(string.length * clamp((t - from) / over)));
@@ -314,7 +316,7 @@ function seek(t) {
     show($("#app"), k, `translate(${960 - 960 * z}px, ${540 - mix(600, 570, clamp((1 - z) * 5)) * z}px) scale(${z})`);
     if (k > 0) {
       const f = Math.round(clamp((t - app.start) * 30, 0, FRAMES - 1));
-      if (f !== shown) film.drawImage(footage[(shown = f)], 0, 0, 1920, 1080);
+      if (f !== shown) film.drawImage(footage[(shown = f)], 0, 0);
     }
   }
 

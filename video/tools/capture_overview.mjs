@@ -5,6 +5,7 @@
  *
  *   node tools/capture_overview.mjs            # both
  *   node tools/capture_overview.mjs app|bench  # one of them
+ *   node tools/capture_overview.mjs --4k       # the app at 3840x2160, for a render at --scale 2 (the workbench always has enough)
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -13,7 +14,8 @@ import { launch } from "./browser.mjs";
 
 const SHOTS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "shots");
 const SITE = "https://exuvia.run/demos/satellites/";
-const only = process.argv[2];
+const big = process.argv.includes("--4k");
+const only = process.argv.slice(2).find((a) => !a.startsWith("--"));
 /** The title plays 1957 to today in 22 s. The film shows the end of it, 1.5 times as fast. */
 const [FROM, FRAMES, STEP] = [12.6, 220, 50];
 
@@ -22,7 +24,7 @@ if (!only || only === "app") {
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
   const browser = await launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
-  const page = await (await browser.newContext({ viewport: { width: 1440, height: 810 }, deviceScaleFactor: 4 / 3, locale: "en-US", colorScheme: "dark" })).newPage();
+  const page = await (await browser.newContext({ viewport: { width: 1440, height: 810 }, deviceScaleFactor: big ? 8 / 3 : 4 / 3, locale: "en-US", colorScheme: "dark" })).newPage();
   // The page's clock is ours: it moves only when `step` is called.
   await page.addInitScript(() => {
     let [queue, now, quiet] = [[], 0, false];

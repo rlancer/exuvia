@@ -68,20 +68,13 @@ node tools/render.mjs --fps 60           # out/exuvia-overview.mp4
 
 #### In 4K
 
-`--scale 2` renders the same 1920x1080 layout at 3840x2160 (with
-`--stills` too, to check frames at full size). The type, lines and
-artwork are drawn at that size; the product shots are pictures, and the
-site's (2880x1800) are smaller than a 1600x1000 window at twice the
-pixels. So, for 4K, capture the shots the film uses at 3x into
-`video/shots/`, beside the site's and not over them. The page uses a shot
-from there wherever one of the same name exists, and the site's otherwise:
+`--scale 2` renders the same 1920x1080 layout at 3840x2160 (with `--stills` too, to
+check frames at full size). The dots, type and lines are drawn at that size. Film the
+app again for it first:
 
 ```bash
-# serve the example and a hub as site/tools/capture.mjs describes, then, in site/:
-node tools/capture.mjs app http://127.0.0.1:7431 --scale 3 --out ../video/shots
-node tools/capture.mjs hub http://127.0.0.1:7432 --scale 3 --out ../video/shots
-# in video/:
-node tools/render.mjs --fps 60 --scale 2 --workers 2 # out/exuvia-overview_4k.mp4 and _4k.srt, 3840x2160
+node tools/capture_overview.mjs --4k                 # shots/app at 3840x2160
+node tools/render.mjs --scale 2 --workers 2          # out/exuvia-overview_4k.mp4 and _4k.srt
 ```
 
 Each worker is a page and an encoder, and a 4K encoder takes about 2.5 GB:
