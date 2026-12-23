@@ -2472,11 +2472,15 @@ class Agent:
             return False, str(e), {}
         except KeyError as e:
             return False, f"not found: {e.args[0]}", {}
-        info = await self._rendered(view, info)
+        compile_err = ws.check_view_compile(view) if info.get("state") != "error" else None
+        if compile_err is None:
+            info = await self._rendered(view, info)
         # A view is often written in pieces (manifest, then entry), so a view
         # that is not complete yet is reported, not treated as a failure.
         summary = {k: info[k] for k in ("name", "reads", "files", "state", "reason")}
         summary["browser"] = _browser_note(info)
+        if compile_err is not None:
+            summary["compile_error"] = compile_err
         try:
             said = _console_lines(ws.view_log(view)["entries"])
         except KeyError:

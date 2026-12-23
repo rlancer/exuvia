@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { ViewError, compile, createLoader, packageOf, resolveImport, resolvePackageImport } from "./loader";
-import { CHANNEL, NO_ACTIONS, NO_PACKAGES, isToFrame, isToHost, openTarget, type RunRequest, type ViewSession } from "./protocol";
+import { ViewError, evaluateBundle } from "./loader";
+import { CHANNEL, NO_ACTIONS, isToFrame, isToHost, openTarget, type RunRequest, type ViewSession } from "./protocol";
 import { ViewBridge, actionRefusal, docOf, frameDocument, refusal, resolveOutput, selectNodesToRun, splitOutput, type BridgeOptions, type PageRunRequest } from "./host";
 import { ViewRunTracker, refreshScope, runConfirmCopy } from "./runTracker";
 import { actionUnavailable, displayName, overridesOf, viewSession } from "./frame";
@@ -37,143 +37,73 @@ const opts = (over: Partial<BridgeOptions> = {}): BridgeOptions => ({
   ...over,
 });
 
-const files = {
-  "App.tsx": 'import { label } from "./lib/format";\nexport default function App() { return <b>{label(1)}</b>; }\n',
-  "lib/format.ts": "export const label = (n: number): string => `#${n}`;\n",
-  "lib/index.ts": 'export * from "./format";\n',
-  "style.css": "b { color: red; }",
-  "data.json": '{"a": 1}',
-  "icon.svg": "<svg/>",
-};
-
-describe("resolveImport", () => {
-  it("finds files with or without an extension, and index files", () => {
-    expect(resolveImport("App.tsx", "./lib/format", files)).toBe("lib/format.ts");
-    expect(resolveImport("App.tsx", "./lib/format.ts", files)).toBe("lib/format.ts");
-    expect(resolveImport("App.tsx", "./lib", files)).toBe("lib/index.ts");
-    expect(resolveImport("lib/format.ts", "../style.css", files)).toBe("style.css");
-    expect(resolveImport("lib/format.ts", "./../data.json", files)).toBe("data.json");
-  });
-
-  it("never leaves the view folder", () => {
-    expect(resolveImport("App.tsx", "../App.tsx", files)).toBeNull();
-    expect(resolveImport("lib/format.ts", "../../App.tsx", files)).toBeNull();
-    expect(resolveImport("App.tsx", "/App.tsx", files)).toBeNull();
-    expect(resolveImport("App.tsx", "./nope", files)).toBeNull();
-    expect(resolveImport("App.tsx", "./constructor", files)).toBeNull(); // not an inherited key
-  });
-});
-
-describe("compile", () => {
-  it("turns TSX into CommonJS with the automatic JSX runtime", () => {
-    const out = compile("App.tsx", files["App.tsx"]);
-    expect(out).toContain('require("react/jsx-runtime")');
-    expect(out).toContain("require('./lib/format')");
-    expect(out).toContain("exports.default = App");
-  });
-
-  it("reports syntax errors with the file", () => {
-    expect(() => compile("Broken.tsx", "export default () => <div>")).toThrow(ViewError);
-    try {
-      compile("Broken.tsx", "export default () => <div>");
-    } catch (e) {
-      expect((e as ViewError).file).toBe("Broken.tsx");
-    }
-  });
-});
-
-describe("createLoader", () => {
+describe("evaluateBundle", () => {
   const jsx = { jsx: (t: unknown, p: unknown) => ({ t, p }), jsxs: () => null, Fragment: "frag", __esModule: true };
   const builtins = { "react/jsx-runtime": jsx, react: { __esModule: true, default: {} } };
 
-  it("loads a module graph with css, json and svg imports", () => {
+  it("evaluates a server-compiled CJS bundle, injects CSS, and logs CSS warnings", () => {
     const css = vi.fn();
-    const require = createLoader({
-      files: {
-        ...files,
-        "App.tsx":
-          'import "./style.css";\nimport data from "./data.json";\nimport icon from "./icon.svg";\nimport { label } from "./lib";\n' +
-          "export default function App() { return <b>{label(data.a)}</b>; }\nexport const src = icon;\n",
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const mod = evaluateBundle({
+      bundle: {
+        ok: true,
+        code: 'const rt = require("react/jsx-runtime");\nexports.default = function App() { return rt.jsx("b", { children: "#1" }); };\n',
+        css: [{ path: "style.css", source: "b { color: red; }" }],
+        css_warnings: ['url("gone.png") in style.css names no picture or font of this view.'],
+        line_map: { "2": ["App.tsx", 2] },
+        npm: {},
       },
       builtins,
       onCss: css,
-    });
-    const mod = require("App.tsx") as { default: () => { p: { children: string } }; src: string };
+    }) as { default: () => { p: { children: string } } };
     expect(mod.default().p.children).toBe("#1");
-    expect(mod.src.startsWith("data:image/svg+xml")).toBe(true);
     expect(css).toHaveBeenCalledWith("style.css", "b { color: red; }");
+    expect(errSpy.mock.calls).toEqual([['url("gone.png") in style.css names no picture or font of this view.']]);
+    errSpy.mockRestore();
   });
 
-  it("gives a picture's data: URL, and puts fonts and pictures into the CSS that names them", () => {
-    const css = vi.fn();
-    const missing = vi.spyOn(console, "error").mockImplementation(() => {});
-    const png = "data:image/png;base64,AAAA";
-    const font = "data:font/woff2;base64,BBBB";
-    const require = createLoader({
-      files: {
-        "App.tsx": 'import earth from "./img/earth.png";\nimport "./css/main.css";\nexport { earth };',
-        "img/earth.png": png,
-        "jost.woff2": font,
-        "icon.svg": "<svg/>",
-        "css/main.css":
-          '@font-face { src: url("../jost.woff2") format("woff2"); }\n' +
-          "a { background: url( ../img/earth.png?v=1 ), url('../icon.svg'); }\n" +
-          'b { background: url(data:image/png;base64,CC==), url("https://x.test/a.png"), url(#id); }\n' +
-          "/* url(./old.png) */ i { background: url(gone.png) }",
-      },
-      builtins,
-      onCss: css,
-    });
-    expect(require("App.tsx").earth).toBe(png);
-    expect(css).toHaveBeenCalledWith(
-      "css/main.css",
-      `@font-face { src: url("${font}") format("woff2"); }\n` +
-        `a { background: url("${png}"), url("data:image/svg+xml;charset=utf-8,%3Csvg%2F%3E"); }\n` +
-        'b { background: url(data:image/png;base64,CC==), url("https://x.test/a.png"), url(#id); }\n' +
-        "/* url(./old.png) */ i { background: url(gone.png) }",
-    );
-    expect(missing.mock.calls).toEqual([['url("gone.png") in css/main.css names no picture or font of this view.']]);
-    missing.mockRestore();
-  });
-
-  it("evaluates each file once and allows cycles", () => {
-    const require = createLoader({
-      files: {
-        "a.ts": 'import { b } from "./b";\nexport const a = 1;\nexport const fromB = () => b;\n',
-        "b.ts": 'import { a } from "./a";\nexport const b = 2;\nexport const fromA = () => a;\n',
-      },
-      builtins,
-      onCss: () => {},
-    });
-    const a = require("a.ts") as { fromB: () => number };
-    const b = require("b.ts") as { fromA: () => number };
-    expect(a.fromB()).toBe(2);
-    expect(b.fromA()).toBe(1);
-  });
-
-  it("refuses packages it does not ship and missing files, naming the importer", () => {
-    const require = createLoader({
-      files: { "App.tsx": 'import x from "lodash";\nexport default x;', "B.tsx": 'import "./missing";' },
-      builtins,
-      onCss: () => {},
-    });
-    expect(() => require("App.tsx")).toThrow(/Cannot import "lodash".*react/);
+  it("throws ViewError with file and line for server-side compile errors", () => {
     try {
-      require("B.tsx");
+      evaluateBundle({
+        bundle: {
+          ok: false,
+          code: "",
+          css: [],
+          line_map: {},
+          npm: {},
+          error: { message: 'Cannot find "./missing" from B.tsx.', file: "B.tsx", line: 1 },
+        },
+        builtins,
+        onCss: () => {},
+      });
+      expect.unreachable();
     } catch (e) {
       expect(e).toBeInstanceOf(ViewError);
       expect((e as ViewError).file).toBe("B.tsx");
+      expect((e as ViewError).line).toBe(1);
       expect((e as ViewError).message).toContain("./missing");
     }
   });
 
-  it("reports a runtime error with the file that threw", () => {
-    const require = createLoader({ files: { "x.ts": 'throw new Error("boom");' }, builtins, onCss: () => {} });
-    expect(() => require("x.ts")).toThrow("boom");
+  it("reports a runtime error with the mapped view file and line", () => {
     try {
-      require("x.ts");
+      evaluateBundle({
+        bundle: {
+          ok: true,
+          code: 'throw new Error("boom");\n',
+          css: [],
+          line_map: { "1": ["x.ts", 4] },
+          npm: {},
+        },
+        builtins,
+        onCss: () => {},
+      });
+      expect.unreachable();
     } catch (e) {
+      expect(e).toBeInstanceOf(ViewError);
+      expect((e as ViewError).message).toBe("boom");
       expect((e as ViewError).file).toBe("x.ts");
+      expect((e as ViewError).line).toBe(4);
     }
   });
 });
@@ -872,115 +802,71 @@ describe("outputs of a node with several", () => {
 describe("npm packages", () => {
   const react = { __esModule: true, default: { version: "19" }, useState: (v: unknown) => [v] };
   const builtins = { react };
-  // What esm.sh serves: a stub that re-exports the bundle by its absolute path,
-  // a bundle that imports react bare and a helper by a relative path.
-  const STUB = "/chartlib@1.2.3?bundle&external=react&target=es2022";
-  const BUNDLE = "/chartlib@1.2.3/X-ZXh0/es2022/chartlib.bundle.mjs";
-  const HELPER = "/chartlib@1.2.3/X-ZXh0/es2022/helper.mjs";
-  const packages = {
-    declared: ["chartlib", "broken"],
-    entries: { chartlib: STUB, "chartlib/style.css": "/chartlib@1.2.3/style.css" },
-    modules: {
-      [STUB]: `/* esm.sh - chartlib@1.2.3 */\nexport * from "${BUNDLE}";\nexport { default } from "${BUNDLE}";\n`,
-      [BUNDLE]:
-        'import{useState as u}from"react";import{twice}from"./helper.mjs";' +
-        "export function Chart(){return u(twice(2))[0]}export const where=import.meta.url;export default 7;",
-      [HELPER]: "export const twice=(n)=>n*2;",
-      "/chartlib@1.2.3/style.css": ".chart{color:red}",
-    },
-    errors: { broken: "broken could not be loaded from https://esm.sh: 404 Not Found" },
-  };
 
-  it("loads a package's modules, sharing the runtime's react", () => {
+  it("loads Tier-1 pre-compiled npm modules lazily, sharing the runtime's react", () => {
     const css = vi.fn();
-    const require = createLoader({
-      files: {
-        "App.tsx":
-          'import "chartlib/style.css";\nimport seven, { Chart, where } from "chartlib";\nexport const out = [seven, Chart(), where];\n',
+    let evalCount = 0;
+    const mod = evaluateBundle({
+      bundle: {
+        ok: true,
+        code:
+          'const chart = require("chartlib");\n' +
+          'const chartAgain = require("chartlib");\n' +
+          'exports.out = [chart.default, chart.Chart(), chart === chartAgain];\n',
+        css: [{ path: "chartlib/style.css", source: ".chart{color:red}" }],
+        line_map: { "1": ["App.tsx", 1], "2": ["App.tsx", 2], "3": ["App.tsx", 3] },
+        npm: {
+          chartlib:
+            'const React = require("react");\n' +
+            "require('__count__').bump();\n" +
+            "exports.Chart = function Chart() { return React.useState(4)[0]; };\n" +
+            "exports.default = 7;\n",
+          unused: 'throw new Error("should not evaluate unused package");',
+        },
       },
-      builtins,
-      packages,
+      builtins: { ...builtins, __count__: { bump: () => { evalCount += 1; } } },
       onCss: css,
-    });
-    const mod = require("App.tsx") as { out: [number, number, string] };
-    expect(mod.out).toEqual([7, 4, `https://cdn.invalid${BUNDLE}`]);
-    expect(css).toHaveBeenCalledWith("/chartlib@1.2.3/style.css", ".chart{color:red}");
+    }) as { out: [number, number, boolean] };
+    expect(mod.out).toEqual([7, 4, true]);
+    expect(evalCount).toBe(1);
+    expect(css).toHaveBeenCalledWith("chartlib/style.css", ".chart{color:red}");
   });
 
-  it("says why a declared package is missing and points at the view's file", () => {
-    const require = createLoader({ files: { "App.tsx": 'import "broken";' }, builtins, packages, onCss: () => {} });
+  it("an error inside a package names no file of the view", () => {
     try {
-      require("App.tsx");
-      throw new Error("no error");
+      evaluateBundle({
+        bundle: {
+          ok: true,
+          code: 'require("bad");\n',
+          css: [],
+          line_map: { "1": ["App.tsx", 1] },
+          npm: { bad: 'throw new Error("kaput");' },
+        },
+        builtins,
+        onCss: () => {},
+      });
+      expect.unreachable();
     } catch (e) {
-      expect((e as ViewError).message).toContain("404 Not Found");
-      expect((e as ViewError).file).toBe("App.tsx");
-    }
-    const failed = createLoader({
-      files: { "App.tsx": 'import "chartlib";' },
-      builtins,
-      packages: { ...NO_PACKAGES, declared: ["chartlib"], error: "the server could not be reached" },
-      onCss: () => {},
-    });
-    expect(() => failed("App.tsx")).toThrow(/Cannot import "chartlib": the server could not be reached/);
-    // As the page sends it when GET /packages fails: nothing declared, only the error.
-    const unread = createLoader({
-      files: { "App.tsx": 'import "chartlib";' },
-      builtins,
-      packages: { ...NO_PACKAGES, error: "package.json is not valid JSON" },
-      onCss: () => {},
-    });
-    expect(() => unread("App.tsx")).toThrow(/Cannot import "chartlib": package.json is not valid JSON/);
-  });
-
-  it("offers no package to add for a runtime package's other parts or a node: import", () => {
-    for (const spec of ["react/jsx-dev-runtime", "node:fs"]) {
-      const require = createLoader({ files: { "App.tsx": `import "${spec}";` }, builtins, packages, onCss: () => {} });
-      try {
-        require("App.tsx");
-        throw new Error("no error");
-      } catch (e) {
-        expect((e as ViewError).message).toContain(`Cannot import "${spec}"`);
-        expect(missingNpmPackage((e as ViewError).message)).toBeNull();
-      }
-    }
-  });
-
-  it("names a package that is not in package.json, so the page can offer to add it", () => {
-    // (TypeScript drops an import nothing uses: this one is used.)
-    const files = { "App.tsx": 'import { x } from "@scope/thing/sub";\nexport const y = x;' };
-    const require = createLoader({ files, builtins, packages, onCss: () => {} });
-    try {
-      require("App.tsx");
-      throw new Error("no error");
-    } catch (e) {
-      expect(missingNpmPackage((e as ViewError).message)).toBe("@scope/thing");
-    }
-    expect(missingNpmPackage("Cannot find ./x from App.tsx.")).toBeNull();
-  });
-
-  it("an error inside a package names its module, not a file of the view", () => {
-    const id = "/bad@1.0.0/es2022/bad.mjs";
-    const require = createLoader({
-      files: { "App.tsx": 'import "bad";' },
-      builtins,
-      packages: { ...NO_PACKAGES, declared: ["bad"], entries: { bad: id }, modules: { [id]: 'throw new Error("kaput")' } },
-      onCss: () => {},
-    });
-    try {
-      require("App.tsx");
-      throw new Error("no error");
-    } catch (e) {
+      expect(e).toBeInstanceOf(ViewError);
       expect((e as ViewError).message).toBe("kaput");
       expect((e as ViewError).file).toBeUndefined();
     }
   });
 
-  it("resolves package names and module paths", () => {
-    expect(packageOf("lodash-es/debounce")).toBe("lodash-es");
-    expect(packageOf("@tanstack/react-table")).toBe("@tanstack/react-table");
-    expect(resolvePackageImport("/a@1.0.0/es2022/x.mjs", "./y.mjs")).toBe("/a@1.0.0/es2022/y.mjs");
-    expect(resolvePackageImport("/a@1.0.0/es2022/x.mjs", "/b@2.0.0?target=es2022")).toBe("/b@2.0.0?target=es2022");
-    expect(compile(BUNDLE, "export const m = import.meta.url;")).toContain("__importMeta.url");
+  it("extracts a missing npm package name from server bundle errors and ignores non-npm errors", () => {
+    expect(
+      missingNpmPackage(
+        'Cannot import "@scope/thing/sub" from App.tsx: @scope/thing is not in the project\'s package.json.',
+      ),
+    ).toBe("@scope/thing");
+    expect(
+      missingNpmPackage(
+        'Cannot import "lodash-es/debounce": lodash-es is not in the project\'s package.json. Add it under Packages.',
+      ),
+    ).toBe("lodash-es");
+    expect(missingNpmPackage('Cannot import "react/jsx-dev-runtime" from App.tsx.')).toBeNull();
+    expect(missingNpmPackage('Cannot import "node:fs" from App.tsx.')).toBeNull();
+    expect(missingNpmPackage("Cannot find ./x from App.tsx.")).toBeNull();
   });
 });
+

@@ -126,7 +126,15 @@ def test_view_metadata_and_packages_etag_and_cache(tmp_path):
         assert p_stale.status_code == 200 and p_stale.headers["cache-control"] == "private, no-cache"
         assert app.state.view_cache.stats()["hits"] >= 1
 
-        # Editing the view busts both ETags.
+        b1 = client.get(f"/api/views/board/bundle?v={vhash}")
+        assert b1.status_code == 200 and b1.headers["cache-control"] == PRIVATE_IMMUTABLE
+        assert b1.json()["ok"] is True and "App" in b1.json()["code"]
+        btag = b1.headers["etag"]
+        assert client.get(f"/api/views/board/bundle?v={vhash}", headers={"if-none-match": btag}).status_code == 304
+        b_stale = client.get("/api/views/board/bundle?v=wronghash")
+        assert b_stale.status_code == 200 and b_stale.headers["cache-control"] == "private, no-cache"
+
+        # Editing the view busts all ETags.
         edit = client.put(
             "/api/views/board/files/App.tsx",
             json={"source": "export default function App() { return <div>v2</div>; }\n"},
@@ -134,6 +142,8 @@ def test_view_metadata_and_packages_etag_and_cache(tmp_path):
         assert edit.status_code == 200
         v2 = client.get("/api/views/board", headers={"if-none-match": vtag})
         assert v2.status_code == 200 and v2.headers["etag"] != vtag
+        b2 = client.get("/api/views/board/bundle", headers={"if-none-match": btag})
+        assert b2.status_code == 200 and b2.headers["etag"] != btag and "v2" in b2.json()["code"]
 
 
 def test_view_data_etag_immutable_and_cache(tmp_path):

@@ -117,8 +117,10 @@ def test_the_workbench_reads_everything_it_shows_from_files(tmp_path, static, pr
     for rev in got.json("/code/revisions"):
         assert got.json(f"/code/blobs/{rev['hash']}")["source"] is not None
 
-    # The view: its files, what its code reads, and the answer to its SQL under the key the page makes.
+    # The view: its files, compiled bundle, what its code reads, and the answer to its SQL under the key the page makes.
     assert got.json("/views/board")["name"] == "board"
+    bundle = got.json("/views/board/bundle")
+    assert bundle["ok"] is True and bundle["code"]
     assert got.table("/views/board/data/items").num_rows == 60
     assert got.table("/views/board/query select name from items where val > 50").num_rows == 9
 
