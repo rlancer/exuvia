@@ -1,0 +1,31 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "exuvia-rolldown"
+version = "0.1.0"
+description = "In-process Rolldown bundler bindings for Python (PyO3/abi3), built for Exuvia views."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Rust",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://github.com/rlancer/exuvia"
+Repository = "https://github.com/rlancer/exuvia"
+
+[tool.maturin]
+python-source = "python"
+module-name = "exuvia_rolldown._native"
+features = ["extension-module"]
+include = ["LICENSE", "README.md"]
