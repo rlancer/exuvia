@@ -7,203 +7,58 @@
   </head>
   <body>
     <div id="stage">
-      <!-- The sea, behind the scenes that open and close the film. -->
-      <div id="sea">
-        <img id="sea-img" src="../assets/sea.jpg" alt="" />
-        <div id="sea-shade"></div>
-        <div id="bubbles"></div>
+      <canvas id="light"></canvas>
+
+      <!-- orbit -->
+      <div class="layer" id="legend">
+        <p><i style="--c: #96cdff"></i><b>20,593</b> satellites</p>
+        <p><i style="--c: #bec4d6"></i><b>3,387</b> rockets and parts</p>
+        <p><i style="--c: #ff7a3a"></i><b>10,553</b> pieces of debris</p>
+        <small>GCAT satellite catalog, Dec 21, 2026</small>
       </div>
 
-      <section class="scene" id="hook">
-        <img class="animal" id="hook-shell" src="../assets/exuvia-lobster-shell.svg" alt="" />
-        <img class="animal" id="hook-lobster" src="../assets/exuvia-lobster.svg" alt="" />
-        <div id="outgrow">Outgrow <em>one-off data tools.</em></div>
-      </section>
+      <!-- app -->
+      <div class="window" id="app">
+        <div class="address"><span class="dots"><i></i><i></i><i></i></span><span class="url">exuvia.run/demos/satellites</span></div>
+        <canvas id="footage" width="1920" height="1080"></canvas>
+      </div>
 
-      <section class="scene" id="title">
-        <div class="lockup">
-          <span class="mark" data-mark></span>
-          <span class="wordmark">exuvia</span>
-        </div>
-        <h1 id="title-line"></h1>
-        <div id="title-split">
-          <div class="half"><small>data pipelines</small><b>the graph</b><span>Python and SQL steps</span></div>
-          <i></i>
-          <div class="half"><small>the interface</small><b>views</b><span>Standalone React apps</span></div>
-        </div>
-      </section>
+      <!-- ask -->
+      <div class="layer" id="question"><span></span></div>
 
-      <section class="scene canvas" id="nodes">
-        <div class="editor" id="nodes-editor">
-          <div class="editor-bar"><span class="dots"><i></i><i></i><i></i></span><span class="file" id="nodes-file"></span></div>
-          <pre class="code" id="nodes-code"></pre>
-        </div>
-        <div class="graph-slot" id="nodes-graph"></div>
-        <div class="cap"><div class="kicker">one file, one node</div><div class="head">The graph draws itself</div></div>
-      </section>
+      <!-- graph -->
+      <div class="layer" id="cards"></div>
+      <h2 class="layer title" id="graph-title">9 plain files, 1 graph</h2>
 
-      <section class="scene canvas" id="run">
-        <div class="part" id="run-a">
-          <div class="window" id="run-shot"><img src="../../site/src/assets/shots/workbench.png" alt="" /><i class="ring" id="run-ring"></i></div>
-        </div>
-        <div class="part" id="run-b">
-          <div class="graph-slot" id="run-graph"></div>
-          <div class="side" id="run-side">
-            <div class="side-title">.exuvia/artifacts/</div>
-            <div class="artifacts" id="run-artifacts"></div>
-          </div>
-        </div>
-        <div class="scrim"></div>
-        <div class="cap" id="run-cap-a"><div class="kicker">fast iteration loop</div><div class="head">Edit. Run. See the data.</div></div>
-        <div class="cap" id="run-cap-b"><div class="kicker">content-addressed outputs</div><div class="head">Only what's stale runs again</div></div>
-      </section>
+      <!-- code -->
+      <div class="window" id="bench"><img src="../shots/bench-code.png" alt="" /><i id="rule"></i></div>
+      <div class="layer" id="piles"></div>
 
-      <section class="scene canvas" id="data">
-        <div class="window" id="data-shot">
-          <img src="../../site/src/assets/shots/workbench.png" alt="" />
-          <img id="data-after" src="../../site/src/assets/shots/data.png" alt="" />
-          <i class="ring box" id="data-ring"></i>
-          <i class="brush" id="data-brush"></i>
-        </div>
-        <div class="prompt" id="data-prompt"><span class="who">filter, in words</span><span id="data-typed"></span></div>
-        <div class="tools" id="data-tools"></div>
-        <div class="scrim"></div>
-        <div class="cap"><div class="kicker">every output is a table</div><div class="head">Filter, sort, query, ask</div></div>
-      </section>
+      <!-- agent -->
+      <div class="window" id="agent"><img src="../../site/src/assets/shots/show-canvas.png" alt="" /><img id="agent-after" src="../../site/src/assets/shots/show-agent.png" alt="" /><i id="added"></i></div>
+      <div class="layer" id="names"></div>
+      <p class="layer caption" id="same-tools">They all get the same tools.</p>
 
-      <section class="scene canvas" id="notebook">
-        <div class="window" id="notebook-shot">
-          <img src="../../site/src/assets/shots/workbench.png" alt="" />
-          <img id="notebook-after" src="../../site/src/assets/shots/notebook.png" alt="" />
-          <i class="ring box" id="notebook-ring"></i>
-        </div>
-        <div class="scrim"></div>
-        <div class="cap"><div class="kicker">the same graph, read top to bottom</div><div class="head">Canvas or notebook</div></div>
-      </section>
+      <!-- molt -->
+      <div class="layer" id="shells"></div>
+      <div class="layer" id="kept"><p>objects.parquet<span>the rows</span></p><p>objects.sql<span>the code</span></p></div>
+      <div class="layer" id="define"><b>exuvia</b> <i>(n.)</i> the shell a lobster leaves when it molts</div>
 
-      <section class="scene canvas" id="schedule">
-        <div class="graph-slot" id="schedule-graph"></div>
-        <div class="side" id="schedule-side">
-          <div class="cron-card">
-            <div class="cron-file">nodes/prices.py</div>
-            <pre class="code" id="schedule-code"></pre>
-            <div class="clock"><span id="schedule-clock">16:59:57</span><small>weekdays at 17:00</small></div>
-          </div>
-          <div class="triggers" id="schedule-triggers"></div>
-        </div>
-        <div class="cap"><div class="kicker">scheduled or live on open</div><div class="head">Per node. Cascades downstream.</div></div>
-      </section>
+      <!-- climate, soccer, taxi -->
+      <div class="layer show" id="climate"><h2>177 years</h2><p>One ring is one year of temperature.</p><small>exuvia.run/demos/climate-warming</small></div>
+      <div class="layer show" id="soccer"><h2>50,093 matches</h2><p>The better the team, the higher up the field.</p><small>exuvia.run/demos/world-soccer</small></div>
+      <div class="layer show" id="taxi"><h2>559,858 rides</h2><p>The busier the corner, the taller it stands.</p><small>exuvia.run/demos/nyc-taxi</small></div>
 
-      <section class="scene canvas" id="agent">
-        <div class="part" id="agent-a">
-          <div class="window" id="agent-shot">
-            <img src="../../site/src/assets/shots/workbench.png" alt="" />
-            <img id="agent-after" src="../../site/src/assets/shots/agent.png" alt="" />
-            <i class="ring box" id="agent-ring"></i>
-          </div>
-          <div class="prompt" id="agent-prompt"><span class="who">you</span><span id="agent-typed"></span></div>
-          <div class="tools" id="agent-tools"></div>
-          <div class="scrim"></div>
-        </div>
-        <div class="part mcp" id="agent-b">
-          <div class="clients" id="mcp-clients">
-            <div class="pill own">built-in agent</div>
-            <div class="pill">Claude Code</div>
-            <div class="pill">Antigravity</div>
-            <div class="pill">Cursor</div>
-            <div class="pill">Codex</div>
-          </div>
-          <svg id="mcp-wires" viewBox="0 0 1920 1080"></svg>
-          <div class="server" id="mcp-server">
-            <span class="mark" data-mark></span>
-            <div><b>exuvia</b><small>MCP server</small></div>
-          </div>
-          <div class="toolgrid" id="mcp-tools"></div>
-          <div class="terminal slim" id="mcp-term"><pre id="mcp-cmd"></pre></div>
-        </div>
-        <div class="cap" id="agent-cap-a"><div class="kicker">not a chat box beside your work</div><div class="head">An agent that builds and tests the app</div></div>
-        <div class="cap" id="agent-cap-b"><div class="kicker">bring the agent you already use</div><div class="head">The same tools, over MCP</div></div>
-      </section>
+      <!-- ship -->
+      <p class="layer caption" id="free">Built by GitHub Actions, served by Cloudflare. No server.</p>
+      <div class="layer" id="fence"><span>your own servers</span></div>
+      <div class="layer" id="perks"></div>
 
-      <section class="scene canvas" id="views">
-        <div class="window" id="views-shot">
-          <img src="../../site/src/assets/shots/views.png" alt="" />
-          <img id="views-code" src="../../site/src/assets/shots/view-code.png" alt="" />
-        </div>
-        <div class="scrim"></div>
-        <div class="cap"><div class="kicker">no back end to write</div><div class="head">Views: standalone React apps</div></div>
-      </section>
-
-      <section class="scene canvas" id="storage">
-        <div class="window" id="storage-shot"><img src="../../site/src/assets/shots/storage.png" alt="" /></div>
-        <div class="scrim"></div>
-        <div class="side" id="storage-side">
-          <div class="side-title">s3://your-bucket/exuvia/markets/</div>
-          <div class="artifacts" id="storage-files"></div>
-        </div>
-        <div class="terminal slim" id="storage-term">
-          <div class="editor-bar"><span class="dots"><i></i><i></i><i></i></span><span class="file">SQL over every output</span></div>
-          <pre class="code" id="storage-sql"></pre>
-        </div>
-        <div class="cap"><div class="kicker">a data lake, with nothing to set up</div><div class="head">Every run kept, as Parquet</div></div>
-      </section>
-
-      <section class="scene canvas" id="history">
-        <div class="part" id="history-a">
-          <div class="terminal" id="git-term">
-            <div class="editor-bar"><span class="dots"><i></i><i></i><i></i></span><span class="file">what you no longer do</span></div>
-            <pre id="git-cmds"></pre>
-          </div>
-          <div class="side" id="saves">
-            <div class="side-title">History · nodes/rolling_vol.py</div>
-            <div class="artifacts" id="save-rows"></div>
-          </div>
-        </div>
-        <div class="part" id="history-b">
-          <div class="window" id="history-shot"><img src="../../site/src/assets/shots/history.png" alt="" /></div>
-          <div class="scrim"></div>
-        </div>
-        <div class="cap" id="history-cap-a"><div class="kicker">no git required</div><div class="head">Nothing to commit</div></div>
-        <div class="cap" id="history-cap-b"><div class="kicker">version control that knows what ran</div><div class="head">Every output knows its code</div></div>
-      </section>
-
-      <section class="scene canvas" id="scale">
-        <div class="terminal" id="scale-term">
-          <div class="editor-bar"><span class="dots"><i></i><i></i><i></i></span><span class="file">terminal</span></div>
-          <pre id="scale-cmd"></pre>
-        </div>
-        <div class="window wide" id="scale-hub"><img src="../../site/src/assets/shots/hub.png" alt="" /></div>
-        <div class="chips" id="scale-chips">
-          <span>OIDC sign-in</span><span>OAuth integrations</span><span>S3 / R2</span><span>Postgres</span><span>Docker &amp; K8s</span><span>isolated executors</span>
-        </div>
-        <div class="cap"><div class="kicker" id="scale-kicker">from a laptop</div><div class="head">Start with one command</div></div>
-      </section>
-
-      <section class="scene canvas" id="api">
-        <div class="window" id="api-shot"><img src="../../site/src/assets/shots/data-keys.png" alt="" /><i class="ring box" id="api-ring"></i></div>
-        <div class="shade" id="api-shade"></div>
-        <div class="terminal" id="api-term">
-          <div class="editor-bar"><span class="dots"><i></i><i></i><i></i></span><span class="file">your app, a script, a dashboard</span></div>
-          <pre id="api-cmd"></pre>
-        </div>
-        <div class="scrim"></div>
-        <div class="cap"><div class="kicker">exuvia's data, outside exuvia</div><div class="head">A key for your own apps</div></div>
-      </section>
-
-      <section class="scene" id="end">
-        <img class="animal" id="end-shell" src="../assets/exuvia-lobster-shell.svg" alt="" />
-        <img class="animal" id="end-lobster" src="../assets/exuvia-lobster.svg" alt="" />
-        <div class="lockup">
-          <span class="mark" data-mark></span>
-          <span class="wordmark">exuvia</span>
-        </div>
-        <h1 id="end-line">The AI data app <em>development platform.</em></h1>
-        <div class="cta" id="end-cta"><span class="dollar">$</span> uvx exuvia init my-app</div>
-        <div class="links" id="end-links"><span>exuvia.run</span><i></i><span>github.com/rlancer/exuvia</span></div>
-      </section>
-
-      <div id="black"></div>
+      <!-- end -->
+      <h1 class="layer" id="tagline">Build and ship data apps with AI.</h1>
+      <div class="layer" id="command"><span>$</span> <b></b></div>
+      <p class="layer" id="where">exuvia.run <i></i> open source, Apache 2.0</p>
     </div>
-    <script type="module" src="main.js"></script>
+    <script type="module" src="../shots/overview.js"></script>
   </body>
 </html>

@@ -34,6 +34,8 @@ const NAME = film_name ?? "exuvia-overview";
 const HOME = film_name ? path.join(VIDEO, "help", film_name) : VIDEO;
 const OUT = path.join(VIDEO, "out", ...(film_name ? ["help"] : []));
 const clip = flag("clip", null);
+// The overview draws the site's own animals and dots, so it is bundled with them.
+if (!film_name) execFileSync("bun", ["build", path.join(HOME, "src", "main.js"), "--outfile", path.join(HOME, "shots", "overview.js")], { stdio: ["ignore", "ignore", "inherit"] });
 if (film_name) execFileSync("bun", ["build", path.join(HOME, "film", "film.ts"), "--outfile", path.join(HOME, "shots", "film.js")], { stdio: ["ignore", "ignore", "inherit"] });
 
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".woff2": "font/woff2", ".mp3": "audio/mpeg", ".wav": "audio/wav" };
@@ -51,10 +53,10 @@ if (args.includes("--serve")) {
   await new Promise(() => {});
 }
 
-// A film with a WebGL globe gets a browser per page: a browser draws all its pages' WebGL in one process, one at a time.
+// The films draw with WebGL, so each page gets a browser: a browser draws all its pages' WebGL in one process, one at a time.
 const browsers = [];
 async function browser() {
-  if (!browsers.length || film_name) browsers.push(await launch(film_name ? { args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] } : {}));
+  browsers.push(await launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] }));
   return browsers.at(-1);
 }
 const close = () => Promise.all(browsers.map((b) => b.close()));

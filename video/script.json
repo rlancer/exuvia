@@ -1,20 +1,21 @@
 {
-  "voice": "The narration, one segment per scene. `est` is the length in seconds used until the voice has been generated; `pad` is the silence left after the segment.",
+  "voice": "The narration, one segment per scene of src/main.js, in order. `est` is the length in seconds used until the voice has been generated; `lead` is the picture before the line, `pad` the silence after it.",
+  "voice_id": "JBFqnCBsd6RMkjVDRZzb",
+  "one_take": true,
   "lead": 0.35,
   "segments": [
-    { "id": "hook", "est": 7.8, "pad": 0.9, "text": "AI chat answers vanish tomorrow, and vibe-coded tools turn into a pile of one-off apps to host, secure and maintain." },
-    { "id": "title", "est": 8.6, "pad": 0.8, "text": "Exuvia is the AI data app development platform. It puts the whole stack on one graph: steps that process the data, and views that ship it as apps." },
-    { "id": "nodes", "est": 9.98, "pad": 0.6, "text": "Every step is a plain Python or SQL file. Its inputs are just function parameters and table names, so the steps wire themselves into a graph." },
-    { "id": "run", "est": 9.03, "pad": 0.6, "text": "Edit a node, run it, and see the data. Only what's stale runs again, and every output is kept: cached, and content-addressed." },
-    { "id": "data", "est": 8.6, "pad": 0.6, "text": "Every output opens as data. Filter it, sort it, query it with SQL, or just say which rows you want, and drag across a chart to pick them." },
-    { "id": "notebook", "est": 7.0, "pad": 0.6, "text": "When you'd rather read it top to bottom, the same graph opens as a notebook: one cell per node, with its chart and its rows." },
-    { "id": "schedule", "est": 8.4, "pad": 0.6, "text": "Any step can run on its own schedule, or refresh live when a view opens. When its output changes, everything downstream follows." },
-    { "id": "agent", "est": 13.8, "pad": 0.6, "text": "And you're not working alone. An AI agent builds, runs and tests the whole app — nodes and views — with the same tools you have. Use the built-in one, or bring Claude Code, Antigravity, Cursor or Codex, over MCP." },
-    { "id": "views", "est": 8.6, "pad": 0.6, "text": "And the graph is not the end product. Views ship as standalone React apps — with sign-in, sharing, and no back end to write." },
-    { "id": "storage", "est": 7.2, "pad": 0.6, "text": "Every run's output is kept as Parquet, on your disk or in your own bucket, and all of it can be queried with SQL." },
-    { "id": "history", "est": 8.4, "pad": 0.6, "text": "And there's no git required. Every save is kept, yours or the agent's, and every output remembers the exact code that made it." },
-    { "id": "scale", "est": 8.2, "pad": 0.6, "text": "Start on your laptop with one command. Move to a hub when the team shows up — with OIDC sign-in, OAuth integrations and shared projects." },
-    { "id": "api", "est": 11.0, "pad": 0.6, "text": "Want exuvia's data outside exuvia, in a dashboard, an app or a script? Make a read-only key, and your code can query every output it's allowed to read, with SQL, over HTTP." },
-    { "id": "end", "est": 4.2, "pad": 2.6, "text": "Exuvia. The AI data app development platform." }
+    { "id": "number", "est": 3.6, "lead": 2.7, "pad": 0.45, "chapter": "One number", "text": "Thirty-four thousand, five hundred and thirty-three." },
+    { "id": "orbit", "est": 6.6, "lead": 0.5, "pad": 0.938, "text": "That's how many tracked objects are in orbit around the Earth. Satellites, spent rockets, and a lot of debris." },
+    { "id": "app", "est": 6.2, "lead": 0.5, "pad": 0.757, "text": "This live app counts them. We built it with exuvia and Claude Code, and it costs nothing to host." },
+    { "id": "ask", "est": 4.6, "lead": 0.5, "pad": 0.684, "chapter": "Where did it come from?", "text": "Then somebody asks what every number gets asked. Where did that come from?" },
+    { "id": "graph", "est": 9.6, "lead": 0.5, "pad": 1.004, "text": "In exuvia, you follow it back. Behind the app is a graph of plain Python and SQL files. Each one names the data it reads, and that's what connects them." },
+    { "id": "code", "est": 9.0, "lead": 0.5, "pad": 0.883, "text": "This is the file that decides what counts as in orbit. You can read the rule, change it, and look at every row it sorted." },
+    { "id": "agent", "est": 11.6, "lead": 0.5, "pad": 2.07, "chapter": "Ask an agent", "text": "You don't have to write it by hand. Ask for what you need, and an agent adds the file, runs it and checks the result. Use the one built in, or bring Claude Code, Cursor or Codex." },
+    { "id": "molt", "est": 14.0, "lead": 0.6, "pad": 2.639, "chapter": "Every run leaves a shell", "text": "Data moves on, so run it again, by hand or on a schedule. Each run leaves a shell behind: the rows it made, and the exact code that made them. That's an exuvia. It's what a lobster leaves when it molts." },
+    { "id": "climate", "est": 6.4, "lead": 0.6, "pad": 0.58, "chapter": "More apps", "text": "Ask something else, and you get another app. A hundred and seventy-seven years of the planet's temperature." },
+    { "id": "soccer", "est": 3.8, "lead": 0.9, "pad": 0.809, "text": "Every men's soccer international since eighteen seventy-two." },
+    { "id": "taxi", "est": 3.4, "lead": 0.9, "pad": 0.965, "text": "One Friday in New York, drawn by its taxis." },
+    { "id": "ship", "est": 10.0, "lead": 0.6, "pad": 1.457, "chapter": "Ship it", "text": "Publish an app for free, as static files. Or run a hub on your own servers, with sign-in, sharing and emailed reports for the whole team." },
+    { "id": "end", "est": 3.8, "lead": 1.3, "pad": 5.6, "text": "Exuvia. Build and ship data apps, with AI." }
   ]
 }

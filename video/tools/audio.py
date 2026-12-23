@@ -198,6 +198,14 @@ def one_take():
         )
         print(f"{target.name}: {seconds(target):.2f} s ({len(segment['text'])} characters)")
     MADE_FROM.write_text(json.dumps({s["id"]: made_with(s) for s in segments}, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    # When each word of a line starts, by where it starts in the text: a film puts moments of a scene on these.
+    marks, first = {}, 0
+    for segment, start in zip(segments, starts, strict=True):
+        begun = [m.start() for m in re.finditer(r"\S+", segment["text"])]
+        said = times["character_start_times_seconds"]
+        marks[segment["id"]] = {str(i): round(max(0, said[first + i] - max(0, start - 0.03)), 3) for i in begun}
+        first += len(segment["text"]) + 2
+    (AUDIO / "marks.json").write_text(json.dumps(marks) + "\n", encoding="utf-8")
 
 
 def voice(todo):

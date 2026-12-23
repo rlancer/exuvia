@@ -6,24 +6,27 @@ Nothing here is part of the package or the website.
 
 ## The overview film
 
-The source of exuvia's overview film: about two minutes, 1920x1080, made for
-YouTube.
+The source of exuvia's overview film: just under two minutes, 1920x1080, made for
+YouTube. It follows one number, the 34,533 things in orbit, back to the app that
+counts them, the graph behind the app, the rule in `objects.sql` that decides what
+counts and the runs it leaves, and then on to other apps.
 
-The picture is a web page, `src/index.html`, that is a pure function of time:
-`seek(t)` in `src/main.js` puts every element where it belongs at second `t`.
-`tools/render.mjs` opens the page in the Chrome or Edge already on the
-machine, calls `seek` once per frame and pipes the screenshots into ffmpeg.
-The product shots are the website's own (`site/src/assets/shots/`), so the
-film shows the same workbench the site does; the graph, the code and the
-captions are drawn by the page in the site's colours and typefaces.
+The picture is one field of 30,000 dots that never leaves the screen: each scene
+is what they turn into. `src/main.js` is a pure function of time (`seek(t)` puts
+everything where it belongs at second `t`), `src/shapes.js` says where the dots of
+each shape are and `src/light.js` draws them in WebGL. The dots of the apps are the
+home page's own (`site/src/assets/clouds/`), the animals are `site/src/lib/poly.ts`,
+and the app and the workbench are filmed on the live site by
+`tools/capture_overview.mjs`. `tools/render.mjs` calls `seek` once per frame and
+pipes the pictures into ffmpeg.
 
-The sound comes from ElevenLabs (`tools/audio.py`): the narration from its
-text to speech (the Matilda voice, `eleven_v4`), one file per segment of
-`script.json`, and the music from its music endpoint, or from Google's Lyria
-through OpenRouter when `audio.py music --lyria` asks for it. Each scene
-lasts as long as its line takes to say, so the narration is generated first
-and the picture follows it. `said(id, phrase)` in `main.js` puts a moment of
-a scene on a word of its line.
+The narration is one file per segment of `script.json`, from ElevenLabs
+(`tools/audio.py voice`) or from an open model on this machine
+(`tools/voice_local.py`). The music is made by `tools/score.py`. Each scene lasts as
+long as its line takes to say. `said(id, phrase)` in `main.js` puts a moment of a
+scene on a word of its line, and the pads in `script.json` put each scene on a beat.
+The film says 34,533 aloud, so it stops with an error when the site's data has
+moved on: change the line, the texts and the counts in `src/`, and voice it again.
 
 ### Making it
 
@@ -38,8 +41,12 @@ the character, about 1,600 for the whole script.
 ```bash
 cd video
 bun install                              # playwright-core and the two typefaces
-python tools/audio.py --dry-run          # what it would generate, and the characters it costs
-python tools/audio.py                    # audio/: narration, music, timings.json, mix.wav; out/exuvia-overview.srt
+node tools/capture_overview.mjs          # shots/: the live app counting up, and the workbench with its rule open
+python tools/audio.py --dry-run          # what the narration costs, in characters
+python tools/audio.py voice              # audio/voice-*.mp3 and marks.json, when each word is said (or tools/voice_local.py, which costs nothing)
+python tools/voice_local.py --pads       # each scene onto the beat
+python tools/score.py                    # audio/music.wav
+python tools/audio.py mix                # audio/mix.wav and timings.json; out/exuvia-overview.srt
 node tools/render.mjs --fps 60           # out/exuvia-overview.mp4
 ```
 
