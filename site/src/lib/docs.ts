@@ -496,6 +496,9 @@ const PAGE_VIDEOS: Record<string, PageVideo[]> = {
   "execution-model": [
     { video: "history", caption: "Every save kept, a version named with a tag, going back, and the history mirrored into git." },
   ],
+  "deploy-free": [
+    { video: "deploy-free", caption: "The earthquake app from Getting started, put online with one command and refreshed every morning." },
+  ],
   deploying: [
     { video: "deploy-hub", caption: "A hub from the Compose file: start it, open it and sign in." },
   ],

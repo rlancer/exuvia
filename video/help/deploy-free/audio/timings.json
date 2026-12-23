@@ -1,1 +1,41 @@
-{}
+{
+ "intro": {
+  "duration": 5.146
+ },
+ "app": {
+  "duration": 5.695
+ },
+ "build": {
+  "duration": 9.091
+ },
+ "plan": {
+  "duration": 12.826
+ },
+ "command": {
+  "duration": 12.069
+ },
+ "check": {
+  "duration": 10.318
+ },
+ "yes": {
+  "duration": 5.878
+ },
+ "secrets": {
+  "duration": 11.598
+ },
+ "deploy": {
+  "duration": 9.3
+ },
+ "live": {
+  "duration": 6.504
+ },
+ "refresh": {
+  "duration": 7.34
+ },
+ "limits": {
+  "duration": 11.102
+ },
+ "outro": {
+  "duration": 4.989
+ }
+}

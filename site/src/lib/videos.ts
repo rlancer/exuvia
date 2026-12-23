@@ -107,6 +107,13 @@ export const VIDEOS = {
     summary: "Every save kept, a version named with a tag, going back, and the history mirrored into git.",
     docs: "execution-model",
   },
+  "deploy-free": {
+    id: "0U9PKNj4s34",
+    title: "Deploy a data app for free",
+    length: "2:04",
+    summary: "An app from your machine to its own public address with one command: GitHub refreshes the data every morning, Cloudflare serves it, and there is no server to keep.",
+    docs: "deploy-free",
+  },
   "deploy-hub": {
     id: "9y6nRc0ClGk",
     title: "Deploy an exuvia hub with Docker Compose",
@@ -183,7 +190,8 @@ export function videoList(): [VideoName, Video][] {
 }
 
 /** What a walkthrough's poster says, and the part of a screenshot in src/assets/shots/ it shows.
- * tutorial-app.png is the app the agent made in the take of getting-started that is on YouTube. */
+ * tutorial-app.png is the app the agent made in the take of getting-started that is on YouTube, and
+ * deploy-free-app.png that app online (examples/quakes), with its address as deploy-free shows it. */
 export const POSTERS: Partial<Record<VideoName, { title: string; shot: string; crop: Crop }>> = {
   "getting-started": { title: "Getting started", shot: "tutorial-app.png", crop: [40, 10, 700, 525] },
   "own-agent": { title: "Build with your own agent", shot: "connect.png", crop: [410, 258, 512, 384] },
@@ -194,6 +202,7 @@ export const POSTERS: Partial<Record<VideoName, { title: string; shot: string; c
   timeline: { title: "The timeline", shot: "show-timeline.png", crop: [270, 176, 560, 420] },
   schedules: { title: "Schedules and backfills", shot: "show-canvas.png", crop: [796, 92, 330, 247] },
   history: { title: "History and versions", shot: "show-history.png", crop: [706, 84, 452, 339] },
+  "deploy-free": { title: "Deploy free", shot: "deploy-free-app.png", crop: [790, 6, 490, 367] },
   "deploy-hub": { title: "Deploy a hub", shot: "admin-keys.png", crop: [0, 0, 640, 480] },
   team: { title: "Share it with your team", shot: "share.png", crop: [440, 68, 560, 420] },
   fork: { title: "Make a copy", shot: "hub.png", crop: [470, 60, 640, 480] },
