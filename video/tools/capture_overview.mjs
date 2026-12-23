@@ -5,7 +5,7 @@
  *
  *   node tools/capture_overview.mjs            # both
  *   node tools/capture_overview.mjs app|bench  # one of them
- *   node tools/capture_overview.mjs --4k       # the app at 3840x2160, for a render at --scale 2 (the workbench always has enough)
+ *   node tools/capture_overview.mjs --draft    # the app at 1920x1080 instead of 3840x2160, which is quicker
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -14,7 +14,7 @@ import { launch } from "./browser.mjs";
 
 const SHOTS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "shots");
 const SITE = "https://exuvia.run/demos/satellites/";
-const big = process.argv.includes("--4k");
+const big = !process.argv.includes("--draft");
 const only = process.argv.slice(2).find((a) => !a.startsWith("--"));
 /** The title plays 1957 to today in 22 s. The film shows the end of it, 1.5 times as fast. */
 const [FROM, FRAMES, STEP] = [12.6, 220, 50];

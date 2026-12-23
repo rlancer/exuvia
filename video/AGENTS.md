@@ -1,7 +1,36 @@
 # AGENTS.md
 
-How the videos made here (`README.md` in this folder says how) are
-published. The rules for the repo as a whole are in `../AGENTS.md`.
+The rules for making the videos here (`README.md` in this folder says how) and
+for publishing them. The rules for the repo as a whole are in `../AGENTS.md`.
+
+## Before any work on a video: check that everything is here
+
+Run `python tools/check.py` in `video/` first, before writing a script, filming or
+rendering. (`bun install` there first if it asks for it.) It checks the tools, the
+browser, disk and memory, the live site, the ElevenLabs key and the YouTube sign-in,
+and says how to put right what is missing. For a help video:
+`python tools/check.py help voice upload`, with `agent` when the agent answers on
+camera and `hub` when it runs one.
+
+- **If something is missing, stop and say so first**, with the fix it printed. Don't
+  start and find out at the end, and don't work around it: no other voice, no
+  generating in the owner's signed-in browser, unless the owner says to.
+- **Keys are network secrets of the cloud environment**, so a session has them only
+  when it was started in that environment. A plain chat, or a session in another one,
+  has none, and cloning the repo there does not bring them. Never ask for a key in
+  the chat.
+- `voice_local.py` (a free voice) is for timing a draft, not for a finished video.
+
+## Always 4K
+
+Every finished video is 3840x2160: the one shown to the owner to approve and the one
+uploaded. That is what `render.mjs` and `record.mjs` make unless told otherwise, and
+their files end in `_4k`. 1080p is only for `--draft` and for looking at single
+frames. YouTube cannot swap a video's file, so a 1080p upload means a second upload
+and a new address.
+
+For a phone, send a smaller copy as well, still 4K if it fits:
+`ffmpeg -i <name>_4k.mp4 -c:v libx264 -crf 24 -maxrate 14M -bufsize 28M -c:a copy -movflags +faststart <name>_4k-small.mp4`.
 
 ## Publishing videos to YouTube
 
