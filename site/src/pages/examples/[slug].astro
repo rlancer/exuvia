@@ -16,7 +16,7 @@ const { item } = Astro.props;
 const highlighter = await getHighlighter();
 const player = item.video && (await videoPlayer(item.video, "(max-width: 800px) 90vw, 40vw"));
 ---
-<Explore title={item.title} description={item.summary} section="All examples" parent="/examples/">
+<Explore title={item.title} description={item.summary} section="All examples" parent="/examples/" card={item.live && `example-${item.id}`}>
   {item.liveUrl && (
     <Fragment slot="actions">
     {item.live && <Facts facts={item.live.facts} />}

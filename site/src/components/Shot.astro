@@ -1,0 +1,50 @@
+---
+// A screenshot, close up. The app's pictures are of its whole window, and a
+// window drawn at a third of its size is a grey smudge: nobody can read it. So
+// a page shows the part it is talking about, at about the size it has in the
+// app, and the rest is a click away (Lightbox.astro).
+//
+// `crop` is that part as [x, y, width, height], in the app's own pixels: half
+// the picture's, which tools/capture.mjs takes at twice the size. `phone` is a
+// smaller part, for a screen too narrow for the first.
+import { getImage } from "astro:assets";
+import type { ImageMetadata } from "astro";
+import { frameStyle, shotSizes, type Crop } from "../lib/shots";
+
+interface Props {
+  image: ImageMetadata;
+  alt: string;
+  crop?: Crop;
+  phone?: Crop;
+  /** How wide the frame is on the page, as CSS: on a desktop, and on a phone. */
+  slot?: string;
+  phoneSlot?: string;
+  eager?: boolean;
+  /** Opens the whole picture. Off where the frame is inside a link. */
+  zoom?: boolean;
+  class?: string;
+}
+const { image, alt, crop, phone = crop, slot = "46vw", phoneSlot = "92vw", eager = false, zoom = true, class: className } = Astro.props;
+const [src, full] = await Promise.all([
+  getImage({ src: image, format: "webp", quality: 84, widths: [900, 1400, 1900, image.width], sizes: shotSizes(image, crop, phone, slot, phoneSlot) }),
+  getImage({ src: image, format: "webp", quality: 88 }),
+]);
+const Frame = zoom ? "button" : "span";
+---
+
+<Frame
+  class:list={["shot-frame", className]}
+  style={frameStyle(image, crop, phone)}
+  {...zoom && { type: "button", "data-zoom-shot": full.src, "aria-label": `Open the whole screenshot: ${alt}` }}
+>
+  <img
+    src={src.src}
+    srcset={src.srcSet.attribute}
+    sizes={src.attributes.sizes}
+    width={image.width}
+    height={image.height}
+    alt={alt}
+    loading={eager ? "eager" : "lazy"}
+    decoding="async"
+  />
+</Frame>

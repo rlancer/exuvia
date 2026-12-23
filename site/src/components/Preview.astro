@@ -1,9 +1,11 @@
 ---
 import { Image } from "astro:assets";
 import type { gallery } from "../lib/examples";
+import Loop from "./Loop.astro";
+import Shot from "./Shot.astro";
 
 interface Props { item: typeof gallery[number] }
-const { preview, id, image, imageAlt, title } = Astro.props.item;
+const { preview, id, image, imageAlt, title, liveUrl, crop } = Astro.props.item;
 ---
 {preview ? (
   <div class="preview">
@@ -27,10 +29,21 @@ const { preview, id, image, imageAlt, title } = Astro.props.item;
       </div>
     ))}
   </div>
-) : image ? <Image src={image} widths={[650, 1280]} sizes="(max-width:740px) 90vw, 46vw" alt={imageAlt ?? title} /> : null}
+) : image && crop ? (
+  <Shot image={image} alt={imageAlt ?? title} crop={crop} slot="560px" zoom={false} />
+) : image ? (
+  <span class="picture">
+    <Image src={image} widths={[650, 1280]} sizes="(max-width:740px) 90vw, 46vw" alt={imageAlt ?? title} />
+    {liveUrl && <Loop app={id} />}
+  </span>
+) : null}
 <style>
-  img, .preview { display: block; width: 100%; height: auto; border-radius: .7rem; border: var(--border-strong); }
-  img { aspect-ratio: 1440 / 900; object-fit: cover; border-color: rgb(var(--app, 111 155 255) / .4); }
+  .picture { position: relative; display: block; overflow: hidden; border-radius: .7rem; }
+  .picture, .preview { border: var(--border-strong); }
+  .picture { border-color: rgb(var(--app, 111 155 255) / .4); }
+  .picture img, .preview { display: block; width: 100%; height: auto; }
+  .picture img { aspect-ratio: 1440 / 900; object-fit: cover; }
+  .preview { border-radius: .7rem; }
   .preview { background: var(--panel); padding: clamp(1.2rem, 3vw, 2rem); font-size: 1rem; }
   .label { display: flex; justify-content: space-between; gap: .5rem; color: var(--muted); }
   .label span { font-size: .9rem; }

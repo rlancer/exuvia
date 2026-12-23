@@ -3,10 +3,12 @@
  * shared (`og:image`). Every page names one (layouts/Base.astro), and the
  * brand page shows them all.
  *
- * A card is a picture and no words: the site that unfolds the link sets the
- * page's title and description beside it, and a card is often shown too
- * small to read. The home page has one, the docs' front page has one, each
- * group of docs pages shares one, and the brand page has one.
+ * A card is a picture, and nothing is written over it: the site that unfolds
+ * the link sets the page's title and description beside it, and a card is
+ * often shown too small to read. The home page has one, each part of the
+ * product has the part of the app it is about, each live app has its own
+ * opening, the docs' front page has one, each group of docs pages shares one,
+ * and the brand page has one.
  *
  * A card is a 1200 x 630 PNG in `public/og/`. Its source is a page of this
  * site, `/card/<name>/`, which exists only under `astro dev`;
@@ -17,6 +19,10 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import type { ImageMetadata } from "astro";
+import { gallery } from "./examples";
+import { tours } from "./products";
+import type { Crop } from "./shots";
 import { GROUPS, getDocs, type DocGroup } from "./docs";
 
 export const CARD = { width: 1200, height: 630 };
@@ -38,13 +44,15 @@ export type Card = {
   /** The PNG is `public/og/<name>.png`. */
   name: string;
   /** How it is drawn (pages/card/[...name].astro). */
-  look: "sea" | "docs" | "group" | "brand";
+  look: "sea" | "docs" | "group" | "brand" | "shot" | "app";
   /** A page that wears it, root-relative. */
   page: string;
   /** What it is the card of, as the brand page says it. */
   label: string;
   /** The animal of src/lib/poly.ts drawn on it. */
-  animal: string;
+  animal?: string;
+  /** The picture on it: a part of the app ("shot"), or a live app's opening ("app"). */
+  picture?: { image: ImageMetadata; crop?: Crop };
   /** What the picture shows, for someone who cannot see it. */
   alt: string;
 };
@@ -83,6 +91,26 @@ export async function getCards(): Promise<Card[]> {
       animal: "Homarus",
       alt: "A lobster drawn in dots of blue light, in dark water over a sea floor drawn the same way.",
     },
+    ...tours.map((tour): Card => ({
+      name: `product-${tour.id}`,
+      look: "shot",
+      page: `/product/${tour.id}/`,
+      label: tour.title,
+      picture: { image: tour.image, crop: tour.crop },
+      alt: `${tour.alt}.`,
+    })),
+    ...gallery.flatMap((item): Card[] =>
+      item.live && item.image
+        ? [{
+            name: `example-${item.id}`,
+            look: "app",
+            page: `/examples/${item.id}/`,
+            label: item.title,
+            picture: { image: item.image },
+            alt: `${item.imageAlt ?? item.title}.`,
+          }]
+        : [],
+    ),
     {
       name: "docs",
       look: "docs",

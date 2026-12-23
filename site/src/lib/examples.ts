@@ -5,6 +5,7 @@ import satellitesShot from "../assets/shots/satellites.jpg";
 import worldSoccerShot from "../assets/shots/world-soccer.jpg";
 import viewsShot from "../assets/shots/views.png";
 import { examples } from "./navigation";
+import type { Crop } from "./shots";
 import type { VideoName } from "./videos";
 
 type Recipe = {
@@ -19,6 +20,8 @@ type Recipe = {
   /** A live app's facts, and the view its deploy files publish. */
   live?: { view: string; facts: [string, string][] };
   image?: ImageMetadata;
+  /** The part of a screenshot of the workbench to show (components/Shot.astro). */
+  crop?: Crop;
   imageAlt?: string;
   preview?: { label: string; value: string; rows: [string, number][] };
 };
@@ -126,7 +129,8 @@ const recipes: Record<keyof typeof examples, Recipe> = {
     video: "views",
     repoPath: "examples/markets",
     image: viewsShot,
-    imageAlt: "Volatility board in the exuvia workbench",
+    crop: [252, 190, 836, 522],
+    imageAlt: "The Volatility board: eight tickers, sectors ranked by average volatility, and a chart of the one picked",
     steps: [
       ["Generate prices", "The weekday schedule adds synthetic closing prices for eight tickers. The first run fills in the history.", "partitioned-nodes"],
       ["Calculate risk", "Python computes returns and 20-day volatility. A SQL query joins the results to the sector list.", "nodes"],

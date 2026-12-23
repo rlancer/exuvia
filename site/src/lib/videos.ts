@@ -7,12 +7,15 @@
  * (the script in layouts/Base.astro), so a visitor who never presses play
  * loads nothing from YouTube. Without JavaScript the link opens YouTube.
  *
- * Each poster is `src/assets/videos/<name>.jpg`, 1280x720: a frame of the
- * video's own title card, the same picture as its thumbnail on YouTube.
+ * Each poster is `src/assets/videos/<name>.jpg`, 1280x720. The two films have
+ * their own. A walkthrough's is its subject beside its title (POSTERS, drawn
+ * by pages/card/[...name].astro and photographed by `bun tools/capture.mjs
+ * cards`): fifteen title cards in a row all look like the same video.
  */
 import type { ImageMetadata } from "astro";
 import { getImage } from "astro:assets";
 import { escapeHtml } from "./highlight";
+import type { Crop } from "./shots";
 
 export type Video = {
   /** The YouTube video ID. */
@@ -178,3 +181,20 @@ export async function videoPlayer(name: VideoName, sizes: string): Promise<strin
 export function videoList(): [VideoName, Video][] {
   return Object.entries(VIDEOS) as [VideoName, Video][];
 }
+
+/** What a walkthrough's poster says, and the part of a screenshot in src/assets/shots/ it shows. */
+export const POSTERS: Partial<Record<VideoName, { title: string; shot: string; crop: Crop }>> = {
+  "getting-started": { title: "Getting started", shot: "tutorial-graph.png", crop: [130, 208, 520, 390] },
+  "own-agent": { title: "Build with your own agent", shot: "connect.png", crop: [410, 258, 512, 384] },
+  "nyc-taxi-geo": { title: "NYC Taxi Geo Explorer", shot: "nyc-taxi.jpg", crop: [250, 0, 390, 292] },
+  "exploring-data": { title: "Exploring a node’s data", shot: "show-data.png", crop: [706, 150, 452, 339] },
+  views: { title: "Building a view", shot: "show-view.png", crop: [262, 282, 600, 450] },
+  "project-docs": { title: "Project documents", shot: "docs-tab.png", crop: [240, 100, 640, 480] },
+  timeline: { title: "The timeline", shot: "show-timeline.png", crop: [270, 176, 560, 420] },
+  schedules: { title: "Schedules and backfills", shot: "show-canvas.png", crop: [796, 92, 330, 247] },
+  history: { title: "History and versions", shot: "show-history.png", crop: [706, 84, 452, 339] },
+  "deploy-hub": { title: "Deploy a hub", shot: "admin-keys.png", crop: [0, 0, 640, 480] },
+  team: { title: "Share it with your team", shot: "share.png", crop: [440, 68, 560, 420] },
+  fork: { title: "Make a copy", shot: "hub.png", crop: [470, 60, 640, 480] },
+  "data-api": { title: "Read your data from your own apps", shot: "data-keys.png", crop: [398, 236, 480, 360] },
+};
