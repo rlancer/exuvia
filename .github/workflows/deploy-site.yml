@@ -33,6 +33,7 @@ on:
       - examples/nyc_taxi/**
       - exuvia/view_publish.py
       - exuvia/view_bundle.py
+      - scripts/publish_demo.py
       - uv.lock
       - exuvia/edge_view/**
       - exuvia/workbench_publish.py
@@ -147,7 +148,7 @@ jobs:
             shift 2
             cp -r "examples/$project" "$RUNNER_TEMP/$project"
             run_example "$project" "$@"
-            uv run --locked --no-dev python site/tools/publish_demo.py \
+            uv run --locked --no-dev python scripts/publish_demo.py \
               "$RUNNER_TEMP/$project" "$view" "site/dist/demos/${project//_/-}"
           }
           publish_demo climate_warming living_planet 30 90

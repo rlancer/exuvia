@@ -38,6 +38,11 @@ def compile_demo(folder: Path, entry: str, files: list[str]) -> str:
     return code
 
 
+def public_url(slug: str) -> str | None:
+    site = os.environ.get("SITE_URL")
+    return f"{site}/demos/{slug}/" if site else None
+
+
 def publish(root: Path, name: str, out: Path) -> None:
     workbench = out / "workbench"
     publish_workbench(root, workbench)
@@ -52,7 +57,6 @@ def publish(root: Path, name: str, out: Path) -> None:
     view = ws.graph.views[name]
     folder = ws.project.view_dir(name)
     code = compile_demo(folder, view.entry, view.files)
-    site = os.environ.get("SITE_URL")
     # Keep the original file list for SQL and table discovery. Only the
     # standalone app's entry changes, never the source shown in the workbench.
     with tempfile.NamedTemporaryFile(dir=folder, suffix=".js", delete=False) as js:
@@ -61,7 +65,7 @@ def publish(root: Path, name: str, out: Path) -> None:
         view.entry = Path(js.name).name
         app = publish_view(
             ws, name, out, chrome="none", precompress=False,
-            public_url=f"{site}/demos/{out.name}/" if site else None,
+            public_url=public_url(out.name),
         )
     finally:
         Path(js.name).unlink()
