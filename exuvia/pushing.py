@@ -55,6 +55,121 @@ class UnreadablePush(ValueError):
     reader's error, its type name first, as a run's error reads."""
 
 
+class SchemaViolation(ValueError):
+    """The pushed output does not match the push node's declared schema (#740)."""
+
+
+def _type_matches(declared: str, actual: str) -> bool:
+    want = declared.strip().lower()
+    got = (actual or "").strip().lower()
+    if want in ("any", "*"):
+        return True
+    if want == got:
+        return True
+    # Strip parameters like DECIMAL(10,2) or TIMESTAMP WITH TIME ZONE
+    base = got.split("(")[0].strip()
+    if want == base:
+        return True
+    int_types = {"tinyint", "smallint", "integer", "int", "int8", "int16", "int32", "int64", "bigint", "hugeint",
+                 "utinyint", "usmallint", "uinteger", "ubigint", "uint8", "uint16", "uint32", "uint64"}
+    float_types = {"float", "float32", "float64", "double", "real", "decimal", "numeric", "halffloat"}
+    str_types = {"varchar", "string", "text", "utf8", "large_string", "large_utf8", "char"}
+    bool_types = {"bool", "boolean"}
+    date_types = {"date", "date32", "date64"}
+    ts_types = {"timestamp", "timestamp_ns", "timestamp_us", "timestamp_ms", "timestamp_s",
+                "timestamp with time zone", "timestamptz", "datetime"}
+    if want in ("int", "integer", "bigint", "int64", "int32"):
+        return base in int_types
+    if want in ("float", "double", "real", "decimal"):
+        return base in float_types
+    if want in ("number", "numeric"):
+        return base in int_types or base in float_types
+    if want in ("str", "string", "varchar", "text"):
+        return base in str_types
+    if want in ("bool", "boolean"):
+        return base in bool_types
+    if want == "date":
+        return base in date_types
+    if want in ("timestamp", "datetime", "timestamptz"):
+        return base in ts_types or base.startswith("timestamp")
+    return False
+
+
+def validate_push_schema(
+    node_name: str,
+    declared: dict[str, str] | None,
+    kind: str | None,
+    actual_schema: list[dict[str, Any]] | None,
+) -> None:
+    """Validate a pushed table against ``node.schema`` (``{col: type}``)."""
+    if not declared:
+        return
+    if kind != "table":
+        raise SchemaViolation(
+            f"{node_name} declares a table schema ({', '.join(declared)}), but pushed data is {kind}"
+        )
+    actual = {c["name"]: str(c.get("type") or "") for c in (actual_schema or []) if isinstance(c, dict) and "name" in c}
+    missing = [col for col in declared if col not in actual]
+    if missing:
+        raise SchemaViolation(
+            f"{node_name} schema requires column(s) {', '.join(missing)} "
+            f"(pushed columns: {', '.join(actual) or 'none'})"
+        )
+    mismatched: list[str] = []
+    for col, want in declared.items():
+        got = actual[col]
+        if not _type_matches(want, got):
+            mismatched.append(f"`{col}` expected {want}, got {got}")
+    if mismatched:
+        raise SchemaViolation(f"{node_name} schema mismatch: {'; '.join(mismatched)}")
+
+
+def encode_retract_keys(keys_value: Any) -> list[dict[str, Any]]:
+    """Convert retraction keys (list of dicts, DataFrame, or .json/.csv/.parquet
+    path) into a JSON-serializable list of key mappings."""
+    from .runner import _as_frame
+
+    if isinstance(keys_value, (str, os.PathLike)):
+        path = Path(keys_value).expanduser()
+        if not path.is_file():
+            raise PushError(f"no file {path}")
+        suffix = path.suffix.lower()
+        if suffix == ".json":
+            try:
+                loaded = json.loads(path.read_text(encoding="utf-8"))
+            except ValueError as e:
+                raise PushError(f"{path} is not JSON: {e}") from e
+            if not isinstance(loaded, list):
+                raise PushError(f"{path}: retract keys JSON must be a list of objects")
+            return encode_retract_keys(loaded)
+        if suffix == ".csv":
+            import pandas as pd
+
+            return encode_retract_keys(pd.read_csv(path))
+        if suffix in (".parquet", ".pq"):
+            import pyarrow.parquet as pq
+
+            return encode_retract_keys(pq.read_table(path))
+        raise PushError(f"{path}: retract keys must be a .json, .csv, or .parquet file")
+    frame = _as_frame(keys_value)
+    if frame is not None:
+        if hasattr(frame, "to_pylist"):
+            rows = frame.to_pylist()
+        elif hasattr(frame, "to_dict"):
+            rows = frame.to_dict(orient="records")
+        else:
+            rows = list(frame)
+        return encode_retract_keys(rows)
+    if isinstance(keys_value, list):
+        out: list[dict[str, Any]] = []
+        for idx, item in enumerate(keys_value):
+            if not isinstance(item, dict):
+                raise PushError(f"retract entry {idx} must be a dict of partition/key columns")
+            out.append({str(k): (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in item.items()})
+        return out
+    raise PushError("retract keys must be a list of dicts, a DataFrame, or a .json/.csv/.parquet path")
+
+
 def max_bytes() -> int:
     try:
         mb = float(os.environ.get("EXUVIA_PUSH_MAX_MB", "") or DEFAULT_MAX_MB)
@@ -176,7 +291,7 @@ def _parquet_file(value: Any) -> Path | None:
 def push(
     url: str,
     node: str,
-    value: Any,
+    value: Any = None,
     *,
     params: dict[str, Any] | None = None,
     note: str | None = None,
@@ -184,26 +299,29 @@ def push(
     allow_http: bool = False,
     timeout: float = 600.0,
     cascade: bool = True,
+    retract: Any = None,
 ) -> dict[str, Any]:
     """Upload ``value`` as push node ``node``'s output to the exuvia at
     ``url``: a hub project (``<hub>/p/<project>``) or an ``exuvia serve``
-    address. Returns the run the hub recorded, with ``cascade``: the nodes
-    downstream its new output started, ``up_to_date``: those downstream
-    already fresh, and ``already_running``: those a run already going
-    brings up to date, ``{node: that run's id}`` (both empty from a server
-    before they were told apart, which counted the second as up to date).
+    address. Returns the run the hub recorded, with ``cascade``, ``up_to_date``,
+    ``already_running``, and ``receipt``.
 
-    ``cascade=False`` starts nothing downstream: for one of several related
-    pushes, followed by ``cascade_from`` (or use ``push_many``, which does both).
+    Pass ``retract`` (list of ``{partition_col, key_col}`` dicts, DataFrame,
+    or JSON/CSV/Parquet path) on a keyed ``merge=True`` push node to withdraw
+    specific keys—either alone (``value=None``) or combined with an upsert
+    in ``value`` (#741)."""
+    import base64
 
-    ``params``: the run parameters this output is for, when the node
-    declares any (``{"as_of": "2026-11-20"}``). ``note``: a line for the
-    run's log (where it came from, say). ``token``: the bearer token,
-    by default ``EXUVIA_API_TOKEN`` (or the file ``EXUVIA_API_TOKEN_FILE``
-    names): your own agent token from the workbench's account menu, or the
-    server's. Plain http is refused unless the server is on this machine or
-    ``allow_http``. Raises PushError when the push did not happen."""
     from .remote import Unreachable, auth_error
+
+    retract_keys = encode_retract_keys(retract) if retract is not None else None
+    if value is None:
+        if retract_keys is None:
+            raise PushError("nothing to push: give a value or retract keys")
+        return retract_push(
+            url, node, retract_keys, params=params, note=note, token=token,
+            allow_http=allow_http, timeout=timeout, cascade=cascade,
+        )
 
     pq_path = _parquet_file(value)
     if pq_path is not None:
@@ -211,6 +329,23 @@ def push(
         fmt = "parquet"
     else:
         data, fmt = encode(value)
+
+    retract_json = json.dumps(retract_keys, separators=(",", ":")) if retract_keys is not None else None
+    if retract_json is not None and len(retract_json) > 2000:
+        if fmt != "parquet":
+            raise PushError("retract is only supported on keyed merge table push nodes (parquet)")
+        raw_pq = pq_path.read_bytes() if pq_path is not None else (data or b"")
+        payload: dict[str, Any] = {
+            "keys": retract_keys,
+            "upsert_parquet_b64": base64.b64encode(raw_pq).decode("ascii"),
+            "cascade": cascade,
+        }
+        if params:
+            payload["params"] = json.loads(json.dumps(params, default=str))
+        if note:
+            payload["note"] = note[:500]
+        return _post_retract(url, node, payload, token=token, allow_http=allow_http, timeout=timeout)
+
     query: dict[str, str] = {"format": fmt}
     if params:
         query["params"] = json.dumps(params, default=str)
@@ -218,6 +353,8 @@ def push(
         query["note"] = note[:500]
     if not cascade:
         query["cascade"] = "false"
+    if retract_json is not None:
+        query["retract"] = retract_json
     try:
         with _connect(url, allow_http, "push", token, timeout) as http:
             base = http.where
@@ -266,10 +403,73 @@ def push(
             f"{base} recorded the push of {node} but is too old to hold its cascade (exuvia before "
             "`cascade=false`): what is downstream is being rebuilt from it now. Upgrade the server."
         )
-    return {
+    out = {
         **body["run"], "cascade": body.get("cascade", []), "up_to_date": body.get("up_to_date", []),
         "already_running": body.get("already_running", {}),
     }
+    if "receipt" in body:
+        out["receipt"] = body["receipt"]
+    return out
+
+
+def _post_retract(
+    url: str,
+    node: str,
+    payload: dict[str, Any],
+    *,
+    token: str | None = None,
+    allow_http: bool = False,
+    timeout: float = 600.0,
+) -> dict[str, Any]:
+    from .remote import Unreachable, auth_error
+
+    try:
+        with _connect(url, allow_http, "push", token, timeout) as http:
+            base = http.where
+            r = http.post(f"/api/nodes/{quote(node, safe='')}/retract", json=payload)
+    except Unreachable as e:
+        raise PushError(str(e)) from e
+    if r.status_code == 401:
+        raise PushError(auth_error(base, r))
+    if r.status_code >= 400:
+        try:
+            detail = str(r.json().get("detail", r.text))
+        except ValueError:
+            detail = r.text
+        raise PushError(f"{base}: {detail}")
+    body = r.json()
+    out = {
+        **body["run"], "cascade": body.get("cascade", []), "up_to_date": body.get("up_to_date", []),
+        "already_running": body.get("already_running", {}),
+    }
+    if "receipt" in body:
+        out["receipt"] = body["receipt"]
+    return out
+
+
+def retract_push(
+    url: str,
+    node: str,
+    keys: Any,
+    *,
+    params: dict[str, Any] | None = None,
+    note: str | None = None,
+    token: str | None = None,
+    allow_http: bool = False,
+    timeout: float = 600.0,
+    cascade: bool = True,
+) -> dict[str, Any]:
+    """Explicitly retract keyed rows from a keyed merge push node (#741)."""
+    retract_keys = encode_retract_keys(keys)
+    payload: dict[str, Any] = {"keys": retract_keys, "cascade": cascade}
+    if params:
+        payload["params"] = json.loads(json.dumps(params, default=str))
+    if note:
+        payload["note"] = note[:500]
+    return _post_retract(url, node, payload, token=token, allow_http=allow_http, timeout=timeout)
+
+
+retract = retract_push
 
 
 def cascade_from(
@@ -309,6 +509,93 @@ def cascade_from(
     return r.json()
 
 
+def _push_many_atomic(
+    url: str,
+    values: dict[str, Any],
+    *,
+    params: dict[str, Any] | None = None,
+    note: str | None = None,
+    token: str | None = None,
+    allow_http: bool = False,
+    timeout: float = 600.0,
+    cascade: bool = True,
+    idempotency_key: str | None = None,
+) -> dict[str, Any]:
+    from .remote import Unreachable, auth_error
+
+    prepared: dict[str, tuple[Path | None, bytes | None, str]] = {}
+    for node, value in values.items():
+        pq_path = _parquet_file(value)
+        if pq_path is not None:
+            prepared[node] = (pq_path, None, "parquet")
+        else:
+            data, fmt = encode(value)
+            prepared[node] = (None, data, fmt)
+
+    start_body: dict[str, Any] = {"nodes": list(values)}
+    if params:
+        start_body["params"] = json.loads(json.dumps(params, default=str))
+    if note:
+        start_body["note"] = note[:500]
+    if idempotency_key:
+        start_body["idempotency_key"] = idempotency_key
+
+    def _err(base: str, r: Any) -> PushError:
+        if r.status_code == 401:
+            return PushError(auth_error(base, r))
+        try:
+            detail = str(r.json().get("detail", r.text))
+        except ValueError:
+            detail = r.text
+        return PushError(f"{base}: {detail}")
+
+    try:
+        with _connect(url, allow_http, "push", token, timeout) as http:
+            base = http.where
+            r = http.post("/api/push-batches", json=start_body)
+            if r.status_code >= 400:
+                raise _err(base, r)
+            batch = r.json()
+            if batch.get("status") == "committed" and batch.get("result"):
+                return batch["result"]
+            batch_id = batch["batch_id"]
+            try:
+                for node, (pq_path, data, fmt) in prepared.items():
+                    if pq_path is not None:
+                        with open(pq_path, "rb") as f:
+                            size = os.fstat(f.fileno()).st_size
+                            ur = http.post(
+                                f"/api/push-batches/{quote(batch_id, safe='')}/nodes/{quote(node, safe='')}",
+                                params={"format": fmt},
+                                content=f,
+                                headers={"Content-Type": FORMATS[fmt], "Content-Length": str(size)},
+                            )
+                    else:
+                        ur = http.post(
+                            f"/api/push-batches/{quote(batch_id, safe='')}/nodes/{quote(node, safe='')}",
+                            params={"format": fmt},
+                            content=data,
+                            headers={"Content-Type": FORMATS[fmt]},
+                        )
+                    if ur.status_code >= 400:
+                        raise _err(base, ur)
+                cr = http.post(
+                    f"/api/push-batches/{quote(batch_id, safe='')}/commit",
+                    json={"cascade": cascade},
+                )
+                if cr.status_code >= 400:
+                    raise _err(base, cr)
+                return cr.json()
+            except Exception:
+                try:
+                    http.delete(f"/api/push-batches/{quote(batch_id, safe='')}")
+                except Exception:  # noqa: BLE001 - best-effort cleanup of staged batch on failure
+                    pass
+                raise
+    except Unreachable as e:
+        raise PushError(str(e)) from e
+
+
 def push_many(
     url: str,
     values: dict[str, Any],
@@ -318,17 +605,25 @@ def push_many(
     token: str | None = None,
     allow_http: bool = False,
     timeout: float = 600.0,
+    cascade: bool = True,
+    atomic: bool = False,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     """Push several related push nodes' outputs (``{node: value}``, each
     value as for ``push``), then cascade once from all of them, so nothing
-    downstream runs on half-updated inputs. Returns ``{"runs": {node: run},
-    "cascade": [the nodes downstream it started], "up_to_date": [those
-    downstream that were already fresh], "already_running": {node: the id of
-    the run already going that brings it up to date}}``. A push that fails
-    raises PushError before the cascade, naming the ones already recorded:
-    push again (unchanged data makes the same output and costs nothing)."""
+    downstream runs on half-updated inputs.
+
+    With ``atomic=True`` (#743), all targets are validated and staged first,
+    then flipped into the visible snapshot together in one commit: if any
+    target fails, none of the inputs change. Pass ``idempotency_key`` to make
+    retries safe after a lost response."""
     if not values:
         raise PushError("nothing to push: give at least one node and its data")
+    if atomic:
+        return _push_many_atomic(
+            url, values, params=params, note=note, token=token, allow_http=allow_http,
+            timeout=timeout, cascade=cascade, idempotency_key=idempotency_key,
+        )
     runs: dict[str, Any] = {}
     for node, value in values.items():
         try:
@@ -337,6 +632,8 @@ def push_many(
         except PushError as e:
             done = f" ({', '.join(runs)} already pushed, nothing cascaded)" if runs else ""
             raise PushError(f"{node}: {e}{done}") from None
+    if not cascade:
+        return {"runs": runs, "cascade": [], "up_to_date": [], "already_running": {}}
     answer = cascade_from(url, list(runs), params=params, token=token, allow_http=allow_http)
     return {
         "runs": runs, "cascade": answer.get("cascade", []), "up_to_date": answer.get("up_to_date", []),
@@ -361,6 +658,73 @@ def cancel_run(url: str, run_id: str, *, token: str | None = None, allow_http: b
         raise PushError(f"{base}: HTTP {r.status_code}: {r.text[:300]}")
     if not r.json().get("ok"):
         raise PushError(f"run {run_id} is not queued or running at {base}, so there is nothing to stop")
+
+
+def push_file(
+    node: str,
+    content: bytes | bytearray | memoryview | str | Path,
+    *,
+    filename: str | None = None,
+    media_type: str | None = None,
+    source_key: str | None = None,
+    url: str | None = None,
+    project: str | None = None,
+    params: dict[str, Any] | None = None,
+    note: str | None = None,
+    cascade: bool = True,
+    stage: bool = False,
+    run_id: str | None = None,
+    token: str | None = None,
+    allow_http: bool = False,
+    timeout: float = 300.0,
+) -> dict[str, Any]:
+    """Upload raw versioned source file bytes of any type to push node ``node`` (#737)."""
+    from .remote import Unreachable, auth_error
+
+    if isinstance(content, Path):
+        raw = content.read_bytes()
+        fname = filename or content.name
+    elif isinstance(content, (bytes, bytearray, memoryview)):
+        raw = bytes(content)
+        fname = filename or "file.bin"
+    elif isinstance(content, str):
+        raw = content.encode("utf-8")
+        fname = filename or "file.txt"
+    else:
+        raise PushError(f"push_file takes bytes, str, or Path, not {type(content).__name__}")
+
+    target_url = (url or os.environ.get("EXUVIA_URL") or "").rstrip("/")
+    if not target_url:
+        raise PushError("pass url= or set EXUVIA_URL")
+    if project:
+        target_url = f"{target_url}/p/{quote(project, safe='')}"
+
+    query: dict[str, Any] = {"filename": fname, "cascade": "true" if cascade else "false"}
+    if media_type:
+        query["media_type"] = media_type
+    if source_key:
+        query["source_key"] = source_key
+    if params is not None:
+        query["params"] = json.dumps(params)
+    if note:
+        query["note"] = note
+    if stage:
+        query["stage"] = "true"
+    if run_id:
+        query["run_id"] = run_id
+
+    headers = {"Content-Type": media_type or "application/octet-stream"}
+    try:
+        with _connect(target_url, allow_http, "push", token, timeout) as http:
+            base = http.where
+            r = http.post(f"/api/nodes/{quote(node, safe='')}/files", params=query, content=raw, headers=headers)
+    except Unreachable as e:
+        raise PushError(str(e)) from e
+    if r.status_code == 401:
+        raise PushError(auth_error(base, r))
+    if r.status_code >= 400:
+        raise PushError(f"{base}: HTTP {r.status_code}: {r.text[:400]}")
+    return r.json()
 
 
 def _connect(url: str, allow_http: bool, origin: str, token: str | None, timeout: float) -> Any:

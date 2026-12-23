@@ -197,6 +197,8 @@ class ExecResult:
     # What the node keeps for its next run (exuvia.state()), when the run
     # changed it; saved only if the run succeeds. None: unchanged.
     state: dict[str, Any] | None = None
+    # Versioned source files attached with exuvia.attach_file() (#737).
+    source_files: list[dict[str, Any]] | None = None
 
     @classmethod
     def from_runner(cls, d: dict[str, Any]) -> "ExecResult":
@@ -211,6 +213,7 @@ class ExecResult:
             posts=d.get("posts") if isinstance(d.get("posts"), list) else None,
             emails=d.get("emails") if isinstance(d.get("emails"), list) else None,
             state=d.get("state") if isinstance(d.get("state"), dict) else None,
+            source_files=d.get("source_files") if isinstance(d.get("source_files"), list) else None,
         )
 
 

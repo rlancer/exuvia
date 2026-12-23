@@ -32,6 +32,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from typing import Any
 
 from .project import Project
 
@@ -448,27 +449,72 @@ def cmd_mcp(args: argparse.Namespace) -> None:
     mcp_main(args.dir, args.url, args.compact)
 
 
+def _cli_retract_keys(retract_file: str | None, retract_specs: list[str] | None) -> list[dict[str, Any]] | None:
+    from .pushing import encode_retract_keys
+
+    if retract_file is None and not retract_specs:
+        return None
+    out: list[dict[str, Any]] = []
+    if retract_file is not None:
+        out.extend(encode_retract_keys(retract_file))
+    for spec in retract_specs or ():
+        entry: dict[str, Any] = {}
+        for part in spec.split(","):
+            part = part.strip()
+            if not part:
+                continue
+            if "=" not in part:
+                raise SystemExit(f"exuvia push: --retract-key expects col=val,col2=val2, got {spec!r}")
+            k, v = part.split("=", 1)
+            entry[k.strip()] = v.strip()
+        if not entry:
+            raise SystemExit(f"exuvia push: empty --retract-key {spec!r}")
+        out.append(entry)
+    return out
+
+
 def cmd_push(args: argparse.Namespace) -> None:
     from .pushing import PushError, push, push_many
 
-    pairs = [args.node, args.file, *(args.more or [])]
-    if len(pairs) % 2:
-        raise SystemExit("exuvia push: give each node with its file: NODE FILE [NODE FILE ...]")
-    files = dict(zip(pairs[::2], pairs[1::2], strict=True))
-    if len(files) * 2 != len(pairs):
-        raise SystemExit("exuvia push: a node is named twice")
+    retract_keys = _cli_retract_keys(args.retract, args.retract_key)
+    kw = {"params": _cli_params(args.param) or None, "note": args.note, "allow_http": args.allow_http}
+    fresh: list[str] = []
+    going: dict[str, str] = {}
+
+    if args.file is None:
+        if retract_keys is None:
+            raise SystemExit("exuvia push: give a FILE to push, or --retract / --retract-key to withdraw keys")
+        if args.more:
+            raise SystemExit("exuvia push: --retract without a data file applies to one node")
+        files: dict[str, str | None] = {args.node: None}
+    else:
+        pairs = [args.node, args.file, *(args.more or [])]
+        if len(pairs) % 2:
+            raise SystemExit("exuvia push: give each node with its file: NODE FILE [NODE FILE ...]")
+        files = dict(zip(pairs[::2], pairs[1::2], strict=True))
+        if len(files) * 2 != len(pairs):
+            raise SystemExit("exuvia push: a node is named twice")
+        if retract_keys is not None and len(files) > 1:
+            raise SystemExit("exuvia push: --retract / --retract-key applies to a single node push")
 
     def shape(run: dict) -> str:
         return f"{run['rows']} rows" if run.get("rows") is not None else run.get("kind") or "output"
 
-    kw = {"params": _cli_params(args.param) or None, "note": args.note, "allow_http": args.allow_http}
-    fresh: list[str] = []
-    going: dict[str, str] = {}
     try:
         if len(files) == 1:
-            run = push(args.url, args.node, args.file, cascade=not args.no_cascade, **kw)
-            runs, started = {args.node: run}, run.get("cascade") or []
+            node_name, file_arg = next(iter(files.items()))
+            run = push(
+                args.url, node_name, file_arg, cascade=not args.no_cascade, retract=retract_keys, **kw
+            )
+            runs, started = {node_name: run}, run.get("cascade") or []
             fresh, going = run.get("up_to_date") or [], run.get("already_running") or {}
+        elif args.atomic:
+            done = push_many(
+                args.url, files, cascade=not args.no_cascade, atomic=True,
+                idempotency_key=args.idempotency_key, **kw,
+            )
+            runs, started = done["runs"], done.get("cascade") or []
+            fresh, going = done.get("up_to_date") or [], done.get("already_running") or {}
         else:
             if args.no_cascade:
                 runs = {}
@@ -477,8 +523,8 @@ def cmd_push(args: argparse.Namespace) -> None:
                         runs[n] = push(args.url, n, f, cascade=False, **kw)
                     except PushError as e:
                         # As push_many says: the ones before it have new output.
-                        done = f" ({', '.join(runs)} already pushed, nothing cascaded)" if runs else ""
-                        raise PushError(f"{n}: {e}{done}") from None
+                        done_msg = f" ({', '.join(runs)} already pushed, nothing cascaded)" if runs else ""
+                        raise PushError(f"{n}: {e}{done_msg}") from None
                 started = []
             else:
                 done = push_many(args.url, files, **kw)
@@ -800,9 +846,17 @@ def main() -> None:
 
     p = sub.add_parser("push", help="upload a push node's output to a running exuvia (from the machine that has the data)")
     p.add_argument("node", help="the push node (@exuvia.node(push=True))")
-    p.add_argument("file", help="a .parquet, .csv or .json file")
+    p.add_argument("file", nargs="?", help="a .parquet, .csv or .json file (optional with --retract / --retract-key)")
     p.add_argument("more", nargs="*", metavar="NODE FILE",
                    help="more push nodes and their files: all are pushed, then what is downstream runs once")
+    p.add_argument("--retract", metavar="FILE",
+                   help="withdraw keys listed in a .json, .csv or .parquet file (keyed merge push nodes)")
+    p.add_argument("--retract-key", action="append", metavar="COL=VAL,...",
+                   help="withdraw one key (e.g. --retract-key day=2026-01-01,id=B), repeatable")
+    p.add_argument("--atomic", action="store_true",
+                   help="stage all targets and switch the visible snapshot together in one atomic commit")
+    p.add_argument("--idempotency-key", metavar="KEY",
+                   help="idempotency key for safe retries of an --atomic multi-node push")
     p.add_argument("--no-cascade", action="store_true",
                    help="start nothing downstream (POST /api/cascade, or a later push, does it)")
     p.add_argument("--url", required=True, metavar="URL",

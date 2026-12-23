@@ -18,9 +18,9 @@ export function isAnonymousShareLink(acc: Pick<Access, "link" | "user"> | null |
   return Boolean(acc?.link && !acc?.user);
 }
 
-/** Update transport for `AppView`: conditional polling for anonymous share links, SSE otherwise. */
-export function appUpdateMode(acc: Pick<Access, "link" | "user"> | null | undefined): "sse" | "poll" {
-  return isAnonymousShareLink(acc) ? "poll" : "sse";
+/** Update transport for `AppView`: conditional polling for anonymous share links and app-scoped readers, SSE otherwise. */
+export function appUpdateMode(acc: (Pick<Access, "link" | "user"> & { role?: Access["role"] }) | null | undefined): "sse" | "poll" {
+  return isAnonymousShareLink(acc) || acc?.role === "app_reader" ? "poll" : "sse";
 }
 
 /** Polling interval (ms) for an anonymous share-link app view. */

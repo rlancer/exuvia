@@ -75,6 +75,7 @@ ARTIFACTS_DIR = ".exuvia/artifacts/"
 # its destinations).
 RECORD_TABLES = (
     "runs", "code_blobs", "code_revisions", "code_tags", "output_partitions", "output_files", "node_state", "posts",
+    "retention_audits", "source_files",
 )
 MAX_ENTRIES = 100_000
 CODE_MAX_MB_ENV = "EXUVIA_IMPORT_MAX_MB"
@@ -258,8 +259,9 @@ def dump_records(store: Any, target: Path) -> list[str]:
                 con.execute(f"insert into {table} ({', '.join(r)}) values ({', '.join('?' * len(r))})", tuple(r.values()))
         con.commit()
         paths = [r[0] for r in con.execute(
-            "select artifact_path from runs where status='success' and artifact_path is not null "
-            "union select file from output_files order by 1"
+            "select artifact_path from runs where status='success' and expired_at is null and artifact_path is not null "
+            "union select file from output_files "
+            "union select rel_path from source_files where expired_at is null order by 1"
         )]
     finally:
         con.close()

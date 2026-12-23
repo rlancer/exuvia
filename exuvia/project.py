@@ -90,7 +90,7 @@ VIEW_CARD_SUFFIXES = (".png", ".jpg", ".jpeg")
 # What a view may ask the page to do (`actions` in view.json), by the name of
 # the `exuvia` function that asks. The page does each in its own UI, after a
 # click in the view, and only for someone allowed to.
-VIEW_ACTIONS = ("copyLink", "share", "run")
+VIEW_ACTIONS = ("copyLink", "share", "run", "openExternal")
 # A view pinned on the canvas (``"canvas": true`` or ``{"width", "height"}``)
 # renders live in a card of this size, in pixels, unless it names its own.
 VIEW_CANVAS_DEFAULT = {"width": 560, "height": 360}
@@ -145,6 +145,8 @@ class Node:
     # Its output is uploaded (``exuvia push``), never computed here: for data
     # only another machine has or can read, such as a licensed terminal's.
     push: bool = False
+    # Optional declared table schema ({column: type_name}) checked on push (#740).
+    schema: dict[str, str] | None = None
     # The label of the runners (``exuvia runner --label``) that run it on
     # someone's own machine instead of the project's executor (runners.py).
     runs_on: str | None = None
@@ -1221,6 +1223,8 @@ def _parse_python(node: Node, text: str, *, tree: ast.AST | None = None) -> None
                 if not isinstance(value, bool):
                     raise ValueError(f"`push` must be True or False, not {value!r}.")
                 node.push = value
+            elif kw.arg == "schema":
+                node.schema = _schema_value(value)
             elif kw.arg == "runs_on":
                 node.runs_on = runs_on_label(value)
             elif kw.arg == "live":
@@ -1271,6 +1275,33 @@ def _merge_value(value: Any) -> bool:
     if not isinstance(value, bool):
         raise ValueError(f"`merge` must be True or False, not {value!r}.")
     return value
+
+
+def _schema_value(value: Any) -> dict[str, str] | None:
+    """``schema``: declared table schema as ``{column: type}`` or ``[column, ...]``."""
+    if value is None:
+        return None
+    if isinstance(value, list):
+        out: dict[str, str] = {}
+        for item in value:
+            if not isinstance(item, str) or not item.strip():
+                raise ValueError(f"`schema` list entries must be non-empty column names, not {item!r}.")
+            out[item.strip()] = "any"
+        if not out:
+            raise ValueError("`schema` cannot be empty.")
+        return out
+    if isinstance(value, dict):
+        out = {}
+        for k, v in value.items():
+            if not isinstance(k, str) or not k.strip():
+                raise ValueError(f"`schema` column names must be non-empty text, not {k!r}.")
+            if not isinstance(v, str) or not v.strip():
+                raise ValueError(f"`schema[{k!r}]` must be a non-empty type name, not {v!r}.")
+            out[k.strip()] = v.strip()
+        if not out:
+            raise ValueError("`schema` cannot be empty.")
+        return out
+    raise ValueError("`schema` must be a dict of {column: type} or a list of column names.")
 
 
 def _check_push(node: Node) -> None:

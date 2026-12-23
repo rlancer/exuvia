@@ -1188,7 +1188,8 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
         "node": spec["node"],
         "params": params,
         "run_identity": spec.get("run_identity"),
-    }  # what exuvia.param() and exuvia.identity_token() read
+        "out_dir": spec.get("out_dir"),
+    }  # what exuvia.param(), exuvia.identity_token(), and exuvia.attach_file() read
     # What the node kept from its last runs (exuvia.state()); saved by the
     # control plane only if this run succeeds.
     exuvia._runtime["state"] = exuvia.State(spec.get("state") if isinstance(spec.get("state"), dict) else None)
@@ -1308,7 +1309,7 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
             progress_writer.close()
     # What the node published with exuvia.post and exuvia.email: kept with
     # the run, only if it succeeds.
-    extra = {k: exuvia._runtime[k] for k in ("posts", "emails") if exuvia._runtime.get(k)}
+    extra = {k: exuvia._runtime[k] for k in ("posts", "emails", "source_files") if exuvia._runtime.get(k)}
     changed = exuvia._runtime["state"]._changed()  # ValueError when too big: the run fails, the state stays
     if changed is not None:
         extra["state"] = changed

@@ -63,6 +63,7 @@ class Identity:
     role: str | None = None
     link: str | None = None
     acting: tuple[str, ...] = ()
+    publisher: dict[str, Any] | None = None
 
     @property
     def id(self) -> str:
@@ -79,6 +80,8 @@ class Identity:
     def as_dict(self) -> dict[str, Any]:
         out = {**asdict(self), "id": self.id}
         del out["acting"]
+        if out.get("publisher") is None:
+            out.pop("publisher", None)
         return out
 
 

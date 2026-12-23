@@ -374,6 +374,7 @@ export default function Toolbar() {
 | `copyLink()` | copies `address` to the clipboard; resolves with it |
 | `share()` | opens the project's Share dialog, where the person picks who can open it (the dialog offers this view's app address). On a hub that shares projects, for someone signed in |
 | `run(nodes?, opts?)` | asks the person, in a dialog, to run `nodes` (each one the view reads) or, with none, the read nodes that are missing or stale, for the parameters the view shows; what they depend on that is out of date runs first. Pass `{refresh: true}` (or `run({nodes?, refresh: true})`) to re-run declared targets and their required upstream sources even when cached outputs are fresh; the confirmation dialog shows the refresh scope. Resolves with `{outcome, started, requestId, params}`: `outcome` is `"started"`, `"declined"`, `"already_fresh"`, or `"already_running"`; `started` lists the read nodes started (kept for compatibility, empty unless `"started"`); `requestId` identifies the batch when `"started"` (else `null`) and can be followed with `useRun(requestId)`, `runStatus(requestId)`, `onRun(fn)` or `waitForRun(requestId)` through `queued`, `running`, `succeeded`, `failed` and `cancelled` with `progress` and bound `params` (switching parameters mid-run never misattributes completion). For editors, and not in a timeline post, which shows one moment |
+| `openExternal(ref)` | opens an approved HTTPS citation (`{url, node?, column?}`) in a new tab (`noopener,noreferrer`) after server-side allowlist and output verification and a trusted confirmation dialog showing the destination origin, full URL, and source output. Also available as `<ExternalLink url={...} node={...} column={...} />` |
 
 Three checks stand between a view and an action. The view must list it in
 `actions` in its view.json, so what a view can do is read from its manifest,
@@ -386,6 +387,49 @@ rejects with the reason. `useSession().actions` gives the result of the
 first and last checks ahead of time, so a view shows a button only to
 someone who can use it.
 
+### Approved external citations
+
+Views remain isolated from the network by default. To let readers open
+external source documents or citations from a view:
+
+1. On a hub, an admin sets `EXUVIA_EXTERNAL_LINK_DOMAINS` (closed by
+   default; comma-separated exact hosts, `*.example.com`, or `*`).
+2. The project owner configures specific approved domains in **Settings →
+   External citations** (`GET`/`PUT /api/project/external-links`, also
+   closed by default).
+3. The view declares `"openExternal"` in `view.json`'s `actions` and renders
+   `<ExternalLink url={row.url} node="filings" column="url">` or calls
+   `openExternal({ url, node, column })` from a click handler.
+
+Only `https://` URLs without credentials, IP literals, localhost, or
+non-443 ports are accepted. Unless the project owner explicitly opts into
+`allow_direct_urls`, the server (`POST /api/views/{name}/external-link`)
+verifies that the exact URL appears in one of the view's declared read
+outputs before the host displays its confirmation dialog.
+
+### Versioned source files
+
+Nodes can store raw source documents alongside their outputs using
+`exuvia.attach_file(...)` (or `exuvia.push_file(...)` for push nodes),
+producing an opaque `exf_...` reference tied to that exact run. Views read
+and display them through the SDK:
+
+- `<DocumentViewer file={ref} location={{ page: 2, highlight: "Revenue" }} />`
+  renders safe server-extracted previews for PDF, DOCX, XLSX, CSV/TSV,
+  PPTX, EML, Outlook `.msg` (including nested attachments), raster images,
+  SVG (as safe text source), Markdown, plain text, and JSON without running
+  scripts, macros, or active HTML. Unsupported or corrupt files fall back
+  to metadata and a **Download original** button that delivers the exact
+  untouched bytes.
+- `registerDocumentRenderer({ name, matches, render })` registers a custom
+  renderer checked before built-in renderers.
+- `useFile(ref)`, `fileMeta(ref)`, `filePreview(ref)`, `fileBytes(ref)`,
+  and `fileDownload(ref)` provide programmatic access.
+
+Source file references always resolve to the exact version attached to that
+run: missing files return `404`, expired versions return `410`, and
+unauthorized files return `403` without silently substituting a newer file.
+
 **The protocol** between the frame and the page is `postMessage`, defined in
 one typed module, `ui/src/views/protocol.ts`. Every message carries
 `channel: "exuvia-view/1"`, and each side also checks the sender (the frame's
@@ -397,8 +441,8 @@ origin is `"null"`, so the origin says nothing):
 | page → frame | `runtime {source}` | the runtime script, evaluated by the bootstrap |
 | frame → page | `ready` | the runtime loaded |
 | page → frame | `load {view, params, dark, refreshing, session}` | the view's files (`{path: source}`), entry, reads, docs and actions, the parameter set, the read nodes being re-run, and who is looking |
-| frame → page | `request {id, method, args}` | `table {node}`, `json {node}`, `query {sql}`, `params {}`, `setParams {params}`, `download {node \| sql, format, filename}`, `doc {name}`, `open {kind, target}`, `copyLink {}`, `share {}`, `run {nodes?, refresh?}` |
-| page → frame | `response {id, ok, result \| error}` | Arrow IPC bytes for `table`/`query` (transferred, not copied), the value for `json`, `{params, specs}` for the parameter calls, `{outcome, started, requestId, params}` for `run` |
+| frame → page | `request {id, method, args}` | `table {node}`, `json {node}`, `query {sql}`, `params {}`, `setParams {params}`, `download {node \| sql, format, filename}`, `doc {name}`, `open {kind, target}`, `fileMeta {id}`, `filePreview {id, attachment?}`, `fileBytes {id, attachment?}`, `fileDownload {id, attachment?}`, `copyLink {}`, `share {}`, `run {nodes?, refresh?}`, `openExternal {url, node?, column?}` |
+| page → frame | `response {id, ok, result \| error}` | Arrow IPC bytes for `table`/`query` (transferred, not copied), the value for `json`, `{params, specs}` for the parameter calls, `{outcome, started, requestId, params}` for `run`, `{outcome, url, origin, verified_from_output}` for `openExternal` |
 | page → frame | `changed {nodes, params}` | outputs the view reads were replaced; driven by `/api/events` |
 | page → frame | `refreshing {nodes}` | the read nodes being re-run now (empty when none) |
 | page → frame | `runUpdate {run}` | live status, progress, per-read-node states, error, and bound params of a tracked `run()` request |
@@ -409,8 +453,8 @@ origin is `"null"`, so the origin says nothing):
 The page refuses `table`/`json` for a node not in `reads` and sends every
 data request to the view-scoped routes below, which refuse it again on the
 server. It answers `doc` only for a document in `docs`, and `open` only for a
-node, view or document the project has. It passes on `copyLink`, `share` and
-`run` only when the view lists them in `actions` and a click asked for them,
+node, view or document the project has. It passes on `copyLink`, `share`,
+`run` and `openExternal` only when the view lists them in `actions` and a click asked for them,
 and `run` only for nodes in `reads`.
 It caches table answers by `artifact_id` (an id names its content). When the
 view's files change (its `hash`), the frame is rebuilt.

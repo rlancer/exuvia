@@ -1109,8 +1109,12 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
             raise HTTPException(404, f"no node {node} in project {project}")
         artifact_id, _, ext = filename.rpartition(".")
         kind = ARTIFACT_KINDS.get(ext)
+        from .retention import OutputExpiredError
+
         try:
             found = await blocking(ws.artifact_file, node, artifact_id) if kind and artifact_id else None
+        except OutputExpiredError as e:
+            raise HTTPException(410, str(e)) from e
         except PermissionError as e:
             raise HTTPException(403, str(e)) from e
         return artifact_answer(found, kind, f'"{artifact_id}"', if_none_match, f"{filename} of {node}")
@@ -1123,6 +1127,8 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
         """One output of a node with several, by the id of the whole
         (`<artifact_id>.zip`): `<part>.parquet` or `<part>.json`. Cached for
         good like the whole."""
+        from .retention import OutputExpiredError
+
         ws = await workspace(project, access[1])
         if node not in ws.graph.nodes:
             raise HTTPException(404, f"no node {node} in project {project}")
@@ -1130,6 +1136,8 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
         kind = ARTIFACT_KINDS.get(ext)
         try:
             found = await blocking(ws.artifact_file, node, artifact_id, part) if kind in ("table", "json") and part else None
+        except OutputExpiredError as e:
+            raise HTTPException(410, str(e)) from e
         except PermissionError as e:
             raise HTTPException(403, str(e)) from e
         return artifact_answer(found, kind, f'"{artifact_id}/{part}"', if_none_match, f"{artifact_id}/{filename} of {node}")
