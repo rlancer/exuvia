@@ -112,7 +112,7 @@ describe("run tracking", () => {
           ...(a.refresh ? { refresh: true } : {}),
         } as never;
       },
-      { name: "board", title: "Board", entry: "App.tsx", reads: ["prices", "rolling_vol"], actions: ["run"], files: {} },
+      { name: "board", title: "Board", entry: "App.tsx", reads: ["prices", "rolling_vol"], actions: ["run"], bundle: { ok: true, code: "", css: [], line_map: {}, npm: {} } },
       { params: { as_of: "2026-03-01" }, specs: [] },
       false,
     );

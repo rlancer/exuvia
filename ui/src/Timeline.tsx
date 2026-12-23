@@ -396,12 +396,19 @@ function PinnedPostView(props: { post: string; dark: boolean; tall: boolean }) {
   const source = useMemo<ViewSource | null>(
     () =>
       snap && {
-        files: async () => ({
+        bundle: async () => ({
           name: snap.name,
           title: snap.title,
           entry: snap.entry,
           reads: snap.reads,
-          files: Object.fromEntries(snap.sources.map((s) => [s.path, s.source])),
+          bundle: snap.bundle ?? {
+            ok: false,
+            code: "",
+            css: [],
+            line_map: {},
+            npm: {},
+            error: { message: snap.problem || "This pinned view has no compiled bundle." },
+          },
         }),
         data: (node, part) => api.postData(snap.post, node, part ?? undefined),
         query: (sql) => api.postQuery(snap.post, sql),

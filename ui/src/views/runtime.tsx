@@ -24,12 +24,14 @@ import {
   type ToHostBody,
   type ViewStep,
 } from "./protocol";
-import { ViewError, createLoader, whereOf } from "./loader";
+import { ViewError, evaluateBundle, whereOf } from "./loader";
 import { consoleText } from "./console";
 import { runSteps } from "./script";
 import { onBundledVegaLite } from "./vegaSchema";
 import { createAwaited } from "./awaited";
 import * as sdk from "./sdk";
+
+let currentLineMap: Record<string, [string, number]> | undefined;
 
 /** A module object an `import x from` / `import * as x from` both work with. */
 function esm(ns: object, def: unknown = ns): Record<string, unknown> {
@@ -80,7 +82,7 @@ function post(msg: ToHostBody): void {
 function report(phase: ErrorPhase, e: unknown): void {
   const err = e instanceof Error ? e : new Error(String(e));
   // A file that would not compile or load says where itself; anything else, its stack.
-  const at = err instanceof ViewError && err.file ? { file: err.file, line: err.line } : whereOf(err.stack);
+  const at = err instanceof ViewError && err.file ? { file: err.file, line: err.line } : whereOf(err.stack, currentLineMap);
   post({ type: "status", phase, error: err.message, file: at?.file, line: at?.line, stack: err.stack, ms: Math.round(performance.now()) });
 }
 
@@ -105,7 +107,7 @@ function watchConsole(): void {
       if (consoleSent >= CONSOLE_MAX) return;
       try {
         const last = ++consoleSent === CONSOLE_MAX;
-        const at = whereOf(new Error().stack);
+        const at = whereOf(new Error().stack, currentLineMap);
         const text = consoleText(args) + (last ? "\n(the view's console is not passed on after this: it has written too much)" : "");
         post({ type: "console", level, text, file: at?.file, line: at?.line, ms: Math.round(performance.now()) });
       } catch {
@@ -218,21 +220,21 @@ function setTheme(dark: boolean): void {
 function load(msg: Extract<ToFrame, { type: "load" }>): void {
   setTheme(msg.dark);
   document.title = msg.view.title || msg.view.name;
+  currentLineMap = msg.view.bundle.line_map;
   sdk.internal.connect(request, msg.view, msg.params, msg.dark, msg.refreshing ?? [], msg.session);
-  const require = createLoader({
-    files: msg.view.files,
-    builtins: BUILTINS,
-    packages: msg.view.packages,
-    onCss: (path, css) => {
-      const style = document.createElement("style");
-      style.dataset.file = path;
-      style.textContent = css;
-      document.head.appendChild(style);
-    },
-  });
   let Entry: unknown;
   try {
-    Entry = require(msg.view.entry).default;
+    const exportsObj = evaluateBundle({
+      bundle: msg.view.bundle,
+      builtins: BUILTINS,
+      onCss: (path, css) => {
+        const style = document.createElement("style");
+        style.dataset.file = path;
+        style.textContent = css;
+        document.head.appendChild(style);
+      },
+    });
+    Entry = exportsObj.default;
     if (typeof Entry !== "function" && !(typeof Entry === "object" && Entry !== null && "$$typeof" in Entry)) {
       throw new ViewError(`${msg.view.entry} must \`export default\` a React component.`, msg.view.entry);
     }

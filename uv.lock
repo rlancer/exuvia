@@ -558,6 +558,7 @@ dependencies = [
     { name = "croniter" },
     { name = "cryptography" },
     { name = "duckdb" },
+    { name = "exuvia-rolldown" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "markdown-it-py" },
@@ -602,6 +603,7 @@ requires-dist = [
     { name = "croniter", specifier = ">=3.0" },
     { name = "cryptography", specifier = ">=42" },
     { name = "duckdb", specifier = ">=2.0.1" },
+    { name = "exuvia-rolldown", specifier = ">=0.1.0" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "markdown-it-py", specifier = ">=3" },
@@ -625,6 +627,19 @@ requires-dist = [
     { name = "xlsxwriter", specifier = ">=3.1" },
 ]
 provides-extras = ["charts", "dev", "iceberg", "mcp", "postgres", "sources"]
+
+[[package]]
+name = "exuvia-rolldown"
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/6c/1b/85ec614ac2a88d772c28395358b74cbfa88f4fa8880f556bbca299922cff/exuvia_rolldown-0.1.0.tar.gz", hash = "sha256:ea17e3ac6b086244febbc1eb96ee103e781950236b72da1b90133271950df47f", size = 34798, upload-time = "2026-12-23T13:00:43.351Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/9d/d4/028f654e321956106b10058dc5a23cc3c5cbd36fd7fa9ee7bcc34275a0fd/exuvia_rolldown-0.1.0-cp311-abi3-macosx_10_12_x86_64.whl", hash = "sha256:6a3f4ebc3ad8398c5ae3d052ea29ad6147e01bdfaf534cff85b3b6dcdec10133", size = 7326195, upload-time = "2026-12-23T13:00:34.882Z" },
+    { url = "https://files.pythonhosted.org/packages/25/9e/4a3e9883f6fb420560108bb7c72d245b6087a69c51181da76ca4bc9b6f6c/exuvia_rolldown-0.1.0-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:79cb8e08896517f0cbdf8411cab591c6517c91360db235f4f608f19201827074", size = 6964378, upload-time = "2026-12-23T13:00:36.738Z" },
+    { url = "https://files.pythonhosted.org/packages/9f/ef/a902d5d1c3294464205e94ddfa3d7a85d027c11e148fbc60f7e041fe2beb/exuvia_rolldown-0.1.0-cp311-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:cd142d7c417ded8dd1841a28d71b3cd696287cf93e9e1f5d4b4979625d50f3ce", size = 7192475, upload-time = "2026-12-23T13:00:38.447Z" },
+    { url = "https://files.pythonhosted.org/packages/59/e2/3e6d85865448c12bfeb439b7f75ed013220d07e57da8be999d96e7030c6b/exuvia_rolldown-0.1.0-cp311-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:21ce51b5827f2028c210856638c5e15595675c38871c9fbd3d22d7b7071f4978", size = 7626113, upload-time = "2026-12-23T13:00:40.365Z" },
+    { url = "https://files.pythonhosted.org/packages/7a/7a/6ea5638f112f24e9ffebaca1d194f6974748e1bed598691eaad6142d0b4b/exuvia_rolldown-0.1.0-cp311-abi3-win_amd64.whl", hash = "sha256:e5ceed176ab8612d101bf0ad0c8fa75112c5e2f2fe033052752180f1c33acd9c", size = 7686719, upload-time = "2026-12-23T13:00:42.035Z" },
+]
 
 [[package]]
 name = "fastapi"

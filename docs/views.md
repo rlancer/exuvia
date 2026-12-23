@@ -244,10 +244,10 @@ the page, and the page answers only for the nodes in `reads`.
 The runtime (`ui/src/views/runtime.tsx`, built to
 `exuvia/static/view-runtime/runtime.js` and served at
 `GET /api/view-runtime/runtime.js`) is bundled with exuvia; nothing is
-fetched from a CDN, so views work where exuvia has no internet. It compiles
-each file in the browser with [Sucrase](https://github.com/alangpierce/sucrase)
-(TypeScript + JSX to CommonJS) the first time it is imported, then renders the
-entry file's `export default` with React 19. A view can import:
+fetched from a CDN, so views work where exuvia has no internet. The server
+compiles each view in Python with [Rolldown](https://rolldown.rs/)
+(`exuvia-rolldown`, TypeScript + JSX to CommonJS, `GET /api/views/{name}/bundle`)
+and the runtime renders the entry file's `export default` with React 19. A view can import:
 
 - its own files by relative path, with or without the extension (`./Chart`,
   `../lib/format.ts`; `./dir` finds `dir/index.tsx`), never outside its folder;

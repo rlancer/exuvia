@@ -9,4 +9,5 @@ tests
 examples
 .pytest_cache
 deploy
+crates
 docs/design

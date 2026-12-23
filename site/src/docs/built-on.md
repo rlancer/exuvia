@@ -44,7 +44,7 @@
 
 ### App previews
 
-[Sucrase](https://github.com/alangpierce/sucrase) turns view code into JavaScript in your browser as you edit. When you publish a standalone app, [Node.js](https://nodejs.org/) runs [esbuild](https://esbuild.github.io/) to bundle the view and the libraries it uses.
+[Rolldown](https://rolldown.rs/) (embedded in Python via `exuvia-rolldown`) compiles view code into JavaScript on the server as you edit. When you publish a standalone app, [Node.js](https://nodejs.org/) runs [esbuild](https://esbuild.github.io/) to bundle the view and the libraries it uses.
 
 ## Servers and storage
 

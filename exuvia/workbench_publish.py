@@ -240,12 +240,13 @@ async def _node_output(snap: _Snapshot, node: dict[str, Any]) -> None:
 
 
 async def _view(snap: _Snapshot, ws: Any, view: dict[str, Any]) -> None:
-    """A view: its files, its packages, the outputs its code reads and the answers to its SQL."""
+    """A view: its files, its compiled bundle, its packages, the outputs its code reads and the answers to its SQL."""
     base = f"/views/{_q(view['name'])}"
     await snap.json(base)
     await snap.json(f"{base}/packages")
     if view.get("parse_error"):
         return
+    await snap.json(f"{base}/bundle")
     sources = {f: ws.project.read_view_file(view["name"], f) for f in view["files"] if not is_asset(f)}
     for f in view["files"]:
         if is_asset(f):

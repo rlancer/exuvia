@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CONSOLE_TEXT_MAX, consoleText } from "./console";
-import { ViewError, compile, createLoader, whereOf } from "./loader";
+import { ViewError, evaluateBundle, whereOf } from "./loader";
 import { CHANNEL, isToHost } from "./protocol";
 import { ViewBridge, type BridgeOptions, type FrameStatus } from "./host";
 import { LOG_BATCH, LOG_MAX, LOG_WAIT_MS, logSender, renderId } from "./viewLog";
@@ -36,20 +36,35 @@ describe("consoleText", () => {
 describe("where an error came from", () => {
   it("reads the innermost frame in a file of the view, as each browser writes it", () => {
     const chrome = "TypeError: x is not a function\n    at Chart (view:///components/Chart.tsx:42:11)\n    at App (view:///App.tsx:7:3)\n    at https://cdn/x.js:1:1";
-    expect(whereOf(chrome, 2)).toEqual({ file: "components/Chart.tsx", line: 40 });
+    expect(whereOf(chrome, undefined, 2)).toEqual({ file: "components/Chart.tsx", line: 40 });
     const firefox = "Chart@view:///components/Chart.tsx:42:11\nApp@view:///App.tsx:7:3\n";
-    expect(whereOf(firefox, 0)).toEqual({ file: "components/Chart.tsx", line: 42 });
-    expect(whereOf("Error: x\n    at view:///App.tsx:3:1", 2)).toEqual({ file: "App.tsx", line: 1 });
+    expect(whereOf(firefox, undefined, 0)).toEqual({ file: "components/Chart.tsx", line: 42 });
+    expect(whereOf("Error: x\n    at view:///App.tsx:3:1", undefined, 2)).toEqual({ file: "App.tsx", line: 1 });
     // A library the view called: the view's line that called it.
-    expect(whereOf("Error\n    at warn (npm:///vega@5/build/vega.js:10:2)\n    at draw (view:///App.tsx:12:5)", 2)).toEqual({ file: "App.tsx", line: 10 });
-    expect(whereOf("Error: x\n    at https://example.com/a.js:3:1", 2)).toBeNull();
+    expect(whereOf("Error\n    at warn (npm:///vega@5/build/vega.js:10:2)\n    at draw (view:///App.tsx:12:5)", undefined, 2)).toEqual({ file: "App.tsx", line: 10 });
+    expect(whereOf("Error: x\n    at https://example.com/a.js:3:1", undefined, 2)).toBeNull();
     expect(whereOf(undefined)).toBeNull();
   });
 
-  it("gives a file that will not compile its line", () => {
-    const source = "export default function App() {\n  return <div>\n    <b>unclosed\n  </div>;\n}\n";
+  it("maps bundled frames through Rolldown's line_map and skips unmapped library frames", () => {
+    const lineMap: Record<string, [string, number]> = {
+      "9": ["App.tsx", 3],
+      "14": ["lib/rate.ts", 7],
+    };
+    // Line 4 in __bundle__.js is an inlined helper/npm line (not in lineMap); line 9 is App.tsx:3.
+    const stack = "Error: boom\n    at helper (view:///__bundle__.js:6:5)\n    at draw (view:///__bundle__.js:11:3)";
+    expect(whereOf(stack, lineMap, 2)).toEqual({ file: "App.tsx", line: 3 });
+    const firefox = "rate@view:///__bundle__.js:14:9\nApp@view:///__bundle__.js:9:3\n";
+    expect(whereOf(firefox, lineMap, 0)).toEqual({ file: "lib/rate.ts", line: 7 });
+  });
+
+  it("surfaces a server-side compile error with its file and line", () => {
     try {
-      compile("App.tsx", source);
+      evaluateBundle({
+        bundle: { ok: false, code: "", css: [], line_map: {}, npm: {}, error: { message: "Unexpected token", file: "App.tsx", line: 4 } },
+        builtins: {},
+        onCss: () => {},
+      });
       expect.unreachable();
     } catch (e) {
       expect(e).toBeInstanceOf(ViewError);
@@ -58,31 +73,42 @@ describe("where an error came from", () => {
     }
   });
 
-  it("gives a file that throws as it loads, or later, the line that threw", () => {
-    const jsx = { jsx: (t: unknown, p: unknown) => ({ t, p }), jsxs: () => null, Fragment: "frag", __esModule: true };
-    const builtins = { "react/jsx-runtime": jsx };
-    const files = {
-      // Types and JSX above the line: what Sucrase takes out must not move it.
-      "App.tsx":
-        'import { rate } from "./lib/rate";\ninterface Row {\n  n: number;\n}\nexport const el = <b>x</b>;\nexport function later(r: Row): number {\n  return rate(r.n);\n}\n',
-      "lib/rate.ts": "export function rate(n: number): number {\n  const o = undefined as unknown as { k: number };\n  return o.k * n;\n}\n",
-      "bad.ts": "const a: number = 1;\n\n\nthrow new Error(`boom ${a}`);\n",
+  it("maps a runtime throw during load or later back through line_map", () => {
+    const lineMap: Record<string, [string, number]> = {
+      "2": ["bad.ts", 4],
     };
-    const require = createLoader({ files, builtins, onCss: () => {} });
     try {
-      require("bad.ts");
+      evaluateBundle({
+        bundle: { ok: true, code: "const a = 1;\nthrow new Error('boom ' + a);\n", css: [], line_map: lineMap, npm: {} },
+        builtins: {},
+        onCss: () => {},
+      });
       expect.unreachable();
     } catch (e) {
       expect((e as ViewError).file).toBe("bad.ts");
       expect((e as ViewError).line).toBe(4);
     }
-    const app = require("App.tsx") as { later: (r: { n: number }) => number };
+
+    const helperMap: Record<string, [string, number]> = {
+      "2": ["lib/rate.ts", 3],
+      "5": ["App.tsx", 7],
+    };
+    const app = evaluateBundle({
+      bundle: {
+        ok: true,
+        code: "function rate(n) {\n  return (void 0).k * n;\n}\nexports.later = function(r) {\n  return rate(r.n);\n};\n",
+        css: [],
+        line_map: helperMap,
+        npm: {},
+      },
+      builtins: {},
+      onCss: () => {},
+    }) as { later: (r: { n: number }) => number };
     try {
       app.later({ n: 2 });
       expect.unreachable();
     } catch (e) {
-      // The innermost frame: the helper that threw, not the file that called it.
-      expect(whereOf((e as Error).stack)).toEqual({ file: "lib/rate.ts", line: 3 });
+      expect(whereOf((e as Error).stack, helperMap)).toEqual({ file: "lib/rate.ts", line: 3 });
     }
   });
 });

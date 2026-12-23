@@ -17,11 +17,10 @@ import { saveQuery, saveUrl, viewExportUrl } from "../download";
 import { SNAPSHOT, snapshotRoot } from "../snapshot";
 import {
   CHANNEL,
-  NO_PACKAGES,
   isToHost,
   type ActionKind,
+  type CompiledBundle,
   type ConsoleMessage,
-  type PackageModules,
   type ErrorPhase,
   type Method,
   type OpenKind,
@@ -204,9 +203,9 @@ export function selectNodesToRun(
   return { nodes: [], emptyReason: anyBusy ? "already_running" : "already_fresh" };
 }
 
-/** A view's files and data from somewhere other than the live view routes (a timeline post, pinned). */
+/** A view's compiled bundle and data from somewhere other than the live view routes (a timeline post, pinned). */
 export interface ViewSource {
-  files: () => Promise<{ name: string; title: string; entry: string; reads: string[]; files: Record<string, string> }>;
+  bundle: () => Promise<{ name: string; title: string; entry: string; reads: string[]; bundle: CompiledBundle }>;
   data: (node: string, part: string | null) => Promise<ViewData>;
   query: (sql: string) => Promise<ArrayBuffer>;
   /** What the view is told when it asks to change its parameters or download: it shows one fixed moment. */
@@ -357,21 +356,28 @@ export class ViewBridge {
     if (msg.type === "ready") {
       this.opts.onStatus({ phase: "loading" });
       try {
-        // The npm modules come with the files: the frame fetches nothing itself.
+        // The pre-compiled Rolldown bundle and Tier-1 npm modules come in one request: the frame fetches nothing itself.
         const source = this.opts.source;
-        const [got, packages] = await Promise.all([
-          source
-            ? source.files()
-            : api.view(this.view.name).then((v) => {
-                const files: Record<string, string> = {};
-                v.sources.forEach((f) => (files[f.path] = f.source));
-                return { name: v.name, title: v.title, entry: v.entry, reads: v.reads, files };
-              }),
-          api.viewPackages(this.view.name, this.view.hash).catch((e: Error): PackageModules => ({ ...NO_PACKAGES, error: e.message })),
-        ]);
+        const got = source
+          ? await source.bundle()
+          : await api.viewBundle(this.view.name, this.view.hash).then((b) => ({
+              name: b.name,
+              title: b.title,
+              entry: b.entry,
+              reads: b.reads,
+              bundle: {
+                ok: b.ok,
+                code: b.code,
+                css: b.css,
+                css_warnings: b.css_warnings,
+                line_map: b.line_map,
+                npm: b.npm,
+                error: b.error,
+              },
+            }));
         this.post({
           type: "load",
-          view: { ...got, docs: this.view.docs ?? [], actions: this.view.actions ?? [], packages },
+          view: { ...got, docs: this.view.docs ?? [], actions: this.view.actions ?? [] },
           params: this.params,
           dark: this.dark,
           refreshing: this.refreshing,

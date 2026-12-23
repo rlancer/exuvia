@@ -202,7 +202,7 @@ def test_a_render_pass_lets_the_browser_read_a_view_and_nothing_else(headers_mod
         # What the page of the view as an app loads to draw it.
         assert client.get("/?app=board", headers=given).text.endswith("<title>workbench</title>")
         assert client.get("/assets/index.js", headers=given).text == "ui()"
-        for path in ("/api/project", "/api/views/board", "/api/views/board/packages", "/api/views/board/data/nums"):
+        for path in ("/api/project", "/api/views/board", "/api/views/board/bundle", "/api/views/board/packages", "/api/views/board/data/nums"):
             assert client.get(path, headers=given).status_code == 200, path
         r = client.post("/api/views/board/query", json={"sql": "select n from nums"}, headers=given)
         assert r.status_code == 200 and r.json()["rows"] == [[1]]
@@ -311,7 +311,7 @@ def test_with_an_api_token_the_browser_gets_a_pass_not_the_token(mode, headers_m
 
         # The view's page and what it reads.
         assert client.get("/?app=board", headers=given).text.endswith("<title>workbench</title>")
-        for path in ("/api/project", "/api/views/board", "/api/views/board/packages", "/api/views/board/data/nums"):
+        for path in ("/api/project", "/api/views/board", "/api/views/board/bundle", "/api/views/board/packages", "/api/views/board/data/nums"):
             assert client.get(path, headers=given).status_code == 200, path
         r = client.post("/api/views/board/query", json={"sql": "select n from nums"}, headers=given)
         assert r.status_code == 200 and r.json()["rows"] == [[1]]

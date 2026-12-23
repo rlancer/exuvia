@@ -480,6 +480,68 @@ class ViewsMixin:
                 continue
         return self.npm.modules(bare_imports(sources))
 
+    def view_bundle(self, name: str) -> dict[str, Any]:
+        """Compile a view (its files and declared npm packages) into a CJS
+        bundle, CSS list and view-only line map for the iframe runtime
+        (exuvia/view_bundle.py). Raises KeyError / ValueError."""
+        from .npm import NpmError
+        from .view_bundle import bundle_view_sources
+
+        self.project.view_dir(name)
+        view = self.graph.views.get(name)
+        if view is None:
+            raise KeyError(name)
+        info = self.view_info(name)
+        files: dict[str, str] = {}
+        code_sources: dict[str, str] = {}
+        for rel in view.files:
+            try:
+                text = self.project.read_view_file(name, rel)
+            except (KeyError, OSError, ValueError):
+                continue
+            files[rel] = text
+            if not is_asset(rel):
+                code_sources[rel] = text
+        try:
+            pkgs = self.npm.modules(bare_imports(code_sources))
+        except NpmError as e:
+            pkgs = {"declared": [], "entries": {}, "modules": {}, "errors": {}, "error": str(e)}
+        bundled = bundle_view_sources(view.entry, files, packages=pkgs, npm=self.npm)
+        return {
+            "name": view.name,
+            "title": view.title,
+            "entry": view.entry,
+            "reads": list(view.reads),
+            "docs": list(view.docs),
+            "actions": list(view.actions),
+            "hash": info["hash"],
+            "has_cdn_errors": bool(pkgs.get("errors") or pkgs.get("error")),
+            **bundled,
+        }
+
+    def check_view_compile(self, name: str) -> dict[str, Any] | None:
+        """Fast offline compile check for ``name`` (returns ``{message, file, line}``
+        on syntax/import error, or ``None`` when valid or incomplete)."""
+        from .npm import NpmError, declared as declared_npm
+        from .view_bundle import check_view_compile
+
+        view = self.graph.views.get(name)
+        if view is None or view.parse_error:
+            return None
+        files: dict[str, str] = {}
+        for rel in view.files:
+            try:
+                files[rel] = self.project.read_view_file(name, rel)
+            except (KeyError, OSError, ValueError):
+                continue
+        if view.entry not in files:
+            return None
+        try:
+            declared = sorted(declared_npm(self.project.root))
+        except NpmError:
+            declared = []
+        return check_view_compile(view.entry, files, declared=declared)
+
     def write_view_manifest(self, name: str, manifest: dict[str, Any]) -> dict[str, Any]:
         """Create or replace a view's manifest (creates the view)."""
         with self.editing():

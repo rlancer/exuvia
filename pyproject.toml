@@ -32,6 +32,7 @@ dependencies = [
     # botocore holds below 3.
     "tzdata>=2024.1",
     "websockets>=13",  # drives a headless Chrome over CDP for pictures in emails (exuvia/render.py); uvicorn[standard] has it too
+    "exuvia-rolldown>=0.1.0",  # in-process Rolldown bundler for views (exuvia/view_bundle.py)
 ]
 
 [project.optional-dependencies]
@@ -82,8 +83,8 @@ artifacts = ["exuvia/static/**"]
 
 [tool.hatch.build.targets.sdist]
 artifacts = ["exuvia/static/**"]
-# The website and internal design notes are not part of the package.
-exclude = ["/site", "/docs/design"]
+# The website, internal design notes and companion Rust crates are not part of the package.
+exclude = ["/site", "/docs/design", "/crates"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
