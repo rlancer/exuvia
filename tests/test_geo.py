@@ -483,10 +483,12 @@ def test_living_planet_skips_external_thumbnail_in_workbench_sandbox():
     css_src = (view_dir / "styles.css").read_text(encoding="utf-8")
 
     # Standalone app still loads the YouTube poster; embedded workbench iframe skips it.
-    assert "i.ytimg.com" in app_src
     assert "const embedded = window.parent !== window;" in app_src
     assert "useState(!embedded)" in app_src
-    assert "{poster && <img " in app_src
+    assert any(
+        line.strip().startswith("{poster && <img ") and "maxresdefault.jpg" in line
+        for line in app_src.splitlines()
+    )
     assert ".planet .film.film-link" in css_src
 
     # The updated view compiles cleanly through the server's view bundler.

@@ -132,9 +132,11 @@ jobs:
         run: |
           week=$(date -u +%G-W%V)
           prefix="demo-runs-${RUNNER_OS}-${week}"
-          echo "key=${prefix}-${INPUT_HASH}" >> "$GITHUB_OUTPUT"
-          echo "exact_prefix=${prefix}-${INPUT_HASH}-" >> "$GITHUB_OUTPUT"
-          echo "week_prefix=${prefix}-" >> "$GITHUB_OUTPUT"
+          {
+            echo "key=${prefix}-${INPUT_HASH}"
+            echo "exact_prefix=${prefix}-${INPUT_HASH}-"
+            echo "week_prefix=${prefix}-"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Cache demo pipeline outputs
         if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
@@ -185,7 +187,7 @@ jobs:
               cp -r "$DEMO_STATE/$project/.exuvia" "$RUNNER_TEMP/$project/.exuvia"
             fi
             run_example "$project" "$@"
-            rm -rf "$DEMO_STATE/$project"
+            rm -rf "${DEMO_STATE:?}/${project:?}"
             mkdir -p "$DEMO_STATE/$project"
             cp -r "$RUNNER_TEMP/$project/.exuvia" "$DEMO_STATE/$project/.exuvia"
             uv run --locked --no-dev python scripts/publish_demo.py \
