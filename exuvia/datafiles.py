@@ -29,6 +29,13 @@ ROWS_MAX = 100_000  # rows the summary is made from
 COLUMNS_MAX = 60
 VALUES_MAX = 20  # a column with more distinct values is given as its range
 TEXT_MAX = 200
+# In every answer: a model that has seen a file's values writes for exactly
+# those (`status <> 'cancelled'`), where one that has not lowercases first.
+NEXT_FILE = (
+    "This is the file as it is now; the next one may differ. In the node: remove duplicate rows first, from the rows as "
+    "they are in the file; in a condition, compare text trimmed and lowercased (lower(trim(col)) = ...), but return the "
+    "values as the file has them; cast dates and numbers yourself; and say what happens to nulls (`<>` drops them)."
+)
 
 
 def _readable(rel: str) -> bool:
@@ -122,6 +129,7 @@ def look(root: Path, rel: str) -> dict[str, Any]:
         check = [note for c in described for note in _spellings(c["name"], [v["value"] for v in c.get("values", [])])]
         if check:
             out["check"] = check
+        out["for_the_node"] = NEXT_FILE
         out["columns"] = described
         if len(columns) > COLUMNS_MAX:
             out["more_columns"] = [name for name, _ in columns[COLUMNS_MAX:]]
@@ -149,13 +157,18 @@ def _spellings(column: str, values: list[Any]) -> list[str]:
     out = []
     for g in groups.values():
         if len(g) > 1:
-            names = ", ".join("'" + v.replace("'", "''") + "'" for v in g)
-            lowered = len({v.strip().casefold() for v in g}) > 1
+            names = ", ".join(map(_text, g))
+            forms = sorted({v.strip().lower() for v in g})
             out.append(
-                f"{column}: {names} look like one value written {len(g)} ways. Filter with {_name(column)} in ({names})"
-                + ("; they still differ after lower()" if lowered else "")
+                f"{column}: {names} look like one value written {len(g)} ways. "
+                f"Compare lower(trim({_name(column)})) in ({', '.join(map(_text, forms))})"
+                + ("; lower() alone leaves them different" if len(forms) > 1 else "")
             )
     return out
+
+
+def _text(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
 
 
 def _name(column: str) -> str:

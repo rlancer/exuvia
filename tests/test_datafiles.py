@@ -48,9 +48,11 @@ def test_it_points_out_one_word_spelled_differently(root):
     out = datafiles.look(root, "data/s.csv")
     assert list(out).index("check") < list(out).index("columns")
     cancelled, paid = sorted(out["check"])
-    assert """Filter with "s" in ('CANCELED', 'cancelled'); they still differ after lower()""" in cancelled
-    assert """"s" in ('Paid', 'paid')""" in paid and "lower()" not in paid
-    assert "check" not in datafiles.look(root, "data/orders.csv")
+    assert """lower(trim("s")) in ('canceled', 'cancelled'); lower() alone leaves them different""" in cancelled
+    assert """lower(trim("s")) in ('paid')""" in paid and "leaves them" not in paid
+    clean = datafiles.look(root, "data/orders.csv")
+    assert "check" not in clean and "the next one may differ" in clean["for_the_node"]
+    assert "return the values as the file has them" in clean["for_the_node"]
 
 
 def test_a_column_of_many_values_is_a_range(root):
