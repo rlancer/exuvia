@@ -1,9 +1,9 @@
 ---
-// The home page's centre: one server as a company's apps pile up on it, and the
-// same server with the same apps on a hub. Each plays its five scenes by itself
-// once it is on the screen (src/lib/servers.ts), and lets go when the reader
-// takes over: a scene can be picked, an app can be added to the first server
-// and opened on the second.
+// The compare page's two servers: one server as a company's apps pile up on it,
+// and the same server with the same apps on a hub. Each plays its five scenes
+// by itself once it is on the screen (src/lib/servers.ts), and lets go when
+// the reader takes over: a scene can be picked, an app can be added to the
+// first server and opened on the second.
 //
 // Memory is drawn to scale, a dot for every 16 MB, and the numbers are measured
 // (tools/firm.py writes firm.json). The company, its orders, its people and
@@ -23,11 +23,11 @@ const slowest = Math.max(...apps.map((a) => a.open_s));
 const before = [
   {
     title: "It loads everything",
-    body: `Opening the app reads all ${million} orders from the database, to draw ${first.rows} bars. That took ${Math.round(service.read_s)} seconds.`,
+    body: `Opening the app reads all ${million} orders from the database to draw ${first.rows} bars. That took ${Math.round(service.read_s)} seconds.`,
   },
   {
     title: "So it keeps a copy",
-    body: `Now the data is loaded once and held in memory, all ${gb(service.table_mb)} GB of it. The next app needs the same table, and holds its own.`,
+    body: `Now the data is loaded once and held in memory, all ${gb(service.table_mb)} GB of it. The next app needs the same table and holds its own copy.`,
   },
   {
     title: "Each one is a service",
@@ -35,7 +35,7 @@ const before = [
   },
   {
     title: "Somebody new joins",
-    body: "Who may open what was written into each app, in its own way. One new colleague is a change to every one of them.",
+    body: "Access rules were written into each app in its own way. Adding one new colleague means updating every one of them.",
   },
   {
     title: "Where is the code?",
@@ -45,7 +45,7 @@ const before = [
 const after = [
   {
     title: "It opens with its answer",
-    body: `The data was read ahead of time, on a schedule. An app asks for what it shows in SQL and gets ${first.rows} rows, or ${most}, not ${million}.`,
+    body: `The data was prepared ahead of time on a schedule. An app queries only what it displays in SQL and gets ${first.rows} rows, or ${most}, not ${million}.`,
     link: ["How views get data", "/docs/views/"],
   },
   {
@@ -55,17 +55,17 @@ const after = [
   },
   {
     title: "One service runs them all",
-    body: "An app has no Docker image, no build step and no backend. The code that prepares its data runs in its own process, then exits.",
+    body: "An app has no Docker image, no build config and no backend. The code that prepares its data runs in its own process, then exits.",
     link: ["How a run works", "/docs/execution-model/"],
   },
   {
     title: "Shared like a document",
-    body: "People sign in with the account they have at work. Add someone to a group and they can open all of its apps.",
+    body: "People sign in with the account they already use at work. Add someone to a group and they can open all of its apps.",
     link: ["Sharing and groups", "/docs/hub/#sharing-projects"],
   },
   {
     title: "Every save is kept",
-    body: "With who made it, what changed and a way back. Nobody has to learn git, and the hub can copy it all to a git repository of yours.",
+    body: "Each save records who made it, what changed and how to restore it. Nobody has to learn git, and the hub can mirror everything to a git repository of yours.",
     link: ["History and git", "/docs/execution-model/#the-history-in-git-exuvia-mirror-for-code-backups"],
   },
 ];
@@ -88,151 +88,155 @@ const shape = (answer: number[]) => {
 const grid = (lit: number, columns: number) => `--full:${Math.floor(lit / columns)};--rest:${lit % columns}`;
 ---
 
-<section class="wrap before" id="before">
-  <header>
-    <h2>The first app was easy</h2>
-    <p>
-      An analyst builds something useful, and soon every team wants one. This is one server with {SERVER_GB} GB of memory
-      as their apps move in. The company is made up. The memory and the times were measured.
-    </p>
-    <p class="origin">exuvia comes from someone who has worked across finance and tech, and has lived this.</p>
-  </header>
+<section class="before" id="before">
+  <div class="wrap">
+    <header>
+      <h2>The first app was easy</h2>
+      <p>
+        An analyst builds something useful, and soon every team wants one. This is one server with {SERVER_GB} GB of memory
+        as their apps move in. The company is fictional; the memory use and load times were measured.
+      </p>
+      <p class="origin">exuvia comes from someone who has worked across finance and tech, and has lived this.</p>
+    </header>
 
-  <div class="scene" data-servers="before" data-facts={JSON.stringify({ doors, homes })}>
-    <div class="server" role="group" aria-label={`A server with ${SERVER_GB} GB of memory and an app in every part of it`}>
-      <div class="bar">
-        <strong class="mono">A service per app</strong>
-        <span class="gauge"><span data-memory>Memory: {gb(service.table_mb * FIT)} of {SERVER_GB} GB</span><i style={`--part:${(service.table_mb * FIT) / 1024 / SERVER_GB}`} data-gauge></i></span>
-        <span class="tools">
-          <button type="button" data-pause hidden>Pause</button>
-          <button type="button" class="act" data-add hidden>Add an app</button>
-        </span>
+    <div class="scene" data-servers="before" data-facts={JSON.stringify({ doors, homes })}>
+      <div class="server" role="group" aria-label={`A server with ${SERVER_GB} GB of memory and an app in every part of it`}>
+        <div class="bar">
+          <strong class="mono">A service per app</strong>
+          <span class="gauge"><span data-memory>Memory: {gb(service.table_mb * FIT)} of {SERVER_GB} GB</span><i style={`--part:${(service.table_mb * FIT) / 1024 / SERVER_GB}`} data-gauge></i></span>
+          <span class="tools">
+            <button type="button" data-pause hidden>Pause</button>
+            <button type="button" class="act" data-add hidden>Add an app</button>
+          </span>
+        </div>
+        <ul class="boxes" aria-hidden="true">
+          {
+            Array.from({ length: FIT }, (_, i) => (
+              <li data-box data-on>
+                <b data-name>{apps[i].name}</b>
+                <span class="dots" style={`--columns:${COLUMNS};--rows:${rows};${grid(each, COLUMNS)}`} data-dots></span>
+                <small data-foot>holds {gb(service.table_mb)} GB</small>
+              </li>
+            ))
+          }
+          <li class="room" data-room>
+            <b data-name>What is left</b>
+            <span class="dots" style={`--columns:${COLUMNS};--rows:${rows};${grid(room, COLUMNS)}`}></span>
+            <small data-foot>{gb(SERVER_GB * 1024 - service.table_mb * FIT)} GB, not enough</small>
+          </li>
+        </ul>
+        <div class="outside" aria-hidden="true">
+          <span>Doesn’t fit</span>
+          <ul data-outside><li>{apps[FIT].name}</li></ul>
+        </div>
+        <p class="log" data-log>{FIT} apps, and {FIT} copies of the same orders. There is no room for {apps[FIT].name}.</p>
+        <p class="sr-only" role="status" data-said></p>
       </div>
-      <ul class="boxes" aria-hidden="true">
+      <ol class="beats">
         {
-          Array.from({ length: FIT }, (_, i) => (
-            <li data-box data-on>
-              <b data-name>{apps[i].name}</b>
-              <span class="dots" style={`--columns:${COLUMNS};--rows:${rows};${grid(each, COLUMNS)}`} data-dots></span>
-              <small data-foot>holds {gb(service.table_mb)} GB</small>
+          before.map(({ title, body }) => (
+            <li data-beat>
+              <h3><button type="button" aria-pressed="false">{title}</button></h3>
+              <p>{body}</p>
             </li>
           ))
         }
-        <li class="room" data-room>
-          <b data-name>What is left</b>
-          <span class="dots" style={`--columns:${COLUMNS};--rows:${rows};${grid(room, COLUMNS)}`}></span>
-          <small data-foot>{gb(SERVER_GB * 1024 - service.table_mb * FIT)} GB, not enough</small>
-        </li>
-      </ul>
-      <div class="outside" aria-hidden="true">
-        <span>Doesn’t fit</span>
-        <ul data-outside><li>{apps[FIT].name}</li></ul>
-      </div>
-      <p class="log" data-log>{FIT} apps, and {FIT} copies of the same orders. There is no room for {apps[FIT].name}.</p>
-      <p class="sr-only" role="status" data-said></p>
+      </ol>
     </div>
-    <ol class="beats">
-      {
-        before.map(({ title, body }) => (
-          <li data-beat>
-            <h3><button type="button" aria-pressed="false">{title}</button></h3>
-            <p>{body}</p>
-          </li>
-        ))
-      }
-    </ol>
   </div>
 </section>
 
-<section class="wrap after" id="hub">
-  <header>
-    <h2>The same {apps.length} apps on one hub</h2>
-    <p>
-      exuvia gets the data ready ahead of time, keeps it on disk and serves every app itself. This is the same server,
-      with the same orders and the same questions.
-    </p>
-  </header>
+<section class="after" id="hub">
+  <div class="wrap">
+    <header>
+      <h2>The same {apps.length} apps on one hub</h2>
+      <p>
+        exuvia prepares the data ahead of time, keeps it on disk and serves every app from one process. This is the same
+        server, with the same orders and the same questions.
+      </p>
+    </header>
 
-  <div class="scene" data-servers="after" data-facts={JSON.stringify({ savers })}>
-    <div class="server lit" role="group" aria-label={`The same server, with ${apps.length} apps on one hub`}>
-      <div class="bar">
-        <strong class="mono">One hub</strong>
-        <span class="gauge"><span data-memory>Memory: {gb(Math.max(...hub.held_mb))} of {SERVER_GB} GB</span><i style={`--part:${Math.max(...hub.held_mb) / 1024 / SERVER_GB}`} data-gauge></i></span>
-        <span class="tools"><button type="button" data-pause hidden>Pause</button></span>
+    <div class="scene" data-servers="after" data-facts={JSON.stringify({ savers })}>
+      <div class="server lit" role="group" aria-label={`The same server, with ${apps.length} apps on one hub`}>
+        <div class="bar">
+          <strong class="mono">One hub</strong>
+          <span class="gauge"><span data-memory>Memory: {gb(Math.max(...hub.held_mb))} of {SERVER_GB} GB</span><i style={`--part:${Math.max(...hub.held_mb) / 1024 / SERVER_GB}`} data-gauge></i></span>
+          <span class="tools"><button type="button" data-pause hidden>Pause</button></span>
+        </div>
+        <ul class="tiles">
+          {
+            apps.map((app) => (
+              <li>
+                <button type="button" data-tile data-on aria-label={`Open ${app.name}`}>
+                  <b>{app.name}</b>
+                  <span class="chart" aria-hidden="true">{shape(app.answer).map((h) => <i style={`height:${h}%`} />)}</span>
+                  <small data-foot>{app.rows} rows, {app.open_s.toFixed(2)} s</small>
+                </button>
+              </li>
+            ))
+          }
+        </ul>
+        <div class="memory" aria-hidden="true">
+          <span class="dots wide" style={`--lit:${used}`} data-used>
+            {Array.from({ length: used }, () => <i />)}
+          </span>
+          <span class="free"><b>Memory</b><span data-free>{gb(SERVER_GB * 1024 - Math.max(...hub.held_mb))} GB free</span></span>
+        </div>
+        <div class="disk" aria-hidden="true">
+          <span><b>Disk</b> or your bucket</span>
+          <ul>{apps.map(() => <li />)}</ul>
+          <span class="files">{apps.length} Parquet tables, one for each app</span>
+        </div>
+        <p class="log" data-log>All {apps.length} apps have been opened. The hub never held more than {gb(hub.peak_mb)} GB.</p>
+        <p class="sr-only" role="status" data-said></p>
       </div>
-      <ul class="tiles">
+      <ol class="beats">
         {
-          apps.map((app) => (
-            <li>
-              <button type="button" data-tile data-on aria-label={`Open ${app.name}`}>
-                <b>{app.name}</b>
-                <span class="chart" aria-hidden="true">{shape(app.answer).map((h) => <i style={`height:${h}%`} />)}</span>
-                <small data-foot>{app.rows} rows, {app.open_s.toFixed(2)} s</small>
-              </button>
+          after.map(({ title, body, link: [name, path] }) => (
+            <li data-beat>
+              <h3><button type="button" aria-pressed="false">{title}</button></h3>
+              <p>{body}</p>
+              <a href={url(path)}>{name}</a>
             </li>
           ))
         }
-      </ul>
-      <div class="memory" aria-hidden="true">
-        <span class="dots wide" style={`--lit:${used}`} data-used>
-          {Array.from({ length: used }, () => <i />)}
-        </span>
-        <span class="free"><b>Memory</b><span data-free>{gb(SERVER_GB * 1024 - Math.max(...hub.held_mb))} GB free</span></span>
-      </div>
-      <div class="disk" aria-hidden="true">
-        <span><b>Disk</b> or your bucket</span>
-        <ul>{apps.map(() => <li />)}</ul>
-        <span class="files">{apps.length} Parquet tables, one for each app</span>
-      </div>
-      <p class="log" data-log>All {apps.length} apps have been opened. The hub never held more than {gb(hub.peak_mb)} GB.</p>
-      <p class="sr-only" role="status" data-said></p>
+      </ol>
     </div>
-    <ol class="beats">
-      {
-        after.map(({ title, body, link: [name, path] }) => (
-          <li data-beat>
-            <h3><button type="button" aria-pressed="false">{title}</button></h3>
-            <p>{body}</p>
-            <a href={url(path)}>{name}</a>
-          </li>
-        ))
-      }
-    </ol>
-  </div>
 
-  <div class="next">
-    <div>
-      <h3>Move one app and see</h3>
-      <p>The code that loads its data becomes a node, its page becomes a view, and its Dockerfile goes.</p>
+    <div class="next">
+      <div>
+        <h3>Move one app and see</h3>
+        <p>The code that loads its data becomes a node, its page becomes a view, and its Dockerfile disappears.</p>
+      </div>
+      <div class="actions">
+        <a class="btn btn-primary" href={url("/docs/deploying/")}>Set up a hub</a>
+        <a class="btn btn-quiet" href={url("/product/teams/#move")}>What moves where →</a>
+      </div>
     </div>
-    <div class="actions">
-      <a class="btn btn-primary" href={url("/docs/deploying/")}>Set up a hub</a>
-      <a class="btn btn-quiet" href={url("/product/teams/#move")}>What moves where →</a>
-    </div>
-  </div>
 
-  <details class="how">
-    <summary>How this was measured</summary>
-    <p>
-      One table of {firm.rows.toLocaleString("en-US")} made-up orders with nine columns, on one machine with {firm.machine.split(",")[0]}.
-      A dot is {DOT_MB} MB.
-    </p>
-    <p>
-      The first server: one FastAPI app that reads the table from a Postgres on the same machine with pandas and keeps it.
-      Reading took {service.read_s} seconds, played here about five times as fast, and up to {gb(service.peak_mb)} GB of
-      memory on the way, more than this whole server has, which is not drawn. Drawn is the least a copy can take: the table alone, {gb(service.table_mb)} GB as pandas counts it.
-      The process that kept it went on holding {gb(service.held_mb)} GB. One app was measured; the others keep the same
-      table, so they are drawn the same.
-    </p>
-    <p>
-      The second: <code>exuvia hub</code> with {apps.length} projects, each with its own copy of the table as Parquet and one
-      SQL question about it. Opening each app once, one after another, took at most {slowest.toFixed(2)} seconds for its
-      answer, and every process of the hub together held {gb(hub.peak_mb)} GB at its peak. The scheduled runs that read the
-      data had finished before that; they need memory of their own while they last. Neither time counts the
-      browser drawing the page.
-    </p>
-    <p><a href={`${GITHUB}/blob/main/site/tools/firm.py`} rel="noopener">The script, to run it yourself →</a></p>
-  </details>
+    <details class="how">
+      <summary>How this was measured</summary>
+      <p>
+        One table of {firm.rows.toLocaleString("en-US")} made-up orders with nine columns, on one machine with {firm.machine.split(",")[0]}.
+        A dot is {DOT_MB} MB.
+      </p>
+      <p>
+        The first server: one FastAPI app that reads the table from Postgres on the same machine with pandas and keeps it.
+        Reading took {service.read_s} seconds, played here about five times as fast, and up to {gb(service.peak_mb)} GB of
+        memory on the way, more than this whole server has, which is not drawn. Drawn is the least a copy can take: the table alone, {gb(service.table_mb)} GB as pandas counts it.
+        The process that kept it went on holding {gb(service.held_mb)} GB. One app was measured; the others keep the same
+        table, so they are drawn the same.
+      </p>
+      <p>
+        The second: <code>exuvia hub</code> with {apps.length} projects, each with its own copy of the table as Parquet and one
+        SQL question about it. Opening each app once, one after another, took at most {slowest.toFixed(2)} seconds for its
+        answer, and every process of the hub together held {gb(hub.peak_mb)} GB at its peak. The scheduled runs that read the
+        data had finished before that; they need memory of their own while they last. Neither time counts the
+        browser drawing the page.
+      </p>
+      <p><a href={`${GITHUB}/blob/main/site/tools/firm.py`} rel="noopener">Run the benchmark script yourself →</a></p>
+    </details>
+  </div>
 </section>
 
 <script>
@@ -241,11 +245,11 @@ const grid = (lit: number, columns: number) => `--full:${Math.floor(lit / column
 </script>
 
 <style>
-  .before { padding-top: clamp(5rem, 10vw, 9rem); }
-  .after { padding-block: clamp(5rem, 10vw, 9rem) clamp(4rem, 8vw, 7rem); }
+  .before { padding: clamp(4rem, 8vw, 6.5rem) 0; border-top: var(--border); }
+  .after { padding: clamp(3rem, 6vw, 5rem) 0 clamp(4rem, 8vw, 6.5rem); }
   header { max-width: 50rem; }
-  h2 { font-size: var(--step-4); }
-  header p { max-width: 44rem; margin-top: 1.3rem; color: var(--soft); font-size: var(--step-1); line-height: 1.42; }
+  h2 { font-size: var(--step-3); }
+  header p { max-width: 44rem; margin-top: 1.1rem; color: var(--soft); font-size: var(--step-1); line-height: 1.42; }
   header .origin { margin-top: 0.9rem; color: var(--text); font-weight: 600; }
 
   /* ---- a server ------------------------------------------------------------- */

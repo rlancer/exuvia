@@ -62,17 +62,17 @@ const notes = [
   {
     id: "d",
     title: "SQL over what it reads",
-    body: "<code>useQuery</code> runs DuckDB SQL over the nodes the view reads. When a run replaces one of those outputs, the hooks reload by themselves. A view never starts a run.",
+    body: "<code>useQuery</code> runs DuckDB SQL over the nodes the view reads. When a run replaces one of those outputs, the hooks reload automatically. Opening a view only queries stored outputs unless a node is marked live.",
   },
   {
     id: "e",
     title: "Components, state and CSS as usual",
-    body: "Split the view into files, keep state in React, style it with a stylesheet. React, Vega-Lite and Arrow ship with exuvia, and the files compile in the browser, so there is no build step and no install.",
+    body: "Split the view into files, keep state in React and style it with CSS. React, Vega-Lite and Arrow ship with exuvia, and the server compiles your files on the fly with Rolldown — no build config and no npm install.",
   },
   {
     id: "f",
     title: "Sandboxed by default",
-    body: "A view runs in a frame with no network, no cookies and no API token. Its only way to data is asking the page, which answers for the nodes in <code>reads</code>.",
+    body: "A view runs in a sandboxed frame with no network, no cookies and no API token. Its only way to reach data is through the host page, which answers only for the nodes in <code>reads</code>.",
   },
 ];
 ---
@@ -80,7 +80,7 @@ const notes = [
 <Anatomy
   id="views"
   title="Ship React data apps with no backend to write"
-  lede="Python and SQL nodes compute and store the data. A <b>view</b> is the app you put on top: TypeScript, React and CSS in files of their own, compiled in the browser, sandboxed, and served standalone at its own hostname. This is the app in the screenshot above."
+  lede="Python and SQL nodes compute and store the data. A <b>view</b> is the app you put on top: TypeScript, React and CSS in files of their own, compiled on the fly by the server, sandboxed, and served standalone at its own hostname. This is the app in the screenshot above."
   files={[
     { name: "views/vol_board/view.json", ref: "a", html: manifest },
     { name: "views/vol_board/App.tsx (shortened)", html: app },

@@ -24,7 +24,7 @@ const moves = [
   ["The code that loads its data", "A node: a Python function or a SQL file. It runs on a schedule, and its output is kept as Parquet."],
   ["The cache", "Nothing to keep. The output is on disk or in your bucket, and a view asks for the rows it shows."],
   ["The pages", "A view, written in React. Give your coding agent the old code and have it write the view over MCP."],
-  ["The Dockerfile", "Nothing. The hub is the one service, and a view can have an address of its own on it."],
+  ["The Dockerfile", "Gone. The hub is the only service to run, and each view can have its own hostname."],
   ["The login and the list of users", "The Share dialog: people and groups who can view or edit, and links that expire."],
   ["The passwords it needs", "Secrets of the project, or of its group when several apps use the same ones."],
   ["The repository", "The project’s history: every save with its author, a diff and a way back. The hub can copy it to git."],
@@ -33,7 +33,7 @@ const moves = [
 const run = [
   ["Sign-in you already have", "Okta, Entra, Google, Keycloak or Auth0 over OIDC, or the headers of the SSO proxy in front of the hub.", "/docs/deploying/#schedules-auth-and-settings"],
   ["Compose, Swarm or Kubernetes", "One service with a volume and a health check. CI brings each of the three up and tests it.", "/docs/deploying/"],
-  ["Untrusted code, elsewhere", "Local nodes run as the hub’s operating system user. Point the hub at an executor to run them in containers away from it.", "/docs/execution-model/"],
+  ["Untrusted code, elsewhere", "Local nodes run as the hub’s OS user. Point the hub at a remote executor to run them in isolated containers.", "/docs/execution-model/"],
   ["Backed up to git", "The hub mirrors every project’s code to a repository of yours, a few minutes after it changes.", "/docs/execution-model/#the-history-in-git-exuvia-mirror-for-code-backups"],
 ];
 ---
@@ -67,7 +67,7 @@ const run = [
     <h2>Move an app you already run</h2>
     <p>
       Most internal data apps are the same few parts: something that loads data, a cache, some pages, a Dockerfile and
-      a list of who may come in. On a hub most of them go away.
+      an access list. On a hub, most of them disappear.
     </p>
     <Compare label="Where each part of an app goes on a hub" columns={["On a hub"]} rows={moves} />
     <p>

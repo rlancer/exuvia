@@ -46,7 +46,7 @@ const points = [
   },
   {
     title: "Your bucket, or local disk",
-    body: "Point <code>EXUVIA_ARTIFACT_STORE</code> at S3, R2 or MinIO under a prefix of its own. Nothing else in the bucket is touched.",
+    body: "Point <code>EXUVIA_ARTIFACT_STORE</code> at S3, R2, GCS or MinIO under a prefix of its own. Nothing else in the bucket is touched.",
   },
   {
     title: "Histories that grow daily",
@@ -58,7 +58,7 @@ const points = [
   },
   {
     title: "Compacted as it grows",
-    body: "Daily partitions automatically compact by year once file counts grow, without changing outputs or marking downstream stale.",
+    body: "Daily partitions automatically compact by year once file counts grow, without changing outputs or marking downstream nodes stale.",
   },
   {
     title: "SQL over all of it",

@@ -1,4 +1,4 @@
-// Plays the home page's two servers (src/components/Servers.astro).
+// Plays the compare page's two servers (src/components/Servers.astro).
 //
 // Each has five scenes. Where a server is, is a scene and how far through it is
 // (0 to 1), and `before` and `after` draw it for any such place, so a scene can

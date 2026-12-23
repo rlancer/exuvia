@@ -1,4 +1,4 @@
-"""The numbers behind the home page's two servers (src/components/Servers.astro).
+"""The numbers behind the compare page's two servers (src/components/Servers.astro).
 
     uv run --with "psycopg[binary]" --with sqlalchemy python site/tools/firm.py
 
