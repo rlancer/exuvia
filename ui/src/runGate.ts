@@ -5,6 +5,8 @@
  * for the person to confirm it first (Access.tsx `RunConfirm`).
  */
 
+import { NeedsServer } from "./snapshot";
+
 /** The person declined: nothing was started, and there is nothing to report. */
 export class RunDeclined extends Error {
   constructor() {
@@ -25,5 +27,5 @@ export async function runAllowed(): Promise<void> {
   if (gate && !(await gate())) throw new RunDeclined();
 }
 
-/** Whether `e` is only the person declining a run (not an error to show). */
-export const declined = (e: unknown): boolean => e instanceof RunDeclined;
+/** Whether `e` needs no error shown: the person declined a run, or has been told that a demo cannot do it (snapshot.ts). */
+export const declined = (e: unknown): boolean => e instanceof RunDeclined || e instanceof NeedsServer;

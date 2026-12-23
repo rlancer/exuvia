@@ -1,6 +1,7 @@
 import type { Params } from "./views/protocol";
 import type { ProjectParam } from "./api";
 import { APP_HOST, type AppHost } from "./appHost";
+import { SNAPSHOT, snapshotRoot } from "./snapshot";
 
 /**
  * App mode: one view full screen, without the workbench around it, at
@@ -50,9 +51,11 @@ export function appSearch(view: string, params: Params = {}, host: AppHost | nul
 
 /**
  * Where this project's workbench lives: `/p/<project>/` on a hub, `/` on its
- * own server, and the hub's own address from an app's host.
+ * own server, the hub's own address from an app's host, and a published
+ * workbench's own folder.
  */
 export function projectRoot(project: string | null, host: AppHost | null = APP_HOST): string {
+  if (SNAPSHOT) return snapshotRoot();
   if (!project) return "/";
   const root = `/p/${encodeURIComponent(project)}/`;
   return host?.project === project ? host.hub + root : root;

@@ -22,6 +22,7 @@ const player = item.video && (await videoPlayer(item.video, "(max-width: 800px) 
     {item.live && <Facts facts={item.live.facts} />}
     <div class="actions">
       <a class="btn btn-primary" href={url(item.liveUrl)}>Open live app →</a>
+      {item.live && <a class="btn btn-quiet" href={url(`${item.liveUrl}workbench/`)}>Look inside the project</a>}
       {item.repoPath && <a class="btn btn-quiet" href={`${GITHUB}/tree/main/${item.repoPath}`}>View source</a>}
       {item.live && <a class="btn btn-quiet" href="#deploy">Deploy your own</a>}
     </div>

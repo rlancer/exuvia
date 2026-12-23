@@ -23,6 +23,7 @@ import { codeGroup, DownloadMenu, viewOutputGroups } from "./Export";
 import { IconCopy, IconExpand, IconMoon, IconPlay, IconRerun, IconShare, IconSliders, IconSun } from "./icons";
 import { appUpdateMode, pollIntervalMs } from "./appRefresh";
 import { useColorMode } from "./theme/colorMode";
+import { openEvents } from "./snapshot";
 import { failed, Toasts } from "./toast";
 import { StateDot, statusOf, statusText } from "./ui/state";
 import { useCopy } from "./ui/useCopy";
@@ -126,7 +127,7 @@ export default function AppView(props: { view: string }) {
       slept.current = false;
       setTick((t) => t + 1);
     }
-    const es = new EventSource(apiUrl("/api/events"));
+    const es = openEvents(apiUrl("/api/events"));
     let pending: number | null = null;
     es.onopen = () => setConn(true);
     es.onerror = () => setConn(false);
