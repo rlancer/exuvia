@@ -473,7 +473,8 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
                 raise HTTPException(400, "retract must be a JSON list of key objects")
             retract_keys = parsed_retract
         limit = max_bytes()
-        fd, tmp = tempfile.mkstemp(dir=ws.project.state_dir, prefix="push-stage-", suffix=f".{fmt}")
+        tmp_suffix = ".parquet" if fmt == "parquet" else ".json"
+        fd, tmp = tempfile.mkstemp(dir=ws.project.state_dir, prefix="push-stage-", suffix=tmp_suffix)
         try:
             size = 0
             with os.fdopen(fd, "wb") as f:

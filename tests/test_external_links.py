@@ -208,3 +208,54 @@ def test_external_citations_policy_verification_and_app_readers(tmp_path: Path, 
         assert r.json()["allowed"] is True
     finally:
         client.__exit__(None, None, None)
+
+
+def test_write_view_schema_matches_view_actions_and_roundtrips_open_external(tmp_path):
+    """#755: MCP write_view advertises every action in VIEW_ACTIONS (including openExternal)
+    and accepts a manifest declaring openExternal."""
+    from exuvia.agent import TOOLS
+    from exuvia.project import VIEW_ACTIONS
+    from exuvia.server import create_app
+
+    write_view_tool = next(t for t in TOOLS if t["name"] == "write_view")
+    enum = write_view_tool["input_schema"]["properties"]["actions"]["items"]["enum"]
+    assert enum == list(VIEW_ACTIONS)
+    assert "openExternal" in enum
+
+    (tmp_path / "nodes").mkdir()
+    (tmp_path / "nodes" / "articles.py").write_text(
+        "import exuvia\n\n@exuvia.node()\ndef articles():\n    return [{'url': 'https://example.org/1'}]\n",
+        encoding="utf-8",
+    )
+    app = create_app(tmp_path)
+    with TestClient(app) as client:
+        res = client.post(
+            "/api/tools/write_view",
+            json={"name": "citations", "title": "Citations", "reads": ["articles"], "actions": ["openExternal"]},
+        )
+        assert res.status_code == 200, res.text
+        body = res.json()
+        assert body["ok"] is True, body
+        view = client.get("/api/views/citations").json()
+        assert view["actions"] == ["openExternal"]
+
+
+def test_node_and_view_guides_cover_source_files_and_external_citations():
+    """#756: Node and view guides point agents to attach_file, DocumentViewer,
+    original downloads, and approved external citations."""
+    from exuvia import guide
+    from exuvia.agent import TOOLS
+
+    nodes_guide = guide.topic_text("nodes", TOOLS)
+    assert "exuvia.attach_file" in nodes_guide
+    assert "ref.id" in nodes_guide
+    assert "docs/push-nodes.md#uploading-versioned-source-files" in nodes_guide
+
+    views_guide = guide.topic_text("views", TOOLS)
+    assert "<DocumentViewer" in views_guide
+    assert "fileDownload" in views_guide
+    assert "ExternalLink" in views_guide
+    assert "openExternal" in views_guide
+    assert "EXUVIA_EXTERNAL_LINK_DOMAINS" in views_guide
+    assert "docs/views.md#approved-external-citations" in views_guide
+

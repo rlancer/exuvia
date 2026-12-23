@@ -1304,8 +1304,8 @@ function RetentionSection(props: { onApplied: () => void }) {
     api.retention().then(
       (r) => {
         setRet(r);
-        setKeepVersions(r.policy.keep_versions != null ? String(r.policy.keep_versions) : "");
-        setMaxAgeDays(r.policy.max_age_days != null ? String(r.policy.max_age_days) : "");
+        setKeepVersions(r.policy.default?.keep_versions != null ? String(r.policy.default.keep_versions) : "");
+        setMaxAgeDays(r.policy.default?.max_age_days != null ? String(r.policy.default.max_age_days) : "");
       },
       () => {},
     );
@@ -1320,7 +1320,10 @@ function RetentionSection(props: { onApplied: () => void }) {
     const mad = maxAgeDays.trim() ? Number(maxAgeDays.trim()) : null;
     if (kv !== null && (!Number.isInteger(kv) || kv < 1)) throw new Error("Keep versions must be an integer >= 1 (or blank to keep all).");
     if (mad !== null && (!Number.isFinite(mad) || mad <= 0)) throw new Error("Max age (days) must be a positive number (or blank).");
-    return { keep_versions: kv, max_age_days: mad, node_overrides: ret?.policy.node_overrides ?? {} };
+    return {
+      default: kv === null && mad === null ? null : { keep_versions: kv, max_age_days: mad },
+      nodes: ret?.policy.nodes ?? {},
+    };
   };
 
   const runSave = async () => {
@@ -1359,7 +1362,8 @@ function RetentionSection(props: { onApplied: () => void }) {
     try {
       const res = await api.applyRetention(parsedPolicy());
       setPreview(null);
-      setNotice(`Expired ${fmtNum(res.expired_runs)} superseded run(s), reclaimed ${fmtBytes(res.reclaimed_bytes)} (${files(res.reclaimed_files)}).`);
+      const reclaimedFiles = res.reclaimed_local + res.reclaimed_remote;
+      setNotice(`Expired ${fmtNum(res.expired_runs)} superseded run(s), reclaimed ${fmtBytes(res.reclaimed_bytes)} (${files(reclaimedFiles)}).`);
       loadRet();
       props.onApplied();
     } catch (e) {
@@ -1370,6 +1374,8 @@ function RetentionSection(props: { onApplied: () => void }) {
   };
 
   if (!ret) return null;
+
+  const defRule = ret.policy.default;
 
   return (
     <VStack gap={3}>
@@ -1411,21 +1417,21 @@ function RetentionSection(props: { onApplied: () => void }) {
         </VStack>
       ) : (
         <Text type="supporting" color="secondary">
-          {ret.policy.keep_versions == null && ret.policy.max_age_days == null
+          {!defRule || (defRule.keep_versions == null && defRule.max_age_days == null)
             ? "Policy: keep all outputs forever. Only the project owner or a hub admin can change or apply retention."
-            : `Policy: keep ${ret.policy.keep_versions ?? "all"} versions, max age ${ret.policy.max_age_days ?? "none"} days.`}
+            : `Policy: keep ${defRule.keep_versions ?? "all"} versions, max age ${defRule.max_age_days ?? "none"} days.`}
         </Text>
       )}
 
       {preview && (
         <Banner
-          status={preview.expiring_run_count > 0 ? "warning" : "info"}
+          status={preview.summary.expiring_runs > 0 ? "warning" : "info"}
           title={
-            preview.expiring_run_count > 0
-              ? `Preview: ${fmtNum(preview.expiring_run_count)} superseded run(s) would expire (${fmtBytes(preview.reclaimable_bytes)}, ${files(preview.reclaimable_files)})`
+            preview.summary.expiring_runs > 0
+              ? `Preview: ${fmtNum(preview.summary.expiring_runs)} superseded run(s) would expire (${fmtBytes(preview.summary.reclaimable_bytes)}, ${files(preview.summary.reclaimable_files)})`
               : "Preview: no superseded outputs match expiration"
           }
-          description={`Protected: ${fmtNum(preview.retained.current)} current, ${fmtNum(preview.retained.pinned_posts)} pinned post(s), ${fmtNum(preview.retained.in_flight)} in-flight, ${fmtNum(preview.retained.shared_artifacts)} shared artifact(s).`}
+          description={`Protected: ${fmtNum(preview.summary.protected_current)} current, ${fmtNum(preview.summary.protected_pinned_posts)} pinned post(s), ${fmtNum(preview.retained_references.in_flight_nodes.length)} in-flight, ${fmtNum(preview.summary.protected_shared_artifacts)} shared artifact(s).`}
         />
       )}
 

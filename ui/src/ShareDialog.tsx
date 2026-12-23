@@ -909,8 +909,8 @@ function PublishersSection(props: { project: string }) {
             {info.publishers.map((p) => (
               <ListItem
                 key={p.id}
-                label={p.name || p.user_name || p.hint || p.id}
-                description={`${p.kind === "token" ? `Token ${p.hint ?? ""}` : p.user_email ?? "User"} · nodes: ${p.nodes.join(", ")}`}
+                label={p.name || p.user_name || p.token_hint || p.id}
+                description={`${p.kind === "token" ? `Token …${p.token_hint ?? ""}` : p.user_email ?? "User"} · nodes: ${p.nodes.join(", ")}`}
                 endContent={<Button size="sm" variant="ghost" label="Revoke" isDisabled={busy} onClick={() => void revoke(p.id)} />}
               />
             ))}

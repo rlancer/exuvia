@@ -21,6 +21,7 @@ Security & correctness invariants:
 
 from __future__ import annotations
 
+import base64
 import csv
 import email
 import email.policy
@@ -656,6 +657,103 @@ def _extract_pdf_stream_text(stream_bytes: bytes) -> str:
     return "\n".join(chunks).strip()
 
 
+def _pdf_filters(header: bytes) -> list[str]:
+    """Extract ordered PDF stream filter names from an object's dictionary."""
+    arr = re.search(rb"/Filter\s*\[(.*?)\]", header, flags=re.DOTALL)
+    if arr:
+        return [m.decode("ascii", errors="ignore") for m in re.findall(rb"/([A-Za-z0-9]+)", arr.group(1))]
+    one = re.search(rb"/Filter\s*/([A-Za-z0-9]+)", header)
+    if one:
+        return [one.group(1).decode("ascii", errors="ignore")]
+    return []
+
+
+def _decode_pdf_ascii85(data: bytes) -> bytes:
+    chunk = data.strip()
+    if chunk.startswith(b"<~"):
+        chunk = chunk[2:]
+    end = chunk.find(b"~>")
+    if end != -1:
+        chunk = chunk[:end]
+    cleaned = re.sub(rb"\s+", b"", chunk)
+    if not cleaned:
+        return b""
+    return base64.a85decode(cleaned, adobe=False)
+
+
+def _decode_pdf_asciihex(data: bytes) -> bytes:
+    end = data.find(b">")
+    if end != -1:
+        data = data[:end]
+    cleaned = re.sub(rb"\s+", b"", data)
+    if not cleaned:
+        return b""
+    if len(cleaned) % 2 == 1:
+        cleaned += b"0"
+    return bytes.fromhex(cleaned.decode("ascii"))
+
+
+def _decode_pdf_flate(data: bytes) -> bytes:
+    for candidate, wbits in (
+        (data, zlib.MAX_WBITS),
+        (data.rstrip(b"\r\n"), zlib.MAX_WBITS),
+        (data, -zlib.MAX_WBITS),
+        (data.rstrip(b"\r\n"), -zlib.MAX_WBITS),
+    ):
+        try:
+            return zlib.decompress(candidate, wbits)
+        except zlib.error:
+            continue
+    return b""
+
+
+def _decode_pdf_runlength(data: bytes) -> bytes:
+    out = bytearray()
+    i = 0
+    n = len(data)
+    while i < n:
+        length = data[i]
+        i += 1
+        if length == 128:
+            break
+        if length < 128:
+            count = length + 1
+            out.extend(data[i:i + count])
+            i += count
+        else:
+            count = 257 - length
+            if i >= n:
+                break
+            out.extend(bytes([data[i]]) * count)
+            i += 1
+    return bytes(out)
+
+
+def _apply_pdf_filters(data: bytes, filters: list[str]) -> bytes:
+    """Apply PDF stream filters in exact declared order."""
+    cur = data
+    for name in filters:
+        if name in ("ASCII85Decode", "A85"):
+            try:
+                cur = _decode_pdf_ascii85(cur)
+            except ValueError:
+                return b""
+        elif name in ("ASCIIHexDecode", "AHx"):
+            try:
+                cur = _decode_pdf_asciihex(cur)
+            except ValueError:
+                return b""
+        elif name in ("FlateDecode", "Fl"):
+            cur = _decode_pdf_flate(cur)
+            if not cur:
+                return b""
+        elif name in ("RunLengthDecode", "RL"):
+            cur = _decode_pdf_runlength(cur)
+        else:
+            return b""
+    return cur
+
+
 def _preview_pdf(raw: bytes) -> dict[str, Any]:
     if not raw.startswith(b"%PDF-"):
         raise ValueError("not a valid PDF file (missing %PDF- header)")
@@ -664,18 +762,40 @@ def _preview_pdf(raw: bytes) -> dict[str, Any]:
     for m in re.finditer(rb"(\d+)\s+\d+\s+obj\b(.*?)\bendobj\b", raw, flags=re.DOTALL):
         objects[int(m.group(1))] = m.group(2)
 
+    def _resolve_length(header: bytes) -> int | None:
+        m_ref = re.search(rb"/Length\s+(\d+)\s+\d+\s+R\b", header)
+        if m_ref:
+            ref_body = objects.get(int(m_ref.group(1)), b"").strip()
+            if ref_body.isdigit():
+                return int(ref_body)
+            return None
+        m_int = re.search(rb"/Length\s+(\d+)\b", header)
+        return int(m_int.group(1)) if m_int else None
+
     def _stream_of(obj_num: int) -> bytes:
         body = objects.get(obj_num, b"")
-        sm = re.search(rb"stream\r?\n(.*?)\r?\nendstream", body, flags=re.DOTALL)
+        sm = re.search(rb"\bstream(?:\r\n|\n)", body)
         if not sm:
             return b""
-        data = sm.group(1)
-        if b"/FlateDecode" in body:
-            try:
-                return zlib.decompress(data)
-            except zlib.error:
+        header = body[:sm.start()]
+        start = sm.end()
+        data: bytes | None = None
+        declared_len = _resolve_length(header)
+        if declared_len is not None and start + declared_len <= len(body):
+            tail = body[start + declared_len:]
+            if re.match(rb"(?:\r\n|\r|\n|\s)*endstream\b", tail):
+                data = body[start:start + declared_len]
+        if data is None:
+            end_pos = body.find(b"endstream", start)
+            if end_pos == -1:
                 return b""
-        return data
+            data = body[start:end_pos]
+            if data.endswith(b"\r\n"):
+                data = data[:-2]
+            elif data.endswith((b"\n", b"\r")):
+                data = data[:-1]
+        filters = _pdf_filters(header)
+        return _apply_pdf_filters(data, filters) if filters else data
 
     # Find Page objects in document order (respecting /Pages /Kids when present).
     page_nums: list[int] = []
@@ -1017,8 +1137,8 @@ def extract_preview(raw: bytes, filename: str, media_type: str) -> dict[str, Any
             or ext in (".md", ".markdown", ".txt", ".json", ".log", ".yaml", ".yml", ".xml", ".sql", ".py", ".ini", ".toml")
         ):
             return _preview_text(raw, filename, mtype)
-    except Exception as e:  # noqa: BLE001 — untrusted/corrupt files must degrade gracefully to fallback metadata
-        return {"kind": "fallback", "reason": f"preview unavailable ({type(e).__name__}: {e})"}
+    except Exception:  # noqa: BLE001 — untrusted/corrupt files must degrade gracefully to fallback metadata
+        return {"kind": "fallback", "reason": "preview unavailable"}
     return {"kind": "fallback", "reason": None}
 
 

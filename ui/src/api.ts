@@ -1079,20 +1079,35 @@ export interface ExternalLinksPolicy {
   allow_direct_urls: boolean;
 }
 
-export interface RetentionPolicy {
+export interface RetentionRule {
   keep_versions: number | null;
   max_age_days: number | null;
-  node_overrides: Record<string, { keep_versions: number | null; max_age_days: number | null }>;
+}
+
+export interface RetentionPolicy {
+  default: RetentionRule | null;
+  nodes: Record<string, RetentionRule>;
 }
 
 export interface RetentionPreview {
+  scope_node: string | null;
   policy: RetentionPolicy;
-  enabled: boolean;
-  expiring_runs: { id: string; node: string; finished_at: number | null; artifact_id: string | null }[];
-  expiring_run_count: number;
-  reclaimable_bytes: number;
-  reclaimable_files: number;
-  retained: { current: number; pinned_posts: number; in_flight: number; shared_artifacts: number; reasons: string[] };
+  can_apply: boolean;
+  expiring_runs: { run_id: string; node: string; params_key: string; finished_at: number | null; artifact_id: string | null; reason: string }[];
+  summary: {
+    expiring_runs: number;
+    reclaimable_files: number;
+    reclaimable_local_files: number;
+    reclaimable_remote_files: number;
+    reclaimable_bytes: number;
+    protected_current: number;
+    protected_pinned_posts: number;
+    protected_shared_artifacts: number;
+    protected_shared_partitions: number;
+  };
+  retained_references: {
+    in_flight_nodes: string[];
+  };
   limits: string;
 }
 
@@ -1102,7 +1117,8 @@ export interface RetentionAudit {
   applied_by: string | null;
   expired_runs: number;
   reclaimed_bytes: number;
-  reclaimed_files: number;
+  reclaimed_local: number;
+  reclaimed_remote: number;
   policy: RetentionPolicy;
 }
 
@@ -1129,11 +1145,11 @@ export const api = {
   setExternalLinks: (body: { domains: string[]; allow_direct_urls?: boolean }) =>
     req<ExternalLinksPolicy>("PUT", "/api/project/external-links", body),
   retention: () => req<RetentionResponse>("GET", "/api/storage/retention"),
-  setRetention: (policy: Partial<RetentionPolicy>) => req<RetentionResponse>("PUT", "/api/storage/retention", policy),
-  previewRetention: (policy?: Partial<RetentionPolicy>) =>
+  setRetention: (policy: RetentionPolicy) => req<RetentionResponse>("PUT", "/api/storage/retention", policy),
+  previewRetention: (policy?: RetentionPolicy) =>
     req<RetentionPreview>("POST", "/api/storage/retention/preview", policy ? { policy } : {}),
-  applyRetention: (policy?: Partial<RetentionPolicy>) =>
-    req<{ ok: boolean; expired_runs: number; reclaimed_bytes: number; reclaimed_files: number; audit: RetentionAudit }>(
+  applyRetention: (policy?: RetentionPolicy) =>
+    req<{ ok: boolean; expired_runs: number; reclaimed_bytes: number; reclaimed_local: number; reclaimed_remote: number; audit: RetentionAudit }>(
       "POST",
       "/api/storage/retention/apply",
       policy ? { policy } : {},
@@ -1898,7 +1914,7 @@ export interface PublisherGrant {
   kind: "token" | "user";
   name: string;
   nodes: string[];
-  hint?: string | null;
+  token_hint?: string | null;
   user_id?: string | null;
   user_name?: string | null;
   user_email?: string | null;
