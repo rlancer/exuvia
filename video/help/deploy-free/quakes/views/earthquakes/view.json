@@ -1,0 +1,10 @@
+{
+  "title": "Strong Earthquakes \u2014 Past 7 Days",
+  "description": "World map of significant earthquakes this week, with country boundaries and a table of the largest events.",
+  "runtime": "react",
+  "entry": "App.tsx",
+  "reads": [
+    "strong_quakes",
+    "world_countries"
+  ]
+}
