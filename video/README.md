@@ -152,10 +152,11 @@ makes, so every take is different: look through one before it is published.
 Its script finds the files the agent wrote on disk, and stops with an error
 when one it needs is not there.
 
-`deploy-free` puts that project online. Only its draft can be recorded so far:
-`deploy-free/standin/gh` acts the GitHub CLI out, and what is acted out is
-labelled on screen. The finished take has to show the real accounts, and
-`record.mjs` stops without `--draft` until that is filmed.
+`deploy-free` puts that project (`examples/quakes`) online. The deploy it
+shows is a real one, of `.github/workflows/deploy-quakes.yml`; the new
+repository and its secrets are acted out by `deploy-free/standin/gh`, and
+labelled on screen. It needs `EXUVIA_QUAKES_URL`, the address at the end of
+that workflow's deploy step.
 
 ### Recording one
 
@@ -279,7 +280,7 @@ ffmpeg -i out/help/climate-warming-loop.mp4 -filter_complex \
 | `project-docs`, `timeline`, `fork` | Chrome | yes | yes | yes, with `uvx exuvia` (the checkout isn't in it) |
 | `getting-started`, `exploring-data`, `history`, `schedules`, `views` | a terminal | no | yes | yes |
 | `own-agent` | a terminal, and `claude` signed in | no | yes | yes, after `claude /login` in it once |
-| `deploy-free` | a terminal; the finished take also a GitHub and a Cloudflare account | no | yes | the draft |
+| `deploy-free` | a terminal, and `EXUVIA_QUAKES_URL` | no | yes | yes |
 | `deploy-hub`, `team`, `data-api` | Docker with Compose | no | yes | no: it has no Docker |
 
 ### Recording in a container
