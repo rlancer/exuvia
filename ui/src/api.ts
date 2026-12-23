@@ -885,6 +885,9 @@ function send(method: string, url: string, body?: unknown, accept?: string): Pro
 /** The `X-Exuvia-Origin` the workbench sends: revisions it saves say `ui`. */
 export const UI_ORIGIN = "ui";
 
+/** The hub's admin page (main.tsx): what it asks for, it asks as an admin. Everywhere else an admin has their own access, like anyone. */
+export const ADMIN_PAGE = typeof document !== "undefined" && document.querySelector('meta[name="exuvia-hub"]')?.getAttribute("content") === "admin";
+
 async function sendTo(
   method: string,
   url: string,
@@ -892,11 +895,13 @@ async function sendTo(
   accept?: string,
   auth?: string,
   origin?: string,
+  asAdmin = ADMIN_PAGE,
 ): Promise<Response> {
   const headers: Record<string, string> = {};
   if (accept) headers.Accept = accept;
   if (auth) headers.Authorization = `Bearer ${auth}`;
   if (origin) headers["X-Exuvia-Origin"] = origin;
+  if (asAdmin) headers["X-Exuvia-Admin"] = "*";
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const res = await apiFetch(url, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
   // A token being checked (the hub's token form) that is turned away is a wrong token, not a lapsed sign-in.
@@ -1621,6 +1626,8 @@ export interface HubProject {
   description?: string;
   /** With sharing on: the caller's role, the owner, general access, and whether it is shared by name or link. */
   access?: Role;
+  /** Whether it is the caller's own or shared with them (by name, through its group or by a link); false: only open to everyone signed in. */
+  named?: boolean;
   owner?: Person | null;
   general?: GeneralAccess;
   shared?: boolean;
@@ -1698,6 +1705,8 @@ export interface Access {
   link?: boolean;
   owner?: Person | null;
   general?: GeneralAccess;
+  /** For an admin who doesn't own it: whether they are in it with their admin access, or only with the role they'd have anyway. */
+  admin?: "on" | "off";
   can_request?: boolean;
   requested?: { role: Role; message: string; created_at: number } | null;
   /** The group the project is in, and the caller's role on it (null: none). */
@@ -2179,9 +2188,11 @@ export const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 /** The hub's own API (`/api/projects`), for the hub's home page at `/`. */
 export const hubApi = {
-  /** Every project and template; `token` checks a token before the browser keeps it. */
+  /** The projects the person can open, an admin too (their own access, on every page), and the templates; `token` checks a token before the browser keeps it. */
   projects: async (token?: string) =>
-    (await sendTo("GET", "/api/projects", undefined, undefined, token)).json() as Promise<HubListing>,
+    (await sendTo("GET", "/api/projects", undefined, undefined, token, undefined, false)).json() as Promise<HubListing>,
+  /** Every project and group on the hub, for the admin page. */
+  allProjects: async () => (await sendTo("GET", "/api/projects", undefined, undefined, undefined, undefined, true)).json() as Promise<HubListing>,
   /** The projects an outside agent is working in now, by id: cheap, for the home page to ask often. */
   working: async () => ((await sendTo("GET", "/api/working")).json() as Promise<{ working: Record<string, HubWorking> }>),
   /** `group`: a group the caller edits, to create the project in. */

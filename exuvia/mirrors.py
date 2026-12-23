@@ -14,9 +14,10 @@ project is deleted.
   callers with the hub's API token, it is the operator's. An agent token can
   read a mirror and push it now, but not change it: it holds a credential.
 * **Which projects.** Any project the person can edit (owner or editor,
-  sharing.py; an admin can edit every project). The ones they own are in it
-  from the start (on a hub without sharing, where everyone owns everything:
-  all of them); one they can only edit is left out until they add it. Edit
+  sharing.py; an admin's own access, not what the admin page reaches). The
+  ones they own are in it from the start (on a hub without sharing, where
+  everyone owns everything: all of them); one they can only edit is left out
+  until they add it. Edit
   access is checked again at every run: a project whose access is gone is
   skipped, and its folder stays.
 * **The credential.** An ``https://`` repository and a token that can push to

@@ -17,6 +17,7 @@ import { IconClose, IconFile, MOD } from "./icons";
 import { useAccess } from "./Access";
 import { CodeEditor } from "./ui/CodeEditor";
 import { StateDot } from "./ui/state";
+import { holdUnsaved } from "./unsaved";
 import { isSaveConflict, savedBy, type SaveConflict } from "./presence";
 import { helperBases, helperDrafts } from "./Files";
 
@@ -57,13 +58,8 @@ export function HelperEditor(props: {
     setDraftState(text ?? undefined);
   };
 
-  // Unsaved edits: ask before the page goes away.
-  useEffect(() => {
-    if (draft === undefined) return;
-    const stop = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", stop);
-    return () => window.removeEventListener("beforeunload", stop);
-  }, [draft]);
+  // Unsaved edits, here or left when this closes: the browser asks before the page goes away.
+  useEffect(() => holdUnsaved(path, draft !== undefined), [path, draft]);
 
   // Another file: nothing read of it yet.
   useEffect(() => {

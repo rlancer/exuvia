@@ -17,11 +17,11 @@ import { Text } from "@astryxdesign/core/Text";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { percent, ResizeHandle, useResizable } from "@astryxdesign/core/Resizable";
 import { pixel } from "@astryxdesign/core/Resizable/utils";
-import { api, apiUrl, HUB_PROJECT, hubApi, type HubListing, setGraphParams, type Backfill, type CodeRevision, type EnvState, type HelperFile, type PackagesState, type Project, type RunProgressSnapshot, type ViewTask } from "./api";
+import { api, apiUrl, HUB_PROJECT, hubApi, type HubListing, type HubProject, setGraphParams, type Backfill, type CodeRevision, type EnvState, type HelperFile, type PackagesState, type Project, type RunProgressSnapshot, type ViewTask } from "./api";
 import { GraphParams } from "./GraphParams";
 import { useParamChange } from "./views/params";
 import type { Params } from "./views/protocol";
-import { useAccess, ViewOnlyBanner } from "./Access";
+import { AdminBanner, useAccess, ViewOnlyBanner } from "./Access";
 import { Canvas } from "./Canvas";
 import { Overview } from "./Overview";
 import { SidePanel, SideRail, type AgentHandle, type SideTab } from "./AgentPanel";
@@ -37,6 +37,7 @@ import { HostActions, HostHome } from "./HostLinks";
 import { HelpMenu } from "./Help";
 import { SearchField } from "./SearchField";
 import { HubNav } from "./HubNav";
+import { adminProjects } from "./hubUrls";
 import { ProjectMenu } from "./ProjectMenu";
 import { codeArchiveUrl, saveUrl } from "./download";
 import { openEvents, SNAPSHOT } from "./snapshot";
@@ -50,10 +51,11 @@ import { useMe } from "./useMe";
 import { StateDot } from "./ui/state";
 import { failed, Toasts } from "./toast";
 import { barLayout } from "./barLayout";
-import { format, landing, parse, routeOf, type Layout, type Mode, type Route } from "./route";
+import { format, landing, parse, routeOf, type Landing, type Layout, type Mode, type Route } from "./route";
 import { movedFrom, oneOf, usePersisted } from "./ui/usePersisted";
 import { PresenceFaces } from "./PresenceFaces";
 import { AgentBusyDot, AgentWorking, useAgentBusy } from "./AgentWorking";
+import { holdNodeDrafts } from "./nodeDrafts";
 import { NO_WORK, type AgentWork } from "./agentWork";
 import { onNode, others as othersOf, SESSION_ID, type PresenceSession } from "./presence";
 import { useAwake } from "./awake";
@@ -105,8 +107,22 @@ const embed = new URLSearchParams(location.search).has("embed");
 
 /** Where the address points on load (route.ts). */
 const start = landing(parse(location.hash));
-/** Leave the address at a route; the graph's is the page's own, with no `#`. */
-const goTo = (r: Route) => history.replaceState(null, "", format(r) || location.pathname + location.search);
+/** The address this page left itself at: any other was opened by the browser (Back, a link, one typed). */
+let leftAt = location.href;
+/**
+ * Leave the address at a route; the graph's is the page's own, with no `#`.
+ * Going somewhere is a step Back takes back; `inPlace` is the same place said
+ * better (the notebook's cell, the view Views opened on). A page embedded in
+ * another takes no steps in that page's history.
+ */
+const goTo = (r: Route, inPlace = false) => {
+  const to = format(r) || location.pathname + location.search;
+  if (new URL(to, location.href).href !== location.href) {
+    if (inPlace || embed) history.replaceState(null, "", to);
+    else history.pushState(null, "", to);
+  }
+  leftAt = location.href;
+};
 
 /** The states the project's bar counts, in its order. */
 const COUNTED = ["fresh", "stale", "new", "failed", "error", "running"] as const;
@@ -223,11 +239,12 @@ export function Workbench() {
     else if (m === "data" && path !== undefined) {
       setDataTable((dataRef.current = path));
       setDataSource((sourceRef.current = null));
-    } else if (path && m !== "timeline" && m !== "data") setHelper((helperRef.current = path));
+    } else if (path && m === "helper") setHelper((helperRef.current = path));
     setModeState(m);
     // The notebook's address (with the cell picked) is kept by the effect
     // below: going to the graph from the notebook itself leaves it as it is.
     if (m === "graph" && parse(location.hash).page === "notebook") return;
+    if (m === "views") return goTo({ page: "views", view: path ?? shownView.current });
     goTo(routeOf(m, helperRef.current, docRef.current, timelineNodeRef.current, dataRef.current, sourceRef.current));
   }, []);
   const openSource = useCallback((id: string | null) => {
@@ -244,10 +261,34 @@ export function Workbench() {
   }, [setMode]);
   // What the side panel's Files and History tabs opened last.
   const [viewOpen, setViewOpen] = useState<OpenView | null>(start.view ? { ...start.view, seq: 1 } : null);
+  // The node to bring into view on the canvas: one asked for from anywhere but the canvas itself.
+  const [bring, setBring] = useState<string | null>(start.node ?? null);
+  const came = useCallback(() => setBring(null), []);
   // The view Views mode shows: what Share offers as an app first.
   const shownView = useRef<string | null>(null);
-  const onShown = useCallback((v: string | null) => void (shownView.current = v), []);
   const [showCode, setShowCode] = useState(0);
+  /** Show what an address names, as the page does when it is opened on it. */
+  const openAt = useCallback((at: Landing) => {
+    if (at.mode === "helper") setHelper((helperRef.current = at.helper ?? null));
+    if (at.mode === "doc") setDocPath((docRef.current = at.doc ?? null));
+    if (at.mode === "data") {
+      setDataTable((dataRef.current = at.table ?? null));
+      setDataSource((sourceRef.current = at.source ?? null));
+    }
+    if (at.mode === "timeline") {
+      timelineNodeRef.current = at.timelineNode ?? null;
+      setTimelineFilter({ node: at.timelineNode ?? null, stage: null });
+    }
+    if (at.view) setViewOpen((o) => ({ ...at.view!, seq: (o?.seq ?? 1) + 1 }));
+    if (at.mode === "graph") {
+      setLayoutPicked(at.layout ?? "canvas");
+      if (at.node) {
+        setSelected(at.node);
+        setBring(at.node);
+      }
+    }
+    setModeState(at.mode);
+  }, []);
   const [treePath, setTreePath] = useState<string | null>(null);
   const [rev, setRev] = useState<CodeRevision | null>(null);
   // The tag open in the main area's history, in place of a revision.
@@ -267,15 +308,32 @@ export function Workbench() {
   const [env, setEnv] = useState<EnvState | null>(null);
   const refreshEnv = useCallback(() => api.env().then(setEnv).catch(() => {}), []);
   useEffect(() => {
-    if (envOf(location.hash)) goTo({ page: "graph" });
-    const onHash = () => {
+    if (envOf(location.hash)) goTo({ page: "graph" }, true);
+    // An address opened in the page as it is: Back and Forward, a link to a part of it, one typed over it.
+    const onAddress = () => {
+      if (location.href === leftAt) return;
       const e = envOf(location.hash);
-      if (!e) return;
-      setEnvOpen(e);
-      goTo({ page: "graph" });
+      if (e) {
+        // A dialog over the page, which stays where it was.
+        setEnvOpen(e);
+        history.replaceState(null, "", leftAt);
+        return;
+      }
+      leftAt = location.href;
+      openAt(landing(parse(location.hash)));
     };
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
+    window.addEventListener("popstate", onAddress);
+    window.addEventListener("hashchange", onAddress);
+    return () => {
+      window.removeEventListener("popstate", onAddress);
+      window.removeEventListener("hashchange", onAddress);
+    };
+  }, [openAt]);
+  // The view shown is in the address, so a reload, a copied link and Back come to it: a view picked is a step, the one Views opened on isn't.
+  const viewShown = useCallback((v: string | null) => {
+    shownView.current = v;
+    const at = parse(location.hash);
+    if (v && at.page === "views" && at.view !== v) goTo({ page: "views", view: v }, true);
   }, []);
   // Nodes to re-run once the packages installed for them are ready.
   const [rerun, setRerun] = useState<string[]>([]);
@@ -408,14 +466,16 @@ export function Workbench() {
     (l: Layout) => {
       setLayoutPicked(l);
       setLayoutKept(l);
+      // One step, from the canvas to the notebook or back; the cell then picked is the effect's below.
+      goTo(l === "notebook" ? { page: "notebook", node: null } : { page: "graph" });
     },
     [setLayoutKept],
   );
   // The notebook has an address, with the cell picked; the canvas keeps the plain one.
   useEffect(() => {
     if (mode !== "graph") return;
-    if (layout === "notebook") goTo({ page: "notebook", node: selected });
-    else if (parse(location.hash).page === "notebook") goTo({ page: "graph" });
+    if (layout === "notebook") goTo({ page: "notebook", node: selected }, true);
+    else if (parse(location.hash).page === "notebook") goTo({ page: "graph" }, true);
   }, [mode, layout, selected]);
   const agentBusy = useAgentBusy(agentWork);
   useEffect(() => {
@@ -441,6 +501,7 @@ export function Workbench() {
     [nodes, project],
   );
   useEffect(() => {
+    if (project) holdNodeDrafts(new Set(nodes.map((n) => n.name)));
     if (selected && project && !nodes.some((n) => n.name === selected)) setSelected(null);
   }, [nodes, project, selected]);
 
@@ -476,10 +537,11 @@ export function Workbench() {
     if (ref.kind === "node") {
       setMode("graph");
       setSelected(ref.node);
+      setBring(ref.node);
       setShowCode((n) => n + 1);
       setInspectorKept("open");
     } else if (ref.kind === "view") {
-      setMode("views");
+      setMode("views", ref.view);
       setViewOpen((o) => ({ view: ref.view, file: ref.file, seq: (o?.seq ?? 1) + 1 }));
     } else if (ref.kind === "doc") setMode("doc", ref.path);
     else setMode("helper", ref.path);
@@ -587,6 +649,7 @@ export function Workbench() {
   const openNode = (name: string) => {
     setMode("graph");
     setSelected(name);
+    setBring(name);
     setInspectorKept("open");
   };
   /** A node's code, to change it: the node in the inspector, on its Code tab. */
@@ -598,7 +661,7 @@ export function Workbench() {
   /** A view picked on the canvas: rendered in Views mode. */
   const openView = useCallback(
     (name: string) => {
-      setMode("views");
+      setMode("views", name);
       setViewOpen((o) => ({ view: name, seq: (o?.seq ?? 1) + 1 }));
     },
     [setMode],
@@ -653,7 +716,13 @@ export function Workbench() {
     loadHubListing();
   }, [menuOpen, loadHubListing]);
   // This project as the hub lists it: its group, and whether this person owns it.
-  const hubProject = (HUB_PROJECT && hubListing?.projects.find((p) => p.id === HUB_PROJECT)) || null;
+  // An admin here with their admin access owns it, whatever their own listing says (which may not have it).
+  const asAdmin = acc?.admin === "on";
+  const listed = (HUB_PROJECT && hubListing?.projects.find((p) => p.id === HUB_PROJECT)) || null;
+  const hubProject: HubProject | null =
+    asAdmin && HUB_PROJECT && project
+      ? { id: HUB_PROJECT, name: project.name, nodes: nodes.length, loaded: true, group: acc.group ?? null, ...listed, access: "owner" }
+      : listed;
   const owner = !!hubProject && (!hubListing?.sharing || hubProject.access === "owner");
   const editsGroup = (gid: string) => (hubListing?.groups ?? []).some((g) => g.id === gid && g.access !== "viewer");
   // Its owner adds it to a group they edit; a group's editor takes it out (as on the hub's list, Hub.tsx).
@@ -725,8 +794,8 @@ export function Workbench() {
         : { id: "side-open", label: "Show the side panel", group: "Actions", icon: <IconLayers />, run: () => setAgentOpen(true) },
     );
     if (nodes.length) {
-      add(!(mode === "graph" && layout === "canvas") && { id: "go:canvas", label: "Graph as a canvas", group: "Go to", icon: <IconGraph />, keywords: ["graph"], run: () => { setMode("graph"); setLayout("canvas"); } });
-      add(!(mode === "graph" && layout === "notebook") && { id: "go:notebook", label: "Graph as a notebook", group: "Go to", icon: <IconNotebook />, keywords: ["graph"], run: () => { setMode("graph"); setLayout("notebook"); } });
+      add(!(mode === "graph" && layout === "canvas") && { id: "go:canvas", label: "Graph as a canvas", group: "Go to", icon: <IconGraph />, keywords: ["graph"], run: () => { setLayout("canvas"); setMode("graph"); } });
+      add(!(mode === "graph" && layout === "notebook") && { id: "go:notebook", label: "Graph as a notebook", group: "Go to", icon: <IconNotebook />, keywords: ["graph"], run: () => { setLayout("notebook"); setMode("graph"); } });
     } else add(mode !== "graph" && { id: "go:graph", label: "Graph", group: "Go to", icon: <IconGraph />, run: toGraph });
     add(mode !== "views" && { id: "go:views", label: "Views", group: "Go to", icon: <IconWindow />, run: () => setMode("views") });
     add(mode !== "data" && { id: "go:data", label: "Data", group: "Go to", icon: <IconLayers />, keywords: ["tables", "query", "sql", "outputs"], run: () => setMode("data") });
@@ -829,8 +898,13 @@ export function Workbench() {
       <div {...stylex.props(styles.body)}>
         {/* On a hub, its left nav: home, admin and the other projects (HubNav.tsx). */}
         {HUB_PROJECT && !embed && <HubNav place={{ page: "project", id: HUB_PROJECT }} listing={hubListing} onChanged={loadHubListing} />}
-        <div {...stylex.props(styles.content, !canEdit && styles.contentBanner)}>
-          {!canEdit && <ViewOnlyBanner />}
+        <div {...stylex.props(styles.content, (!canEdit || asAdmin) && styles.contentBanner)}>
+          {(!canEdit || asAdmin) && (
+            <div>
+              <AdminBanner />
+              {!canEdit && <ViewOnlyBanner />}
+            </div>
+          )}
 
           <div ref={workspaceRef} {...stylex.props(styles.workspace, !agentOpen && styles.workspaceRail, agentOpen && !sheet && sized.side(side.size))}>
             <div {...stylex.props(styles.main)}>
@@ -984,7 +1058,7 @@ export function Workbench() {
                 </Suspense>
               ) : mode === "views" ? (
                 <Suspense fallback={<div {...stylex.props(styles.wide)} />}>
-                  <Views project={project} nodes={nodes} dark={dark} open={viewOpen} onOpenNode={openNode} onShown={onShown} />
+                  <Views project={project} nodes={nodes} dark={dark} open={viewOpen} onOpenNode={openNode} onShown={viewShown} onPick={(view) => goTo({ page: "views", view })} />
                 </Suspense>
               ) : (
                 <div {...stylex.props(styles.graph, !agentOpen && styles.graphRail, layout === "notebook" && styles.graphNotebook, !inspectorOpen && styles.graphFolded)}>
@@ -1007,7 +1081,7 @@ export function Workbench() {
                       </Suspense>
                     ) : (
                       <ReactFlowProvider>
-                        {liveProject && <Canvas project={liveProject} selected={selected} flash={flash} dark={dark} onSelect={setSelected} onOpenView={openView} onOpenPosts={(node) => openTimeline({ node, stage: null })} />}
+                        {liveProject && <Canvas project={liveProject} selected={selected} flash={flash} dark={dark} onSelect={setSelected} bring={bring === selected ? bring : null} onCame={came} onOpenView={openView} onOpenPosts={(node) => openTimeline({ node, stage: null })} />}
                       </ReactFlowProvider>
                     )}
                     {/* Only over a canvas with nothing on it: a view's card would sit under the text. */}
@@ -1182,7 +1256,7 @@ export function Workbench() {
             }}
           />
         )}
-        {deleting && hubProject && <DeleteDialog project={hubProject} onClose={() => setDeleting(false)} onDeleted={() => location.assign("/")} />}
+        {deleting && hubProject && <DeleteDialog project={hubProject} onClose={() => setDeleting(false)} onDeleted={() => location.assign(asAdmin ? adminProjects() : "/")} />}
         {forking && HUB_PROJECT && <ForkDialog project={HUB_PROJECT} name={project?.name ?? HUB_PROJECT} onClose={() => setForking(false)} />}
         {pkgOpen && <PackagesDialog state={pkgs} onChange={setPkgs} onClose={() => setPkgOpen(false)} />}
         {envOpen && (

@@ -20,6 +20,7 @@ import { HistoryBrowser } from "./History";
 import { IconClose, IconDoc, IconPlus, IconTrash, MOD } from "./icons";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { CodeEditor } from "./ui/CodeEditor";
+import { holdUnsaved } from "./unsaved";
 import { isSaveConflict, savedBy, type SaveConflict } from "./presence";
 
 // Unsaved edits, kept when the page closes or another document opens.
@@ -70,13 +71,8 @@ export function DocPage(props: {
     setDraftState(text ?? undefined);
   };
 
-  // Unsaved edits: ask before the page goes away.
-  useEffect(() => {
-    if (draft === undefined) return;
-    const stop = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", stop);
-    return () => window.removeEventListener("beforeunload", stop);
-  }, [draft]);
+  // Unsaved edits, here or left when this closes: the browser asks before the page goes away.
+  useEffect(() => holdUnsaved(path, draft !== undefined), [path, draft]);
 
   // Another document: nothing read of it yet.
   useEffect(() => {

@@ -347,6 +347,12 @@ def project_link(project: str) -> str | None:
     return f"{base}/p/{project}/" if base else None
 
 
+def admin_project_link(project: str) -> str | None:
+    """The project on the admin page, where an admin shares it."""
+    base = public_url()
+    return f"{base}/admin?section=projects&q={project}" if base else None
+
+
 def group_link(gid: str) -> str | None:
     base = public_url()
     return f"{base}/?group={gid}" if base else None
@@ -472,23 +478,27 @@ class HubNotices:
 
     def requested(
         self, owner_id: str | None, requester: str, role: str, message_text: str, *, name: str, link: str | None,
+        admin_link: str | None = None,
     ) -> None:
-        """Tell the project's owner (or, with none, the hub's admins) that
-        ``requester`` asks for ``role``."""
+        """Tell the project's owner (or, with none, the hub's admins, with
+        ``admin_link``) that ``requester`` asks for ``role``."""
 
         def go() -> None:
             if self.users is None:
                 return
             who = self.users.get(requester)
             owner = self.users.get(owner_id) if owner_id else None
+            to_link = link
             if owner is not None and not owner.disabled:
                 to = [owner.email] if owner.email else []
             else:
+                # An admin answers it on the admin page: opened by its own link, the project is theirs only as it is anyone's.
+                to_link = admin_link
                 to = [
                     u["email"] for u in self.users.list()
                     if u["email"] and not u["disabled"] and (u["role"] == "admin" or u["pinned_admin"])
                 ]
-            access_requested(to, requester=who.name if who else requester, name=name, link=link, role=role,
+            access_requested(to, requester=who.name if who else requester, name=name, link=to_link, role=role,
                              message_text=message_text)
 
         self._guard(f"an access request for {name}", go)

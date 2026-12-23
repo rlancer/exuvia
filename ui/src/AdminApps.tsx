@@ -15,7 +15,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { VStack } from "@astryxdesign/core/VStack";
 import { adminApi, appsApi, type AdminApp } from "./api";
-import { workbenchUrl } from "./HubNav";
+import { adminUrl } from "./hubUrls";
 import { IconTrash } from "./icons";
 import { notifyError } from "./toast";
 import { ago } from "./util";
@@ -115,7 +115,7 @@ export function AppAddressesPanel(props: { people: boolean; self: string | null 
         <HStack gap={2} vAlign="center">
           <VStack gap={0} xstyle={styles.grow}>
             {a.project_name !== null ? (
-              <Link href={workbenchUrl(a.project)} maxLines={1}>
+              <Link href={adminUrl(a.project)} maxLines={1}>
                 {a.project_name}
               </Link>
             ) : (

@@ -207,6 +207,7 @@ def _sharing_routes(app: FastAPI, hub: Any, require: Callable[[str, str], str], 
             mail.HubNotices(sh.users).requested(
                 sh.rules(project).owner_id, ident.uid, body.role, body.message,
                 name=hub.project_name(project), link=mail.project_link(project),
+                admin_link=mail.admin_project_link(project),
             )
         return {"ok": True, "requested": sh.request_of(project, ident.uid)}
 

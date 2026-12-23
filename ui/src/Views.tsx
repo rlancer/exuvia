@@ -32,6 +32,7 @@ import { useAccess } from "./Access";
 import { declined } from "./runGate";
 import { codeGroup, DownloadMenu, viewOutputGroups } from "./Export";
 import { ASSET_ACCEPT, assetName, assetProblem, assetUse, isAsset, readAsset } from "./views/assets";
+import { holdUnsaved } from "./unsaved";
 import { AssetPreview } from "./ui/AssetPreview";
 import { CodeEditor } from "./ui/CodeEditor";
 import { StateDot, statusOf, statusText } from "./ui/state";
@@ -77,6 +78,8 @@ export function Views(props: {
   open?: OpenView | null;
   /** Told which view is shown. */
   onShown?: (view: string | null) => void;
+  /** A view picked here, in the list or the tabs. */
+  onPick?: (view: string) => void;
 }) {
   const { project, dark, onOpenNode, open, onShown } = props;
   const [overrides, setOverrides] = useState<Params>({});
@@ -96,14 +99,9 @@ export function Views(props: {
   const [openFiles, setOpenFiles] = useState<Record<string, string>>({});
   useEffect(() => void (keptDrafts = drafts), [drafts]);
   useEffect(() => void (keptPane = pane), [pane]);
-  // Unsaved edits: ask before the page goes away.
+  // Unsaved edits, shown or left when Views closes: the browser asks before the page goes away.
   const anyDraft = Object.keys(drafts).length > 0;
-  useEffect(() => {
-    if (!anyDraft) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [anyDraft]);
+  useEffect(() => holdUnsaved("views/", anyDraft), [anyDraft]);
 
   /** Set (or with `null`, drop) the unsaved text of one file of one view. */
   const setDraft = useCallback((viewName: string, path: string, text: string | null) => {
@@ -143,6 +141,11 @@ export function Views(props: {
     setParamErr(null);
   });
 
+  const pick = (name: string) => {
+    setSelected(name);
+    props.onPick?.(name);
+  };
+
   const narrow = useMediaQuery("(max-width: 1100px)");
   // Nothing to list: the main area has the whole width (and says what a view is).
   const alone = views.length === 0 && (narrow || at !== null);
@@ -151,7 +154,7 @@ export function Views(props: {
   return (
     <div {...stylex.props(styles.views, alone && styles.viewsAlone)}>
       {alone ? null : narrow ? (
-        <TabList value={view?.name ?? ""} onChange={setSelected} aria-label="Views" hasDivider xstyle={styles.strip}>
+        <TabList value={view?.name ?? ""} onChange={pick} aria-label="Views" hasDivider xstyle={styles.strip}>
           {views.map((v) => (
             <Tab key={v.name} value={v.name} label={v.title || v.name} icon={<StateDot state={v.state} />} endContent={unsaved(v)} />
           ))}
@@ -170,7 +173,7 @@ export function Views(props: {
               <ListItem
                 key={v.name}
                 isSelected={view?.name === v.name}
-                onClick={() => setSelected(v.name)}
+                onClick={() => pick(v.name)}
                 align="first-line"
                 startContent={<StateDot state={v.state} />}
                 label={

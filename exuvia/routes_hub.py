@@ -335,7 +335,8 @@ def _hub_routes(
             user = hub.users.get(link["by"])
             if user is None or user.disabled:
                 raise HTTPException(403, "whoever made this export link can no longer open the project")
-            ident = auth.Identity(user=user.name, email=user.email, method="token", uid=user.id, role=user.role)
+            ident = auth.Identity(user=user.name, email=user.email, method="token", uid=user.id, role=user.role,
+                                  acting=(auth.EVERYWHERE,))  # an admin's link opens what they made it for
         with auth.signed_in(ident):
             await asyncio.to_thread(require, project, "editor")
             if tier == "full" and not is_admin():

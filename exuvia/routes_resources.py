@@ -35,6 +35,8 @@ class NewResource(ResourceValue):
 
 
 def resource_routes(app: FastAPI, hub: Any, require: Callable, require_admin: Callable) -> None:
+    from .hub import PROJECT_ID
+
     store = hub.resources
     admin = "/api/admin/resources"
     catalog = "/api/projects/{project}/resources"
@@ -95,11 +97,11 @@ def resource_routes(app: FastAPI, hub: Any, require: Callable, require_admin: Ca
 
     @app.put(admin + "/{rid}/grants/{project}")
     async def grant(project: str, rid: str):
-        require_admin()
-        require(project, "editor")
+        require_admin()  # whatever their own role on the project
         # Serialize with deletion and recreation under the same project id.
         async with hub._project_lock(project):
-            require(project, "editor")
+            if not PROJECT_ID.match(project) or not hub.exists(project):
+                raise HTTPException(404, f"no project {project}")
             try:
                 store.access(rid, project, "granted", auth.current_id())
             except ValueError as exc:

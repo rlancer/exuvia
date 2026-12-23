@@ -19,6 +19,7 @@ import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { Text } from "@astryxdesign/core/Text";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { api, ApiError, type GraphNode, type Post, type RunProgressSnapshot, type RunRow } from "./api";
+import { keepNodeDraft, nodeDraft, nodeSaved } from "./nodeDrafts";
 import { isSaveConflict, names, savedBy, type PresenceSession, type SaveConflict } from "./presence";
 import { useMe } from "./useMe";
 import { ago, dur, fmtNum, until } from "./util";
@@ -81,21 +82,23 @@ export function Inspector(props: {
   const { canEdit, canRun } = useAccess();
   const aiEnabled = props.aiEnabled && canEdit;
   const [tab, setTab] = useState<Tab>("code");
-  const [source, setSource] = useState("");
-  const [saved, setSaved] = useState("");
+  // Edits left unsaved when this node's editor was last closed (nodeDrafts.ts). It is mounted anew for each node.
+  const [kept] = useState(() => nodeDraft(node.name));
+  const [source, setSource] = useState(kept?.source ?? "");
+  const [saved, setSaved] = useState(kept?.saved ?? "");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmRefresh, setConfirmRefresh] = useState(false);
   const panelId = useId();
   const dirty = source !== saved;
-  const loadedFor = useRef<string>("");
+  const loadedFor = useRef<string>(kept?.seen ?? "");
   // The file's hash as the editor loaded or last saved it: what a save says it started from.
-  const base = useRef<string | undefined>(undefined);
+  const base = useRef<string | undefined>(kept?.base);
   // The text a save in flight is writing: the change it makes is announced before its answer comes back.
   const saving = useRef<string | null>(null);
   // Someone saved the file since: what it is now, until this person picks theirs or keeps their own.
-  const [conflict, setConflict] = useState<SaveConflict | null>(null);
+  const [conflict, setConflict] = useState<SaveConflict | null>(kept?.conflict ?? null);
   // The conflict as a diff in the editor: their version against these edits.
   const [compare, setCompare] = useState(false);
   // Who saved the version the editor last reloaded to, when it was someone else ("updated by bob").
@@ -108,6 +111,10 @@ export function Inspector(props: {
     onEditing?.(dirty);
   }, [dirty, onEditing]);
   useEffect(() => () => onEditing?.(false), [onEditing]);
+  useEffect(() => {
+    // Nothing to keep until the code has come: an edit starts from it.
+    keepNodeDraft(node.name, dirty && base.current !== undefined ? { source, saved, base: base.current, seen: loadedFor.current, conflict } : null);
+  }, [node.name, dirty, source, saved, conflict]);
   useEffect(() => {
     if (props.showCode) setTab("code");
   }, [props.showCode]);
@@ -162,6 +169,7 @@ export function Inspector(props: {
     try {
       const r = await api.save(node.name, source, base.current ?? "");
       base.current = r.source_hash;
+      nodeSaved(node.name, source, r.source_hash); // the editor may have been closed while it saved
       setSaved(source);
       setConflict(null);
       setCompare(false);
@@ -234,6 +242,7 @@ export function Inspector(props: {
     setConfirmDelete(false);
     try {
       await api.remove(node.name);
+      keepNodeDraft(node.name, null);
       onDeleted();
     } catch (e) {
       setErr((e as Error).message);
@@ -481,6 +490,17 @@ export function Inspector(props: {
                   <Text type="supporting" color="secondary" maxLines={1} xstyle={styles.footHint}>
                     {dirty ? `unsaved · ${MOD}S save · ${MOD}Enter run` : updatedBy ? `${updatedBy} saved a new version` : "saved"}
                   </Text>
+                  {dirty && !conflict && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      label="Discard"
+                      tooltip="Throw away the unsaved edits to this node"
+                      isDisabled={busy}
+                      onClick={() => setSource(saved)}
+                      xstyle={styles.footButton}
+                    />
+                  )}
                   <Button size="sm" label="Save" isDisabled={!dirty} onClick={save} xstyle={styles.footButton} />
                 </>
               ) : (

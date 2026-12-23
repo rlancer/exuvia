@@ -26,6 +26,7 @@ import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { ProgressBar } from "@astryxdesign/core/ProgressBar";
+import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { movedFrom, usePersisted } from "./ui/usePersisted";
 import type { GraphNode, NodeStage, Project, ProjectView } from "./api";
@@ -33,6 +34,7 @@ import { ago, fmtNum, summary, until } from "./util";
 import { formatRunProgress } from "./runProgress";
 import { IconClock, IconCollapse, IconContents, IconLayers, IconPost, IconUncollapse, IconWindow } from "./icons";
 import { StateDot, statusOf, statusText } from "./ui/state";
+import { useNodeUnsaved } from "./nodeDrafts";
 import { hiddenOnBlank, lineage, stageId, visible, worstState, type Item, type Visible } from "./canvasGraph";
 import { ActivityPanel } from "./CanvasActivity";
 import { nodeCard, StateCounts, stripeColor } from "./ui/nodeCard";
@@ -61,6 +63,7 @@ const Card = memo(function Card({ data }: NodeProps<Node<CardData>>) {
   const { g, selected, flash, dim, onPosts } = data;
   // Its "8m ago" and "in 2d" keep true by the clock: a new snapshot of the project leaves an unchanged card alone.
   useClock();
+  const unsaved = useNodeUnsaved(g.name);
   const busy = g.state === "running" || g.state === "queued";
   const status = statusOf(g.state);
   const prog = g.state === "running" ? g.progress ?? null : null;
@@ -72,6 +75,7 @@ const Card = memo(function Card({ data }: NodeProps<Node<CardData>>) {
       <div {...stylex.props(styles.row1)}>
         <StateDot state={g.state} />
         <span {...stylex.props(styles.name)} title={g.name}>{g.name}</span>
+        {unsaved && <StatusDot variant="accent" label="Unsaved changes" tooltip="Unsaved changes" />}
         <span {...stylex.props(styles.kind)}>
           <Badge label={g.kind === "python" ? "py" : "sql"} />
         </span>
@@ -285,6 +289,9 @@ export function Canvas(props: {
   onOpenView: (name: string) => void;
   /** A node's posts on the timeline, from the mark on its card. */
   onOpenPosts?: (node: string) => void;
+  /** A node asked for from outside the canvas (the command menu, a file, a link): brought into view, then `onCame`. */
+  bring?: string | null;
+  onCame?: () => void;
 }) {
   const { project, selected, flash, dark, onSelect, onOpenView } = props;
   // The cards' link to their posts, one function for as long as the canvas is here: the page hands a new one on every render.
@@ -468,6 +475,21 @@ export function Canvas(props: {
     },
     [nodes, collapsed, fold, fitView, onSelect],
   );
+
+  // A node asked for from elsewhere: now, or (the canvas just opened, still to be laid out) with the first fit.
+  const { bring, onCame } = props;
+  useEffect(() => {
+    if (!bring) return;
+    if (fitted.current === structure) {
+      if (!initialized) return; // being measured again: once it is
+      focus(bring);
+    } else {
+      focusing.current = bring;
+      const g = nodes.find((n) => n.name === bring)?.stage;
+      if (g && collapsed.has(g)) fold(g, false);
+    }
+    onCame?.();
+  }, [bring, onCame, initialized, structure, focus, nodes, collapsed, fold]);
 
   // The contents: the stages and their nodes in the notebook's reading order; a pick brings it into view.
   const sections = useMemo(() => notebook(nodes, views, stages), [nodes, views, stages]);

@@ -3319,8 +3319,8 @@ runs the same way as the backup (each project in a folder of its own, a
 while after a save, the same retries, one last push before a project is
 deleted).
 
-- **Which projects**: any the person can edit (owner or editor; an admin
-  can edit every project). The ones they own are in it from the start (on
+- **Which projects**: any the person can edit (owner or editor; for an
+  admin too, only those they own or were given, not the whole hub). The ones they own are in it from the start (on
   a hub without sharing, all of them); one they can only edit is theirs to
   add. Edit access is checked at every run: a project they can no longer
   edit is skipped, and its folder stays.
@@ -4866,7 +4866,8 @@ says why once. What is sent:
   named by an email who has never signed in gets it at that address.
 - **You own it now**: a project or group is handed to you.
 - **Access requested**: to the project's owner, or to the hub's admins when
-  it has none. Asking again for the same role sends nothing new.
+  it has none (their link goes to the project on the admin page). Asking
+  again for the same role sends nothing new.
 
 Nobody gets email about a change they made themselves, and a disabled user
 gets none. Each message is one try off the request or run that caused it,
@@ -5104,7 +5105,9 @@ two users can share an email.
 admins. They are admins whenever they sign in, and nobody can demote or
 disable them through exuvia, so the hub always has a way back in. On a
 hub, an admin finds **Users** on the admin page (`/admin`: **Admin** in
-the hub's left nav, or in the account menu); on
+the hub's left nav, or in the account menu), which is also where they reach
+projects that aren't theirs (see "What an admin sees" under
+[Sharing projects](#sharing-projects)); on
 `exuvia serve` it is **Users…** in the account menu. There, everyone who has signed in is listed, and an admin
 can make others admins or members and disable or re-enable them. A
 disabled user gets a 403 even though the proxy or the OIDC provider lets
@@ -6182,7 +6185,10 @@ have a role on a folder that opens and shuts on its projects, then the
 projects in no group. Its **+** is a menu (New project, New group), and a
 folder's own **+** (on hover) starts a project in that group. Drag a
 project onto a folder, or out to the end of the list, to move it, where
-you could move it from its row on the home page. Last, at its foot, comes
+you could move it from its row on the home page. After them, shut until you
+open it, **Everyone on this hub** has the projects that weren't shared with
+you but that their owners opened to everyone signed in; the home page lists
+them apart too. Last, at its foot, comes
 **Admin** (for an admin, with the admin page's sections under it). It folds to a rail of Home's and Admin's icons; the browser keeps
 whether it is folded, separately for the hub's pages and for the workbench,
 which starts folded unless the window is wide. Its **Connect
@@ -6307,9 +6313,28 @@ What each role may do:
 | Change code, run nodes and backfills, packages, parameters, use the agent | | yes | yes |
 | Share it, make links, answer requests, hand it over, delete it | | | yes |
 
-Hub admins and callers with the hub's `EXUVIA_API_TOKEN` are owners of every
-project. The project list, `/api/projects`, shows only the projects a person
-can open, each with their role, its owner and its general access. The same
+Callers with the hub's `EXUVIA_API_TOKEN` are owners of every project. The
+project list, `/api/projects`, shows only the projects a person can open,
+each with their role, its owner, its general access, and `named`: whether it
+is theirs or was shared with them (by name, through its group or by a link),
+or, when false, only open to everyone signed in.
+
+**What an admin sees.** Being a hub admin changes nothing on the home page,
+in the left nav, in Ctrl+K or in a project: an admin sees the projects
+anyone in their place would, with the role they were given. Everything else
+is on the admin page, whose **Projects** lists every project and group on
+the hub, to search, share and delete. A project opened from there opens with
+admin access: the admin can do in it all its owner can, a bar over the
+workbench says so, and **Leave admin access** ends it. Until then it holds
+in that browser for 12 hours, for that project alone (a cookie; the address
+that sets it is `/p/<project>/?admin=1`, and `?admin=0` ends it). An admin's
+script or MCP client asks for the same with a header on each request:
+`X-Exuvia-Admin: <project id>` (several separated by commas), or
+`X-Exuvia-Admin: *` for the whole hub; without it their agent token works as
+theirs alone. Nobody else gets anything from the header or the cookie. An
+admin's schedules, runners and data API keys still reach every project.
+
+The same
 rules hold for agents: an agent token works as its person, so the hub's MCP
 endpoint lists only that person's projects, and in a project they can only
 view, the agent gets only the read-only tools (`list_*`, `read_*`,
@@ -6590,7 +6615,9 @@ group's page puts in one of your projects that is already there, and a
 project's own row on the home page moves it between groups or takes it out,
 as does dragging it in the left nav.
 
-Hub admins and the hub's API token own every group. The groups are kept
+The hub's API token owns every group, and so does a hub admin on the admin
+page, whose **Projects** lists them all; elsewhere an admin has the groups
+they have a role in, like anyone. The groups are kept
 beside the sharing settings (the hub's `.exuvia/hub.db`, or the shared
 `EXUVIA_DB`), and a hub export carries them, with the hub's key file when
 there is no `EXUVIA_SECRETS_KEY` (as with each project's key). On a hub

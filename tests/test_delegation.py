@@ -216,7 +216,7 @@ def test_delegation_pauses_on_revoke_code_change_disable_and_access_loss(monkeyp
     And verifies reauthorization resumes delegated execution.
     """
     app = _make_hub(monkeypatch, tmp_path, admins="admin")
-    admin_h = _user_headers("admin")
+    admin_h = {**_user_headers("admin"), "X-Exuvia-Admin": "p"}
     alice_h = _user_headers("alice")
     bob_h = _user_headers("bob")
 
