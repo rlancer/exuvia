@@ -16,6 +16,9 @@ runs are recorded with the origin ``mcp``. On a hub with sharing
 (sharing.py) a client sees only the projects its person can open, and in a
 project they can only view it gets the read-only tools.
 
+``?mode=compact`` after any of these addresses gives the client the compact
+tool list (guide.compact_tools), as ``exuvia mcp --compact`` does.
+
 The session manager is stateless: every POST stands alone, so any replica can
 answer it and a restart drops nothing. The tools never ask the client
 anything back, which is all a session would buy: ``request_secret`` answers
@@ -29,7 +32,9 @@ import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
+from urllib.parse import parse_qs
 
+from .guide import topic_text
 from .mcp_server import (
     HUB_API_TOOLS,
     HUB_PROJECT_CHANGES,
@@ -45,6 +50,7 @@ from .mcp_server import (
     confirm_answer,
     confirm_projects_answer,
     hub_api_call,
+    hub_brief,
     hub_instructions,
     hub_tool_list,
     invalid_project_reason,
@@ -65,6 +71,8 @@ _base_url: contextvars.ContextVar[str] = contextvars.ContextVar("exuvia_mcp_base
 # The workbench of the project an endpoint serves: the endpoint's address
 # (_base) without the /mcp at its end (``<server>`` or ``<hub>/p/<project>``).
 _workbench: contextvars.ContextVar[str] = contextvars.ContextVar("exuvia_mcp_workbench", default="")
+# Whether the request asks for the compact tool list (?mode=compact).
+_compact: contextvars.ContextVar[bool] = contextvars.ContextVar("exuvia_mcp_compact", default=False)
 # The request's role in the project a /p/<id>/mcp request is about (sharing.py).
 _role: contextvars.ContextVar[str | None] = contextvars.ContextVar("exuvia_mcp_role", default="owner")
 
@@ -98,10 +106,13 @@ class ProjectBackend(Backend):
     request's path names."""
 
     def instructions_now(self) -> str:
-        return _ctx.get().agent.instructions()
+        return _ctx.get().agent.brief()
 
     async def instructions(self) -> str:
         return self.instructions_now()
+
+    async def guide(self, args: dict[str, Any]) -> tuple[bool, str]:
+        return _ctx.get().agent.guide(args)
 
     async def tools(self) -> list[dict[str, Any]]:
         role = _role.get()
@@ -152,7 +163,7 @@ class HubLocalBackend(Backend):
         self.confirmed = Confirmed()
 
     def instructions_now(self) -> str:
-        return hub_instructions(_base_url.get(), self.hub.visible(), _hub_integrations(self.hub))
+        return hub_brief(_base_url.get(), self.hub.visible(), _hub_integrations(self.hub))
 
     async def instructions(self) -> str:
         return self.instructions_now()
@@ -197,9 +208,11 @@ class HubLocalBackend(Backend):
 
     async def guide(self, args: dict[str, Any]) -> tuple[bool, str]:
         if not args.get("project"):
-            return True, self.instructions_now()
+            if args.get("topic") is not None:
+                return True, topic_text(args["topic"], await self.tools())
+            return True, hub_instructions(_base_url.get(), self.hub.visible(), _hub_integrations(self.hub))
         ctx, problem = await self._project(args["project"])
-        return (False, problem) if problem else (True, ctx.agent.instructions())
+        return (False, problem) if problem else ctx.agent.guide(args)
 
     def _entry(self, project: str) -> dict[str, Any]:
         """The hub's listing of ``project``, as the caller sees it."""
@@ -350,7 +363,7 @@ class McpEndpoint:
         role: Callable[[dict[str, Any]], str | None] | None = None,
     ):
         # Stateless: no connection to send the client a request on (elicitation).
-        self.server = build_server(backend, backend.instructions_now, elicit=False)
+        self.server = build_server(backend, backend.instructions_now, elicit=False, compact=_compact.get)
         self.resolve = resolve
         self.role = role
         self.manager: Any = None
@@ -383,6 +396,8 @@ class McpEndpoint:
         base = _base(scope)
         ctx_token, url_token = _ctx.set(ctx), _base_url.set(base)
         bench_token = _workbench.set(base + _route_path(scope).rstrip("/").removesuffix("/mcp"))
+        asked = parse_qs(scope.get("query_string", b"").decode("latin-1")).get("mode", [])
+        compact_token = _compact.set("compact" in asked)
         role_token = _role.set(self.role(scope) if self.role is not None else "owner")
         try:
             await self.manager.handle_request(scope, receive, send)
@@ -391,6 +406,7 @@ class McpEndpoint:
             _base_url.reset(url_token)
             _workbench.reset(bench_token)
             _role.reset(role_token)
+            _compact.reset(compact_token)
 
 
 MCP_METHODS = ["GET", "POST", "DELETE"]

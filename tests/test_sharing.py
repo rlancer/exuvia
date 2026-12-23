@@ -595,7 +595,7 @@ def test_mcp_shows_a_viewer_only_what_they_may_do(tmp_path):
         assert [p["id"] for p in listing["projects"]] == ["a"]
         assert write.is_error and "PERMISSION" in text(write)
         assert hidden.is_error and "don't have access" in text(hidden)
-        assert "secret" not in instructions
+        assert "- a: " in instructions and "- secret" not in instructions
 
         init = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
                 "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}}

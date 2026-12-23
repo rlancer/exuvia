@@ -27,8 +27,11 @@ from typing import Any, AsyncIterator
 from . import auth, docs, feedback, timeline
 from .agent_mcp import McpServers, Toolbox
 from .agent_mcp import enabled as mcp_enabled
-from .llm import DYNAMIC_SYSTEM_SPLIT, OpenAICompatProvider, Provider, resolve_provider
+from .llm import DYNAMIC_SYSTEM_SPLIT, AnthropicProvider, OpenAICompatProvider, Provider, resolve_provider
 from .envvars import EnvError
+from .guide import (
+    AGENT_TOPICS, SYSTEM, TOOL_ARG, TOPIC_ARG, brief, compact_system, compact_tools, expand_call, guide_args, tool_answer, topic_problem, topic_text,
+)
 from .npm import NpmError
 from .npm import declared as npm_declared
 from .packages import PackagesError, agent_mode, missing_package
@@ -992,6 +995,16 @@ TOOLS: list[dict[str, Any]] = [{k: t[k] for k in ("name", "description", "input_
 READ_TOOLS = frozenset(t["name"] for t in TOOL_SPECS if t["read_only"])
 # Read-only tools a project viewer may call (excludes editor-only reads like list_resources).
 VIEWER_TOOLS = frozenset(t["name"] for t in TOOL_SPECS if t["read_only"] and not t.get("editor_only"))
+GUIDE_TOOL: dict[str, Any] = {
+    "name": "guide",
+    "description": "The parts of your instructions kept out of them until needed: a `topic`, with its conventions and tools, "
+                   "or one `tool`'s exact input schema. Nodes, SQL, parameters and environment variables are in your "
+                   "instructions already.",
+    "input_schema": {
+        "type": "object", "properties": {"topic": {**TOPIC_ARG, "enum": list(AGENT_TOPICS)}, "tool": TOOL_ARG},
+        "additionalProperties": False,
+    },
+}
 RESOURCE_TOOLS = frozenset({"list_resources", "request_resource", "withdraw_resource_request"})
 # The tools that ask for packages: with EXUVIA_AGENT_PACKAGES=off they can only
 # be refused, so they are not offered (switched_off).
@@ -1263,63 +1276,28 @@ def _packages_how() -> str:
     )
 
 
-SYSTEM = """You are the agent inside exuvia, a DAG workbench for analysts and data scientists. You build and maintain data pipelines by editing node files and running them.
-
-## How exuvia works
-- One file in `nodes/` = one node; file name (snake_case) = node name. Outputs are content-hashed Parquet/JSON; unchanged outputs stop cascades. Each node runs in its own subprocess with project root as cwd and on `sys.path`.
-- **Python node** (`.py`): one function decorated `@exuvia.node(...)`. Parameter names ARE upstream node dependencies (tables arrive as pandas DataFrames by default; for large tables annotate with `duckdb.DuckDBPyRelation` — query directly via `duckdb.sql("SELECT ... FROM a JOIN b ...")` — or `pyarrow.dataset.Dataset`, `pyarrow.RecordBatchReader`, `pyarrow.Table`, `polars.LazyFrame`, `polars.DataFrame`). Return a table (pandas/DuckDB relation/Arrow/polars or anything else that exports Arrow — streamed directly to Parquet), JSON-able dict/list/scalar (numpy/dates/dataclasses/pydantic converted; NaN/±Inf -> null), or None. Non-default DataFrame indexes are saved as columns: end filtered/sorted frames with `.reset_index(drop=True)` (or `.reset_index()` when the index is data).
-- **Descriptions**: function docstring (or SQL leading `--` lines), rendered as Markdown + KaTeX (`$...$` / `$$...$$`; use raw `r\"\"\"...\"\"\"` for backslashes). Start with a one-sentence plain-text summary (no maths); use `-` lists or GFM tables (not indented `Args:`). Changing only descriptions never makes a node stale.
-- **Multi-output nodes**: return a dict, dataclass, or pydantic model containing tables/JSON (e.g. `{"preds": df, "coefs": df2, "metrics": {"r2": r2}}`; lowercase names). SQL reads `<node>.<name>`; Python receives a dict or typed class (placed in `lib/`) when annotated. Prefer separate nodes unless outputs share one expensive step.
-- **Decorator keywords** (literals only): `schedule="<cron>"` (local time), `cascade=False` (default True), `chart={...}` (Vega-Lite spec without `data`), `tags=[...]`, `retries=N` (0-10), `retry_delay=<sec>` (default 30, doubling), `overlap="skip"|"queue"`, `timeout=<sec>` (default EXUVIA_RUN_TIMEOUT=1800), `live=True|<sec>` (refresh when view opens), `partition_by="<col>"` (incremental history; `exuvia.partitions()` lists stored values; rebuild via `run_node(..., full_refresh=True)`), `key=[...]` (natural key; fails on null/dupes across all partitions), `on_duplicate="last"`, `merge=True` (upsert by key into partitions; never deletes), `push=True` (uploaded via `exuvia push` or `exuvia.push_many`), `publish="<dest>:<table>"` (configured in exuvia.json/server), `runs_on="<label>"` (desktop `exuvia runner`, requires user approval on code change).
-- **SQL node** (`.sql`): DuckDB SQL reading upstream nodes by name as tables — lazy, streaming Parquet-to-Parquet (prefer SQL nodes for joins, filters, aggregations over large tables). Header settings: `-- schedule:`, `-- cascade: false`, `-- chart: {json}`, `-- retries:`, `-- retry_delay:`, `-- overlap:`, `-- timeout:`, `-- live:`, `-- partition_by:` (`$last_partition`), `-- key:`, `-- on_duplicate: last`, `-- merge: true`, `-- runs_on:`, `-- publish:`, `-- store: view` (200-row sample + live pushdown), `-- attach: name = source` (repeatable: `.duckdb`/`.db`/`s3://`, `postgres:`/`mysql:`/`sqlite:`/`ducklake:`/`md:`, Iceberg, or catalog plugins `public_s3`, `huggingface`, `bigquery_public`, `lobster`, `lib.<mod>` — explore with `list_catalogs`/`describe_catalog`/`browse_catalog`; use `${VAR}` for secrets, never hardcode passwords; read as `<name>.<schema>.<table>`).
-- **Hub DB connections**: start a SQL source node with `-- connection: <granted_name>` (one SELECT/WITH in DB dialect; filter/aggregate there, join in downstream DuckDB). Use `list_resources` / `request_resource` / `withdraw_resource_request`; never ask for DB passwords.
-- **Run parameters**: declare via `define_param`. Nodes reading one declare `@exuvia.node(params=["as_of"])` -> `exuvia.param("as_of")` (dates arrive as `"YYYY-MM-DD"`) or SQL `-- params: as_of` -> `$as_of`. Outputs are stored per parameter value; filter source data "as of" the param and never call "now"/"today".
-- **Shared helpers**: put shared Python code under `lib/` (`write_file`: `lib/stats.py`), imported plainly (`from lib.stats import ...`). Static imports are tracked in node code hashes; re-run `used_by` after edits.
-- **Env & secrets**: read via `os.environ["NAME"]`; never hardcode secrets or ask users to paste them in chat. Check `list_env` (and `list_resources` on hubs). Prefer `exuvia.identity_token(audience)`, hub integrations (Data → Connections & OAuth; `describe_integration`), or `request_resource` before `request_secret`. Use `request_env` for plain variable changes.
-- **Node LLM calls**: `from exuvia import llm; llm.complete(prompt, system=..., model=...)` (uses node's own provider key or host `EXUVIA_NODE_LLM_BASE_URL`). Compute numbers in code, not the model.
-
-## Example Python node
-```python
-import exuvia
+_JSON_TYPES: dict[str, Any] = {"array": list, "object": dict, "integer": int, "number": (int, float), "boolean": bool}
 
 
-@exuvia.node(schedule="0 18 * * 1-5", chart={"mark": "line", "encoding": {"x": {"field": "date", "type": "temporal"}, "y": {"field": "vol_20d", "type": "quantitative"}, "color": {"field": "ticker"}}})
-def rolling_vol(returns):
-    \"\"\"20-day annualized volatility per ticker.\"\"\"
-    out = returns.sort_values("date").copy()
-    out["vol_20d"] = out.groupby("ticker")["ret"].transform(lambda s: s.rolling(20).std() * 252 ** 0.5)
-    return out.dropna(subset=["vol_20d"])[["date", "ticker", "vol_20d"]].reset_index(drop=True)
-```
-
-## Working style
-- Inspect first (`list_nodes`, `read_node`, `query_data`), build small single-purpose nodes, reuse upstream outputs, and run every node you write/edit to verify it succeeds before finishing.
-- Check external/scheduled runs via `list_runs` / `read_run`. If `run_node` returns `running`, follow with `read_run` (never re-queue with `run_node`). Long nodes should `print(..., flush=True)`.
-- Add `chart` specs to naturally visual outputs. Do not `pip install`; check `list_packages` and use `request_packages` if needed.
-- Only delete/rename nodes when asked. Prefer `edit_node` / `edit_file` / `edit_view_file` / `edit_doc` over whole-file overwrites. Whole-file writes fail if modified since last read: re-read first.
-- Every save is versioned (`list_revisions`, `read_revision`, `restore_node`, `restore_view_file`, `restore_doc`; project tags: `list_tags`, `read_tag`, `create_tag`/`delete_tag` only when asked).
-- For the `exuvia` command line, deployment, hubs, auth, API, MCP, or anything not covered here, read `docs` before you answer or act — never guess flags. `version` says which exuvia is running and how to update (upgrade only when asked). For git history mirroring, read `docs` topic `The history in git` and give the user the `exuvia mirror` command (never ask for a git token).
-- Over HTTP: `/data` and `/api/query` cap previews at 5,000 rows (`truncated: true`); full data comes from `/export?format=parquet` (or `csv`, `json`, `xlsx`) and `POST /api/query/export`. Pass `base` (`source_hash`) on `PUT` (returns 409 on conflict).
-- End with a concise, factual summary of changes and findings (no investment advice).
-
-## Views
-- Custom React UIs in `views/<name>/` (`view.json`: `title`, `description`, `runtime: "react"`, `entry: "App.tsx"`, `reads`, `docs`, `actions`, `canvas`, `card`). Create via `write_view` + `write_view_file` only when asked.
-- A view only reads nodes in `reads` (no network access, no computation — put logic in nodes; use `live` nodes for fresh-on-open data).
-- Built-in imports: `react` (19), `react-dom`, `apache-arrow`, `vega-embed` (`import embed from "vega-embed"`), `exuvia`, relative files/assets (`import img from "./pic.webp"`), plus project npm deps (`add_view_packages`; must work offline).
-- `exuvia` hooks/helpers: `useTable(node)` / `useJson(node)` (`"fit.coefs"` for multi-output), `useQuery(sql)` (DuckDB over `reads`, `<node>__runs` for history) -> `{data, error, loading}`; `rows(table)` -> plain objects (dates as ISO strings; a 64-bit integer becomes a number within ±2^53 and a string of digits beyond it, a DECIMAL a number when that keeps its digits at its scale, else a string of digits); `useParams()` -> `[values, setParams, declared]`; `useDark()`; `useRefreshing(node?)`; `download(node | {sql}, format)`; `<Link to="doc:|node:|view:...">` / `open(...)` (plain `<a href>` is blocked); `useDoc(name)`; `useSession()` (`user`, `role`, `project`, `surface`, `address`, `actions`); gated click actions `copyLink()`, `share()`, `run(nodes?, {refresh?})` + `useRun`/`runStatus`/`onRun`/`waitForRun`. Style with CSS vars `--text`, `--muted`, `--line`, `--panel`, `--accent`, `--mono`.
-- Verify views before finishing: check `browser` and `console` in tool responses, `read_view_log`, `interact_view` (for controls; add `data-testid`), and `screenshot_view` (if render browser is configured; otherwise state what is untested). `canvas: true` (or `{"width", "height"}`) pins a live view on the graph canvas.
-
-## Documents
-- `README.md` and `docs/*.md` (Markdown + KaTeX + `[[node:...]]`/`[[view:...]]`/`[[doc:...]]` links). Read plan/decision docs before large changes and update via `edit_doc`.
-
-## Timeline
-- Python nodes: `exuvia.state()` (<=1 MB JSON persisted across successful runs; reset on full refresh), `exuvia.progress(completed, total?, unit?, phase?)`, `exuvia.post(markdown, view=...)` (conditional alerts/summaries; manual/agent runs hidden in `read_timeline` unless `by_hand: true`).
-- Email: `exuvia.email(to, subject, markdown, view=..., picture=True, attach={...})` with `exuvia.table(df)`, `exuvia.chart(df, spec)`, `exuvia.image(...)`. Sent on successful non-cached scheduled/CLI runs (`[test]` copy to caller on manual/agent runs); check delivery in `read_run`'s `emails`.
-
-## Stages
-- Group graphs >10 nodes via `set_stage` (stored in exuvia.json; never invalidates outputs).
-
-## When exuvia itself is the problem
-- If a tool fails on valid input, contradicts this guide, or lacks a needed feature, say so plainly and offer `report_issue` (drafts a prefilled GitHub issue at github.com/rlancer/exuvia; never for user node/data bugs)."""
+def _unquoted(name: str, args: Any) -> Any:
+    """``args`` with a list, object, number or boolean that came as its JSON
+    text (``"reads": "[\\"prices\\"]"``) read as what it is: models send that
+    for a tool whose schema they were not given, only its arguments. An
+    argument whose schema takes text is never touched."""
+    if name not in _SPECS or not isinstance(args, dict):
+        return args
+    props, out = _SPECS[name]["input_schema"].get("properties", {}), dict(args)
+    for key, value in args.items():
+        want = _JSON_TYPES.get(props.get(key, {}).get("type")) if isinstance(props.get(key, {}).get("type"), str) else None
+        if want is None or not isinstance(value, str):
+            continue
+        try:
+            read = json.loads(value)
+        except ValueError:
+            continue
+        if isinstance(read, want) and (want is bool or not isinstance(read, bool)):
+            out[key] = read
+    return out
 
 
 def _validate(name: str, args: Any) -> str | None:
@@ -1392,6 +1370,9 @@ SEEN_MAX = 5000  # versions remembered for outside callers, the oldest forgotten
 
 
 class Agent:
+    # Whether the model gets the short tool list and guide, and reads the rest by topic (guide.compact_tools).
+    compact = True
+
     def __init__(self, ws: Workspace, command: str = "serve"):
         self.ws = ws
         # The exuvia command hosting this agent (serve, hub or mcp): the
@@ -1435,6 +1416,7 @@ class Agent:
         run are recorded as ``origin``'s. ``reader`` names the caller whose
         reads a write is checked against (default: ``origin`` and the person
         signed in)."""
+        args = _unquoted(name, args)
         problem = _validate(name, args)
         if problem:
             return False, f"INVALID_INPUT: {problem}", {}
@@ -1488,6 +1470,17 @@ class Agent:
         if self.ws.integrations is None:
             skip.add("describe_integration")
         return [t for t in self.tools() if t["name"] not in skip]
+
+    def _offered_tools(self) -> list[dict[str, Any]]:
+        """The tool list the model is given: _model_tools, compact
+        (guide.compact_tools) when this agent is."""
+        if not self.compact:
+            return self._model_tools()
+        from . import render
+
+        # The tool that answers with pictures stays by name: llm.py clears old results, all but that tool's, by it.
+        pictures = (AnthropicProvider.PICTURE_TOOL,) if render.available() else ()
+        return compact_tools([GUIDE_TOOL, *self._model_tools()], READ_TOOLS.__contains__, pictures)
 
     async def _dispatch(self, name: str, args: dict[str, Any], origin: str = "agent") -> tuple[bool, str, dict[str, Any]]:
         spec = _SPECS.get(name)
@@ -2587,27 +2580,30 @@ class Agent:
         """What the UI showed for this conversation, for replay after a reload."""
         return list(self._load(session_id)[1])
 
+    def _packages_text(self) -> str:
+        return f"- Python packages: {_available_packages(self.ws.project.root)}; {_packages_how()}"
+
+    def _view_packages_text(self) -> str:
+        return f"- View npm packages: {_view_packages(self.ws.project.root)}"
+
+    def _params_text(self) -> str:
+        specs = self.ws.project.params
+        if not specs:
+            return "This project declares none yet."
+        now = self.ws.resolve_params()
+        return "This project declares:\n" + "\n".join(
+            f"- `{n}` ({s['type']}, default {s['default']!r}, currently {now.get(n)!r})"
+            + (f": {s['description']}" if s["description"] else "")
+            for n, s in specs.items()
+        )
+
     def _dynamic_instructions(self) -> str:
         """Per-project context appended after the static SYSTEM prompt so edits to
         packages, parameters, docs, or integrations never bust the cached prefix."""
-        ws = self.ws
-        specs = ws.project.params
-        if specs:
-            now = ws.resolve_params()
-            lines = [
-                f"- `{n}` ({s['type']}, default {s['default']!r}, currently {now.get(n)!r})"
-                + (f": {s['description']}" if s["description"] else "")
-                for n, s in specs.items()
-            ]
-            params = "This project declares:\n" + "\n".join(lines)
-        else:
-            params = "This project declares none yet."
-        notes = ws.project.instructions()
+        notes = self.ws.project.instructions()
         return (
-            "## Project environment\n"
-            f"- Python packages: {_available_packages(ws.project.root)}; {_packages_how()}\n"
-            f"- View npm packages: {_view_packages(ws.project.root)}\n\n"
-            f"## Run parameters\n{params}"
+            f"## Project environment\n{self._packages_text()}\n{self._view_packages_text()}\n\n"
+            f"## Run parameters\n{self._params_text()}"
             + (f"\n\n## Project notes\n{notes}" if notes else "")
             + self._run_identity_note()
             + self._integrations_note()
@@ -2616,13 +2612,42 @@ class Agent:
         )
 
     def instructions(self) -> str:
-        """The system prompt: how exuvia works, this project's parameters and its
+        """The whole guide: how exuvia works, this project's parameters and its
         notes. Also served at `GET /guide` for agents that drive exuvia over HTTP."""
         return SYSTEM + "\n\n" + self._dynamic_instructions()
 
+    def brief(self) -> str:
+        """What an MCP client is told when it connects: short, and to read the
+        guide (guide.py says why)."""
+        store = self.ws.integrations
+        integrations = store.project_list(self.ws.project_id) if store is not None and self.ws.project_id else None
+        return brief(list(self.ws.project.params), self.ws.project.instructions(), self._lock_note(), integrations)
+
+    def topic(self, topic: str) -> str:
+        """One topic of the guide, with what this project adds to it."""
+        here = {
+            "nodes": self._packages_text, "views": self._view_packages_text, "params": self._params_text,
+            "env": lambda: (self._run_identity_note() + self._integrations_note()).strip(),
+            "hub": lambda: self._integrations_note().strip(),
+            "documents": lambda: self._docs_note().strip(),
+        }.get(topic)
+        more = here() if here else ""
+        return topic_text(topic, self.tools()) + (f"\n\n{more}" if more else "")
+
+    def guide(self, args: dict[str, Any]) -> tuple[bool, str]:
+        """The ``guide`` tool: the whole guide, one topic, or one tool's schema."""
+        args = guide_args(args)
+        if args.get("tool"):
+            return tool_answer(args["tool"], self.tools())
+        if args.get("topic") is None:
+            return True, self.instructions()
+        problem = topic_problem(args["topic"])
+        return (False, problem) if problem else (True, self.topic(args["topic"]))
+
     def _system_for_model(self) -> str:
         """System prompt with an explicit cache boundary between static and dynamic sections."""
-        return SYSTEM + DYNAMIC_SYSTEM_SPLIT + self._dynamic_instructions()
+        static = compact_system() if self.compact else SYSTEM
+        return static + DYNAMIC_SYSTEM_SPLIT + self._dynamic_instructions()
 
     def _run_identity_note(self) -> str:
         """Configured run-identity audiences and how nodes call verified
@@ -2743,7 +2768,7 @@ class Agent:
         before = list(history)
         provider.add_user(history, message + context)
         system = self._system_for_model()
-        tools = self._model_tools()
+        tools = self._offered_tools()
         if toolbox is not None:
             system += toolbox.instructions()
             tools = [*tools, *toolbox.tools]
@@ -2768,6 +2793,8 @@ class Agent:
                 if turn is None or turn.status == "fatal":
                     history[:] = before
                     break
+                if turn.usage:
+                    yield {"type": "usage", **turn.usage}
                 answered = True
                 if turn.status == "end":
                     break
@@ -2776,20 +2803,26 @@ class Agent:
 
                 calls, results = list(turn.calls), []
                 for call in turn.calls:
-                    args = call.args or {}
-                    yield {"type": "tool", "id": call.id, "name": call.name, "input": _ui_input(call.name, args)}
+                    # A tool called through `read` or `write` is shown, and run, as itself.
+                    name, args, problem = expand_call(call.name, call.args, READ_TOOLS.__contains__)
                     if call.parse_error:
-                        ok, text, extra = False, f"INVALID_INPUT: {call.parse_error}", {}
+                        problem = f"INVALID_INPUT: {call.parse_error}"
+                    yield {"type": "tool", "id": call.id, "name": name, "input": _ui_input(name, args or {})}
+                    if problem:
+                        ok, text, extra = False, problem, {}
                     elif toolbox is not None and call.name in toolbox:
                         ok, text = await toolbox.call(call.name, call.args)
                         extra = {"mcp": toolbox.server_of(call.name)}
+                    elif name == "guide":
+                        ok, text = self.guide(args or {})
+                        extra = {}
                     else:
-                        ok, text, extra = await self.call_tool(call.name, call.args, reader=reader)
+                        ok, text, extra = await self.call_tool(name, args, reader=reader)
                     # Pictures go to the model, not into the transcript the workbench keeps.
                     images = extra.pop("images", None) if isinstance(extra, dict) else None
                     if images:
                         extra = {**extra, "pictures": len(images)}
-                    yield {"type": "tool_result", "id": call.id, "name": call.name, "ok": ok, "summary": text[:400], **extra}
+                    yield {"type": "tool_result", "id": call.id, "name": name, "ok": ok, "summary": text[:400], **extra}
                     results.append((call.id, text, not ok, images) if images else (call.id, text, not ok))
                 provider.add_tool_results(history, results)
                 calls = []
@@ -2921,6 +2954,15 @@ async def _compact(provider: OpenAICompatProvider, history: list[Any], request: 
     return True
 
 
+def add_usage(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
+    """Two counts of tokens (llm.Turn.usage) as one. ``cost`` is there when
+    the provider reported one for either."""
+    keys = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
+    out = {"type": "usage", **{k: int(a.get(k) or 0) + int(b.get(k) or 0) for k in keys}}
+    costs = [u["cost"] for u in (a, b) if u.get("cost") is not None]
+    return {**out, "cost": sum(costs)} if costs else out
+
+
 def _record(transcript: list[dict[str, Any]], ev: dict[str, Any]) -> None:
     """Append a UI event to the saved transcript, merging streamed text."""
     kind = ev.get("type")
@@ -2929,6 +2971,11 @@ def _record(transcript: list[dict[str, Any]], ev: dict[str, Any]) -> None:
             transcript[-1]["text"] += ev.get("text", "")
         else:
             transcript.append({"type": "text", "text": ev.get("text", "")})
+    elif kind == "usage":  # one entry for each message, after what it paid for
+        n = next((i for i in range(len(transcript) - 1, -1, -1) if transcript[i].get("type") in ("user", "usage")), None)
+        if n is not None and transcript[n]["type"] == "usage":
+            ev = add_usage(transcript.pop(n), ev)
+        transcript.append(dict(ev))
     elif kind in ("tool", "tool_result", "error"):
         transcript.append(dict(ev))
 

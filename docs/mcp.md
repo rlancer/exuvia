@@ -6,9 +6,13 @@ run pipelines with the model you already use; exuvia needs no API key of its
 own. The client gets exactly the tools the built-in agent has (listed under
 [The agent](agent.md): nodes, helpers, views, stages, runs, revisions and
 tags, parameters, packages, secrets, `docs`, `version` and `report_issue`)
-and a `guide` tool. The agent's instructions (how exuvia
-works, this project's parameters and `AGENTS.md`) are the server's
-instructions, and `guide` returns them for clients that don't pass those on.
+and a `guide` tool. `guide` returns how exuvia works with this project's
+parameters, packages and `AGENTS.md`: all of it, or one part with `topic`
+(`nodes`, `sql`, `views`, `params`, `env`, `hub`, `catalogs`, `timeline`,
+`email`, `documents`, `history`, `stages`, `exuvia`), and with `tool` one
+tool's exact input schema. The server's own instructions, which a client
+reads as it connects, are a few lines: what exuvia is, those topics, and as
+much of `AGENTS.md` as fits in the 4,096 characters that clients keep.
 Each tool carries MCP's `readOnlyHint`: true for those that only read (`guide`,
 `list_*`, `read_*`, `query_data`, `screenshot_view`, `docs`, `version`,
 `report_issue`, and the hub's `list_projects`, `list_people`, `list_groups`,
@@ -37,6 +41,27 @@ after `pipx install exuvia`. (Older commands with `exuvia[mcp]` still work:
 the MCP SDK used to be an extra and is now always installed.) To have your agent
 install exuvia and add the server itself, see
 [Set up with your agent](agent-setup.md).
+
+**Fewer tokens: the compact list.** Every tool's schema is some 10,000
+tokens. Claude Code looks tools up as it needs them, so there the full list
+costs little and is the better choice. A client that puts every schema in
+each request can ask for a compact list instead: the tools nearly every task
+uses (nodes, runs, queries, `guide` and `docs`) as they are, and the rest
+behind two tools, `read` (changes nothing) and `write`, which list the
+others with their arguments. It is `--compact` on the command line and
+`?mode=compact` at the end of an HTTP address:
+
+```bash
+exuvia mcp --compact my-project
+```
+
+```json
+{"mcpServers": {"exuvia": {"type": "http", "url": "https://hub.example.com/mcp?mode=compact", "headers": {"Authorization": "Bearer exv_..."}}}}
+```
+
+It does everything the full list does. What it gives up is the client's own
+view of each tool: a client that asks before a call shows `write`, not
+`delete_view`, and allowing `write` once allows everything under it.
 
 **Which mode.** With a directory, `exuvia mcp` opens the project itself and
 needs nothing else running; its schedules don't fire (that is `exuvia serve`'s
@@ -204,6 +229,29 @@ agent's instructions ask it to offer this whenever exuvia is at fault, and to
 leave secrets and your data out. Issues from anyone are welcome, with or
 without an agent.
 
+## Without MCP: a skill and the command line
+
+A coding agent with a shell needs no MCP server. `exuvia setup` with `--cli`
+writes a short skill into the repository, which the agent reads only when a
+task is about exuvia:
+
+```bash
+uvx exuvia@latest setup claude --cli                                     # the project in this folder
+uvx exuvia@latest setup codex --cli --url https://hub.example.com/p/research   # one on a server or a hub
+```
+
+Claude Code's goes to `.claude/skills/exuvia/SKILL.md`; Codex's and
+Antigravity's to `.agents/skills/exuvia/SKILL.md`. `--dir` names another
+repository. With `--url` the commands read the token from `EXUVIA_API_TOKEN`
+(or `EXUVIA_API_TOKEN_FILE`), which the skill names and never holds.
+
+The skill does not repeat what exuvia can say itself, so there is little in
+it to go out of date: it names the commands, and `exuvia tool guide -a
+topic=views` and `exuvia tool <name> --schema` answer from the exuvia they
+reach. When a newer exuvia would write the skill differently, `exuvia tool
+guide` says so and gives the command that rewrites it. Your own edits to the
+file don't count as out of date, but rewriting it replaces them.
+
 ## When MCP doesn't connect
 
 Some setups never get an MCP connection working: a client without MCP, a
@@ -216,6 +264,7 @@ export EXUVIA_URL=https://hub.example.com/p/research   # or http://127.0.0.1:742
 export EXUVIA_API_TOKEN_FILE=~/.exuvia-token          # or EXUVIA_API_TOKEN=exv_...
 exuvia tool                                           # list the tools
 exuvia tool guide                                     # how to work in this project: read it first
+exuvia tool guide -a topic=views                      # ...or the part your task needs
 exuvia tool run_node --schema                         # a tool's description and input schema
 exuvia tool run_node -a name=prices -a wait_seconds=120
 echo '{"name": "x", "kind": "sql", "source": "select 1"}' | exuvia tool write_node -

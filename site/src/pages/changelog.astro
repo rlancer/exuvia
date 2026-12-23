@@ -4,6 +4,7 @@ import { GITHUB, PYPI } from "../lib/project";
 import { url } from "../lib/paths";
 
 const changes = [
+  [714, "An agent that reads what it needs", "The built-in agent loads tools and guidance as a task calls for them, builds better dashboards, and shows the tokens a chat has used. exuvia setup --cli sets a coding agent up with no MCP server.", "agent"],
   [703, "Admins see their own projects", "A hub admin's Home and projects are now their own. Every other project and group is in Admin → Projects, with search and sort.", "hub"],
   [697, "The whole workbench, read-only, with no server", "Publish a project's workbench as static files with exuvia publish-workbench, so anyone can look behind an app.", "publish-views"],
   [692, "Connect an agent, step by step", "Pick your coding agent in the Connect dialog and follow its own steps. uv is asked for only where it is needed.", "mcp"],
