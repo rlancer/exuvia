@@ -1,7 +1,7 @@
 #!/bin/bash
-# Stands in for the GitHub CLI in a silent draft of this video (video.mjs puts it on PATH only then).
+# Stands in for the GitHub CLI in this video (video.mjs puts it first on PATH), where the picture says so.
 # It contacts nothing: the "repository" is a bare one in the stage folder, which .gitconfig there
-# (insteadOf) has git use for github.com/you/. A finished take uses the real gh.
+# (insteadOf) has git use for github.com/you/.
 set -e
 case "$1 $2" in
   "auth status") ;;
