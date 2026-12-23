@@ -1338,6 +1338,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         note: str | None = None,
         cascade: bool = True,
         retract: list[dict[str, Any]] | None = None,
+        attach_files: list[str] | None = None,
     ) -> dict[str, Any]:
         """Record ``data`` (a ``parquet`` or ``json`` file, per ``fmt``) and/or
         explicit key retractions ``retract`` (#741) as push node ``name``'s
@@ -1445,6 +1446,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             finally:
                 if node.partition_by:
                     shutil.rmtree(self._staging(run_id), ignore_errors=True)
+            if attach_files:
+                await asyncio.to_thread(self.store.rebind_source_files, list(attach_files), name, run_id, key)
             if not cascade:
                 self.store.append_log(
                     run_id, "exuvia: not cascaded: the push asked to hold the nodes downstream until the others are in\n"
@@ -1465,6 +1468,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 "changed_partitions": list(stats.get("changed_partitions", [])),
                 "removed_partitions": list(stats.get("removed_partitions", [])),
                 "changed": bool(prev is None or prev["artifact_id"] != fields["artifact_id"]),
+                "attached_files": list(attach_files or []),
             }
             fields["receipt"] = receipt
             self._finish(run_id, name, key, status="success", **fields)
@@ -1478,6 +1482,102 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         return {
             **run_out, "receipt": receipt, "cascade": started, "up_to_date": up_to_date, "already_running": running,
         }
+
+    async def push_file(
+        self,
+        name: str,
+        raw: bytes,
+        *,
+        filename: str,
+        media_type: str | None = None,
+        source_key: str | None = None,
+        params: dict[str, Any] | None = None,
+        note: str | None = None,
+        run_id: str | None = None,
+        stage: bool = False,
+        cascade: bool = True,
+    ) -> dict[str, Any]:
+        """Store raw versioned source file bytes for push node ``name`` (#737).
+
+        - With ``stage=True``: stores the exact bytes, uploads to S3, and records
+          the file under a staged run placeholder so the caller can immediately
+          reference its ``id`` (``exf_...``) inside a subsequent ``push(..., attach_files=[id])``.
+        - With ``run_id``: attaches the versioned file to that existing run of ``name``.
+        - Otherwise: creates a new succeeded push run whose JSON output is the
+          versioned ``SourceFile`` descriptor and cascades downstream.
+        """
+        from .source_files import public_meta, write_bytes_to_dir
+
+        self.graph = self.project.load()
+        node = self.graph.nodes.get(name)
+        if node is None:
+            raise KeyError(f"no node named {name}")
+        if not node.push:
+            raise ValueError(f"{name} is not a push node: add push=True to @exuvia.node(...) to upload files")
+        if node.parse_error:
+            raise ValueError(f"{name} has an error: {node.parse_error}")
+
+        resolved = self.resolve_params(params)
+        own, key = self.node_params(name, resolved)
+        files_dir = self.project.state_dir / "artifacts" / name / "files"
+        dest, meta = await asyncio.to_thread(
+            write_bytes_to_dir, files_dir, raw, filename=filename, media_type=media_type, source_key=source_key
+        )
+        rel = self._rel(str(dest))
+        assert rel is not None
+        await asyncio.to_thread(self._upload, rel)
+
+        now = time.time()
+        if stage or run_id is not None:
+            target_run = run_id or f"staged-{meta['id']}"
+            if run_id is not None:
+                existing = self.store.run(run_id)
+                if existing is None or existing["node"] != name:
+                    raise KeyError(f"no run {run_id} for node {name}")
+                key = existing.get("params_key") or key
+            rec = {
+                "id": meta["id"],
+                "run_id": target_run,
+                "node": name,
+                "params_key": key,
+                "source_key": meta["source_key"],
+                "filename": meta["filename"],
+                "media_type": meta["media_type"],
+                "size": meta["size"],
+                "sha256": meta["sha256"],
+                "rel_path": rel,
+                "created_at": now,
+            }
+            await asyncio.to_thread(self.store.add_source_files, [rec])
+            return {"ok": True, "file": public_meta(rec), "staged": bool(stage)}
+
+        # Standalone file push: record a push run whose JSON output is the SourceFile descriptor.
+        import tempfile
+
+        descriptor = {k: v for k, v in meta.items() if k != "local_name"}
+        fd, tmp = tempfile.mkstemp(dir=self.project.state_dir, prefix="push-file-", suffix=".json")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(json.dumps(descriptor).encode("utf-8"))
+            pushed = await self.push(name, Path(tmp), "json", params=resolved, note=note, cascade=cascade)
+        finally:
+            with suppress(OSError):
+                os.unlink(tmp)
+        rec = {
+            "id": meta["id"],
+            "run_id": pushed["id"],
+            "node": name,
+            "params_key": key,
+            "source_key": meta["source_key"],
+            "filename": meta["filename"],
+            "media_type": meta["media_type"],
+            "size": meta["size"],
+            "sha256": meta["sha256"],
+            "rel_path": rel,
+            "created_at": now,
+        }
+        await asyncio.to_thread(self.store.add_source_files, [rec])
+        return {"ok": True, "file": public_meta(rec), "run": pushed}
 
     # -- atomic multi-node push batches (#743) -------------------------------
     def _batch_dir(self, batch_id: str) -> Path:
@@ -2245,6 +2345,10 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                     error = redact(f"{type(e).__name__}: {e}") or ""
                     on_log(f"exuvia: the output was not stored: {error}\n")
                     return self._finish(run_id, name, key, status="failed", error=error)
+                if res.source_files:
+                    await asyncio.to_thread(
+                        self._commit_source_files, run_id, name, key, res.source_files, source_dir=self._staging(run_id)
+                    )
                 status = self._finish(run_id, name, key, status="success", **fields)
                 self._save_state(run_id, name, res, full_refresh)
                 await self._publish_after(run_id, name, key)
@@ -2278,6 +2382,15 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 res.artifact_path, res.artifact_id, res.rows = keyed
         rel = self._rel(res.artifact_path)
         await asyncio.to_thread(self._upload, rel)
+        if res.source_files:
+            await asyncio.to_thread(
+                self._commit_source_files,
+                run_id,
+                name,
+                key,
+                res.source_files,
+                source_dir=self.project.state_dir / "artifacts" / name,
+            )
         status = self._finish(
             run_id,
             name,
@@ -2293,6 +2406,52 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         await self._publish_after(run_id, name, key)
         await self._published(run_id, res, params)
         return status
+
+    def _commit_source_files(
+        self,
+        run_id: str,
+        name: str,
+        params_key: str,
+        source_files: list[dict[str, Any]],
+        *,
+        source_dir: Path,
+    ) -> None:
+        """Persist attached source files produced by a Python node run into
+        ``.exuvia/artifacts/<node>/files/``, upload to S3, and record in store (#737)."""
+        dest_dir = self.project.state_dir / "artifacts" / name / "files"
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        now = time.time()
+        records: list[dict[str, Any]] = []
+        for sf in source_files:
+            local_name = sf.get("local_name")
+            if not local_name:
+                continue
+            src = source_dir / "files" / local_name
+            dst = dest_dir / local_name
+            if src.resolve() != dst.resolve() and src.is_file():
+                if not dst.is_file():
+                    shutil.copy2(src, dst)
+            if not dst.is_file():
+                continue
+            rel = self._rel(str(dst))
+            if not rel:
+                continue
+            self._upload(rel)
+            records.append({
+                "id": sf["id"],
+                "run_id": run_id,
+                "node": name,
+                "params_key": params_key,
+                "source_key": sf.get("source_key"),
+                "filename": sf["filename"],
+                "media_type": sf["media_type"],
+                "size": int(sf["size"]),
+                "sha256": sf["sha256"],
+                "rel_path": rel,
+                "created_at": now,
+            })
+        if records:
+            self.store.add_source_files(records)
 
     def project_instance(self) -> str:
         """Opaque, server-managed instance ID for this project (#585).

@@ -87,7 +87,7 @@ _RENDER_POSTS = re.compile(r"^/api/views/[^/]+/(query|refresh)$")
 # What a scoped publisher token (exp_..., publishers.py) may reach on its one
 # project: push, retract, atomic push batches, and cascade from its approved nodes.
 _PUBLISHER_POSTS = re.compile(
-    r"^/p/([^/]+)/api/(nodes/[^/]+/(push|retract)|cascade|push-batches(/[^/]+/(nodes/[^/]+|commit))?)$"
+    r"^/p/([^/]+)/api/(nodes/[^/]+/(push|retract|files)|cascade|push-batches(/[^/]+/(nodes/[^/]+|commit))?)$"
 )
 _PUBLISHER_DELETES = re.compile(r"^/p/([^/]+)/api/push-batches/[^/]+$")
 

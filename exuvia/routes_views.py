@@ -662,6 +662,92 @@ def view_routes(
             raise HTTPException(status, res["reason"] or "external link denied")
         return res
 
+    # -- view-scoped versioned source files (#737) ---------------------------
+    def _resolve_view_sf(request: Request, view_name: str, file_id: str, ctx: Ctx) -> tuple[dict[str, Any], Any]:
+        from .source_files import (
+            SourceFileExpiredError,
+            SourceFileForbiddenError,
+            SourceFileNotFoundError,
+            resolve_authorized_file,
+        )
+
+        entry = _app_scope_for_view(request, view_name)
+        approved = entry["approved_reads"] if entry is not None else None
+        try:
+            return resolve_authorized_file(ctx.ws, file_id, view=view_name, approved_reads=approved)
+        except SourceFileExpiredError as e:
+            raise HTTPException(410, str(e)) from e
+        except SourceFileForbiddenError as e:
+            raise HTTPException(403, str(e)) from e
+        except SourceFileNotFoundError as e:
+            raise HTTPException(404, str(e)) from e
+
+    @r.get("/views/{name}/source-files/{file_id}")
+    def view_source_file_meta(name: str, file_id: str, request: Request, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        from .source_files import public_meta
+
+        rec, _ = _resolve_view_sf(request, name, file_id, ctx)
+        return public_meta(rec)
+
+    @r.get("/views/{name}/source-files/{file_id}/preview")
+    def view_source_file_preview(name: str, file_id: str, request: Request, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        from .source_files import extract_preview, public_meta
+
+        rec, local = _resolve_view_sf(request, name, file_id, ctx)
+        raw = local.read_bytes()
+        return {"file": public_meta(rec), "preview": extract_preview(raw, rec["filename"], rec["media_type"])}
+
+    @r.get("/views/{name}/source-files/{file_id}/download", response_model=None)
+    def view_source_file_download(name: str, file_id: str, request: Request, ctx: Ctx = Depends(get_ctx)) -> Response:
+        from fastapi.responses import FileResponse
+        from .routes_data import _content_disposition
+
+        rec, local = _resolve_view_sf(request, name, file_id, ctx)
+        return FileResponse(
+            local,
+            media_type=rec["media_type"],
+            headers={
+                "Content-Disposition": _content_disposition(rec["filename"]),
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "private, no-cache",
+            },
+        )
+
+    @r.get("/views/{name}/source-files/{file_id}/attachments/{att_id}/preview")
+    def view_source_file_attachment_preview(
+        name: str, file_id: str, att_id: str, request: Request, ctx: Ctx = Depends(get_ctx)
+    ) -> dict[str, Any]:
+        from .source_files import SourceFileNotFoundError, extract_attachment, extract_preview
+
+        rec, local = _resolve_view_sf(request, name, file_id, ctx)
+        try:
+            att_meta, att_bytes = extract_attachment(local.read_bytes(), rec["filename"], rec["media_type"], att_id)
+        except SourceFileNotFoundError as e:
+            raise HTTPException(404, str(e)) from e
+        return {"attachment": att_meta, "preview": extract_preview(att_bytes, att_meta["filename"], att_meta["media_type"])}
+
+    @r.get("/views/{name}/source-files/{file_id}/attachments/{att_id}/download", response_model=None)
+    def view_source_file_attachment_download(
+        name: str, file_id: str, att_id: str, request: Request, ctx: Ctx = Depends(get_ctx)
+    ) -> Response:
+        from .routes_data import _content_disposition
+        from .source_files import SourceFileNotFoundError, extract_attachment
+
+        rec, local = _resolve_view_sf(request, name, file_id, ctx)
+        try:
+            att_meta, att_bytes = extract_attachment(local.read_bytes(), rec["filename"], rec["media_type"], att_id)
+        except SourceFileNotFoundError as e:
+            raise HTTPException(404, str(e)) from e
+        return Response(
+            att_bytes,
+            media_type=att_meta["media_type"],
+            headers={
+                "Content-Disposition": _content_disposition(att_meta["filename"]),
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "private, no-cache",
+            },
+        )
+
 def timeline_routes(r: APIRouter, get_ctx: Callable[..., Any], data: Callable[..., Any]) -> None:
     """Add the timeline's routes to ``r``. ``data`` as for ``view_routes``."""
     # -- timeline (timeline.py) -------------------------------------------------

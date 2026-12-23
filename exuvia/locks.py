@@ -101,7 +101,7 @@ def from_env() -> dict[str, Lock]:
 # the scheduler's tick. Everything else changes code or settings.
 _ALLOWED = re.compile(
     r"^/("
-    r"nodes/[^/]+/(run|publish|push|retract|filter)"
+    r"nodes/[^/]+/(run|publish|push|retract|files|filter)"
     r"|push-batches(/[^/]+(/(nodes/[^/]+|commit))?)?"
     r"|run|run-stale|cascade|backfill|runs/[^/]+/cancel|schedule/tick"
     r"|query(/export)?|views/[^/]+/query(/export)?|timeline/[^/]+/query(/export)?|presence"

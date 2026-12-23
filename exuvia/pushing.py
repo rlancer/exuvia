@@ -660,6 +660,73 @@ def cancel_run(url: str, run_id: str, *, token: str | None = None, allow_http: b
         raise PushError(f"run {run_id} is not queued or running at {base}, so there is nothing to stop")
 
 
+def push_file(
+    node: str,
+    content: bytes | bytearray | memoryview | str | Path,
+    *,
+    filename: str | None = None,
+    media_type: str | None = None,
+    source_key: str | None = None,
+    url: str | None = None,
+    project: str | None = None,
+    params: dict[str, Any] | None = None,
+    note: str | None = None,
+    cascade: bool = True,
+    stage: bool = False,
+    run_id: str | None = None,
+    token: str | None = None,
+    allow_http: bool = False,
+    timeout: float = 300.0,
+) -> dict[str, Any]:
+    """Upload raw versioned source file bytes of any type to push node ``node`` (#737)."""
+    from .remote import Unreachable, auth_error
+
+    if isinstance(content, Path):
+        raw = content.read_bytes()
+        fname = filename or content.name
+    elif isinstance(content, (bytes, bytearray, memoryview)):
+        raw = bytes(content)
+        fname = filename or "file.bin"
+    elif isinstance(content, str):
+        raw = content.encode("utf-8")
+        fname = filename or "file.txt"
+    else:
+        raise PushError(f"push_file takes bytes, str, or Path, not {type(content).__name__}")
+
+    target_url = (url or os.environ.get("EXUVIA_URL") or "").rstrip("/")
+    if not target_url:
+        raise PushError("pass url= or set EXUVIA_URL")
+    if project:
+        target_url = f"{target_url}/p/{quote(project, safe='')}"
+
+    query: dict[str, Any] = {"filename": fname, "cascade": "true" if cascade else "false"}
+    if media_type:
+        query["media_type"] = media_type
+    if source_key:
+        query["source_key"] = source_key
+    if params is not None:
+        query["params"] = json.dumps(params)
+    if note:
+        query["note"] = note
+    if stage:
+        query["stage"] = "true"
+    if run_id:
+        query["run_id"] = run_id
+
+    headers = {"Content-Type": media_type or "application/octet-stream"}
+    try:
+        with _connect(target_url, allow_http, "push", token, timeout) as http:
+            base = http.where
+            r = http.post(f"/api/nodes/{quote(node, safe='')}/files", params=query, content=raw, headers=headers)
+    except Unreachable as e:
+        raise PushError(str(e)) from e
+    if r.status_code == 401:
+        raise PushError(auth_error(base, r))
+    if r.status_code >= 400:
+        raise PushError(f"{base}: HTTP {r.status_code}: {r.text[:400]}")
+    return r.json()
+
+
 def _connect(url: str, allow_http: bool, origin: str, token: str | None, timeout: float) -> Any:
     """remote.connect, its ValueError (a refused address, an unreadable
     token file) as a PushError."""

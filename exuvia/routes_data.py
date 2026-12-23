@@ -8,11 +8,19 @@ with the views' routes (routes_views.py)."""
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
+
+
+def _content_disposition(filename: str) -> str:
+    ascii_name = "".join(c if 32 <= ord(c) < 127 and c not in ('"', "\\") else "_" for c in filename) or "file"
+    utf8_name = quote(filename, safe="")
+    return f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{utf8_name}'
 
 from . import llm, rowfilter, sqlcatalog
 from .arrowstream import ArrowStream, wants_arrow
@@ -352,6 +360,83 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
             found[0],
             media_type=ARTIFACT_MEDIA_TYPES[kind],
             headers={"Cache-Control": "private, max-age=31536000, immutable", "ETag": f'"{artifact_id}/{part}"'},
+        )
+
+    # -- versioned source files (#737) ---------------------------------------
+    def _resolve_sf(ws: Any, file_id: str) -> tuple[dict[str, Any], Path]:
+        from .source_files import (
+            SourceFileExpiredError,
+            SourceFileForbiddenError,
+            SourceFileNotFoundError,
+            resolve_authorized_file,
+        )
+
+        try:
+            return resolve_authorized_file(ws, file_id)
+        except SourceFileExpiredError as e:
+            raise HTTPException(410, str(e)) from e
+        except SourceFileForbiddenError as e:
+            raise HTTPException(403, str(e)) from e
+        except SourceFileNotFoundError as e:
+            raise HTTPException(404, str(e)) from e
+
+    @r.get("/source-files/{file_id}")
+    def source_file_meta(file_id: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        from .source_files import public_meta
+
+        rec, _ = _resolve_sf(ctx.ws, file_id)
+        return public_meta(rec)
+
+    @r.get("/source-files/{file_id}/preview")
+    def source_file_preview(file_id: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        from .source_files import extract_preview, public_meta
+
+        rec, local = _resolve_sf(ctx.ws, file_id)
+        raw = local.read_bytes()
+        return {"file": public_meta(rec), "preview": extract_preview(raw, rec["filename"], rec["media_type"])}
+
+    @r.get("/source-files/{file_id}/download", response_model=None)
+    def source_file_download(file_id: str, ctx: Ctx = Depends(get_ctx)) -> FileResponse:
+        rec, local = _resolve_sf(ctx.ws, file_id)
+        disp = _content_disposition(rec["filename"])
+        return FileResponse(
+            local,
+            media_type=rec["media_type"],
+            headers={
+                "Content-Disposition": disp,
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "private, no-cache",
+            },
+        )
+
+    @r.get("/source-files/{file_id}/attachments/{att_id}/preview")
+    def source_file_attachment_preview(file_id: str, att_id: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+        from .source_files import SourceFileNotFoundError, extract_attachment, extract_preview
+
+        rec, local = _resolve_sf(ctx.ws, file_id)
+        try:
+            att_meta, att_bytes = extract_attachment(local.read_bytes(), rec["filename"], rec["media_type"], att_id)
+        except SourceFileNotFoundError as e:
+            raise HTTPException(404, str(e)) from e
+        return {"attachment": att_meta, "preview": extract_preview(att_bytes, att_meta["filename"], att_meta["media_type"])}
+
+    @r.get("/source-files/{file_id}/attachments/{att_id}/download", response_model=None)
+    def source_file_attachment_download(file_id: str, att_id: str, ctx: Ctx = Depends(get_ctx)) -> Response:
+        from .source_files import SourceFileNotFoundError, extract_attachment
+
+        rec, local = _resolve_sf(ctx.ws, file_id)
+        try:
+            att_meta, att_bytes = extract_attachment(local.read_bytes(), rec["filename"], rec["media_type"], att_id)
+        except SourceFileNotFoundError as e:
+            raise HTTPException(404, str(e)) from e
+        return Response(
+            att_bytes,
+            media_type=att_meta["media_type"],
+            headers={
+                "Content-Disposition": _content_disposition(att_meta["filename"]),
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "private, no-cache",
+            },
         )
 
     return data

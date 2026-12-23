@@ -571,3 +571,141 @@ def identity_token(audience: str) -> str:
     reason = info.get("reason") or "this run has no authorized user identity"
     raise RunIdentityError(str(reason))
 
+
+class SourceFile(dict):
+    """Opaque versioned reference to an attached source file (#737).
+
+    Behaves as a JSON-serializable ``dict`` (containing ``$exuvia_file``,
+    ``id``, ``filename``, ``media_type``, ``size``, ``sha256``, and
+    ``source_key``) with attribute access (``.id``, ``.filename``, etc.) so
+    nodes can return it directly, nest it in JSON, or store ``ref.id`` in a
+    DataFrame column for views to pass to ``<DocumentViewer />``.
+    """
+
+    @property
+    def id(self) -> str:
+        return str(self["id"])
+
+    @property
+    def filename(self) -> str:
+        return str(self["filename"])
+
+    @property
+    def media_type(self) -> str:
+        return str(self["media_type"])
+
+    @property
+    def size(self) -> int:
+        return int(self["size"])
+
+    @property
+    def sha256(self) -> str:
+        return str(self["sha256"])
+
+    @property
+    def source_key(self) -> str | None:
+        val = self.get("source_key")
+        return str(val) if val is not None else None
+
+
+def attach_file(
+    content: bytes | bytearray | memoryview | str | Any,
+    *,
+    filename: str | None = None,
+    media_type: str | None = None,
+    source_key: str | None = None,
+) -> SourceFile:
+    """Attach a versioned source file of any type to the current node run (#737).
+
+    ``content`` may be raw ``bytes``/``bytearray``/``memoryview``, a ``pathlib.Path``
+    (read byte-for-byte from disk), or ``str`` (UTF-8 encoded). Preserves the
+    exact bytes, filename, media type, size and SHA-256 independently of any
+    preview or conversion. Returns a :class:`SourceFile` reference whose
+    opaque ``.id`` (``exf_...``) can be placed in a table column or JSON output.
+    """
+    from pathlib import Path as _Path
+
+    from .source_files import clean_filename, guess_media_type, new_file_id, write_bytes_to_dir
+
+    if isinstance(content, _Path):
+        raw = content.read_bytes()
+        fname = filename or content.name
+    elif isinstance(content, (bytes, bytearray, memoryview)):
+        raw = bytes(content)
+        fname = filename or "file.bin"
+    elif isinstance(content, str):
+        raw = content.encode("utf-8")
+        fname = filename or "file.txt"
+    else:
+        raise TypeError(f"exuvia.attach_file takes bytes, str, or pathlib.Path, not {type(content).__name__}")
+
+    rt = _runtime
+    if rt is None or not rt.get("out_dir"):
+        import hashlib as _hashlib
+
+        cname = clean_filename(fname)
+        fid = new_file_id()
+        return SourceFile({
+            "$exuvia_file": fid,
+            "id": fid,
+            "filename": cname,
+            "media_type": guess_media_type(cname, media_type),
+            "size": len(raw),
+            "sha256": _hashlib.sha256(raw).hexdigest(),
+            "source_key": source_key,
+        })
+
+    files_dir = _Path(rt["out_dir"]) / "files"
+    _, meta = write_bytes_to_dir(
+        files_dir,
+        raw,
+        filename=fname,
+        media_type=media_type,
+        source_key=source_key,
+    )
+    rt.setdefault("source_files", []).append(meta)
+    public = {k: v for k, v in meta.items() if k != "local_name"}
+    return SourceFile(public)
+
+
+file = attach_file
+
+
+def push_file(
+    node: str,
+    content: bytes | bytearray | memoryview | str | Any,
+    *,
+    filename: str | None = None,
+    media_type: str | None = None,
+    source_key: str | None = None,
+    url: str | None = None,
+    project: str | None = None,
+    params: dict[str, Any] | None = None,
+    note: str | None = None,
+    cascade: bool = True,
+    stage: bool = False,
+    run_id: str | None = None,
+    token: str | None = None,
+    timeout: float = 300.0,
+) -> dict[str, Any]:
+    """Upload a raw versioned source file of any type to push node ``node`` (#737)."""
+    from .pushing import push_file as _push_file
+
+    return _push_file(
+        node,
+        content,
+        filename=filename,
+        media_type=media_type,
+        source_key=source_key,
+        url=url,
+        project=project,
+        params=params,
+        note=note,
+        cascade=cascade,
+        stage=stage,
+        run_id=run_id,
+        token=token,
+        timeout=timeout,
+    )
+
+

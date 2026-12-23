@@ -400,11 +400,11 @@ _READ_POSTS = re.compile(r"^/(query|views/[^/]+/(query(/export)?|external-link)|
 # author made them live so whoever looks at the view sees current data.
 _VIEW_REFRESH = re.compile(r"^/views/[^/]+/refresh$")
 _TOOL_POST = re.compile(r"^/tools/([^/]+)$")
-_PUSH_POSTS = re.compile(r"^/(nodes/[^/]+/(push|retract)|cascade|push-batches(/[^/]+/(nodes/[^/]+|commit))?)$")
+_PUSH_POSTS = re.compile(r"^/(nodes/[^/]+/(push|retract|files)|cascade|push-batches(/[^/]+/(nodes/[^/]+|commit))?)$")
 _PUSH_DELETES = re.compile(r"^/push-batches/[^/]+$")
 _APP_READER_GETS = re.compile(
     r"^(/project|/view-runtime/runtime\.js"
-    r"|/views/[^/]+/(bundle|data/[^/]+(/export)?|query|docs/.+|source-files/[^/]+(/(preview|download|attachments/[^/]+(/download)?))?))$"
+    r"|/views/[^/]+/(bundle|data/[^/]+(/export)?|query|docs/.+|source-files/[^/]+(/(preview|download|attachments/[^/]+(/(preview|download))?))?))$"
 )
 _APP_READER_POSTS = re.compile(r"^/views/[^/]+/(query(/export)?|refresh|external-link)$")
 

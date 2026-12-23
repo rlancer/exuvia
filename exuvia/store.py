@@ -1449,6 +1449,28 @@ class Store:
             out.append(d)
         return out
 
+    def rebind_source_files(self, file_ids: list[str], node: str, run_id: str, params_key: str) -> list[str]:
+        """Bind staged/existing source files belonging to ``node`` to ``run_id``."""
+        bound: list[str] = []
+        if not file_ids:
+            return bound
+        with self.db.transaction():
+            for fid in file_ids:
+                rows = self._q(
+                    "select id, node from source_files where project=? and id=? and expired_at is null",
+                    (self.scope, fid),
+                )
+                if not rows:
+                    raise KeyError(f"source file {fid} not found")
+                if rows[0]["node"] != node:
+                    raise ValueError(f"source file {fid} belongs to node {rows[0]['node']}, not {node}")
+                self._q(
+                    "update source_files set run_id=?, params_key=? where project=? and id=?",
+                    (run_id, params_key, self.scope, fid),
+                )
+                bound.append(fid)
+        return bound
+
     def source_file_paths(self, *, active_only: bool = True) -> set[str]:
         where = "project=? and expired_at is null" if active_only else "project=?"
         return {r["rel_path"] for r in self._q(f"select distinct rel_path from source_files where {where}", (self.scope,))}

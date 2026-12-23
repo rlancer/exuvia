@@ -14,7 +14,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any, Callable
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from . import auth
@@ -232,6 +232,7 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         note: str | None = None,
         cascade: bool = True,
         retract: str | None = None,
+        attach_files: str | None = None,
         ctx: Ctx = Depends(get_ctx),
     ) -> dict[str, Any]:
         """Upload a push node's output (pushing.py): the body is a parquet
@@ -268,6 +269,7 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
             if not isinstance(parsed_retract, list):
                 raise HTTPException(400, "retract must be a JSON list of key objects")
             retract_keys = parsed_retract
+        attached = [fid.strip() for fid in (attach_files or "").split(",") if fid.strip()] or None
         limit = max_bytes()
         fd, tmp = tempfile.mkstemp(dir=ws.project.state_dir, prefix="push-", suffix=f".{fmt}")
         try:
@@ -283,7 +285,7 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
             try:
                 run = await ws.push(
                     name, Path(tmp), fmt, params=values, note=(note or "")[:500] or None,
-                    cascade=cascade, retract=retract_keys,
+                    cascade=cascade, retract=retract_keys, attach_files=attached,
                 )
             except KeyError as e:
                 raise HTTPException(404, str(e.args[0])) from e
@@ -300,6 +302,57 @@ def run_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
             "ok": True, "run": run, "receipt": receipt, "cascade": run.pop("cascade", []),
             "up_to_date": run.pop("up_to_date", []), "already_running": run.pop("already_running", {}),
         }
+
+    @r.post("/nodes/{name}/files", status_code=201)
+    async def push_node_file(
+        name: str,
+        request: Request,
+        filename: str = Query(..., min_length=1, max_length=240),
+        media_type: str | None = None,
+        source_key: str | None = None,
+        params: str | None = None,
+        note: str | None = None,
+        run_id: str | None = None,
+        stage: bool = False,
+        cascade: bool = True,
+        ctx: Ctx = Depends(get_ctx),
+    ) -> dict[str, Any]:
+        """Upload raw versioned source file bytes of any type for push node
+        ``name`` (#737). Preserves exact bytes, filename and media type."""
+        from .source_files import MAX_SOURCE_FILE_BYTES, SourceFileError
+
+        ws = ctx.ws
+        _require_push_nodes(request, [name])
+        _need(ws, name)
+        try:
+            values = json.loads(params) if params else None
+        except ValueError as e:
+            raise HTTPException(400, "params must be a JSON object") from e
+        if values is not None and not isinstance(values, dict):
+            raise HTTPException(400, "params must be a JSON object")
+        buf = bytearray()
+        async for chunk in request.stream():
+            buf.extend(chunk)
+            if len(buf) > MAX_SOURCE_FILE_BYTES:
+                raise HTTPException(413, f"file exceeds maximum size ({MAX_SOURCE_FILE_BYTES // (1 << 20)} MB)")
+        ct = media_type or (request.headers.get("content-type") or "").split(";")[0].strip() or None
+        try:
+            return await ws.push_file(
+                name,
+                bytes(buf),
+                filename=filename,
+                media_type=ct,
+                source_key=source_key,
+                params=values,
+                note=(note or "")[:500] or None,
+                run_id=run_id,
+                stage=stage,
+                cascade=cascade,
+            )
+        except KeyError as e:
+            raise HTTPException(404, str(e.args[0])) from e
+        except (ValueError, SourceFileError) as e:
+            raise HTTPException(400, str(e)) from e
 
     @r.post("/nodes/{name}/retract")
     async def retract_node(
