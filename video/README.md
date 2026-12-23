@@ -168,7 +168,7 @@ bun install
 python tools/check.py help voice                               # is everything here? Add agent or hub for a video that needs them
 node help/tools/record.mjs getting-started --draft --stills    # silent, timed from estimates: out/help/getting-started-draft.mp4
 python tools/audio.py --script help/getting-started/script.json --dry-run   # the characters the voice would cost
-python tools/audio.py --script help/getting-started/script.json voice       # voices the lines that changed
+python tools/audio.py --script help/getting-started/script.json voice       # voices every line, and pays for each
 node help/tools/record.mjs getting-started                     # out/help/getting-started_4k.mp4 and _4k.srt
 ```
 
@@ -193,8 +193,8 @@ chapters are less than ten seconds apart, which YouTube refuses.
 
 `--draft` needs no voice, so the wording and the actions can be settled
 before any is paid for. `--stills` also writes a frame per beat to
-`out/help/<name>-stills/`. As with the overview, `audio.py voice` only voices
-the lines whose text changed.
+`out/help/<name>-stills/`. `audio.py voice` voices every line
+again, changed or not: after changing one, name it (`audio.py --script … voice build`).
 
 A new video is a folder in `help/` with a `script.json` and a `video.mjs`
 that exports `async function film(studio, { stage })`; `getting-started`
