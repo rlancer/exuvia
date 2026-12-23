@@ -1,6 +1,7 @@
 ---
 import Base from "../layouts/Base.astro";
 import Hero from "../components/Hero.astro";
+import Servers from "../components/Servers.astro";
 import Story from "../components/Story.astro";
 import { url } from "../lib/paths";
 import { videoPlayer } from "../lib/videos";
@@ -16,8 +17,8 @@ const film = await videoPlayer("exuvia-overview", "(max-width: 900px) 94vw, 52re
   current="home"
 >
   <Hero />
+  <Servers />
   <Story />
-  <FreeDeploy />
   <ConnectorStrip />
   <section class="film" id="film">
     <div class="wrap film-grid">
@@ -30,6 +31,7 @@ const film = await videoPlayer("exuvia-overview", "(max-width: 900px) 94vw, 52re
       <Fragment set:html={film} />
     </div>
   </section>
+  <FreeDeploy />
   <section class="wrap build" id="get-started">
     <h2>Start your first project</h2>
     <div class="actions">
@@ -46,7 +48,10 @@ const film = await videoPlayer("exuvia-overview", "(max-width: 900px) 94vw, 52re
       </div>
       <a class="btn btn-primary" href={url("/get-started/")}>Next steps →</a>
     </div>
-    <p class="handoff-link">Or <a href={url("/get-started/#agent-setup")}>set up with your coding agent</a>.</p>
+    <p class="handoff-link">
+      Or <a href={url("/get-started/#agent-setup")}>set up with your coding agent</a>, or
+      <a href={url("/docs/deploying/")}>run a hub for everyone at work</a>.
+    </p>
   </section>
 </Base>
 

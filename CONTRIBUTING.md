@@ -276,7 +276,12 @@ Markdown files holding any: `FIGURES` in `site/src/lib/docs.ts` places each one 
 a paragraph of a section, and the build fails when that paragraph or the
 picture is gone. The dots of the landing page's hero are the live apps' own data:
 `site/tools/clouds.py` makes them from what the apps publish, and the deploy
-from `main` runs it again. The story under the hero
+from `main` runs it again. Under the hero are two servers with the same twelve
+made-up apps (`site/src/components/Servers.astro`, played by
+`site/src/lib/servers.ts`): a service for each app, then one hub for all of
+them. Their numbers are measured, not written:
+`uv run --with "psycopg[binary]" --with sqlalchemy python site/tools/firm.py`
+runs the apps both ways and writes `site/src/assets/firm.json`. The story after them
 (`site/src/components/Story.astro`, played by `site/src/lib/story.ts`) is one
 question that the built-in agent was asked on `examples/world_soccer`: the
 file it wrote is `site/src/assets/number_one_days.sql`, and
