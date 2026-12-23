@@ -95,6 +95,13 @@ export function usageText(u: Usage): { line: string; rows: [string, string][] } 
   };
 }
 
+/** What to ask for in a project with nothing in it: each works with no key, no file and nothing set up. */
+export const STARTERS = [
+  "Chart this week's earthquakes around the world",
+  "Track daily currency exchange rates",
+  "Compare the weather in three cities",
+];
+
 /** The project's chat this browser had open last, kept per project. */
 export function chatKey(apiBase: string): string {
   return `exuvia-chat:${apiBase}`;

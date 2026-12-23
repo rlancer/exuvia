@@ -17,7 +17,7 @@ import { Token } from "@astryxdesign/core/Token";
 import { VStack } from "@astryxdesign/core/VStack";
 import { about, API_BASE, api, HUB_PROJECT, streamAgent, type AgentChat, type AgentEvent, type GraphNode } from "./api";
 import { onPageEvent } from "./pageEvents";
-import { addUsage, chatKey, itemsOf, usageOf, usageText, type Item, type SavedEvent, type Usage } from "./chat";
+import { STARTERS, addUsage, chatKey, itemsOf, usageOf, usageText, type Item, type SavedEvent, type Usage } from "./chat";
 import { AgentMcpDialog } from "./AgentMcp";
 import { IconChevronRight, IconClock, IconFolder, IconPlug, IconPlus, IconSliders, IconSpark } from "./icons";
 import { ago } from "./util";
@@ -78,7 +78,7 @@ const RECENT = 8;
 // The chat this browser had open in this project, so a reload brings it back.
 const CHAT_KEY = chatKey(API_BASE);
 
-function keptChat(): string | null {
+export function keptChat(): string | null {
   try {
     return localStorage.getItem(CHAT_KEY);
   } catch {
@@ -432,10 +432,7 @@ export const SidePanel = forwardRef<
   }, [enabled, agent, tab, empty]);
 
   const suggestions = !hasNodes
-    ? [
-        "Build a pipeline: daily prices for 10 large-cap tickers → returns → 60-day rolling correlation matrix",
-        "Create a node that loads a CSV from data/ and profiles each column",
-      ]
+    ? STARTERS
     : selected
       ? [
           `Explain what ${selected.name} does and what its output looks like`,
@@ -527,7 +524,7 @@ export const SidePanel = forwardRef<
                 onSubmit={send}
                 onStop={stop}
                 isStopShown={busy}
-                placeholder={hasNodes ? "Ask for a node, a fix, a chart, an analysis…" : "Describe the pipeline you want…"}
+                placeholder={hasNodes ? "Ask for a node, a fix, a chart, an analysis…" : "Describe what you want to build…"}
                 drawer={
                   selected && useCtx ? (
                     <ChatComposerDrawer>
