@@ -28,6 +28,7 @@ const STATIC_PAGES = [
   "/docs/",
   "/brand/",
   "/about/",
+  "/built-on/",
   "/contact/",
   "/privacy/",
   "/security/",

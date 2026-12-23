@@ -25,6 +25,7 @@ export const menus: Menu[] = [
     links: [
       ["Platform overview", "/product/"],
       ...Object.entries(products).map(([slug, name]): [string, string] => [name, `/product/${slug}/`]),
+      ["Move an app to a hub", "/product/teams/#move"],
       ["Deploy for $0", "/docs/deploy-free/"],
       ["All features", "/features/"],
     ],
@@ -48,6 +49,7 @@ export const menus: Menu[] = [
       ["Set up with an agent", "/get-started/#agent-setup"],
       ["Changelog", "/changelog/"],
       ["About exuvia", "/about/"],
+      ["Built on", "/built-on/"],
       ["Contact", "/contact/"],
     ],
   },

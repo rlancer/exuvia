@@ -4,9 +4,23 @@ import Workflows from "../components/Workflows.astro";
 import Evolution from "../components/Evolution.astro";
 import Compare from "../components/Compare.astro";
 import { url } from "../lib/paths";
-// Four comparisons consolidated into one tabbed matrix so the page stays crisp
+// Five comparisons consolidated into one tabbed matrix so the page stays crisp
 // without losing technical depth.
 const comparisons = [
+  {
+    id: "services",
+    label: "A service per app",
+    aria: "exuvia beside running each app as a service of its own",
+    columns: ["A service per app", "exuvia"],
+    rows: [
+      ["Opening it", "Loads its data, or keeps a copy of it in memory", "Asks for the rows it shows, from data prepared ahead of time"],
+      ["The data", "One copy in the memory of every app", "Parquet on disk or in your bucket, read by one hub"],
+      ["Running it", "A Docker image and a running process per app", "One hub; a view has no build step and no backend"],
+      ["Fresh data", "A cron job per app, or a restart", "A schedule per node; what depends on it can run again by itself"],
+      ["Who can open it", "Written into each app", "One sign-in, owner, editor and viewer roles, groups, and links that expire"],
+      ["The code", "A repository per app, and git for everyone who writes one", "Every save kept with its author, a diff and restore, and copied to git if you want it there"],
+    ],
+  },
   {
     id: "ai-tools",
     label: "AI chat & coding agents",
