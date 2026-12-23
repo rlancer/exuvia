@@ -6,6 +6,8 @@ import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Center } from "@astryxdesign/core/Center";
+import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
+import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
 import { List, ListItem } from "@astryxdesign/core/List";
@@ -17,7 +19,18 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { Typeahead, TypeaheadItem } from "@astryxdesign/core/Typeahead";
 import type { SearchableItem, SearchSource } from "@astryxdesign/core/Typeahead";
 import { VStack } from "@astryxdesign/core/VStack";
-import { appsApi, sharingApi, type AppAddresses, type GeneralAccess, type Member, type Person, type Role, type Sharing } from "./api";
+import {
+  appsApi,
+  sharingApi,
+  type AppAccessSummary,
+  type AppAddresses,
+  type GeneralAccess,
+  type Member,
+  type Person,
+  type PublishersSummary,
+  type Role,
+  type Sharing,
+} from "./api";
 import { HUB_HOME } from "./appHost";
 import { appUrl, linkOnAppHost, linkToApp } from "./appMode";
 import { AppDialog } from "./ui/AppDialog";
@@ -292,6 +305,12 @@ export function ShareDialog(props: {
               {!!props.views?.length && (
                 <AppLink project={project} views={props.views} initial={props.view} apps={apps} onApps={setApps} />
               )}
+
+              {manage && !!props.views?.length && (
+                <AppAccessSection project={project} views={props.views} initial={props.view} />
+              )}
+
+              {manage && <PublishersSection project={project} />}
 
               {manage && (
                 <Links
@@ -640,5 +659,292 @@ function Links(props: {
         <Button label="Create link" isDisabled={props.busy} onClick={create} />
       </HStack>
     </VStack>
+  );
+}
+
+function AppAccessSection(props: { project: string; views: ViewRef[]; initial?: string }) {
+  const [view, setView] = useState(props.initial ?? props.views[0]?.name ?? "");
+  const [info, setInfo] = useState<AppAccessSummary | null>(null);
+  const [selectedReads, setSelectedReads] = useState<string[]>([]);
+  const [email, setEmail] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    if (!view) return;
+    sharingApi.appAccess(props.project, view).then(
+      (res) => {
+        setInfo(res);
+        setSelectedReads(res.approved_reads);
+        setErr(null);
+      },
+      (e: Error) => setErr(e.message),
+    );
+  }, [props.project, view]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const toggleRead = (node: string, on: boolean) => {
+    setSelectedReads((cur) => (on ? [...new Set([...cur, node])] : cur.filter((x) => x !== node)));
+  };
+
+  const saveApprovals = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      const res = await sharingApi.approveAppOutputs(props.project, view, { reads: selectedReads, docs: info?.approved_docs ?? [] });
+      setInfo(res);
+      setSelectedReads(res.approved_reads);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const grantUser = async () => {
+    if (!email.trim()) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const res = await sharingApi.grantAppAccess(props.project, view, {
+        kind: "user",
+        email: email.trim(),
+        reads: selectedReads,
+        docs: info?.approved_docs ?? [],
+      });
+      setInfo(res);
+      setSelectedReads(res.approved_reads);
+      setEmail("");
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const revoke = async (grantId: string) => {
+    setBusy(true);
+    setErr(null);
+    try {
+      const res = await sharingApi.revokeAppAccess(props.project, view, grantId);
+      setInfo(res);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Collapsible
+      trigger={
+        <HStack gap={2} vAlign="center">
+          <Heading level={3}>App-only reader access</Heading>
+          {info && info.grants.length > 0 && <Badge variant="info" label={info.grants.length} />}
+          {info && info.unapproved_reads.length > 0 && <Badge variant="warning" label="New inputs" />}
+        </HStack>
+      }
+    >
+      <VStack gap={3}>
+        <Text type="supporting" color="secondary">
+          Grant readers access to one published app and its approved current outputs without exposing the workbench, code, other nodes, or run history.
+        </Text>
+        {props.views.length > 1 && (
+          <Selector
+            size="sm"
+            label="Published app"
+            options={props.views.map((v) => ({ value: v.name, label: v.title || v.name }))}
+            value={view}
+            onChange={(v) => v && setView(v)}
+          />
+        )}
+        {err && <Banner status="error" title={err} />}
+        {info && info.unapproved_reads.length > 0 && (
+          <Banner
+            status="warning"
+            title={`Unapproved inputs: ${info.unapproved_reads.join(", ")}`}
+            description="App-only readers cannot read newly added inputs until you approve them below."
+          />
+        )}
+        {info && info.browser_payload.length > 0 && (
+          <VStack gap={1.5}>
+            <Text type="supporting" weight="medium">
+              Approved current outputs (delivered to the browser)
+            </Text>
+            {info.browser_payload.map((p) => (
+              <CheckboxInput
+                key={p.node}
+                size="sm"
+                label={`${p.node}${p.rows != null ? ` (${p.rows} rows)` : ""}${p.columns.length ? ` — ${p.columns.slice(0, 5).join(", ")}` : ""}`}
+                value={selectedReads.includes(p.node)}
+                isDisabled={busy}
+                onChange={(on) => toggleRead(p.node, on)}
+              />
+            ))}
+            <HStack>
+              <Button size="sm" label="Save approved outputs" isDisabled={busy} onClick={() => void saveApprovals()} />
+            </HStack>
+          </VStack>
+        )}
+        {info && info.grants.length > 0 && (
+          <List density="compact" hasDividers edge="flush">
+            {info.grants.map((g) => (
+              <ListItem
+                key={g.id}
+                label={g.label}
+                description={`${g.principal_kind === "group" ? "Group" : g.email || "User"} · app-only reader`}
+                endContent={<Button size="sm" variant="ghost" label="Revoke" isDisabled={busy} onClick={() => void revoke(g.id)} />}
+              />
+            ))}
+          </List>
+        )}
+        <HStack gap={2} vAlign="end" wrap="wrap">
+          <TextInput
+            size="sm"
+            label="Reader email"
+            placeholder="reader@example.com"
+            value={email}
+            isDisabled={busy}
+            onChange={setEmail}
+            onEnter={() => void grantUser()}
+            containerXstyle={styles.grow}
+          />
+          <Button size="sm" label="Grant app access" isDisabled={busy || !email.trim()} onClick={() => void grantUser()} />
+        </HStack>
+      </VStack>
+    </Collapsible>
+  );
+}
+
+function PublishersSection(props: { project: string }) {
+  const [info, setInfo] = useState<PublishersSummary | null>(null);
+  const [name, setName] = useState("");
+  const [selectedNodes, setSelectedNodes] = useState<string[]>([]);
+  const [createdToken, setCreatedToken] = useState<string | null>(null);
+  const [copied, copy] = useCopy();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    sharingApi.publishers(props.project).then(
+      (res) => {
+        setInfo(res);
+        setSelectedNodes((cur) => (cur.length ? cur.filter((n) => res.push_nodes.includes(n)) : res.push_nodes.slice(0, 1)));
+      },
+      () => {},
+    );
+  }, [props.project]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  if (!info || info.push_nodes.length === 0) return null;
+
+  const toggleNode = (node: string, on: boolean) => {
+    setSelectedNodes((cur) => (on ? [...new Set([...cur, node])] : cur.filter((x) => x !== node)));
+  };
+
+  const createToken = async () => {
+    if (!selectedNodes.length) return;
+    setBusy(true);
+    setErr(null);
+    setCreatedToken(null);
+    try {
+      const res = await sharingApi.createPublisher(props.project, {
+        kind: "token",
+        name: name.trim() || "Data publisher",
+        nodes: selectedNodes,
+      });
+      if (res.token) setCreatedToken(res.token);
+      setName("");
+      load();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const revoke = async (id: string) => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await sharingApi.revokePublisher(props.project, id);
+      load();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Collapsible
+      trigger={
+        <HStack gap={2} vAlign="center">
+          <Heading level={3}>Data publishers</Heading>
+          {info.publishers.length > 0 && <Badge variant="info" label={info.publishers.length} />}
+        </HStack>
+      }
+    >
+      <VStack gap={3}>
+        <Text type="supporting" color="secondary">
+          Grant revocable publish-only credentials for named push nodes without granting editor access to project code, secrets, or other nodes.
+        </Text>
+        {err && <Banner status="error" title={err} />}
+        {createdToken && (
+          <Banner
+            status="success"
+            title="Publisher token created (shown once)"
+            description={createdToken}
+            endContent={<Button size="sm" label={copied ? "Copied" : "Copy token"} onClick={() => void copy(createdToken)} />}
+          />
+        )}
+        {info.publishers.length > 0 && (
+          <List density="compact" hasDividers edge="flush">
+            {info.publishers.map((p) => (
+              <ListItem
+                key={p.id}
+                label={p.name || p.user_name || p.hint || p.id}
+                description={`${p.kind === "token" ? `Token ${p.hint ?? ""}` : p.user_email ?? "User"} · nodes: ${p.nodes.join(", ")}`}
+                endContent={<Button size="sm" variant="ghost" label="Revoke" isDisabled={busy} onClick={() => void revoke(p.id)} />}
+              />
+            ))}
+          </List>
+        )}
+        <VStack gap={1.5}>
+          <Text type="supporting" weight="medium">
+            Approved push nodes
+          </Text>
+          {info.push_nodes.map((n) => (
+            <CheckboxInput
+              key={n}
+              size="sm"
+              label={n}
+              value={selectedNodes.includes(n)}
+              isDisabled={busy}
+              onChange={(on) => toggleNode(n, on)}
+            />
+          ))}
+        </VStack>
+        <HStack gap={2} vAlign="end" wrap="wrap">
+          <TextInput
+            size="sm"
+            label="Publisher label"
+            placeholder="Daily ETL feed"
+            value={name}
+            isDisabled={busy}
+            onChange={setName}
+            onEnter={() => void createToken()}
+            containerXstyle={styles.grow}
+          />
+          <Button size="sm" label="Create publisher token" isDisabled={busy || !selectedNodes.length} onClick={() => void createToken()} />
+        </HStack>
+      </VStack>
+    </Collapsible>
   );
 }

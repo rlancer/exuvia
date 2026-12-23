@@ -25,6 +25,15 @@ describe("appRefresh", () => {
     expect(appUpdateMode({ link: false, user: null })).toBe("sse");
   });
 
+  it("uses conditional polling for app-scoped readers", () => {
+    const appReader = {
+      link: false,
+      role: "app_reader" as const,
+      user: { id: "bob", uid: "u2", user: "Bob", email: null, method: "oidc", role: "member" as const },
+    };
+    expect(appUpdateMode(appReader)).toBe("poll");
+  });
+
   it("polls faster while live nodes are refreshing and backs off once settled", () => {
     expect(pollIntervalMs(0)).toBe(SHARE_LINK_POLL_MS);
     expect(pollIntervalMs(1)).toBe(SHARE_LINK_LIVE_POLL_MS);

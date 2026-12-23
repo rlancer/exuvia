@@ -142,6 +142,9 @@ function brief(method: Method, args: unknown): string {
   if (method === "download") return cut(`${a.node ?? String(a.sql).replace(/\s+/g, " ").trim()} as ${a.format}`);
   if (method === "doc") return String(a.name);
   if (method === "open") return `${a.kind}:${a.target}`;
+  if (method === "openExternal") return cut(String(a.url ?? ""));
+  if (method === "fileMeta" || method === "filePreview" || method === "fileBytes" || method === "fileDownload")
+    return a.attachment ? `${a.id}/${a.attachment}` : String(a.id ?? "");
   if (method === "setParams") return cut(JSON.stringify(a.params));
   if (method === "run") {
     const list = Array.isArray(a.nodes) ? a.nodes.join(", ") : "";

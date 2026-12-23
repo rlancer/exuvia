@@ -29,6 +29,25 @@ export default function ProjectPage() {
   }, []);
   if (acc === undefined) return null;
   if (acc && acc.role === null) return <NoAccess access={acc} />;
+  if (acc && acc.role === "app_reader") {
+    const allowed = acc.app_access?.views ?? [];
+    const target = appView && allowed.includes(appView) ? appView : !appView && allowed.length === 1 ? allowed[0] : null;
+    if (!target) {
+      return (
+        <NoAccess
+          access={acc}
+          error="Your access is limited to specific published apps. Open one of the app links shared with you."
+        />
+      );
+    }
+    return (
+      <AccessContext.Provider value={accessState(acc)}>
+        <Suspense fallback={null}>
+          <AppView view={target} />
+        </Suspense>
+      </AccessContext.Provider>
+    );
+  }
   return (
     <AccessContext.Provider value={accessState(acc)}>
       <RunConfirm>

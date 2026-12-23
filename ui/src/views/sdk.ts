@@ -11,7 +11,11 @@ import {
   NO_ACTIONS,
   openTarget,
   type DocText,
+  type DocumentLocation,
+  type DocumentRenderer,
   type DownloadFormat,
+  type ExternalLinkRef,
+  type ExternalLinkResult,
   type Method,
   type OpenTo,
   type ParamSpec,
@@ -28,12 +32,24 @@ import {
   type RunRequestOptions,
   type RunRequestStatus,
   type RunResult,
+  type SourceFileAttachmentMeta,
+  type SourceFileMeta,
+  type SourceFilePreview,
+  type SourceFilePreviewResponse,
+  type SourceFileRef,
   type ViewBundle,
   type ViewSession,
 } from "./protocol";
+import { createDocumentViewer, registerDocumentRenderer, resolveFileId } from "./DocumentViewer";
+
+export { registerDocumentRenderer };
 
 export type {
   DocText,
+  DocumentLocation,
+  DocumentRenderer,
+  ExternalLinkRef,
+  ExternalLinkResult,
   OpenTo,
   RunNodeProgress,
   RunNodeStatus,
@@ -44,6 +60,11 @@ export type {
   RunRequestOptions,
   RunRequestStatus,
   RunResult,
+  SourceFileAttachmentMeta,
+  SourceFileMeta,
+  SourceFilePreview,
+  SourceFilePreviewResponse,
+  SourceFileRef,
   Table,
   ViewSession,
 };
@@ -464,3 +485,100 @@ export function useRun(requestId: string | null | undefined): RunRequest | null 
 export function useDark(): boolean {
   return useStore().dark;
 }
+
+/**
+ * Ask the host to open an approved external HTTPS citation in a new tab after
+ * showing the destination in trusted UI (#738). Prefer passing `{node, column, url}`
+ * referencing a URL field in a declared read output. Needs `"openExternal"` in
+ * `actions` in `view.json` and a deliberate user click.
+ */
+export function openExternal(ref: ExternalLinkRef): Promise<ExternalLinkResult> {
+  return call("openExternal", ref);
+}
+
+/**
+ * An approved external HTTPS citation link (`<ExternalLink source={{ node: "articles", column: "url", url }}>Read source</ExternalLink>`).
+ * Shows the destination in trusted host UI on click and opens with `noopener,noreferrer`.
+ */
+export function ExternalLink(props: {
+  source: ExternalLinkRef;
+  children?: ReactNode;
+  title?: string;
+  className?: string;
+  style?: CSSProperties;
+  onError?: (err: Error) => void;
+}) {
+  const [err, setErr] = useState<string | null>(null);
+  return createElement(
+    "span",
+    null,
+    createElement(
+      "a",
+      {
+        href: "#external",
+        className: props.className ? `exv-link ${props.className}` : "exv-link",
+        style: props.style,
+        title: props.title ?? `Open external citation: ${props.source.url}`,
+        onClick: (e: { preventDefault(): void }) => {
+          e.preventDefault();
+          setErr(null);
+          void openExternal(props.source).catch((error: unknown) => {
+            const msg = error instanceof Error ? error.message : String(error);
+            setErr(msg);
+            props.onError?.(error instanceof Error ? error : new Error(msg));
+          });
+        },
+      },
+      props.children ?? props.source.url,
+    ),
+    err ? createElement("span", { role: "alert", style: { marginLeft: 6, color: "var(--failed)", fontSize: 12 } }, err) : null,
+  );
+}
+
+/** Metadata for a versioned source file produced by a declared read node (#737). */
+export function fileMeta(file: SourceFileRef): Promise<SourceFileMeta> {
+  const id = resolveFileId(file);
+  if (!id) return Promise.reject(new Error("Missing source file reference."));
+  return call("fileMeta", { id });
+}
+
+/** Safe structured preview for a versioned source file or nested email attachment (#737). */
+export function filePreview(file: SourceFileRef, attachment?: string): Promise<SourceFilePreviewResponse> {
+  const id = resolveFileId(file);
+  if (!id) return Promise.reject(new Error("Missing source file reference."));
+  return call("filePreview", attachment ? { id, attachment } : { id });
+}
+
+/** Authorized raw bytes for a versioned source file or nested attachment (#737). */
+export function fileBytes(file: SourceFileRef, attachment?: string): Promise<{ bytes: ArrayBuffer; media_type: string }> {
+  const id = resolveFileId(file);
+  if (!id) return Promise.reject(new Error("Missing source file reference."));
+  return call("fileBytes", attachment ? { id, attachment } : { id });
+}
+
+/** Trigger an authorized download of the exact original bytes and filename via the host (#737). */
+export async function fileDownload(file: SourceFileRef, attachment?: string): Promise<void> {
+  const id = resolveFileId(file);
+  if (!id) throw new Error("Missing source file reference.");
+  await call("fileDownload", attachment ? { id, attachment } : { id });
+}
+
+/** Load metadata for a versioned source file (`exf_...` or `SourceFile` ref). */
+export function useFile(file: SourceFileRef | null | undefined): Loaded<SourceFileMeta> {
+  const id = resolveFileId(file);
+  return useLoad(`file|${id ?? ""}`, () => (id ? fileMeta(id) : Promise.reject(new Error("No file selected"))));
+}
+
+/**
+ * Common extensible React viewer for versioned source files of any type (#737):
+ * `<DocumentViewer file={source} location={{ page: 3, highlight: "finding 42" }} />`.
+ * Selects a custom renderer registered via `registerDocumentRenderer` first, then
+ * built-in renderers (PDF, Word, Excel/CSV, PowerPoint, EML/MSG with nested attachments,
+ * images with zoom/pan, Markdown/plain text/JSON), falling back to metadata and an
+ * authorized original download for unknown formats or failed previews.
+ */
+export const DocumentViewer = createDocumentViewer({
+  preview: (id, attachment) => filePreview(id, attachment),
+  bytes: (id, attachment) => fileBytes(id, attachment),
+  download: (id, attachment) => fileDownload(id, attachment),
+});

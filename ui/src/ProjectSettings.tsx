@@ -4,18 +4,20 @@ import { colorVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
+import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { Code } from "@astryxdesign/core/Code";
 import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { HStack } from "@astryxdesign/core/HStack";
 import { List, ListItem } from "@astryxdesign/core/List";
 import { Text } from "@astryxdesign/core/Text";
+import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
-import { api, type EnvState, type GraphNode, type PackagesState, type StorageState } from "./api";
+import { api, type EnvState, type ExternalLinksPolicy, type GraphNode, type PackagesState, type StorageState } from "./api";
 import { SettingsDataSourcesSection } from "./DataSources";
 import { asker, EnvChangeBanner, requestTitle } from "./EnvDialog";
 import { STATUS } from "./PackagesDialog";
 import { places } from "./Storage";
-import { IconClock, IconDisk, IconKey, IconPackage } from "./icons";
+import { IconClock, IconDisk, IconKey, IconLink, IconPackage } from "./icons";
 import { StateDot } from "./ui/state";
 import { failed } from "./toast";
 import { fmtBytes, until } from "./util";
@@ -57,6 +59,7 @@ export function ProjectSettings(props: {
       <SettingsDataSourcesSection refreshKey={props.env} onOpenSources={props.onSources} />
       {canEdit && <EnvSection env={props.env} onEnv={props.onEnv} onManage={props.onEnvironment} />}
       <ScheduleSection nodes={props.nodes} onOpen={props.onSchedule} />
+      <ExternalCitationsSection />
       <StorageSection onOpen={props.onStorage} />
     </div>
   );
@@ -363,6 +366,119 @@ function StorageSection({ onOpen }: { onOpen: () => void }) {
         <HStack>
           <Button size="sm" label="Open storage" tooltip="Every node's outputs, the Parquet files and the records, in the main area" onClick={onOpen} />
         </HStack>
+      </VStack>
+    </Collapsible>
+  );
+}
+
+function ExternalCitationsSection() {
+  const [pol, setPol] = useState<ExternalLinksPolicy | null>(null);
+  const [domainsText, setDomainsText] = useState("");
+  const [allowDirect, setAllowDirect] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    api.externalLinks().then(
+      (p) => {
+        if (!live) return;
+        setPol(p);
+        setDomainsText(p.domains.join(", "));
+        setAllowDirect(p.allow_direct_urls);
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const save = async () => {
+    setBusy(true);
+    setErr(null);
+    setSaved(false);
+    try {
+      const domains = domainsText
+        .split(/[\s,]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const next = await api.setExternalLinks({ domains, allow_direct_urls: allowDirect });
+      setPol(next);
+      setDomainsText(next.domains.join(", "));
+      setAllowDirect(next.allow_direct_urls);
+      setSaved(true);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Collapsible
+      xstyle={styles.section}
+      trigger={
+        <Trigger
+          icon={<IconLink />}
+          label="External citations"
+          end={
+            pol?.domains.length ? (
+              <Badge variant="info" label={pol.domains.length} />
+            ) : (
+              <Text type="supporting" color="secondary">
+                Closed
+              </Text>
+            )
+          }
+        />
+      }
+    >
+      <VStack gap={3} xstyle={styles.body}>
+        <Text type="supporting" color="secondary">
+          Views cannot open external links by default. Opt in to approved HTTPS citation domains under hub policy.
+        </Text>
+        {pol && !pol.hub_enabled && (
+          <Banner
+            status="info"
+            title="Disabled by hub policy"
+            description="Set EXUVIA_EXTERNAL_LINK_DOMAINS on the server to allow project owners to opt in to HTTPS citation domains."
+          />
+        )}
+        {pol?.hub_enabled && (
+          <Text type="supporting" color="secondary">
+            Hub allows: <Code>{pol.hub_domains.join(", ")}</Code>
+          </Text>
+        )}
+        {err && <Banner status="error" title={err} />}
+        {saved && <Banner status="success" title="External citation policy saved" />}
+        {pol?.can_manage ? (
+          <VStack gap={2}>
+            <TextInput
+              size="sm"
+              label="Approved HTTPS domains"
+              placeholder="example.org, *.nih.gov"
+              value={domainsText}
+              isDisabled={busy || !pol.hub_enabled}
+              onChange={setDomainsText}
+            />
+            <CheckboxInput
+              size="sm"
+              label="Allow direct URLs (not verified in a read output)"
+              value={allowDirect}
+              isDisabled={busy || !pol.hub_enabled}
+              onChange={setAllowDirect}
+            />
+            <HStack>
+              <Button size="sm" label="Save domains" isDisabled={busy || !pol.hub_enabled} isLoading={busy} onClick={() => void save()} />
+            </HStack>
+          </VStack>
+        ) : (
+          <Text type="supporting" color="secondary">
+            {pol?.domains.length ? `Approved: ${pol.domains.join(", ")}` : "No approved external domains. Only the project owner can change this."}
+          </Text>
+        )}
       </VStack>
     </Collapsible>
   );
