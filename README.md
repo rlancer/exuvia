@@ -7418,7 +7418,7 @@ for each live example. The build fails when a page's card is missing.
 `site/tools/capture.mjs` retakes the product screenshots
 (`site/src/assets/shots/`) from a running `exuvia serve` of the example
 project, a scratch `exuvia hub` and the getting-started project. The ones on
-the landing and product pages (`show-*.png`) are of `examples/world_soccer`
+the product pages (`show-*.png`) are of `examples/world_soccer`
 (`showcase`), the short loops that play over the example cards
 (`site/src/assets/loops/`) are filmed from the live apps (`loops`), and the
 social cards and the tutorials' posters (`site/src/assets/videos/`) are
@@ -7433,7 +7433,12 @@ README holding any: `FIGURES` in `site/src/lib/docs.ts` places each one after
 a paragraph of a section, and the build fails when that paragraph or the
 picture is gone. The dots of the landing page's hero are the live apps' own data:
 `site/tools/clouds.py` makes them from what the apps publish, and the deploy
-from `main` runs it again. Behind every page but the docs is one canvas in the
+from `main` runs it again. The story under the hero
+(`site/src/components/Story.astro`, played by `site/src/lib/story.ts`) is one
+question that the built-in agent was asked on `examples/world_soccer`: the
+file it wrote is `site/src/assets/number_one_days.sql`, and
+`uv run python site/tools/story.py` makes the numbers
+(`site/src/assets/story.json`) with the example's own nodes. Behind every page but the docs is one canvas in the
 same dots of light (`site/src/components/Sea.astro`, `site/src/lib/lights.ts`):
 the water, the sea floor, and a figure wherever a page has an empty box marked
 `data-figure`. The animals on the site are low-poly models built in code

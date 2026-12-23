@@ -155,7 +155,7 @@ const structuredData =
         frame.focus();
       });
 
-      // Tabs (`[data-tabs]`, on the landing page): click or arrow keys move the
+      // Tabs (`[data-tabs]`): click or arrow keys move the
       // selection, one panel shows.
       for (const root of document.querySelectorAll<HTMLElement>("[data-tabs]")) {
         const tabs = [...root.querySelectorAll<HTMLButtonElement>('[role="tab"]')];

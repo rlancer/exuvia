@@ -26,7 +26,7 @@
  *   # a scratch copy of the soccer example, run, with an agent key set: what the product pages show close up
  *   cp -r ../examples/world_soccer /tmp/soccer && uv run exuvia run /tmp/soccer && uv run exuvia serve /tmp/soccer --port 7434
  *   node tools/capture.mjs showcase http://127.0.0.1:7434
- *       -> show-canvas, show-data, show-sql, show-prompt, show-notebook, show-agent, show-view, show-timeline,
+ *       -> show-canvas, show-data, show-sql, show-prompt, show-agent, show-view, show-timeline,
  *          show-history, show-storage; `--only show-sql,show-view` retakes just those. 1200x750, so that text is still text on a page (components/Shot.astro)
  *
  *   # the live apps, as the public site serves them: five silent seconds of each, scrolled. Needs ffmpeg
@@ -676,10 +676,6 @@ async function showcase() {
       await open();
       await pick("ratings", "History");
       await page.getByText("vs previous").first().waitFor();
-    },
-    async "show-notebook"() {
-      await open("#notebook/ratings");
-      await rest(2500);
     },
     async "show-sql"() {
       await open();

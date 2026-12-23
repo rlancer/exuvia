@@ -1,14 +1,12 @@
 ---
 import Base from "../layouts/Base.astro";
 import Hero from "../components/Hero.astro";
-import HeroGraph from "../components/HeroGraph.astro";
-import Workbench from "../components/Workbench.astro";
+import Story from "../components/Story.astro";
 import { url } from "../lib/paths";
 import { videoPlayer } from "../lib/videos";
 import { copyButton } from "../lib/highlight";
 import ConnectorStrip from "../components/ConnectorStrip.astro";
 import FreeDeploy from "../components/FreeDeploy.astro";
-import Gallery from "../components/Gallery.astro";
 const film = await videoPlayer("exuvia-overview", "(max-width: 900px) 94vw, 52rem");
 ---
 
@@ -18,32 +16,9 @@ const film = await videoPlayer("exuvia-overview", "(max-width: 900px) 94vw, 52re
   current="home"
 >
   <Hero />
-  <section class="graph">
-    <div class="wrap">
-      <div class="molt" data-figure="molt" aria-hidden="true"></div>
-      <header>
-        <h2>Every app is a graph of plain files</h2>
-        <p>
-          Each node is one Python or SQL file. Change one, or let new data arrive, and exuvia knows which nodes are out
-          of date and runs only those. Try it on this one.
-        </p>
-        <p class="meaning">
-          <dfn>exuvia</dfn>, <i>noun.</i> The shell a lobster leaves behind when it molts. Every run of a node leaves
-          one too: an output you can go back to.
-        </p>
-      </header>
-      <HeroGraph />
-    </div>
-  </section>
-
+  <Story />
   <FreeDeploy />
   <ConnectorStrip />
-  <Workbench />
-  <section id="use-cases" class="wrap build">
-    <h2>What you can build</h2>
-    <Gallery compact />
-    <a href={url("/examples/")}>Explore all examples →</a>
-  </section>
   <section class="film" id="film">
     <div class="wrap film-grid">
       <header>
@@ -108,46 +83,6 @@ const film = await videoPlayer("exuvia-overview", "(max-width: 900px) 94vw, 52re
 </script>
 
 <style>
-  /* ---- graph -------------------------------------------------------------- */
-  .graph {
-    /* The swell runs out to the horizon in the space above. */
-    padding: clamp(11rem, 21vw, 19rem) 0 clamp(4rem, 8vw, 7rem);
-  }
-  :global([data-unlit]) .graph {
-    padding-top: clamp(5rem, 10vw, 8rem);
-    background: linear-gradient(#16275a, transparent 42rem);
-  }
-  .graph .wrap {
-    position: relative;
-  }
-  /* The word's meaning, drawn: beside the words, and it may spill past them. */
-  .molt {
-    position: absolute;
-    top: -7rem;
-    right: -3rem;
-    width: 54%;
-    height: 36rem;
-  }
-  .graph header {
-    position: relative;
-    margin-bottom: clamp(2.5rem, 5vw, 4.5rem);
-  }
-  section.graph > .wrap > header {
-    max-width: 36rem;
-  }
-  .graph header p {
-    color: var(--soft);
-  }
-  .graph header .meaning {
-    font-size: var(--step-0);
-  }
-  .meaning dfn {
-    color: var(--accent);
-    font-family: var(--mono);
-    font-style: normal;
-    font-weight: 700;
-    letter-spacing: -0.04em;
-  }
   .actions {
     display: flex;
     flex-wrap: wrap;
@@ -229,19 +164,10 @@ const film = await videoPlayer("exuvia-overview", "(max-width: 900px) 94vw, 52re
     text-decoration-color: var(--accent);
     text-decoration-thickness: 2px;
   }
-  @media (max-width: 900px) {
-    .molt {
-      position: static;
-      width: 100%;
-      height: min(74vw, 24rem);
-      margin-bottom: 2rem;
-    }
-  }
   .build { padding-block: clamp(4rem, 8vw, 7rem); }
   /* The last thing to do, over the sea floor. */
   #get-started { padding-bottom: 0; }
   #get-started h2 { font-size: var(--step-4); }
-  .build > a { color: var(--accent-hover); }
 
   /* ---- film --------------------------------------------------------------- */
   .film {

@@ -1,5 +1,6 @@
 ---
 import Explore from "../../layouts/Explore.astro";
+import HeroGraph from "../../components/HeroGraph.astro";
 import NodeAnatomy from "../../components/NodeAnatomy.astro";
 import ViewAnatomy from "../../components/ViewAnatomy.astro";
 import Lake from "../../components/Lake.astro";
@@ -18,7 +19,16 @@ const { tour } = Astro.props;
 <Explore title={tour.title} description={tour.summary} section="Platform overview" parent="/product/" card={`product-${tour.id}`}>
   <a slot="actions" class="btn btn-primary" href={url(`/docs/${tour.docs}/`)}>{tour.action} →</a>
   <Shot slot="visual" image={tour.image} alt={tour.alt} crop={tour.crop} phone={tour.phone} slot="640px" eager />
-  {tour.id === "pipelines" && <NodeAnatomy />}
+  {tour.id === "pipelines" && (
+    <>
+      <section class="wrap graph" id="graph">
+        <h2>Only what changed runs again</h2>
+        <p>Change a node, or let new data arrive, and exuvia knows which nodes are out of date. Try it on this one.</p>
+        <HeroGraph />
+      </section>
+      <NodeAnatomy />
+    </>
+  )}
   {tour.id === "apps" && <ViewAnatomy />}
   {tour.id === "ai" && <Agent />}
   {tour.id === "storage" && <><Lake /><History /></>}
@@ -26,4 +36,7 @@ const { tour } = Astro.props;
 </Explore>
 <style>
   .btn { margin-top: 1.7rem; }
+  .graph { padding-block: clamp(3rem, 6vw, 5rem); }
+  .graph h2 { font-size: var(--step-3); }
+  .graph p { max-width: 44rem; margin: 1.1rem 0 2.5rem; color: var(--soft); font-size: var(--step-1); line-height: 1.4; }
 </style>
