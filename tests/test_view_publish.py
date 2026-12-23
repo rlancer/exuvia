@@ -564,17 +564,29 @@ def test_data_only_keeps_the_address_and_brings_the_card_up_to_date(tmp_path):
     assert tags["title"] == "New" and "description" not in tags and tags["og:image"].endswith(name)
 
 
-def test_every_demo_on_the_site_has_a_card():
+def test_every_demo_on_the_site_has_a_card(monkeypatch):
+    from scripts.publish_demo import compile_demo, public_url
+
     repo = Path(__file__).parent.parent
-    workflow = (repo / ".github" / "workflows" / "deploy-site.yml").read_text(encoding="utf-8").replace("\\\n", " ")
-    demos = re.findall(r'publish-view "\$RUNNER_TEMP/(\w+)" (\w+) +--out site/dist/(demos/[\w-]+)([^\n]*)', workflow)
-    assert len(demos) == workflow.count("exuvia publish-view ") == 4
-    for example, view, where, flags in demos:
+    workflow = (repo / ".github" / "workflows" / "deploy-site.yml").read_text(encoding="utf-8")
+    demos = re.findall(r"^ +publish_demo (\w+) (\w+) ", workflow, re.MULTILINE)
+    assert len(demos) == workflow.count("publish_demo ") == 4
+    assert 'scripts/publish_demo.py' in workflow and '"site/dist/demos/${project//_/-}"' in workflow
+    for example, name in demos:
         # The production address, and only in the build that is given it.
-        assert f'${{SITE_URL:+--public-url "$SITE_URL/{where}/"}}' in flags
+        slug = example.replace("_", "-")
+        monkeypatch.setenv("SITE_URL", "")
+        assert public_url(slug) is None
+        monkeypatch.setenv("SITE_URL", "https://exuvia.run")
+        assert public_url(slug) == f"https://exuvia.run/demos/{slug}/"
         p = Project(repo / "examples" / example)
-        _data, card = _read_card(p, p.load().views[view])
+        view = p.load().views[name]
+        _data, card = _read_card(p, view)
         assert (card["width"], card["height"]) == (1200, 630) and card["bytes"] < 400_000, (example, card)
+        code = compile_demo(p.view_dir(name), view.entry, view.files)
+        assert 'from "react/jsx-runtime"' in code and 'import "./styles.css"' in code
+        if name == "since_sputnik":
+            assert 'from "./day.webp"' in code
 
 
 def test_the_node_server_serves_the_card_as_a_picture(tmp_path):
