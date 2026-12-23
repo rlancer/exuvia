@@ -3,7 +3,7 @@
 // bottom edge). A field of dots takes the shape of one live app after another,
 // drawn from the data each app publishes (src/lib/clouds.ts), beside what
 // exuvia is. Each time the field changes, so does what the headline says you
-// build (src/lib/grains.ts), and the words for it in the introduction light up.
+// build (src/lib/grains.ts), and what exuvia does with it lights up under that.
 // Drag turns the field. The tour stops when someone picks an app, and
 // Pause stops all of it. For someone who asked for less motion nothing moves
 // by itself. Where the dots can't be drawn there is a picture of them.
@@ -52,10 +52,10 @@ const apps = [
         <span>with AI.</span>
       </h1>
       <p class="lede">
-        Turn Python and SQL into <span data-means="pipelines">scheduled pipelines</span>,{" "}
-        <span data-means="data apps" data-on>interactive apps</span> and{" "}
-        <span data-means="reports">automated reports</span>. Build with your favorite coding agent and run everything on
-        your own infrastructure.
+        Your coding agent writes the Python, SQL and React. exuvia{" "}
+        <span data-means="pipelines">refreshes the data on a schedule</span>,{" "}
+        <span data-means="data apps" data-on>shares the apps with your team</span> and{" "}
+        <span data-means="reports">emails the reports</span>, all on your own infrastructure.
       </p>
       <div class="actions">
         <a class="btn btn-primary" href={url("/get-started/")}>Get started</a>
