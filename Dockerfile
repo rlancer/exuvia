@@ -67,6 +67,7 @@ RUN apt-get update \
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --extra sources --no-install-project --no-editable && rm -rf /root/.cache
 COPY README.md LICENSE ./
+COPY docs/ ./docs/
 COPY exuvia/ ./exuvia/
 COPY --from=ui /src/exuvia/static ./exuvia/static
 # The build context has no .git, so the version comes in as an argument

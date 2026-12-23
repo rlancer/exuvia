@@ -2,21 +2,20 @@
 
 The ``guide`` (the agent's instructions) says how to build in a project. This
 tool answers the rest, such as deploying a hub, auth, package indexes,
-executors or the HTTP API, from the README: the same text the docs site and
-PyPI show. It reads the README of the exuvia that is running, so the answer
-matches the installed version, and it needs no network. That matters on
-servers that can't reach the internet, and it means nothing the user asks
-leaves the machine.
+executors or the HTTP API, from the Markdown pages under ``docs/``: the same
+text the docs site shows. It reads the docs of the exuvia that is running, so
+the answer matches the installed version, and it needs no network. That
+matters on servers that can't reach the internet, and it means nothing the
+user asks leaves the machine.
 
-A wheel carries the README as its long description (``readme`` in
-pyproject.toml), and ``importlib.metadata`` reads it from there. A source
-checkout (development, the Docker image's /app) reads the file itself.
+A wheel bundles ``docs/*.md`` as package data under ``exuvia/_docs/``, and
+``importlib.resources`` reads them from there. A source checkout (development,
+the Docker image's /app) reads ``docs/`` at the repository root directly.
 
-The README is cut at its ``##`` and ``###`` headings. With no input the tool
+Each page is cut at its ``#`` and ``##`` headings. With no input the tool
 returns the table of contents. With ``topic`` it returns one section, or for
 a section too long to send at once, its opening and the list of its
-subsections. With ``query`` it returns the passages that best match the
-words. Sections that are only about working on exuvia itself are left out.
+subsections. With ``query`` it returns the passages that best match the words.
 """
 
 from __future__ import annotations
@@ -25,12 +24,11 @@ import math
 import re
 from dataclasses import dataclass
 from functools import lru_cache
-from importlib import metadata
+from importlib import metadata, resources
 from pathlib import Path
 from typing import Any
 
 SITE = "https://exuvia.run/"
-OMITTED = {"Contributing", "License"}  # notes for working on exuvia from a clone, and the licence text
 MAX_SECTION = 28_000  # characters: a longer section is sent as its opening and a list of subsections
 MAX_PASSAGE = 1_500  # characters of one matching paragraph
 MAX_MATCHES = 4  # sections a query returns passages from
@@ -40,49 +38,97 @@ STOPWORDS = {
     "is", "it", "me", "my", "of", "on", "or", "the", "this", "that", "to", "we", "what", "when", "where",
     "which", "with", "you", "your",
 }
-HEADING = re.compile(r"^(#{2,3}) (.+?)\s*$")
-SUBHEADING = re.compile(r"#{4,6} (.+?)\s*")  # a heading inside a `###` section
+HEADING = re.compile(r"^(#{1,2}) (.+?)\s*$")
+SUBHEADING = re.compile(r"#{3,6} (.+?)\s*")  # a heading inside a `##` section
 FENCE = re.compile(r"^\s*(```|~~~)")
+
+# Reading order for the table of contents (matches site/src/lib/docs.ts).
+# Any extra `docs/*.md` files not listed here are appended alphabetically.
+ORDER: tuple[str, ...] = (
+    "agent-setup.md",
+    "nodes.md",
+    "packages.md",
+    "run-parameters.md",
+    "partitioned-nodes.md",
+    "keys.md",
+    "state.md",
+    "progress.md",
+    "data-sources.md",
+    "attach.md",
+    "push-nodes.md",
+    "environment.md",
+    "canvas.md",
+    "views.md",
+    "publish-views.md",
+    "live-nodes.md",
+    "documents.md",
+    "downloads.md",
+    "agent.md",
+    "mcp.md",
+    "timeline.md",
+    "node-email.md",
+    "publishing.md",
+    "deploy-free.md",
+    "deploying.md",
+    "hub.md",
+    "storage.md",
+    "records.md",
+    "command-line.md",
+    "http-api.md",
+    "architecture.md",
+    "execution-model.md",
+    "status.md",
+)
+_RANK = {name: i for i, name in enumerate(ORDER)}
 
 
 @dataclass(frozen=True)
 class Section:
     title: str
-    level: int  # 2 for `##`, 3 for `###`
-    parent: str | None  # the `##` a `###` is under
-    text: str  # from its heading to the next `##` or `###`
+    level: int  # 1 for `#` (page), 2 for `##` (subsection)
+    parent: str | None  # the `#` page title a `##` is under
+    text: str  # from its heading to the next `#` or `##`
 
     @property
     def path(self) -> str:
         return f"{self.parent} > {self.title}" if self.parent else self.title
 
 
-def _checkout_readme() -> str | None:
+def _sort_key(name: str) -> tuple[int, str]:
+    return (_RANK.get(name, len(ORDER)), name)
+
+
+def _checkout_docs() -> list[tuple[str, str]] | None:
     root = Path(__file__).resolve().parent.parent
-    pyproject, readme = root / "pyproject.toml", root / "README.md"
-    if readme.is_file() and pyproject.is_file() and 'name = "exuvia"' in pyproject.read_text(encoding="utf-8"):
-        return readme.read_text(encoding="utf-8")
+    pyproject, docs_dir = root / "pyproject.toml", root / "docs"
+    if docs_dir.is_dir() and pyproject.is_file() and 'name = "exuvia"' in pyproject.read_text(encoding="utf-8"):
+        files = sorted((p for p in docs_dir.iterdir() if p.is_file() and p.suffix == ".md"), key=lambda p: _sort_key(p.name))
+        if files:
+            return [(p.name, p.read_text(encoding="utf-8")) for p in files]
     return None
 
 
-def _installed_readme() -> str | None:
+def _installed_docs() -> list[tuple[str, str]] | None:
     try:
-        md: Any = metadata.metadata("exuvia")
-    except metadata.PackageNotFoundError:
+        root = resources.files("exuvia").joinpath("_docs")
+    except (ModuleNotFoundError, TypeError):
         return None
-    body = md.get_payload() if hasattr(md, "get_payload") else None
-    return body or md.get("Description")
+    if not root.is_dir():
+        return None
+    entries = sorted((p for p in root.iterdir() if p.is_file() and p.name.endswith(".md")), key=lambda p: _sort_key(p.name))
+    if not entries:
+        return None
+    return [(p.name, p.read_text(encoding="utf-8")) for p in entries]
 
 
 @lru_cache(maxsize=1)
-def readme() -> str:
-    """The README of the exuvia that is running ("" if neither copy is there)."""
-    return _checkout_readme() or _installed_readme() or ""
+def pages() -> tuple[tuple[str, str], ...]:
+    """The documentation pages of the exuvia that is running, as ``(filename, markdown)`` pairs."""
+    return tuple(_checkout_docs() or _installed_docs() or ())
 
 
 def _split(text: str) -> list[Section]:
-    """``text`` cut at its ``##``/``###`` headings (not ones inside code
-    blocks), without what comes before the first ``##``."""
+    """``text`` cut at its ``#``/``##`` headings (not ones inside code blocks)."""
     out: list[Section] = []
     title: str | None = None
     level, parent, lines = 0, None, []
@@ -90,7 +136,7 @@ def _split(text: str) -> list[Section]:
 
     def flush() -> None:
         if title is not None:
-            out.append(Section(title, level, parent if level == 3 else None, "\n".join(lines).strip()))
+            out.append(Section(title, level, parent if level == 2 else None, "\n".join(lines).strip()))
 
     for line in text.splitlines():
         if FENCE.match(line):
@@ -99,16 +145,19 @@ def _split(text: str) -> list[Section]:
         if m:
             flush()
             level, title, lines = len(m.group(1)), m.group(2), []
-            if level == 2:
+            if level == 1:
                 parent = title
         lines.append(line)
     flush()
-    return [s for s in out if (s.parent or s.title) not in OMITTED]
+    return out
 
 
 @lru_cache(maxsize=1)
 def sections() -> tuple[Section, ...]:
-    return tuple(_split(readme()))
+    out: list[Section] = []
+    for _, text in pages():
+        out.extend(_split(text))
+    return tuple(out)
 
 
 def _children(top: Section) -> list[Section]:
@@ -121,9 +170,9 @@ def _full(top: Section) -> str:
 
 def _paragraphs(text: str) -> list[str]:
     """Blocks separated by blank lines, a fenced code block kept whole. A
-    `####` heading opens the paragraph after it as a bold title, as the
-    README wrote those before they were headings; one before a table or
-    code is dropped."""
+    `###` heading opens the paragraph after it as a bold title, as the docs
+    wrote those before they were headings; one before a table or code is
+    dropped."""
     out, title = [], None
     for p in _blocks(text):
         if m := SUBHEADING.fullmatch(p):
@@ -206,12 +255,12 @@ def _version() -> str:
 
 def contents() -> str:
     intro = (
-        f"exuvia {_version()} documentation: the README of this install, by section. Call `docs` with `topic` "
+        f"exuvia {_version()} documentation for this install, by section. Call `docs` with `topic` "
         "set to a heading below to read that section, or with `query` to search every section."
     )
     lines = [intro, ""]
     for s in sections():
-        if s.level == 2:
+        if s.level == 1:
             lines.append(f"- {s.title} ({_size(_full(s))}): {summary(s)}")
         else:
             lines.append(f"  - {s.title} ({_size(s.text)}): {summary(s)}")
@@ -224,9 +273,9 @@ def _key(text: str) -> str:
 
 
 def find(topic: str) -> tuple[Section | None, list[Section]]:
-    """The section ``topic`` names: by heading, ``Parent > Heading`` or a
-    README anchor (``#kerberos``), case and punctuation aside. Else the
-    sections whose heading contains it, when that is not exactly one."""
+    """The section ``topic`` names: by heading, ``Parent > Heading`` or an
+    anchor (``#kerberos``), case and punctuation aside. Else the sections
+    whose heading contains it, when that is not exactly one."""
     key = _key(topic.split(">")[-1])
     parent = _key(topic.split(">")[0]) if ">" in topic else None
     if not key:
@@ -242,7 +291,7 @@ def find(topic: str) -> tuple[Section | None, list[Section]]:
 
 
 def section_text(s: Section) -> str:
-    if s.level == 3:
+    if s.level == 2:
         return s.text if len(s.text) <= MAX_SECTION else _truncated(s.text)
     full = _full(s)
     if len(full) <= MAX_SECTION:

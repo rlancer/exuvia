@@ -77,6 +77,7 @@ jobs:
         run: |
           rm -rf dist && uv build
           unzip -l dist/*.whl | grep -q "exuvia/static/index.html" || { echo "wheel is missing the UI"; exit 1; }
+          unzip -l dist/*.whl | grep -q "exuvia/_docs/deploying.md" || { echo "wheel is missing the docs"; exit 1; }
           ls "dist/exuvia-${SETUPTOOLS_SCM_PRETEND_VERSION}-py3-none-any.whl" || { echo "wheel is not version ${SETUPTOOLS_SCM_PRETEND_VERSION}"; exit 1; }
 
       - name: Publish

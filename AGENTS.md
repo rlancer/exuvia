@@ -1,7 +1,8 @@
 # AGENTS
 
 Instructions for coding agents working in this repo. `README.md` is the
-reference for what exuvia is and how it is built, run and deployed.
+overview, `docs/` holds the reference pages, and `CONTRIBUTING.md` covers
+dev setup, testing, the site and releasing.
 `ui/AGENTS.md` says how the UI is built (Astryx components and StyleX, and
 nothing else) and what its hierarchy is: read it before changing `ui/`.
 `video/AGENTS.md` says how videos are published to YouTube: read it before
@@ -60,7 +61,7 @@ uploading one.
   (`gh api "repos/rlancer/exuvia/actions/runs?per_page=15"`), and that PyPI
   and `ghcr.io/rlancer/exuvia` have the same version. A version on one and
   not the other is finished by re-running the failed job on its tag
-  (README, "Releasing").
+  (`CONTRIBUTING.md`, "Releasing").
 - **Close what you fixed.** A squash merge closes only some of the issues
   its message names: list what is still open and close each fixed one by
   hand, with a comment naming the PR and the version. A partly fixed issue
@@ -120,7 +121,7 @@ Don't reopen these, and don't file issues against them.
 - "We don't need to protect against things an admin would configure": no
   guards against a hub's own admin or its configuration.
 - On a hub with the local executor, node code runs as the hub's OS user.
-  That is documented (README, "Execution model"), not to be isolated.
+  That is documented (`docs/execution-model.md`), not to be isolated.
 - A fresh process for each node run is the design (`exuvia/pool.py`): no
   reuse of workers and no fork server (#404, parked).
 - Issues labelled `parked` are left alone until the owner takes the label

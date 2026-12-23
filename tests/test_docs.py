@@ -1,56 +1,66 @@
-"""The `docs` tool: exuvia's README, by section, for the agent to read."""
+"""The `docs` tool: exuvia's docs/*.md pages, by section, for the agent to read."""
 
 import asyncio
 import re
 from pathlib import Path
 
-import pytest
-
 from exuvia import docs
 from exuvia.agent import SYSTEM, Agent
 from exuvia.workspace import Workspace
 
-README = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+DOCS_DIR = Path(__file__).resolve().parents[1] / "docs"
 
 
-def headings(level: str) -> list[str]:
-    return re.findall(rf"^{level} (.+?)\s*$", README, flags=re.MULTILINE)
+def doc_pages() -> list[Path]:
+    return sorted(p for p in DOCS_DIR.iterdir() if p.is_file() and p.suffix == ".md")
 
 
-def test_contents_lists_every_section_but_the_contributor_notes():
+def page_titles() -> list[str]:
+    titles = []
+    for p in doc_pages():
+        first = p.read_text(encoding="utf-8").splitlines()[0]
+        assert first.startswith("# "), f"{p.name} must start with '# Title'"
+        titles.append(first[2:].strip())
+    return titles
+
+
+def test_every_doc_file_is_in_order():
+    on_disk = {p.name for p in doc_pages()}
+    assert set(docs.ORDER) == on_disk, (set(docs.ORDER) ^ on_disk)
+
+
+def test_contents_lists_every_doc_page_and_not_contributor_notes():
     ok, text = docs.tool({})
     assert ok
-    for title in headings("##"):
-        if title in docs.OMITTED:
-            assert f"- {title} (" not in text
-        else:
-            assert f"- {title} (" in text, title
-    assert "  - Kerberos (" in text and "  - Releasing (" not in text  # Releasing is under Contributing
+    for title in page_titles():
+        assert f"- {title} (" in text, title
+    assert "  - Kerberos (" in text and "  - Releasing (" not in text  # Releasing is in CONTRIBUTING.md
+    assert "- Contributing (" not in text
     assert re.search(r"- Deploying \(~[\d.]+k tokens\): \S", text)  # sizes and a summary
 
 
 def test_a_topic_by_heading_anchor_or_path():
     for topic in ("Kerberos", "kerberos", "#kerberos", "Deploying > Kerberos", "deploying>KERBEROS"):
         ok, text = docs.tool({"topic": topic})
-        assert ok and text.startswith("### Kerberos\n"), topic
+        assert ok and text.startswith("## Kerberos\n"), topic
     ok, text = docs.tool({"topic": "mcp-the-agents-tools-in-your-own-agent"})
-    assert ok and text.startswith("## MCP: the agent's tools in your own agent")
-    # A `##` and its `###` subsections come back together when they fit.
+    assert ok and text.startswith("# MCP: the agent's tools in your own agent")
+    # A `#` page and its `##` subsections come back together when they fit.
     ok, text = docs.tool({"topic": "Views"})
-    assert ok and text.startswith("## Views\n") and "### Rendering a view" in text
+    assert ok and text.startswith("# Views\n") and "## Rendering a view" in text
 
 
 def test_a_long_section_lists_its_subsections():
     ok, text = docs.tool({"topic": "Deploying"})
     full = docs._full(docs.find("Deploying")[0])
     assert len(full) > docs.MAX_SECTION  # else this test checks nothing
-    assert ok and text.startswith("## Deploying\n") and len(text) < docs.MAX_SECTION
-    assert "### " not in text and "- Kerberos (" in text and "- Schedules, auth and settings (" in text
+    assert ok and text.startswith("# Deploying\n") and len(text) < docs.MAX_SECTION
+    assert "## " not in text and "- Kerberos (" in text and "- Schedules, auth and settings (" in text
 
 
 def test_every_section_is_sent_whole():
-    # A `###` section longer than MAX_SECTION reaches the agent cut short, and
-    # so does a `##` section's own text: split it at a `####` instead.
+    # A `##` subsection longer than MAX_SECTION reaches the agent cut short, and
+    # so does a `#` page's own intro: split it at a `###` instead.
     long = [f"{s.path}: {len(s.text):,}" for s in docs.sections() if len(s.text) > docs.MAX_SECTION]
     assert not long, f"sections longer than {docs.MAX_SECTION:,} characters: {long}"
 
@@ -59,7 +69,7 @@ def test_unknown_and_ambiguous_topics_say_what_to_do():
     ok, text = docs.tool({"topic": "nope"})
     assert not ok and "table of contents" in text
     ok, text = docs.tool({"topic": "Packages"})  # an exact heading wins over the ones that contain it
-    assert ok and text.startswith("## Packages\n")
+    assert ok and text.startswith("# Packages\n")
     ok, text = docs.tool({"topic": "pack"})
     assert not ok and "more than one section" in text and "Deploying > Packages your nodes import" in text
 
@@ -136,43 +146,45 @@ def test_bad_input_comes_back_to_the_model():
 
 
 def test_headings_inside_code_blocks_are_not_sections():
-    text = "## One\n\ntext\n\n```bash\n## not a heading\n```\n\n### Two\n\nmore\n\n## Contributing\n\nhidden\n"
+    text = "# One\n\ntext\n\n```bash\n# not a heading\n## also not\n```\n\n## Two\n\nmore\n"
     secs = docs._split(text)
-    assert [(s.title, s.level, s.parent) for s in secs] == [("One", 2, None), ("Two", 3, "One")]
-    assert "## not a heading" in secs[0].text
+    assert [(s.title, s.level, s.parent) for s in secs] == [("One", 1, None), ("Two", 2, "One")]
+    assert "# not a heading" in secs[0].text
 
 
 def test_a_subheading_titles_the_paragraph_after_it():
-    """`####` headings stay inside their `###` section, and search and the
+    """`###` headings stay inside their `##` section, and search and the
     summary read each as the bold title of the paragraph it heads."""
-    text = "### Settings\n\n#### Email\n\nSMTP relay.\n\n#### Auth.\n\nA token.\n\n#### Table\n\n| a | b |\n"
+    text = "## Settings\n\n### Email\n\nSMTP relay.\n\n### Auth.\n\nA token.\n\n### Table\n\n| a | b |\n"
     assert docs._paragraphs(text)[1:] == ["**Email.** SMTP relay.", "**Auth.** A token.", "| a | b |"]
-    [section] = docs._split("## Top\n\n" + text)[1:]
-    assert section.title == "Settings" and "#### Email" in section.text
+    [section] = docs._split("# Top\n\n" + text)[1:]
+    assert section.title == "Settings" and "### Email" in section.text
     assert docs.summary(section) == "Covers: Email; Auth."
     found = [s for s in docs.sections() if s.title == "Schedules, auth and settings"]
     assert docs.summary(found[0]).startswith("Covers: Hosts that sleep or scale to zero; Failure notifications; Email;")
 
 
-def test_an_installed_copy_reads_the_readme_from_the_package_metadata(monkeypatch):
-    """A wheel has no README.md file: its METADATA carries it, and that is
-    what the tool reads outside a source checkout."""
-    installed = docs._installed_readme()
-    if installed is None:
-        pytest.skip("exuvia is not installed as a package here")
-    assert "## Deploying" in installed and "### Kerberos" in installed
-    monkeypatch.setattr(docs, "_checkout_readme", lambda: None)
-    docs.readme.cache_clear(), docs.sections.cache_clear()
+def test_an_installed_copy_reads_bundled_docs(monkeypatch, tmp_path):
+    """A wheel bundles docs/*.md under exuvia/_docs/: outside a source
+    checkout, the tool reads them via importlib.resources."""
+    pkg = tmp_path / "pkg"
+    bundled = pkg / "_docs"
+    bundled.mkdir(parents=True)
+    (bundled / "deploying.md").write_text((DOCS_DIR / "deploying.md").read_text(encoding="utf-8"), encoding="utf-8")
+
+    monkeypatch.setattr(docs, "_checkout_docs", lambda: None)
+    monkeypatch.setattr(docs.resources, "files", lambda name: pkg)
+    docs.pages.cache_clear(), docs.sections.cache_clear()
     try:
         assert docs.find("Kerberos")[0] is not None
     finally:
-        docs.readme.cache_clear(), docs.sections.cache_clear()
+        docs.pages.cache_clear(), docs.sections.cache_clear()
 
 
 def test_the_agent_has_the_tool_and_is_told_to_use_it(tmp_path):
     agent = Agent(Workspace(tmp_path))
     ok, text, _ = asyncio.run(agent.call_tool("docs", {"topic": "Hub"}))
-    assert ok and text.startswith("## Hub: many projects from one process")
+    assert ok and text.startswith("# Hub: many projects from one process")
     ok, text, _ = asyncio.run(agent.call_tool("docs", {"topic": 1}))
     assert not ok and text.startswith("INVALID_INPUT")
     assert "read `docs` before you answer" in SYSTEM
@@ -194,10 +206,10 @@ def test_the_agent_is_pointed_at_exuvia_mirror_and_finds_it(tmp_path):
         assert best and "The history in git" in best.group(1), (words, best and best.group(1))
 
 
-def test_every_tool_is_documented_in_the_readme():
-    # The README is the docs site, PyPI's page and the `docs` tool, so a tool
-    # added to the agent or to a hub's MCP server is named there too: under
-    # "The agent" for a project tool, under "MCP" for a hub's own.
+def test_every_tool_is_documented():
+    # docs/ is the docs site and the `docs` tool, so a tool added to the agent
+    # or to a hub's MCP server is named there too: under "The agent" for a
+    # project tool, under "MCP" for a hub's own.
     from exuvia.agent import TOOLS
     from exuvia.mcp_server import HUB_TOOLS
 
