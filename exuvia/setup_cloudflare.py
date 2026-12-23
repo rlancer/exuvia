@@ -1,7 +1,7 @@
 """``exuvia setup cloudflare``: the files that deploy a project's view for free.
 
 GitHub Actions runs the pipeline and builds the view on a cron; Cloudflare
-Workers serves the static files. The README's "Deploy free" section shows the
+Workers serves the static files. `docs/deploy-free.md` shows the
 same two files (tests/test_setup_cloudflare.py holds them together).
 
 With ``--publish`` it also does the rest from this machine, through ``git``

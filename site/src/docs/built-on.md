@@ -94,7 +94,7 @@ The [Model Context Protocol Python SDK](https://github.com/modelcontextprotocol/
 
 ### Documentation
 
-[Astro](https://astro.build/) builds the pages of exuvia.run. [Marked](https://marked.js.org/) turns the project README into documentation, and [Shiki](https://shiki.style/) highlights the code examples.
+[Astro](https://astro.build/) builds the pages of exuvia.run. [Marked](https://marked.js.org/) turns the project Markdown docs into documentation, and [Shiki](https://shiki.style/) highlights the code examples.
 
 ### Type
 

@@ -71,15 +71,19 @@ fallback-version = "0.0.0"
 cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true } }]
 
 [tool.hatch.build.targets.wheel]
-packages = ["exuvia"]
+packages = ["exuvia", "docs"]
+exclude = ["docs/design/**"]
 # The built UI is gitignored; `artifacts` ships it anyway. The sdist needs it
 # too because `uv build` builds the wheel from the sdist.
 artifacts = ["exuvia/static/**"]
 
+[tool.hatch.build.targets.wheel.sources]
+"docs" = "exuvia/_docs"
+
 [tool.hatch.build.targets.sdist]
 artifacts = ["exuvia/static/**"]
-# The website is not part of the package.
-exclude = ["/site"]
+# The website and internal design notes are not part of the package.
+exclude = ["/site", "/docs/design"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

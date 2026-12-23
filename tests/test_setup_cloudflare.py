@@ -34,11 +34,11 @@ def snapshot(root: Path) -> dict[str, str]:
     return {p.relative_to(root).as_posix(): p.read_text() for p in root.rglob("*") if p.is_file() and ".git/" not in p.as_posix()}
 
 
-def test_the_readme_shows_the_files_the_command_writes() -> None:
-    readme = (REPO / "README.md").read_text(encoding="utf-8")
+def test_the_docs_show_the_files_the_command_writes() -> None:
+    doc = (REPO / "docs" / "deploy-free.md").read_text(encoding="utf-8")
 
     def block(info: str) -> str:
-        found = re.search(rf"^```{re.escape(info)}\n(.*?)^```$", readme, re.M | re.S)
+        found = re.search(rf"^```{re.escape(info)}\n(.*?)^```$", doc, re.M | re.S)
         assert found, info
         return found[1]
 
