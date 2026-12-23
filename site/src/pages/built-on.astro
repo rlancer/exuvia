@@ -1,0 +1,85 @@
+---
+import Explore from "../layouts/Explore.astro";
+import { Content, getHeadings } from "../docs/built-on.md";
+import { url } from "../lib/paths";
+import { GITHUB } from "../lib/project";
+
+const sections = getHeadings().filter(({ depth }) => depth === 2);
+---
+<Explore title="Built on" section="Resources" figure="Waptia"
+  description="When you run a query, move a node or spin the globe in our climate demo, you’re using work shared by people around the world. Here’s what they made and how we use it in exuvia.">
+  <div class="wrap credits">
+    <nav aria-label="On this page">
+      {sections.map(({ slug, text }) => <a href={`#${slug}`}>{text}</a>)}
+    </nav>
+    <article>
+      <Content />
+      <aside>
+        <h2>Thank you</h2>
+        <p>
+          We’re grateful to everyone who maintains these projects, publishes data, writes documentation or{" "}
+          <a href={`${GITHUB}/graphs/contributors`}>contributes to exuvia</a>.
+          If we’ve missed a credit, please <a href={url("/contact/")}>let us know</a>.
+        </p>
+        <p>
+          For exact package versions, see the lockfiles for{" "}
+          <a href={`${GITHUB}/blob/main/uv.lock`}>Python</a>,{" "}
+          <a href={`${GITHUB}/blob/main/ui/bun.lock`}>the workbench</a>,{" "}
+          <a href={`${GITHUB}/blob/main/site/bun.lock`}>this site</a> and{" "}
+          <a href={`${GITHUB}/blob/main/video/bun.lock`}>the videos</a>.
+        </p>
+      </aside>
+    </article>
+  </div>
+</Explore>
+
+<style>
+  .credits {
+    display: grid;
+    grid-template-columns: 1fr minmax(0, 3fr);
+    gap: clamp(2rem, 5vw, 5rem);
+    align-items: start;
+  }
+  nav {
+    position: sticky;
+    top: 6rem;
+    display: flex;
+    flex-direction: column;
+    gap: .8rem 1.4rem;
+    padding-left: 1.2rem;
+    border-left: 2px solid var(--shelf);
+    font: 500 1.1rem/1.5 var(--mono);
+    color: var(--soft);
+  }
+  nav a { text-decoration: none; }
+  nav a:hover { color: var(--accent-hover); text-decoration: underline; }
+  article {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
+    column-gap: 1.5rem;
+    color: var(--soft);
+  }
+  article :global(h2), aside {
+    grid-column: 1 / -1;
+    color: var(--text);
+  }
+  article :global(h2) { font-size: var(--step-2); padding-bottom: 1.2rem; }
+  article > :global(h2:not(:first-child)), aside { margin-top: 3.5rem; }
+  article :global(h3), article > :global(p) {
+    border-top: var(--border);
+    padding-block: 1.2rem;
+  }
+  article :global(h3) { font-size: var(--step-0); color: var(--text); line-height: 1.5; }
+  article :global(a) { color: var(--accent-hover); text-decoration-color: var(--line-strong); }
+  article :global(a:hover) { text-decoration-color: currentColor; }
+  aside p { max-width: 65ch; margin-bottom: 1rem; }
+  @media (max-width: 900px), (max-height: 520px) {
+    .credits { grid-template-columns: minmax(0, 1fr); }
+    nav { position: static; flex-direction: row; flex-wrap: wrap; }
+  }
+  @media (max-width: 600px) {
+    article { grid-template-columns: minmax(0, 1fr); }
+    article :global(h3) { padding-bottom: .4rem; }
+    article > :global(p) { border-top: 0; padding-top: 0; }
+  }
+</style>

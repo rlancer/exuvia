@@ -48,6 +48,7 @@ export const menus: Menu[] = [
       ["Set up with an agent", "/get-started/#agent-setup"],
       ["Changelog", "/changelog/"],
       ["About exuvia", "/about/"],
+      ["Built on", "/built-on/"],
       ["Contact", "/contact/"],
     ],
   },
