@@ -1,0 +1,10 @@
+{
+  "name": "exuvia-quakes",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./dist",
+    "html_handling": "auto-trailing-slash"
+  }
+  // Optional: attach a custom domain on a Cloudflare zone:
+  // "routes": [{ "pattern": "climate.example.com", "custom_domain": true }]
+}

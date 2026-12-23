@@ -1,0 +1,4 @@
+{
+  "name": "This week's earthquakes",
+  "instructions": "Earthquakes of the past seven days, worldwide, from the U.S. Geological Survey's live feed (earthquake.usgs.gov). weekly_earthquakes has every one of them, with its magnitude, depth in kilometers and place; strong_quakes only the strong ones, which the view shows. Times are UTC."
+}

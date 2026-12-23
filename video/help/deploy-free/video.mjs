@@ -1,6 +1,6 @@
 /**
- * Deploy free: the app from Getting started (quakes/ here is what the agent
- * made in that video), put online with `exuvia setup cloudflare --publish`.
+ * Deploy free: the app from Getting started (examples/quakes is what the
+ * agent made in that video), put online with `exuvia setup cloudflare --publish`.
  *
  * What runs on this machine is real, in a draft too: the app, publish-view,
  * the setup command, the commit and the push. What needs two accounts is not
@@ -15,6 +15,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+const EXAMPLE = path.join(HERE, "../../../examples/quakes");
 const DOCS = "exuvia.run/docs/deploy-free";
 const CRON = "17 7 * * *";
 const LIVE = 7434;
@@ -34,7 +35,8 @@ async function standin(page, text) {
 export default async function film(s, { stage, draft }) {
   if (!draft) throw new Error("the deploy itself is not filmed yet: it needs a GitHub and a Cloudflare account. Record with --draft");
   const project = path.join(stage, "quakes");
-  fs.cpSync(path.join(HERE, "quakes"), project, { recursive: true });
+  // The app's own files only: examples/quakes is deployed, so what this video writes is there already.
+  for (const folder of ["nodes", "views"]) fs.cpSync(path.join(EXAMPLE, folder), path.join(project, folder), { recursive: true });
   fs.writeFileSync(
     path.join(stage, ".gitconfig"),
     `[user]\n\tname = You\n\temail = you@example.com\n[url "${stage}/.standin/"]\n\tinsteadOf = https://github.com/you/\n`,
