@@ -2,7 +2,9 @@
 // The top of the home page: the sky over the sea (Sea.astro takes over at its
 // bottom edge). A field of dots takes the shape of one live app after another,
 // drawn from the data each app publishes (src/lib/clouds.ts), beside what
-// exuvia is. Drag turns it. The tour stops when someone picks an app, and
+// exuvia is. Each time the field changes, so does what the headline says you
+// build (src/lib/grains.ts), and the words for it in the introduction light up.
+// Drag turns the field. The tour stops when someone picks an app, and
 // Pause stops all of it. For someone who asked for less motion nothing moves
 // by itself. Where the dots can't be drawn there is a picture of them.
 import { getImage } from "astro:assets";
@@ -44,10 +46,16 @@ const apps = [
   <canvas aria-hidden="true"></canvas>
   <div class="wrap top">
     <div class="pitch">
-      <h1>Build and ship data apps with AI.</h1>
+      <h1 aria-label="Build and ship data apps with AI.">
+        <span>Build and ship</span>{" "}
+        <span class="what" data-what><span>data apps</span></span>{" "}
+        <span>with AI.</span>
+      </h1>
       <p class="lede">
-        Turn Python and SQL into scheduled pipelines, interactive apps and automated reports. Build with your favorite
-        coding agent and run everything on your own infrastructure.
+        Turn Python and SQL into <span data-means="pipelines">scheduled pipelines</span>,{" "}
+        <span data-means="data apps" data-on>interactive apps</span> and{" "}
+        <span data-means="reports">automated reports</span>. Build with your favorite coding agent and run everything on
+        your own infrastructure.
       </p>
       <div class="actions">
         <a class="btn btn-primary" href={url("/get-started/")}>Get started</a>
@@ -79,10 +87,14 @@ const apps = [
 </section>
 
 <script>
+  import facts from "../assets/clouds/clouds.json";
   import { Field, type CloudName } from "../lib/clouds";
+  import { Grains } from "../lib/grains";
 
   /** Seconds the tour stays with an app, from when it starts to take shape. */
   const STAY = 11;
+  /** What the headline says you build, in turn. The page has the first. */
+  const WHAT = ["data apps", "pipelines", "reports"];
 
   function start(hero: HTMLElement) {
     const canvas = hero.querySelector("canvas")!;
@@ -93,10 +105,14 @@ const apps = [
     const items = [...hero.querySelectorAll<HTMLElement>("[data-app]")];
     const names = items.map((item) => item.dataset.app as CloudName);
     const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const line = hero.querySelector<HTMLElement>("[data-what]")!;
+    const word = new Grains(line, line.querySelector("span")!);
+    const means = [...hero.querySelectorAll<HTMLElement>("[data-means]")];
 
     /** The picture instead: only the first app has one. */
     const giveUp = () => {
       hero.dataset.failed = "";
+      word.settle();
       canvas.remove(); // one that lost its context is a white sheet
       items.forEach((item, i) => item.toggleAttribute("data-on", i === 0));
       stage.style.backgroundImage = `url("${hero.dataset.still}")`;
@@ -116,12 +132,14 @@ const apps = [
     let [touring, moving, seen] = [!calm, !calm, true];
     let last = 0;
     let frame = 0;
+    let what = 0;
 
     const again = () => {
       if (!frame && seen && !document.hidden) frame = requestAnimationFrame(tick);
     };
     const pick = async (i: number) => {
       if ("failed" in hero.dataset) return;
+      const other = i !== at;
       at = i;
       spent = 0;
       items.forEach((item, k) => {
@@ -132,6 +150,12 @@ const apps = [
       try {
         await field.show(names[i]);
         ready = true;
+        // With the dots, once they have what they turn into.
+        if (other && at === i && !calm) {
+          what = (what + 1) % WHAT.length;
+          word.change(WHAT[what], facts[names[i]].palette);
+          for (const it of means) it.toggleAttribute("data-on", it.dataset.means === WHAT[what]);
+        }
         again();
         // The next one is asked for once this one is there.
         if (touring) field.fetch(names[(i + 1) % names.length]).catch(() => {});
@@ -167,8 +191,9 @@ const apps = [
       // As long on a slow machine as on a fast one, but no leap after a long stop.
       const dt = Math.min(0.25, last ? (now - last) / 1000 : 0);
       last = now;
-      const changing = !field.settled;
+      const changing = !field.settled || word.busy;
       field.draw(moving || changing ? dt : 0);
+      word.draw(dt);
       label();
       if (touring && moving && ready) {
         spent += dt;
@@ -214,20 +239,26 @@ const apps = [
       again();
     });
 
-    // Drag to turn it. Up and down still scrolls on a touch screen.
-    let held: { x: number; y: number } | null = null;
+    // Drag to turn it. Up and down still scrolls on a touch screen, and a
+    // finger that does so has not taken hold: that takes a move sideways.
+    let held: { x: number; y: number; turning: boolean } | null = null;
     hero.addEventListener("pointerdown", (e) => {
       if (e.button || shelf.contains(e.target as Node) || (e.target as Element).closest(".pitch > *")) return;
-      held = { x: e.clientX, y: e.clientY };
-      hero.setPointerCapture(e.pointerId);
-      hero.dataset.held = "";
-      touring = false;
-      items[at].style.removeProperty("--spent");
+      held = { x: e.clientX, y: e.clientY, turning: false };
     });
     hero.addEventListener("pointermove", (e) => {
       if (!held) return;
-      field.drag(e.clientX - held.x, e.pointerType === "touch" ? 0 : e.clientY - held.y);
-      held = { x: e.clientX, y: e.clientY };
+      const touch = e.pointerType === "touch";
+      const [dx, dy] = [e.clientX - held.x, touch ? 0 : e.clientY - held.y];
+      if (!held.turning) {
+        if (Math.hypot(dx, dy) < (touch ? 10 : 2)) return;
+        hero.setPointerCapture(e.pointerId);
+        hero.dataset.held = "";
+        touring = false;
+        items[at].style.removeProperty("--spent");
+      }
+      field.drag(dx, dy);
+      held = { x: e.clientX, y: e.clientY, turning: true };
       again();
     });
     for (const end of ["pointerup", "pointercancel"])
@@ -260,7 +291,7 @@ const apps = [
     cursor: grabbing;
     user-select: none;
   }
-  canvas {
+  .hero > canvas {
     position: absolute;
     inset: 0;
     width: 100%;
@@ -286,12 +317,31 @@ const apps = [
     font-size: clamp(2.6rem, 1rem + 4.3vw, 5rem);
     line-height: 1.02;
   }
+  h1 > span {
+    display: block;
+    width: fit-content;
+    white-space: nowrap;
+  }
+  .what {
+    position: relative;
+  }
+  .what :global(canvas) {
+    position: absolute;
+    max-width: none;
+    pointer-events: none;
+  }
   .lede {
     max-width: 34rem;
     margin-top: 1.5rem;
     color: #bcc3d3;
     font-size: var(--step-1);
     line-height: 1.42;
+  }
+  .lede span {
+    transition: color 1.2s;
+  }
+  .lede span[data-on] {
+    color: #fff;
   }
   .actions {
     display: flex;
@@ -439,19 +489,25 @@ const apps = [
     .hero {
       min-height: 0;
     }
-    canvas {
+    .hero > canvas {
       mask-image: none;
     }
     .top {
       grid-template-columns: minmax(0, 1fr);
       gap: 0;
+      padding-top: 1.6rem;
     }
+    /* The headline and the dots change together, so a phone shows both at once. */
     .pitch {
-      padding-block: 2.2rem 0;
+      display: contents;
+    }
+    .license {
+      order: 1;
+      margin: 0.4rem 0 1.6rem;
     }
     .stage {
-      height: min(94vw, 34rem);
-      margin-block: 0.5rem;
+      height: min(72vw, 34rem);
+      margin-block: 0.6rem 0;
     }
     ul {
       gap: 1.4rem 1.6rem;
@@ -460,6 +516,13 @@ const apps = [
   }
   /* A phone: the four names in a row, and the words of the one that is on. */
   @media (max-width: 600px) {
+    .lede {
+      margin-top: 0.9rem;
+      font-size: 1.25rem;
+    }
+    .actions {
+      margin-top: 1.1rem;
+    }
     ul {
       grid-template-columns: repeat(4, auto);
       gap: 0 0.9rem;
