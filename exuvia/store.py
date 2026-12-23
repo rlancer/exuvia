@@ -590,6 +590,11 @@ class Store:
     def _q(self, sql: str, args: Iterable[Any] = ()) -> list[dict[str, Any]]:
         return self.db.query(sql, tuple(args))
 
+    def reopen(self) -> None:
+        """A new app lifespan reuses the database object held by the routes."""
+        if self._owns_db and isinstance(self.db, SQLiteDatabase):
+            self.db.open()
+
     def close(self) -> None:
         if self._owns_db:
             self.db.close()

@@ -73,10 +73,18 @@ class SQLiteDatabase:
     def __init__(self, path: Path):
         self.file = Path(path)
         self._lock = threading.RLock()
-        self._db = sqlite3.connect(self.file, check_same_thread=False, isolation_level=None)
-        self._db.row_factory = sqlite3.Row
-        self._db.execute("pragma journal_mode=wal")
-        self._db.execute("pragma busy_timeout=5000")
+        self._closed = True
+        self.open()
+
+    def open(self) -> None:
+        with self._lock:
+            if not self._closed:
+                return
+            self._db = sqlite3.connect(self.file, check_same_thread=False, isolation_level=None)
+            self._db.row_factory = sqlite3.Row
+            self._db.execute("pragma journal_mode=wal")
+            self._db.execute("pragma busy_timeout=5000")
+            self._closed = False
 
     def query(self, sql: str, args: Sequence[Any] = ()) -> list[Row]:
         with self._lock:
@@ -107,6 +115,7 @@ class SQLiteDatabase:
     def close(self) -> None:
         with self._lock:
             self._db.close()
+            self._closed = True
 
 
 class PostgresDatabase:

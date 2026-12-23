@@ -27,7 +27,7 @@ import json
 import os
 import re
 import time as _time
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager, closing, suppress
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlencode
@@ -323,13 +323,14 @@ def create_app(root: str | Path) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
-        await ws.start()
-        try:
-            async with mcp.running():
-                yield
-        finally:
-            await ws.stop()
-            ws.store.close()
+        with closing(ws.store):
+            ws.store.reopen()
+            try:
+                await ws.start()
+                async with mcp.running():
+                    yield
+            finally:
+                await ws.stop()
 
     app = FastAPI(title="exuvia", lifespan=lifespan)
     # One project: the user list lives in its database (or the shared one).
