@@ -8,11 +8,11 @@ from typing import Any, Callable, Collection, Literal
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from . import auth, credfiles, envvars
+from . import auth, clickhouse, credfiles, envvars
 
 
 class ResourceValue(BaseModel):
-    kind: Literal["secret", "postgres", "oracle"]
+    kind: Literal["secret", "postgres", "oracle", "clickhouse"]
     value: str = ""
     user: str = ""
     password: str = ""
@@ -33,6 +33,8 @@ class ResourceValue(BaseModel):
             raise ValueError("Enter a value.")
         if self.kind == "postgres" and not value.startswith(("postgresql://", "postgres://")):
             raise ValueError("Enter a PostgreSQL connection URL.")
+        if self.kind == "clickhouse":
+            clickhouse.parse(value)
         if self.kind == "oracle":
             if not self.user.strip() or not self.password:
                 raise ValueError("Enter the Oracle user and password.")

@@ -1,6 +1,6 @@
 import type { ImageMetadata } from "astro";
 import {
-  siAnthropic, siClaudecode, siCloudflare, siCursor, siDuckdb, siGooglebigquery, siGooglecloudstorage,
+  siAnthropic, siClaudecode, siClickhouse, siCloudflare, siCursor, siDuckdb, siGooglebigquery, siGooglecloudstorage,
   siDiscord, siHuggingface, siMinio, siModelcontextprotocol, siOpenid, siOllama, siMysql, siOpenrouter, siPostgresql, siPython, siSqlite,
   type SimpleIcon,
 } from "simple-icons";
@@ -33,6 +33,8 @@ export const catalog: { title: string; entries: Entry[] }[] = [
       ["PostgreSQL", "DuckDB extension", "Join Postgres tables with project data in SQL.", "attach", siPostgresql],
       ["PostgreSQL", "Hub connection", "Run a read-only query in Postgres with a project grant. The hub keeps the credentials.", "hub/#project-grants-for-secrets-and-databases", siPostgresql],
       ["Oracle", "Hub connection", "Grant a project access to an Oracle account and run native SQL on the database.", "hub/#grant-and-test-an-oracle-connection", oracle],
+      ["ClickHouse", "Hub connection", "Run a read-only query in ClickHouse with a project grant. The hub keeps the credentials.", "hub/#project-grants-for-secrets-and-databases", siClickhouse],
+      ["ClickHouse", "Catalog plugin", "Browse a server's tables and join them in SQL, with filters pushed down.", "data-sources", siClickhouse],
       ["MySQL", "DuckDB extension", "Query an existing MySQL database by alias.", "attach", siMysql],
       ["SQLite", "DuckDB extension", "Attach a local database file to a SQL node.", "attach", siSqlite],
       ["DuckDB", "Built in", "Query saved outputs or attach another DuckDB file.", "attach", siDuckdb],
@@ -81,6 +83,7 @@ export const catalog: { title: string; entries: Entry[] }[] = [
     entries: [
       ["PostgreSQL", "Publishing", "Keep a Postgres table up to date from changed partitions.", "publishing", siPostgresql],
       ["Apache Iceberg", "Publishing", "Publish changes to a REST catalog such as R2 Data Catalog.", "publishing", iceberg],
+      ["ClickHouse", "Publishing", "Replace only the changed partitions of a ClickHouse table.", "publishing/#clickhouse", siClickhouse],
       ["Slack", "Incoming webhook", "Notify a channel about failed runs.", "deploying/#failure-notifications", slack],
       ["Discord", "Webhook", "Append /slack to the Discord webhook URL to receive failure alerts.", "deploying/#failure-notifications", siDiscord],
       ["Email", "SMTP", "Deliver a scheduled report with a chart or a screenshot.", "node-email", email],

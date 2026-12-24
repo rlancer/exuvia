@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
+from . import clickhouse
 from .credfiles import CredentialFileError
 
 if TYPE_CHECKING:
@@ -39,6 +40,7 @@ _WARM_IMPORTS = (
     "adbc_driver_postgresql",
     "adbc_driver_manager",
     "oracledb",
+    "clickhouse_connect",
 )
 
 SESSION_IDLE_S = 60.0
@@ -696,18 +698,20 @@ def _oracle(value: str, sql: str, dest: Path) -> dict:
 
 def _error_result(kind: str, exc: Exception) -> dict:
     if isinstance(exc, ImportError):
-        return {"ok": False, "error": "Install exuvia[sources] on the hub for PostgreSQL and Oracle reads."}
-    if isinstance(exc, SourceError):
+        return {"ok": False, "error": "Install exuvia[sources] on the hub for database reads."}
+    if isinstance(exc, (SourceError, clickhouse.ReadError)):
         return {"ok": False, "error": str(exc)}
     # Only pass a vendor code, never the driver's message (which can include credentials).
     code = getattr(exc, "sqlstate", "") or getattr(exc.args[0] if exc.args else None, "full_code", "")
-    detail = f" ({code})" if re.fullmatch(r"[A-Z0-9]{5}|[A-Z]{3}-[0-9]{4,5}", str(code)) else ""
+    if not re.fullmatch(r"[A-Z0-9]{5}|[A-Z]{3}-[0-9]{4,5}", str(code)):
+        code = clickhouse.error_code(exc) if kind == "clickhouse" else ""
+    detail = f" ({code})" if code else ""
     return {"ok": False, "error": f"{kind} read failed{detail}. Check the query, column types and connection."}
 
 
 def _run_once(kind: str, value: str, sql: str, tmp: str) -> dict:
     try:
-        read = {"postgres": _postgres, "oracle": _oracle}[kind]
+        read = {"postgres": _postgres, "oracle": _oracle, "clickhouse": clickhouse.read}[kind]
         return {"ok": True, **read(value, sql, Path(tmp))}
     except Exception as exc:  # noqa: BLE001 - sanitized in _error_result
         return _error_result(kind, exc)

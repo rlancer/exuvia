@@ -8,7 +8,8 @@ connection to a name, never to a path::
 
 The hub stores the name alone and reads the file at each attempt, so a new
 login is used from the next one on. A PostgreSQL file holds the connection
-URL, an Oracle file ``{"dsn": "...", "user": "...", "password": "..."}``.
+URL, a ClickHouse file its URL (clickhouse.py), an Oracle file
+``{"dsn": "...", "user": "...", "password": "..."}``.
 """
 
 from __future__ import annotations
@@ -18,6 +19,8 @@ import os
 import re
 from pathlib import Path
 from urllib.parse import urlsplit
+
+from . import clickhouse
 
 ENV = "EXUVIA_CONNECTION_FILES"
 PREFIX = "file:"  # how a connection's stored value says it is a name, not a sealed login
@@ -68,9 +71,9 @@ def read(files: dict[str, Path], name: str, kind: str) -> str:
         raise CredentialFileError("is not UTF-8 text") from None
     if not text:
         raise CredentialFileError("is empty")
-    value = _oracle(text) if kind == "oracle" else _postgres(text)
+    check, want = _LOGINS[kind]
+    value = check(text)
     if value is None:
-        want = "a JSON object with dsn, user and password" if kind == "oracle" else "one PostgreSQL connection URL"
         raise CredentialFileError(f"is malformed: it must hold {want}")
     return value
 
@@ -91,3 +94,19 @@ def _oracle(text: str) -> str | None:
     if not isinstance(login, dict) or set(login) != {"dsn", "user", "password"}:
         return None
     return text if all(isinstance(v, str) and v.strip() for v in login.values()) else None
+
+
+def _clickhouse(text: str) -> str | None:
+    try:
+        clickhouse.parse(text)
+    except ValueError:
+        return None
+    return text
+
+
+# How each kind's file is checked, and what it must hold.
+_LOGINS = {
+    "postgres": (_postgres, "one PostgreSQL connection URL"),
+    "oracle": (_oracle, "a JSON object with dsn, user and password"),
+    "clickhouse": (_clickhouse, "one ClickHouse URL, https://user:password@host:8443/database"),
+}

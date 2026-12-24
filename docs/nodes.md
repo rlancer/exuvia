@@ -85,7 +85,7 @@ Every setting, in Python as an argument of `@exuvia.node` and in SQL as a
 | `push` | Python only: the output is uploaded, never computed | Push nodes |
 | `attach` | SQL only: another database or data catalog to read (`-- attach: name = source`) | [Attach](attach.md), [Data sources](data-sources.md) |
 | `store` | SQL only: `parquet` (default) or `view` to bypass full storage and push filters into attached catalogs | [Data sources](data-sources.md) |
-| `connection` | SQL only, a PostgreSQL or Oracle query run by the hub (`-- connection: warehouse`) | [Project grants for secrets and databases](hub.md#project-grants-for-secrets-and-databases) |
+| `connection` | SQL only, a PostgreSQL, Oracle or ClickHouse query run by the hub (`-- connection: warehouse`) | [Project grants for secrets and databases](hub.md#project-grants-for-secrets-and-databases) |
 
 **A chart** (`chart`) shows in the node's Data tab, and in its notebook cell,
 over the output's rows. It draws every row of an output up to 50,000, and a
