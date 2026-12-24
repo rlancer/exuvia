@@ -62,7 +62,7 @@ VIEW_DIR = "views"
 VIEW_MANIFEST = "view.json"
 VIEW_RUNTIMES = ("react",)
 VIEW_DEFAULT_ENTRY = "App.tsx"
-# The files a view is made of: text the browser-side runtime compiles or serves,
+# The files a view is made of: text the server compiles or serves,
 VIEW_TEXT_SUFFIXES = (".tsx", ".ts", ".jsx", ".js", ".css", ".json", ".html", ".md", ".svg")
 # and its assets: pictures, fonts, sounds and 3D models, by media type. Bytes on
 # disk; wherever a view's file is text (the API, its saved versions, the frame

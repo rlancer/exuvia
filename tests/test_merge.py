@@ -280,3 +280,114 @@ def test_a_push_node_merges(tmp_path):
     assert rows(ws, "select ticker, close from feed order by 1") == [["A", 1.0], ["B", 2.5]]
     same = push(pd.DataFrame({"date": ["2026-11-03"], "ticker": ["A"], "close": [1.0]}))
     assert same["artifact_id"] == second["artifact_id"]
+
+
+def test_keyed_merge_push_with_changed_and_unchanged_partitions(tmp_path):
+    """A keyed merge push whose key omits partition_by must accept a batch
+    containing both changed and unchanged partitions, while still rejecting
+    real key conflicts and cross-partition moves (#760)."""
+    from io import BytesIO
+
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from fastapi.testclient import TestClient
+
+    from exuvia.server import create_app
+
+    write(tmp_path, "nodes/corrections.py", '''
+        import exuvia
+
+        @exuvia.node(push=True, key="id", partition_by="period", merge=True)
+        def corrections():
+            ...
+    ''')
+
+    def body(items):
+        buf = BytesIO()
+        pq.write_table(
+            pa.Table.from_pylist([{"id": i, "period": p, "value": v} for i, p, v in items]),
+            buf,
+        )
+        return buf.getvalue()
+
+    with TestClient(create_app(tmp_path)) as client:
+        def push(items):
+            return client.post(
+                "/api/nodes/corrections/push",
+                content=body(items),
+                headers={"Content-Type": "application/vnd.apache.parquet"},
+            )
+
+        def data():
+            return sorted(client.get("/api/nodes/corrections/data").json()["rows"])
+
+        june = (1, "June", "A")
+        july = (3, "July", "C")
+        changed = (1, "June", "A2")
+
+        r1 = push([june, july])
+        assert r1.status_code == 200, r1.text
+        assert data() == [[1, "June", "A"], [3, "July", "C"]]
+
+        # Mixed changed (June) and unchanged (July) partition succeeds.
+        r2 = push([changed, july])
+        assert r2.status_code == 200, r2.text
+        assert data() == [[1, "June", "A2"], [3, "July", "C"]]
+
+        # Replaying the exact same pair is a no-op.
+        r3 = push([changed, july])
+        assert r3.status_code == 200, r3.text
+        assert r3.json()["run"]["artifact_id"] == r2.json()["run"]["artifact_id"]
+        assert data() == [[1, "June", "A2"], [3, "July", "C"]]
+
+        # Reverting June while re-sending unchanged July also succeeds.
+        r4 = push([june, july])
+        assert r4.status_code == 200, r4.text
+        assert data() == [[1, "June", "A"], [3, "July", "C"]]
+
+        # Moving a key into a different partition is still rejected, leaving stored rows intact.
+        bad_move = push([(3, "June", "C2")])
+        assert bad_move.status_code == 422
+        assert "KeyViolation" in bad_move.json()["detail"] and "3 returned in June and stored in July" in bad_move.json()["detail"]
+        assert data() == [[1, "June", "A"], [3, "July", "C"]]
+
+        # Duplicate keys inside the batch itself are still rejected.
+        bad_dup = push([(3, "June", "C2"), july])
+        assert bad_dup.status_code == 422
+        assert "KeyViolation" in bad_dup.json()["detail"]
+        assert data() == [[1, "June", "A"], [3, "July", "C"]]
+
+        # A moved key from an untouched third partition is still caught alongside an unchanged partition.
+        assert push([(4, "Aug", "D")]).status_code == 200
+        bad_mixed_move = push([changed, (4, "June", "D2"), july])
+        assert bad_mixed_move.status_code == 422
+        assert "4 returned in June and stored in Aug" in bad_mixed_move.json()["detail"]
+        assert data() == [[1, "June", "A"], [3, "July", "C"], [4, "Aug", "D"]]
+
+
+def test_keyed_merge_node_with_changed_and_unchanged_partitions(tmp_path):
+    feed(tmp_path, "items", 'partition_by="period", key="id", merge=True')
+    ws = Workspace(tmp_path)
+    send(tmp_path, "items", [
+        {"id": 1, "period": "June", "value": "A"},
+        {"id": 3, "period": "July", "value": "C"},
+    ])
+    ok(ws, "items")
+
+    send(tmp_path, "items", [
+        {"id": 1, "period": "June", "value": "A2"},
+        {"id": 3, "period": "July", "value": "C"},
+    ])
+    second = ok(ws, "items")
+    assert rows(ws, "select id, period, value from items order by 1") == [
+        [1, "June", "A2"], [3, "July", "C"],
+    ]
+
+    # Moving key 3 into June while keeping key 1 in June still fails.
+    send(tmp_path, "items", [
+        {"id": 1, "period": "June", "value": "A2"},
+        {"id": 3, "period": "June", "value": "C2"},
+    ])
+    bad = run(ws, "items")
+    assert bad["status"] == "failed" and "3 returned in June and stored in July" in bad["error"]
+    assert ws.store.last_success("items", "")["artifact_id"] == second["artifact_id"]
