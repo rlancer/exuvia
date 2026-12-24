@@ -94,9 +94,11 @@ for _ in range(120):  # a process on its way out still holds its files
 # machine (4 CPUs, 8 busy processes) took over 30 s to open the hub's home page.
 PATIENCE = 120
 # Seconds a browser has to open its DevTools, and then for each step of loading a page of one word: a guard against
-# one that never does, said once instead of by each test's own wait running out (#767). A loaded machine held up
-# Chromes that worked for as long as 37 s.
-START = 60
+# one that never does, said once instead of by each test's own wait running out (#767).
+START = 30
+# A new profile gets the extensions the machine installs for everyone, and Chrome's own: processes started beside the
+# test's page, which some Chromes on a loaded Windows machine then waited over a minute for.
+NO_EXTENSIONS = ("--disable-extensions", "--disable-component-extensions-with-background-pages")
 
 
 class Browser(render._Browser):
@@ -135,8 +137,8 @@ def running(cmd: list[str], start: float = START, load: float = START):
     profile = tempfile.mkdtemp(prefix="exuvia-chrome-")
     proc = subprocess.Popen(
         [sys.executable, "-c", KEEPER, profile,
-         *cmd, "--headless", "--no-sandbox", "--disable-gpu", "--remote-debugging-port=0", f"--user-data-dir={profile}",
-         "about:blank"],
+         *cmd, "--headless", "--no-sandbox", "--disable-gpu", *NO_EXTENSIONS, "--remote-debugging-port=0",
+         f"--user-data-dir={profile}", "about:blank"],
         stdin=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace",
     )
     assert proc.stdin is not None and proc.stderr is not None

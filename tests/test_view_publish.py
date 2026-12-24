@@ -779,8 +779,8 @@ def test_cli_publish_view_json_and_data_only(tmp_path):
 
 
 # Before the page's own code: the waits it asks for are noted and pass at once, and what it still waits for (a
-# request, a timer) is counted. In the page rather than as the browser's virtual time, which stands still in some
-# builds of Chrome (#767).
+# request, a timer) is counted. In the page, because Chrome's own way to do it (--virtual-time-budget with --dump-dom)
+# never ends in some builds (#767).
 HURRY = """
 window.__waits = [];
 window.__asked = 0;  // files of data
