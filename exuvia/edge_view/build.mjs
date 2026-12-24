@@ -57,7 +57,8 @@ const exuviaPlugin = {
     }));
 
     // A view's own files are those in its folder: on a hub, a path out of it leads to other projects.
-    build.onResolve({ filter: /^(\.|\/|file:)/ }, (args) => {
+    // (`C:/…` and `\\…` are paths on Windows; elsewhere they are names in the folder, and pass.)
+    build.onResolve({ filter: /^(\.|[\\/]|[a-zA-Z]:|file:)/ }, (args) => {
       if (args.importer !== viewDir && !args.importer.startsWith(viewDir + path.sep)) return null;
       const target = path.relative(viewDir, path.resolve(args.resolveDir, args.path));
       if (!args.path.startsWith("file:") && target !== ".." && !target.startsWith(".." + path.sep) && !path.isAbsolute(target)) return null;

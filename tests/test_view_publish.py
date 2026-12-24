@@ -263,7 +263,7 @@ def test_publish_view_static_columnar_treeshakes_and_inlines(tmp_path):
     assert eu_sum_ref["inline"]["c"] == [[sum(i * 10 for i in range(60))]]
 
 
-@pytest.mark.parametrize("path", ["../../nodes/items.txt", "ABSOLUTE"])
+@pytest.mark.parametrize("path", ["../../nodes/items.txt", "ABSOLUTE", "NATIVE"])
 def test_a_published_view_is_made_of_its_own_files(tmp_path, path):
     """On a hub, a path out of the view's folder leads to other projects."""
     proj = _make_sample_project(tmp_path / "proj")
@@ -271,6 +271,8 @@ def test_a_published_view_is_made_of_its_own_files(tmp_path, path):
     (proj / "nodes" / "items.txt").write_text("not the view's")
     if path == "ABSOLUTE":
         path = (proj / "nodes" / "items.txt").as_posix()
+    elif path == "NATIVE":  # with backslashes on Windows, escaped as in any string
+        path = str(proj / "nodes" / "items.txt").replace("\\", "\\\\")
     app = proj / "views" / "demo" / "App.tsx"
     app.write_text(f'import other from "{path}";\nconsole.log(other);\n' + app.read_text(encoding="utf-8"), encoding="utf-8")
     with pytest.raises(PublishViewError, match="outside the view's folder"):
