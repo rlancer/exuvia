@@ -121,6 +121,10 @@ too. See [The agent](https://github.com/rlancer/exuvia/blob/main/docs/agent.md) 
 providers. Or let the coding agent you already use do the setup and the
 building: see below.
 
+To run agents as nodes, try the [local Codex CLI example](https://github.com/rlancer/exuvia/blob/main/examples/cli_agents/README.md).
+Push a brief and two Codex sessions review it in parallel. A third uses both
+answers to recommend a next step. All three use your local ChatGPT login.
+
 ## Set up with your agent
 
 A coding agent that has a terminal (Claude Code, Cursor, Codex, Grok, ...) can do
