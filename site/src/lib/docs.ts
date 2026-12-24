@@ -485,7 +485,7 @@ const PAGE_VIDEOS: Record<string, PageVideo[]> = {
     { video: "project-docs", caption: "A README and a plan that link into the graph, a page of your own, and an agent that writes your decisions down." },
   ],
   timeline: [
-    { video: "timeline", caption: "Nodes post Markdown findings with exuvia.post, each with a view pinned to the exact outputs of that run." },
+    { video: "timeline", caption: "A node that posts when something happens, with a board pinned to that day, and an agent that reads the posts for you." },
   ],
   "run-parameters": [
     { video: "schedules", caption: "A schedule, a partitioned node, run parameters and replaying a range of dates." },

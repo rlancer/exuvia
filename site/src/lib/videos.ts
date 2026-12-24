@@ -87,10 +87,10 @@ export const VIDEOS = {
     docs: "documents",
   },
   timeline: {
-    id: "2PmSUEO1aJg",
+    id: "-rLcVlrXmwE",
     title: "The timeline",
-    length: "3:12",
-    summary: "Nodes post Markdown findings with exuvia.post, each with a view pinned to the exact outputs of that run.",
+    length: "1:36",
+    summary: "Data that tells you when something happened: a node posts a few lines when a stock gets jumpy, each with a board that shows how things looked that day.",
     docs: "timeline",
   },
   schedules: {
@@ -199,7 +199,7 @@ export const POSTERS: Partial<Record<VideoName, { title: string; shot: string; c
   "exploring-data": { title: "Exploring your data", shot: "rides-data.png", crop: [12, 96, 560, 420] },
   views: { title: "Building a view", shot: "view-app.png", crop: [96, 14, 560, 420] },
   "project-docs": { title: "Project documents", shot: "project-docs-readme.png", crop: [0, 0, 960, 720] },
-  timeline: { title: "The timeline", shot: "show-timeline.png", crop: [270, 176, 560, 420] },
+  timeline: { title: "The timeline", shot: "timeline-posts.png", crop: [296, 85, 840, 630] },
   schedules: { title: "Schedules and backfills", shot: "show-canvas.png", crop: [796, 92, 330, 247] },
   history: { title: "History and versions", shot: "show-history.png", crop: [706, 84, 452, 339] },
   "deploy-free": { title: "Deploy free", shot: "deploy-free-app.png", crop: [790, 6, 490, 367] },
