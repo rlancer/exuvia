@@ -101,7 +101,7 @@ const recipes: Record<keyof typeof examples, Recipe> = {
   },
   "nyc-taxi": {
     summary: "See New York drawn by nothing but the spots where people got in and out of a cab: scroll through one Friday in 2010 ride by ride, on to Uber and Lyft today, then drop a pin on your own corner.",
-    video: "nyc-taxi-geo",
+    video: "nyc-taxi",
     repoPath: "examples/nyc_taxi",
     liveUrl: "/demos/nyc-taxi/",
     glow: "255 190 20",

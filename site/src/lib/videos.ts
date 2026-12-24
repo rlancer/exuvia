@@ -7,7 +7,7 @@
  * (the script in layouts/Base.astro), so a visitor who never presses play
  * loads nothing from YouTube. Without JavaScript the link opens YouTube.
  *
- * Each poster is `src/assets/videos/<name>.jpg`, 1280x720. The two films have
+ * Each poster is `src/assets/videos/<name>.jpg`, 1280x720. The three films have
  * their own. A walkthrough's is its subject beside its title (POSTERS, drawn
  * by pages/card/[...name].astro and photographed by `bun tools/capture.mjs
  * cards`): fifteen title cards in a row all look like the same video.
@@ -51,11 +51,11 @@ export const VIDEOS = {
     summary: "Claude Code sets exuvia up from one prompt, builds in the workbench and connects over MCP.",
     docs: "agent-setup",
   },
-  "nyc-taxi-geo": {
-    id: "WXc280hYBDI",
-    title: "NYC Taxi Geo Explorer: public data catalogs, DuckDB spatial SQL & GeoJSON API",
-    length: "5:26",
-    summary: "Public S3 & Open Data catalogs, -- store: view, automatic DuckDB spatial SQL, the offline NYC Taxi Map view, and streaming GeoJSON into MapLibre GL.",
+  "nyc-taxi": {
+    id: "PGrkNXM9spk",
+    title: "New York, drawn by its cabs: how it was made",
+    length: "2:16",
+    summary: "How the city's own taxi records become a map nobody drew: one Friday of 2010 ride by ride, the years since, and the seventeen SQL and Python files behind a page published for $0.",
     docs: "data-sources",
   },
   "climate-warming": {
@@ -195,7 +195,6 @@ export function videoList(): [VideoName, Video][] {
 export const POSTERS: Partial<Record<VideoName, { title: string; shot: string; crop: Crop }>> = {
   "getting-started": { title: "Getting started", shot: "tutorial-app.png", crop: [40, 10, 700, 525] },
   "own-agent": { title: "Build with your own agent", shot: "connect.png", crop: [410, 258, 512, 384] },
-  "nyc-taxi-geo": { title: "NYC Taxi Geo Explorer", shot: "nyc-taxi.jpg", crop: [250, 0, 390, 292] },
   "exploring-data": { title: "Exploring a node’s data", shot: "show-data.png", crop: [706, 150, 452, 339] },
   views: { title: "Building a view", shot: "show-view.png", crop: [262, 282, 600, 450] },
   "project-docs": { title: "Project documents", shot: "docs-tab.png", crop: [240, 100, 640, 480] },
