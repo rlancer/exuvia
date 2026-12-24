@@ -16,6 +16,8 @@ import { statusText } from "./ui/state";
 import { notifyError } from "./toast";
 import { AppDialog } from "./ui/AppDialog";
 
+type Sort = "secret" | "database";
+
 const labels = { secret: "Secret", postgres: "PostgreSQL", oracle: "Oracle" };
 
 /** What a new database starts with, for its admin to change: enough for a team's dashboards, few enough for any server. */
@@ -83,13 +85,14 @@ export function ProjectResources({ inherited }: { inherited: InheritedVar[] }) {
   );
 }
 
-function ResourceForm({ resource, busy, save, close }: {
+function ResourceForm({ sort, resource, busy, save, close }: {
+  sort: Sort;
   resource?: AdminResource;
   busy: boolean;
   save: (action: () => Promise<AdminResource[]>) => void;
   close: () => void;
 }) {
-  const [kind, setKind] = useState<ResourceKind>(resource?.kind ?? "secret");
+  const [kind, setKind] = useState<ResourceKind>(resource?.kind ?? (sort === "secret" ? "secret" : "postgres"));
   const [name, setName] = useState(resource?.name ?? "");
   const [value, setValue] = useState("");
   const [user, setUser] = useState("");
@@ -102,8 +105,8 @@ function ResourceForm({ resource, busy, save, close }: {
   const sources = [...new Set([...files, ...(resource?.file ? [resource.file] : [])])];
   const fromFile = kind !== "secret" && !!file;
   return (
-    <AppDialog title={resource ? "Replace " + name : "New secret or database"}
-      subtitle={resource ? "All existing grants use the new one from the next run." : "Only the name and type are visible to project editors."}
+    <AppDialog title={resource ? "Replace " + name : "New " + sort}
+      subtitle={resource ? "All existing grants use the new one from the next run." : `Project editors see ${sort === "secret" ? "its name" : "its name and type"}, and can ask for access.`}
       purpose="form" width={480} onClose={close}
       footer={<HStack gap={2}>
         <Button label="Cancel" onClick={close} />
@@ -116,13 +119,14 @@ function ResourceForm({ resource, busy, save, close }: {
       </HStack>}>
       <VStack gap={4}>
         {!resource && <>
-          <Selector label="Type" value={kind} options={Object.entries(labels).map(([value, label]) => ({ value, label }))}
+          {sort === "database" && <Selector label="Type" value={kind}
+            options={(["postgres", "oracle"] as const).map((value) => ({ value, label: labels[value] }))}
             onChange={(v) => {
               if (v && v !== kind) {
                 setKind(v as ResourceKind);
                 setValue(""); setUser(""); setPassword(""); setFile("");
               }
-            }} />
+            }} />}
           <TextInput label="Name" value={name} onChange={setName} placeholder={kind === "secret" ? "SERVICE_TOKEN" : "warehouse"} />
         </>}
         {kind !== "secret" && <Text color="secondary">Use a read-only account. Editors can query everything it can read.</Text>}
@@ -157,12 +161,23 @@ function queries(r: AdminResource) {
 
 type Confirmation = { title: string; description: string; label: string; action: () => Promise<AdminResource[]> };
 
-export function AdminResources({ projects }: { projects: HubProject[] }) {
-  const { items, busy, update } = useResources<AdminResource>(resourceApi.admin);
+/** The databases the hub queries for the projects an admin approved. */
+export function AdminDatabases({ projects }: { projects: HubProject[] }) {
+  return <AdminResources sort="database" projects={projects} />;
+}
+
+/** The secrets the projects an admin approved read. */
+export function AdminSecrets({ projects }: { projects: HubProject[] }) {
+  return <AdminResources sort="secret" projects={projects} />;
+}
+
+function AdminResources({ sort, projects }: { sort: Sort; projects: HubProject[] }) {
+  const { items: all, busy, update } = useResources<AdminResource>(resourceApi.admin);
   const [editing, setEditing] = useState<AdminResource | "new" | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [project, setProject] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirmation | null>(null);
+  const items = all?.filter((r) => (r.kind === "secret") === (sort === "secret"));
   const active = items?.find((r) => r.id === selected);
   const projectLabel = (p: HubProject) => p.name === p.id ? p.id : p.name + " (" + p.id + ")";
   const pending = items?.flatMap((r) => r.access.filter((a) => a.status === "pending").map((a) => ({ r, ...a }))) ?? [];
@@ -175,14 +190,14 @@ export function AdminResources({ projects }: { projects: HubProject[] }) {
   return (
     <VStack gap={4}>
       <HStack gap={2} wrap="wrap">
-        <Button label="New secret or database" variant="primary" onClick={() => setEditing("new")} />
+        <Button label={"New " + sort} variant="primary" onClick={() => setEditing("new")} />
         <Button label="Refresh" isDisabled={busy} onClick={() => update(resourceApi.admin)} />
       </HStack>
       {pending.length > 0 && <VStack gap={2}>
         <Heading level={2}>Access requests</Heading>
         <List hasDividers>
           {pending.map(({ r, project: pid }) => (
-            <ListItem key={r.id + pid} label={pid} description={r.name + " · " + labels[r.kind]}
+            <ListItem key={r.id + pid} label={pid} description={sort === "secret" ? r.name : r.name + " · " + labels[r.kind]}
               endContent={<HStack gap={1} wrap="wrap">
                 <Button size="sm" label="Approve" isDisabled={busy} onClick={() => grant(r, pid)} />
                 <Button size="sm" variant="ghost" label="Dismiss" isDisabled={busy}
@@ -191,12 +206,14 @@ export function AdminResources({ projects }: { projects: HubProject[] }) {
           ))}
         </List>
       </VStack>}
-      {items?.length === 0 && <Text color="secondary">Create a secret or database to grant access to a project.</Text>}
+      {items?.length === 0 && <Text color="secondary">{sort === "secret"
+        ? "No secrets yet. For a key every project may use, set a hub variable instead."
+        : "No databases yet. Add one, then approve the projects that may query it."}</Text>}
       {!!items?.length && <List hasDividers>
         {items.map((r) => (
           <ListItem key={r.id} label={r.name} description={<VStack>
               <Text type="supporting" color="secondary">
-                {[labels[r.kind], r.file && "credential file " + r.file, queries(r), grantedTo(r)].filter(Boolean).join(" · ")}
+                {[r.kind !== "secret" && labels[r.kind], r.file && "credential file " + r.file, queries(r), grantedTo(r)].filter(Boolean).join(" · ")}
               </Text>
               {r.problem && <Text type="supporting" xstyle={statusText.error}>{r.problem}</Text>}
             </VStack>}
@@ -229,7 +246,7 @@ export function AdminResources({ projects }: { projects: HubProject[] }) {
           </HStack>
         </VStack>
       </AppDialog>}
-      {editing && <ResourceForm resource={editing === "new" ? undefined : editing} busy={busy}
+      {editing && <ResourceForm sort={sort} resource={editing === "new" ? undefined : editing} busy={busy}
         save={(action) => update(action, () => setEditing(null))} close={() => setEditing(null)} />}
       {confirm && <AlertDialog isOpen title={confirm.title} description={confirm.description} actionLabel={confirm.label}
         actionVariant={confirm.label === "Grant access" ? "primary" : "destructive"}

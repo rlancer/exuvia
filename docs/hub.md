@@ -499,9 +499,10 @@ them. The API: `GET /api/hub/env` (anyone on the hub), `PUT` / `DELETE
 ## Project grants for secrets and databases
 
 For a key or database that only some projects should use, open **Admin →
-Secrets and databases** and choose **New secret or database**. Give it a
-name such as `SERVICE_TOKEN` or `warehouse`. Choose a name that tells
-editors what to request without putting private information in it.
+Secrets** and choose **New secret**, or **Admin → Databases** and choose
+**New database**. Give it a name such as `SERVICE_TOKEN` or `warehouse`.
+Choose a name that tells editors what to request without putting private
+information in it.
 Project editors can see the names and types. Only admins see the list of
 projects that have requested or received access.
 
@@ -509,7 +510,8 @@ projects that have requested or received access.
    (or over MCP, use `list_resources`, `request_resource` and
    `withdraw_resource_request` as a project editor). An editor can withdraw
    a pending request there.
-2. In **Admin → Secrets and databases**, approve or dismiss the request.
+2. In **Admin → Secrets** or **Admin → Databases**, approve or dismiss the
+   request.
    To grant access without a request, choose **Manage**, pick the project
    and choose **Grant access**.
 3. **Manage** also lets you revoke one project's access, replace a value
@@ -699,7 +701,7 @@ A file is UTF-8 text the hub's user can read, and holds one login:
 - **Oracle**: `{"dsn": "<host>:1521/<service>", "user": "<user>", "password": "<password>"}`
 
 An admin then picks the file as the connection's **Login** in **Admin →
-Secrets and databases** (over the API, `"file": "warehouse_ro"` instead of
+Databases** (over the API, `"file": "warehouse_ro"` instead of
 `value`). An existing connection can be switched to a file, or back, and
 keeps its grants. Admins see names, never where the files are; project
 editors see neither.
@@ -721,7 +723,7 @@ login other than its own. When a mount changes depends on the platform:
 A file that is missing, empty, unreadable or malformed fails the run and
 says which it is, without quoting the file. The hub never goes on with the
 last login that worked. The same message is under the connection in **Admin
-→ Secrets and databases**. The hub's records and exports hold only the
+→ Databases**. The hub's records and exports hold only the
 file's name: a hub restored without that name in `EXUVIA_CONNECTION_FILES`
 refuses the connection until the operator adds it.
 

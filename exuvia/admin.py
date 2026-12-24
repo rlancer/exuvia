@@ -167,7 +167,7 @@ def _runs() -> list[dict[str, Any]]:
         _item("Isolated worker pools", isolation.POOLS_ENV, ", ".join(pools) if pools else "none",
               is_set=bool(pools), note="Workers set aside for the projects an admin assigns to them (Isolation)."),
         _item("Database credential files", credfiles.ENV, ", ".join(files) if files else "none",
-              is_set=bool(files), note="The names a database connection can be bound to (Secrets and databases)."),
+              is_set=bool(files), note="The names a database connection can be bound to (Databases)."),
         _item("Node runs at once", "EXUVIA_MAX_PARALLEL", _env("EXUVIA_MAX_PARALLEL") or "4"),
         _item("Warm runners on a hub", "EXUVIA_HUB_WARM_RUNNERS",
               _env("EXUVIA_HUB_WARM_RUNNERS") or _env("EXUVIA_MAX_PARALLEL") or "4",

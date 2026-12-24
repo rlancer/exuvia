@@ -1108,7 +1108,7 @@ def test_mcp_editor_lists_requests_and_withdraws_hub_resources(tmp_path, monkeyp
         # Editor requests access, then sends a duplicate request (idempotent).
         req1 = mcp_call(hub, "/p/a/mcp", "request_resource", {"name": "warehouse"}, headers=editor, token=None)
         assert req1["status"] == "pending" and req1["workbench"] == "https://hub.example.com/p/a/#env"
-        assert "https://hub.example.com/p/a/#env" in req1["message"]
+        assert "https://hub.example.com/p/a/#env" in req1["message"] and "Admin → Databases" in req1["message"]
         req2 = mcp_call(hub, "/p/a/mcp", "request_resource", {"name": "warehouse"}, headers=editor, token=None)
         assert req2["status"] == "pending" and req2.get("already_pending") is True
 
