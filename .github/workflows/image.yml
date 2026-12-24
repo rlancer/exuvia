@@ -15,6 +15,15 @@ name: Image
 # branch, it does the same. Only `build` and `image`, on a tag, hold
 # `packages: write`.
 #
+# Each platform carries what it is made of (an SBOM: its Debian and Python
+# packages) and how it was built (SLSA provenance), as BuildKit attestations
+# beside the image. The `image` job then signs the manifest list's digest with
+# this workflow's identity (Sigstore, no stored key), so anyone can check that
+# an image came from this repository:
+#   gh attestation verify oci://ghcr.io/rlancer/exuvia:<version> --repo rlancer/exuvia
+# mode=max provenance records build arguments: they are the version and
+# nothing secret, and must stay so.
+#
 # GHCR makes a new package private; after the first push, set it to public
 # once (package settings → Change visibility) so anyone can pull it.
 
@@ -84,8 +93,37 @@ jobs:
           platforms: ${{ matrix.platform }}
           push: false
           build-args: EXUVIA_VERSION=0.0.0
+          # As in a release, and written to a file: the next step reads them.
+          sbom: true
+          provenance: mode=max
+          outputs: type=oci,dest=/tmp/image.tar
           cache-from: ${{ matrix.cache_from }}
           cache-to: type=gha,scope=pr-${{ matrix.arch }},mode=max
+
+      # So a release does not find out that the SBOM went missing.
+      - name: The image carries its SBOM and provenance
+        run: |
+          python3 - <<'PY'
+          import json, tarfile
+
+          with tarfile.open("/tmp/image.tar") as tar:
+              def blob(digest):
+                  return json.load(tar.extractfile("blobs/" + digest.replace(":", "/")))
+
+              index = json.load(tar.extractfile("index.json"))
+              manifests = [m for top in index["manifests"] for m in blob(top["digest"]).get("manifests", [])]
+              found = {}
+              for m in manifests:
+                  if m.get("annotations", {}).get("vnd.docker.reference.type") == "attestation-manifest":
+                      for layer in blob(m["digest"])["layers"]:
+                          found[layer["annotations"]["in-toto.io/predicate-type"]] = blob(layer["digest"])["predicate"]
+          sbom = next((v for k, v in found.items() if "spdx" in k), None)
+          assert sbom, f"no SBOM among {sorted(found)}"
+          assert any("slsa.dev/provenance" in k for k in found), f"no provenance among {sorted(found)}"
+          names = {p["name"] for p in sbom["packages"]}
+          assert {"fastapi", "openssl"} <= names, f"the SBOM misses what the image has: {len(names)} packages"
+          print(f"{len(names)} packages in the SBOM, and {sorted(found)}")
+          PY
 
   # A run on a tag: build each platform natively and push by digest.
   build:
@@ -152,6 +190,8 @@ jobs:
           platforms: ${{ matrix.platform }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: EXUVIA_VERSION=${{ steps.version.outputs.version }}
+          sbom: true
+          provenance: mode=max
           outputs: type=image,name=ghcr.io/${{ github.repository }},push-by-digest=true,name-canonical=true,push=true
           cache-from: ${{ matrix.cache_from }}
           cache-to: ${{ matrix.cache_to }}
@@ -180,6 +220,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write # the identity the signature is made with
+      attestations: write # keep it with the repository
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -218,6 +260,21 @@ jobs:
           docker buildx imagetools create "${tag_args[@]}" "${digests[@]}"
 
       - name: Inspect image
+        id: pushed
         env:
           REPO: ${{ github.repository }}
-        run: docker buildx imagetools inspect "ghcr.io/${REPO,,}:${GITHUB_REF_NAME#v}"
+        run: |
+          image="ghcr.io/${REPO,,}"
+          docker buildx imagetools inspect "${image}:${GITHUB_REF_NAME#v}"
+          digest=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "${image}:${GITHUB_REF_NAME#v}")
+          [[ "$digest" == sha256:* ]] || { echo "no digest for ${image}:${GITHUB_REF_NAME#v} (got '${digest}')"; exit 1; }
+          { echo "name=${image}"; echo "digest=${digest}"; } >> "$GITHUB_OUTPUT"
+
+      # Signed provenance of the manifest list, so of both platforms. Kept with
+      # the repository, and beside the image for what checks it in a cluster.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.pushed.outputs.name }}
+          subject-digest: ${{ steps.pushed.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false

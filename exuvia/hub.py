@@ -125,6 +125,7 @@ class Hub:
         # When each person last opened and changed each project (activity.py;
         # set by create_hub_app, in the groups' database).
         self.activity: Any = None
+        self.audit: Any = None  # the audit log (audit.py)
         # Read-only keys for the data API (datakeys.py; set by create_hub_app).
         self.data_keys: Any = None
         # The names that open a view as an app at a hostname of its own

@@ -43,8 +43,10 @@ exuvia hub ./projects --templates ./templates --scheduler external
 | Route | |
 |---|---|
 | `GET /` | the hub's home page (the web UI): list, create, open and delete projects |
-| `GET /admin` | the admin page (the web UI): an overview, users, every project, storage, API keys, app addresses, hub variables, MCP servers on offer, backup to git, export and import, and the server's settings |
+| `GET /admin` | the admin page (the web UI): an overview, users, the [audit log](#audit-log), every project, storage, API keys, app addresses, hub variables, MCP servers on offer, backup to git, export and import, and the server's settings |
 | `GET /api/admin/settings` | how the server is set up, for the admin page: each setting's value and the environment variable that sets it, read-only; secrets show only as set or not set (admins only) |
+| `GET /api/admin/audit` | the [audit log](#audit-log), newest first (admins only): `?q=` words an entry has, `outcome=ok` or `denied`, `since` and `until` in Unix seconds, `limit` (100, at most 500), `before=` the answer's `next` for older ones |
+| `GET /api/admin/audit/export` | every entry that matches the same `q`, `outcome`, `since` and `until`, as a file (`format=csv` or `jsonl`; admins only) |
 | `GET /api/admin/apps` | every [app address](#apps-at-addresses-of-their-own) on the hub, for the admin page's **App addresses**: the project and view each opens, who made it and when, and `missing` when that view or project is gone (the address then shows nothing). Listed without `EXUVIA_APPS_DOMAIN` too, with `url` null (admins only) |
 | `GET /api/admin/storage` | what the hub keeps on disk, for the admin page's **Storage**: each project's size by kind (node outputs, its own files, its records database, caches), the folders the hub shares between projects (packages, view modules, the hub's database), the hub's largest outputs, and the disk's free space. Measured from the disk, without loading a project (admins only) |
 | `GET /p/{project}/` | that project's workbench (the web UI, talking to `/p/{project}/api`) |
@@ -890,3 +892,40 @@ owner can grant **app-only reader access** from **Share → App-only readers**
   under **Settings → External citations** (see
   [Approved external citations](views.md#approved-external-citations)).
 
+## Audit log
+
+The hub records who changed who can get in, what they can reach and which
+secrets they use. An admin reads it on the admin page, under **Audit log**:
+search it, show only what was denied, or download it as CSV.
+
+An entry says when, who (and whether it was their agent's token, a share
+link or the shared API token), what they did, on which project, and whether
+it went through or was denied for want of access. It records:
+
+- OIDC sign-ins, let in or turned away and why; a user's role, and disabling
+  them. Behind a sign-in proxy, sign-ins are in the proxy's log.
+- sharing a project, share links, requests for access, groups, who may read
+  an app and its data policy
+- agent tokens, data API keys and publishers, made and revoked
+- variables and secrets set or removed, grants of shared secrets and
+  databases, integrations, MCP servers on offer
+- projects made, copied, renamed, exported and deleted; hub exports and
+  imports; the backup to git and code mirrors
+- isolation, schedules that run as a person, packages an admin approved,
+  retention and external links
+- an admin opening a project with their admin access, and downloads of the
+  log itself
+
+It never holds a secret's value, a token or a link, only names. It does not
+record reading data, nor saves and runs, which are in each project's history
+with who did them.
+
+Entries are kept for a year (`EXUVIA_AUDIT_DAYS`; `0` keeps them for good),
+in the hub's own database or the shared `EXUVIA_DB`. exuvia has no way to
+change or delete one sooner, but whoever can write to that database can. For
+a copy out of their reach, `EXUVIA_AUDIT_STDOUT=on` also prints each entry as
+a line of JSON (`{"exuvia": "audit", ...}`), for the log collector you
+already run. A hub export leaves the log out, and an import leaves this
+hub's as it is.
+
+`exuvia serve` keeps no audit log.

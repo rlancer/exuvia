@@ -7,7 +7,8 @@ proxy in front (README, "Sign-in with OIDC").
   client; without it a public client, which PKCE alone protects),
   ``EXUVIA_OIDC_SCOPES``, ``EXUVIA_OIDC_USERNAME_CLAIM``,
   ``EXUVIA_OIDC_REQUIRE_VERIFIED_EMAIL`` and ``EXUVIA_OIDC_SESSION_HOURS``,
-  with ``EXUVIA_PUBLIC_URL``, which the redirect URI is built from. A bad
+  with ``EXUVIA_PUBLIC_URL``, which the redirect URI is built from, and the
+  rules below. A bad
   one stops the server when it starts. The issuer is kept exactly as
   given, a trailing slash included, since the provider's own must match it.
 * **The provider** (``Provider``): its discovery document and keys, fetched
@@ -18,6 +19,11 @@ proxy in front (README, "Sign-in with OIDC").
   ``nonce``. The ID token's signature (RS*, PS*, ES*; never ``none`` or a
   shared-secret HS*), issuer, audience, ``azp``, expiry and nonce are checked
   here (``verify_id_token``), with ``cryptography``.
+* **Who may sign in** (``refusal``): everyone the provider lets in, or only
+  people whose verified email is in ``EXUVIA_OIDC_ALLOWED_DOMAINS`` and who
+  are in one of ``EXUVIA_OIDC_ALLOWED_GROUPS`` (the claim
+  ``EXUVIA_OIDC_GROUPS_CLAIM`` names). ``EXUVIA_OIDC_ADMIN_GROUPS`` hands the
+  admin role to the provider too (``admin_by_group``).
 * **Sessions** (``SessionStore``): one row per signed-in browser, in the
   database beside the user list, so any replica answers it. The cookie
   holds a random id; only its hash is kept. A session lasts
@@ -65,6 +71,7 @@ MAX_PENDING = 10_000
 MAX_TOKEN = 16_384
 DEFAULT_SCOPES = "openid profile email"
 DEFAULT_USERNAME_CLAIM = "preferred_username"
+DEFAULT_GROUPS_CLAIM = "groups"
 DEFAULT_SESSION_HOURS = 12.0
 
 # The paths the sign-in itself answers, with no session needed.
@@ -77,6 +84,9 @@ ACCEPT_PATH = "/auth/accept"  # on an app's host: the code turned into a session
 PATHS = frozenset({LOGIN_PATH, CALLBACK_PATH, LOGOUT_PATH, SIGNED_OUT_PATH, APP_PATH, ACCEPT_PATH})
 
 _CLAIM = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
+# A groups claim can be a URL: Auth0 only sends custom claims named like https://example.com/groups.
+_GROUPS_CLAIM = re.compile(r"^[!-~]{1,200}$")
+_DOMAIN = re.compile(r"^(?=.{1,253}$)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$")
 _COOKIE_VALUE = re.compile(r"^[A-Za-z0-9_-]{20,100}$")
 _BIND = re.compile(r"^[0-9a-f]{64}$")
 
@@ -89,10 +99,6 @@ class TokenError(Exception):
     """An ID token that does not check out."""
 
 
-class SignInRefused(Exception):
-    """A sign-in that checked out but is not let in (no verified email, say)."""
-
-
 @dataclass(frozen=True)
 class OidcConfig:
     issuer: str
@@ -103,6 +109,14 @@ class OidcConfig:
     require_verified_email: bool
     session_hours: float
     public_url: str  # EXUVIA_PUBLIC_URL, without a trailing slash
+    allowed_domains: tuple[str, ...] = ()  # lower case; empty: any
+    allowed_groups: tuple[str, ...] = ()  # exactly as the provider sends them; empty: any
+    admin_groups: tuple[str, ...] = ()  # empty: exuvia's own user list says who is an admin
+    groups_claim: str = DEFAULT_GROUPS_CLAIM
+
+    @property
+    def needs_groups(self) -> bool:
+        return bool(self.allowed_groups or self.admin_groups)
 
     @property
     def redirect_uri(self) -> str:
@@ -141,6 +155,20 @@ class OidcConfig:
 
 def _env(name: str) -> str:
     return os.environ.get(name, "").strip()
+
+
+def _names(name: str) -> tuple[str, ...]:
+    """A comma-separated setting: its parts trimmed, each once."""
+    return tuple(dict.fromkeys(p.strip() for p in _env(name).split(",") if p.strip()))
+
+
+def _rule(name: str) -> tuple[str, ...]:
+    """A rule's names. Set but naming nothing (``,``) stops the server: it
+    would otherwise read as no rule, and let everyone in."""
+    names = _names(name)
+    if _env(name) and not names:
+        raise SystemExit(f"{name} is set but names nothing: list one or more, comma-separated, or unset it")
+    return names
 
 
 def _http_url(value: str, what: str) -> str:
@@ -188,10 +216,18 @@ def oidc_config() -> OidcConfig | None:
         hours = -1.0
     if not 0 < hours <= 24 * 366:
         raise SystemExit(f"EXUVIA_OIDC_SESSION_HOURS must be a number of hours above 0, not {raw_hours!r}")
+    domains = tuple(d.lower().removeprefix("@") for d in _rule("EXUVIA_OIDC_ALLOWED_DOMAINS"))
+    for d in domains:
+        if not _DOMAIN.match(d):
+            raise SystemExit(f"EXUVIA_OIDC_ALLOWED_DOMAINS takes email domains like example.com, not {d!r}")
+    groups_claim = _env("EXUVIA_OIDC_GROUPS_CLAIM") or DEFAULT_GROUPS_CLAIM
+    if not _GROUPS_CLAIM.match(groups_claim):
+        raise SystemExit(f"EXUVIA_OIDC_GROUPS_CLAIM must be a claim name like groups, not {groups_claim!r}")
     return OidcConfig(
         issuer=issuer, client_id=client_id, client_secret=_env("EXUVIA_OIDC_CLIENT_SECRET") or None, scopes=scopes,
         username_claim=claim, require_verified_email=verified in ("on", "true", "1", "yes"), session_hours=hours,
-        public_url=public,
+        public_url=public, allowed_domains=domains, allowed_groups=_rule("EXUVIA_OIDC_ALLOWED_GROUPS"),
+        admin_groups=_rule("EXUVIA_OIDC_ADMIN_GROUPS"), groups_claim=groups_claim,
     )
 
 
@@ -409,6 +445,48 @@ def verified_email(claims: Mapping[str, Any]) -> str | None:
         return None
     email = _text(claims.get("email"))
     return email.lower() if email and "@" in email else None
+
+
+def groups(claims: Mapping[str, Any], claim: str) -> frozenset[str] | None:
+    """The groups a sign-in says it is in: the claim's strings, exactly as the
+    provider sent them (a list, or one name). None: it sent no such claim."""
+    value = claims.get(claim)
+    if isinstance(value, str):
+        return frozenset({value})
+    if isinstance(value, list):
+        return frozenset(v for v in value if isinstance(v, str))
+    return None
+
+
+def refusal(cfg: OidcConfig, claims: Mapping[str, Any]) -> str | None:
+    """Why a sign-in that checked out is not let in, or None when it is.
+    Every rule that is set has to pass, for the admins in EXUVIA_ADMINS too."""
+    email = verified_email(claims)
+    if cfg.require_verified_email and email is None:
+        return ("exuvia needs a verified email address for you (EXUVIA_OIDC_REQUIRE_VERIFIED_EMAIL), "
+                "and the sign-in provider gave none.")
+    if cfg.allowed_domains:
+        if email is None:
+            return ("This hub lets in people by email domain (EXUVIA_OIDC_ALLOWED_DOMAINS), "
+                    "and the sign-in provider gave no verified email address for you.")
+        if email.rsplit("@", 1)[1] not in cfg.allowed_domains:
+            return f"The email domain of {email} is not one this hub lets in: ask an admin."
+    if cfg.allowed_groups:
+        mine = groups(claims, cfg.groups_claim)
+        if mine is None:
+            return (f"This hub lets in people by group (EXUVIA_OIDC_ALLOWED_GROUPS), and the sign-in provider "
+                    f"sent no {cfg.groups_claim} claim for you.")
+        if mine.isdisjoint(cfg.allowed_groups):
+            return "You are not in a group this hub lets in: ask an admin."
+    return None
+
+
+def admin_by_group(cfg: OidcConfig, claims: Mapping[str, Any]) -> bool | None:
+    """Whether the provider's groups make this person an admin. None: no
+    EXUVIA_OIDC_ADMIN_GROUPS, so the user list keeps the role it has."""
+    if not cfg.admin_groups:
+        return None
+    return not (groups(claims, cfg.groups_claim) or frozenset()).isdisjoint(cfg.admin_groups)
 
 
 def username(claims: Mapping[str, Any], claim: str) -> str:

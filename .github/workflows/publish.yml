@@ -3,6 +3,9 @@ name: Publish
 # Releases exuvia to PyPI with trusted publishing (OIDC) — no stored token.
 # PyPI side: project exuvia → Publishing → GitHub publisher with
 #   owner rlancer, repo exuvia, workflow publish.yml, environment pypi.
+# Each file is signed with this workflow's identity first (a PEP 740
+# attestation, Sigstore, no stored key); PyPI checks it and shows it on the
+# file's page.
 # release.yml tags main `v<version>` when the package changed and starts
 # this workflow on the tag (workflow_dispatch); a tag pushed by hand starts it
 # too (push). The tag is the version: the package is built as exactly that
@@ -79,6 +82,10 @@ jobs:
           unzip -l dist/*.whl | grep -q "exuvia/static/index.html" || { echo "wheel is missing the UI"; exit 1; }
           unzip -l dist/*.whl | grep -q "exuvia/_docs/deploying.md" || { echo "wheel is missing the docs"; exit 1; }
           ls "dist/exuvia-${SETUPTOOLS_SCM_PRETEND_VERSION}-py3-none-any.whl" || { echo "wheel is not version ${SETUPTOOLS_SCM_PRETEND_VERSION}"; exit 1; }
+
+      # Writes dist/<file>.publish.attestation, which uv publish sends along.
+      # Should signing fail nothing is published yet: re-run the failed job.
+      - uses: astral-sh/attest-action@feb3cb0c981e24ce823147a4d0027be06c8276d5 # v0.0.8
 
       - name: Publish
         run: uv publish --trusted-publishing always

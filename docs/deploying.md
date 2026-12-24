@@ -1023,6 +1023,10 @@ headers. Set `EXUVIA_AUTH=oidc` and:
 | `EXUVIA_OIDC_USERNAME_CLAIM` | `preferred_username` | the claim that names a person in records and the account menu, such as `windows_username`; without it, `preferred_username`, then the verified email, then `sub` |
 | `EXUVIA_OIDC_REQUIRE_VERIFIED_EMAIL` | `off` | `on` turns away a sign-in whose email the provider has not verified |
 | `EXUVIA_OIDC_SESSION_HOURS` | `12` | how long a sign-in lasts, from when it happened |
+| `EXUVIA_OIDC_ALLOWED_DOMAINS` | any | let in only people whose verified email is at one of these domains (`example.com,example.org`); see [Who may sign in](#who-may-sign-in) |
+| `EXUVIA_OIDC_ALLOWED_GROUPS` | any | let in only people in one of these groups of the provider's |
+| `EXUVIA_OIDC_ADMIN_GROUPS` | — | people in one of these groups are the hub's admins, and nobody else is but `EXUVIA_ADMINS` |
+| `EXUVIA_OIDC_GROUPS_CLAIM` | `groups` | the claim the provider lists a person's groups in |
 
 A missing or malformed setting stops the server when it starts, naming
 the setting. A browser that opens a page without a session is sent to
@@ -1037,9 +1041,9 @@ when a token names a key it doesn't have, so the provider can rotate
 them. A claim the ID token lacks (the username claim, the email) is read
 from the provider's userinfo endpoint.
 
-Anyone the provider lets in becomes a member on their first sign-in, so
+Anyone the provider lets in becomes a member on their first sign-in:
 decide who may sign in at the provider (in Keycloak, the client's or the
-realm's access settings). An account is the provider's `iss` and `sub`,
+realm's access settings), here (below), or both. An account is the provider's `iss` and `sub`,
 so a renamed user keeps theirs. The email is kept only when the provider
 says it is verified (`email_verified`); an unverified one is not stored
 and nothing is mailed to it. `EXUVIA_ADMINS` matches the user name or a
@@ -1068,6 +1072,54 @@ through the hub: a browser there without a session gets a cookie of that
 host's and goes to the hub, which signs it in if need be and hands it a
 one-time code for that one host, which only the browser holding that
 cookie can use; signing out of the hub signs the app's host out too.
+
+#### Who may sign in
+
+A provider often signs in more people than a hub is for: every employee,
+or, with Google, anyone with a Google account. Three settings narrow it.
+Unset, they change nothing.
+
+- `EXUVIA_OIDC_ALLOWED_DOMAINS=example.com` lets in people whose email is
+  at that domain. It must match exactly (`eu.example.com` is another
+  domain), and the provider must say the email is verified.
+- `EXUVIA_OIDC_ALLOWED_GROUPS=data-team,finance` lets in people in at least
+  one of those groups.
+- `EXUVIA_OIDC_ADMIN_GROUPS=exuvia-admins` makes the people in those groups
+  the hub's admins. Each sign-in sets the role again, over what an admin
+  chose under **Users**: someone who left the group is a member from their
+  next sign-in. `EXUVIA_ADMINS` stay admins whatever their groups, so the
+  hub has a way back in when a group is renamed.
+
+Every rule that is set must pass, for the people in `EXUVIA_ADMINS` too. Who
+is turned away is told which rule it was, and the [audit
+log](hub.md#audit-log) has it. Groups are matched as the provider sends
+them, letter for letter, from the ID token or else the userinfo endpoint. A
+person whose sign-in has no such claim is in no group.
+
+The rules are applied when someone signs in. To shut a person out before
+their session ends (`EXUVIA_OIDC_SESSION_HOURS`), or to stop agent tokens
+and data API keys they made, which work without signing in, disable them
+under **Users**: removing them at the provider alone does not. The groups
+decide who gets into the hub and who runs it, not which projects they can
+open: that is [sharing](hub.md#sharing-projects) and the hub's own groups.
+
+How the provider sends groups:
+
+- **Keycloak**: in the client's dedicated scope, **Add mapper → By
+  configuration → Group Membership**, token claim name `groups`. With **Full
+  group path** on, a group is `/finance`, the slash included.
+- **Okta**: in the app's **Sign On** tab, a groups claim named `groups`, with
+  a filter for the groups to send; some setups also need the `groups` scope
+  in `EXUVIA_OIDC_SCOPES`.
+- **Entra ID**: **Token configuration → Add groups claim** sends each group's
+  object id, so list the ids. It leaves the claim out for someone in more
+  than 200 groups; choose **Groups assigned to the application**, or define
+  app roles and set `EXUVIA_OIDC_GROUPS_CLAIM=roles`. Entra does not say
+  whether an email is verified, so `EXUVIA_OIDC_ALLOWED_DOMAINS` turns
+  everyone away there: use groups, and a single-tenant issuer.
+- **Auth0**: an Action that sets a claim with a name of your own, such as
+  `https://example.com/groups`; name it in `EXUVIA_OIDC_GROUPS_CLAIM`.
+- **Google** sends no groups: use `EXUVIA_OIDC_ALLOWED_DOMAINS`.
 
 **Keycloak.** In the realm, create a client:
 
@@ -1168,8 +1220,9 @@ list, so tokens keep working after an import.
 ### Users and admins
 
 Everyone who signs in is recorded in a user list on
-their first request, with no approval step: the sign-in proxy already
-decides who gets in. Each user has a stable id, the name and email their
+their first request, with no approval step: the sign-in proxy, or the OIDC
+provider and [the hub's rules for it](#who-may-sign-in), already
+decide who gets in. Each user has a stable id, the name and email their
 latest sign-in gave, a role (`admin` or `member`), whether they are
 disabled, and when they were first and last seen. Runs and revisions link to
 that id as well as the name (`started_by_user`, `author_user`), so a renamed
@@ -1462,6 +1515,8 @@ empty file, stops exuvia with an error.
 | `EXUVIA_AUTH_USER_HEADER` / `EXUVIA_AUTH_EMAIL_HEADER` | `X-Forwarded-User` / `X-Forwarded-Email` | the headers that carry the user name and email with `EXUVIA_AUTH=headers` |
 | `EXUVIA_AUTH_TRUSTED_PROXIES` | any peer | IPs or CIDRs (comma-separated) whose identity headers are trusted; others are ignored |
 | `EXUVIA_ADMINS` | — | user names or emails (comma-separated) who are always admins of the user list, or `*` to make every signed-in user an admin on a single-tenant hub (see "Users and admins" above) |
+| `EXUVIA_AUDIT_DAYS` | `365` | on a hub: how many days the [audit log](hub.md#audit-log) keeps an entry (`0`: for good) |
+| `EXUVIA_AUDIT_STDOUT` | `off` | `on` = also print each audit log entry as a line of JSON on standard output, for a log collector |
 | `EXUVIA_DEFAULT_ACCESS` | `view` | on a hub: what everyone signed in gets on a new project unless its creator picks otherwise (`private`, `view` or `edit`). Unset, a project nobody owns, or with no settings of its own, gets `edit`; set, it applies to those too (see "Sharing projects" under [Hub](hub.md)) |
 | `EXUVIA_SHARING` | `on` | `off` = no sharing on a hub where people sign in: every project is everyone's (see "Hosting exuvia in another app" above) |
 | `EXUVIA_TOKENS` | `on` | `off` = nobody makes agent tokens or data API keys, and those made before stop working |
