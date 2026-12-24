@@ -90,7 +90,7 @@ const operate = [
 ];
 
 const notYet = [
-  "SAML and SCIM. Sign-in is OIDC, or a proxy that speaks SAML for you.",
+  "SCIM. Someone you remove at your identity provider can’t sign in again, but the agent tokens they made work until you disable them on the hub.",
   "Giving a project to a group from your identity provider. Those groups decide who gets in and who is an admin; projects are shared with people and with groups made on the hub.",
   "Reading secrets straight from Vault or a cloud’s secret manager. Files they mount work.",
   "A record of who read which data. The audit log covers access, secrets and exports.",
@@ -120,6 +120,9 @@ const notYet = [
         <p>
           Connect the hub to your identity provider and let in only the groups or email domains you name. One of those
           groups can be the hub’s admins.
+        </p>
+        <p>
+          Is your company on SAML? Put Keycloak, or another provider that takes SAML and speaks OIDC, in between.
         </p>
         <p>
           Sessions live on the server and end after 12 hours, or as long as you set. Disable someone, and their session,
