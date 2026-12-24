@@ -1477,7 +1477,8 @@ def browse_catalog(
                 "schemas": [{"name": ds, "table_count": c} for ds, c in sorted(grouped.items())],
                 "needs_config": True,
                 "missing_env": status["missing_env"],
-                "note": f"Showing example datasets. Set {', '.join(status['missing_env'])} in Settings → Environment to browse and preview live.",
+                "note": ("Showing example datasets. " if samples else "")
+                + f"Set {', '.join(status['missing_env'])} in Settings → Environment to browse and preview live.",
             }
         if not table_clean:
             ds_tables = []

@@ -844,7 +844,7 @@ export function SourceExplorerPane({
                         />
                       ))}
                     </List>
-                  ) : (
+                  ) : browse.needs_config ? null : ( // not asked yet: the note above says what to set
                     <EmptyState isCompact title="No schemas found" description="This catalog did not return any schemas." />
                   )}
 
