@@ -23,6 +23,7 @@ from .agent_mcp import (
     CLIENT_METADATA_PATH,
     McpServers,
     client_metadata_document,
+    discover_catalog,
     finish_sign_in,
     open_mcp_servers,
     private_allowed,
@@ -111,10 +112,10 @@ def _agent_mcp_routes(app: FastAPI, store: McpServers, is_admin: Callable[[], bo
 
     @app.get("/api/mcp/presets")
     def mcp_presets() -> dict[str, Any]:
-        """The MCP servers on offer to everyone, and whether the caller may change them."""
+        """The MCP servers on offer to everyone, the bundled catalog, and whether the caller may change them."""
         if not agent_mcp_enabled():
             raise HTTPException(404, "MCP servers for the agent are off on this server (EXUVIA_AGENT_MCP=off)")
-        return {"presets": store.presets(), "can_edit": can_edit_presets()}
+        return {"presets": store.presets(), "catalog": discover_catalog(), "can_edit": can_edit_presets()}
 
     @app.put("/api/mcp/presets/{name}")
     def mcp_preset_put(name: str, body: McpPresetReq) -> dict[str, Any]:

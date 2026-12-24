@@ -1,0 +1,9 @@
+{
+  "name": "kalshi",
+  "title": "Kalshi",
+  "url": "https://api.elections.kalshi.com/mcp",
+  "description": "Prediction markets and perps: search markets, odds and orderbooks publicly, or sign in with OAuth for your portfolio, positions, fills, settlements and price alerts.",
+  "headers": [],
+  "oauth": "cimd",
+  "note": "OAuth sign-in uses Client ID Metadata Documents (CIMD) and requires this hub to be served over HTTPS."
+}
