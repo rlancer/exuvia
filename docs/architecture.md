@@ -34,6 +34,7 @@ Executor protocol (bearer `EXUVIA_EXECUTOR_TOKEN`):
 | `POST /v1/chunks/missing`, `PUT /v1/chunks/{hash}` | which files of a partitioned input it lacks / upload one (verified against the hash, kept across runs) |
 | `POST /v1/runs/{id}` | run; NDJSON response: `{"type":"log"}` lines then one `{"type":"result"}` |
 | `GET /v1/runs/{id}/output` | download the artifact (control plane re-verifies its hash) |
+| `GET /v1/runs/{id}/files/{name}` | download a file the node [attached](nodes.md) (verified the same way) |
 | `POST /v1/runs/{id}/cancel`, `DELETE /v1/runs/{id}` | cancel / clean up |
 | `GET /healthz` | liveness, and the [worker pool](isolation.md) it is in |
 

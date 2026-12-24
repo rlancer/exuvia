@@ -101,10 +101,6 @@ A worker keeps project code, installed packages and
 [partitioned](partitioned-nodes.md) inputs on its disk between runs, and
 node code can leave files and processes behind. All of it stays in the pool.
 
-Files a node attaches with `exuvia.attach_file` do not come back from any
-remote executor yet, pools included
-([#793](https://github.com/rlancer/exuvia/issues/793)).
-
 ## What you still trust
 
 - **The hub.** It holds every project's code, outputs and secrets, and sends

@@ -42,6 +42,7 @@ from . import __version__, envvars
 from .envvars import EnvError
 from .executor import POOL_HEADER, CappedLog, ExecRequest, ExecResult, LocalExecutor, bundle_hash_of_zip, pack_manifest_bundle
 from .project import MAX_TIMEOUT, NODE_NAME
+from .source_files import STORED_NAME
 
 RUN_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 BUNDLE_ID = re.compile(r"^[0-9a-f]{24}$")
@@ -378,6 +379,14 @@ def create_executor_app() -> FastAPI:
                 media_type="application/octet-stream",
                 headers={"X-Exuvia-Format": "manifest-bundle"},
             )
+        return FileResponse(path, media_type="application/octet-stream")
+
+    @app.get("/v1/runs/{run_id}/files/{name}", dependencies=[Depends(auth)])
+    def attached(run_id: str, name: str) -> FileResponse:
+        """A file the node attached (exuvia.attach_file), by its ``local_name``."""
+        path = run_dir(run_id) / "out" / "files" / name
+        if not STORED_NAME.fullmatch(name) or not path.is_file():
+            raise HTTPException(404, "no such file for this run")
         return FileResponse(path, media_type="application/octet-stream")
 
     @app.post("/v1/runs/{run_id}/cancel", dependencies=[Depends(auth)])

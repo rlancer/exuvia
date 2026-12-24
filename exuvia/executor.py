@@ -589,6 +589,7 @@ class RemoteExecutor:
     POST /v1/runs/{id}                      run; response is NDJSON: log lines, then a result
     GET  /v1/runs/{id}/output               download the artifact
     DELETE /v1/runs/{id}                    clean up
+    GET /v1/runs/{id}/files/{name}      a file the node attached
     POST /v1/runs/{id}/cancel
     """
 
@@ -764,6 +765,9 @@ class RemoteExecutor:
                 if res.kind not in OUTPUT_EXT or not _HEX16.fullmatch(str(res.artifact_id)):
                     return ExecResult(ok=False, error="the executor's answer does not describe an output")
                 res.artifact_path = self._download(req, res)
+            if res.ok:
+                for sf in res.source_files or []:
+                    self._download_attached(req, sf)
             return res
         except Exception as e:  # noqa: BLE001 - network / protocol errors become run failures
             return ExecResult(ok=False, error=f"executor error: {type(e).__name__}: {e}")
@@ -804,6 +808,42 @@ class RemoteExecutor:
                 raise RuntimeError("artifact hash mismatch after download")
             os.replace(tmp, final)
             return str(final)
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+
+    def _download_attached(self, req: ExecRequest, sf: dict[str, Any]) -> None:
+        """Fetch a file the node attached (exuvia.attach_file) to where a run
+        here leaves it, for Workspace._commit_source_files. One that can't be
+        had fails the run: its output may name it."""
+        from .source_files import MAX_SOURCE_FILE_BYTES, STORED_NAME
+
+        name, digest = str(sf.get("local_name")), str(sf.get("sha256"))
+        if not STORED_NAME.fullmatch(name) or not digest.startswith(name[:16]):
+            raise RuntimeError("the executor's answer does not describe an attached file")
+        folder = req.out_dir / "files"
+        folder.mkdir(parents=True, exist_ok=True)
+        if (folder / name).is_file():  # named by its content
+            return
+        fd, tmp = tempfile.mkstemp(dir=folder, suffix=".part")
+        h, size = hashlib.sha256(), 0
+        try:
+            with os.fdopen(fd, "wb") as f, self.http.stream("GET", f"/v1/runs/{req.run_id}/files/{name}") as resp:
+                if resp.status_code == 404:
+                    raise RuntimeError(
+                        f"the executor did not send the attached file {sf.get('filename')}: an executor older than "
+                        "this server can't, so update it"
+                    )
+                resp.raise_for_status()
+                for chunk in resp.iter_bytes():
+                    size += len(chunk)
+                    if size > MAX_SOURCE_FILE_BYTES:
+                        raise RuntimeError("an attached file is too large")
+                    h.update(chunk)
+                    f.write(chunk)
+            if h.hexdigest() != digest:
+                raise RuntimeError("attached file hash mismatch after download")
+            os.replace(tmp, folder / name)
         finally:
             if os.path.exists(tmp):
                 os.unlink(tmp)
