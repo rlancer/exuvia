@@ -75,14 +75,14 @@ def project(tmp_path, monkeypatch):
     root = tmp_path / "proj"
     pyproject(root, index, ["acme-internal"])
     write(root, "nodes/answer.py", '''
+        import duckdb
         import exuvia
 
         @exuvia.node()
         def answer():
             import acme_internal
-            import pandas as pd
 
-            return pd.DataFrame({"answer": [acme_internal.ANSWER]})
+            return duckdb.sql(f"select {acme_internal.ANSWER} as answer")
     ''')
     ws = Workspace(root)
     yield root, index, ws
@@ -181,14 +181,14 @@ def test_projects_on_a_server_share_an_install_and_uvs_cache(tmp_path, monkeypat
     make_wheel(index, "acme-internal", "1.0", "ANSWER = 42\n")
     store = tmp_path / "server-store"
     write(tmp_path, "proj/nodes/answer.py", '''
+        import duckdb
         import exuvia
 
         @exuvia.node()
         def answer():
             import acme_internal
-            import pandas as pd
 
-            return pd.DataFrame({"answer": [acme_internal.ANSWER]})
+            return duckdb.sql(f"select {acme_internal.ANSWER} as answer")
     ''')
     a, ws_a = _second_project(tmp_path, "a", index, store)
     b, ws_b = _second_project(tmp_path, "b", index, store)

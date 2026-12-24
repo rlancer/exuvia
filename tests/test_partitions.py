@@ -4,6 +4,7 @@ data routes."""
 
 import asyncio
 import json
+import os
 import textwrap
 from pathlib import Path
 
@@ -22,31 +23,39 @@ AS_OF = {"params": {"as_of": {"type": "date", "default": "2026-03-02"}}}
 # data/range.json makes one run return many days (a backfill).
 DAILY = '''
     import json, os
+    import duckdb
     import exuvia
 
     @exuvia.node(params=["as_of"], partition_by="date")
     def prices():
-        import pandas as pd
         have = exuvia.partitions()
         if os.path.exists("data/range.json"):
             days = json.load(open("data/range.json"))
         else:
             days = [exuvia.param("as_of")]
-        rows = []
+        vals = []
         for day in days:
             px = int(day[-2:])
             if os.path.exists(f"data/{day}.json"):
                 px = json.load(open(f"data/{day}.json"))
-            rows += [{"date": day, "ticker": t, "px": px + i} for i, t in enumerate(["A", "B"])]
+            for i, t in enumerate(["A", "B"]):
+                vals.append(f"('{day}', '{t}', {px + i})")
         print("have", json.dumps(have))
-        return pd.DataFrame(rows)
+        return duckdb.sql(f"select * from (values {', '.join(vals)}) t(date, ticker, px)")
 '''
 # Reads the whole history.
 TOTAL = '''
     import exuvia
 
     @exuvia.node()
-    def total(prices):
+    def total(prices: "duckdb.DuckDBPyRelation"):
+        return prices.aggregate("ticker, sum(px) as px").order("ticker")
+'''
+TOTAL_PANDAS = '''
+    import exuvia
+
+    @exuvia.node()
+    def total_pd(prices):
         return prices.groupby("ticker", as_index=False)["px"].sum().sort_values("ticker")
 '''
 COUNT_SQL = "select count(*) as n, count(distinct date) as days from prices\n"
@@ -132,17 +141,21 @@ def test_daily_runs_build_one_history(tmp_path):
 
 def test_downstream_reads_the_whole_history(tmp_path):
     ws = project(tmp_path)
+    write(tmp_path, "nodes/total_pd.py", TOTAL_PANDAS)
+    ws.reload()
     for d in ("2026-03-02", "2026-03-03"):
         day(ws, d)  # each new day cascades into the Python and the SQL node
     assert ws.store.last_success("total")["inputs"] == {"prices": ws.status()["prices"]["artifact_id"]}
     assert ws.preview("total")["rows"] == [["A", 5], ["B", 7]]
+    assert ws.preview("total_pd")["rows"] == [["A", 5], ["B", 7]]
     assert ws.preview("days")["rows"] == [[4, 2]]
     st = ws.status()
-    assert st["total"]["state"] == "fresh" and st["days"]["state"] == "fresh"
+    assert st["total"]["state"] == "fresh" and st["total_pd"]["state"] == "fresh" and st["days"]["state"] == "fresh"
 
     # A new day cascades into both.
     day(ws, "2026-03-04")
     assert ws.preview("total")["rows"] == [["A", 9], ["B", 12]]
+    assert ws.preview("total_pd")["rows"] == [["A", 9], ["B", 12]]
     assert ws.preview("days")["rows"] == [[6, 3]]
 
 
@@ -509,7 +522,8 @@ def test_backfill_from_the_command_line_and_the_agent(tmp_path):
     root = tmp_path / "p"
     project(root)
     cmd = [sys.executable, "-m", "exuvia.cli", "backfill", str(root), "--param", "as_of", "--from", "2026-03-05", "--to", "2026-03-09"]
-    out = subprocess.run(cmd, capture_output=True, text=True)
+    env = {**os.environ, "EXUVIA_MAX_PARALLEL": "1"}
+    out = subprocess.run(cmd, capture_output=True, text=True, env=env)
     assert out.returncode == 0, out.stderr
     # Thursday to the next Monday, without the weekend (weekends only with --every-day).
     assert out.stdout.splitlines()[0] == "replaying 3 values of as_of: 2026-03-05 .. 2026-03-09"

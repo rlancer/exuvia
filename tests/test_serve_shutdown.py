@@ -4,6 +4,7 @@ as long as the tab stays open), and the same Ctrl+C delivered twice (as under
 `uvx`) does not turn into a force quit full of tracebacks. Once stopped,
 it ends by the signal, so the shell knows it was interrupted."""
 
+import os
 import signal
 import socket
 import subprocess
@@ -18,6 +19,10 @@ from exuvia.project import Project
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="SIGINT to another process is POSIX")
 
 
+def _no_pool_env() -> dict[str, str]:
+    return {**os.environ, "EXUVIA_MAX_PARALLEL": "0"}
+
+
 def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -30,7 +35,7 @@ def serve(tmp_path):
     port = free_port()
     proc = subprocess.Popen(
         [sys.executable, "-m", "exuvia.cli", "serve", str(root), "--port", str(port)],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=_no_pool_env(),
     )
     deadline = time.monotonic() + 60
     while True:
@@ -41,7 +46,7 @@ def serve(tmp_path):
             if time.monotonic() > deadline or proc.poll() is not None:
                 proc.kill()
                 raise AssertionError(proc.stdout.read().decode()) from None
-            time.sleep(0.2)
+            time.sleep(0.05)
     # An open tab: the event stream, read up to its first event.
     stream = urllib.request.urlopen(f"http://127.0.0.1:{port}/api/events", timeout=30)
     assert b"hello" in stream.readline()
@@ -160,7 +165,7 @@ def test_cli_prints_address_only_once_listening(tmp_path, subcmd, health_path):
         args.append(str(tmp_path / "hub"))
     args.extend(["--host", "127.0.0.1", "--port", "0"])
 
-    proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=_no_pool_env())
     try:
         assert proc.stdout is not None
         line = proc.stdout.readline()
@@ -195,6 +200,7 @@ def test_serve_does_not_print_address_when_port_is_in_use(tmp_path):
             capture_output=True,
             text=True,
             timeout=30,
+            env=_no_pool_env(),
         )
         assert r.returncode != 0
         assert f"http://127.0.0.1:{port}" not in r.stdout

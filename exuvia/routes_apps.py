@@ -97,26 +97,32 @@ class AppReaderGrantReq(BaseModel):
 
 
 def _app_routes(
-    app: FastAPI, hub: Any, require: Callable[[str, str], str], cfg: AppsConfig | None, require_admin: Callable[[], None],
+    app: FastAPI, hub: Any, require: Callable[[str, str], str],
+    cfg: AppsConfig | Callable[[], AppsConfig | None] | None, require_admin: Callable[[], None],
 ) -> None:
     """``/api/projects/{project}/apps``: the names that open the project's
     views at hostnames of their own (apphosts.py). Anyone who can open the
     project reads them; its owner (or an admin) sets and removes them.
     ``/api/admin/apps`` lists every one on the hub, for the admin page."""
 
+    def _cfg() -> AppsConfig | None:
+        return cfg() if callable(cfg) else cfg
+
     def answer(project: str, role: str) -> dict[str, Any]:
-        rows = hub.apps.of_project(project) if cfg is not None else []
+        c = _cfg()
+        rows = hub.apps.of_project(project) if c is not None else []
         return {
             "project": project,
-            "domain": cfg.domain if cfg is not None else None,
-            "can_manage": cfg is not None and role == "owner",
-            "apps": [{**r, "url": cfg.url(r["name"])} for r in rows] if cfg is not None else [],
+            "domain": c.domain if c is not None else None,
+            "can_manage": c is not None and role == "owner",
+            "apps": [{**r, "url": c.url(r["name"])} for r in rows] if c is not None else [],
         }
 
     def configured() -> AppsConfig:
-        if cfg is None:
+        c = _cfg()
+        if c is None:
             raise HTTPException(404, "app addresses aren't set up on this hub: see EXUVIA_APPS_DOMAIN")
-        return cfg
+        return c
 
     @app.get("/api/admin/apps")
     def admin_apps() -> dict[str, Any]:
@@ -125,6 +131,7 @@ def _app_routes(
         is gone, so the address shows nothing. Listed even without
         EXUVIA_APPS_DOMAIN, with ``url`` null: names kept from when it was set."""
         require_admin()
+        c = _cfg()
         views: dict[str, set[str] | None] = {}  # project -> its views; None: no such project
 
         def views_of(pid: str) -> set[str] | None:
@@ -143,7 +150,7 @@ def _app_routes(
             have = views_of(r["project"])
             out.append({
                 "name": r["name"],
-                "url": cfg.url(r["name"]) if cfg is not None else None,
+                "url": c.url(r["name"]) if c is not None else None,
                 "project": r["project"],
                 "project_name": hub.project_name(r["project"]) if have is not None else None,
                 "view": r["view"],
@@ -151,7 +158,7 @@ def _app_routes(
                 "created_at": r["created_at"],
                 "created_by": person(r["created_by"]),
             })
-        return {"domain": cfg.domain if cfg is not None else None, "apps": out}
+        return {"domain": c.domain if c is not None else None, "apps": out}
 
     @app.get("/api/projects/{project}/apps")
     def apps_get(project: str) -> dict[str, Any]:

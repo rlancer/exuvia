@@ -54,7 +54,9 @@ def test_a_node_that_hangs_leaves_the_stacks_of_all_its_threads(tmp_path, stacks
     import threading
 
     py(tmp_path, "stuck", body=HANG)
-    ex, logs, results = LocalExecutor(tmp_path / "cwd", 0), [], []
+    p = pool.WarmPool(tmp_path / "cwd", 0)
+    p._idle.append(p._spawn())
+    ex, logs, results = LocalExecutor(tmp_path / "cwd", 0, pool=p), [], []
     thread = threading.Thread(target=lambda: results.append(execute(tmp_path, "stuck", logs.append, ex)))
     thread.start()
     try:
@@ -62,6 +64,7 @@ def test_a_node_that_hangs_leaves_the_stacks_of_all_its_threads(tmp_path, stacks
     finally:
         ex.cancel("stuck")
         thread.join(60)
+        p.close()
     assert results[0].error == "cancelled"
     assert "test_a_node_that_hangs" in text.splitlines()[0]
     assert text.index("importing pandas") < text.index("waiting for its spec") < text.index("running the node stuck")
@@ -108,7 +111,7 @@ def test_a_node_sees_nothing_of_it(tmp_path, stacks):
     py(tmp_path, "ok", body=SHOW)
     logs = []
     assert execute(tmp_path, "ok", logs.append).ok
-    assert [line.strip() for line in logs] == ["['--warm'] []"]
+    assert [line.strip() for line in logs] == ["['--stdin'] []"]
     assert wait_for(stacks, "done, exiting")
 
 
@@ -118,7 +121,7 @@ def test_without_the_variable_a_runner_keeps_no_file(tmp_path, monkeypatch):
     py(tmp_path, "ok", body=SHOW)
     logs = []
     assert execute(tmp_path, "ok", logs.append).ok
-    assert [line.strip() for line in logs] == ["['--warm'] []"]
+    assert [line.strip() for line in logs] == ["['--stdin'] []"]
 
 
 def test_which_runners_are_shown(tmp_path):

@@ -78,14 +78,42 @@ class ActionHandoffReq(BaseModel):
     confirmed: bool = False
 
 
+def _visible_projects_for(hub: Any) -> Callable[[], list[dict[str, Any]]]:
+    def visible_projects() -> list[dict[str, Any]]:
+        ident = auth.current()
+        show_meta = ident is None or ident.method != "link"
+        has_integs, conns_by_project = (
+            hub.integrations.connected_by_project()
+            if show_meta and hub.integrations is not None
+            else (False, {})
+        )
+        listed = [
+            {
+                **p,
+                "group": hub.groups.group_of(p["id"]),
+                **({"project_instance": pi} if show_meta and (pi := hub.project_instance(p["id"])) is not None else {}),
+                **({"integrations": conns_by_project.get(p["id"], [])} if has_integs else {}),
+            }
+            for p in hub.list()
+        ]
+        if hub.sharing is None:
+            return listed
+        seen = hub.sharing.overview([p["id"] for p in listed], ident)
+        return [{**p, **seen[p["id"]]} for p in listed if p["id"] in seen]
+
+    return visible_projects
+
+
 def _hub_routes(
     app: FastAPI, hub: Any, require: Callable[[str, str], str], note_use: Callable[[str, str], None],
-    is_admin: Callable[[], bool], require_admin: Callable[[], None],
+    is_admin: Callable[[], bool], require_admin: Callable[[], None], *, bind_visible: bool = True,
 ) -> None:
     """Add the hub's own routes to ``app``. ``require``, ``note_use``,
     ``is_admin`` and ``require_admin`` are create_hub_app's: a project's
     role check, its record of who used it, and who is a hub admin."""
     from .hub import StillInUse
+
+    visible_projects = _visible_projects_for(hub)
 
     @app.get("/api/tools")
     def hub_tools() -> dict[str, Any]:
@@ -136,28 +164,6 @@ def _hub_routes(
             out["sharing"] = {"people": hub.sharing.people, "default_access": new_project_general(owned)}
         return out
 
-    def visible_projects() -> list[dict[str, Any]]:
-        ident = auth.current()
-        show_meta = ident is None or ident.method != "link"
-        has_integs, conns_by_project = (
-            hub.integrations.connected_by_project()
-            if show_meta and hub.integrations is not None
-            else (False, {})
-        )
-        listed = [
-            {
-                **p,
-                "group": hub.groups.group_of(p["id"]),
-                **({"project_instance": pi} if show_meta and (pi := hub.project_instance(p["id"])) is not None else {}),
-                **({"integrations": conns_by_project.get(p["id"], [])} if has_integs else {}),
-            }
-            for p in hub.list()
-        ]
-        if hub.sharing is None:
-            return listed
-        seen = hub.sharing.overview([p["id"] for p in listed], ident)
-        return [{**p, **seen[p["id"]]} for p in listed if p["id"] in seen]
-
     def with_activity(projects: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Each project with when the caller last opened it (``opened_at``)
         and changed it (``edited_at``; creating it counts), and when anyone
@@ -172,7 +178,8 @@ def _hub_routes(
                         "changed_at": max(times, default=None)})
         return out
 
-    hub.visible = visible_projects  # the hub's MCP lists the same projects (mcp_http.py)
+    if bind_visible:
+        hub.visible = visible_projects  # the hub's MCP lists the same projects (mcp_http.py)
 
     @app.get("/api/working")
     def working() -> dict[str, Any]:

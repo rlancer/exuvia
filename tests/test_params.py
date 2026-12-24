@@ -25,20 +25,21 @@ AS_OF = {"params": {"as_of": {"type": "date", "default": "today"}}}
 
 # `universe` depends on no parameter; `prices` reads as_of; `signal` inherits it.
 UNIVERSE = '''
+    import duckdb
     import exuvia
 
     @exuvia.node()
     def universe():
-        import pandas as pd
-        return pd.DataFrame({"ticker": ["A", "B"]})
+        return duckdb.sql("select * from (values ('A'), ('B')) t(ticker)")
 '''
 PRICES = '''
+    import duckdb
     import exuvia
 
     @exuvia.node(params=["as_of"])
-    def prices(universe):
+    def prices(universe: "duckdb.DuckDBPyRelation"):
         day = exuvia.param("as_of")
-        return universe.assign(as_of=day, px=int(day[-2:]))
+        return duckdb.sql(f"select ticker, '{day}' as as_of, {int(day[-2:])} as px from universe")
 '''
 SIGNAL = "-- doubles the price\nselect ticker, px * 2 as sig from prices\n"
 
@@ -113,7 +114,7 @@ def test_sql_header_declares_params(tmp_path):
 
 
 def test_undeclared_project_param_is_a_parse_error(tmp_path):
-    write(tmp_path, "a.py", PRICES.replace("def prices(universe)", "def a()"))
+    write(tmp_path, "a.py", PRICES.replace('def prices(universe: "duckdb.DuckDBPyRelation")', "def a()"))
     err = Project(tmp_path).load().nodes["a"].parse_error
     assert err and "as_of" in err
 
@@ -150,7 +151,11 @@ def test_outputs_are_kept_per_value_and_replays_are_cached(tmp_path):
 
 def test_reading_an_undeclared_param_fails_the_run(tmp_path):
     config(tmp_path, **AS_OF)
-    write(tmp_path, "sneaky.py", PRICES.replace('params=["as_of"]', "").replace("def prices(universe)", "def sneaky()"))
+    write(
+        tmp_path,
+        "sneaky.py",
+        PRICES.replace('params=["as_of"]', "").replace('def prices(universe: "duckdb.DuckDBPyRelation")', "def sneaky()"),
+    )
     ws = Workspace(tmp_path)
     finals = run(ws, ["sneaky"])
     assert finals["sneaky"]["status"] == "failed"
@@ -194,15 +199,15 @@ def test_runs_view_reads_every_file_at_once(tmp_path):
     still both show, and a column added later is null for earlier runs."""
     config(tmp_path, **AS_OF)
     write(tmp_path, "flat.py", '''
+        import duckdb
         import exuvia
 
         @exuvia.node(params=["as_of"])
         def flat():
-            import pandas as pd
             day = exuvia.param("as_of")
             if day >= "2026-03-04":
-                return pd.DataFrame({"v": [1], "extra": ["x"]})
-            return pd.DataFrame({"v": [1]})
+                return duckdb.sql("select 1 as v, 'x' as extra")
+            return duckdb.sql("select 1 as v")
     ''')
     ws = Workspace(tmp_path)
     for day in ("2026-03-02", "2026-03-03", "2026-03-04"):

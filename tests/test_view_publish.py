@@ -40,18 +40,16 @@ def _make_sample_project(root: Path, *, dynamic_sql: bool = False, publish_cfg: 
     p.write_node(
         "items",
         '''"""Sample items table."""
+import duckdb
 import exuvia
 
 @exuvia.node(params=["region"])
 def items():
-    import pandas as pd
     region = exuvia.param("region")
     scale = 1 if region == "us" else 10
-    return pd.DataFrame({
-        "name": [f"item_{i}" for i in range(60)],
-        "val": [i * scale for i in range(60)],
-        "region": [region] * 60,
-    })
+    return duckdb.sql(
+        f"select 'item_' || i as name, (i * {scale})::bigint as val, '{region}' as region from range(60) t(i)"
+    )
 ''',
     )
     p.write_node(
@@ -293,17 +291,15 @@ def test_publish_view_data_only_and_post_run_hook(tmp_path):
     p.write_node(
         "items",
         '''"""Sample items table (doubled)."""
+import duckdb
 import exuvia
 
 @exuvia.node(params=["region"])
 def items():
-    import pandas as pd
     region = exuvia.param("region")
-    return pd.DataFrame({
-        "name": [f"item_{i}" for i in range(60)],
-        "val": [i * 2 for i in range(60)],
-        "region": [region] * 60,
-    })
+    return duckdb.sql(
+        f"select 'item_' || i as name, (i * 2)::bigint as val, '{region}' as region from range(60) t(i)"
+    )
 ''',
     )
     time.sleep(0.02)

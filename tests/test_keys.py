@@ -15,13 +15,13 @@ from exuvia.workspace import Workspace
 # Returns the rows in data/<node>.json, so a test can change what a run sends.
 FEED = '''
 import json
+import duckdb
 import exuvia
 
 @exuvia.node({options})
 def {name}():
-    import pandas as pd
     rows = json.load(open("data/{name}.json"))
-    return pd.DataFrame(rows) if rows else None
+    return duckdb.read_json("data/{name}.json", date_format="none") if rows else None
 '''
 
 

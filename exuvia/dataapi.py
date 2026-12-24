@@ -68,12 +68,13 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, AsyncIterator, Awaitable, Callable, Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, Security
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, Response, Security
 from fastapi.openapi.utils import get_openapi
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import __version__, auth, hosting
+from .routes_base import _StateProxy, state_call
 from .arrowstream import wants_arrow
 from .geojson import (
     MEDIA_TYPE as GEOJSON_MEDIA_TYPE,
@@ -88,7 +89,7 @@ from .http_util import (
     ARTIFACT_EXTENSIONS, ARTIFACT_KINDS, ARTIFACT_MEDIA_TYPES, FastJSON, arrow_response, geojson_response,
     need_partitioned, partition_range, query_params, resolve_params,
 )
-from .datakeys import MAX_PROJECTS, TURNED_AWAY, DataKey, DataKeyStore, clean_projects, looks_like_key
+from .datakeys import MAX_PROJECTS, TURNED_AWAY, DataKey, clean_projects, looks_like_key
 from .sharing import at_least
 from .outputs import (
     NoOutput, OutputsPool, check_read_only_sql, json_limit, lock_outputs, no_table, output_parts,
@@ -691,34 +692,63 @@ def describe(ws: Workspace, pid: str) -> list[dict[str, Any]]:
     return out
 
 
+class _DataApiState:
+    def __init__(self) -> None:
+        self.connections = QueryConnections()
+        self.slots = KeySlots()
+        self.results = ResultCache(int(RESULT_CACHE_MB * 2**20))
+        self.pool = ThreadPoolExecutor(DATA_WORKERS, thread_name_prefix="exuvia-data")
+        self.described: dict[str, tuple[tuple[int, int], float, list[dict[str, Any]]]] = {}
+        self.describing: dict[str, threading.Lock] = {}
+        self.describing_lock = threading.Lock()
+        self.access_cache: dict[str, tuple[tuple[str, ...], float]] = {}
+        self.access_lock = threading.Lock()
+        self.output_runs: dict[tuple[str, str, str], tuple[tuple[int, int], float, Any]] = {}
+
+
+_DATA_API_ROUTES: list[Any] | None = None
+_SPEC_CACHE: dict[str, dict[str, Any]] = {}
+
+
 def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_admin: Callable[[], bool]) -> None:
     """The data API's routes on a hub app. ``role_on`` is the request's role
     on a project, ``is_admin`` whether the request is an admin's or the
     operator's."""
+    st = _DataApiState()
+    app.state._data_api = st
+    app.state._data_store = hub.data_keys
+    app.state._data_role_on = role_on
+    app.state._data_is_admin = is_admin
+    app.state.data_connections = st.connections
+    app.state.data_slots = st.slots
+    app.state.data_results = st.results
+    app.router.routes.extend(_data_api_routes())
+
+
+def _data_api_routes() -> list[Any]:
+    global _DATA_API_ROUTES
+    if _DATA_API_ROUTES is not None:
+        return _DATA_API_ROUTES
     from .hub import PROJECT_ID
 
-    store: DataKeyStore = hub.data_keys
-    connections = QueryConnections()
-    app.state.data_connections = connections
-    slots = KeySlots()
-    app.state.data_slots = slots
-    results = ResultCache(int(RESULT_CACHE_MB * 2**20))
-    app.state.data_results = results
-    pool = ThreadPoolExecutor(DATA_WORKERS, thread_name_prefix="exuvia-data")
+    app = APIRouter()
+    hub: Any = _StateProxy("hub")
+    store: Any = _StateProxy("_data_store")
+    st: Any = _StateProxy("_data_api")
+    connections: Any = _StateProxy("data_connections")
+    slots: Any = _StateProxy("data_slots")
+    results: Any = _StateProxy("data_results")
+    role_on = state_call("_data_role_on")
+    is_admin = state_call("_data_is_admin")
 
     def blocking(fn: Callable[..., Any], *args: Any) -> Awaitable[Any]:
         """``asyncio.to_thread`` on the data API's own threads."""
         ctx = contextvars.copy_context()
-        return asyncio.get_running_loop().run_in_executor(pool, functools.partial(ctx.run, fn, *args))
-    # project -> ((workspace, its version), built at, describe()): a listing
-    # reads every node's last run, so it is kept until the project changes
-    # (or CACHE_TTL passes: a default parameter like "today" moves on its own).
-    described: dict[str, tuple[tuple[int, int], float, list[dict[str, Any]]]] = {}
-    describing: dict[str, threading.Lock] = {}
-    describing_lock = threading.Lock()
+        return asyncio.get_running_loop().run_in_executor(st.pool, functools.partial(ctx.run, fn, *args))
 
     def nodes_of(pid: str, ws: Workspace) -> list[dict[str, Any]]:
         stamp = (id(ws), ws.bus.version)
+        described = st.described
 
         def fresh() -> list[dict[str, Any]] | None:
             hit = described.get(pid)
@@ -727,8 +757,8 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
         out = fresh()
         if out is not None:
             return out
-        with describing_lock:
-            lock = describing.setdefault(pid, threading.Lock())
+        with st.describing_lock:
+            lock = st.describing.setdefault(pid, threading.Lock())
         with lock:
             out = fresh()  # built while this request waited
             if out is None:
@@ -736,16 +766,11 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
                 out = describe(ws, pid)
                 described[pid] = (stamp, now, out)
             return out
-    access_cache: dict[str, tuple[tuple[str, ...], float]] = {}
-    access_lock = threading.Lock()
-    # (project, node, parameters) -> ((workspace, its version), looked up at,
-    # what a node read's ETag is made of): kept like a listing, so a node
-    # read's tag costs no lookup in the run records.
-    output_runs: dict[tuple[str, str, str], tuple[tuple[int, int], float, Any]] = {}
 
     def output_run(pid: str, ws: Workspace, node: str, resolved: dict[str, Any]) -> Any:
         key = (pid, node, json.dumps(resolved, sort_keys=True, default=str))
         stamp = (id(ws), ws.bus.version)
+        output_runs = st.output_runs
         hit = output_runs.get(key)
         if hit and hit[0] == stamp and time.monotonic() - hit[1] < CACHE_TTL:
             return hit[2]
@@ -791,8 +816,8 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
         return row
 
     def keys_changed() -> None:
-        with access_lock:
-            access_cache.clear()
+        with st.access_lock:
+            st.access_cache.clear()
 
     @app.get("/api/data-keys")
     def data_keys_list(all: bool = False) -> dict[str, Any]:
@@ -880,8 +905,8 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
         """The key's projects its maker can still open (all of them for the
         operator's). Raises 403 when the maker is gone or disabled."""
         now = time.monotonic()
-        with access_lock:
-            hit = access_cache.get(key.id)
+        with st.access_lock:
+            hit = st.access_cache.get(key.id)
         if hit and now - hit[1] < ACCESS_TTL:
             return hit[0]
         ident: auth.Identity | None = None
@@ -901,8 +926,8 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
             role = hub.sharing.role(p, ident) if hub.sharing is not None else "owner"
             if at_least(role, "viewer"):
                 out.append(p)
-        with access_lock:
-            access_cache[key.id] = (tuple(out), now)
+        with st.access_lock:
+            st.access_cache[key.id] = (tuple(out), now)
         return tuple(out)
 
     async def count(kid: str, query: bool, ok: bool) -> None:
@@ -1314,8 +1339,6 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
         A query using a function like `now()` or `random()` has no ETag."""
         return await answer_query(sql, limit, projects, request, access, if_none_match, geometry=geometry)
 
-    spec_cache: dict[str, dict[str, Any]] = {}
-
     @app.get(PREFIX + "openapi.json", include_in_schema=False)
     def data_spec(request: Request) -> Any:
         """The data API's own OpenAPI spec: only the routes a data key can
@@ -1323,10 +1346,13 @@ def install(app: FastAPI, hub: Any, role_on: Callable[[str], str | None], is_adm
         # Built once. Only `servers` differs by request (it is the address the
         # request came to, which the Host header names), so nothing is kept
         # per address: anyone can send any Host.
-        spec = spec_cache.get("spec")
+        spec = _SPEC_CACHE.get("spec")
         if spec is None:
-            routes = [r for r in app.routes if getattr(r, "path", "").startswith(PREFIX)]
+            routes = [r for r in request.app.routes if getattr(r, "path", "").startswith(PREFIX)]
             spec = get_openapi(title="exuvia data API", version=__version__, description=SPEC_DESCRIPTION, routes=routes)
             spec["security"] = [{"dataKey": []}]
-            spec_cache["spec"] = spec
+            _SPEC_CACHE["spec"] = spec
         return {**spec, "servers": [{"url": str(request.base_url).rstrip("/")}]}
+
+    _DATA_API_ROUTES = list(app.routes)
+    return _DATA_API_ROUTES

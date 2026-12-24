@@ -32,13 +32,13 @@ def test_outputs_by_node_parquet_and_compaction_local_only(tmp_path, monkeypatch
     )
     write(tmp_path, "nodes/px.py", '''
         import os
+        import duckdb
         import exuvia
 
         @exuvia.node()
         def px():
-            import pandas as pd
             n = int(open("n.txt").read()) if os.path.exists("n.txt") else 3
-            return pd.DataFrame({"v": range(n)})
+            return duckdb.sql(f"select i as v from range({n}) t(i)")
     ''')
     write(tmp_path, "nodes/meta.py", '''
         import exuvia
@@ -48,12 +48,13 @@ def test_outputs_by_node_parquet_and_compaction_local_only(tmp_path, monkeypatch
             return {"ok": True}
     ''')
     write(tmp_path, "nodes/daily.py", '''
+        import duckdb
         import exuvia
 
         @exuvia.node(params=["as_of"], partition_by="date")
         def daily():
-            import pandas as pd
-            return pd.DataFrame({"date": [exuvia.param("as_of")], "x": [1]})
+            day = exuvia.param("as_of")
+            return duckdb.sql(f"select '{day}' as date, 1 as x")
     ''')
     with TestClient(create_app(tmp_path)) as client:
         empty = client.get("/api/storage").json()
@@ -118,21 +119,21 @@ def test_s3_storage_cached_evicted_failed_and_verify(tmp_path, monkeypatch):
     )
     write(proj, "nodes/px.py", '''
         import os
+        import duckdb
         import exuvia
 
         @exuvia.node()
         def px():
-            import pandas as pd
             n = int(open("n.txt").read()) if os.path.exists("n.txt") else 5
-            return pd.DataFrame({"v": range(n)})
+            return duckdb.sql(f"select i as v from range({n}) t(i)")
     ''')
     write(proj, "nodes/bad.py", '''
+        import duckdb
         import exuvia
 
         @exuvia.node()
         def bad():
-            import pandas as pd
-            return pd.DataFrame({"x": [1, 2]})
+            return duckdb.sql("select * from (values (1), (2)) t(x)")
     ''')
     try:
         with TestClient(create_app(proj)) as client:

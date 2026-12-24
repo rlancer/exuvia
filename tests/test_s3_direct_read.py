@@ -187,16 +187,16 @@ def test_direct_s3_parquet_read_reuses_duckdb_cache_and_reports_memory_separatel
     proj = tmp_path / "weather"
     proj.mkdir()
     write(proj, "nodes/temps.py", '''
+        import duckdb
         import exuvia
 
         @exuvia.node()
         def temps():
-            import pandas as pd
-            return pd.DataFrame({
-                "station": ["A", "A", "B", "B"],
-                "day": ["2026-01-01", "2026-01-02", "2026-01-01", "2026-01-02"],
-                "tmax": [10.0, 12.5, 20.0, 22.0],
-            })
+            return duckdb.sql(
+                "select station, day, tmax::double as tmax from (values "
+                "('A', '2026-01-01', 10.0), ('A', '2026-01-02', 12.5), "
+                "('B', '2026-01-01', 20.0), ('B', '2026-01-02', 22.0)) t(station, day, tmax)"
+            )
     ''')
     with TestClient(create_app(proj)) as client:
         assert client.post("/api/nodes/temps/run", json={"wait": 60}).json()["ok"]
@@ -261,8 +261,8 @@ def test_direct_s3_blocks_other_projects_unauthorized_views_and_secrets(tmp_path
             assert client.post("/api/projects", json={"id": "alpha", "access": "view"}, headers=alice).status_code == 200
             assert client.post("/api/projects", json={"id": "beta", "access": "private"}, headers=bob).status_code == 200
 
-            src_a = 'import exuvia\n@exuvia.node()\ndef a():\n    import pandas as pd\n    return pd.DataFrame({"x": [1, 2]})\n'
-            src_h = 'import exuvia\n@exuvia.node()\ndef hidden():\n    import pandas as pd\n    return pd.DataFrame({"secret": [99]})\n'
+            src_a = 'import duckdb, exuvia\n@exuvia.node()\ndef a():\n    return duckdb.sql("select * from (values (1), (2)) t(x)")\n'
+            src_h = 'import duckdb, exuvia\n@exuvia.node()\ndef hidden():\n    return duckdb.sql("select 99 as secret")\n'
             client.put("/p/alpha/api/nodes/a", json={"source": src_a}, headers=alice)
             client.put("/p/alpha/api/nodes/hidden", json={"source": src_h}, headers=alice)
             client.put("/p/alpha/api/views/v1", json={"title": "V1", "reads": ["a"]}, headers=alice)
@@ -324,13 +324,13 @@ def test_new_output_version_invalidates_reused_duckdb_pool_and_handles_s3_failur
     proj = tmp_path / "ver"
     proj.mkdir()
     write(proj, "nodes/n.py", '''
+        import duckdb
         import exuvia
 
         @exuvia.node()
         def n():
-            import pandas as pd
             v = int(open("v.txt").read()) if __import__("os").path.exists("v.txt") else 1
-            return pd.DataFrame({"v": [v]})
+            return duckdb.sql(f"select {v} as v")
     ''')
     with TestClient(create_app(proj)) as client:
         assert client.post("/api/nodes/n/run", json={"wait": 60}).json()["ok"]
@@ -361,12 +361,13 @@ def test_bounded_pool_evicts_oldest_connections_under_pressure(tmp_path, live_s3
         json.dumps({"params": {"k": {"type": "string", "default": "a"}}}), encoding="utf-8"
     )
     write(proj, "nodes/n.py", '''
+        import duckdb
         import exuvia
 
         @exuvia.node(params=["k"])
         def n():
-            import pandas as pd
-            return pd.DataFrame({"k": [exuvia.param("k")]})
+            k = exuvia.param("k")
+            return duckdb.sql(f"select '{k}' as k")
     ''')
     with TestClient(create_app(proj)) as client:
         for val in ("a", "b", "c"):
@@ -390,12 +391,12 @@ def test_small_json_single_get_memory_cache_and_multi_output_independent_parts(t
             return {"threshold": 0.75, "tags": ["a", "b"]}
     ''')
     write(proj, "nodes/fit.py", '''
+        import duckdb
         import exuvia
 
         @exuvia.node()
         def fit():
-            import pandas as pd
-            preds = pd.DataFrame({"x": list(range(100)), "yhat": [i * 1.5 for i in range(100)]})
+            preds = duckdb.sql("select i as x, (i * 1.5)::double as yhat from range(100) t(i)")
             return {"preds": preds, "metrics": {"r2": 0.91}}
     ''')
     with TestClient(create_app(proj)) as client:
@@ -463,12 +464,12 @@ def test_legacy_zip_multi_output_remains_readable_from_s3(tmp_path, live_s3):
     proj = tmp_path / "legacy"
     proj.mkdir()
     write(proj, "nodes/fit.py", '''
+        import duckdb
         import exuvia
 
         @exuvia.node()
         def fit():
-            import pandas as pd
-            return {"preds": pd.DataFrame({"x": [7, 8]}), "meta": {"ok": True}}
+            return {"preds": duckdb.sql("select * from (values (7), (8)) t(x)"), "meta": {"ok": True}}
     ''')
     with TestClient(create_app(proj)) as client:
         assert client.post("/api/nodes/fit/run", json={"wait": 60}).json()["ok"]
@@ -505,13 +506,13 @@ def test_partitioned_direct_s3_reads_prune_unrelated_chunks(tmp_path, live_s3):
         json.dumps({"params": {"as_of": {"type": "date", "default": "2026-01-01"}}}), encoding="utf-8"
     )
     write(proj, "nodes/daily.py", '''
+        import duckdb
         import exuvia
 
         @exuvia.node(params=["as_of"], partition_by="date")
         def daily():
-            import pandas as pd
             d = exuvia.param("as_of")
-            return pd.DataFrame({"date": [d], "v": [int(d[-2:])]})
+            return duckdb.sql(f"select '{d}' as date, {int(d[-2:])} as v")
     ''')
     with TestClient(create_app(proj)) as client:
         for d in ("2026-01-01", "2026-02-02", "2026-03-03"):
@@ -545,12 +546,12 @@ def test_proxy_signing_reads_directly_via_httpfs_and_reuses_cache(tmp_path, monk
         assert artifacts.direct_read_enabled() is True
 
         write(proj, "nodes/n.py", '''
+            import duckdb
             import exuvia
 
             @exuvia.node()
             def n():
-                import pandas as pd
-                return pd.DataFrame({"x": [10, 20]})
+                return duckdb.sql("select * from (values (10), (20)) t(x)")
         ''')
         with TestClient(create_app(proj)) as client:
             assert client.post("/api/nodes/n/run", json={"wait": 60}).json()["ok"]
@@ -608,11 +609,11 @@ def test_evictable_stored_paths_protects_shared_unstored_manifest_part_and_inval
     proj = tmp_path / "sharedparts"
     proj.mkdir()
     write(proj, "nodes/m.py", '''
-        import pandas as pd, exuvia
+        import duckdb, exuvia
 
         @exuvia.node()
         def m():
-            return {"a": pd.DataFrame({"x": [1, 2]}), "b": {"ok": True}}
+            return {"a": duckdb.sql("select * from (values (1), (2)) t(x)"), "b": {"ok": True}}
     ''')
     extra_pool = outputs.OutputsPool()
     outputs.register_pool(extra_pool)
@@ -712,12 +713,12 @@ def test_direct_s3_uses_writable_extension_dir_under_readonly_home(tmp_path, liv
         proj = tmp_path / "ro_proj"
         proj.mkdir()
         write(proj, "nodes/nums.py", '''
+            import duckdb
             import exuvia
 
             @exuvia.node()
             def nums():
-                import pandas as pd
-                return pd.DataFrame({"x": [1, 2, 3]})
+                return duckdb.sql("select * from (values (1), (2), (3)) t(x)")
         ''')
         with TestClient(create_app(proj)) as client:
             assert client.post("/api/nodes/nums/run", json={"wait": 60}).json()["ok"]

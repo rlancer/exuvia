@@ -20,7 +20,7 @@ import secrets
 from typing import Any, Awaitable, Callable
 from urllib.parse import urlencode, urlsplit
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import APIRouter, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
@@ -29,6 +29,7 @@ from . import about as about_mod, auth, dataapi, hosting, oidc, run_identity, tr
 from .apphosts import NAME as APP_NAME, apps_config
 from .mirrors import enabled as mirrors_enabled
 from .routes_apps import APP_SCOPE
+from .routes_base import current_state
 from .sharing import LINK_COOKIE, looks_like_link
 from .users import TOKEN_PREFIX, LinkConflict, LinkTaken, UserStore, looks_like_token
 
@@ -217,6 +218,262 @@ def _render_scope(request: Request) -> bool:
     return request.method == "POST" and bool(_RENDER_POSTS.match(path))
 
 
+@dataclasses.dataclass
+class _AuthRt:
+    users: UserStore | None
+    command: str
+    method: str
+    tokens: bool
+    mirrors: bool
+    run_identity_issuer: Any
+    live_attempt_check: Callable[[dict[str, Any]], tuple[bool, str]] | None
+    handoff_redeemer: Callable[..., tuple[dict[str, Any] | None, str]] | None
+    sessions: oidc.SessionStore | None
+    oidc_cfg: oidc.OidcConfig | None
+    provider: oidc.Provider | None
+    apps_cfg: Any
+    oidc_origin: str
+
+
+_COMMON_AUTH_ROUTES: list[Any] | None = None
+_OIDC_ROUTES: list[Any] | None = None
+
+
+def _common_auth_routes() -> list[Any]:
+    global _COMMON_AUTH_ROUTES
+    if _COMMON_AUTH_ROUTES is not None:
+        return _COMMON_AUTH_ROUTES
+    r = APIRouter()
+
+    def _rt() -> _AuthRt:
+        return current_state("_auth_rt")
+
+    @r.get("/api/me")
+    def me() -> dict[str, Any]:
+        """Who this request is from: ``user`` is null for a caller with only
+        the API token (or on a server with no auth). ``auth`` is how this
+        server identifies people: ``headers``, ``oidc``, ``token`` or ``none``.
+        ``tokens``: whether people can make agent tokens and data keys here
+        (/api/me/tokens, /api/data-keys); ``mirrors``: whether each person
+        can mirror their code (/api/mirror). ``host``: what an app hosting
+        this server adds (hosting.py): a ``home`` link, project ``actions``
+        and whether ``project_ids`` are ``chosen`` or ``generated``."""
+        rt = _rt()
+        ident = auth.current()
+        return {
+            "auth": rt.method,
+            "user": ident.as_dict() if ident else None,
+            "tokens": rt.tokens,
+            "mirrors": rt.mirrors,
+            "host": hosting.described(hub_mode=rt.command == "hub"),
+            "run_identity": rt.run_identity_issuer.describe() if rt.run_identity_issuer is not None else {"enabled": False},
+        }
+
+    @r.get(run_identity.JWKS_WELL_KNOWN_PATH)
+    @r.get(run_identity.JWKS_API_PATH)
+    def identity_jwks() -> dict[str, Any]:
+        """Public JWK Set for external services verifying signed run-identity
+        assertions (run_identity.py). Never exposes private keys."""
+        issuer = _rt().run_identity_issuer
+        if issuer is None:
+            raise HTTPException(404, "run identity assertions are not enabled on this server")
+        return issuer.jwks()
+
+    @r.post(run_identity.VERIFY_PATH)
+    def identity_verify(body: VerifyIdentityReq) -> JSONResponse:
+        """Verify a signed run-identity assertion for ``audience`` and check
+        that the named user is still enabled. When ``check_active=True`` (#584),
+        also verify live that the same attempt is currently running and its
+        subject and (for schedules) original approval remain valid."""
+        rt = _rt()
+        no_store = {"Cache-Control": "no-store"}
+        if rt.run_identity_issuer is None:
+            raise HTTPException(404, "run identity assertions are not enabled on this server")
+        try:
+            claims = rt.run_identity_issuer.verify(
+                body.token, audience=body.audience, leeway=run_identity.LIVE_VERIFY_LEEWAY
+            )
+        except run_identity.TokenVerificationError as e:
+            raise HTTPException(401, str(e)) from None
+        if not body.check_active:
+            if rt.users is not None:
+                u = rt.users.get(claims["sub"])
+                if u is None or u.disabled:
+                    raise HTTPException(401, "user is disabled or no longer exists")
+            return JSONResponse({"valid": True, "claims": claims}, headers=no_store)
+        if rt.live_attempt_check is None:
+            return JSONResponse({"valid": False, "active": False, "reason": "state_unavailable"}, headers=no_store)
+        try:
+            ok, reason = rt.live_attempt_check(claims)
+        except Exception:  # noqa: BLE001 - fail closed without leaking assertions or internal state
+            return JSONResponse({"valid": False, "active": False, "reason": "state_unavailable"}, headers=no_store)
+        if not ok:
+            return JSONResponse({"valid": False, "active": False, "reason": reason}, headers=no_store)
+        return JSONResponse({"valid": True, "active": True, "reason": "active", "claims": claims}, headers=no_store)
+
+    @r.post(run_identity.HANDOFF_REDEEM_PATH)
+    def identity_handoff_redeem(body: RedeemHandoffReq) -> JSONResponse:
+        """Atomically redeem a short-lived, single-use user-confirmed project
+        identity handoff code (#587). Never echoes codes or credentials."""
+        redeemer = _rt().handoff_redeemer
+        if redeemer is None:
+            return JSONResponse(
+                {"valid": False, "reason": "handoff_unavailable"},
+                status_code=404,
+                headers={"Cache-Control": "no-store"},
+            )
+        try:
+            res, reason = redeemer(
+                code=body.code,
+                audience=body.audience,
+                callback_url=body.callback_url,
+                destination_origin=body.destination_origin,
+                tx=body.tx,
+                project=body.project,
+                project_instance=body.project_instance,
+            )
+        except Exception:  # noqa: BLE001 - fail closed without leaking handoff codes
+            return JSONResponse(
+                {"valid": False, "reason": "state_unavailable"},
+                status_code=503,
+                headers={"Cache-Control": "no-store"},
+            )
+        if res is None:
+            status = 403 if reason in ("access_lost", "user_disabled") else 401
+            return JSONResponse(
+                {"valid": False, "reason": reason},
+                status_code=status,
+                headers={"Cache-Control": "no-store"},
+            )
+        return JSONResponse(res, headers={"Cache-Control": "no-store"})
+
+    def token_owner() -> tuple[UserStore, str]:
+        """The user list and the signed-in person's id, for managing their own
+        agent tokens. A request made with an agent token can't: a leaked token
+        must not be able to mint more."""
+        rt = _rt()
+        if rt.users is None:
+            raise HTTPException(404, "no agent tokens: nobody signs in on this server (see EXUVIA_AUTH)")
+        if not rt.tokens:
+            raise HTTPException(404, "agent tokens are off on this server (EXUVIA_TOKENS=off)")
+        ident = auth.current()
+        if ident is None or not ident.uid:
+            raise HTTPException(403, "agent tokens belong to a signed-in person: sign in first")
+        if ident.method == "token":
+            raise HTTPException(403, "an agent token can't manage tokens: sign in in a browser")
+        return rt.users, ident.uid
+
+    @r.get("/api/me/tokens")
+    def tokens_list() -> dict[str, Any]:
+        """The signed-in person's agent tokens (names and hints, never the tokens)."""
+        store, uid = token_owner()
+        return {"tokens": store.tokens(uid)}
+
+    @r.post("/api/me/tokens", status_code=201)
+    def tokens_create(body: TokenReq) -> dict[str, Any]:
+        """A new agent token for the signed-in person. ``token`` is in this
+        answer only: it is not kept, so it can't be shown again."""
+        store, uid = token_owner()
+        row, token = store.create_token(uid, body.name)
+        return {**row, "token": token}
+
+    @r.delete("/api/me/tokens/{tid}")
+    def tokens_revoke(tid: str) -> dict[str, Any]:
+        """Revoke one of the signed-in person's agent tokens."""
+        store, uid = token_owner()
+        if not store.revoke_token(uid, tid):
+            raise HTTPException(404, f"no token {tid}")
+        return {"ok": True}
+
+    @r.get("/api/people")
+    def people(q: str = "", limit: int = 20) -> dict[str, Any]:
+        """Enabled users whose name or email contains ``q``: id, name and
+        email, for choosing who to share a project with. For anyone signed in
+        (and the operator); not for a request let in by a share link alone."""
+        users = _rt().users
+        if users is None:
+            raise HTTPException(404, "no user list: nobody signs in on this server (see EXUVIA_AUTH)")
+        ident = auth.current()
+        if ident is not None and not ident.uid:
+            raise HTTPException(403, "sign in to look people up")
+        return {"people": users.search(q, max(1, min(limit, 100)))}
+
+    @r.get("/api/about")
+    async def about(refresh: bool = False) -> dict[str, Any]:
+        """The running version, how it was installed (``deployed`` or a local
+        install) and whether a newer release is out, for the help menu. The
+        check against PyPI is cached; ``refresh`` asks again (at most once a
+        minute). ``EXUVIA_UPDATE_CHECK=off`` turns it off."""
+        return await about_mod.about(refresh, _rt().command)
+
+    def admin_users() -> UserStore:
+        """The user list, for an admin: a signed-in admin, or a caller with
+        the API token (the operator)."""
+        users = _rt().users
+        if users is None:
+            raise HTTPException(404, "no user list: nobody signs in on this server (see EXUVIA_AUTH)")
+        ident = auth.current()
+        if ident is not None and ident.role != "admin":
+            raise HTTPException(403, "admins only")
+        return users
+
+    @r.get("/api/users")
+    def users_list() -> dict[str, Any]:
+        """Everyone who has signed in, most recently seen first."""
+        return {"users": admin_users().list()}
+
+    @r.patch("/api/users/{uid}")
+    def users_update(uid: str, body: UserPatch) -> dict[str, Any]:
+        """Make someone an admin or a member, or disable / re-enable them."""
+        store = admin_users()
+        ident = auth.current()
+        if ident is not None and ident.uid == uid and (body.role == "member" or body.disabled):
+            raise HTTPException(400, "you cannot demote or disable yourself; ask another admin")
+        try:
+            user = store.update(uid, role=body.role, disabled=body.disabled)
+        except KeyError:
+            raise HTTPException(404, f"no user {uid}") from None
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        sessions = _rt().sessions
+        if body.disabled and sessions is not None:
+            sessions.end_user(uid)  # signed out everywhere, not only turned away
+        return user.as_dict()
+
+    @r.get("/api/users/links")
+    def users_links() -> dict[str, Any]:
+        """The OIDC links waiting for a first sign-in (README "Sign-in with
+        OIDC"): each joins the user it names to the first OIDC sign-in whose
+        ``claim`` has ``value``."""
+        return {"links": admin_users().links()}
+
+    @r.post("/api/users/{uid}/links", status_code=201)
+    def users_link(uid: str, body: LinkReq) -> dict[str, Any]:
+        """Link a user (one who signed in through the proxy, say) to the
+        OIDC claim value their first OIDC sign-in will have, so that sign-in
+        is theirs: their projects, runs and tokens stay with them. 409: the
+        value is already another user's link."""
+        store = admin_users()
+        try:
+            return store.add_link(uid, body.claim, body.value, auth.current_uid())
+        except KeyError:
+            raise HTTPException(404, f"no user {uid}") from None
+        except LinkTaken as e:
+            raise HTTPException(409, str(e)) from e
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @r.delete("/api/users/{uid}/links")
+    def users_unlink(uid: str, claim: str, value: str) -> dict[str, Any]:
+        """Remove a link that no sign-in has used yet."""
+        if not admin_users().remove_link(uid, claim, value):
+            raise HTTPException(404, f"user {uid} has no link {claim}={value}")
+        return {"ok": True}
+
+    _COMMON_AUTH_ROUTES = list(r.routes)
+    return _COMMON_AUTH_ROUTES
+
+
 def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve", sharing: Any = None,
                     render_passes: auth.RenderPasses | None = None,
                     run_identity_issuer: Any = None,
@@ -250,222 +507,25 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
     # Each person's own code mirror (mirrors.py), on a hub where people sign in.
     mirrors = command == "hub" and users is not None and mirrors_enabled()
 
-    @app.get("/api/me")
-    def me() -> dict[str, Any]:
-        """Who this request is from: ``user`` is null for a caller with only
-        the API token (or on a server with no auth). ``auth`` is how this
-        server identifies people: ``headers``, ``oidc``, ``token`` or ``none``.
-        ``tokens``: whether people can make agent tokens and data keys here
-        (/api/me/tokens, /api/data-keys); ``mirrors``: whether each person
-        can mirror their code (/api/mirror). ``host``: what an app hosting
-        this server adds (hosting.py): a ``home`` link, project ``actions``
-        and whether ``project_ids`` are ``chosen`` or ``generated``."""
-        ident = auth.current()
-        return {
-            "auth": method,
-            "user": ident.as_dict() if ident else None,
-            "tokens": tokens,
-            "mirrors": mirrors,
-            "host": hosting.described(hub_mode=command == "hub"),
-            "run_identity": run_identity_issuer.describe() if run_identity_issuer is not None else {"enabled": False},
-        }
-
-    @app.get(run_identity.JWKS_WELL_KNOWN_PATH)
-    @app.get(run_identity.JWKS_API_PATH)
-    def identity_jwks() -> dict[str, Any]:
-        """Public JWK Set for external services verifying signed run-identity
-        assertions (run_identity.py). Never exposes private keys."""
-        if run_identity_issuer is None:
-            raise HTTPException(404, "run identity assertions are not enabled on this server")
-        return run_identity_issuer.jwks()
-
-    @app.post(run_identity.VERIFY_PATH)
-    def identity_verify(body: VerifyIdentityReq) -> JSONResponse:
-        """Verify a signed run-identity assertion for ``audience`` and check
-        that the named user is still enabled. When ``check_active=True`` (#584),
-        also verify live that the same attempt is currently running and its
-        subject and (for schedules) original approval remain valid."""
-        no_store = {"Cache-Control": "no-store"}
-        if run_identity_issuer is None:
-            raise HTTPException(404, "run identity assertions are not enabled on this server")
-        try:
-            claims = run_identity_issuer.verify(
-                body.token, audience=body.audience, leeway=run_identity.LIVE_VERIFY_LEEWAY
-            )
-        except run_identity.TokenVerificationError as e:
-            raise HTTPException(401, str(e)) from None
-        if not body.check_active:
-            if users is not None:
-                u = users.get(claims["sub"])
-                if u is None or u.disabled:
-                    raise HTTPException(401, "user is disabled or no longer exists")
-            return JSONResponse({"valid": True, "claims": claims}, headers=no_store)
-        if live_attempt_check is None:
-            return JSONResponse({"valid": False, "active": False, "reason": "state_unavailable"}, headers=no_store)
-        try:
-            ok, reason = live_attempt_check(claims)
-        except Exception:  # noqa: BLE001 - fail closed without leaking assertions or internal state
-            return JSONResponse({"valid": False, "active": False, "reason": "state_unavailable"}, headers=no_store)
-        if not ok:
-            return JSONResponse({"valid": False, "active": False, "reason": reason}, headers=no_store)
-        return JSONResponse({"valid": True, "active": True, "reason": "active", "claims": claims}, headers=no_store)
-
-    @app.post(run_identity.HANDOFF_REDEEM_PATH)
-    def identity_handoff_redeem(body: RedeemHandoffReq) -> JSONResponse:
-        """Atomically redeem a short-lived, single-use user-confirmed project
-        identity handoff code (#587). Never echoes codes or credentials."""
-        if handoff_redeemer is None:
-            return JSONResponse(
-                {"valid": False, "reason": "handoff_unavailable"},
-                status_code=404,
-                headers={"Cache-Control": "no-store"},
-            )
-        try:
-            res, reason = handoff_redeemer(
-                code=body.code,
-                audience=body.audience,
-                callback_url=body.callback_url,
-                destination_origin=body.destination_origin,
-                tx=body.tx,
-                project=body.project,
-                project_instance=body.project_instance,
-            )
-        except Exception:  # noqa: BLE001 - fail closed without leaking handoff codes
-            return JSONResponse(
-                {"valid": False, "reason": "state_unavailable"},
-                status_code=503,
-                headers={"Cache-Control": "no-store"},
-            )
-        if res is None:
-            status = 403 if reason in ("access_lost", "user_disabled") else 401
-            return JSONResponse(
-                {"valid": False, "reason": reason},
-                status_code=status,
-                headers={"Cache-Control": "no-store"},
-            )
-        return JSONResponse(res, headers={"Cache-Control": "no-store"})
-
-    def token_owner() -> tuple[UserStore, str]:
-        """The user list and the signed-in person's id, for managing their own
-        agent tokens. A request made with an agent token can't: a leaked token
-        must not be able to mint more."""
-        if users is None:
-            raise HTTPException(404, "no agent tokens: nobody signs in on this server (see EXUVIA_AUTH)")
-        if not tokens:
-            raise HTTPException(404, "agent tokens are off on this server (EXUVIA_TOKENS=off)")
-        ident = auth.current()
-        if ident is None or not ident.uid:
-            raise HTTPException(403, "agent tokens belong to a signed-in person: sign in first")
-        if ident.method == "token":
-            raise HTTPException(403, "an agent token can't manage tokens: sign in in a browser")
-        return users, ident.uid
-
-    @app.get("/api/me/tokens")
-    def tokens_list() -> dict[str, Any]:
-        """The signed-in person's agent tokens (names and hints, never the tokens)."""
-        store, uid = token_owner()
-        return {"tokens": store.tokens(uid)}
-
-    @app.post("/api/me/tokens", status_code=201)
-    def tokens_create(body: TokenReq) -> dict[str, Any]:
-        """A new agent token for the signed-in person. ``token`` is in this
-        answer only: it is not kept, so it can't be shown again."""
-        store, uid = token_owner()
-        row, token = store.create_token(uid, body.name)
-        return {**row, "token": token}
-
-    @app.delete("/api/me/tokens/{tid}")
-    def tokens_revoke(tid: str) -> dict[str, Any]:
-        """Revoke one of the signed-in person's agent tokens."""
-        store, uid = token_owner()
-        if not store.revoke_token(uid, tid):
-            raise HTTPException(404, f"no token {tid}")
-        return {"ok": True}
-
-    @app.get("/api/people")
-    def people(q: str = "", limit: int = 20) -> dict[str, Any]:
-        """Enabled users whose name or email contains ``q``: id, name and
-        email, for choosing who to share a project with. For anyone signed in
-        (and the operator); not for a request let in by a share link alone."""
-        if users is None:
-            raise HTTPException(404, "no user list: nobody signs in on this server (see EXUVIA_AUTH)")
-        ident = auth.current()
-        if ident is not None and not ident.uid:
-            raise HTTPException(403, "sign in to look people up")
-        return {"people": users.search(q, max(1, min(limit, 100)))}
-
-    @app.get("/api/about")
-    async def about(refresh: bool = False) -> dict[str, Any]:
-        """The running version, how it was installed (``deployed`` or a local
-        install) and whether a newer release is out, for the help menu. The
-        check against PyPI is cached; ``refresh`` asks again (at most once a
-        minute). ``EXUVIA_UPDATE_CHECK=off`` turns it off."""
-        return await about_mod.about(refresh, command)
-
-    def admin_users() -> UserStore:
-        """The user list, for an admin: a signed-in admin, or a caller with
-        the API token (the operator)."""
-        if users is None:
-            raise HTTPException(404, "no user list: nobody signs in on this server (see EXUVIA_AUTH)")
-        ident = auth.current()
-        if ident is not None and ident.role != "admin":
-            raise HTTPException(403, "admins only")
-        return users
-
-    @app.get("/api/users")
-    def users_list() -> dict[str, Any]:
-        """Everyone who has signed in, most recently seen first."""
-        return {"users": admin_users().list()}
-
-    @app.patch("/api/users/{uid}")
-    def users_update(uid: str, body: UserPatch) -> dict[str, Any]:
-        """Make someone an admin or a member, or disable / re-enable them."""
-        store = admin_users()
-        ident = auth.current()
-        if ident is not None and ident.uid == uid and (body.role == "member" or body.disabled):
-            raise HTTPException(400, "you cannot demote or disable yourself; ask another admin")
-        try:
-            user = store.update(uid, role=body.role, disabled=body.disabled)
-        except KeyError:
-            raise HTTPException(404, f"no user {uid}") from None
-        except ValueError as e:
-            raise HTTPException(400, str(e)) from e
-        if body.disabled and sessions is not None:
-            sessions.end_user(uid)  # signed out everywhere, not only turned away
-        return user.as_dict()
-
-    @app.get("/api/users/links")
-    def users_links() -> dict[str, Any]:
-        """The OIDC links waiting for a first sign-in (README "Sign-in with
-        OIDC"): each joins the user it names to the first OIDC sign-in whose
-        ``claim`` has ``value``."""
-        return {"links": admin_users().links()}
-
-    @app.post("/api/users/{uid}/links", status_code=201)
-    def users_link(uid: str, body: LinkReq) -> dict[str, Any]:
-        """Link a user (one who signed in through the proxy, say) to the
-        OIDC claim value their first OIDC sign-in will have, so that sign-in
-        is theirs: their projects, runs and tokens stay with them. 409: the
-        value is already another user's link."""
-        store = admin_users()
-        try:
-            return store.add_link(uid, body.claim, body.value, auth.current_uid())
-        except KeyError:
-            raise HTTPException(404, f"no user {uid}") from None
-        except LinkTaken as e:
-            raise HTTPException(409, str(e)) from e
-        except ValueError as e:
-            raise HTTPException(400, str(e)) from e
-
-    @app.delete("/api/users/{uid}/links")
-    def users_unlink(uid: str, claim: str, value: str) -> dict[str, Any]:
-        """Remove a link that no sign-in has used yet."""
-        if not admin_users().remove_link(uid, claim, value):
-            raise HTTPException(404, f"user {uid} has no link {claim}={value}")
-        return {"ok": True}
+    app.state._auth_rt = _AuthRt(
+        users=users,
+        command=command,
+        method=method,
+        tokens=tokens,
+        mirrors=mirrors,
+        run_identity_issuer=run_identity_issuer,
+        live_attempt_check=live_attempt_check,
+        handoff_redeemer=handoff_redeemer,
+        sessions=sessions,
+        oidc_cfg=oidc_cfg,
+        provider=provider,
+        apps_cfg=apps_cfg,
+        oidc_origin="{0.scheme}://{0.netloc}".format(urlsplit(oidc_cfg.public_url)) if oidc_cfg is not None else "",
+    )
+    app.router.routes.extend(_common_auth_routes())
 
     if oidc_cfg is not None and sessions is not None and provider is not None:
-        _oidc_routes(app, oidc_cfg, provider, sessions, users, apps_cfg)  # type: ignore[arg-type]
+        app.router.routes.extend(_oidc_routes_cached())
 
     if not headers and not api_token and oidc_cfg is None:
         return
@@ -734,8 +794,7 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
         return resp
 
 
-def _oidc_routes(app: FastAPI, cfg: oidc.OidcConfig, provider: oidc.Provider, sessions: oidc.SessionStore,
-                 users: UserStore, apps_cfg: Any) -> None:
+def _oidc_routes_cached() -> list[Any]:
     """The OIDC sign-in's own pages (oidc.py), which need no session:
 
     * ``GET /auth/login?next=<path>``: off to the provider, and back to
@@ -750,20 +809,30 @@ def _oidc_routes(app: FastAPI, cfg: oidc.OidcConfig, provider: oidc.Provider, se
       own host signed in there through its session on the hub. ``bind`` is
       the hash of the app host's cookie in that browser (``challenge``), so
       only that browser can use the code."""
-    kw = cfg.cookie_attrs
-    origin = "{0.scheme}://{0.netloc}".format(urlsplit(cfg.public_url))
+    global _OIDC_ROUTES
+    if _OIDC_ROUTES is not None:
+        return _OIDC_ROUTES
+    r = APIRouter()
 
-    async def signed_in_user(request: Request) -> Any:
-        user = await asyncio.to_thread(sessions.lookup, request.cookies.get(cfg.session_cookie))
+    def _rt() -> _AuthRt:
+        return current_state("_auth_rt")
+
+    async def signed_in_user(request: Request, rt: _AuthRt) -> Any:
+        assert rt.sessions is not None and rt.oidc_cfg is not None
+        user = await asyncio.to_thread(rt.sessions.lookup, request.cookies.get(rt.oidc_cfg.session_cookie))
         return user if user is not None and not user.disabled else None
 
     def refused(title: str, why: str, status: int, next_path: str = "/") -> HTMLResponse:
         return _page(title, f"<p>{html.escape(why)}</p>" + _sign_in_again(next_path), status)
 
-    @app.get(oidc.LOGIN_PATH, include_in_schema=False)
+    @r.get(oidc.LOGIN_PATH, include_in_schema=False)
     async def oidc_login(request: Request, next: str = "/") -> Any:
+        rt = _rt()
+        cfg, provider, sessions = rt.oidc_cfg, rt.provider, rt.sessions
+        assert cfg is not None and provider is not None and sessions is not None
+        kw = cfg.cookie_attrs
         target = oidc.safe_next(next)
-        if await signed_in_user(request) is not None:
+        if await signed_in_user(request, rt) is not None:
             return RedirectResponse(target, 303)
         # Ties the provider's answer to this browser: a sign-in started
         # elsewhere (someone else's link to the callback) is not finished here.
@@ -780,8 +849,12 @@ def _oidc_routes(app: FastAPI, cfg: oidc.OidcConfig, provider: oidc.Provider, se
         resp.set_cookie(cfg.browser_cookie, browser, max_age=oidc.LOGIN_SECONDS, **kw)
         return resp
 
-    @app.get(oidc.CALLBACK_PATH, include_in_schema=False)
+    @r.get(oidc.CALLBACK_PATH, include_in_schema=False)
     async def oidc_callback(request: Request) -> Any:
+        rt = _rt()
+        cfg, provider, sessions, users = rt.oidc_cfg, rt.provider, rt.sessions, rt.users
+        assert cfg is not None and provider is not None and sessions is not None and users is not None
+        kw = cfg.cookie_attrs
         q = request.query_params
         if q.get("error"):  # the provider's own: access_denied, login_required, ...
             # Only the code, never error_description: anyone can make a link
@@ -830,17 +903,21 @@ def _oidc_routes(app: FastAPI, cfg: oidc.OidcConfig, provider: oidc.Provider, se
         resp.set_cookie(cfg.session_cookie, raw, max_age=int(cfg.session_hours * 3600), **kw)
         return resp
 
-    @app.get(oidc.LOGOUT_PATH, include_in_schema=False)
+    @r.get(oidc.LOGOUT_PATH, include_in_schema=False)
     def oidc_logout_page() -> HTMLResponse:
         return _page("Sign out", f"<form method=post action='{oidc.LOGOUT_PATH}'>"
                      "<button type=submit style='font:inherit;padding:.4rem 1rem'>Sign out of exuvia</button></form>")
 
-    @app.post(oidc.LOGOUT_PATH, include_in_schema=False)
+    @r.post(oidc.LOGOUT_PATH, include_in_schema=False)
     async def oidc_logout(request: Request) -> Any:
+        rt = _rt()
+        cfg, provider, sessions = rt.oidc_cfg, rt.provider, rt.sessions
+        assert cfg is not None and provider is not None and sessions is not None
+        kw = cfg.cookie_attrs
         # Only from exuvia's own pages: another site (an app's host included)
         # can't sign someone out.
         sent_from = request.headers.get("origin")
-        if sent_from and sent_from != origin:
+        if sent_from and sent_from != rt.oidc_origin:
             return _page("Not signed out", "<p>A sign-out has to come from exuvia's own page.</p>", 403)
         raw = request.cookies.get(cfg.session_cookie)
         id_token = await asyncio.to_thread(sessions.id_token, raw)
@@ -850,13 +927,16 @@ def _oidc_routes(app: FastAPI, cfg: oidc.OidcConfig, provider: oidc.Provider, se
         resp.delete_cookie(cfg.session_cookie, **kw)
         return resp
 
-    @app.get(oidc.SIGNED_OUT_PATH, include_in_schema=False)
+    @r.get(oidc.SIGNED_OUT_PATH, include_in_schema=False)
     def oidc_signed_out() -> HTMLResponse:
         return _page("Signed out", "<p>You have signed out of exuvia.</p>" + _sign_in_again("/"))
 
-    @app.get(oidc.APP_PATH, include_in_schema=False)
+    @r.get(oidc.APP_PATH, include_in_schema=False)
     async def oidc_app(request: Request, app_name: str = Query("", alias="app"), next: str = "/",
                        bind: str = "") -> Any:
+        rt = _rt()
+        cfg, sessions, apps_cfg = rt.oidc_cfg, rt.sessions, rt.apps_cfg
+        assert cfg is not None and sessions is not None
         name = app_name.strip().lower()
         if apps_cfg is None or not APP_NAME.match(name) or name == apps_cfg.hub_label:
             raise HTTPException(404, "not found")
@@ -870,8 +950,12 @@ def _oidc_routes(app: FastAPI, cfg: oidc.OidcConfig, provider: oidc.Provider, se
             return RedirectResponse(oidc.LOGIN_PATH + "?" + urlencode({"next": back}), 302)
         return RedirectResponse(apps_cfg.url(name) + oidc.ACCEPT_PATH.lstrip("/") + "?" + urlencode({"code": code}), 302)
 
-    @app.get(oidc.ACCEPT_PATH, include_in_schema=False)
+    @r.get(oidc.ACCEPT_PATH, include_in_schema=False)
     async def oidc_accept(request: Request, code: str = "") -> Any:
+        rt = _rt()
+        cfg, sessions, apps_cfg = rt.oidc_cfg, rt.sessions, rt.apps_cfg
+        assert cfg is not None and sessions is not None
+        kw = cfg.cookie_attrs
         name = apps_cfg.name_of(request.headers.get("host")) if apps_cfg is not None else None
         if name is None:
             raise HTTPException(404, "not found")
@@ -884,3 +968,6 @@ def _oidc_routes(app: FastAPI, cfg: oidc.OidcConfig, provider: oidc.Provider, se
         resp.set_cookie(cfg.session_cookie, raw, max_age=int(cfg.session_hours * 3600), **kw)
         resp.delete_cookie(cfg.app_cookie, **kw)
         return resp
+
+    _OIDC_ROUTES = list(r.routes)
+    return _OIDC_ROUTES

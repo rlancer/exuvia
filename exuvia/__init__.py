@@ -20,14 +20,20 @@ and its outputs and history are kept per parameter value.
 from __future__ import annotations
 
 import time as _time
-from importlib.metadata import PackageNotFoundError
-from importlib.metadata import version as _version
 from typing import Any, Callable
 
-try:  # the installed package's version, which comes from its git tag
-    __version__ = _version("exuvia")
-except PackageNotFoundError:  # imported from a source tree that is not installed
-    __version__ = "0.0.0"
+
+def __getattr__(name: str) -> Any:
+    if name == "__version__":
+        from importlib.metadata import PackageNotFoundError, version
+
+        try:  # the installed package's version, which comes from its git tag
+            val = version("exuvia")
+        except PackageNotFoundError:  # imported from a source tree that is not installed
+            val = "0.0.0"
+        globals()["__version__"] = val
+        return val
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 # When this process imported exuvia (monotonic). The server reports the time
 # since then as `uptime_s` on /healthz, so a host that starts it can tell its

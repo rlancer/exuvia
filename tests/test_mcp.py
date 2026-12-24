@@ -4,6 +4,7 @@ running server, and over a real stdio pipe. Also `POST /api/tools/{name}`."""
 import ast
 import asyncio
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -30,9 +31,9 @@ SRC = '''import exuvia
 @exuvia.node()
 def nums():
     """Three numbers."""
-    import pandas as pd
+    import duckdb
 
-    return pd.DataFrame({"n": [1, 2, 3]})
+    return duckdb.sql("select * from (values (1), (2), (3)) t(n)")
 '''
 TOTAL = "select sum(n) as s from nums\n"
 TOOL_NAMES = {"guide", *(t["name"] for t in TOOLS)}
@@ -244,7 +245,11 @@ def test_remote_backend_picks_up_a_server_started_later(served):
 def test_stdio_end_to_end(tmp_path):
     """The real command, spoken to over its stdin/stdout."""
     root = project(tmp_path)
-    params = StdioServerParameters(command=sys.executable, args=["-m", "exuvia.cli", "mcp", str(root)])
+    params = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "exuvia.cli", "mcp", str(root)],
+        env={**os.environ, "EXUVIA_MAX_PARALLEL": "1"},
+    )
 
     async def go():
         async with Client(params) as client:
