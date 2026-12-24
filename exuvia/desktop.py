@@ -307,6 +307,13 @@ class DesktopRunner:
             self.out(f"run {jid}: cancelled on the hub")
             return {"ok": False, "error": "cancelled"}
         output = result.pop("_output", None)
+        for sf in result.get("source_files") or []:
+            with open(self._out_dir(job) / "files" / sf["local_name"], "rb") as f:
+                r = self._call("PUT", f"/api/runners/jobs/{jid}/files/{sf['local_name']}", params={"token": token}, content=f)
+            if r.status_code >= 400:
+                why = "it is older than this runner" if r.status_code in (404, 405) else r.text[:300]
+                output, result = None, {"ok": False, "error": f"the hub did not keep the attached file {sf['filename']}: {why}"}
+                break
         if output is not None:
             from .executor import pack_manifest_bundle
             from .runner import is_manifest
@@ -337,6 +344,11 @@ class DesktopRunner:
         self.out(f"run {jid}: " + ("done" if result.get("ok") else f"failed: {result.get('error')}"))
         return result
 
+    def _out_dir(self, job: dict[str, Any]) -> Path:
+        """Where a run of the job's project leaves its output here."""
+        name = hashlib.sha256(f"{self.where}|{job.get('project')}".encode()).hexdigest()[:16]
+        return self.folder / "projects" / name / "out"
+
     def _run(self, job: dict[str, Any], files: dict[str, str], beat: "_Heartbeat") -> dict[str, Any]:
         from .executor import ExecRequest
 
@@ -350,7 +362,8 @@ class DesktopRunner:
                 return {"ok": False, "error": self._not_approved(key)}
         if beat.gone.is_set():
             return {"ok": False, "error": "cancelled"}
-        root = self.folder / "projects" / hashlib.sha256(f"{self.where}|{job.get('project')}".encode()).hexdigest()[:16]
+        out_dir = self._out_dir(job)
+        root = out_dir.parent
         code = root / "code"
         shutil.rmtree(code, ignore_errors=True)
         for rel, text in files.items():
@@ -358,7 +371,6 @@ class DesktopRunner:
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(text, encoding="utf-8")
         (code / "nodes").mkdir(exist_ok=True)
-        out_dir = root / "out"
         shutil.rmtree(out_dir, ignore_errors=True)
         in_dir = root / "in"
         shutil.rmtree(in_dir, ignore_errors=True)
@@ -396,6 +408,8 @@ class DesktopRunner:
             "rows": res.rows, "schema": res.schema, "posts": res.posts,
             "emails": res.emails, "state": res.state,
         }
+        if res.ok and res.source_files:
+            result["source_files"] = res.source_files
         if res.ok and res.kind not in (None, "none") and res.artifact_path:
             result["_output"] = res.artifact_path
         return result

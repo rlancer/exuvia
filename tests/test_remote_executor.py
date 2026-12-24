@@ -288,6 +288,63 @@ def test_executor_verifies_chunks(executor_url):
         assert httpx.post(f"{executor_url}/v1/chunks/missing", json={"chunks": []}).status_code == 401
 
 
+ATTACH = """
+    import exuvia
+
+    @exuvia.node({how})
+    def base():
+        import pandas as pd
+        sf = exuvia.attach_file(b"the report", filename="report.pdf")
+        return pd.DataFrame({{"day": ["mon"], "file": [sf.id]}})
+"""
+
+
+@pytest.mark.parametrize("how", ["", 'partition_by="day"'])
+def test_a_file_attached_on_an_executor_comes_back(remote_ws, tmp_path, how):
+    write(tmp_path, "nodes/base.py", ATTACH.format(how=how))
+    remote_ws.reload()
+    finals = run(remote_ws, ["base"])
+    assert finals["base"]["status"] == "success", finals["base"].get("error")
+    kept, = remote_ws.store.source_files_for_run(finals["base"]["id"])
+    assert remote_ws.preview("base")["rows"] == [["mon", kept["id"]]]
+    assert kept["filename"] == "report.pdf" and (tmp_path / kept["rel_path"]).read_bytes() == b"the report"
+
+
+@pytest.mark.parametrize("change, said", [
+    ({"local_name": "../../../b/secret"}, "does not describe"),
+    ({"sha256": "0" * 64}, "does not describe"),
+    ({"id": None}, "does not describe"),
+    ({"local_name": "0" * 16 + ".pdf", "sha256": "0" * 64}, "update it"),  # not there, as on an older executor
+    ({"sha256": "SAME16"}, "hash mismatch"),
+])
+def test_an_attached_file_that_cannot_be_had_fails_the_run(remote_ws, tmp_path, monkeypatch, change, said):
+    from exuvia.executor import ExecResult
+
+    real = ExecResult.from_runner
+
+    def answer(d):
+        res = real(d)
+        sf = res.source_files[0]
+        sf.update({k: sf["sha256"][:16] + "0" * 48 if v == "SAME16" else v for k, v in change.items()})
+        return res
+
+    write(tmp_path, "nodes/base.py", ATTACH.format(how=""))
+    remote_ws.reload()
+    # Only the hub's reading of the answer: the executor runs in this process too.
+    execute = remote_ws.executor.execute
+
+    def changed(req, on_log):
+        with monkeypatch.context() as m:
+            m.setattr("exuvia.executor.ExecResult.from_runner", staticmethod(lambda d: answer(d) if "local_name" in str(d) and "artifact_path" not in d else real(d)))
+            return execute(req, on_log)
+
+    monkeypatch.setattr(remote_ws.executor, "execute", changed)
+    final = run(remote_ws, ["base"])["base"]
+    assert final["status"] == "failed" and said in final["error"], final["error"]
+    assert not remote_ws.store.source_files_for_run(final["id"])
+    assert not list(tmp_path.rglob("*.part"))
+
+
 def test_a_remote_run_keeps_its_state(remote_ws, tmp_path):
     """exuvia.state() goes to the executor with the run and comes back with its result."""
     write(tmp_path, "nodes/sweep.py", '''

@@ -42,6 +42,7 @@ from . import __version__, envvars
 from .envvars import EnvError
 from .executor import POOL_HEADER, CappedLog, ExecRequest, ExecResult, LocalExecutor, bundle_hash_of_zip, pack_manifest_bundle
 from .project import MAX_TIMEOUT, NODE_NAME
+from .source_files import STORED_NAME
 
 RUN_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 BUNDLE_ID = re.compile(r"^[0-9a-f]{24}$")
@@ -343,7 +344,7 @@ def create_executor_app() -> FastAPI:
         async def work() -> None:
             async with slots:
                 res = await asyncio.to_thread(execute)
-            results[run_id] = {"path": res.artifact_path}
+            results[run_id] = {"path": res.artifact_path, "out": req.out_dir, "files": res.source_files or []}
             out = {k: v for k, v in res.__dict__.items() if k != "artifact_path"}
             await queue.put(json.dumps({"type": "result", "result": out}) + "\n")
             await queue.put(None)
@@ -378,6 +379,18 @@ def create_executor_app() -> FastAPI:
                 media_type="application/octet-stream",
                 headers={"X-Exuvia-Format": "manifest-bundle"},
             )
+        return FileResponse(path, media_type="application/octet-stream")
+
+    @app.get("/v1/runs/{run_id}/files/{name}", dependencies=[Depends(auth)])
+    def attached(run_id: str, name: str) -> FileResponse:
+        """A file the node attached (exuvia.attach_file), by its ``local_name``."""
+        run_dir(run_id)
+        ran = results.get(run_id) or {"files": []}
+        names = [sf.get("local_name") for sf in ran["files"] if isinstance(sf, dict)]
+        kept = next((n for n in names if n == name and STORED_NAME.fullmatch(n)), None)
+        path = ran["out"] / "files" / kept if kept else None
+        if path is None or not path.is_file():
+            raise HTTPException(404, "no such file for this run")
         return FileResponse(path, media_type="application/octet-stream")
 
     @app.post("/v1/runs/{run_id}/cancel", dependencies=[Depends(auth)])
