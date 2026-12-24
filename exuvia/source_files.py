@@ -40,6 +40,7 @@ import zlib
 from pathlib import Path
 from typing import Any
 
+STORED_NAME = re.compile(r"[0-9a-f]{16}(\.[a-z0-9]{1,16})?")  # write_bytes_to_dir: the start of the sha256, and an extension
 MAX_SOURCE_FILE_BYTES = 100 * 1024 * 1024  # 100 MB per attached file
 MAX_PREVIEW_TEXT_CHARS = 250_000
 MAX_PREVIEW_ROWS = 500
