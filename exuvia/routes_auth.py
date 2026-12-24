@@ -25,7 +25,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
-from . import about as about_mod, auth, dataapi, hosting, oidc, run_identity, transfer
+from . import about as about_mod, agent_mcp, auth, dataapi, hosting, oidc, run_identity, transfer
 from .apphosts import NAME as APP_NAME, apps_config
 from .mirrors import enabled as mirrors_enabled
 from .routes_apps import APP_SCOPE
@@ -667,6 +667,8 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
         if path == "/healthz":  # liveness: no auth
             return await call_next(request)
         if path in run_identity.PUBLIC_PATHS:  # public JWKS and signed-assertion verify (run_identity.py)
+            return await call_next(request)
+        if path == agent_mcp.CLIENT_METADATA_PATH:  # public OAuth client metadata (CIMD, agent_mcp.py)
             return await call_next(request)
         if oidc_cfg is not None and path in oidc.PATHS:  # the sign-in itself (_oidc_routes)
             return await call_next(request)

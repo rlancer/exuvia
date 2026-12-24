@@ -44,7 +44,7 @@ def clean_env(monkeypatch):
     close_shared()
     for name in ("EXUVIA_API_TOKEN", "EXUVIA_BROWSER_AUTH", "EXUVIA_AUTH", "EXUVIA_AUTH_USER_HEADER",
                  "EXUVIA_AUTH_EMAIL_HEADER", "EXUVIA_AUTH_TRUSTED_PROXIES", "EXUVIA_DB", "EXUVIA_DB_SCOPE",
-                 "EXUVIA_AGENT_MCP", "EXUVIA_AGENT_MCP_PRIVATE"):
+                 "EXUVIA_AGENT_MCP", "EXUVIA_AGENT_MCP_PRIVATE", "EXUVIA_PUBLIC_URL"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -65,6 +65,10 @@ class OAuthServer:
         self.issued = 0
         self.token_path = "/token"  # most hosted authorization servers keep it elsewhere
         self.token_hits = 0
+        self.cimd = False
+        self.optional_auth = False
+        self.register_hits = 0
+        self.cimd_validator = None  # optional callable(client_id) -> client metadata dict
 
     def tokens(self):
         self.issued += 1
@@ -84,20 +88,36 @@ class OAuthServer:
         if path.startswith("/.well-known/oauth-protected-resource"):
             res = JSONResponse({"resource": f"{self.base}/mcp", "authorization_servers": [self.base]})
         elif path.startswith("/.well-known/oauth-authorization-server"):
-            res = JSONResponse({
+            meta = {
                 "issuer": self.base, "authorization_endpoint": f"{self.base}/authorize",
-                "token_endpoint": f"{self.base}{self.token_path}", "registration_endpoint": f"{self.base}/register",
+                "token_endpoint": f"{self.base}{self.token_path}",
                 "response_types_supported": ["code"], "grant_types_supported": ["authorization_code", "refresh_token"],
                 "code_challenge_methods_supported": ["S256"], "token_endpoint_auth_methods_supported": ["none"],
-            })
+            }
+            if self.cimd:
+                meta["client_id_metadata_document_supported"] = True
+            else:
+                meta["registration_endpoint"] = f"{self.base}/register"
+            res = JSONResponse(meta)
         elif path == "/register":
-            body = await req.json()
-            cid = f"client-{len(self.clients) + 1}"
-            self.clients[cid] = body["redirect_uris"]
-            res = JSONResponse({**body, "client_id": cid, "token_endpoint_auth_method": "none"}, status_code=201)
+            self.register_hits += 1
+            if self.cimd:
+                res = JSONResponse({"error": "registration_not_supported"}, status_code=403)
+            else:
+                body = await req.json()
+                cid = f"client-{len(self.clients) + 1}"
+                self.clients[cid] = body["redirect_uris"]
+                res = JSONResponse({**body, "client_id": cid, "token_endpoint_auth_method": "none"}, status_code=201)
         elif path == "/authorize":
             q = req.query_params
-            assert q["redirect_uri"] in self.clients[q["client_id"]] and q["code_challenge_method"] == "S256"
+            cid = q["client_id"]
+            if self.cimd and self.cimd_validator is not None:
+                doc = self.cimd_validator(cid)
+                assert doc["client_id"] == cid and q["redirect_uri"] in doc["redirect_uris"]
+                assert doc["token_endpoint_auth_method"] == "none"
+            else:
+                assert q["redirect_uri"] in self.clients[cid]
+            assert q["code_challenge_method"] == "S256"
             code = secrets.token_urlsafe(8)
             self.codes[code] = q["code_challenge"]
             res = RedirectResponse(f"{q['redirect_uri']}?{urlencode({'code': code, 'state': q['state']})}")
@@ -114,7 +134,7 @@ class OAuthServer:
                 res = JSONResponse(self.tokens())
             else:
                 res = JSONResponse({"error": "invalid_grant"}, status_code=400)
-        elif req.headers.get("authorization", "")[7:] in self.access:
+        elif req.headers.get("authorization", "")[7:] in self.access or self.optional_auth:
             headers = [(k, v) for k, v in scope["headers"] if k != b"authorization"]
             scope = {**scope, "headers": [*headers, (b"authorization", b"Bearer s3cret")]}
             return await self.inner(scope, receive, send)
@@ -317,3 +337,127 @@ def test_a_refresh_does_not_undo_a_sign_out(tmp_path):
     server.save_oauth({"tokens": {"access_token": "e", "token_type": "bearer"}})
     assert store.get("", "o").oauth["tokens"]["access_token"] == "e"
     store.close()
+
+
+def test_cimd_client_metadata_document_is_public_and_respects_origin(tmp_path, monkeypatch):
+    monkeypatch.setenv("EXUVIA_AUTH", "headers")
+    root = tmp_path / "proj"
+    Project(root)
+    with TestClient(create_app(root)) as client:
+        # Unauthenticated external authorization servers must be able to fetch CIMD JSON.
+        assert client.get("/api/me/mcp").status_code == 401
+        r = client.get(
+            "/api/me/mcp/oauth/client-metadata.json",
+            headers={"X-Forwarded-Proto": "https", "X-Forwarded-Host": "hub.example.com"},
+        )
+        assert r.status_code == 200
+        assert r.headers["cache-control"] == "public, max-age=3600"
+        doc = r.json()
+        assert doc == {
+            "client_id": "https://hub.example.com/api/me/mcp/oauth/client-metadata.json",
+            "client_name": "Exuvia",
+            "client_uri": "https://hub.example.com",
+            "redirect_uris": ["https://hub.example.com/api/me/mcp/oauth/callback"],
+            "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"],
+            "token_endpoint_auth_method": "none",
+        }
+
+        monkeypatch.setenv("EXUVIA_PUBLIC_URL", "https://public.example.com/")
+        doc2 = client.get("/api/me/mcp/oauth/client-metadata.json").json()
+        assert doc2["client_id"] == "https://public.example.com/api/me/mcp/oauth/client-metadata.json"
+        assert doc2["redirect_uris"] == ["https://public.example.com/api/me/mcp/oauth/callback"]
+
+        monkeypatch.setenv("EXUVIA_AGENT_MCP", "off")
+        assert client.get("/api/me/mcp/oauth/client-metadata.json").status_code == 404
+
+
+def test_cimd_sign_in_and_refresh_without_dynamic_registration(tmp_path, oauth):
+    oauth.cimd = True
+    https_origin = "https://hub.example.com"
+    root = tmp_path / "proj"
+    Project(root)
+    with TestClient(create_app(root)) as client:
+        client.put("/api/me/mcp/o", json={"url": f"{oauth.base}/mcp"})
+
+        def fetch_cimd(cid):
+            assert cid == f"{https_origin}/api/me/mcp/oauth/client-metadata.json"
+            r = client.get(
+                "/api/me/mcp/oauth/client-metadata.json",
+                headers={"X-Forwarded-Proto": "https", "X-Forwarded-Host": "hub.example.com"},
+            )
+            assert r.status_code == 200
+            return r.json()
+
+        oauth.cimd_validator = fetch_cimd
+
+        # Non-HTTPS origin gives a clear error when the server requires CIMD and has no DCR.
+        r_http = client.post("/api/me/mcp/o/oauth", json={"origin": HERE}).json()
+        assert not r_http["ok"] and "https://" in r_http["error"] and "CIMD" in r_http["error"]
+
+        # HTTPS origin completes full OAuth sign-in via CIMD without calling /register.
+        oauth.register_hits = 0
+        r = client.post("/api/me/mcp/o/oauth", json={"origin": https_origin})
+        assert r.status_code == 200, r.text
+        url = r.json()["url"]
+        params = httpx.URL(url).params
+        assert params["client_id"] == f"{https_origin}/api/me/mcp/oauth/client-metadata.json"
+        assert params["redirect_uri"] == f"{https_origin}/api/me/mcp/oauth/callback"
+
+        back = httpx.get(url, follow_redirects=False).headers["location"]
+        assert back.startswith(f"{https_origin}/api/me/mcp/oauth/callback?")
+        page = client.get(back[len(https_origin):])
+        assert page.status_code == 200 and "Signed in to o" in page.text
+        assert oauth.register_hits == 0
+        assert server_row(client)["signed_in"] is True
+
+        # Refresh works on subsequent turns with CIMD credentials.
+        oauth.expires_in = 30
+        r2 = client.post("/api/me/mcp/o/oauth", json={"origin": https_origin})
+        back2 = httpx.get(r2.json()["url"], follow_redirects=False).headers["location"]
+        assert "Signed in to o" in client.get(back2[len(https_origin):]).text
+        assert oauth.issued == 2
+        assert client.post("/api/me/mcp/o/test").json()["ok"]
+        assert oauth.issued == 3
+        assert oauth.register_hits == 0
+
+
+def test_optional_auth_server_offers_and_runs_proactive_cimd_sign_in(tmp_path, oauth):
+    oauth.cimd = True
+    oauth.optional_auth = True
+    https_origin = "https://hub.example.com"
+    root = tmp_path / "proj"
+    Project(root)
+    with TestClient(create_app(root)) as client:
+        client.put("/api/me/mcp/kalshi", json={"url": f"{oauth.base}/mcp"})
+        oauth.cimd_validator = lambda cid: client.get(
+            "/api/me/mcp/oauth/client-metadata.json",
+            headers={"X-Forwarded-Proto": "https", "X-Forwarded-Host": "hub.example.com"},
+        ).json()
+
+        # Public tools connect without auth, yet Test advertises optional OAuth sign-in.
+        before = client.post("/api/me/mcp/kalshi/test").json()
+        assert before["ok"] and before.get("signin") is True
+        assert "list_nodes" in {t["name"] for t in before["tools"]}
+
+        # Non-HTTPS origin explains CIMD requires HTTPS.
+        r_http = client.post("/api/me/mcp/kalshi/oauth", json={"origin": HERE}).json()
+        assert not r_http["ok"] and "https://" in r_http["error"] and "CIMD" in r_http["error"]
+
+        # HTTPS origin proactively runs OAuth via CIMD even though list_tools returned 200.
+        oauth.register_hits = 0
+        r = client.post("/api/me/mcp/kalshi/oauth", json={"origin": https_origin})
+        assert r.status_code == 200, r.text
+        url = r.json()["url"]
+        assert httpx.URL(url).params["client_id"] == f"{https_origin}/api/me/mcp/oauth/client-metadata.json"
+
+        back = httpx.get(url, follow_redirects=False).headers["location"]
+        page = client.get(back[len(https_origin):])
+        assert page.status_code == 200 and "Signed in to kalshi" in page.text
+        assert oauth.register_hits == 0
+        assert server_row(client)["signed_in"] is True
+
+        # Once signed in, Test succeeds without asking to sign in again.
+        after = client.post("/api/me/mcp/kalshi/test").json()
+        assert after["ok"] and "signin" not in after
+
