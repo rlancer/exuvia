@@ -20,6 +20,10 @@ background, it fails the run, keeps the code under ``pending/`` and
 machine only (``EXUVIA_RUNNER_HOME``, default ``~/.exuvia/runner``): the hub
 can't grant one.
 
+Inputs. A node may read small JSON outputs of other nodes, which come with
+its run and are checked by hash. Approval covers the code and not what the
+inputs hold, so asking for it names them.
+
 Packages: the project's ``pyproject.toml`` is installed here (``uv``) into
 the runner's own store, as the hub's installer does.
 """
@@ -40,7 +44,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 from urllib.parse import urlsplit, urlunsplit
 
-from .runners import files_hash
+from .runners import InputError, files_hash, unpack_inputs
 from .terminal import is_terminal
 
 LOG_EVERY_S = 1.0  # how often buffered log text goes to the hub
@@ -106,10 +110,10 @@ class Approvals:
     def _pending_file(self, key: str, code: str) -> Path:
         return self.pending_dir / f"{hashlib.sha256(key.encode()).hexdigest()[:12]}-{code[:12]}.json"
 
-    def add_pending(self, key: str, files: dict[str, str]) -> Path:
+    def add_pending(self, key: str, files: dict[str, str], inputs: list[str] | None = None) -> Path:
         path = self._pending_file(key, files_hash(files))
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"key": key, "files": files, "at": time.time()}), encoding="utf-8")
+        path.write_text(json.dumps({"key": key, "files": files, "inputs": inputs or [], "at": time.time()}), encoding="utf-8")
         return path
 
     def pending(self) -> list[tuple[Path, dict[str, Any]]]:
@@ -144,6 +148,14 @@ def describe_key(key: str) -> str:
     return f"node {node}" + (f" of project {project}" if project else "") + f" on {where}"
 
 
+def input_note(inputs: list[str]) -> str:
+    """What approving code that reads other nodes' outputs lets in."""
+    return (
+        f"It is sent the output of {', '.join(inputs)} each time it runs. Approving covers this code, not what those "
+        "hold: whoever can change them decides what it works on here, without you being asked again.\n"
+    )
+
+
 def ask(prompt: str) -> bool:
     try:
         return input(prompt).strip().lower() in ("y", "yes")
@@ -163,6 +175,8 @@ def approve_pending(approvals: Approvals, out: Callable[[str], None] = print, co
         key, files = item["key"], item["files"]
         out(f"\n{describe_key(key)} wants to run this code here:\n")
         out(diff(approvals.last(key), files) or "(the same files as one approved before)")
+        if item.get("inputs"):
+            out(input_note(item["inputs"]))
         if confirm("Approve it, so runners on this machine run it? [y/N] "):
             approvals.approve(key, files)
             done += 1
@@ -250,7 +264,7 @@ class DesktopRunner:
     def claim(self, wait: float = 25.0) -> dict[str, Any] | None:
         r = self._call(
             "POST", "/api/runners/claim",
-            json={"labels": self.labels, "name": self.name, "version": self.version, "wait": wait},
+            json={"labels": self.labels, "name": self.name, "version": self.version, "wait": wait, "inputs": True},
         )
         if r.status_code >= 400:
             raise RunnerStop(f"{self.where} refused the runner: {r.text[:500]}")
@@ -329,9 +343,10 @@ class DesktopRunner:
         bad = [p for p in files if not _safe(p)]
         if bad or job.get("path") not in files:
             return {"ok": False, "error": f"the run's files are not ones a project has: {bad[:3] or job.get('path')}"}
+        packed: dict[str, dict[str, Any]] = job.get("inputs") or {}
         key = self.approvals.key(self.where, job.get("project") or "", job["node"])
         if not self.approvals.is_approved(key, files_hash(files)):  # the hash of what came, worked out here
-            if not self._approve(key, files):
+            if not self._approve(key, files, list(packed)):
                 return {"ok": False, "error": self._not_approved(key)}
         if beat.gone.is_set():
             return {"ok": False, "error": "cancelled"}
@@ -345,6 +360,12 @@ class DesktopRunner:
         (code / "nodes").mkdir(exist_ok=True)
         out_dir = root / "out"
         shutil.rmtree(out_dir, ignore_errors=True)
+        in_dir = root / "in"
+        shutil.rmtree(in_dir, ignore_errors=True)
+        try:
+            inputs = unpack_inputs(packed, in_dir)
+        except InputError as e:
+            return {"ok": False, "error": str(e)}
         if not self._started:
             self.executor.start()
             self._started = True
@@ -355,6 +376,7 @@ class DesktopRunner:
             path=job["path"],
             root=code,
             out_dir=out_dir,
+            inputs=inputs,
             params=job.get("params") or {},
             env=job.get("env") or {},
             partition_by=job.get("partition_by"),
@@ -365,7 +387,10 @@ class DesktopRunner:
             on_progress=beat.progress,
         )
         beat.cancel = lambda: self.executor.cancel(job["id"])
-        res = self.executor.execute(req, beat.write)
+        try:
+            res = self.executor.execute(req, beat.write)
+        finally:  # what other nodes hold is not kept on this machine
+            shutil.rmtree(in_dir, ignore_errors=True)
         result: dict[str, Any] = {
             "ok": res.ok, "error": res.error, "kind": res.kind, "artifact_id": res.artifact_id,
             "rows": res.rows, "schema": res.schema, "posts": res.posts,
@@ -375,12 +400,14 @@ class DesktopRunner:
             result["_output"] = res.artifact_path
         return result
 
-    def _approve(self, key: str, files: dict[str, str]) -> bool:
+    def _approve(self, key: str, files: dict[str, str], inputs: list[str]) -> bool:
         if not self.interactive:
-            self.approvals.add_pending(key, files)
+            self.approvals.add_pending(key, files, inputs)
             return False
         self.out(f"\n{describe_key(key)} wants to run this code here:\n")
         self.out(diff(self.approvals.last(key), files) or "(the same files as one approved before)")
+        if inputs:
+            self.out(input_note(inputs))
         if not self.confirm("Run it on this machine, now and whenever it is this code again? [y/N] "):
             return False
         self.approvals.approve(key, files)

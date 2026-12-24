@@ -103,8 +103,9 @@ def node(
             person's own machine (a desktop logged in to a licensed data
             terminal, say), signed in as someone who can edit the project.
             It runs there only once that person has approved its code, and
-            its output is sent back here. A ``runs_on`` node takes no
-            upstream nodes and can't be live.
+            its output is sent back here. A ``runs_on`` node reads only
+            small JSON outputs of upstream nodes, never tables (in SQL it
+            takes no upstream nodes), and can't be live.
         live: re-run the node whenever a view that depends on it is opened
             (or its parameters change), so the view shows current data: it
             renders the last output at once, says it is refreshing, and

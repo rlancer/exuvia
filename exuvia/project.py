@@ -573,8 +573,8 @@ class Project:
             missing = [d for d in n.deps if d not in names]
             if missing and n.parse_error is None:
                 n.parse_error = f"Unknown upstream node(s): {', '.join(missing)}"
-            if n.runs_on and n.deps and n.parse_error is None:
-                n.parse_error = RUNS_ON_DEPS
+            if n.runs_on and n.deps and not missing and n.parse_error is None:
+                n.parse_error = _runs_on_deps_error(n, graph.nodes)
             clash = sorted(a for a in n.attach if a.lower() in names)
             if clash and n.parse_error is None:
                 n.parse_error = (
@@ -1351,10 +1351,24 @@ def _check_runs_on(node: Node) -> None:
         raise ValueError("A `runs_on` node can't be live: opening a view would wait on someone's desktop.")
 
 
-RUNS_ON_DEPS = (
-    "A `runs_on` node takes no upstream nodes: the runner on someone's machine gets the node's code, "
-    "not other nodes' outputs. Have it fetch the data, and read it from other nodes downstream."
-)
+def _runs_on_deps_error(node: Node, nodes: dict[str, Node]) -> str | None:
+    """Why a runs_on node can't read its upstream nodes, as far as their code
+    says: a runner is sent small JSON outputs, never tables. What a Python
+    upstream returns is only known once it has run (runners.pack_inputs)."""
+    if node.kind == "sql":
+        return (
+            "A `runs_on` SQL node takes no upstream nodes: SQL reads tables, and only small JSON outputs are "
+            "sent to a runner. Join its output with other nodes downstream."
+        )
+    tables = [d for d in node.deps if nodes[d].kind == "sql" or nodes[d].partition_by or nodes[d].schema]
+    if tables:
+        return (
+            f"A `runs_on` node reads only small JSON outputs of other nodes, and {', '.join(tables)} "
+            f"{'is a table' if len(tables) == 1 else 'are tables'}: tables are not sent to a runner. "
+            "Read them from a node downstream, or put what the runner needs in a node that returns JSON."
+        )
+    return None
+
 
 MAX_LIVE_SECONDS = 7 * 24 * 3600
 

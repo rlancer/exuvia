@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 from exuvia.desktop import Approvals, DesktopRunner, approve_pending, diff, hub_url
 from exuvia.executor import ExecRequest
 from exuvia.project import Project
-from exuvia.runners import Broker, RunnerError, files_hash, used_env
+from exuvia.runners import Broker, InputError, RunnerError, files_hash, pack_inputs, unpack_inputs, used_env
 from exuvia.server import create_app, create_hub_app
 from exuvia.workspace import Workspace
 
@@ -58,10 +58,12 @@ def project(root: Path, v: int = 1) -> None:
 
 
 # -- the node header ------------------------------------------------------------
-def test_runs_on_parses_and_takes_no_upstreams(tmp_path):
+def test_runs_on_parses_and_takes_no_tables(tmp_path):
     project(tmp_path)
     write(tmp_path, "sq.sql", "-- from the desk\n-- runs_on: desk\nselect 1 as x\n")
-    write(tmp_path, "bad.py", "import exuvia\n\n\n@exuvia.node(runs_on='desk')\ndef bad(doubled):\n    return doubled\n")
+    write(tmp_path, "takes.py", "import exuvia\n\n\n@exuvia.node(runs_on='desk')\ndef takes(feed):\n    return 1\n")
+    write(tmp_path, "bad.py", "import exuvia\n\n\n@exuvia.node(runs_on='desk')\ndef bad(feed, sq):\n    return 1\n")
+    write(tmp_path, "badsq.sql", "-- runs_on: desk\nselect * from feed\n")
     write(tmp_path, "pushed.py", "import exuvia\n\n\n@exuvia.node(runs_on='desk', push=True)\ndef pushed():\n    pass\n")
     write(tmp_path, "lively.py", "import exuvia\n\n\n@exuvia.node(runs_on='desk', live=True)\ndef lively():\n    pass\n")
     write(tmp_path, "label.py", "import exuvia\n\n\n@exuvia.node(runs_on='a b')\ndef label():\n    pass\n")
@@ -69,7 +71,9 @@ def test_runs_on_parses_and_takes_no_upstreams(tmp_path):
     assert g.nodes["feed"].runs_on == "desk" and g.nodes["feed"].parse_error is None
     assert g.nodes["feed"].helpers == ["lib/fx.py"]
     assert g.nodes["sq"].runs_on == "desk" and g.nodes["sq"].description == "from the desk"
-    assert "takes no upstream nodes" in g.nodes["bad"].parse_error
+    assert g.nodes["takes"].parse_error is None  # what a Python node returns is known once it has run
+    assert "only small JSON outputs" in g.nodes["bad"].parse_error and "sq is a table" in g.nodes["bad"].parse_error
+    assert "SQL node takes no upstream nodes" in g.nodes["badsq"].parse_error
     assert "push node can't have `runs_on`" in g.nodes["pushed"].parse_error
     assert "can't be live" in g.nodes["lively"].parse_error
     assert "names the label" in g.nodes["label"].parse_error
@@ -499,3 +503,189 @@ def test_desktop_runner_multi_output_manifest_bundle(served, tmp_path):
     finally:
         runner.close()
 
+
+# -- inputs: small JSON outputs of other nodes ---------------------------------------
+def _json_input(folder: Path, value) -> dict:
+    data = json.dumps(value, ensure_ascii=False).encode("utf-8")
+    aid = hashlib.sha256(data).hexdigest()[:16]
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{aid}.json").write_bytes(data)
+    return {"path": str(folder / f"{aid}.json"), "kind": "json", "artifact_id": aid}
+
+
+def test_inputs_are_sent_whole_and_checked_by_hash(tmp_path, monkeypatch):
+    inputs = {"brief": _json_input(tmp_path, {"task": "é\r\n\u2028"}), "nothing": {"path": None, "kind": "none", "artifact_id": None}}
+    packed = json.loads(json.dumps(pack_inputs(inputs)))  # as it goes over HTTP
+    got = unpack_inputs(packed, tmp_path / "in")
+    assert Path(got["brief"]["path"]).read_bytes() == Path(inputs["brief"]["path"]).read_bytes()
+    assert got["nothing"] == {"path": None, "kind": "none", "artifact_id": None}
+
+    packed["brief"]["data"] += " "
+    with pytest.raises(InputError, match="brief doesn't match its hash"):
+        unpack_inputs(packed, tmp_path / "in2")
+    with pytest.raises(InputError, match="not a node's name"):
+        unpack_inputs({"../x": packed["brief"]}, tmp_path / "in2")
+    assert not (tmp_path / "in2").exists()
+
+    with pytest.raises(InputError, match="upstream t is a table"):
+        pack_inputs({"t": {"path": "t.parquet", "kind": "table", "artifact_id": "0" * 16}})
+    with pytest.raises(InputError, match="upstream p is a table"):
+        pack_inputs({"p": {"path": None, "paths": [], "kind": "table", "artifact_id": "0" * 16}})
+    monkeypatch.setenv("EXUVIA_RUNNER_INPUT_MAX_KB", "1")
+    half = "x" * 600  # each fits, both together do not
+    with pytest.raises(InputError, match="over 1 KB together .at b.*EXUVIA_RUNNER_INPUT_MAX_KB"):
+        pack_inputs({"a": _json_input(tmp_path, half + "a"), "b": _json_input(tmp_path, half + "b")})
+
+
+def test_who_may_take_a_run_with_inputs(tmp_path):
+    """Not a runner too old to know of inputs, and with a private input only its owner's."""
+    broker = Broker()
+    logs: list[str] = []
+    req = ExecRequest(
+        run_id="r1", node="n", kind="python", path="nodes/n.py", root=tmp_path, out_dir=tmp_path / "out",
+        inputs={"brief": _json_input(tmp_path, "secret plan")},
+    )
+    t = threading.Thread(target=lambda: broker.execute("p", "desk", req, {"nodes/n.py": "x"}, logs.append, only_uid="u1"))
+    t.start()
+    try:
+        deadline = time.monotonic() + 5
+        while not broker.waiting_for("p"):
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        bob = broker.heard("bob", "u2", "b", ["desk"], inputs=True)
+        assert broker.try_claim(bob, lambda _: True) is None
+        old = broker.heard("ada", "u1", "old", ["desk"])
+        assert broker.try_claim(old, lambda _: True) is None and broker.try_claim(old, lambda _: True) is None
+        assert "".join(logs).count("the runner old (ada) is too old") == 1
+        assert "private to one person" in "".join(logs)
+        ada = broker.heard("ada", "u1", "new", ["desk"], inputs=True)
+        job = broker.try_claim(ada, lambda _: True)
+        assert job is not None and json.loads(job["inputs"]["brief"]["data"]) == "secret plan"
+        broker.finish("r1", job["token"], ada.key, {"ok": False, "error": "enough"})
+    finally:
+        req.cancelled = lambda: True
+        t.join(5)
+    assert not t.is_alive()
+
+
+REVIEW = """import exuvia
+
+
+@exuvia.node(runs_on="{label}")
+def {name}(brief):
+    if brief["task"] == "fail" and "{name}" == "risks":
+        raise RuntimeError("no answer")
+    return "{name} of " + brief["task"]
+"""
+
+
+def test_a_pushed_brief_is_reviewed_on_two_desktops_then_decided_once(served, tmp_path):
+    from exuvia import push
+
+    url, ws = served
+    root = ws.project.root
+    write(root, "brief.py", "import exuvia\n\n\n@exuvia.node(push=True)\ndef brief():\n    ...\n")
+    write(root, "proposal.py", REVIEW.format(name="proposal", label="codex"))
+    write(root, "risks.py", REVIEW.format(name="risks", label="claude"))
+    write(
+        root, "decision.py",
+        "import exuvia\n\n\n@exuvia.node()\ndef decision(brief, proposal, risks):\n    return [brief['task'], proposal, risks]\n",
+    )
+    ws.reload()
+    lines: list[str] = []
+    desks = [
+        DesktopRunner(url, [label], name=label, folder=tmp_path / label, token=TOKEN, interactive=True,
+                      confirm=lambda _: True, log=lines.append)
+        for label in ("codex", "claude")
+    ]
+
+    def ended(node: str, n: int) -> dict:
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            runs = ws.store.runs_for(node)
+            if len(runs) >= n and all(r["status"] not in ("queued", "running") for r in runs):
+                assert len(runs) == n, runs
+                return ws.store.run(runs[0]["id"])
+            time.sleep(0.05)
+        raise AssertionError(f"{node}: {ws.store.runs_for(node)}")
+
+    try:
+        push(url, "brief", {"task": "pilot"}, token=TOKEN)
+        assert all(d.run_once(wait=15)["ok"] for d in desks)
+        done = ended("decision", 1)
+        assert done["status"] == "success", done
+        assert ws.preview("decision")["value"] == ["pilot", "proposal of pilot", "risks of pilot"]
+        assert ended("risks", 1)["inputs"] == {"brief": ws.store.last_success("brief")["artifact_id"]}
+        assert "It is sent the output of brief each time it runs" in "".join(lines)  # said when asking for approval
+        assert not list(tmp_path.glob("c*/projects/*/in"))  # the brief is not left on the desktop
+
+        # The same brief again starts nothing.
+        push(url, "brief", {"task": "pilot"}, token=TOKEN)
+        assert [d.run_once(wait=1) for d in desks] == [None, None]
+        ended("decision", 1)
+
+        # A reviewer that fails leaves the last decision standing.
+        push(url, "brief", {"task": "fail"}, token=TOKEN)
+        assert [d.run_once(wait=15)["ok"] for d in desks] == [True, False]
+        assert ended("risks", 2)["status"] == "failed"
+        assert ended("decision", 2)["status"] == "skipped"
+        assert ws.preview("decision")["value"][0] == "pilot"
+    finally:
+        for d in desks:
+            d.close()
+
+
+def test_a_table_input_fails_the_run_before_a_runner_is_asked(served):
+    url, ws = served
+    write(ws.project.root, "feed.py", "import pandas as pd\n\nimport exuvia\n\n\n@exuvia.node()\ndef feed():\n    return pd.DataFrame({'x': [1]})\n")
+    write(ws.project.root, "takes.py", "import exuvia\n\n\n@exuvia.node(runs_on='desk')\ndef takes(feed):\n    return 1\n")
+    ws.reload()
+    assert _api(url).post("/api/nodes/takes/run", json={}).json()["ok"]
+    failed = _latest(ws, "takes")
+    assert failed["status"] == "failed" and "upstream feed is a table" in failed["error"]
+    assert "waiting for a runner" not in failed["log"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="reads the child's state with POSIX signals")
+@pytest.mark.parametrize("how", ["cancel", "timeout"])
+def test_stopping_a_run_stops_what_it_started_on_the_desktop(served, tmp_path, how):
+    """An agent CLI is a child process of the node: it must not go on once the run is over."""
+    url, ws = served
+    pid_file = tmp_path / "pid"
+    write(
+        ws.project.root, "agent.py",
+        "import subprocess, sys\n\nimport exuvia\n\n\n"
+        f"@exuvia.node(runs_on='desk', timeout={3 if how == 'timeout' else 120})\ndef agent():\n"
+        "    code = 'import os,sys,time; open(sys.argv[1],\"w\").write(str(os.getpid())); time.sleep(300)'\n"
+        f"    subprocess.run([sys.executable, '-c', code, {str(pid_file)!r}])\n",
+    )
+    ws.reload()
+    runner = DesktopRunner(url, ["desk"], name="d", folder=tmp_path / "home", token=TOKEN, interactive=True,
+                           confirm=lambda _: True, log=lambda _: None)
+    got: dict = {}
+    try:
+        assert _api(url).post("/api/nodes/agent/run", json={}).json()["ok"]
+        t = threading.Thread(target=lambda: got.update(runner.run_once(wait=15)))
+        t.start()
+        deadline = time.monotonic() + 30
+        while not (pid_file.exists() and pid_file.read_text()):
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        pid = int(pid_file.read_text())
+        if how == "cancel":
+            assert _api(url).post(f"/api/runs/{ws.store.last_run('agent')['id']}/cancel").json()["ok"]
+        t.join(30)
+        assert not t.is_alive() and not got["ok"]
+        assert ("cancelled" if how == "cancel" else "timed out after 3s") in _latest(ws, "agent")["error"]
+        while time.monotonic() < deadline + 10:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return
+            stat = Path(f"/proc/{pid}/stat")
+            if stat.exists() and stat.read_text().rpartition(")")[2].split()[0] == "Z":  # ended, not yet reaped
+                return
+            time.sleep(0.05)
+        raise AssertionError("the child is still running")
+    finally:
+        runner.close()
