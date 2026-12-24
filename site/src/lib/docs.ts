@@ -504,7 +504,7 @@ const PAGE_VIDEOS: Record<string, PageVideo[]> = {
   ],
   hub: [
     { video: "deploy-hub", caption: "Start a hub with Docker Compose." },
-    { video: "team", caption: "Share projects, groups and the admin pages." },
+    { video: "team", caption: "Ben asks for a project, Ana says yes, and a group shares its projects and a key." },
     { video: "fork", caption: "Make a copy of a project, and export or import across hubs." },
     { video: "data-api", caption: "Read its data from your own apps." },
   ],
