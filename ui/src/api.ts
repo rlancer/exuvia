@@ -1636,9 +1636,9 @@ export interface AgentMcpPreset {
   updated_at: number;
 }
 
-/** A connection's outcome. `signin`: the server wants an OAuth sign-in (`agentMcpApi.signIn`). */
+/** A connection's outcome. `signin`: the server wants or offers an OAuth sign-in (`agentMcpApi.signIn`). */
 export type AgentMcpTest =
-  | { ok: true; tools: { name: string; description: string }[] }
+  | { ok: true; tools: { name: string; description: string }[]; signin?: boolean }
   | { ok: false; error: string; signin?: boolean };
 
 /** What the OAuth callback page posts to the window that opened it (exuvia/routes_agent_mcp.py). */
@@ -1828,11 +1828,13 @@ export interface Group {
 /** `GET <project>/api/access`: what this page may do in its project. */
 export interface Access {
   role: Role | "app_reader" | null;
-  /** App-scoped reader metadata when role === "app_reader" (#739). */
+  /** App-scoped reader metadata when role === "app_reader" (#739, #778). */
   app_access?: {
     views: string[];
     approved_outputs: Record<string, string[]>;
     approved_docs: Record<string, string[]>;
+    has_policy?: Record<string, boolean>;
+    grant_roles?: Record<string, string[]>;
   };
   /** The hub shares projects (else everyone who gets in can do everything). */
   sharing: boolean;
@@ -1936,10 +1938,26 @@ export interface AppAccessGrant {
   view: string;
   principal_kind: "user" | "group";
   principal_id: string;
+  role: string | null;
   label: string;
   email: string | null;
   created_at: number;
   created_by: string | null;
+}
+
+export interface AppBroaderAccess {
+  has_broader_access: boolean;
+  general: GeneralAccess;
+  active_links: number;
+  group: { id: string; name: string } | null;
+  project_members: {
+    principal: string;
+    name: string;
+    email: string | null;
+    role: Role;
+    also_app_reader: boolean;
+  }[];
+  warnings: string[];
 }
 
 export interface AppAccessSummary {
@@ -1957,12 +1975,29 @@ export interface AppAccessSummary {
   browser_payload: {
     node: string;
     approved: boolean;
+    private_policy_node?: boolean;
     kind: string | null;
     rows: number | null;
     columns: string[];
     finished_at: number | null;
   }[];
   grants: AppAccessGrant[];
+  policy: Record<string, unknown> | null;
+  policy_version: number;
+  policy_updated_at: number | null;
+  policy_updated_by: string | null;
+  policy_private_nodes: string[];
+  policy_roles: string[];
+  available_nodes: {
+    node: string;
+    approved: boolean;
+    private_policy_node?: boolean;
+    kind: string | null;
+    rows: number | null;
+    columns: string[];
+    finished_at: number | null;
+  }[];
+  broader_access: AppBroaderAccess | null;
 }
 
 /** The page's own project's access (not on `exuvia serve`, whose answer is always full access). */
@@ -2000,13 +2035,23 @@ export const sharingApi = {
     json<AppAccessSummary>(sendTo("GET", `/api/projects/${encodeURIComponent(p)}/apps/${encodeURIComponent(view)}/access`)),
   approveAppOutputs: (p: string, view: string, b: { reads: string[]; docs?: string[] }) =>
     json<AppAccessSummary>(sendTo("PUT", `/api/projects/${encodeURIComponent(p)}/apps/${encodeURIComponent(view)}/access/outputs`, b)),
+  setAppPolicy: (p: string, view: string, policy: Record<string, unknown>) =>
+    json<AppAccessSummary>(sendTo("PUT", `/api/projects/${encodeURIComponent(p)}/apps/${encodeURIComponent(view)}/access/policy`, policy)),
+  deleteAppPolicy: (p: string, view: string) =>
+    json<AppAccessSummary>(sendTo("DELETE", `/api/projects/${encodeURIComponent(p)}/apps/${encodeURIComponent(view)}/access/policy`)),
   grantAppAccess: (
     p: string,
     view: string,
-    b: { kind: "user" | "group"; user?: string; email?: string; group?: string; reads?: string[]; docs?: string[] },
+    b: { kind: "user" | "group"; user?: string; email?: string; group?: string; role?: string | null; reads?: string[]; docs?: string[] },
   ) =>
     json<AppAccessSummary & { grant: AppAccessGrant }>(
       sendTo("POST", `/api/projects/${encodeURIComponent(p)}/apps/${encodeURIComponent(view)}/access/grants`, b),
+    ),
+  updateAppGrantRole: (p: string, view: string, grantId: string, role: string | null) =>
+    json<AppAccessSummary & { grant: AppAccessGrant }>(
+      sendTo("PATCH", `/api/projects/${encodeURIComponent(p)}/apps/${encodeURIComponent(view)}/access/grants/${encodeURIComponent(grantId)}`, {
+        role,
+      }),
     ),
   revokeAppAccess: (p: string, view: string, grantId: string) =>
     json<AppAccessSummary>(

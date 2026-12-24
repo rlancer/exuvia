@@ -281,6 +281,57 @@ def view_routes(
             raise HTTPException(403, f"you do not have app access to view {name}")
         return entry
 
+    def _resolve_view_policy(
+        request: Request,
+        name: str,
+        ctx: Ctx,
+        params: dict[str, Any],
+    ) -> tuple[dict[str, Any] | None, Any]:
+        """Return ``(app_scope_entry, ResolvedPolicy | None)``.
+
+        - App-scoped readers with a policy attached to ``(project, name)`` get a
+          server-evaluated ``ResolvedPolicy`` derived strictly from ``auth.current()``.
+        - Anonymous share links (``method == "link"``) and unauthenticated
+          requests are refused (403) whenever a data policy is attached to ``name``.
+        - Signed-in project members (owner/editor/viewer) keep their project role
+          and get ``(None, None)``.
+        - Views without a data policy preserve existing behavior untouched.
+        """
+        from .app_policy import PolicyDeniedError, evaluate_policy
+
+        entry = _app_scope_for_view(request, name)
+        pid = ctx.ws.project_id or ctx.ws.project.root.name
+        if entry is None:
+            hub = getattr(request.app.state, "hub", None)
+            app_access = getattr(hub, "app_access", None)
+            if app_access is not None and app_access.get_policy(pid, name) is not None:
+                ident = auth.current()
+                if ident is None or ident.method == "link" or not ident.uid:
+                    raise HTTPException(
+                        403,
+                        "anonymous links cannot access data protected by an app data policy; "
+                        "sign in with an authorized account",
+                    )
+            return None, None
+        policy_rec = entry.get("policy")
+        if policy_rec is None:
+            return entry, None
+        try:
+            rp = evaluate_policy(
+                ctx.ws,
+                pid,
+                name,
+                policy_rec,
+                entry["approved_reads"],
+                entry["approved_docs"],
+                auth.current(),
+                entry.get("grant_roles") or frozenset(),
+                params,
+            )
+        except PolicyDeniedError as e:
+            raise HTTPException(403, str(e)) from e
+        return entry, rp
+
     @r.get("/views/{name}/bundle", response_model=None)
     async def view_bundle(
         name: str,
@@ -322,7 +373,8 @@ def view_routes(
         (and approved for app-scoped readers when opening with app-only access)."""
         from .project import doc_name, doc_path
 
-        entry = _app_scope_for_view(request, name)
+        resolved = resolve_params(ctx.ws, None)
+        entry, rp = _resolve_view_policy(request, name, ctx, resolved)
         v = ctx.ws.graph.views.get(name)
         if v is None:
             raise HTTPException(404, f"no view {name}")
@@ -336,6 +388,10 @@ def view_routes(
         if entry is not None and short not in entry["approved_docs"]:
             raise HTTPException(
                 403, f"document {short} of view {name} is not approved for app-scoped readers; ask the project owner to approve it"
+            )
+        if rp is not None and not rp.allows_doc(short):
+            raise HTTPException(
+                403, f"document {short} of view {name} is not accessible under this app's data policy"
             )
         try:
             return ctx.ws.read_doc(rel)
@@ -360,11 +416,14 @@ def view_routes(
         Answers with an ``ETag`` over the node's content-addressed output (and
         ``304 Not Modified`` on ``If-None-Match``), coalesces concurrent reads
         in memory, and marks the response immutable when ``v`` matches the
-        current ``artifact_id``."""
-        from .geojson import MEDIA_TYPE as GEOJSON_MEDIA_TYPE, GeoJSONError, GeoJSONStream, wants_geojson
+        current ``artifact_id`` (or ``private, no-cache`` when governed by a
+        per-reader data policy)."""
+        from .app_policy import PolicyDeniedError, policy_preview_arrow, policy_preview_json
+        from .geojson import MEDIA_TYPE as GEOJSON_MEDIA_TYPE, GeoJSONError, GeoJSONStream, is_geojson_object, wants_geojson
         from .http_util import geojson_response
 
-        entry = _app_scope_for_view(request, name)
+        resolved = resolve_params(ctx.ws, query_params(params))
+        entry, rp = _resolve_view_policy(request, name, ctx, resolved)
         try:
             ctx.ws.view_node(name, node)
         except KeyError as e:
@@ -377,7 +436,6 @@ def view_routes(
                 f"output {node} of view {name} is not approved for app-scoped readers; "
                 "the project owner must approve new inputs before exposing them",
             )
-        resolved = resolve_params(ctx.ws, query_params(params))
         rng = partition_range(partitions)
         need_partitioned(ctx.ws, node, rng, None)
         ls = ctx.ws._output_run(node, resolved, None)
@@ -385,13 +443,80 @@ def view_routes(
         part_ok = True
         if ls and part is not None:
             part_ok = ls.get("kind") == "multi" and any(p["name"] == part for p in output_parts(ls.get("schema")))
+        accept = request.headers.get("accept")
+        fmt = "arrow" if wants_arrow(accept) else "geojson" if wants_geojson(accept) else "json"
+
+        if rp is not None:
+            # Verify access before checking cache or reading any output.
+            if part is None and ls and ls.get("kind") == "multi":
+                if node not in rp.allowed_nodes():
+                    raise HTTPException(403, f"output {node} of view {name} is not accessible under this app's data policy")
+            elif rp.rule_for(node, part) is None:
+                raise HTTPException(
+                    403,
+                    f"output {f'{node}.{part}' if part else node} of view {name} is not accessible under this app's data policy",
+                )
+            rows_limit = json_limit(limit, 200) if fmt == "json" else limit
+            tag = weak_etag(
+                "view_data_policy", name, node, ls.get("id") if ls else None, aid,
+                ls.get("version") if ls else None, part, rng, rows_limit, offset, fmt, rp.fingerprint,
+            )
+            headers = {"ETag": tag, "Cache-Control": "private, no-cache", "Vary": "Accept, Cookie, Authorization"}
+            if etag_matches(request.headers.get("if-none-match"), tag):
+                return Response(status_code=304, headers=headers)
+            key = (
+                id(ctx.ws), "view_data_policy", name, node, ls.get("id") if ls else None, aid,
+                ls.get("version") if ls else None, part, rng, rows_limit, offset, fmt, rp.fingerprint,
+            )
+
+            def produce_policy() -> tuple[bytes | None, str, Any]:
+                try:
+                    if fmt == "arrow":
+                        stream = policy_preview_arrow(
+                            ctx.ws, rp, node, limit=limit, offset=offset, params=resolved, part=part, partitions=rng
+                        )
+                        if stream is not None:
+                            body, rest = read_stream_bounded(stream, get_cache().max_entry)
+                            if body is not None:
+                                return body, ARROW_STREAM, None
+                            return None, ARROW_STREAM, arrow_response(rest, headers)  # type: ignore[arg-type]
+                    elif fmt == "geojson":
+                        stream = policy_preview_arrow(
+                            ctx.ws, rp, node, limit=limit, offset=offset, params=resolved, part=part, partitions=rng
+                        )
+                        if stream is not None:
+                            gstream = GeoJSONStream(stream, geometry_col=None)
+                            body, rest = read_stream_bounded(gstream, get_cache().max_entry)
+                            if body is not None:
+                                return body, GEOJSON_MEDIA_TYPE, None
+                            return None, GEOJSON_MEDIA_TYPE, geojson_response(rest, headers)
+                    applied = json_limit(limit, 200)
+                    res = policy_preview_json(
+                        ctx.ws, rp, node, limit=applied, offset=offset, params=resolved, part=part,
+                        partitions=rng, raw=True,
+                    )
+                    if fmt == "geojson" and res.get("kind") == "json" and is_geojson_object(res.get("value")):
+                        resp = FastJSON(res["value"], media_type=GEOJSON_MEDIA_TYPE, headers=headers)
+                        return bytes(resp.body), GEOJSON_MEDIA_TYPE, resp
+                    out_payload = say_truncated(
+                        res, limit, applied, offset, f"GET {request.url.path}/export?format=parquet"
+                    )
+                    resp = FastJSON(out_payload, headers=headers)
+                    return bytes(resp.body), "application/json", resp
+                except PolicyDeniedError as e:
+                    raise HTTPException(403, str(e)) from e
+                except KeyError as e:
+                    raise HTTPException(404, str(e.args[0])) from e
+                except GeoJSONError as e:
+                    raise HTTPException(e.status, str(e)) from e
+
+            return _run_cached(get_cache(), key, headers, produce_policy)
+
         if not ls or not aid or not part_ok:
             return data(
                 request, node, limit=limit, offset=offset, params=params, run_id=None, part=part,
                 partitions=partitions, ctx=ctx,
             )
-        accept = request.headers.get("accept")
-        fmt = "arrow" if wants_arrow(accept) else "geojson" if wants_geojson(accept) else "json"
         tag = weak_etag("view_data", name, node, ls.get("id"), aid, ls.get("version"), part, rng, limit, offset, fmt)
         cc = PRIVATE_IMMUTABLE if v and v == aid else "private, no-cache"
         headers = {"ETag": tag, "Cache-Control": cc, "Vary": "Accept"}
@@ -450,10 +575,12 @@ def view_routes(
         request: Request,
         ctx: Ctx,
     ) -> Any:
+        from .app_policy import PolicyDeniedError, policy_query_arrow, policy_query_json
         from .geojson import MEDIA_TYPE as GEOJSON_MEDIA_TYPE, GeoJSONError, GeoJSONStream, wants_geojson
         from .http_util import geojson_response
 
-        entry = _app_scope_for_view(request, name)
+        resolved = resolve_params(ctx.ws, params)
+        entry, rp = _resolve_view_policy(request, name, ctx, resolved)
         try:
             reads = ctx.ws._view_reads(name)
         except KeyError as e:
@@ -462,7 +589,11 @@ def view_routes(
         if entry is not None:
             reads = [n for n in reads if n in entry["approved_reads"]]
             include_history = False
-        resolved = resolve_params(ctx.ws, params)
+        if rp is not None:
+            if not rp.outputs:
+                raise HTTPException(403, f"you do not have access to any outputs in view {name} under its data policy")
+            reads = [n for n in reads if n in rp.allowed_nodes()]
+            include_history = False
         accept = request.headers.get("accept")
         fmt = "arrow" if wants_arrow(accept) else "geojson" if wants_geojson(accept) else "json"
         rows = limit if fmt in ("arrow", "geojson") else json_limit(limit, 500)
@@ -471,9 +602,13 @@ def view_routes(
         def execute(headers: dict[str, str] | None) -> tuple[bytes | None, str, Any]:
             try:
                 if fmt == "arrow":
-                    stream = ctx.ws.view_query_arrow(
-                        name, sql, limit=limit, params=resolved,
-                        only_reads=reads, include_history=include_history,
+                    stream = (
+                        policy_query_arrow(ctx.ws, rp, sql, limit=limit, params=resolved)
+                        if rp is not None
+                        else ctx.ws.view_query_arrow(
+                            name, sql, limit=limit, params=resolved,
+                            only_reads=reads, include_history=include_history,
+                        )
                     )
                     if headers is None:
                         return None, ARROW_STREAM, arrow_response(stream)
@@ -482,9 +617,13 @@ def view_routes(
                         return body, ARROW_STREAM, None
                     return None, ARROW_STREAM, arrow_response(rest, headers)  # type: ignore[arg-type]
                 if fmt == "geojson":
-                    stream = ctx.ws.view_query_arrow(
-                        name, sql, limit=limit, params=resolved,
-                        only_reads=reads, include_history=include_history,
+                    stream = (
+                        policy_query_arrow(ctx.ws, rp, sql, limit=limit, params=resolved)
+                        if rp is not None
+                        else ctx.ws.view_query_arrow(
+                            name, sql, limit=limit, params=resolved,
+                            only_reads=reads, include_history=include_history,
+                        )
                     )
                     gstream = GeoJSONStream(stream, geometry_col=geometry)
                     if headers is None:
@@ -493,16 +632,29 @@ def view_routes(
                     if body is not None:
                         return body, GEOJSON_MEDIA_TYPE, None
                     return None, GEOJSON_MEDIA_TYPE, geojson_response(rest, headers)
-                out = say_truncated(
-                    ctx.ws.view_query(
+                raw_out = (
+                    policy_query_json(ctx.ws, rp, sql, limit=rows or 0, params=resolved)
+                    if rp is not None
+                    else ctx.ws.view_query(
                         name, sql, limit=rows or 0, params=resolved,
                         only_reads=reads, include_history=include_history,
-                    ),
+                    )
+                )
+                out = say_truncated(
+                    raw_out,
                     limit, rows or 0, 0,
                     f"POST /api/views/{name}/query/export",
                 )
-                resp = FastJSON(out, headers=headers or {"Cache-Control": "no-store", "Vary": "Accept"})
+                resp = FastJSON(
+                    out,
+                    headers=headers or {
+                        "Cache-Control": "no-store",
+                        "Vary": "Accept, Cookie, Authorization" if rp is not None else "Accept",
+                    },
+                )
                 return bytes(resp.body), "application/json", resp
+            except PolicyDeniedError as e:
+                raise HTTPException(403, str(e)) from e
             except KeyError as e:
                 raise HTTPException(404, f"no view {name}") from e
             except GeoJSONError as e:
@@ -513,19 +665,30 @@ def view_routes(
         if not cacheable:
             body, media_type, fallback = execute(None)
             return fallback if fallback is not None else Response(
-                body, media_type=media_type, headers={"Cache-Control": "no-store", "Vary": "Accept"},
+                body,
+                media_type=media_type,
+                headers={
+                    "Cache-Control": "no-store",
+                    "Vary": "Accept, Cookie, Authorization" if rp is not None else "Accept",
+                },
             )
         fp = outputs.outputs_fingerprint(ctx.ws, resolved, only=reads, include_history=include_history)
-        tag = weak_etag("view_query", name, fp, sql, rows, fmt, geometry, include_history, tuple(reads))
-        public_cache = os.environ.get("EXUVIA_PUBLIC_VIEW_CACHE", "").lower() in ("1", "true", "yes") and auth.current() is None
-        if v and v == fp:
-            cc = "public, max-age=31536000, immutable" if public_cache else PRIVATE_IMMUTABLE
+        policy_fp = rp.fingerprint if rp is not None else None
+        tag = weak_etag("view_query", name, fp, sql, rows, fmt, geometry, include_history, tuple(reads), policy_fp)
+        if rp is not None:
+            cc = "private, no-cache"
+            vary = "Accept, Cookie, Authorization"
         else:
-            cc = "public, no-cache" if public_cache else "private, no-cache"
-        headers = {"ETag": tag, "Cache-Control": cc, "Vary": "Accept"}
+            public_cache = os.environ.get("EXUVIA_PUBLIC_VIEW_CACHE", "").lower() in ("1", "true", "yes") and auth.current() is None
+            if v and v == fp:
+                cc = "public, max-age=31536000, immutable" if public_cache else PRIVATE_IMMUTABLE
+            else:
+                cc = "public, no-cache" if public_cache else "private, no-cache"
+            vary = "Accept"
+        headers = {"ETag": tag, "Cache-Control": cc, "Vary": vary}
         if etag_matches(request.headers.get("if-none-match"), tag):
             return Response(status_code=304, headers=headers)
-        key = (id(ctx.ws), "view_query", name, fp, sql, rows, fmt, geometry, include_history, tuple(reads))
+        key = (id(ctx.ws), "view_query", name, fp, sql, rows, fmt, geometry, include_history, tuple(reads), policy_fp)
         return _run_cached(get_cache(), key, headers, lambda: execute(headers))
 
     @r.post("/views/{name}/query", response_model=None)
@@ -560,8 +723,8 @@ def view_routes(
         the stored outputs; the runs' events replace them as they land.
         Anyone who can open the view may call it: a live node's author
         asked for it to run when the view is looked at."""
-        _app_scope_for_view(request, name)
         params = resolve_params(ctx.ws, body.params)
+        _resolve_view_policy(request, name, ctx, params)
         try:
             res = ctx.ws.refresh_view(name, params)
         except KeyError as e:
@@ -585,7 +748,14 @@ def view_routes(
         ctx: Ctx = Depends(get_ctx),
     ) -> Any:
         """``GET /nodes/{node}/export`` for a view: 403 unless the view reads ``node``."""
-        entry = _app_scope_for_view(request, name)
+        from .app_policy import PolicyDeniedError, policy_preview_arrow, policy_preview_json
+        from .exports import file_response, file_stem, json_response, slug
+        from .geojson import MEDIA_TYPE as GEOJSON_MEDIA_TYPE, is_geojson_object
+        from .http_util import ARTIFACT_MEDIA_TYPES
+        from .routes_data import _stream_meta
+
+        resolved = resolve_params(ctx.ws, query_params(params))
+        entry, rp = _resolve_view_policy(request, name, ctx, resolved)
         try:
             ctx.ws.view_node(name, node)
         except KeyError as e:
@@ -598,15 +768,62 @@ def view_routes(
                 f"output {node} of view {name} is not approved for app-scoped readers; "
                 "the project owner must approve new inputs before exposing them",
             )
-        resolved = resolve_params(ctx.ws, query_params(params))
+        rng = partition_range(partitions)
+        if rp is not None:
+            fmt = _export_format(format, allow_zip=True)
+            need_partitioned(ctx.ws, node, rng, None)
+            if fmt == "zip":
+                ls = ctx.ws._output_run(node, resolved, None)
+                if not ls or ls.get("kind") != "multi" or not rp.allows_zip_multi(node, output_parts(ls.get("schema"))):
+                    raise HTTPException(
+                        403,
+                        "zip export is not supported for policy-restricted outputs; export an authorized table part instead",
+                    )
+                found = ctx.ws.artifact_file(node, ls["artifact_id"]) if ls.get("artifact_id") else None
+                if found is None:
+                    raise HTTPException(404, f"{node} has no output yet for these parameters")
+                stem = filename or file_stem(node, part, ls.get("params"))
+                return file_response(found[0], ARTIFACT_MEDIA_TYPES["multi"], f"{slug(stem)}.zip")
+            try:
+                stream = policy_preview_arrow(ctx.ws, rp, node, params=resolved, part=part, partitions=rng)
+            except PolicyDeniedError as e:
+                raise HTTPException(403, str(e)) from e
+            if stream is not None:
+                return _table_export(
+                    stream, fmt, filename or file_stem(node, part, _stream_meta(stream).get("run_params")),
+                    geometry=geometry,
+                )
+            try:
+                out = policy_preview_json(ctx.ws, rp, node, limit=0, params=resolved, part=part, partitions=rng)
+            except PolicyDeniedError as e:
+                raise HTTPException(403, str(e)) from e
+            except KeyError as e:
+                raise HTTPException(404, str(e.args[0])) from e
+            kind = out.get("kind")
+            stem = filename or file_stem(node, part, out.get("run_params"))
+            if kind == "json":
+                val = out.get("value")
+                if fmt == "geojson" and is_geojson_object(val):
+                    return json_response(val, stem, media_type=GEOJSON_MEDIA_TYPE, ext="geojson")
+                if fmt != "json":
+                    raise HTTPException(400, f"{node}'s output is JSON, not a table: download it as json")
+                return json_response(val, stem)
+            if kind == "multi":
+                names = ", ".join(p["name"] for p in out.get("parts") or [])
+                raise HTTPException(400, f"{node} has several outputs ({names}): pick an authorized one with part")
+            raise HTTPException(404, f"{node} has no output yet for these parameters")
+
         return _export_output(
-            ctx.ws, node, format, resolved, None, part, filename, partition_range(partitions), geometry=geometry
+            ctx.ws, node, format, resolved, None, part, filename, rng, geometry=geometry
         )
 
     @r.post("/views/{name}/query/export", response_model=None)
     def view_query_export(name: str, body: QueryExport, request: Request, ctx: Ctx = Depends(get_ctx)) -> Any:
         """``POST /query/export`` for a view: the SQL sees only the view's ``reads``."""
-        entry = _app_scope_for_view(request, name)
+        from .app_policy import PolicyDeniedError, policy_query_arrow
+
+        resolved = resolve_params(ctx.ws, body.params)
+        entry, rp = _resolve_view_policy(request, name, ctx, resolved)
         fmt = _export_format(body.format)
         try:
             reads = ctx.ws._view_reads(name)
@@ -616,10 +833,18 @@ def view_routes(
         if entry is not None:
             reads = [n for n in reads if n in entry["approved_reads"]]
             include_history = False
+        if rp is not None and not rp.outputs:
+            raise HTTPException(403, f"you do not have access to any outputs in view {name} under its data policy")
         try:
-            stream = ctx.ws.view_query_arrow(
-                name, body.sql, params=body.params, only_reads=reads, include_history=include_history
+            stream = (
+                policy_query_arrow(ctx.ws, rp, body.sql, params=resolved)
+                if rp is not None
+                else ctx.ws.view_query_arrow(
+                    name, body.sql, params=resolved, only_reads=reads, include_history=include_history
+                )
             )
+        except PolicyDeniedError as e:
+            raise HTTPException(403, str(e)) from e
         except KeyError as e:
             raise HTTPException(404, f"no view {name}") from e
         except Exception as e:
@@ -639,7 +864,8 @@ def view_routes(
         current output the view is permitted to read."""
         from .external_links import check_external_link
 
-        entry = _app_scope_for_view(request, name)
+        resolved = resolve_params(ctx.ws, body.params)
+        entry, rp = _resolve_view_policy(request, name, ctx, resolved)
         v = ctx.ws.graph.views.get(name)
         if v is None:
             raise HTTPException(404, f"no view {name}")
@@ -655,8 +881,9 @@ def view_routes(
             body.url,
             node=body.node,
             column=body.column,
-            params=body.params,
+            params=resolved,
             approved_reads=approved,
+            resolved_policy=rp,
         )
         if not res["allowed"]:
             status = 400 if res["host"] is None else 403
@@ -672,10 +899,16 @@ def view_routes(
             resolve_authorized_file,
         )
 
-        entry = _app_scope_for_view(request, view_name)
+        # Resolve policy using the source file's run parameters when available.
+        sf_rec = ctx.ws.store.source_file(file_id)
+        sf_run = ctx.ws.store.run(sf_rec["run_id"]) if sf_rec else None
+        sf_params = resolve_params(ctx.ws, (sf_run.get("params") or {}) if sf_run else None)
+        entry, rp = _resolve_view_policy(request, view_name, ctx, sf_params)
         approved = entry["approved_reads"] if entry is not None else None
         try:
-            return resolve_authorized_file(ctx.ws, file_id, view=view_name, approved_reads=approved)
+            return resolve_authorized_file(
+                ctx.ws, file_id, view=view_name, approved_reads=approved, resolved_policy=rp
+            )
         except SourceFileExpiredError as e:
             raise HTTPException(410, str(e)) from e
         except SourceFileForbiddenError as e:
@@ -825,6 +1058,9 @@ def timeline_routes(r: APIRouter, get_ctx: Callable[..., Any], data: Callable[..
     def timeline_query(post_id: str, body: QueryReq, request: Request, ctx: Ctx = Depends(get_ctx)) -> Any:
         """``POST /views/{name}/query`` for a post's view: the nodes it
         reads at the runs it pinned, and their ``__runs`` up to the post."""
+        from .routes_data import _deny_link_if_policy_protected
+
+        _deny_link_if_policy_protected(request, ctx, None)
         _post_call(timeline.pinned_runs, ctx.ws, post_id)
         try:
             if wants_arrow(request.headers.get("accept")):

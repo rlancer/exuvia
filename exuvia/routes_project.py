@@ -194,10 +194,12 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
 
     @r.get("/project", response_model=None)
     def project(request: Request, params: str | None = None, app: str | None = None, ctx: Ctx = Depends(get_ctx)) -> Any:
+        from .app_policy import PolicyDeniedError, evaluate_policy
         from .routes_apps import APP_SCOPE
 
         resolved = resolve_params(ctx.ws, query_params(params))
         app_scope = getattr(request.state, "app_reader_scope", None)
+        pid = ctx.ws.project_id or ctx.ws.project.root.name
         if app_scope is not None:
             host_app = request.scope.get(APP_SCOPE)
             target = app or (host_app.get("view") if isinstance(host_app, dict) else None)
@@ -207,13 +209,58 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
                 info = dict(ctx.ws.view_info(target, resolved))
             except KeyError as e:
                 raise HTTPException(404, f"no view {target}") from e
-            allowed_reads = app_scope[target]["approved_reads"]
-            allowed_docs = app_scope[target]["approved_docs"]
-            info["reads"] = [n for n in info.get("reads", []) if n in allowed_reads]
-            info["outputs"] = [o for o in (info.get("outputs") or []) if o.get("node") in allowed_reads]
-            info["docs"] = [d for d in info.get("docs", []) if d in allowed_docs]
-            info["actions"] = [a for a in info.get("actions", []) if a in ("copyLink", "openExternal")]
-            info["live"] = [n for n in info.get("live", []) if n in allowed_reads]
+            entry = app_scope[target]
+            allowed_reads = entry["approved_reads"]
+            allowed_docs = entry["approved_docs"]
+            policy_rec = entry.get("policy")
+            if policy_rec is not None:
+                try:
+                    rp = evaluate_policy(
+                        ctx.ws,
+                        pid,
+                        target,
+                        policy_rec,
+                        allowed_reads,
+                        allowed_docs,
+                        auth.current(),
+                        entry.get("grant_roles") or frozenset(),
+                        resolved,
+                    )
+                except PolicyDeniedError as e:
+                    raise HTTPException(403, str(e)) from e
+                eff_nodes = rp.allowed_nodes()
+                info["reads"] = [n for n in info.get("reads", []) if n in eff_nodes]
+                filtered_outputs = []
+                for raw_o in info.get("outputs") or []:
+                    onode = raw_o.get("node")
+                    if onode not in eff_nodes:
+                        continue
+                    o = dict(raw_o)
+                    o["artifact_id"] = rp.output_artifact_token(o.get("artifact_id"))
+                    if o.get("kind") == "multi" and isinstance(o.get("parts"), list):
+                        parts_out = []
+                        for p in o["parts"]:
+                            pr = rp.rule_for(onode, p.get("name"))
+                            if pr is None:
+                                continue
+                            pe = dict(p)
+                            if not pr.is_unrestricted_all:
+                                pe["rows"] = None
+                            parts_out.append(pe)
+                        o["parts"] = parts_out
+                    filtered_outputs.append(o)
+                info["outputs"] = filtered_outputs
+                info["docs"] = [d for d in info.get("docs", []) if rp.allows_doc(d)]
+                info["actions"] = [a for a in info.get("actions", []) if a in ("copyLink", "openExternal")]
+                info["live"] = [n for n in info.get("live", []) if n in eff_nodes]
+                info["policy_roles"] = list(rp.roles)
+                info["policy_version"] = rp.policy_version
+            else:
+                info["reads"] = [n for n in info.get("reads", []) if n in allowed_reads]
+                info["outputs"] = [o for o in (info.get("outputs") or []) if o.get("node") in allowed_reads]
+                info["docs"] = [d for d in info.get("docs", []) if d in allowed_docs]
+                info["actions"] = [a for a in info.get("actions", []) if a in ("copyLink", "openExternal")]
+                info["live"] = [n for n in info.get("live", []) if n in allowed_reads]
             info.pop("browser", None)
             body: dict[str, Any] = {
                 "id": ctx.ws.project.root.name,
@@ -226,6 +273,19 @@ def project_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
                 "app_scoped": True,
             }
         else:
+            ident = auth.current()
+            if ident is not None and ident.method == "link":
+                hub = getattr(request.app.state, "hub", None)
+                app_access = getattr(hub, "app_access", None)
+                if app_access is not None:
+                    host_app = request.scope.get(APP_SCOPE)
+                    target = app or (host_app.get("view") if isinstance(host_app, dict) else None)
+                    if target and app_access.get_policy(pid, target) is not None:
+                        raise HTTPException(
+                            403,
+                            "anonymous links cannot access an app protected by a data policy; "
+                            "sign in with an authorized account",
+                        )
             snap = ctx.ws.shared_snapshot(resolved)
             body = _with_project_instance(ctx.ws, snap)
         resp = FastJSON(body)

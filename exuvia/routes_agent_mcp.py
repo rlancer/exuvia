@@ -14,13 +14,24 @@ from typing import Any, Callable
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
 from . import auth
-from .agent_mcp import CALLBACK_PATH, McpServers, finish_sign_in, open_mcp_servers, private_allowed, probe, sign_in
+from .agent_mcp import (
+    CALLBACK_PATH,
+    CLIENT_METADATA_PATH,
+    McpServers,
+    client_metadata_document,
+    finish_sign_in,
+    open_mcp_servers,
+    private_allowed,
+    probe,
+    sign_in,
+)
 from .agent_mcp import enabled as agent_mcp_enabled
 from .routes_auth import _auth_method, _operator_or_admin
+from .routes_integrations import _request_origin
 from .users import UserStore
 
 
@@ -169,7 +180,7 @@ def _agent_mcp_routes(app: FastAPI, store: McpServers, is_admin: Callable[[], bo
         server = await asyncio.to_thread(store.get, who, name)
         if server is None:
             raise HTTPException(404, f"no MCP server {name}")
-        origin = (body.origin if body and body.origin else str(request.base_url)).rstrip("/")
+        origin = (body.origin if body and body.origin else _request_origin(request)).rstrip("/")
         parts = urlsplit(origin)
         if parts.scheme not in ("http", "https") or not parts.netloc or parts.path or parts.query:
             raise HTTPException(400, "origin must be the page's origin, such as https://exuvia.example.com")
@@ -184,6 +195,16 @@ def _agent_mcp_routes(app: FastAPI, store: McpServers, is_admin: Callable[[], bo
             raise HTTPException(404, f"no MCP server {name}")
         store.set_oauth(who, name, None)
         return {"ok": True}
+
+    @app.get(CLIENT_METADATA_PATH, include_in_schema=False)
+    def mcp_oauth_client_metadata(request: Request) -> JSONResponse:
+        """Public OAuth Client ID Metadata Document (CIMD) for agent MCP sign-in."""
+        if not agent_mcp_enabled():
+            raise HTTPException(404, "MCP servers for the agent are off on this server (EXUVIA_AGENT_MCP=off)")
+        return JSONResponse(
+            client_metadata_document(_request_origin(request)),
+            headers={"Cache-Control": "public, max-age=3600"},
+        )
 
     @app.get(CALLBACK_PATH)
     async def mcp_oauth_callback(

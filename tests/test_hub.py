@@ -741,7 +741,14 @@ def test_every_hub_store_round_trips_through_one_hub_db(tmp_path):
     here["apps"].put("sales", "board", "vol_board", by=ann.id)
     here["publishers"].create_token("sales", "desk-feed", ["raw_prices"], created_by="ann", created_by_user=ann.id)
     here["app_access"].set_approved_outputs("sales", "board", ["summary"], ["notes"], approved_by="ann", approved_by_user=ann.id)
-    here["app_access"].grant("sales", "board", "user", bob.id, created_by="ann", created_by_user=ann.id)
+    here["app_access"].set_policy(
+        "sales",
+        "board",
+        {"identity": "uid", "default_role": None, "role_source": None, "roles": {"manager": {"outputs": {"summary": {"mode": "all"}}, "docs": ["notes"]}}},
+        updated_by="ann",
+        updated_by_user=ann.id,
+    )
+    here["app_access"].grant("sales", "board", "user", bob.id, role="manager", created_by="ann", created_by_user=ann.id)
     here["resources"].create("TOKEN", "secret", "sealed", ann.id)
     here["resources"].access(here["resources"].catalog()[0]["id"], "sales", "granted", ann.id)
     kr = envvars.Keyring(tmp_path / "kr")

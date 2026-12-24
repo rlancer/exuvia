@@ -301,18 +301,24 @@ fails to connect is left out of that turn, and the agent tells you why.
   export leaves them out.
 - **OAuth sign-in.** A server that signs you in with OAuth (MCP's
   authorization spec) needs no header: add it with its URL alone, and when
-  **Test** finds it asking for a sign-in, **Sign in** opens its sign-in page
-  in a popup. exuvia registers itself with the server's authorization server
-  (dynamic client registration), the page sends you back to
-  `/api/me/mcp/oauth/callback` on this exuvia server, and the tokens are kept
-  beside your headers, as secret as they are. Each message sends the access
-  token and refreshes it when it runs out; when that no longer works the
-  agent says to sign in again. **Sign out** forgets the tokens, and so does
-  changing the server's URL. The API: `POST /api/me/mcp/{name}/oauth` with
-  `{"origin": "<this page's origin>"}` answers `{url}` to open, `DELETE`
-  signs out. A sign-in in progress lives in the exuvia process that started
-  it, so behind several replicas the callback must reach the same one
-  (sticky sessions).
+  **Test** finds it asking for or offering a sign-in (including optional-auth
+  servers such as Kalshi whose public tools work without auth while account
+  tools use OAuth), **Sign in** opens its sign-in page in a popup. On HTTPS
+  servers, exuvia publishes its OAuth Client ID Metadata Document (CIMD) at
+  `/api/me/mcp/oauth/client-metadata.json` (public, no login required) and
+  uses it automatically when the authorization server advertises CIMD,
+  falling back to dynamic client registration otherwise. The page sends you
+  back to `/api/me/mcp/oauth/callback` on this exuvia server, and the tokens
+  are kept beside your headers, as secret as they are. Each message sends the
+  access token and refreshes it when it runs out; when that no longer works
+  the agent says to sign in again. **Sign out** forgets the tokens, and so
+  does changing the server's URL. The API: `POST /api/me/mcp/{name}/oauth`
+  with `{"origin": "<this page's origin>"}` answers `{url}` to open,
+  `DELETE` signs out. A sign-in in progress lives in the exuvia process that
+  started it, so behind several replicas the callback must reach the same one
+  (sticky sessions). Behind an external sign-in proxy (such as
+  `oauth2-proxy`), allow `/api/me/mcp/oauth/client-metadata.json` through so
+  CIMD authorization servers can fetch it.
 - **Where a server may point.** Any public address. On a server that needs
   a sign-in or a token, addresses on the machine itself, the private network
   or a cloud's metadata service are refused unless

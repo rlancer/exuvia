@@ -781,8 +781,37 @@ owner can grant **app-only reader access** from **Share → App-only readers**
   code, node lists, secrets, or `<node>__runs` history tables, and cannot
   trigger runs or project sharing.
 - **User and group grants.** Grants can target individual hub users or
-  groups (subject to the same broadening checks as project shares) and are
-  revoked immediately when removed or when a group is deleted.
+  groups (subject to the same broadening checks as project shares), may carry
+  an app role (such as `employee`, `manager`, `org_analyst`, or `app_admin`),
+  and are revoked immediately when removed or when a group is deleted.
+- **Per-reader data policies.** Owners can attach a server-enforced JSON data
+  policy (`PUT /api/projects/{project}/apps/{view}/access/policy`) to enforce
+  row-level filtering, column restrictions, safe-grain aggregation, and
+  per-output / per-document access across all audiences on one shared dataset:
+  - **Server-derived identity.** Identity (`uid`, `email`, or `user`) comes
+    strictly from the authenticated session. Anonymous share links, missing
+    identity mappings, and failed policy evaluation fail closed (403) and
+    grant no protected data.
+  - **Private entitlement and role tables.** A policy can look up reader roles
+    (`role_source`) and allowed row keys (`entitlement`) from private DAG
+    nodes. Those tables cannot be approved in `approved_reads` and are never
+    exposed to reader SQL, direct reads, or downloads.
+  - **Enforced before SQL, pagination, and exports.** Policy-filtered,
+    column-restricted, and aggregated outputs are materialized before locking
+    DuckDB (`allowed_paths` never exposes protected or entitlement Parquet
+    files). Direct reads, counts, filter choices, SQL, Arrow/GeoJSON streams,
+    exports, external link verification, and source files all enforce the same
+    policy.
+  - **Policy-aware caching.** Responses use `private, no-cache` and include
+    the effective reader permissions, policy version, and entitlement output
+    stamps in `ETag` validators, server caches, and view output tokens, so
+    entitlement changes take effect immediately even when the data table is
+    unchanged.
+  - **Broader project roles.** Separate project roles (`viewer`, `editor`,
+    `owner`), non-private general access, group membership, and active share
+    links grant broader project access than the app; the Share dialog and
+    `GET /api/projects/{project}/apps/{view}/access` highlight these clearly
+    to the owner.
 
 ## Scoped data publishers and external citation policy
 

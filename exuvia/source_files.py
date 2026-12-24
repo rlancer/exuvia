@@ -204,6 +204,7 @@ def resolve_authorized_file(
     *,
     view: str | None = None,
     approved_reads: frozenset[str] | None = None,
+    resolved_policy: Any = None,
 ) -> tuple[dict[str, Any], Path]:
     """Resolve ``file_id`` strictly to its recorded version and verify access.
 
@@ -211,8 +212,8 @@ def resolve_authorized_file(
     - ``SourceFileNotFoundError`` (404) if the version or its stored bytes are missing.
     - ``SourceFileExpiredError`` (410) if the file or its owning run was expired.
     - ``SourceFileForbiddenError`` (403) if ``view`` does not read ``node``, or
-      (for app-scoped readers) ``node`` is not approved or the file is not from
-      the current output run of ``node``.
+      (for app-scoped readers) ``node`` is not approved, the file is not from
+      the current output run of ``node``, or the app data policy denies it.
     """
     rec = ws.store.source_file(file_id)
     if rec is None:
@@ -241,6 +242,24 @@ def resolve_authorized_file(
                 raise SourceFileForbiddenError(
                     f"source file version {file_id!r} is not part of the current approved output of {node}"
                 )
+        if resolved_policy is not None:
+            from .app_policy import policy_output_contains_value
+
+            rule = resolved_policy.rule_for(node)
+            if rule is None:
+                raise SourceFileForbiddenError(
+                    f"source files from node {node} are not accessible under this app's data policy"
+                )
+            if rule.mode == "aggregate":
+                raise SourceFileForbiddenError(
+                    f"source files from node {node} are not available for aggregate-only access"
+                )
+            if not rule.is_unrestricted_all:
+                run_params = (run.get("params") or {}) if run is not None else {}
+                if not policy_output_contains_value(ws, resolved_policy, node, file_id, params=run_params):
+                    raise SourceFileForbiddenError(
+                        f"source file version {file_id!r} is not referenced in your authorized rows of {node}"
+                    )
 
     local_str = ws._local_file(rec["rel_path"])
     local = Path(local_str) if local_str else None
