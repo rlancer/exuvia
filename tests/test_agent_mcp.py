@@ -523,3 +523,69 @@ def test_presets_api_on_a_hub(tmp_path, monkeypatch):
     with TestClient(create_hub_app(tmp_path / "hub")) as client:
         assert client.get("/api/mcp/presets", headers=ALICE).status_code == 404
         assert "agent_mcp" not in client.get("/api/projects", headers=ALICE).json()
+
+
+def test_bundled_mcp_catalog_and_one_click_offer(tmp_path, monkeypatch):
+    from exuvia.agent_mcp import discover_catalog
+
+    catalog = discover_catalog()
+    by_name = {item["name"]: item for item in catalog}
+    assert "kalshi" in by_name
+    kalshi = by_name["kalshi"]
+    assert kalshi["title"] == "Kalshi"
+    assert kalshi["url"] == "https://api.elections.kalshi.com/mcp"
+    assert kalshi["headers"] == []
+    assert kalshi["oauth"] == "cimd"
+    assert kalshi["source"] == "bundled"
+    assert kalshi["description"]
+
+    monkeypatch.setenv("EXUVIA_AUTH", "headers")
+    monkeypatch.setenv("EXUVIA_ADMINS", "alice")
+    with TestClient(create_hub_app(tmp_path / "hub")) as client:
+        client.get("/api/me", headers=BOB)
+        res = client.get("/api/mcp/presets", headers=ALICE).json()
+        assert res["can_edit"] is True
+        assert any(c["name"] == "kalshi" and c["url"] == kalshi["url"] for c in res["catalog"])
+
+        # Admin turns on Kalshi from the catalog in one PUT; Bob connects it with no headers.
+        r = client.put(
+            f"/api/mcp/presets/{kalshi['name']}",
+            headers=ALICE,
+            json={"url": kalshi["url"], "description": kalshi["description"], "headers": kalshi["headers"]},
+        )
+        assert r.status_code == 200 and r.json()["name"] == "kalshi"
+        c = client.post("/api/me/mcp/presets/kalshi/connect", headers=BOB, json={})
+        assert c.status_code == 200 and c.json()["url"] == kalshi["url"] and c.json()["headers"] == []
+
+
+def test_mcp_catalog_discovers_entry_points_and_skips_broken_ones(monkeypatch):
+    import importlib.metadata
+
+    from exuvia.agent_mcp import MCP_PLUGIN_ENTRY_POINT_GROUP, discover_catalog
+
+    class _EP:
+        def __init__(self, name, loader, dist_name="acme-mcp"):
+            self.name = name
+            self._loader = loader
+            self.dist = type("D", (), {"name": dist_name})()
+
+        def load(self):
+            return self._loader
+
+    def fake_eps(*, group=None):
+        if group != MCP_PLUGIN_ENTRY_POINT_GROUP:
+            return ()
+        return (
+            _EP("good", lambda: {"name": "acme", "title": "Acme MCP", "url": "https://mcp.acme.example/mcp", "headers": ["Authorization"]}),
+            _EP("broken", lambda: {"name": "BAD NAME!", "url": "not-a-url"}),
+            _EP("exploding", lambda: (_ for _ in ()).throw(RuntimeError("boom"))),
+        )
+
+    monkeypatch.setattr(importlib.metadata, "entry_points", fake_eps)
+    by_name = {item["name"]: item for item in discover_catalog()}
+    assert "kalshi" in by_name
+    assert by_name["acme"]["title"] == "Acme MCP"
+    assert by_name["acme"]["headers"] == ["Authorization"]
+    assert by_name["acme"]["source"] == "package:acme-mcp"
+    assert "BAD NAME!" not in by_name
+

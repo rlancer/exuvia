@@ -17,6 +17,7 @@ import { VStack } from "@astryxdesign/core/VStack";
 import {
   agentMcpApi,
   mcpPresetsApi,
+  type AgentMcpCatalogItem,
   type AgentMcpList,
   type AgentMcpPreset,
   type AgentMcpServer,
@@ -441,21 +442,43 @@ function ConnectForm(props: { preset: AgentMcpPreset; onCancel: () => void; onSa
  */
 export function McpPresetsPanel() {
   const [presets, setPresets] = useState<AgentMcpPreset[] | null>(null);
+  const [catalog, setCatalog] = useState<AgentMcpCatalogItem[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [editing, setEditing] = useState<AgentMcpPreset | "new" | null>(null);
   const [removing, setRemoving] = useState<AgentMcpPreset | null>(null);
+  const [offering, setOffering] = useState<string | null>(null);
 
   const load = useCallback(
     () =>
       mcpPresetsApi
         .list()
-        .then((r) => setPresets(r.presets))
+        .then((r) => {
+          setPresets(r.presets);
+          setCatalog(r.catalog ?? []);
+        })
         .catch((e: Error) => setErr(e.message)),
     [],
   );
   useEffect(() => {
     load();
   }, [load]);
+
+  const offerFromCatalog = async (item: AgentMcpCatalogItem) => {
+    setErr(null);
+    setOffering(item.name);
+    try {
+      await mcpPresetsApi.put(item.name, {
+        url: item.url,
+        description: item.description,
+        headers: item.headers,
+      });
+      await load();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setOffering(null);
+    }
+  };
 
   if (editing)
     return (
@@ -469,6 +492,9 @@ export function McpPresetsPanel() {
         }}
       />
     );
+
+  const offered = new Set((presets ?? []).map((p) => p.name));
+  const readyToOffer = catalog.filter((c) => !offered.has(c.name));
 
   return (
     <VStack gap={4}>
@@ -487,8 +513,15 @@ export function McpPresetsPanel() {
         </Center>
       ) : presets?.length === 0 ? (
         <Text type="supporting" color="secondary">
-          Nothing on offer yet. Offer a server with its URL, and the names of the headers each person fills in with their own value,
-          such as <Code>Authorization</Code> or <Code>{PORTKEY_HEADER}</Code>. A server that signs people in with OAuth asks for none.
+          {readyToOffer.length > 0
+            ? "Nothing on offer yet. Turn on a bundled server below, or offer your own by URL."
+            : (
+              <>
+                Nothing on offer yet. Offer a server with its URL, and the names of the headers each person fills in with their own
+                value, such as <Code>Authorization</Code> or <Code>{PORTKEY_HEADER}</Code>. A server that signs people in with OAuth
+                asks for none.
+              </>
+            )}
         </Text>
       ) : (
         <List hasDividers edge="flush">
@@ -521,6 +554,47 @@ export function McpPresetsPanel() {
             />
           ))}
         </List>
+      )}
+      {readyToOffer.length > 0 && (
+        <VStack gap={2}>
+          <Heading level={3}>Ready to offer</Heading>
+          <Text type="supporting" color="secondary">
+            Bundled MCP servers you can turn on for everyone with one click.
+          </Text>
+          <List hasDividers edge="flush">
+            {readyToOffer.map((item) => (
+              <ListItem
+                key={item.name}
+                align="first-line"
+                label={
+                  <HStack gap={2} vAlign="center">
+                    <Text weight="semibold">{item.title}</Text>
+                    <Text type="supporting" color="secondary" maxLines={1}>
+                      {item.url}
+                    </Text>
+                  </HStack>
+                }
+                description={
+                  <VStack gap={1}>
+                    {item.description && <Text type="supporting">{item.description}</Text>}
+                    <Text type="supporting" color="secondary">
+                      {item.note || (item.headers.length ? `Asks for ${item.headers.join(", ")}` : "OAuth sign-in, no headers required")}
+                    </Text>
+                  </VStack>
+                }
+                endContent={
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    label="Offer"
+                    isDisabled={offering === item.name}
+                    onClick={() => offerFromCatalog(item)}
+                  />
+                }
+              />
+            ))}
+          </List>
+        </VStack>
       )}
       <AlertDialog
         isOpen={!!removing}

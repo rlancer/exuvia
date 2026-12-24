@@ -281,14 +281,17 @@ fails to connect is left out of that turn, and the agent tells you why.
   signs in to, such as a local `exuvia serve`, there is one list for
   everyone who can open it. A share link alone has none.
 - **Servers on offer.** An admin can offer servers to everyone on the
-  server: on a hub, **MCP servers** on the admin page (`/admin`). Each has a
-  name, a URL, a line on what it is and the names of the headers each
-  person fills in (none for an OAuth server). Nobody's agent uses one until
-  they press **Connect** under "On offer here" in the agent's MCP servers
-  menu, which puts a copy on their own list with the
-  values they type; from then on it is theirs. Changing an offer, or taking
-  it back, leaves the copies alone. An offer holds no secret. The API:
-  `GET /api/mcp/presets` for anyone, `PUT` and `DELETE
+  server: on a hub, **MCP servers** on the admin page (`/admin`). Bundled
+  servers (such as **Kalshi**, plus any third-party packages exposing the
+  `exuvia.mcp_plugins` entry point) appear under **Ready to offer** for
+  one-click enablement, and admins can also offer any custom server by URL.
+  Each has a name, a URL, a line on what it is and the names of the headers
+  each person fills in (none for an OAuth server). Nobody's agent uses one
+  until they press **Connect** under "On offer here" in the agent's MCP
+  servers menu, which puts a copy on their own list with the values they type;
+  from then on it is theirs. Changing an offer, or taking it back, leaves the
+  copies alone. An offer holds no secret. The API: `GET /api/mcp/presets` for
+  anyone (returning `presets`, `catalog` and `can_edit`), `PUT` and `DELETE
   /api/mcp/presets/{name}` for an admin (`{"url", "description",
   "headers": [names]}`), and `POST /api/me/mcp/presets/{name}/connect` with
   `{"headers": {name: value}}`.

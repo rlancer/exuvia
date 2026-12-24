@@ -1671,9 +1671,26 @@ export const agentMcpApi = {
     (await sendTo("POST", `/api/me/mcp/presets/${encodeURIComponent(name)}/connect`, { headers })).json() as Promise<AgentMcpServer>,
 };
 
+/** A bundled or package-contributed MCP server ready for an admin to offer (`GET /api/mcp/presets`). */
+export interface AgentMcpCatalogItem {
+  name: string;
+  title: string;
+  url: string;
+  description: string;
+  headers: string[];
+  oauth?: string;
+  note?: string;
+  source?: string;
+}
+
 /** The MCP servers on offer to everyone (`/api/mcp/presets`): everyone reads them, admins change them. */
 export const mcpPresetsApi = {
-  list: async () => (await sendTo("GET", "/api/mcp/presets")).json() as Promise<{ presets: AgentMcpPreset[]; can_edit: boolean }>,
+  list: async () =>
+    (await sendTo("GET", "/api/mcp/presets")).json() as Promise<{
+      presets: AgentMcpPreset[];
+      catalog?: AgentMcpCatalogItem[];
+      can_edit: boolean;
+    }>,
   put: async (name: string, body: { url: string; description: string; headers: string[] }) =>
     (await sendTo("PUT", `/api/mcp/presets/${encodeURIComponent(name)}`, body)).json() as Promise<AgentMcpPreset>,
   remove: async (name: string) => {
