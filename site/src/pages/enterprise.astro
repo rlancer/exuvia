@@ -1,14 +1,25 @@
 ---
 // For the people who have to say yes to a hub: IT, security, and whoever runs
 // the data platform. Each claim is one the docs make, with a link to where.
-// What exuvia does not do yet is on the page too, and matches docs/status.md.
+// A tool is named under "Works with what you already run" only where the docs
+// show the way to connect it. What is missing is in docs/status.md.
+import {
+  siApachehive, siAuth0, siDatadog, siElastic, siGithub, siGitlab, siJfrog, siKeycloak, siKubernetes, siMinio,
+  siOkta, siPostgresql, siTrino, siVault,
+} from "simple-icons";
 import Explore from "../layouts/Explore.astro";
 import Compare from "../components/Compare.astro";
+import ConnectorIcon from "../components/ConnectorIcon.astro";
 import Shot from "../components/Shot.astro";
+import amazonS3 from "../assets/connectors/amazons3.svg";
+import oracle from "../assets/connectors/oracle.svg";
+import portkey from "../assets/connectors/portkey.png";
+import slack from "../assets/connectors/slack.svg";
 import audit from "../assets/shots/admin-audit.png";
 import resources from "../assets/shots/admin-resources.png";
 import share from "../assets/shots/share.png";
 import history from "../assets/shots/show-history.png";
+import type { ConnectorIcon as Icon } from "../lib/connectors";
 import { codeFigure, getHighlighter } from "../lib/highlight";
 import { ENTERPRISE } from "../lib/enterprise";
 import { url } from "../lib/paths";
@@ -71,7 +82,7 @@ const identities = [
 const secrets = [
   ["Encrypted, and never shown again", "Saved secrets are encrypted at rest. The app, the API and the agent see names, and run logs show *** in place of a value.", "/docs/environment/"],
   ["Databases by approval", "A project asks for a shared Postgres or Oracle login. The hub runs its queries, so node code never gets the password.", "/docs/hub/#project-grants-for-secrets-and-databases"],
-  ["Logins you rotate elsewhere", "Point a connection at a file your secret manager writes. Change the file, and the next query uses it.", "/docs/hub/#database-logins-from-files"],
+  ["Logins you rotate elsewhere", "Point a connection at a file your secret manager writes. Change the file, and the next run uses it.", "/docs/hub/#database-logins-from-files"],
 ];
 
 const agents = [
@@ -89,19 +100,68 @@ const operate = [
   ["Open source", "Apache-2.0. Everything on this page is in it.", "/about/"],
 ];
 
-const notYet = [
-  "SCIM. Someone you remove at your identity provider can’t sign in again, but the agent tokens they made work until you disable them on the hub.",
-  "Giving a project to a group from your identity provider. Those groups decide who gets in and who is an admin; projects are shared with people and with groups made on the hub.",
-  "Reading secrets straight from Vault or a cloud’s secret manager. Files they mount work.",
-  "A record of who read which data. The audit log covers access, secrets and exports.",
-  "A certification. exuvia is software you run, and it is young: its status page still calls it a prototype.",
+const stack: { title: string; tools: [string, Icon?][]; body: string; path: string }[] = [
+  {
+    title: "Identity",
+    tools: [["Okta", siOkta], ["Entra ID"], ["Keycloak", siKeycloak], ["Auth0", siAuth0]],
+    body: "Any OpenID Connect provider signs people in, and its groups decide who gets in and who is an admin. For SAML, Keycloak or a provider like it sits in between.",
+    path: "/docs/deploying/#sign-in-with-oidc",
+  },
+  {
+    title: "Secrets",
+    tools: [["Vault", siVault], ["Kubernetes secrets", siKubernetes]],
+    body: "Whatever issues your database logins writes them to a file, and the hub reads it. Rotate the login there and the next run uses the new one.",
+    path: "/docs/hub/#database-logins-from-files",
+  },
+  {
+    title: "Data",
+    tools: [["PostgreSQL", siPostgresql], ["Oracle", oracle], ["Trino", siTrino], ["Hive", siApachehive], ["SQL Server"]],
+    body: "Query databases where they are. Services behind Kerberos work from Python with your service account’s keytab.",
+    path: "/connectors/",
+  },
+  {
+    title: "Storage",
+    tools: [["Amazon S3", amazonS3], ["MinIO", siMinio]],
+    body: "Outputs go to your bucket as Parquet, so your other tools can read them too.",
+    path: "/docs/storage/",
+  },
+  {
+    title: "Logs and alerts",
+    tools: [["Splunk"], ["Datadog", siDatadog], ["Elastic", siElastic], ["Slack", slack]],
+    body: "The audit log can print as JSON lines, for any collector that reads container logs. Failed runs post to Slack or a webhook of yours.",
+    path: "/docs/hub/#audit-log",
+  },
+  {
+    title: "Code",
+    tools: [["GitHub", siGithub], ["GitLab", siGitlab]],
+    body: "The hub backs up every project’s code and its history to your repository, minutes after a change.",
+    path: "/docs/execution-model/#or-the-hub-backs-itself-up-admin--backup-to-git",
+  },
+  {
+    title: "Packages",
+    tools: [["Artifactory", siJfrog], ["Nexus"]],
+    body: "Nodes install from your private Python index, through your proxy and with your own CA.",
+    path: "/docs/deploying/#package-installs-on-an-isolated-network",
+  },
+  {
+    title: "AI models",
+    tools: [["Portkey", portkey], ["LiteLLM"], ["vLLM"]],
+    body: "Send the built-in agent through your gateway or to a model you host. With Portkey, each call says which person and project it is for.",
+    path: "/docs/agent/",
+  },
+  {
+    title: "Your own services",
+    tools: [["Data API"], ["MCP"], ["Signed run tokens"]],
+    body: "Other apps read project data with a read-only key. Your services can check which person, project and run is calling them.",
+    path: "/docs/hub/#data-api-read-only-keys-for-your-own-apps",
+  },
 ];
 ---
 
 <Explore title={ENTERPRISE.title} description={ENTERPRISE.description} card="enterprise">
   <div slot="actions" class="actions">
     <a class="btn btn-primary" href={url("/docs/deploying/")}>Deploy a hub →</a>
-    <a class="btn btn-quiet" href="#identity">Security and sign-in</a>
+    <a class="btn btn-quiet" href="#integrations">What it works with</a>
   </div>
   <Shot slot="visual" image={audit} alt={ENTERPRISE.alt} crop={ENTERPRISE.crop} phone={ENTERPRISE.phone} slot="640px" eager />
 
@@ -110,6 +170,22 @@ const notYet = [
       <h2>What slows internal data apps down</h2>
       <p>Building the chart is the short part. A hub takes care of the rest once, for every app on it.</p>
       <Compare label="What goes wrong with internal data apps, and what a hub does about it" columns={["An app on its own", "On a hub"]} rows={pains} stack />
+    </div>
+  </section>
+
+  <section id="integrations">
+    <div class="wrap">
+      <h2>Works with what you already run</h2>
+      <p>Keep your identity provider, your vault, your databases and your log collector. The hub plugs into them.</p>
+      <ul class="stack">
+        {stack.map(({ title, tools, body, path }) => (
+          <li>
+            <h3><a href={url(path)}>{title}</a></h3>
+            <div class="tools">{tools.map(([name, icon]) => <span>{icon && <ConnectorIcon icon={icon} size={20} />}{name}</span>)}</div>
+            <p>{body}</p>
+          </li>
+        ))}
+      </ul>
     </div>
   </section>
 
@@ -122,11 +198,8 @@ const notYet = [
           groups can be the hub’s admins.
         </p>
         <p>
-          Is your company on SAML? Put Keycloak, or another provider that takes SAML and speaks OIDC, in between.
-        </p>
-        <p>
-          Sessions live on the server and end after 12 hours, or as long as you set. Disable someone, and their session,
-          agent tokens and API keys stop working.
+          Sessions live on the server and end after 12 hours, or as long as you set. When someone leaves, remove them at
+          your provider and disable them on the hub: their session, agent tokens and API keys stop working.
         </p>
         <a href={url("/docs/deploying/#sign-in-with-oidc")}>Set up sign-in →</a>
       </div>
@@ -218,7 +291,7 @@ const notYet = [
         <h2>Who did what, and when</h2>
         <p>
           The audit log has sign-ins, roles, sharing, tokens, secrets, grants, exports and admin access, with what was
-          denied. Search it, download it as CSV, or stream it to the log collector you already run.
+          denied. Search it, download it as CSV, or send it to your log collector.
         </p>
         <p>
           Every save keeps its author and a diff, and every run keeps the code and inputs it used. Open any run, or
@@ -256,14 +329,6 @@ const notYet = [
     </div>
   </section>
 
-  <section id="not-yet">
-    <div class="wrap words">
-      <h2>What it doesn’t do yet</h2>
-      <p>Better to know before your security review than during it.</p>
-      <ul>{notYet.map(item => <li>{item}</li>)}</ul>
-      <a href={url("/security/")}>Report a security problem privately →</a>
-    </div>
-  </section>
 </Explore>
 
 <style>
@@ -279,13 +344,18 @@ const notYet = [
   dt { font-weight: 600; }
   dt a { text-decoration-color: var(--accent); text-decoration-thickness: 2px; }
   dd { margin: .5rem 0 0; color: var(--muted); font-size: 1.12rem; }
-  ul { max-width: 46rem; margin: 1.8rem 0 0; padding-left: 1.2rem; color: var(--soft); }
-  li + li { margin-top: .8rem; }
+  .stack { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3rem 2.5rem; margin: 3rem 0 0; padding: 0; list-style: none; }
+  .stack h3 { font-size: 1.35rem; }
+  .stack h3 a { text-decoration-color: var(--accent); text-decoration-thickness: 2px; }
+  .stack p { margin-top: .8rem; color: var(--muted); font-size: 1.12rem; }
+  .tools { display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; margin-top: .9rem; font-weight: 600; }
+  .tools span { display: inline-flex; align-items: center; gap: .45rem; }
   @media (min-width: 901px) {
     .flip { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
     .flip > :last-child { order: -1; }
   }
   @media (max-width: 900px) {
+    .stack { grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); }
     .pair { grid-template-columns: minmax(0, 1fr); }
   }
 </style>
