@@ -700,6 +700,7 @@ def test_every_hub_store_round_trips_through_one_hub_db(tmp_path):
     from exuvia.db import HUB_STORES, HubRecordStore, SQLiteDatabase
     from exuvia.groups import GroupStore
     from exuvia.integrations import IntegrationStore
+    from exuvia.isolation import Isolation, Pool
     from exuvia.publishers import PublisherStore
     from exuvia.resources import ResourceStore
     from exuvia.sharing import SharingStore
@@ -718,6 +719,7 @@ def test_every_hub_store_round_trips_through_one_hub_db(tmp_path):
             "apps": AppStore(db, scope="h/"),
             "publishers": PublisherStore(db, scope="h/"),
             "app_access": AppAccessStore(db, scope="h/"),
+            "isolation": Isolation(db, scope="h/", pools={"desk": Pool("desk", "http://desk", "t")}),
         }
 
     def rows(found):
@@ -768,6 +770,7 @@ def test_every_hub_store_round_trips_through_one_hub_db(tmp_path):
         by=ann.id,
     )
     here["integrations"].save_connection("acme", "sales", kr, access_token="tok_1", by=ann.id)
+    here["isolation"].require("sales", "desk", ann.id)
     before = rows(here)
     assert all(any(tables.values()) for tables in before.values())  # something of each store to carry
 

@@ -72,6 +72,7 @@ TABLES = {
     receipt text,           -- json run receipt (submitted_by, submitted_at, counts; #740/#741)
     expired_at double precision, -- when superseded output payload was expired (#742); null while retained
     expired_by text,        -- who expired this run's output payload (#742)
+    boundary text,          -- where its last attempt ran: server | executor | pool:<name> | runner:<label> | database | none (Workspace._place)
     primary key (project, id)
 )""",
     "schedules": """create table if not exists schedules (
@@ -354,7 +355,7 @@ RUN_COLS = (
     "id,node,batch_id,trigger,status,queued_at,started_at,finished_at,"
     "artifact_id,kind,rows,error,params,params_key,started_by,started_by_user,"
     "authorized_by,authorized_by_user,restricted_to_user,version,partition_by,unique_key,emails,cascade_from,"
-    "receipt,expired_at,expired_by"
+    "receipt,expired_at,expired_by,boundary"
 )
 
 # Every runs column except ``project`` and ``log``: for status, output views and
@@ -364,7 +365,7 @@ RUN_NO_LOG_COLS = (
     "code_hash,inputs,artifact_id,artifact_path,kind,rows,schema,error,"
     "params,params_key,started_by,started_by_user,authorized_by,authorized_by_user,"
     "restricted_to_user,version,partition_by,unique_key,logic_hash,emails,cascade_from,"
-    "receipt,expired_at,expired_by"
+    "receipt,expired_at,expired_by,boundary"
 )
 
 _LAST_RUN_COLS = (
@@ -615,10 +616,17 @@ def _add_push_batches_retention_and_files(db: Database) -> None:
     db.query("create index if not exists source_files_node_key on source_files(project, node, source_key)")
 
 
+def _runs_add_boundary(db: Database) -> None:
+    """Step 13: where a run's code ran (#791)."""
+    cols = db.columns("runs")
+    if cols and "boundary" not in cols:
+        db.query("alter table runs add column boundary text")
+
+
 STEPS: tuple[Migration, ...] = (
     _baseline, _add_posts, _runs_add_emails, _add_indexes, _runs_add_cascade_from, _add_state_and_publishing,
     _agent_sessions_add_seen, _stored_artifacts_metadata, _add_schedule_authorizations, _runs_add_restricted_to_user,
-    _env_vars_add_locked, _add_push_batches_retention_and_files,
+    _env_vars_add_locked, _add_push_batches_retention_and_files, _runs_add_boundary,
 )
 
 

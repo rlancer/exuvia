@@ -102,7 +102,8 @@ The executor keeps each run's state in memory, so it runs as one task;
 `EXUVIA_MAX_PARALLEL` sets how many nodes it runs at once. The file's
 comments cover the bucket's keys as hub-only secrets and the instance
 role. CI deploys the two files together and runs a node that checks it sees
-none of the hub's secrets or data.
+none of the hub's secrets or data. Every project shares that executor: to
+keep some apart, see [Isolated projects](isolation.md).
 
 **Hub-only IAM Roles Anywhere on shared Swarm hosts.** On a shared EC2 Swarm
 host where you do not want to grant bucket access through the host's instance
@@ -1424,7 +1425,9 @@ assertions (`exuvia/run_identity.py`, `exuvia/delegation.py`):
   - For untrusted or multi-user hubs, run nodes on an isolated remote executor
     (`EXUVIA_EXECUTOR_URL`, with `EXUVIA_EXECUTOR_TOKEN` over TLS) in separate
     containers/sandboxes with no filesystem access to the hub's `.exuvia/`
-    directory and no shared process namespace between concurrent runs.
+    directory and no shared process namespace between concurrent runs. To
+    keep projects apart from each other too, see
+    [Isolated projects](isolation.md).
   - Desktop runners (`runs_on`) never receive hub run-identity assertions.
   - See `examples/run_identity/` for a complete two-user example with a mock
     external gateway, live attempt verification, project-instance-scoped grants,
@@ -1448,6 +1451,9 @@ empty file, stops exuvia with an error.
 | Env | Default | |
 |---|---|---|
 | `EXUVIA_EXECUTOR_URL` / `EXUVIA_EXECUTOR_TOKEN` | local pool | remote executor + its token |
+| `EXUVIA_EXECUTOR_POOLS` | none | worker pools for [isolated projects](isolation.md), as JSON: `{"<pool>": {"url": "...", "token_file": "..."}}` (or `token`). With any, no node runs on the hub itself |
+| `EXUVIA_EXECUTOR_POOL` | none | on an executor: the pool it is in. It then needs `EXUVIA_EXECUTOR_TOKEN`, and takes that pool's runs only |
+| `EXUVIA_CONNECTION_FILES` | none | files with database logins that admins can bind a hub connection to, as JSON: `{"<name>": "/path/to/file"}` (see [Database logins from files](hub.md#database-logins-from-files)) |
 | `EXUVIA_SCHEDULER` | `internal` | `external` = only `POST /api/schedule/tick` advances schedules |
 | `EXUVIA_API_TOKEN` | off | shared-secret auth for the control plane API |
 | `EXUVIA_AUTH` | `token` | `headers` = a sign-in proxy in front says who each request is from (see "Signed-in users from a proxy" above); `oidc` = exuvia signs people in through an OIDC provider (see "Sign-in with OIDC" above, with its `EXUVIA_OIDC_*` settings) |

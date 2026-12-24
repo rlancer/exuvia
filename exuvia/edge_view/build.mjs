@@ -56,6 +56,14 @@ const exuviaPlugin = {
       path: viewEntry,
     }));
 
+    // A view's own files are those in its folder: on a hub, a path out of it leads to other projects.
+    build.onResolve({ filter: /^(\.|\/|file:)/ }, (args) => {
+      if (args.importer !== viewDir && !args.importer.startsWith(viewDir + path.sep)) return null;
+      const target = path.relative(viewDir, path.resolve(args.resolveDir, args.path));
+      if (!args.path.startsWith("file:") && target !== ".." && !target.startsWith(".." + path.sep) && !path.isAbsolute(target)) return null;
+      return { errors: [{ text: `${args.path} is outside the view's folder` }] };
+    });
+
     // 3. Optional Arrow IPC decoder (0 bytes unless needed).
     build.onResolve({ filter: /^__exuvia_arrow__$/ }, () => ({
       path: includeArrow ? path.join(edgeDir, "arrow_decoder.ts") : "__exuvia_arrow_stub__",

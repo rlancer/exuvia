@@ -520,19 +520,23 @@ def _summary(text: str) -> str:
 
 
 # -- project bundles ----------------------------------------------------------
-def bundle_files(root: Path) -> list[Path]:
+def bundle_files(root: Path, contained: bool = False) -> list[Path]:
     """Files shipped to a remote executor: the project minus state, VCS,
     hidden files, caches and views (UI code no node can read, so editing a
-    view does not ship a new bundle)."""
+    view does not ship a new bundle). ``contained``: also minus links to files
+    outside the project, which on a hub can be another project's."""
     out: list[Path] = []
+    inside = root.resolve()
     for dirpath, dirnames, filenames in os.walk(root):
         skip = SKIP_DIRS | {VIEW_DIR} if Path(dirpath) == root else SKIP_DIRS
         dirnames[:] = sorted(
             d for d in dirnames if not d.startswith(".") and d not in skip and not is_link(os.path.join(dirpath, d))
         )
         for f in sorted(filenames):
-            if not f.startswith("."):
-                out.append(Path(dirpath) / f)
+            p = Path(dirpath) / f
+            if f.startswith(".") or (contained and p.is_symlink() and not p.resolve().is_relative_to(inside)):
+                continue
+            out.append(p)
     return out
 
 
@@ -545,10 +549,10 @@ def bundle_hash_of(entries: list[tuple[str, bytes]]) -> str:
     return h.hexdigest()[:24]
 
 
-def make_bundle(root: Path) -> tuple[str, bytes]:
+def make_bundle(root: Path, contained: bool = False) -> tuple[str, bytes]:
     entries: list[tuple[str, bytes]] = []
     total = 0
-    for p in bundle_files(root):
+    for p in bundle_files(root, contained):
         data = p.read_bytes()
         total += len(data)
         if total > BUNDLE_MAX_BYTES:
@@ -570,6 +574,10 @@ def bundle_hash_of_zip(blob: bytes) -> str:
 
 
 # -- remote -------------------------------------------------------------------
+OUTPUT_EXT = {"table": "parquet", "json": "json", "multi": "zip"}
+POOL_HEADER = "X-Exuvia-Pool"  # the isolated worker pool a request is for (isolation.py)
+
+
 class RemoteExecutor:
     """Client for ``exuvia executor``. Protocol (all requests control plane → executor):
 
@@ -584,10 +592,15 @@ class RemoteExecutor:
     POST /v1/runs/{id}/cancel
     """
 
-    def __init__(self, url: str, token: str | None = None):
+    def __init__(self, url: str, token: str | None = None, *, contained: bool = False, pool: str | None = None):
+        """``contained``: see bundle_files. ``pool``: the isolated worker pool
+        (isolation.py) this must be; a worker of any other, or none, is refused."""
         import httpx
 
+        self.contained, self.pool = contained, pool
         headers = {"Authorization": f"Bearer {token}"} if token else {}
+        if pool:
+            headers[POOL_HEADER] = pool
         self.url = url.rstrip("/")
         self.http = httpx.Client(
             base_url=self.url, headers=headers, timeout=httpx.Timeout(60.0, read=RUN_TIMEOUT_S + 60)
@@ -602,15 +615,29 @@ class RemoteExecutor:
     def close(self) -> None:
         self.http.close()
 
+    def check(self) -> str | None:
+        """Why a run can't go to this pool now, or None when it can."""
+        try:
+            said = self.http.get("/healthz", timeout=10).json().get("pool")
+            if said != self.pool:
+                return (f"the executor at its address says it is in {f'the pool {said}' if said else 'no pool'}: "
+                        f"start it with EXUVIA_EXECUTOR_POOL={self.pool}")
+            status = self.http.post("/v1/chunks/missing", json={"chunks": []}, timeout=10).status_code
+        except Exception as e:  # noqa: BLE001 - down, or not an executor
+            return f"its worker can't be reached ({type(e).__name__})"
+        if status == 401:
+            return "its worker does not accept the hub's token for it"
+        return None if status == 200 else f"its worker answered HTTP {status}"
+
     def _bundle(self, root: Path) -> str:
         with self._lock:
             now = time.time_ns()
-            sig = tuple(filestamp.stamp(str(p)) for p in bundle_files(root))
+            sig = tuple(filestamp.stamp(str(p)) for p in bundle_files(root, self.contained))
             if self._bundle_cache and self._bundle_cache[0] == sig:
                 digest = self._bundle_cache[1]
                 blob = self._bundle_cache[2]
             else:
-                digest, blob = make_bundle(root)
+                digest, blob = make_bundle(root, self.contained)
                 self._bundle_cache = (sig, digest, blob) if filestamp.settled(sig, now) else None
         if self.http.head(f"/v1/bundles/{digest}").status_code != 200:
             self.http.put(f"/v1/bundles/{digest}", content=blob).raise_for_status()
@@ -639,6 +666,11 @@ class RemoteExecutor:
         return ids
 
     def execute(self, req: ExecRequest, on_log: LogFn) -> ExecResult:
+        if self.pool and (why := self.check()):
+            return ExecResult(
+                ok=False,
+                error=f"The isolated worker pool {self.pool} can't take this run: {why}. Nothing was run elsewhere.",
+            )
         try:
             digest = self._bundle(req.root)
             chunked: dict[str, list[str]] = {}
@@ -725,7 +757,12 @@ class RemoteExecutor:
             if result is None:
                 return ExecResult(ok=False, error="executor closed the stream without a result")
             res = ExecResult.from_runner(result)
+            # Node code can answer in its worker's place, so nothing in the
+            # answer may name a file here: only a hash and a kind we know.
+            res.artifact_path = None
             if res.ok and res.kind not in (None, "none"):
+                if res.kind not in OUTPUT_EXT or not _HEX16.fullmatch(str(res.artifact_id)):
+                    return ExecResult(ok=False, error="the executor's answer does not describe an output")
                 res.artifact_path = self._download(req, res)
             return res
         except Exception as e:  # noqa: BLE001 - network / protocol errors become run failures
@@ -745,7 +782,7 @@ class RemoteExecutor:
 
                 if all(manifest_part_path(existing_manifest, e).is_file() for e in read_manifest(existing_manifest)["parts"]):
                     return str(existing_manifest)
-        ext = {"table": "parquet", "json": "json", "multi": "zip"}[res.kind or ""]
+        ext = OUTPUT_EXT[res.kind or ""]
         final = req.out_dir / f"{res.artifact_id}.{ext}"
         if res.kind != "multi" and final.exists():
             return str(final)
@@ -893,6 +930,25 @@ def _combined_file(paths: list[str]):
         finally:
             con.close()
         yield out
+
+
+class NoExecutor:
+    """Runs nothing: a hub that keeps node code off its own machine
+    (isolation.py) and has no executor for the projects without a pool."""
+
+    def start(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+    def execute(self, req: ExecRequest, on_log: LogFn) -> ExecResult:
+        from .isolation import NO_LOCAL
+
+        return ExecResult(ok=False, error=NO_LOCAL)
+
+    def cancel(self, run_id: str) -> bool:
+        return False
 
 
 def make_executor(root: Path, workers: int, pool: WarmPool | None = None) -> Executor:

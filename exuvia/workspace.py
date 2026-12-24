@@ -68,7 +68,10 @@ from .events import EventBus
 from .presence import Presence
 from .run_progress import RunProgressTracker
 from . import runners as runners_mod
-from .executor import CappedLog, ExecRequest, ExecResult, LocalExecutor, make_executor
+from .executor import (
+    CappedLog, ExecRequest, ExecResult, Executor, LocalExecutor, NoExecutor, RemoteExecutor, make_executor,
+)
+from .isolation import Pool, Refused
 from .pool import WarmPool
 from .notify import failure_webhook, payload, reports, send
 from .node_outputs import NodeOutputsMixin
@@ -128,7 +131,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
     def __init__(
         self, root: str | Path, origin: str = "load", packages_store: Path | None = None, npm_store: Path | None = None,
         pool: WarmPool | None = None, author: tuple[str | None, str | None] = (None, None),
-        active_attempts: Any = None, recover_interrupted: bool = True,
+        active_attempts: Any = None, recover_interrupted: bool = True, executor: Executor | None = None,
     ):
         """``origin`` labels code found changed since the last recorded
         revision when the project loads (a template applied, an import, edits
@@ -138,7 +141,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         (see packages.py), and ``npm_store`` the modules its views' npm
         packages are made of (npm.py); without them the project keeps its own.
         ``pool`` is the warm runners a hub shares between its projects
-        (Hub.pool); without it the project warms its own as it loads."""
+        (Hub.pool); without it the project warms its own as it loads.
+        ``executor``: where nodes run, when the hub decides (Hub._executor)."""
         self.project = Project(root)
         # Held while project files are written and reloaded (see editing()).
         self._edit_lock = threading.RLock()
@@ -231,7 +235,12 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         # hub's, shared by every project on it. Each warm runner is a Python
         # process with pandas, pyarrow and duckdb imported (about 55 MB PSS,
         # a second of CPU): a pool per project put 160 of them on a hub of 40.
-        self.executor = make_executor(self.project.root, MAX_PARALLEL, pool)
+        self.executor = executor or make_executor(self.project.root, MAX_PARALLEL, pool)
+        # On a hub: the worker pool this project must run in, if any (isolation.py; Hub.get sets it),
+        # the executors for it, and the executor each run in progress is on.
+        self.isolation: Callable[[bool], Pool | None] | None = None
+        self._pool_executors: dict[Pool, RemoteExecutor] = {}
+        self._run_executors: dict[str, Executor] = {}
         # Where runs_on nodes go (runners.py): set by the server that serves
         # the project (one broker per hub); None when nothing serves it, and
         # then nothing can hand them to a runner.
@@ -300,6 +309,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         await asyncio.gather(*tasks, return_exceptions=True)
         self._tasks = []
         self.executor.close()
+        for executor in self._pool_executors.values():
+            executor.close()
         from . import outputs as _outputs
 
         _outputs.invalidate_project(self.project.root.name)
@@ -2213,6 +2224,14 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         if pre_block := _policy_block_reason():
             return self._finish(run_id, name, key, status="failed", error=pre_block)
 
+        try:
+            boundary, executor = await asyncio.to_thread(self._place, node)
+        except Refused as e:  # only an admin or an edit can change that: no retry
+            return self._finish(run_id, name, key, status="failed", error=str(e))
+        except Exception as e:  # noqa: BLE001 - the hub's database: not knowing where it may run, it doesn't
+            error = f"could not read where this project may run: {type(e).__name__}"
+            return self._finish(run_id, name, key, status="failed", error=error)
+
         have: list[str] = []
         if node.partition_by and not full_refresh and self.is_partitioned(prev) and prev.get("partition_by") == node.partition_by:
             have = sort_values(self.store.manifest(name, key, prev.get("version"))[0])
@@ -2223,7 +2242,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         self.progress.start_attempt(run_id, attempt, node=name, batch_id=run_batch_id)
         started = {"started_at": time.time()} if attempt == 1 else {}
         self.store.update_run(
-            run_id, status="running", code_hash=node.code_hash, logic_hash=node.logic_hash, inputs=input_ids, **started
+            run_id, status="running", code_hash=node.code_hash, logic_hash=node.logic_hash, inputs=input_ids,
+            boundary=boundary, **started
         )
         self._emit_run(run_id)
 
@@ -2263,6 +2283,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 on_log(f"exuvia: the secret {r['name']} is not set for this run: {problem}.\n")
         for note in identity_notes:
             on_log(note)
+        if boundary.startswith("pool:"):
+            on_log(f"exuvia: this attempt runs in the isolated worker pool {boundary[len('pool:'):]}\n")
 
         req = ExecRequest(
             run_id=run_id,
@@ -2322,8 +2344,10 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 elif node.runs_on:
                     res = await asyncio.to_thread(self._on_runner, node, req, node_log, run_restricted_owner)
                 else:
-                    res = await asyncio.to_thread(self.executor.execute, req, node_log)
+                    self._run_executors[run_id] = executor
+                    res = await asyncio.to_thread(executor.execute, req, node_log)
             finally:
+                self._run_executors.pop(run_id, None)
                 self.progress.end_attempt(run_id, attempt)
                 if active_meta is not None:
                     self._clear_active_attempt(run_id, attempt)
@@ -2418,7 +2442,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         records: list[dict[str, Any]] = []
         for sf in source_files:
             local_name = sf.get("local_name")
-            if not local_name:
+            if not local_name or local_name != Path(local_name).name:  # a node said it: a name, never a path
                 continue
             src = source_dir / "files" / local_name
             dst = dest_dir / local_name
@@ -2755,6 +2779,28 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         if res.emails:
             await asyncio.to_thread(mail.send_run, self, run_id, res.emails, params)
 
+    def _place(self, node: Node) -> tuple[str, Executor]:
+        """Where an attempt of ``node`` runs, as its record says
+        (``boundary``), and the executor for it. Asked for every attempt, so
+        an admin's change holds from the next one. ``Refused`` when it may
+        not run anywhere it could. Blocking (the hub's database)."""
+        if node.connection:  # the hub's own reader, which runs no project code (sources.py)
+            return "database", self.executor
+        local = isinstance(self.executor, LocalExecutor)
+        pool = self.isolation(local and not node.runs_on) if self.isolation is not None else None
+        if node.runs_on:
+            if pool is not None:
+                raise Refused(
+                    f"This project must run in the isolated worker pool {pool.name}, and runs_on={node.runs_on!r} would "
+                    "hand the run to a person's machine: take runs_on out of the node."
+                )
+            return f"runner:{node.runs_on}", self.executor
+        if pool is not None:
+            executor = self._pool_executors.get(pool) or self._pool_executors.setdefault(
+                pool, RemoteExecutor(pool.url, pool.token, contained=True, pool=pool.name))
+            return f"pool:{pool.name}", executor
+        return "server" if local else "none" if isinstance(self.executor, NoExecutor) else "executor", self.executor
+
     def _on_runner(
         self, node: Node, req: ExecRequest, on_log: Callable[[str], None], private_to: str | None = None
     ) -> ExecResult:
@@ -2793,7 +2839,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             loop, task = entry
             loop.call_soon_threadsafe(self._cancel_on_loop, run_id, task)
             return True
-        if self.executor.cancel(run_id) or (self.runners is not None and self.runners.cancel(run_id)):
+        if self._run_executors.get(run_id, self.executor).cancel(run_id) or (self.runners is not None and self.runners.cancel(run_id)):
             self.progress.finish(run_id)
             return True
         self._cancelled.discard(run_id)
@@ -2812,7 +2858,8 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         elif run_id in self._executing:
             # Before its process starts, the executor sees it in _cancelled
             # (ExecRequest.cancelled) and does not start it.
-            threading.Thread(target=self.executor.cancel, args=(run_id,), daemon=True).start()
+            executor = self._run_executors.get(run_id, self.executor)
+            threading.Thread(target=executor.cancel, args=(run_id,), daemon=True).start()
         else:
             task.cancel()
 
