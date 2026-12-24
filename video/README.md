@@ -315,6 +315,11 @@ python help/notebook-molt/sound.py                                   # music and
 node tools/render.mjs --film notebook-molt --draft                   # without --draft, 2160x2700
 ```
 
+`--cut short` renders the same film at 9:16 for a YouTube Short, to
+`out/help/notebook-molt-short_4k.mp4`. Its size is in `cuts` in `script.json`,
+and `film.ts` lowers everything a little so that nothing that matters is under
+YouTube's title at the foot or its buttons at the right.
+
 A feed plays it muted, so it has to work without the sound; the music is for
 whoever turns it on. `sound.py music` asks for another take of it.
 

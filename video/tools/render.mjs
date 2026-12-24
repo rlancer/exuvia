@@ -32,12 +32,16 @@ const scale = +flag("scale", small ? 1 : 2);
 
 // The overview, or a film of its own folder in help/.
 const film_name = flag("film", null);
-const NAME = film_name ?? "exuvia-overview";
+// Another shape of the same film, one of its script's `cuts`: `--cut short` -> out/help/<name>-short_4k.mp4.
+const cut = flag("cut", null);
+const NAME = (film_name ?? "exuvia-overview") + (cut ? `-${cut}` : "");
 const HOME = film_name ? path.join(VIDEO, "help", film_name) : VIDEO;
 const OUT = path.join(VIDEO, "out", ...(film_name ? ["help"] : []));
 const clip = flag("clip", null);
 // A film is 1920x1080 unless its script says otherwise: `"size": [1080, 1350]` is an upright one, for a feed.
-const [WIDE, HIGH] = JSON.parse(fs.readFileSync(path.join(HOME, "script.json"), "utf8")).size ?? [1920, 1080];
+const film_script = JSON.parse(fs.readFileSync(path.join(HOME, "script.json"), "utf8"));
+if (cut && !film_script.cuts?.[cut]) throw new Error(`script.json has no cut called ${cut}`);
+const [WIDE, HIGH] = (cut ? film_script.cuts[cut] : film_script.size) ?? [1920, 1080];
 // The overview draws the site's own animals and dots, so it is bundled with them.
 if (!film_name) execFileSync("bun", ["build", path.join(HOME, "src", "main.js"), "--outfile", path.join(HOME, "shots", "overview.js")], { stdio: ["ignore", "ignore", "inherit"] });
 if (film_name) execFileSync("bun", ["build", path.join(HOME, "film", "film.ts"), "--outfile", path.join(HOME, "shots", "film.js")], { stdio: ["ignore", "ignore", "inherit"] });
@@ -53,7 +57,7 @@ await new Promise((resolve) => server.listen(+flag("port", 0), "127.0.0.1", reso
 const page_url = `http://127.0.0.1:${server.address().port}/video/${film_name ? `help/${film_name}/film` : "src"}/index.html`;
 
 if (args.includes("--serve")) {
-  console.log(page_url);
+  console.log(cut ? `${page_url}?cut=${cut}` : page_url);
   await new Promise(() => {});
 }
 
@@ -68,7 +72,7 @@ async function open() {
   const context = await (await browser()).newContext({ viewport: { width: WIDE, height: HIGH }, deviceScaleFactor: scale });
   const page = await context.newPage();
   page.on("pageerror", (error) => console.error("page error:", error.message));
-  await page.goto(`${page_url}?render`);
+  await page.goto(`${page_url}?render${cut ? `&cut=${cut}` : ""}`);
   // Polled: a page that draws only when asked (a film's globe) has no animation frames to wait on.
   await page.waitForFunction("window.READY === true", null, { timeout: 60000, polling: 100 });
   const cdp = await context.newCDPSession(page);
