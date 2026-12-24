@@ -14,7 +14,7 @@
     {"id": "done", "pad": 0.5, "text": "It runs a first node, to check that everything works. And then it asks what you want to build."},
     {"id": "canvas", "chapter": "Build together", "pad": 0.4, "text": "Open the address it gave you, and there's your project. That's the node it just ran."},
     {"id": "ask", "pad": 0.3, "text": "Now ask for something. Let's have a year of daily temperatures for three cities, made up, and the average for each month."},
-    {"id": "build", "pad": 0.4, "text": "Keep an eye on the graph. Every node shows up as the agent writes it, and you see it run."},
+    {"id": "build", "pad": 0.4, "text": "Keep an eye on the graph. The nodes show up as the agent writes them, and you see them run."},
     {"id": "result", "pad": 0.6, "text": "These are plain files, in your folder. Here's the SQL it wrote, and here's what came out."},
     {"id": "nokey", "pad": 0.5, "text": "And exuvia never asked for a key. The model is the one your agent already runs on."},
     {"id": "mcp", "chapter": "The next session", "pad": 0.4, "text": "The agent did one more thing. It added exuvia as an MCP server, so its next session starts with the tools in hand."},

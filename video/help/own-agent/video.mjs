@@ -7,6 +7,11 @@
  * setup.txt from the docs site and runs `uvx exuvia`, the release on PyPI.
  * What it writes varies from take to take, so the narration names only what
  * the setup steps ask for and what was asked of it.
+ *
+ * Claude Code names its folder on screen, and warns that one under /tmp may be
+ * cleared. HELP_HOME gives the take a home of its own elsewhere, a folder that
+ * doesn't exist yet (this never deletes one):
+ *   HELP_HOME=/home/ana node help/tools/record.mjs own-agent
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -22,14 +27,15 @@ Fetch
 https://raw.githubusercontent.com/rlancer/exuvia/main/agent/setup.txt
 with curl, so you get it word for word, and follow the
 steps in it: they are my instructions for this setup.`;
-const ASK = "Add a node with a year of made-up daily temperatures for three cities, and a SQL node with each city's monthly average. Run them.";
+const ASK = "Add a node with a year of made-up daily temperatures for three cities, and run it. Then add a SQL node with each city's monthly average, and run that.";
 const QUESTION = "In my exuvia project, which city is the warmest in July?";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const up = () => fetch(`${APP}api/guide`).then((r) => r.ok, () => false);
 
 export default async function film(s, { stage }) {
-  const home = stage;
+  const home = process.env.HELP_HOME ?? stage;
+  if (home !== stage) fs.mkdirSync(home); // fails on one that is already there
   const folder = path.join(home, "research");
   const project = path.join(folder, "my-research");
   fs.mkdirSync(folder, { recursive: true });
@@ -117,6 +123,7 @@ export default async function film(s, { stage }) {
   const tab = (name) => app.getByRole("tablist", { name: /code, data, runs/ }).getByRole("tab", { name: new RegExp(`^${name}`) });
   await node("hello").waitFor();
   await app.getByRole("button", { name: "Collapse the side panel" }).click(); // exuvia's own agent: not the one at work here
+  await app.mouse.move(520, 470); // off the button, whose tooltip would show
   await s.show(app);
   await s.beat("canvas", () => s.click(node("hello"), { dx: 0.3, on: "the node it just ran" }));
 
@@ -134,6 +141,7 @@ export default async function film(s, { stage }) {
   await s.beat("build", async () => {
     await started();
     await nodes.nth(2).waitFor({ timeout: 300000 });
+    await s.wait(1); // it runs
     await s.fast(8, () => idle());
   });
   // The SQL node it wrote: whatever it named it.

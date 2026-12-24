@@ -45,10 +45,10 @@ export const VIDEOS = {
     docs: "getting-started",
   },
   "own-agent": {
-    id: "ucGJXvoezHA",
+    id: "9iewuQJB9Hw",
     title: "Build with your own agent: Claude Code and MCP",
-    length: "2:29",
-    summary: "Claude Code sets exuvia up from one prompt, builds in the workbench and connects over MCP.",
+    length: "1:38",
+    summary: "One prompt to Claude Code and it sets exuvia up, then builds a pipeline while you watch the graph. Its next session starts with exuvia's tools in hand.",
     docs: "agent-setup",
   },
   "nyc-taxi": {
@@ -195,7 +195,7 @@ export function videoList(): [VideoName, Video][] {
  * view-app.png is likewise the view in the take of views that is on YouTube. */
 export const POSTERS: Partial<Record<VideoName, { title: string; shot: string; crop: Crop }>> = {
   "getting-started": { title: "Getting started", shot: "tutorial-app.png", crop: [40, 10, 700, 525] },
-  "own-agent": { title: "Build with your own agent", shot: "connect.png", crop: [410, 258, 512, 384] },
+  "own-agent": { title: "Build with your own agent", shot: "own-agent-graph.png", crop: [84, 200, 600, 450] },
   "exploring-data": { title: "Exploring your data", shot: "rides-data.png", crop: [12, 96, 560, 420] },
   views: { title: "Building a view", shot: "view-app.png", crop: [96, 14, 560, 420] },
   "project-docs": { title: "Project documents", shot: "project-docs-readme.png", crop: [0, 0, 960, 720] },
