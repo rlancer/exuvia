@@ -2,13 +2,14 @@
  * Read your data from your own apps: on the hub "Deploy a hub" ends with, Ana
  * makes a data API key for two projects, and a terminal reads their outputs
  * with it: the listing and a query across both projects with curl, an Arrow
- * query from a Python script run with uv, the ETag and a 304, and an output
- * fetched by its hash. The admin page then counts the key's requests.
+ * query from a Python script run with uv, and the ETag and a 304. The admin
+ * page then counts the key's requests.
  *
  * Everything on screen is real; the projects are made through the hub's own
  * API as Ana before the camera starts (needs a running Docker daemon). The
- * data API is reached through the sign-in proxy, which lets /api/data/
- * through: exuvia checks the key itself.
+ * hub signs people in itself (OIDC, with Dex as the provider), and checks the
+ * data API's keys itself. The key is a real one, for a hub that is gone after
+ * the take; it is blurred all the same, and pasted where the shell hides it.
  */
 import { HUB, api, settle, signIn, startHub } from "../deploy-hub/hub.mjs";
 
@@ -84,8 +85,17 @@ export default async function film(s, { stage }) {
   await settle(ana, "crm");
   await ana.reload();
 
-  const shell = await s.terminal({ port: 7431, home, title: "~ — bash" });
-  const card = await s.card({ kicker: "exuvia tutorial", title: "Read your data from your own apps", url: DOCS });
+  // Any text with the key in it is blurred in the same step that adds it to the page: on from before the key exists.
+  await ana.evaluate(() => {
+    const blur = () => {
+      const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      for (let n; (n = walk.nextNode()); ) if (/exd_\w{6}/.test(n.data) && n.parentElement) n.parentElement.style.filter = "blur(9px)";
+    };
+    blur();
+    new MutationObserver(blur).observe(document.body, { childList: true, subtree: true, characterData: true });
+  });
+  const shell = await s.terminal({ port: 7431, home, title: "~" });
+  const card = await s.card({ kicker: "Tutorial", title: "Your data, in your own apps", url: DOCS, art: "earth" });
   await s.show(card);
   s.start();
   await s.beat("intro");
@@ -94,11 +104,11 @@ export default async function film(s, { stage }) {
   await s.show(ana);
   const dialog = ana.getByRole("dialog");
   await s.beat("makekey", async () => {
-    await s.click(ana.getByRole("button", { name: /account/i }).first());
+    await s.click(ana.getByRole("button", { name: /account/i }).first(), { on: "a key" });
     await s.click(ana.getByRole("menuitem", { name: /Data API keys/ }).or(ana.getByText("Data API keys…")).first());
     await s.click(dialog.getByLabel("What the key is for"));
     await s.type("sales dashboard");
-    await s.click(dialog.getByLabel("Revenue (revenue)"), { on: "tick the projects" });
+    await s.click(dialog.getByLabel("Revenue (revenue)"), { on: "choose what" });
     await s.click(dialog.getByLabel("CRM (crm)"));
     await s.click(dialog.getByRole("button", { name: "Create key" }));
   });
@@ -106,32 +116,33 @@ export default async function film(s, { stage }) {
   await s.beat("keyshown", async () => {
     await dialog.getByText("Your new key").waitFor();
     key = (await dialog.getByText(/^exd_\S+$/).first().textContent()).trim();
-    await s.hover(dialog.getByText(/^exd_/).first(), 1);
-    await s.click(dialog.getByRole("tab", { name: "curl" }), { on: "a curl command" });
-    await s.click(dialog.getByRole("tab", { name: /agent/i }), { on: "a prompt" });
-    await s.wait(1);
+    await s.hover(dialog.getByText(/^exd_/).first(), 1, { on: "copy it" });
   });
 
   // ---- curl ------------------------------------------------------------------------------
   await s.show(shell.page);
   await s.beat("export", async () => {
-    await shell.run(`export EXUVIA_KEY=${key}`, { cps: 40 });
-    await shell.run('auth="Authorization: Bearer $EXUVIA_KEY"');
-    await s.said("The listing");
-    await shell.run(`curl -s localhost:7420/api/data/projects -H "$auth" | jq -c '.projects[].nodes[] | {name, rows, artifact_id}'`, { cps: 30 });
+    await shell.run("read -rs EXUVIA_KEY", { wait: false });
+    await s.wait(0.6);
+    await shell.paste(`${key}\n`); // read -s shows nothing of it
+    await shell.waitFor(/\$ ?$/);
+    await shell.run("export EXUVIA_KEY");
+    await shell.run('auth="Authorization: Bearer $EXUVIA_KEY"', { cps: 28 });
   });
+  await s.beat("listing", () =>
+    shell.run(`curl -s localhost:7420/api/data/projects -H "$auth" | jq -c '.projects[].nodes[] | {name, rows}'`, { cps: 30 }),
+  );
   await s.beat("query", async () => {
-    await shell.run("clear", { cps: 12 });
+    await shell.run("clear", { cps: 30 });
     await shell.paste(
       `curl -s localhost:7420/api/data/query -H "$auth" -H "Content-Type: application/json" -d '{"sql": "select region, revenue, manager from revenue.by_region join crm.regions using (region) order by revenue desc"}' | jq -c '.rows[]'\n`,
     );
     await shell.waitFor(/Kwame|Priya/);
-    await s.wait(0.5);
   });
 
   // ---- Arrow, from Python ---------------------------------------------------------------------
   await s.beat("arrow", async () => {
-    await shell.run("clear", { cps: 12 });
+    await shell.run("clear", { cps: 30 });
     await shell.paste(heredoc("report.py", REPORT));
     await s.wait(1);
   });
@@ -141,7 +152,7 @@ export default async function film(s, { stage }) {
 
   // ---- caching ------------------------------------------------------------------------------------
   await s.beat("cache", async () => {
-    await shell.run("clear", { cps: 12 });
+    await shell.run("clear", { cps: 30 });
     await shell.run('q="localhost:7420/api/data/query?sql=select+*+from+revenue.by_region"');
     await shell.run('curl -s -D - -o /dev/null "$q" -H "$auth" | grep -iE "^(HTTP|etag|cache-control)"', { cps: 30 });
   });
@@ -149,14 +160,10 @@ export default async function film(s, { stage }) {
     await shell.run(`etag=$(curl -s -D - -o /dev/null "$q" -H "$auth" | grep -i "^etag" | cut -d" " -f2- | tr -d "\\r")`, { cps: 30 });
     await shell.run('curl -s -D - -o /dev/null "$q" -H "$auth" -H "If-None-Match: $etag" | head -1', { cps: 30 });
   });
-  await s.beat("immutable", async () => {
-    await shell.run(`url=$(curl -s localhost:7420/api/data/projects/revenue -H "$auth" | jq -r '.nodes[] | select(.name == "orders") | .url')`, { cps: 30 });
-    await shell.run("echo $url", { cps: 20 });
-    await shell.run('curl -s -D - -o orders.parquet "localhost:7420$url" -H "$auth" | grep -iE "^(HTTP|cache-control)"', { cps: 30 });
-  });
 
   // ---- the key's use, on the admin page -----------------------------------------------------------------
   await ana.goto(`${HUB}/admin`);
+  await ana.getByRole("navigation").getByText("API keys", { exact: true }).last().waitFor();
   await s.show(ana);
   await s.beat("usage", async () => {
     await s.click(ana.getByRole("navigation").getByText("API keys", { exact: true }).last());
@@ -164,7 +171,7 @@ export default async function film(s, { stage }) {
     await s.hover(ana.getByRole("main").getByText("sales dashboard").first(), 1.2);
   });
 
-  const end = await s.card({ kicker: "exuvia docs", title: "Where to go next", url: DOCS });
+  const end = await s.card({ kicker: "Build and ship data apps with AI", title: "What will you plug in?", url: "exuvia.run" });
   await s.show(end);
   await s.beat("outro");
 }
