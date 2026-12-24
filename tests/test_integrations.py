@@ -1269,3 +1269,24 @@ def test_plugin_and_connector_entry_point_discovery(monkeypatch: pytest.MonkeyPa
     assert isinstance(loaded, FakeConnector)
 
 
+def test_fetch_manifest_url_errors_are_actionable(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    real = httpx.AsyncClient
+
+    def _mock_client(handler):
+        monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler)))
+
+    _mock_client(lambda req: httpx.Response(302, headers={"Location": "https://raw.githubusercontent.com/x/y.json"}))
+    with pytest.raises(ValueError, match=r"redirected \(HTTP 302\).*direct raw JSON URL"):
+        asyncio.run(integrations.fetch_manifest_url("https://github.com/example/plugin.json"))
+
+    def _connect_error(req):
+        raise httpx.ConnectError("blocked", request=req)
+
+    _mock_client(_connect_error)
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example.test:8080")
+    with pytest.raises(ValueError, match=r"Could not reach manifest URL: ConnectError\..*proxy\.example\.test"):
+        asyncio.run(integrations.fetch_manifest_url("https://raw.githubusercontent.com/example/plugin.json"))
+
+

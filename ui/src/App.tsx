@@ -50,7 +50,7 @@ import type { Command } from "./commands";
 import { hubCommands, LazyCommandMenu, RECENT_PROJECTS, useCommandMenuOpen } from "./hubCommands";
 import { useMe } from "./useMe";
 import { StateDot } from "./ui/state";
-import { failed, Toasts } from "./toast";
+import { failed } from "./toast";
 import { barLayout } from "./barLayout";
 import { format, landing, parse, routeOf, type Landing, type Layout, type Mode, type Route } from "./route";
 import { movedFrom, oneOf, usePersisted } from "./ui/usePersisted";
@@ -1328,7 +1328,6 @@ export function Workbench() {
         </Suspense>
       )}
       <AgentWorking work={agentWork} busy={agentBusy} project={project?.name ?? "this project"} />
-      <Toasts />
     </div>
   );
   return (
