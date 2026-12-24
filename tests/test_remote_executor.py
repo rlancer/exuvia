@@ -313,6 +313,7 @@ def test_a_file_attached_on_an_executor_comes_back(remote_ws, tmp_path, how):
 @pytest.mark.parametrize("change, said", [
     ({"local_name": "../../../b/secret"}, "does not describe"),
     ({"sha256": "0" * 64}, "does not describe"),
+    ({"id": None}, "does not describe"),
     ({"local_name": "0" * 16 + ".pdf", "sha256": "0" * 64}, "update it"),  # not there, as on an older executor
     ({"sha256": "SAME16"}, "hash mismatch"),
 ])

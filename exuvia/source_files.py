@@ -142,6 +142,23 @@ def storage_rel_path(node: str, sha256: str, filename: str) -> str:
     return f".exuvia/artifacts/{node}/files/{sha256[:16]}{safe_storage_ext(filename)}"
 
 
+def sent_file(sf: Any) -> tuple[str, str]:
+    """The stored name and sha256 of a file attached on another machine (an
+    executor, a runner), from what it says of it. ``SourceFileError`` when that
+    is not what ``write_bytes_to_dir`` describes one as."""
+    if isinstance(sf, dict):
+        name, digest = sf.get("local_name"), sf.get("sha256")
+        if (
+            isinstance(name, str) and STORED_NAME.fullmatch(name)
+            and isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest) and digest[:16] == name[:16]
+            and isinstance(sf.get("id"), str) and re.fullmatch(r"exf_[0-9a-f]{16}", sf["id"])
+            and isinstance(sf.get("filename"), str) and isinstance(sf.get("media_type"), str)
+            and isinstance(sf.get("size"), int)
+        ):
+            return name, digest
+    raise SourceFileError("the answer does not describe an attached file")
+
+
 def write_bytes_to_dir(
     base_dir: Path,
     raw: bytes,

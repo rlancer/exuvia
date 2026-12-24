@@ -207,11 +207,11 @@ EXUVIA_API_TOKEN=... exuvia runner --url https://exuvia.example.com --label desk
 
 - **It dials out.** The runner long-polls the hub over HTTPS for runs of
   nodes with its labels (`--label`, repeatable), runs each one with the
-  usual subprocess runner, streams the log back and uploads the output,
-  which the hub checks by its hash. Nothing has to reach the desktop, so it
-  works behind NAT or a corporate firewall. Runners on several machines
-  can share a label: each run goes to whichever of them claims it first, so
-  starting more of them spreads the load.
+  usual subprocess runner, streams the log back and uploads the output and
+  any files the node attached, which the hub checks by their hashes. Nothing
+  has to reach the desktop, so it works behind NAT or a corporate firewall.
+  Runners on several machines can share a label: each run goes to whichever
+  of them claims it first, so starting more of them spreads the load.
 - **Bound to a person.** A runner takes runs only from projects its owner
   (the agent token's person) can edit, and only it can answer for a run it
   took. `GET /api/runners` lists your runners, online or not, and the runs
