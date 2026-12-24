@@ -583,6 +583,8 @@ def test_push_many_from_python_and_the_command_line(served, tmp_path):
     assert out.returncode != 0 and "each node with its file" in out.stderr
 
 
+# A node run in this process takes its stdout, and the command's lines with it while a cascade is going.
+@pytest.mark.subprocess_runner
 def test_pushing_the_same_file_again_says_nothing_was_started(served, tmp_path, monkeypatch, capsys):
     """One file alone cascades only when its data changed: unchanged, it starts nothing, not even what is
     stale, and `exuvia push` says so (#764). The answer names no nodes, unlike several files' (#383)."""
