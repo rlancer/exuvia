@@ -1,0 +1,116 @@
+{
+  "title": "New York, drawn by its cabs: how it was made",
+  "docs": "data-sources",
+  "voice": "The narration, one segment per scene of film/film.ts, in order. `lead` is the picture before the line, `pad` the silence after it; `chapter` starts a YouTube chapter there. `voice_id` is George, a British storyteller. Until the narration is made, audio/timings.json is an estimate from the length of the lines.",
+  "voice_id": "JBFqnCBsd6RMkjVDRZzb",
+  "one_take": true,
+  "music": "A small late-night jazz trio for a short documentary about New York City: upright bass, brushed drums and a warm, close grand piano. 92 BPM, F minor resolving to A flat major, 4/4, light swing. One four-chord progression repeated throughout, with a spare five-note piano motif that returns unchanged. Starts with solo upright bass; brushes and piano join softly at about 20 seconds; the bass walks from 30 seconds; thins to bass and brushes at 58 seconds; warm and full again from 80 seconds; ends on one held major chord that rings out and fades to silence. Intimate, real acoustic instruments recorded close, natural room. Steady, cool, unhurried, leaves space for a narrator. Instrumental. No saxophone solo, no trumpet, no synthesizer, no key change, no sudden changes, no vocals.",
+  "music_at": 1.2,
+  "youtube": {
+    "title": "New York, drawn by its cabs: how we built it | exuvia",
+    "description": "A map of New York that nobody drew: 27.7 million spots where people got in and out of yellow cabs in October 2010. Then one Friday of it, ride by ride, and the years since, as Uber and Lyft arrive. Seventeen SQL and Python files read the city's open records, a React and WebGL view draws them with no map and no graphics library, and the whole thing is published as static files that refresh every Monday for $0.\n\nOpen it: https://exuvia.run/demos/nyc-taxi/\nThe source: https://github.com/rlancer/exuvia/tree/main/examples/nyc_taxi\nPublish your own for $0: https://exuvia.run/docs/deploy-free/\nhttps://exuvia.run/\n\nWhen and where each ride began and ended is in the data; the way between is drawn in. Rides of the newest Friday have a neighborhood, not an exact spot. Data: trip records of the NYC Taxi & Limousine Commission, and NYC Open Data.",
+    "tags": [
+      "exuvia",
+      "new york city",
+      "nyc taxi",
+      "data visualization",
+      "webgl",
+      "open data",
+      "uber",
+      "duckdb",
+      "sql",
+      "python",
+      "react",
+      "claude code",
+      "geospatial",
+      "data apps"
+    ]
+  },
+  "segments": [
+    {
+      "id": "print",
+      "chapter": "A map nobody drew",
+      "lead": 2.6,
+      "pad": 1.6,
+      "text": "Nobody drew this map. Every speck is a spot where someone got in or out of a yellow cab, in October, twenty ten. There are almost twenty-eight million of them."
+    },
+    {
+      "id": "streets",
+      "lead": 0.7,
+      "pad": 1.0,
+      "text": "The avenues are dark, because that's where you hail a cab. Central Park is blank."
+    },
+    {
+      "id": "five",
+      "chapter": "One Friday, ride by ride",
+      "lead": 1.2,
+      "pad": 0.9,
+      "text": "Now, take one day of it. A Friday, five in the morning. Every light is a real ride, leaving and arriving when it really did."
+    },
+    {
+      "id": "rush",
+      "pad": 1.0,
+      "lead": 0.8,
+      "text": "By nine, everybody wants one at once, and the typical cab does under nine miles an hour. On a bike, you'd pass it."
+    },
+    {
+      "id": "towers",
+      "chapter": "The tallest building is a train station",
+      "lead": 1.0,
+      "pad": 1.6,
+      "text": "Now build a tower out of the rides that begin on each corner. The tallest building in New York turns out to be a train station."
+    },
+    {
+      "id": "shift",
+      "lead": 0.9,
+      "pad": 1.2,
+      "text": "Then, just as the offices let out, a third of the rides vanish. That's when the drivers change shifts."
+    },
+    {
+      "id": "night",
+      "lead": 0.8,
+      "pad": 1.6,
+      "text": "The sun goes down, and the city goes out. After midnight the towers move downtown, to wherever the bars are."
+    },
+    {
+      "id": "years",
+      "chapter": "Then came the apps",
+      "lead": 0.8,
+      "pad": 3.4,
+      "text": "Now hold the clock at half past seven, and let the years go by. Yellow is cabs. Blue is cars you call with a phone."
+    },
+    {
+      "id": "now",
+      "lead": 0.4,
+      "pad": 1.2,
+      "text": "Today the cabs give less than a third of the rides they did. And most of the blue begins where cabs hardly ever went: outside Manhattan."
+    },
+    {
+      "id": "graph",
+      "chapter": "How it was made",
+      "lead": 0.5,
+      "pad": 0.9,
+      "text": "All of it is one web page, built with exuvia and Claude Code. Seventeen small files, SQL and Python, read the city's open records: fourteen million rides, for October alone."
+    },
+    {
+      "id": "publish",
+      "pad": 1.0,
+      "lead": 0.5,
+      "text": "One command turns that into plain files. There's no server behind them, and every Monday, GitHub runs it all again. The bill is zero dollars."
+    },
+    {
+      "id": "corner",
+      "chapter": "Pick a corner",
+      "lead": 0.6,
+      "pad": 1.0,
+      "text": "So pick a corner. The one you live on, or the one you're going to tonight. See when people hailed a cab there, and where they went."
+    },
+    {
+      "id": "end",
+      "lead": 1.0,
+      "pad": 3.6,
+      "text": "New York, drawn by its cabs. Made with exuvia."
+    }
+  ],
+  "lead": 0.4
+}

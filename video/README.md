@@ -273,6 +273,26 @@ ffmpeg -i out/help/climate-warming-loop.mp4 -filter_complex \
   -an -c:v libx264 -preset veryslow -crf 27 -pix_fmt yuv420p -movflags +faststart out/help/climate-warming-seamless.mp4
 ```
 
+### And another: `nyc-taxi`
+
+`help/nyc-taxi` is made the same way from `examples/nyc_taxi/views/drawn_by_cabs`:
+`film/film.ts` moves that view's camera and the clock of its Friday, and
+`capture.mjs` films the graph's real run and the published page's "Pick a
+corner". The steps are the ones above, with these names:
+
+```bash
+cp -r examples/nyc_taxi /tmp/nyc && uv run exuvia serve /tmp/nyc --port 7441
+node help/nyc-taxi/capture.mjs run http://127.0.0.1:7441
+uv run exuvia publish-view /tmp/nyc drawn_by_cabs --chrome none --no-precompress --out /tmp/nyc-page
+node help/nyc-taxi/capture.mjs page /tmp/nyc-page
+```
+
+Signs, numbers and the minute of the day follow the words of the narration
+(`word("shift", "a third")`), so changing a line in `script.json` that the film
+listens for stops the render with the word it misses. The numbers on screen are
+computed from the data; the ones that are spoken are checked by hand when the
+script or the data changes.
+
 ### Which machine records which
 
 | Videos | Need | Windows | Linux, macOS | The container |
