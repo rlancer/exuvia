@@ -62,6 +62,10 @@ class ResourceStore(HubRecordStore):
                 access[rid].append(a)
         return [{**r, **self._file(r["kind"], r.pop("value")), "access": access[r["id"]]} for r in rows]
 
+    def name(self, rid: str) -> str | None:
+        rows = self._q("select name from hub_resources where scope=? and id=?", (self.scope, rid))
+        return rows[0]["name"] if rows else None
+
     def create(self, name: str, kind: str, value: str, by: str | None) -> None:
         if not self._q(
             "insert into hub_resources (scope,id,name,kind,value,updated_at,updated_by) values (?,?,?,?,?,?,?) "

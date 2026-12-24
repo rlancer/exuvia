@@ -23,7 +23,8 @@ JDOE = {"sub": "u-jdoe", "preferred_username": "jdoe", "windows_username": "CORP
         "email": "jdoe@example.com", "email_verified": True}
 ENV = ("EXUVIA_API_TOKEN", "EXUVIA_BROWSER_AUTH", "EXUVIA_DB", "EXUVIA_ADMINS", "EXUVIA_APPS_DOMAIN",
        "EXUVIA_OIDC_CLIENT_SECRET", "EXUVIA_OIDC_SCOPES", "EXUVIA_OIDC_USERNAME_CLAIM",
-       "EXUVIA_OIDC_REQUIRE_VERIFIED_EMAIL", "EXUVIA_OIDC_SESSION_HOURS", "EXUVIA_TOKENS", "EXUVIA_SHARING")
+       "EXUVIA_OIDC_REQUIRE_VERIFIED_EMAIL", "EXUVIA_OIDC_SESSION_HOURS", "EXUVIA_TOKENS", "EXUVIA_SHARING",
+       "EXUVIA_OIDC_ALLOWED_DOMAINS", "EXUVIA_OIDC_ALLOWED_GROUPS", "EXUVIA_OIDC_ADMIN_GROUPS", "EXUVIA_OIDC_GROUPS_CLAIM")
 
 
 @pytest.fixture
@@ -71,6 +72,11 @@ def me(client, **kw):
     ("EXUVIA_OIDC_REQUIRE_VERIFIED_EMAIL", "maybe", "EXUVIA_OIDC_REQUIRE_VERIFIED_EMAIL"),
     ("EXUVIA_OIDC_SESSION_HOURS", "0", "EXUVIA_OIDC_SESSION_HOURS"),
     ("EXUVIA_OIDC_SESSION_HOURS", "soon", "EXUVIA_OIDC_SESSION_HOURS"),
+    ("EXUVIA_OIDC_ALLOWED_DOMAINS", "example", "EXUVIA_OIDC_ALLOWED_DOMAINS"),
+    ("EXUVIA_OIDC_ALLOWED_DOMAINS", "*.example.com", "EXUVIA_OIDC_ALLOWED_DOMAINS"),
+    ("EXUVIA_OIDC_ALLOWED_DOMAINS", ",", "EXUVIA_OIDC_ALLOWED_DOMAINS"),  # a rule that names nothing lets nobody guess
+    ("EXUVIA_OIDC_ALLOWED_GROUPS", " , ", "EXUVIA_OIDC_ALLOWED_GROUPS"),
+    ("EXUVIA_OIDC_GROUPS_CLAIM", "my groups", "EXUVIA_OIDC_GROUPS_CLAIM"),
 ])
 def test_bad_settings_stop_the_server_at_start(idp, tmp_path, monkeypatch, name, value, says):
     monkeypatch.setenv(name, value)
@@ -365,6 +371,77 @@ def test_a_verified_email_can_be_required(idp, tmp_path, monkeypatch):
         assert me(hub).status_code == 401
         assert sign_in(hub, idp, code="c2").status_code == 303
         assert me(hub).status_code == 200
+
+
+# -- who may sign in, and who is an admin -------------------------------------------------
+def test_only_people_in_an_allowed_email_domain_get_in(idp, tmp_path, monkeypatch):
+    monkeypatch.setenv("EXUVIA_OIDC_ALLOWED_DOMAINS", "Example.com, @corp.example")
+    with TestClient(create_hub_app(tmp_path / "hub")) as hub:
+        for claims, says in (
+            ({"email": "jdoe@elsewhere.example"}, "email domain of jdoe@elsewhere.example is not one"),
+            ({"email": "jdoe@sub.example.com"}, "is not one this hub lets in"),  # a subdomain is another domain
+            ({"email": "jdoe@example.com@elsewhere.example"}, "is not one this hub lets in"),
+            ({"email_verified": False}, "no verified email address"),
+        ):
+            r = sign_in(hub, idp, {**JDOE, **claims}, code="c-" + uuid.uuid4().hex)
+            assert r.status_code == 403 and says in r.text, r.text
+            assert me(hub).status_code == 401
+        assert hub.app.state.hub.users.list() == []  # someone turned away leaves no account
+        assert sign_in(hub, idp, {**JDOE, "email": "JDoe@Example.com"}).status_code == 303
+
+
+@pytest.mark.parametrize("where", ["token", "userinfo"])
+def test_only_people_in_an_allowed_group_get_in(idp, tmp_path, monkeypatch, where):
+    """The groups come in the ID token, or from userinfo when it has none."""
+    monkeypatch.setenv("EXUVIA_OIDC_ALLOWED_GROUPS", "/data team,analysts")
+    monkeypatch.setenv("EXUVIA_OIDC_GROUPS_CLAIM", "https://example.com/groups")
+    monkeypatch.setenv("EXUVIA_ADMINS", "jdoe")  # the rules hold for an admin too
+    with TestClient(create_hub_app(tmp_path / "hub")) as hub:
+        def attempt(groups):
+            sent = {} if groups is None else {"https://example.com/groups": groups}
+            idp.userinfo = {"sub": "u-jdoe", **(sent if where == "userinfo" else {})}
+            return sign_in(hub, idp, {**JDOE, **(sent if where == "token" else {})}, code="c-" + uuid.uuid4().hex)
+
+        for groups, says in ((None, "sent no https://example.com/groups claim"), ([], "You are not in a group"),
+                             (["Analysts", "/data"], "You are not in a group"), ({"analysts": True}, "sent no")):
+            r = attempt(groups)
+            assert r.status_code == 403 and says in r.text, r.text
+        assert attempt("analysts").status_code == 303  # one group, not in a list
+        hub.cookies.clear()
+        assert attempt(["other", "/data team"]).status_code == 303
+
+
+def test_a_provider_group_makes_admins_at_each_sign_in(idp, tmp_path, monkeypatch):
+    monkeypatch.setenv("EXUVIA_OIDC_ADMIN_GROUPS", "exuvia-admins")
+    monkeypatch.setenv("EXUVIA_ADMINS", "root")
+    with TestClient(create_hub_app(tmp_path / "hub")) as hub:
+        def role(claims):
+            hub.cookies.clear()
+            assert sign_in(hub, idp, claims, code="c-" + uuid.uuid4().hex).status_code == 303
+            return me(hub).json()["user"]["role"]
+
+        assert role({**JDOE, "groups": ["staff", "exuvia-admins"]}) == "admin"
+        token = hub.post("/api/me/tokens", json={}).json()["token"]
+
+        def as_agent():
+            return TestClient(hub.app).get("/api/me", headers={"Authorization": f"Bearer {token}"}).json()["user"]["role"]
+
+        assert as_agent() == "admin"
+        assert role({**JDOE, "groups": ["staff"]}) == "member"
+        assert as_agent() == "member"  # their agent token loses it with the sign-in, not a minute later
+        assert role({**JDOE, "groups": ["exuvia-admins"]}) == "admin"
+        assert role(JDOE) == "member"  # no groups claim: in no group
+        assert role({"sub": "u-root", "preferred_username": "root"}) == "admin"  # EXUVIA_ADMINS stays
+
+
+def test_without_admin_groups_a_role_given_by_hand_stays(idp, tmp_path):
+    with TestClient(create_hub_app(tmp_path / "hub")) as hub:
+        sign_in(hub, idp)
+        users = hub.app.state.hub.users
+        users.update(users.list()[0]["id"], role="admin")
+        hub.cookies.clear()
+        sign_in(hub, idp, {**JDOE, "groups": ["staff"]}, code="c2")
+        assert me(hub).json()["user"]["role"] == "admin"
 
 
 def test_no_join_by_email_and_two_users_can_share_one(idp, tmp_path, monkeypatch):
@@ -864,6 +941,10 @@ def test_deploy_manifests_forward_oidc_env_vars():
         "EXUVIA_OIDC_USERNAME_CLAIM",
         "EXUVIA_OIDC_REQUIRE_VERIFIED_EMAIL",
         "EXUVIA_OIDC_SESSION_HOURS",
+        "EXUVIA_OIDC_ALLOWED_DOMAINS",
+        "EXUVIA_OIDC_ALLOWED_GROUPS",
+        "EXUVIA_OIDC_ADMIN_GROUPS",
+        "EXUVIA_OIDC_GROUPS_CLAIM",
     }
     assert expected <= set(env), f"missing in compose.yaml: {sorted(expected - set(env))}"
     swarm = yaml.safe_load((root / "deploy" / "swarm.yaml").read_text(encoding="utf-8"))

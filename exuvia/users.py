@@ -309,13 +309,16 @@ class UserStore(HubRecordStore):
     # -- OIDC ------------------------------------------------------------------
     def oidc_sign_in(
         self, issuer: str, sub: str, name: str, email: str | None, claims: Mapping[str, Any], now: float | None = None,
+        admin: bool | None = None,
     ) -> User:
         """The user an OIDC sign-in is (oidc.py), recorded now. ``issuer`` and
         ``sub`` are the identity; ``name`` is the user name the username claim
         gave; ``email`` is a verified email or None (an unverified one is never
         passed here). An identity seen before is its user's. A new one joins
         the user an admin linked to one of its ``claims`` (consuming the link),
-        or starts a new user: never one by email. LinkConflict: links of two
+        or starts a new user: never one by email. ``admin``: the role the
+        provider's groups give (None: the user keeps the one they have); an
+        admin EXUVIA_ADMINS names stays one. LinkConflict: links of two
         different users match it."""
         now = time.time() if now is None else now
         subject = oidc_subject(issuer, sub)
@@ -346,13 +349,18 @@ class UserStore(HubRecordStore):
                 "update user_identities set email=coalesce(?, email), last_seen=? where scope=? and method=? and subject=?",
                 (email, now, self.scope, "oidc", subject),
             )
+            before = self._q("select role from users where scope=? and id=?", (self.scope, uid))[0]["role"]
             self._q(
                 "update users set name=?, email=coalesce(?, email), last_seen=?"
                 + (", role='admin', disabled=0" if pinned else "")
                 + " where scope=? and id=?",
                 (name, email, now, self.scope, uid),
             )
+            if admin is not None and not pinned:
+                self._q("update users set role=? where scope=? and id=?", ("admin" if admin else "member", self.scope, uid))
             rows = self._q(f"select {USER_COLS} from users where scope=? and id=?", (self.scope, uid))
+        if rows[0]["role"] != before:
+            self._changed()  # their other sessions and agent tokens get the new role at once
         return _user(rows[0])
 
     def _take_link(self, claims: Mapping[str, Any], now: float) -> str | None:

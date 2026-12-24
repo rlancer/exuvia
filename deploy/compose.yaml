@@ -52,6 +52,13 @@
 #                      native OIDC sign-in with EXUVIA_AUTH=oidc (optional:
 #                      EXUVIA_OIDC_SCOPES, EXUVIA_OIDC_USERNAME_CLAIM,
 #                      EXUVIA_OIDC_REQUIRE_VERIFIED_EMAIL, EXUVIA_OIDC_SESSION_HOURS)
+#   EXUVIA_OIDC_ALLOWED_DOMAINS / EXUVIA_OIDC_ALLOWED_GROUPS  who of those the
+#                      provider lets in may sign in: email domains, and the
+#                      provider's groups (comma-separated; default: everyone)
+#   EXUVIA_OIDC_ADMIN_GROUPS  the provider's groups whose people are admins
+#                      (EXUVIA_OIDC_GROUPS_CLAIM: the claim, default groups)
+#   EXUVIA_AUDIT_DAYS  how long the audit log keeps an entry, default 365 (0:
+#                      for good). EXUVIA_AUDIT_STDOUT `on`: print each too
 #   EXUVIA_ADMINS      user names or emails (comma-separated) who are always
 #                      admins: they manage everyone else under Users
 #                      (README "Schedules, auth and settings")
@@ -134,6 +141,12 @@ services:
       EXUVIA_OIDC_USERNAME_CLAIM: ${EXUVIA_OIDC_USERNAME_CLAIM:-}
       EXUVIA_OIDC_REQUIRE_VERIFIED_EMAIL: ${EXUVIA_OIDC_REQUIRE_VERIFIED_EMAIL:-}
       EXUVIA_OIDC_SESSION_HOURS: ${EXUVIA_OIDC_SESSION_HOURS:-}
+      EXUVIA_OIDC_ALLOWED_DOMAINS: ${EXUVIA_OIDC_ALLOWED_DOMAINS:-}
+      EXUVIA_OIDC_ALLOWED_GROUPS: ${EXUVIA_OIDC_ALLOWED_GROUPS:-}
+      EXUVIA_OIDC_ADMIN_GROUPS: ${EXUVIA_OIDC_ADMIN_GROUPS:-}
+      EXUVIA_OIDC_GROUPS_CLAIM: ${EXUVIA_OIDC_GROUPS_CLAIM:-}
+      EXUVIA_AUDIT_DAYS: ${EXUVIA_AUDIT_DAYS:-}
+      EXUVIA_AUDIT_STDOUT: ${EXUVIA_AUDIT_STDOUT:-}
       EXUVIA_ADMINS: ${EXUVIA_ADMINS:-}
       EXUVIA_DEFAULT_ACCESS: ${EXUVIA_DEFAULT_ACCESS:-}
       EXUVIA_APPS_DOMAIN: ${EXUVIA_APPS_DOMAIN:-}

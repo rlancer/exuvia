@@ -1,7 +1,8 @@
 # Status
 
-Prototype. Not yet: SAML sign-in or syncing groups from OIDC claims (native OIDC
-sign-in works, and sign-in proxy headers still work too), sharing one project with
+Prototype. Not yet: SAML sign-in, SCIM, or giving a project to an SSO group (native OIDC
+sign-in works, with rules for who gets in and who is an admin, and sign-in
+proxy headers still work too), sharing one project with
 several groups (a project is in at most one), executor autoscaling, non-Python
 runtimes, reading secrets from an external secret manager (Vault, a cloud's).
 

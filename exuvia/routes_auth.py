@@ -944,7 +944,9 @@ def _oidc_routes_cached() -> list[Any]:
         try:
             tokens = await provider.exchange(code, login.verifier)
             claims = await provider.verify(tokens["id_token"], login.nonce)
-            if cfg.username_claim not in claims or "email" not in claims:  # a claim only userinfo has
+            if cfg.username_claim not in claims or "email" not in claims or (
+                cfg.needs_groups and cfg.groups_claim not in claims
+            ):  # a claim only userinfo has
                 info = await provider.userinfo(str(tokens.get("access_token") or ""), claims["sub"])
                 claims = {**info, **claims}
         except oidc.ProviderError as e:
@@ -952,16 +954,27 @@ def _oidc_routes_cached() -> list[Any]:
         except oidc.TokenError as e:
             return refused("Sign-in refused", f"The sign-in provider's ID token did not check out: {e}.", 401, login.next)
         email = oidc.verified_email(claims)
-        if cfg.require_verified_email and email is None:
-            return refused("Sign-in refused", "exuvia needs a verified email address for you "
-                           "(EXUVIA_OIDC_REQUIRE_VERIFIED_EMAIL), and the sign-in provider gave none.", 403, login.next)
         name = oidc.username(claims, cfg.username_claim)
+        log = getattr(request.app.state, "audit", None)  # the hub's (audit.py); serve has none
+
+        async def note(outcome: str, uid: str | None = None, **detail: Any) -> None:
+            if log is not None:
+                await asyncio.to_thread(log.signed_in, name, uid, outcome, {"email": email, **detail})
+
+        why = oidc.refusal(cfg, claims)
+        if why is not None:
+            await note("denied", reason=why)
+            return refused("Sign-in refused", why, 403, login.next)
         try:
             user = await asyncio.to_thread(
-                users.oidc_sign_in, cfg.issuer, claims["sub"], name, email, oidc.link_claims(claims)
+                users.oidc_sign_in, cfg.issuer, claims["sub"], name, email, oidc.link_claims(claims),
+                admin=oidc.admin_by_group(cfg, claims),
             )
         except LinkConflict as e:
+            await note("denied", reason=str(e))
             return refused("Sign-in refused", str(e), 403, login.next)
+        await note("denied" if user.disabled else "ok", user.id,
+                   **({"reason": "the account is disabled"} if user.disabled else {"role": user.role}))
         if user.disabled:
             return _page("Account disabled", "<p>Your exuvia account is disabled: ask an admin to enable it.</p>", 403)
         old = request.cookies.get(cfg.session_cookie)

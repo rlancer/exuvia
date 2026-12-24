@@ -95,6 +95,11 @@ def _smtp_login() -> dict[str, Any]:
                  note="Set the user name and password in the URL, or in these two settings (each also as _FILE).")
 
 
+def _listed(env: str, none: str) -> str:
+    """A comma-separated setting, spaced."""
+    return ", ".join(p.strip() for p in _env(env).split(",") if p.strip()) or none
+
+
 def _sign_in(auth_method: str) -> list[dict[str, Any]]:
     from .auth import DEFAULT_EMAIL_HEADER, DEFAULT_USER_HEADER, distinct_headers
     from .sharing import new_project_general
@@ -114,6 +119,12 @@ def _sign_in(auth_method: str) -> list[dict[str, Any]]:
         _item("Verified email required", "EXUVIA_OIDC_REQUIRE_VERIFIED_EMAIL",
               "yes" if _env("EXUVIA_OIDC_REQUIRE_VERIFIED_EMAIL").lower() in ("on", "true", "1", "yes") else "no",
               note="An email the provider has not verified is never stored or mailed either way."),
+        _item("Email domains let in", "EXUVIA_OIDC_ALLOWED_DOMAINS", _listed("EXUVIA_OIDC_ALLOWED_DOMAINS", "any"),
+              note="Judged by the verified email, at each sign-in."),
+        _item("Groups let in", "EXUVIA_OIDC_ALLOWED_GROUPS", _listed("EXUVIA_OIDC_ALLOWED_GROUPS", "any")),
+        _item("Admin groups", "EXUVIA_OIDC_ADMIN_GROUPS", _listed("EXUVIA_OIDC_ADMIN_GROUPS", "none"),
+              note="With any, each sign-in sets who is an admin, over what the Users section says."),
+        _item("Groups from", "EXUVIA_OIDC_GROUPS_CLAIM", _env("EXUVIA_OIDC_GROUPS_CLAIM") or "groups"),
         _item("Sessions last", "EXUVIA_OIDC_SESSION_HOURS", f"{_env('EXUVIA_OIDC_SESSION_HOURS') or '12'} hours"),
     ] if auth_method == "oidc" else []
     return [
@@ -189,6 +200,7 @@ def _runs() -> list[dict[str, Any]]:
 
 
 def _storage() -> list[dict[str, Any]]:
+    from .audit import audit_days, audit_stdout
     from .db import database_url
 
     db = database_url()
@@ -222,6 +234,9 @@ def _storage() -> list[dict[str, Any]]:
               "the server's key" if _env("EXUVIA_SECRETS_KEY") or _env("EXUVIA_SECRETS_KEY_FILE") else "a key per project",
               is_set=bool(_env("EXUVIA_SECRETS_KEY") or _env("EXUVIA_SECRETS_KEY_FILE")),
               note="What encrypts the projects', groups' and hub's secrets."),
+        _item("Audit log kept", "EXUVIA_AUDIT_DAYS", f"{audit_days():g} days" if audit_days() else "for good"),
+        _item("Audit log printed too", "EXUVIA_AUDIT_STDOUT", "yes" if audit_stdout() else "no",
+              note="A line of JSON per entry on standard output, for a log collector."),
     ]
 
 

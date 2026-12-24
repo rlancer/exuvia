@@ -369,11 +369,12 @@ patch version by `.github/workflows/release.yml`. It waits for CI
 that tag:
 
 - `publish.yml` builds exactly the tag's version, bundles the UI into the
-  wheel and publishes to PyPI. It uses trusted publishing, so no
-  token is stored anywhere.
+  wheel, signs the files (PEP 740 attestations) and publishes to PyPI. It
+  uses trusted publishing, so no token is stored anywhere.
 - `image.yml` builds the container image for linux/amd64 and linux/arm64,
   with the tag's version passed in as `EXUVIA_VERSION`, and pushes it to
-  `ghcr.io/rlancer/exuvia` as `<version>`, `<major>.<minor>` and `latest`.
+  `ghcr.io/rlancer/exuvia` as `<version>`, `<major>.<minor>` and `latest`,
+  with an SBOM and signed provenance (`SECURITY.md`, "Checking a release").
 
 Neither runs the tests again: the tag lands only on a commit whose full CI
 run passed on `main`. A commit whose CI fails (or is cancelled by a newer

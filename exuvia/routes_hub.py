@@ -2,7 +2,7 @@
 ``create_hub_app``): the project list, creating, forking, renaming and
 deleting projects and applying a template, ``/api/tools`` and ``/api/guide``
 for ``exuvia mcp --url <hub>``, ticking every schedule, the hub's state,
-the admin page's settings and storage, export and import, and the hub's
+the admin page's settings, storage and audit log, export and import, and the hub's
 own variables. ``create_hub_app`` adds them with ``_hub_routes``."""
 
 from __future__ import annotations
@@ -11,15 +11,15 @@ import asyncio
 import os
 import tempfile
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
-from . import auth, hosting, locks, transfer
+from . import audit, auth, hosting, locks, transfer
 from .agent_mcp import enabled as agent_mcp_enabled
 from .backup import BackupRefused
 from .envvars import EnvError, public as envvars_public
@@ -469,6 +469,31 @@ def _hub_routes(
         from .storage import hub_report
 
         return await asyncio.to_thread(hub_report, hub.root, hub.list())
+
+    @app.get("/api/admin/audit")
+    def admin_audit(
+        q: str = "", outcome: Literal["ok", "denied"] | None = None, since: float | None = None, until: float | None = None,
+        before: str | None = None, limit: int = Query(100, ge=1, le=audit.MAX_PAGE),
+    ) -> dict[str, Any]:
+        """The hub's audit log (audit.py), newest first. ``q``: words an entry
+        has in its person, action, project, target or detail. ``since`` and
+        ``until``: Unix seconds. ``next``: pass it as ``before`` for the
+        entries after these (null: there are no more)."""
+        require_admin()
+        rows = hub.audit.page(q=q, outcome=outcome, since=since, until=until, before=before, limit=limit)
+        return {"entries": rows, "next": rows[-1]["id"] if len(rows) == limit else None, "days": hub.audit.days}
+
+    @app.get("/api/admin/audit/export")
+    def admin_audit_export(
+        format: Literal["csv", "jsonl"] = "csv", q: str = "", outcome: Literal["ok", "denied"] | None = None,
+        since: float | None = None, until: float | None = None,
+    ) -> StreamingResponse:
+        """Every entry that matches, as a file. The export is an entry of its own."""
+        require_admin()
+        found = hub.audit.each(q=q, outcome=outcome, since=since, until=until)
+        lines, media = (audit.as_csv(found), "text/csv") if format == "csv" else (audit.as_jsonl(found), "application/jsonl")
+        return StreamingResponse(lines, media_type=media, headers={
+            "Content-Disposition": f'attachment; filename="exuvia-audit.{format}"', "Cache-Control": "no-store"})
 
     @app.get("/api/hub/export")
     async def hub_export() -> FileResponse:
