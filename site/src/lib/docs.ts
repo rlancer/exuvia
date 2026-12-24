@@ -473,10 +473,10 @@ const PAGE_VIDEOS: Record<string, PageVideo[]> = {
     { video: "climate-warming", caption: "NOAA's temperature record since 1850, fetched by eleven Python and SQL files and drawn as a globe on a page with no server." },
   ],
   canvas: [
-    { video: "exploring-data", caption: "A node's data: quick insights, sorting and filtering, the chart, SQL, a filter in plain words and downloads." },
+    { video: "exploring-data", caption: "Six thousand rides in one table: sort, filter, pick rows on the chart, write a query, or say what you want in plain words." },
   ],
   downloads: [
-    { video: "exploring-data", caption: "A node's data, from quick insights and filters to SQL and downloads." },
+    { video: "exploring-data", caption: "What's in a node's table, from sorting and filters to SQL, with a download of just the rows you picked." },
   ],
   views: [
     { video: "views", caption: "The agent writes a view, you change its code by hand, and one line in a node keeps its number current. Then it opens as an app." },
