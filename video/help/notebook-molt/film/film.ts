@@ -13,7 +13,16 @@ import { Light } from "../../../src/light.js";
 import { AWAY, DOTS, buffer, clamp, dice, ease, ink, mix, out, smooth } from "../../../src/shapes.js";
 import script from "../script.json";
 
-const [W, H] = script.size;
+// The cut for a feed is 4:5. `--cut short` is 9:16, where YouTube lays the title over the foot of the
+// picture: everything sits a little lower, clear of that, and only the notebook runs on under it.
+const cut = new URLSearchParams(location.search).get("cut") as keyof typeof script.cuts | null;
+const [W, H] = cut ? script.cuts[cut] : script.size;
+const DROP = Math.round((H - 1350) / 3);
+const MORE = H - 1350 - DROP;
+for (const [name, value] of [["high", H], ["drop", DROP], ["more", MORE]] as const) document.documentElement.style.setProperty(`--${name}`, `${value}px`);
+document.documentElement.classList.toggle("tall", MORE > 0);
+/** A place on the 4:5 page, from its top, as the dots count: up from the middle of the picture. */
+const up = (y: number) => H / 2 - DROP - y;
 const $ = <T extends Element = HTMLElement>(selector: string) => document.querySelector(selector) as unknown as T;
 
 // ---- time -----------------------------------------------------------------
@@ -122,7 +131,7 @@ function shape(specs: Spec[]): Shape {
   const all = specs.length > DOTS ? specs.filter((_, i) => Math.floor((i * DOTS) / specs.length) !== Math.floor(((i - 1) * DOTS) / specs.length)) : [...specs];
   while (all.length < DOTS) {
     const n = all.length;
-    const [x, y, z] = [(dice(n, 5) - 0.5) * 2300, (dice(n, 7) - 0.5) * 2100, dice(n, 8) * 1200 - 900];
+    const [x, y, z] = [(dice(n, 5) - 0.5) * 2300, (dice(n, 7) - 0.5) * 2100 * (H / 1350), dice(n, 8) * 1200 - 900];
     const l = 0.3 * (0.3 + 0.7 * dice(n, 9));
     all.push({ x, put: (t) => [x + Math.sin(t * 0.2 + n) * 14, y + Math.sin(t * 0.3 + n) * 8, z, 0.42 * l, 0.56 * l, l, 1.7] });
   }
@@ -134,9 +143,9 @@ const round = (pen: CanvasRenderingContext2D, x: number, y: number, w: number, h
   pen.roundRect(x, y, w, h, r);
   pen.stroke();
 };
-const NOTE = { x: 40, y: 366, w: 1000, h: 1100 };
+const NOTE = { x: 40, y: 366, w: 1000, h: 1100 + MORE };
 /** Where the notebook gives: down its middle, in facets. */
-const CRACK: [number, number][] = [[520, 366], [574, 452], [492, 560], [590, 668], [500, 770], [566, 880], [470, 988], [556, 1100], [496, 1210], [560, 1350]];
+const CRACK: [number, number][] = [[520, 366], [574, 452], [492, 560], [590, 668], [500, 770], [566, 880], [470, 988], [556, 1100], [496, 1210], [560, 1350], ...(MORE ? ([[486, 1470], [570, 1590], [510, 1350 + MORE]] as [number, number][]) : [])];
 
 /** The outline the notebook leaves, the crack in it: what is left behind. */
 const outline = (many: number, deep: number) =>
@@ -175,12 +184,12 @@ function files(): Shape {
       let d = (j / many) * 2 * (w + h);
       const [x, y] = d < w ? [d, 0] : (d -= w) < h ? [w, d] : (d -= h) < w ? [w - d, h] : [0, h - (d - w)];
       const tone = c === 5 ? [0.55, 0.75, 1] : [0.32, 0.72, 0.6];
-      specs.push(...fixed([[f.x - w / 2 + x - W / 2, H / 2 - (f.y - h / 2 + y), 0, tone[0], tone[1], tone[2], 2.8]]));
+      specs.push(...fixed([[f.x - w / 2 + x - W / 2, up(f.y - h / 2 + y), 0, tone[0], tone[1], tone[2], 2.8]]));
     }
   });
   WIRES.forEach(([a, b], w) => {
-    const [ax, ay] = [FILES[a].x - W / 2, H / 2 - FILES[a].y - tall(a) / 2];
-    const [bx, by] = [FILES[b].x - W / 2, H / 2 - FILES[b].y + tall(b) / 2];
+    const [ax, ay] = [FILES[a].x - W / 2, up(FILES[a].y) - tall(a) / 2];
+    const [bx, by] = [FILES[b].x - W / 2, up(FILES[b].y) + tall(b) / 2];
     const bend = (ay - by) * 0.55;
     const path = (u: number) => {
       const v = 1 - u;
@@ -305,7 +314,7 @@ async function start() {
   const error = cells[3].el.querySelector<HTMLElement>(".error")!;
   error.style.display = "none";
   for (const c of cells) [c.top, c.bottom] = [c.el.offsetTop, c.el.offsetTop + c.el.offsetHeight];
-  const VIEW = 924;
+  const VIEW = 924 + MORE;
   const line = $<SVGPathElement>("#first .line");
   line.style.strokeDasharray = "1";
   const rerunAt = at.rerun.start + 1.0;
@@ -350,13 +359,13 @@ async function start() {
       drawNotebook(at.molt.start);
       pen.strokeStyle = pen.fillStyle = "#9db9ff";
       pen.lineWidth = 5;
-      round(pen, NOTE.x, NOTE.y, NOTE.w, NOTE.h, 18);
+      round(pen, NOTE.x, NOTE.y + DROP, NOTE.w, NOTE.h, 18);
       pen.lineWidth = 3;
       const stage = $("#stage").getBoundingClientRect();
       for (const el of document.querySelectorAll<HTMLElement>("#cells .in pre, #cells .out")) {
         const box = el.getBoundingClientRect();
         const y = box.top - stage.top;
-        if (y > H || y < NOTE.y + 100 || getComputedStyle(el).visibility === "hidden" || !box.height) continue;
+        if (y > H || y < NOTE.y + DROP + 100 || getComputedStyle(el).visibility === "hidden" || !box.height) continue;
         pen.strokeStyle = el.classList.contains("error") ? "#ff7b8e" : "#7fa2f5";
         round(pen, box.left - stage.left, y, box.width, box.height, 8);
         if (el.tagName === "PRE") {
@@ -373,11 +382,11 @@ async function start() {
     const seam = 34 * (Math.abs((((y + 1000) / 62) % 2) - 1) * 2 - 1);
     const side = x > seam ? 1 : -1;
     const lean = side * 0.045;
-    return [(x * Math.cos(lean) + y * Math.sin(lean) + side * 17) * 0.76 - 170, (y * Math.cos(lean) - x * Math.sin(lean)) * 0.76 - 30, z - 120, ...rest];
+    return [(x * Math.cos(lean) + y * Math.sin(lean) + side * 17) * 0.76 - 170, (y * Math.cos(lean) - x * Math.sin(lean)) * 0.76 + up(705), z - 120, ...rest];
   };
   const poseOf = (t: number) => {
     const k = ease(t, at.end.start + 1.5, 2.9);
-return { x: mix(-170, 70, k), y: mix(-30, -205, k) + Math.sin(t * 1.5) * 4, z: mix(-60, 190, k), unit: 47, yaw: 0.3 + 0.06 * Math.sin(t * 0.9) - 0.1 * Math.sin(Math.PI * k) };
+    return { x: mix(-170, 70, k), y: up(mix(705, 880, k)) + Math.sin(t * 1.5) * 4, z: mix(-60, 190, k), unit: 47, yaw: 0.3 + 0.06 * Math.sin(t * 0.9) - 0.1 * Math.sin(Math.PI * k) };
   };
   const shell = outline(11500, 24).map(opened);
   const CUES: { at: number; over: number; stray: number; shape: Shape }[] = [
@@ -466,8 +475,8 @@ return { x: mix(-170, 70, k), y: mix(-30, -205, k) + Math.sin(t * 1.5) * 4, z: m
       const el = $(`#${id}`);
       if (on && !el.childElementCount) {
         el.innerHTML = whole.innerHTML.replace('id="cells"', 'class="cells"').replace(/ id="[^"]*"/g, "");
-        const cut = CRACK.map(([x, y]) => `${x - NOTE.x}px ${y - NOTE.y + (y === 1350 ? 60 : 0)}px`);
-        const edge = side < 0 ? ["-60px -60px", ...cut, "-60px 1100px"] : ["1060px -60px", ...cut, "1060px 1100px"];
+        const cut = CRACK.map(([x, y]) => `${x - NOTE.x}px ${y - NOTE.y + (y === 1350 + MORE ? 60 : 0)}px`);
+        const edge = side < 0 ? ["-60px -60px", ...cut, `-60px ${NOTE.h}px`] : ["1060px -60px", ...cut, `1060px ${NOTE.h}px`];
         el.style.clipPath = `polygon(${edge.join(",")})`;
         el.style.transformOrigin = "50% 110%";
       }
@@ -522,8 +531,8 @@ return { x: mix(-170, 70, k), y: mix(-30, -205, k) + Math.sin(t * 1.5) * 4, z: m
       await footage(img, `../shots/claude/${frame(shellFrames, real)}`);
       // The foot of the terminal, where it is asked and answers.
       img.style.width = "1000px";
-      const up = mix(933 - 376, 262, ease(t, begin + 2.75, 0.5));
-      img.style.transform = `translateY(${-up}px)`;
+      const scrolled = mix(933 - 376, 262, ease(t, begin + 2.75, 0.5));
+      img.style.transform = `translateY(${-scrolled}px)`;
       await footage(picture, `../shots/graph/${frame(graphFrames, real)}`);
       const close = ease(t, born + 0.25, 1.2);
       const k = mix(1000 / 760, 2.7, close);

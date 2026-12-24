@@ -2,6 +2,7 @@
   "title": "The notebook molts",
   "about": "A short upright film for a feed, made to be read with the sound off: no narration, so the words on screen are here. `dur` is how long each scene is, in seconds; `lines` are its headlines, each with the second of the scene it comes up at.",
   "size": [1080, 1350],
+  "cuts": { "short": [1080, 1920] },
   "segments": [
     { "id": "love", "dur": 3.4, "lines": [[0, "Notebooks\nwere great."]] },
     { "id": "flood", "dur": 3.8, "lines": [[0, "Then AI started\nwriting the code."]] },
