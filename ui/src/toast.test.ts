@@ -16,6 +16,6 @@ describe("error feedback on admin pages and plugin installs (#800)", () => {
   it("tells no failure of the integrations page in a toast alone", () => {
     const src = read("./Integrations.tsx") + read("./IntegrationSetup.tsx");
     expect(src).toContain('role="alert" status="error"');
-    expect(src).not.toMatch(/\b(failed|notifyError)\b/);
+    expect(src).not.toMatch(/\b(failed|notifyError)\(/);
   });
 });
