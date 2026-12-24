@@ -1,0 +1,8 @@
+{
+  "name": "Decision review",
+  "stages": {
+    "input": {"title": "Brief", "nodes": ["brief"]},
+    "review": {"title": "Independent reviews", "nodes": ["proposal", "risks"]},
+    "output": {"title": "Decision", "nodes": ["decision"]}
+  }
+}
