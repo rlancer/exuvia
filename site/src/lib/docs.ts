@@ -291,12 +291,6 @@ const PAGES: PageSpec[] = [
     source: { doc: "execution-model.md" },
     summary: "Content-addressed outputs, derived freshness, schedules, cascade, every version of the code, tags, and the history mirrored or backed up to git.",
   },
-  {
-    slug: "status",
-    group: "Reference",
-    source: { doc: "status.md" },
-    summary: "Where exuvia stands and what it does not do yet.",
-  },
 ];
 
 type Figure = {

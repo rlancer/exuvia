@@ -23,7 +23,9 @@ at a time and return a content-addressed artifact; they hold no project state.
   and cached on the executor, so unchanged code is not re-sent. So are the
   files of a [partitioned](partitioned-nodes.md)
   input: a run sends only the ones the executor lacks, and the executor drops
-  a file no run has used for `EXUVIA_CHUNK_TTL_DAYS` (default 7).
+  a file no run has used for `EXUVIA_CHUNK_TTL_DAYS` (default 7). exuvia
+  doesn't start or stop executors as load changes: scaling them is up to the
+  platform they run on.
 
 Executor protocol (bearer `EXUVIA_EXECUTOR_TOKEN`):
 

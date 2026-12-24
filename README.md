@@ -188,7 +188,7 @@ on GitHub:
 - **AI and agents:** [The agent](https://github.com/rlancer/exuvia/blob/main/docs/agent.md) · [MCP](https://github.com/rlancer/exuvia/blob/main/docs/mcp.md)
 - **Automation and delivery:** [Timeline](https://github.com/rlancer/exuvia/blob/main/docs/timeline.md) · [Email from nodes](https://github.com/rlancer/exuvia/blob/main/docs/node-email.md) · [Publishing](https://github.com/rlancer/exuvia/blob/main/docs/publishing.md)
 - **Deployment and administration:** [Deploy free](https://github.com/rlancer/exuvia/blob/main/docs/deploy-free.md) · [Deploying](https://github.com/rlancer/exuvia/blob/main/docs/deploying.md) · [Hub](https://github.com/rlancer/exuvia/blob/main/docs/hub.md) · [Isolated projects](https://github.com/rlancer/exuvia/blob/main/docs/isolation.md) · [Storage](https://github.com/rlancer/exuvia/blob/main/docs/storage.md) · [Records](https://github.com/rlancer/exuvia/blob/main/docs/records.md)
-- **Reference:** [Command line](https://github.com/rlancer/exuvia/blob/main/docs/command-line.md) · [HTTP API](https://github.com/rlancer/exuvia/blob/main/docs/http-api.md) · [Architecture](https://github.com/rlancer/exuvia/blob/main/docs/architecture.md) · [Execution model](https://github.com/rlancer/exuvia/blob/main/docs/execution-model.md) · [Status](https://github.com/rlancer/exuvia/blob/main/docs/status.md)
+- **Reference:** [Command line](https://github.com/rlancer/exuvia/blob/main/docs/command-line.md) · [HTTP API](https://github.com/rlancer/exuvia/blob/main/docs/http-api.md) · [Architecture](https://github.com/rlancer/exuvia/blob/main/docs/architecture.md) · [Execution model](https://github.com/rlancer/exuvia/blob/main/docs/execution-model.md)
 
 ## Contributing
 
@@ -196,11 +196,9 @@ See [CONTRIBUTING.md](https://github.com/rlancer/exuvia/blob/main/CONTRIBUTING.m
 for setting up a checkout, running tests, building the UI, image and website,
 and how releases work.
 
-## Status
+## Bugs and requests
 
-Prototype — see [Status](https://github.com/rlancer/exuvia/blob/main/docs/status.md)
-for what is built and what is not yet implemented. Found a bug, or something
-missing? Open an issue at
+Found a bug, or something missing? Open an issue at
 [github.com/rlancer/exuvia/issues](https://github.com/rlancer/exuvia/issues) (or
 have your agent draft one with `report_issue`).
 

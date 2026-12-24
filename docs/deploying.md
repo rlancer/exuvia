@@ -1149,6 +1149,10 @@ Then `EXUVIA_OIDC_ISSUER=https://sso.example.com/realms/<realm>`,
 `EXUVIA_OIDC_CLIENT_ID=exuvia` and
 `EXUVIA_PUBLIC_URL=https://exuvia.example.com`.
 
+**SAML and SCIM.** exuvia speaks OIDC, not SAML: put a provider that speaks
+both, such as Keycloak, in between. It has no SCIM: an account is made at the
+person's first sign-in, and an admin disables it under **Users**.
+
 **Moving from a sign-in proxy.** A new OIDC account never joins an
 existing user by email: an admin links it beforehand. A link names a
 user and the value a claim will have on their first OIDC sign-in; that
