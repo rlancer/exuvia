@@ -18,6 +18,7 @@
     uv run scripts/youtube_upload.py getting-started --captions
     uv run scripts/youtube_upload.py getting-started --set-thumbnail
     uv run scripts/youtube_upload.py getting-started --publish
+    uv run scripts/youtube_upload.py <name> --video <name>_4k.mp4 --short    # an upright one
 
 Run from the repo root. The name is `exuvia-overview` or a help video folder
 under `video/help/<name>/` (or any name when `--video` is passed).
@@ -772,6 +773,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="schedule upload to go public at this UTC time (uploads private with status.publishAt)",
     )
     ap.add_argument("--dry-run", action="store_true", help="show the form and check files; upload nothing")
+    ap.add_argument("--short", action="store_true", help="the video is an upright YouTube Short, not landscape")
     ap.add_argument("--no-wait", action="store_true", help="do not poll YouTube until processing finishes")
     ap.add_argument("--update", action="store_true", help="update title, description, tags and category on an existing video")
     ap.add_argument("--captions", action="store_true", help="upload/replace English .srt captions on an existing video")
@@ -854,8 +856,12 @@ def main(argv: list[str] | None = None) -> None:
 
     assert video is not None
     info = probe(video)
-    if info and info["width"] <= info["height"]:
-        sys.exit(f"{video} is {describe_probe(info)}: expected landscape (16:9).")
+    upright = bool(info) and info["width"] <= info["height"]
+    if info and upright != args.short:
+        sys.exit(
+            f"{video} is {describe_probe(info)}: "
+            + ("expected upright (9:16) for --short." if args.short else "expected landscape (16:9), or pass --short.")
+        )
 
     print(f"\n{form['name']}")
     print(f"  Title:       {form['title']}")

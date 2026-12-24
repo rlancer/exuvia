@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import re
 import subprocess
@@ -143,6 +144,30 @@ def test_cli_list_and_dry_run(tmp_path: Path) -> None:
     assert "Visibility:  unlisted; Science & Technology" in res2.stdout
     assert str(srt) in res2.stdout
     assert str(chapters) in res2.stdout
+
+
+@pytest.mark.skipif(os.name == "nt", reason="stands in for ffprobe with a shell script")
+def test_cli_wants_short_for_an_upright_video_and_only_then(tmp_path: Path) -> None:
+    video = tmp_path / "fork_4k.mp4"
+    video.write_bytes(b"not-a-real-mp4")
+    ffprobe = tmp_path / "ffprobe"
+
+    def dry_run(size: tuple[int, int], *flags: str) -> subprocess.CompletedProcess[str]:
+        found = {"streams": [{"width": size[0], "height": size[1], "r_frame_rate": "30/1"}], "format": {"duration": "59.6"}}
+        ffprobe.write_text(f"#!/bin/sh\necho '{json.dumps(found)}'\n", encoding="utf-8")
+        ffprobe.chmod(0o755)
+        return subprocess.run(
+            [sys.executable, str(SCRIPT_PATH), "fork", "--video", str(video), "--dry-run", *flags],
+            cwd=REPO,
+            capture_output=True,
+            text=True,
+            env=dict(os.environ, PATH=str(tmp_path)),
+        )
+
+    assert dry_run((3840, 2160)).returncode == 0
+    assert dry_run((2160, 3840), "--short").returncode == 0
+    assert "or pass --short" in dry_run((2160, 3840)).stderr
+    assert "expected upright" in dry_run((3840, 2160), "--short").stderr
 
 
 def test_find_caption_track_matches_named_and_studio_unnamed() -> None:
