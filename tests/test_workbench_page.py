@@ -178,4 +178,15 @@ def test_an_empty_project_starts_with_one_question(chrome, tmp_path, monkeypatch
         page.eval(f"{button('Create')}.click()")
         wait_for(page, "document.querySelectorAll('.react-flow__node-card').length === 1")
         wait_for(page, f"!!{side} && !!{button('New node')} && !document.body.innerText.includes('What do you want to build?')")
+        if agent:
+            # At the panel's minimum width the prompt wraps above the model and Send button.
+            page.eval(f"{side}.style.width = '280px'")
+            wait_for(page, f"!!{side}.querySelector('[contenteditable=true]')")
+            assert page.eval("""(async () => {
+              await document.fonts.ready;
+              const editor = document.querySelector('aside [contenteditable=true]');
+              const prompt = editor.previousElementSibling;
+              const send = document.querySelector('aside button[aria-label="Send"]');
+              return prompt.getBoundingClientRect().bottom <= send.getBoundingClientRect().top;
+            })()""")
         page.close()
