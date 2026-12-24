@@ -1,41 +1,41 @@
 {
  "print": {
-  "duration": 11.04
+  "duration": 10.919
  },
  "streets": {
-  "duration": 5.62
+  "duration": 5.172
  },
  "five": {
-  "duration": 8.61
+  "duration": 8.673
  },
  "rush": {
-  "duration": 7.92
+  "duration": 7.576
  },
  "towers": {
-  "duration": 8.82
+  "duration": 7.314
  },
  "shift": {
-  "duration": 7.08
+  "duration": 6.531
  },
  "night": {
-  "duration": 7.5
+  "duration": 7.027
  },
  "years": {
-  "duration": 7.99
+  "duration": 8.124
  },
  "now": {
-  "duration": 9.44
+  "duration": 8.438
  },
  "graph": {
-  "duration": 12.01
+  "duration": 13.427
  },
  "publish": {
-  "duration": 9.79
+  "duration": 9.456
  },
  "corner": {
-  "duration": 9.1
+  "duration": 7.314
  },
  "end": {
-  "duration": 3.19
+  "duration": 4.101
  }
 }

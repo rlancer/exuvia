@@ -1,10 +1,10 @@
 {
   "title": "New York, drawn by its cabs: how it was made",
   "docs": "data-sources",
-  "voice": "The narration, one segment per scene of film/film.ts, in order. `lead` is the picture before the line, `pad` the silence after it; `chapter` starts a YouTube chapter there. `voice_id` is George, a British storyteller. Until the narration is made, audio/timings.json is an estimate from the length of the lines.",
+  "voice": "The narration, one segment per scene of film/film.ts, in order. `lead` is the picture before the line, `pad` the silence after it; `chapter` starts a YouTube chapter there. `voice_id` is George, a British storyteller.",
   "voice_id": "JBFqnCBsd6RMkjVDRZzb",
   "one_take": true,
-  "music": "A small late-night jazz trio for a short documentary about New York City: upright bass, brushed drums and a warm, close grand piano. 92 BPM, F minor resolving to A flat major, 4/4, light swing. One four-chord progression repeated throughout, with a spare five-note piano motif that returns unchanged. Starts with solo upright bass; brushes and piano join softly at about 20 seconds; the bass walks from 30 seconds; thins to bass and brushes at 58 seconds; warm and full again from 80 seconds; ends on one held major chord that rings out and fades to silence. Intimate, real acoustic instruments recorded close, natural room. Steady, cool, unhurried, leaves space for a narrator. Instrumental. No saxophone solo, no trumpet, no synthesizer, no key change, no sudden changes, no vocals.",
+  "music": "A small late-night jazz trio for a short documentary about New York City: upright bass, brushed drums and a warm, close grand piano. 92 BPM, F minor resolving to A flat major, 4/4, light swing. One four-chord progression repeated throughout, with a spare five-note piano motif that returns unchanged. Starts with solo upright bass; brushes and piano join softly at about 20 seconds; the bass walks from 30 seconds; thins to bass and brushes at 50 seconds; warm and full again from 60 seconds; ends on one held major chord that rings out and fades to silence. Intimate, real acoustic instruments recorded close, natural room. Steady, cool, unhurried, leaves space for a narrator. Instrumental. No saxophone solo, no trumpet, no synthesizer, no key change, no sudden changes, no vocals.",
   "music_at": 1.2,
   "youtube": {
     "title": "New York, drawn by its cabs: how we built it | exuvia",

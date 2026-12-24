@@ -15,6 +15,7 @@ import { DAY, clock, count, monthOf, placeOf, skyline, sunOf, unpackFriday, unpa
 import type { Scene } from "../../../../examples/nyc_taxi/views/drawn_by_cabs/engine";
 import { Engine, framed } from "../../../../examples/nyc_taxi/views/drawn_by_cabs/engine";
 import { MARK } from "../../../../examples/nyc_taxi/views/drawn_by_cabs/mark";
+import marks from "../audio/marks.json";
 import timings from "../audio/timings.json";
 import script from "../script.json";
 
@@ -41,12 +42,14 @@ for (const s of script.segments as { id: Id; lead?: number; pad: number }[]) {
   runs += dur;
 }
 const total = runs;
-/** About when a word of a line is said. */
+/** When a word of a line is said, as the narration was read. */
 const word = (id: Id, text: string) => {
   const line = script.segments.find((s) => s.id === id)!.text;
   const where = line.indexOf(text);
   if (where < 0) throw new Error(`"${text}" is not in the line "${id}"`);
-  return at[id].said + (timings[id].duration * where) / line.length;
+  const mark = (marks[id] as Record<string, number>)[where];
+  if (mark === undefined) throw new Error(`"${text}" does not start a word of the line "${id}"`);
+  return at[id].said + mark;
 };
 
 const clamp = (v: number, a = 0, b = 1) => Math.min(b, Math.max(a, v));
