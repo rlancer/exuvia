@@ -32,7 +32,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from . import delegation, envvars, filestamp, locks, run_identity
+from . import auth, delegation, envvars, filestamp, locks, run_identity
 from .artifacts import artifact_store
 from .db import HUB_STORES, database_url, shared_database
 from .pool import WarmPool
@@ -133,6 +133,8 @@ class Hub:
         self.publishers: Any = None
         # App-scoped reader access grants and output approvals (app_access.py; set by create_hub_app).
         self.app_access: Any = None
+        # Short-lived principal- and view-scoped render passes (app_access.RenderPassStore; set by create_hub_app).
+        self.render_passes: Any = None
         # Every project's code backed up to a git repository (backup.py; set
         # by create_hub_app).
         self.backup: Any = None
@@ -605,7 +607,11 @@ class Hub:
                 if self.project_instances is not None:
                     ws.project_instance_id = self.project_instances.ensure(project_id)
                 ws.lock = self.locks.get(project_id)
-                ws.render_access = lambda pid=project_id: self.render_access(pid)
+                ws.render_access = (
+                    lambda view=None, params=None, pid=project_id, _ws=ws: self.render_access(
+                        pid, view=view, ws=_ws, params=params
+                    )
+                )
                 if self.groups is not None:
                     ws.inherited_env = lambda pid=project_id: self.inherited_env(pid)
                 if self.resources is not None:
@@ -964,14 +970,112 @@ class Hub:
         project's rules."""
         return envvars.Env(self.groups.hub_vars(), self.keyring)
 
-    def render_access(self, project_id: str) -> tuple[dict[str, str], Any]:
-        """Headers that let the headless browser (render.py), drawing an email's picture or
-        the agent's screenshot_view, open one project,
-        read-only, and what revokes them: a share link (sharing.py) that
-        expires in RENDER_LINK_SECONDS, revoked once the picture is taken.
+    def render_access(
+        self,
+        project_id: str,
+        *,
+        view: str | None = None,
+        ws: Any = None,
+        params: dict[str, Any] | None = None,
+    ) -> tuple[dict[str, str], Any]:
+        """Headers that let the headless browser (render.py), drawing an email's
+        picture or the agent's screenshot_view, open one project/view, read-only,
+        and what revokes them.
+
+        For a signed-in user previewing a view on a hub with ``render_passes``,
+        issues a short-lived ``X-Exuvia-Render`` pass bound to ``(project_id,
+        view, uid, acting)`` after checking the principal's effective access
+        (project role or app-scoped reader grant + data policy), so the browser
+        renders with that principal's exact permissions without ever elevating
+        an app reader to project access.
+
+        For views protected by an app data policy, anonymous links and
+        unauthenticated callers are refused (``PermissionError``) rather than
+        rendering an access-denied error page. For views without a policy and
+        no signed-in user (e.g. background email pictures or API-token callers),
+        falls back to a temporary share link (revoked once the picture is taken).
         Without sharing (a hub with no auth), no headers are needed."""
+        app_access = getattr(self, "app_access", None)
+        policy_rec = app_access.get_policy(project_id, view) if (app_access is not None and view) else None
+        ident = auth.current()
+        signed_in_user = (
+            ident is not None
+            and bool(ident.uid)
+            and ident.method not in ("link", "publisher")
+        )
+        role = self.sharing.role(project_id, ident) if self.sharing is not None else "owner"
+        render_passes = getattr(self, "render_passes", None)
+
+        if signed_in_user and view and render_passes is not None:
+            assert ident is not None and ident.uid is not None
+            if role is not None:
+                acting = (project_id,) if ident.acts_on(project_id) else ()
+                return render_passes.issue(
+                    RENDER_LINK_SECONDS,
+                    project=project_id,
+                    view=view,
+                    uid=ident.uid,
+                    acting=acting,
+                )
+            scope = (
+                app_access.reader_scope(project_id, ident, getattr(self, "groups", None))
+                if app_access is not None
+                else {}
+            )
+            entry = scope.get(view)
+            if entry is None:
+                raise PermissionError(f"you do not have access to view {view} in project {project_id}")
+            if entry.get("policy") is not None:
+                if ws is None:
+                    ctx = self._ctxs.get(project_id)
+                    ws = ctx.ws if ctx is not None else None
+                if ws is None:
+                    raise PermissionError(
+                        f"view {view} is protected by an app data policy and cannot be previewed before the project is loaded"
+                    )
+                from .app_policy import PolicyDeniedError, evaluate_policy
+
+                resolved = ws.resolve_params(params or None)
+                try:
+                    rp = evaluate_policy(
+                        ws,
+                        project_id,
+                        view,
+                        entry["policy"],
+                        entry["approved_reads"],
+                        entry["approved_docs"],
+                        ident,
+                        entry.get("grant_roles") or frozenset(),
+                        resolved,
+                    )
+                except PolicyDeniedError as e:
+                    raise PermissionError(str(e)) from e
+                if not rp.roles or (not rp.outputs and not rp.docs):
+                    raise PermissionError(
+                        f"you do not have access to any outputs or documents in view {view} under its data policy"
+                    )
+            return render_passes.issue(
+                RENDER_LINK_SECONDS,
+                project=project_id,
+                view=view,
+                uid=ident.uid,
+                acting=(),
+            )
+
+        if policy_rec is not None:
+            if ident is not None and ident.method == "link":
+                raise PermissionError(
+                    f"view {view} is protected by an app data policy; anonymous links cannot access it — "
+                    "sign in with an authorized account for a signed-in preview"
+                )
+            raise PermissionError(
+                f"view {view} is protected by an app data policy and requires a signed-in preview "
+                "with an authorized account"
+            )
         if self.sharing is None:
             return {}, (lambda: None)
+        if role is None:
+            raise PermissionError(f"you do not have access to project {project_id}")
         row, token = self.sharing.create_link(project_id, RENDER_LINK_LABEL, time.time() + RENDER_LINK_SECONDS, by=None)
         return {"X-Exuvia-Link": token}, (lambda: self.sharing.revoke_link(project_id, row["id"]))
 
@@ -1086,6 +1190,8 @@ class Hub:
                 self.publishers.forget_project(project_id)
             if self.app_access is not None:
                 self.app_access.forget_project(project_id)
+            if self.render_passes is not None:
+                self.render_passes.forget_project(project_id)
             if self.backup is not None:
                 self.backup.deleted(project_id)
             if self.mirrors is not None:

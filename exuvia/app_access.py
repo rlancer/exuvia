@@ -18,14 +18,17 @@ Security invariants:
 
 from __future__ import annotations
 
+import hashlib
 import json
+import secrets
 import threading
 import time
 import uuid
 import weakref
-from typing import Any
+from typing import Any, Callable
 
 from .app_policy import ROLE_NAME_RE, policy_protected_nodes
+from .auth import RENDER_PASS_HEADER, RENDER_PASS_SECONDS, RenderPass
 from .db import Database, HubRecordStore
 
 TABLES = {
@@ -461,3 +464,83 @@ class AppAccessStore(HubRecordStore):
                 "policy": policies.get(v),
             }
         return out
+
+
+class RenderPassStore(HubRecordStore):
+    """DB-backed short-lived principal- and view-scoped render passes for
+    multi-replica hubs (``X-Exuvia-Render``). Only SHA-256 hashes are stored,
+    rows expire after a few minutes, and passes are revoked as soon as the
+    picture is taken. Ephemeral: omitted from hub archives."""
+
+    ARCHIVE_TABLES = ()
+    TABLES = {
+        "hub_render_passes": """create table if not exists hub_render_passes (
+            scope text not null default '',
+            hash text not null,
+            project text not null,
+            view text not null,
+            uid text not null,
+            acting text not null default '[]',
+            expires_at double precision not null,
+            primary key (scope, hash)
+        )""",
+    }
+    INDEXES = (
+        "create index if not exists hub_render_passes_exp on hub_render_passes(scope, expires_at)",
+    )
+
+    @staticmethod
+    def _hash(token: str) -> str:
+        return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+    def issue(
+        self,
+        seconds: float = RENDER_PASS_SECONDS,
+        *,
+        project: str,
+        view: str,
+        uid: str,
+        acting: tuple[str, ...] = (),
+        now: float | None = None,
+    ) -> tuple[dict[str, str], Callable[[], None]]:
+        """Issue a short-lived ``X-Exuvia-Render`` pass bound to ``(project, view, uid, acting)``."""
+        ts = time.time() if now is None else now
+        token = "exr_" + secrets.token_urlsafe(32)
+        h = self._hash(token)
+        self._q("delete from hub_render_passes where scope=? and expires_at <= ?", (self.scope, ts))
+        self._q(
+            "insert into hub_render_passes (scope, hash, project, view, uid, acting, expires_at) "
+            "values (?,?,?,?,?,?,?)",
+            (self.scope, h, project, view, uid, json.dumps(list(acting)), ts + seconds),
+        )
+
+        def revoke() -> None:
+            self._q("delete from hub_render_passes where scope=? and hash=?", (self.scope, h))
+
+        return {RENDER_PASS_HEADER: token}, revoke
+
+    def lookup(self, token: str | None, *, now: float | None = None) -> RenderPass | None:
+        """Return the live ``RenderPass`` for ``token``, or None when invalid, expired, or revoked."""
+        if not token or not token.startswith("exr_"):
+            return None
+        ts = time.time() if now is None else now
+        h = self._hash(token)
+        rows = self._q(
+            "select project, view, uid, acting, expires_at from hub_render_passes where scope=? and hash=?",
+            (self.scope, h),
+        )
+        if not rows:
+            return None
+        r = rows[0]
+        if float(r["expires_at"]) <= ts:
+            return None
+        raw_acting = json.loads(r["acting"] or "[]")
+        acting = tuple(str(a) for a in raw_acting if isinstance(a, str))
+        return RenderPass(project=r["project"], view=r["view"], uid=r["uid"], acting=acting)
+
+    def admits(self, token: str | None) -> bool:
+        return self.lookup(token) is not None
+
+    def forget_project(self, project: str) -> None:
+        self._q("delete from hub_render_passes where scope=? and project=?", (self.scope, project))
+
