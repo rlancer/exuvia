@@ -18,6 +18,6 @@
       "prompt": "consent"
     },
     "refresh_skew": 300,
-    "setup_notes": "At https://console.cloud.google.com/apis/credentials create an OAuth client of the type Web application, with the callback URL shown here as an authorized redirect URI. Once connected to a project, set BIGQUERY_BILLING_PROJECT in Settings → Environment and use `-- attach: bq = bigquery_public` in SQL nodes."
+    "setup_notes": "At https://console.cloud.google.com/apis/credentials create an OAuth client of the type Web application, with the callback URL shown here as an authorized redirect URI. Once connected to a project, set BIGQUERY_BILLING_PROJECT in Settings → Environment and start a SQL node with this line: -- attach: bq = bigquery_public"
   }
 }
