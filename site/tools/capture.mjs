@@ -14,7 +14,8 @@
  *
  *   # a hub on an empty directory, with sign-in from headers, ada as admin, and an agent key set
  *   EXUVIA_AUTH=headers EXUVIA_ADMINS=ada uv run exuvia hub /tmp/hub --port 7432
- *   node tools/capture.mjs hub http://127.0.0.1:7432           -> hub, share, data-keys, admin-keys, connect
+ *   node tools/capture.mjs hub http://127.0.0.1:7432           -> hub, share, data-keys, admin-keys, connect,
+ *                                                                 admin-resources, admin-audit
  *
  *   # either mode at 3x, somewhere else: the overview video's 4K shots, beside the site's, not over them
  *   node tools/capture.mjs app http://127.0.0.1:7431 --scale 3 --out ../video/shots
@@ -524,6 +525,35 @@ async function hub() {
   await home.getByRole("dialog").waitFor();
   await home.setViewportSize({ width: 1440, height: 900 });
   await shot(home, "connect");
+
+  // Shared logins on the admin page: one granted to Markets, one that Credit risk and Customer churn ask for.
+  const admin = "/api/admin/resources";
+  const shared = Object.fromEntries((await api("GET", admin, undefined, person("ada"))).map((r) => [r.name, r.id]));
+  for (const [name, kind, value] of [
+    ["warehouse", "postgres", "postgresql://exuvia_ro:made-up@db.example.com/warehouse"],
+    ["billing", "postgres", "postgresql://exuvia_ro:made-up@db.example.com/billing"],
+    ["ERP_TOKEN", "secret", "made-up"],
+  ]) {
+    if (shared[name]) continue;
+    const all = await api("POST", admin, { name, kind, value }, person("ada"));
+    shared[name] = all.find((r) => r.name === name).id;
+  }
+  await api("PUT", `${admin}/${shared.warehouse}/grants/markets`, undefined, person("ada"));
+  await api("PUT", `/api/projects/credit_risk/resources/${shared.billing}/request`, undefined, person("grace"));
+  await api("PUT", `/api/projects/churn/resources/${shared.warehouse}/request`, undefined, person("grace"));
+
+  // The audit log: what the lines above did, and what linus was refused.
+  await api("POST", "/api/me/tokens", { name: "Claude Code" }, person("grace"));
+  await api("PUT", "/p/churn/api/env/CRM_TOKEN", { value: "made-up", secret: true }, person("grace"));
+  await api("PUT", "/p/markets/api/env/PRICES_TOKEN", { value: "made-up", secret: true }, person("linus")).catch(() => {});
+
+  const adminPage = await workbench({ headers: person("ada") });
+  await adminPage.goto(`${base}/admin?section=resources`);
+  await adminPage.getByRole("button", { name: "Approve" }).first().waitFor();
+  await shot(adminPage, "admin-resources");
+  await adminPage.goto(`${base}/admin?section=audit`);
+  await adminPage.getByText("Denied", { exact: true }).nth(1).waitFor();
+  await shot(adminPage, "admin-audit");
 }
 
 // -- tutorial: the getting-started project -----------------------------------------

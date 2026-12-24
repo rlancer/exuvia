@@ -13,6 +13,7 @@ const STATIC_PAGES = [
   ...Object.keys(products).map(slug => `/product/${slug}/`),
   "/features/",
   "/connectors/",
+  "/enterprise/",
   "/examples/",
   ...Object.keys(examples).map(slug => `/examples/${slug}/`),
   "/demos/climate-warming/",

@@ -20,6 +20,8 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { ImageMetadata } from "astro";
+import audit from "../assets/shots/admin-audit.png";
+import { ENTERPRISE } from "./enterprise";
 import { gallery } from "./examples";
 import { tours } from "./products";
 import type { Crop } from "./shots";
@@ -99,6 +101,14 @@ export async function getCards(): Promise<Card[]> {
       picture: { image: tour.image, crop: tour.crop },
       alt: `${tour.alt}.`,
     })),
+    {
+      name: "enterprise",
+      look: "shot",
+      page: "/enterprise/",
+      label: "Enterprise",
+      picture: { image: audit, crop: ENTERPRISE.crop },
+      alt: `${ENTERPRISE.alt}.`,
+    },
     ...gallery.flatMap((item): Card[] =>
       item.live && item.image
         ? [{

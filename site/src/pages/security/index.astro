@@ -7,7 +7,7 @@ import { ADVISORY, GITHUB } from "../../lib/project";
 <Plain
   title="Security"
   description="How to report a security problem in exuvia privately, and what happens next."
-  updated="2026-12-11"
+  updated="2026-12-24"
 >
   <h2>Reporting a vulnerability</h2>
   <p>
@@ -28,6 +28,18 @@ import { ADVISORY, GITHUB } from "../../lib/project";
     The maintainers acknowledge the report, fix it, and ship the fix as a new release on PyPI and
     ghcr.io/rlancer/exuvia, with a GitHub security advisory that credits you unless you would rather not be
     named. Fixes go to the latest release only, so upgrading is how you get them.
+  </p>
+
+  <h2 id="checking-a-release">Checking a release</h2>
+  <p>
+    Every release is built by the repository's own workflows on GitHub and signed with their identity (Sigstore), with
+    no signing key stored anywhere. With the <a href="https://cli.github.com/" rel="noopener">GitHub CLI</a>, check that
+    an image came from there:
+  </p>
+  <pre><code>gh attestation verify oci://ghcr.io/rlancer/exuvia:latest --repo rlancer/exuvia</code></pre>
+  <p>
+    The image also lists the packages in it (an SBOM), and each file on PyPI shows the workflow, commit and tag it was
+    built from. <a href={`${GITHUB}/blob/main/SECURITY.md#checking-a-release`} rel="noopener">SECURITY.md</a> has the commands.
   </p>
 
   <h2>Scope</h2>
