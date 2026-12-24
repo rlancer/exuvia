@@ -1,6 +1,6 @@
 # Nodes
 
-One file in `nodes/` = one node. The file name is the node name.
+One file in `nodes/` = one node, in Python or SQL. The file name is the node name.
 
 **Python** — parameters are upstream nodes; return a DataFrame (or JSON-able value):
 

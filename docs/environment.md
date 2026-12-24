@@ -118,6 +118,12 @@ guessed at: the workbench marks it *Can't be decrypted*, the API and
 at the top of their log saying so. Put the key back (`EXUVIA_SECRETS_KEY`,
 or the project's `.exuvia/secrets.key`), or enter the value again.
 
+**Secret managers.** exuvia doesn't call Vault or a cloud's secret manager
+itself. Have its agent write the value to a file: the server's own settings
+read one ([Secrets from files](deploying.md#secrets-from-files)), and so do
+[database logins](hub.md#database-logins-from-files). A project's own
+variables are entered here.
+
 ## When the agent needs a key
 
 The agent (the built-in one, or yours over MCP) can see which variables
