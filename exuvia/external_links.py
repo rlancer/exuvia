@@ -263,6 +263,7 @@ def check_external_link(
     column: str | None = None,
     params: dict[str, Any] | None = None,
     approved_reads: frozenset[str] | None = None,
+    resolved_policy: Any = None,
 ) -> dict[str, Any]:
     """Validate and authorize an external HTTPS citation from ``view``."""
     try:
@@ -326,7 +327,22 @@ def check_external_link(
                 "reason": f"output {node} is not approved for app-scoped readers",
                 "verified_from_output": False,
             }
-        if not verify_output_contains_url(ws, node, url, column=column, params=params):
+        if resolved_policy is not None:
+            from .app_policy import policy_output_contains_value
+
+            if resolved_policy.rule_for(node) is None:
+                return {
+                    "allowed": False, "url": url, "origin": origin, "host": host,
+                    "reason": f"output {node} is not accessible under this app's data policy",
+                    "verified_from_output": False,
+                }
+            if not policy_output_contains_value(ws, resolved_policy, node, url, column=column, params=params):
+                return {
+                    "allowed": False, "url": url, "origin": origin, "host": host,
+                    "reason": f"citation URL was not found in authorized rows of output {node}" + (f".{column}" if column else ""),
+                    "verified_from_output": False,
+                }
+        elif not verify_output_contains_url(ws, node, url, column=column, params=params):
             return {
                 "allowed": False, "url": url, "origin": origin, "host": host,
                 "reason": f"citation URL was not found in output {node}" + (f".{column}" if column else ""),

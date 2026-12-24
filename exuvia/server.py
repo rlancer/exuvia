@@ -794,6 +794,8 @@ def _cached_hub_access_routes() -> list[Any]:
                 "views": sorted(app_scope),
                 "approved_outputs": {v: sorted(s["approved_reads"]) for v, s in app_scope.items()},
                 "approved_docs": {v: sorted(s["approved_docs"]) for v, s in app_scope.items()},
+                "has_policy": {v: bool(s.get("policy")) for v, s in app_scope.items()},
+                "grant_roles": {v: sorted(s.get("grant_roles") or ()) for v, s in app_scope.items()},
             }
         if hub.sharing is not None:
             out.update(hub.sharing.describe(project) if role else {})

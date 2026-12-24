@@ -22,8 +22,10 @@ import json
 import threading
 import time
 import uuid
+import weakref
 from typing import Any
 
+from .app_policy import ROLE_NAME_RE, policy_protected_nodes
 from .db import Database, HubRecordStore
 
 TABLES = {
@@ -45,11 +47,23 @@ TABLES = {
     view text not null,
     principal_kind text not null,   -- 'user' | 'group'
     principal_id text not null,     -- user uid or group id
+    role text,                      -- optional app role name (e.g. employee, manager, org_analyst, app_admin)
     created_at double precision not null,
     created_by text,
     created_by_user text,
     revoked_at double precision,
     primary key (scope, id)
+)""",
+    "app_data_policies": """create table if not exists app_data_policies (
+    scope text not null default '',
+    project text not null,
+    view text not null,
+    policy text not null,           -- normalized json data policy (#778)
+    version integer not null default 1,
+    updated_at double precision not null,
+    updated_by text,
+    updated_by_user text,
+    primary key (scope, project, view)
 )""",
 }
 
@@ -57,6 +71,8 @@ INDEXES = (
     "create index if not exists app_reader_grants_proj on app_reader_grants(scope, project, view)",
     "create index if not exists app_reader_grants_principal on app_reader_grants(scope, principal_kind, principal_id)",
 )
+
+_SCHEMA_LOCK_KEY = 42077801
 
 
 def _clean_names(values: Any, label: str) -> list[str]:
@@ -67,13 +83,35 @@ def _clean_names(values: Any, label: str) -> list[str]:
     return sorted(dict.fromkeys(v.strip() for v in values if v.strip()))
 
 
+def _clean_role(role: str | None) -> str | None:
+    if role is None:
+        return None
+    val = str(role).strip()
+    if not val:
+        return None
+    if not ROLE_NAME_RE.match(val):
+        raise ValueError(f"invalid app role {role!r}: use letters, digits, '-' or '_'")
+    return val
+
+
 class AppAccessStore(HubRecordStore):
     TABLES, INDEXES = TABLES, INDEXES
     ARCHIVE_WHAT = "app reader access"
-    OPTIONAL = frozenset({"app_output_approvals", "app_reader_grants"})
+    OPTIONAL = frozenset({"app_output_approvals", "app_reader_grants", "app_data_policies"})
+    _migrated_dbs: "weakref.WeakSet[Any]" = weakref.WeakSet()
 
     def __init__(self, db: Database, scope: str = "", owns_db: bool = False):
         super().__init__(db, scope, owns_db)
+        if db not in self._migrated_dbs:
+            cols = self.db.columns("app_reader_grants")
+            if cols and "role" not in cols:
+                with self.db.transaction():
+                    if self.db.dialect == "postgres":
+                        self.db.query(f"select pg_advisory_xact_lock({_SCHEMA_LOCK_KEY})")
+                    cols = self.db.columns("app_reader_grants")
+                    if "role" not in cols:
+                        self._q("alter table app_reader_grants add column role text")
+            self._migrated_dbs.add(db)
         self._lock = threading.Lock()
         self._version = 0
 
@@ -136,6 +174,106 @@ class AppAccessStore(HubRecordStore):
             "approved_by_user": r["approved_by_user"],
         }
 
+    # -- data policies per (project, view) (#778) ----------------------------
+    def set_policy(
+        self,
+        project: str,
+        view: str,
+        policy: dict[str, Any],
+        *,
+        updated_by: str | None = None,
+        updated_by_user: str | None = None,
+        now: float | None = None,
+    ) -> dict[str, Any]:
+        when = time.time() if now is None else now
+        payload = json.dumps(policy, sort_keys=True, separators=(",", ":"))
+        with self.db.transaction():
+            existing = self._q(
+                "select version from app_data_policies where scope=? and project=? and view=?",
+                (self.scope, project, view),
+            )
+            next_ver = (int(existing[0]["version"]) + 1) if existing else 1
+            self._q(
+                "insert into app_data_policies "
+                "(scope, project, view, policy, version, updated_at, updated_by, updated_by_user) "
+                "values (?,?,?,?,?,?,?,?) "
+                "on conflict(scope, project, view) do update set "
+                "policy=excluded.policy, version=excluded.version, "
+                "updated_at=excluded.updated_at, updated_by=excluded.updated_by, "
+                "updated_by_user=excluded.updated_by_user",
+                (self.scope, project, view, payload, next_ver, when, updated_by, updated_by_user),
+            )
+        self._changed()
+        out = self.get_policy(project, view)
+        assert out is not None
+        return out
+
+    def get_policy(self, project: str, view: str) -> dict[str, Any] | None:
+        rows = self._q(
+            "select project, view, policy, version, updated_at, updated_by, updated_by_user "
+            "from app_data_policies where scope=? and project=? and view=?",
+            (self.scope, project, view),
+        )
+        if not rows:
+            return None
+        r = rows[0]
+        return {
+            "project": r["project"],
+            "view": r["view"],
+            "policy": json.loads(r["policy"]),
+            "version": int(r["version"]),
+            "updated_at": r["updated_at"],
+            "updated_by": r["updated_by"],
+            "updated_by_user": r["updated_by_user"],
+        }
+
+    def delete_policy(self, project: str, view: str) -> bool:
+        rows = self._q(
+            "select 1 from app_data_policies where scope=? and project=? and view=?",
+            (self.scope, project, view),
+        )
+        if not rows:
+            return False
+        self._q(
+            "delete from app_data_policies where scope=? and project=? and view=?",
+            (self.scope, project, view),
+        )
+        self._changed()
+        return True
+
+    def policies_for(self, project: str) -> dict[str, dict[str, Any]]:
+        rows = self._q(
+            "select project, view, policy, version, updated_at, updated_by, updated_by_user "
+            "from app_data_policies where scope=? and project=?",
+            (self.scope, project),
+        )
+        out: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            out[r["view"]] = {
+                "project": r["project"],
+                "view": r["view"],
+                "policy": json.loads(r["policy"]),
+                "version": int(r["version"]),
+                "updated_at": r["updated_at"],
+                "updated_by": r["updated_by"],
+                "updated_by_user": r["updated_by_user"],
+            }
+        return out
+
+    def protected_nodes(self, project: str) -> frozenset[str]:
+        """Nodes protected by (or private entitlement/role sources of) any app
+        data policy on ``project``. Used to fail closed for anonymous links."""
+        policies = self.policies_for(project)
+        if not policies:
+            return frozenset()
+        nodes: set[str] = set()
+        for view_name, prec in policies.items():
+            nodes.update(policy_protected_nodes(prec["policy"]))
+            ap = self.approved_outputs(project, view_name)
+            if ap is not None:
+                nodes.update(ap["reads"])
+        return frozenset(nodes)
+
     # -- reader grants -------------------------------------------------------
     def grant(
         self,
@@ -144,6 +282,7 @@ class AppAccessStore(HubRecordStore):
         principal_kind: str,
         principal_id: str,
         *,
+        role: str | None = None,
         created_by: str | None = None,
         created_by_user: str | None = None,
         now: float | None = None,
@@ -152,31 +291,59 @@ class AppAccessStore(HubRecordStore):
             raise ValueError("principal_kind must be 'user' or 'group'")
         if not principal_id:
             raise ValueError("principal_id is required")
+        clean_role = _clean_role(role)
         when = time.time() if now is None else now
         existing = self._q(
-            "select id from app_reader_grants "
+            "select id, role from app_reader_grants "
             "where scope=? and project=? and view=? and principal_kind=? and principal_id=? and revoked_at is null limit 1",
             (self.scope, project, view, principal_kind, principal_id),
         )
         if existing:
-            row = self.get_grant(project, existing[0]["id"])
+            gid = existing[0]["id"]
+            if role is not None and existing[0]["role"] != clean_role:
+                self._q(
+                    "update app_reader_grants set role=? where scope=? and project=? and id=?",
+                    (clean_role, self.scope, project, gid),
+                )
+                self._changed()
+            row = self.get_grant(project, gid)
             assert row is not None
             return row
         gid = uuid.uuid4().hex[:12]
         self._q(
             "insert into app_reader_grants "
-            "(scope, id, project, view, principal_kind, principal_id, created_at, created_by, created_by_user, revoked_at) "
-            "values (?,?,?,?,?,?,?,?,?,?)",
-            (self.scope, gid, project, view, principal_kind, principal_id, when, created_by, created_by_user, None),
+            "(scope, id, project, view, principal_kind, principal_id, role, created_at, created_by, created_by_user, revoked_at) "
+            "values (?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                self.scope, gid, project, view, principal_kind, principal_id, clean_role,
+                when, created_by, created_by_user, None,
+            ),
         )
         self._changed()
         row = self.get_grant(project, gid)
         assert row is not None
         return row
 
+    def update_grant_role(self, project: str, view: str, grant_id: str, role: str | None) -> dict[str, Any] | None:
+        clean_role = _clean_role(role)
+        rows = self._q(
+            "select 1 from app_reader_grants "
+            "where scope=? and project=? and view=? and id=? and revoked_at is null",
+            (self.scope, project, view, grant_id),
+        )
+        if not rows:
+            return None
+        self._q(
+            "update app_reader_grants set role=? "
+            "where scope=? and project=? and view=? and id=? and revoked_at is null",
+            (clean_role, self.scope, project, view, grant_id),
+        )
+        self._changed()
+        return self.get_grant(project, grant_id)
+
     def get_grant(self, project: str, grant_id: str) -> dict[str, Any] | None:
         rows = self._q(
-            "select id, project, view, principal_kind, principal_id, created_at, created_by, created_by_user, revoked_at "
+            "select id, project, view, principal_kind, principal_id, role, created_at, created_by, created_by_user, revoked_at "
             "from app_reader_grants where scope=? and project=? and id=?",
             (self.scope, project, grant_id),
         )
@@ -195,7 +362,7 @@ class AppAccessStore(HubRecordStore):
         if not include_revoked:
             where.append("revoked_at is null")
         rows = self._q(
-            "select id, project, view, principal_kind, principal_id, created_at, created_by, created_by_user, revoked_at "
+            "select id, project, view, principal_kind, principal_id, role, created_at, created_by, created_by_user, revoked_at "
             f"from app_reader_grants where {' and '.join(where)} order by created_at desc, id",
             tuple(args),
         )
@@ -227,6 +394,7 @@ class AppAccessStore(HubRecordStore):
         with self.db.transaction():
             self._q("delete from app_reader_grants where scope=? and project=?", (self.scope, project))
             self._q("delete from app_output_approvals where scope=? and project=?", (self.scope, project))
+            self._q("delete from app_data_policies where scope=? and project=?", (self.scope, project))
         self._changed()
 
     def forget_group(self, group_id: str) -> None:
@@ -253,7 +421,7 @@ class AppAccessStore(HubRecordStore):
         return [r["project"] for r in rows]
 
     def reader_scope(self, project: str, ident: Any, groups: Any = None) -> dict[str, dict[str, Any]]:
-        """Map ``view -> {view, approved_reads: frozenset, approved_docs: frozenset}``
+        """Map ``view -> {view, approved_reads, approved_docs, grant_roles, policy}``
         for every app in ``project`` that signed-in user ``ident`` has an active
         app-scoped reader grant for (directly or via a group)."""
         if ident is None or not getattr(ident, "uid", None):
@@ -263,16 +431,22 @@ class AppAccessStore(HubRecordStore):
         grants = self.grants_for(project, include_revoked=False)
         if not grants:
             return {}
-        matched_views: set[str] = set()
+        matched_views: dict[str, set[str]] = {}
         uid = ident.uid
         for g in grants:
+            matched = False
             if g["principal_kind"] == "user" and g["principal_id"] == uid:
-                matched_views.add(g["view"])
+                matched = True
             elif g["principal_kind"] == "group" and groups is not None:
                 if groups.role(g["principal_id"], ident) is not None:
-                    matched_views.add(g["view"])
+                    matched = True
+            if matched:
+                roles = matched_views.setdefault(g["view"], set())
+                if g.get("role"):
+                    roles.add(g["role"])
         if not matched_views:
             return {}
+        policies = self.policies_for(project)
         out: dict[str, dict[str, Any]] = {}
         for v in sorted(matched_views):
             ap = self.approved_outputs(project, v)
@@ -283,5 +457,7 @@ class AppAccessStore(HubRecordStore):
                 "view": v,
                 "approved_reads": frozenset(ap["reads"]),
                 "approved_docs": frozenset(ap["docs"]),
+                "grant_roles": frozenset(matched_views[v]),
+                "policy": policies.get(v),
             }
         return out

@@ -15,6 +15,7 @@ import { MoreMenu } from "@astryxdesign/core/MoreMenu";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { Text } from "@astryxdesign/core/Text";
+import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Typeahead, TypeaheadItem } from "@astryxdesign/core/Typeahead";
 import type { SearchableItem, SearchSource } from "@astryxdesign/core/Typeahead";
@@ -667,20 +668,30 @@ function AppAccessSection(props: { project: string; views: ViewRef[]; initial?: 
   const [info, setInfo] = useState<AppAccessSummary | null>(null);
   const [selectedReads, setSelectedReads] = useState<string[]>([]);
   const [email, setEmail] = useState("");
+  const [grantRole, setGrantRole] = useState("");
+  const [policyText, setPolicyText] = useState("");
+  const [policyDirty, setPolicyDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+
+  const syncInfo = useCallback((res: AppAccessSummary) => {
+    setInfo(res);
+    setSelectedReads(res.approved_reads);
+    setPolicyText(res.policy ? JSON.stringify(res.policy, null, 2) : "");
+    setPolicyDirty(false);
+    setGrantRole((cur) => (cur && res.policy_roles.includes(cur) ? cur : ""));
+  }, []);
 
   const load = useCallback(() => {
     if (!view) return;
     sharingApi.appAccess(props.project, view).then(
       (res) => {
-        setInfo(res);
-        setSelectedReads(res.approved_reads);
+        syncInfo(res);
         setErr(null);
       },
       (e: Error) => setErr(e.message),
     );
-  }, [props.project, view]);
+  }, [props.project, view, syncInfo]);
 
   useEffect(() => {
     load();
@@ -695,8 +706,46 @@ function AppAccessSection(props: { project: string; views: ViewRef[]; initial?: 
     setErr(null);
     try {
       const res = await sharingApi.approveAppOutputs(props.project, view, { reads: selectedReads, docs: info?.approved_docs ?? [] });
-      setInfo(res);
-      setSelectedReads(res.approved_reads);
+      syncInfo(res);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const savePolicy = async () => {
+    const trimmed = policyText.trim();
+    if (!trimmed) return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch (e) {
+      setErr(`Invalid policy JSON: ${(e as Error).message}`);
+      return;
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      setErr("Policy must be a JSON object.");
+      return;
+    }
+    setBusy(true);
+    setErr(null);
+    try {
+      const res = await sharingApi.setAppPolicy(props.project, view, parsed as Record<string, unknown>);
+      syncInfo(res);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removePolicy = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      const res = await sharingApi.deleteAppPolicy(props.project, view);
+      syncInfo(res);
     } catch (e) {
       setErr((e as Error).message);
     } finally {
@@ -712,12 +761,25 @@ function AppAccessSection(props: { project: string; views: ViewRef[]; initial?: 
       const res = await sharingApi.grantAppAccess(props.project, view, {
         kind: "user",
         email: email.trim(),
+        role: grantRole || null,
         reads: selectedReads,
         docs: info?.approved_docs ?? [],
       });
-      setInfo(res);
-      setSelectedReads(res.approved_reads);
+      syncInfo(res);
       setEmail("");
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const updateRole = async (grantId: string, nextRole: string) => {
+    setBusy(true);
+    setErr(null);
+    try {
+      const res = await sharingApi.updateAppGrantRole(props.project, view, grantId, nextRole || null);
+      syncInfo(res);
     } catch (e) {
       setErr((e as Error).message);
     } finally {
@@ -730,7 +792,7 @@ function AppAccessSection(props: { project: string; views: ViewRef[]; initial?: 
     setErr(null);
     try {
       const res = await sharingApi.revokeAppAccess(props.project, view, grantId);
-      setInfo(res);
+      syncInfo(res);
     } catch (e) {
       setErr((e as Error).message);
     } finally {
@@ -738,12 +800,21 @@ function AppAccessSection(props: { project: string; views: ViewRef[]; initial?: 
     }
   };
 
+  const roleOptions = useMemo(
+    () => [
+      { value: "", label: "Policy default / table" },
+      ...(info?.policy_roles ?? []).map((r) => ({ value: r, label: r })),
+    ],
+    [info?.policy_roles],
+  );
+
   return (
     <Collapsible
       trigger={
         <HStack gap={2} vAlign="center">
           <Heading level={3}>App-only reader access</Heading>
           {info && info.grants.length > 0 && <Badge variant="info" label={info.grants.length} />}
+          {info && info.policy_version > 0 && <Badge variant="success" label={`Policy v${info.policy_version}`} />}
           {info && info.unapproved_reads.length > 0 && <Badge variant="warning" label="New inputs" />}
         </HStack>
       }
@@ -762,6 +833,13 @@ function AppAccessSection(props: { project: string; views: ViewRef[]; initial?: 
           />
         )}
         {err && <Banner status="error" title={err} />}
+        {info?.broader_access?.has_broader_access && (
+          <Banner
+            status="warning"
+            title="Separate project access grants broader permissions than this app"
+            description={info.broader_access.warnings.join(" ")}
+          />
+        )}
         {info && info.unapproved_reads.length > 0 && (
           <Banner
             status="warning"
@@ -778,9 +856,9 @@ function AppAccessSection(props: { project: string; views: ViewRef[]; initial?: 
               <CheckboxInput
                 key={p.node}
                 size="sm"
-                label={`${p.node}${p.rows != null ? ` (${p.rows} rows)` : ""}${p.columns.length ? ` — ${p.columns.slice(0, 5).join(", ")}` : ""}`}
+                label={`${p.node}${p.rows != null ? ` (${p.rows} rows)` : ""}${p.columns.length ? ` — ${p.columns.slice(0, 5).join(", ")}` : ""}${p.private_policy_node ? " (private policy table)" : ""}`}
                 value={selectedReads.includes(p.node)}
-                isDisabled={busy}
+                isDisabled={busy || Boolean(p.private_policy_node)}
                 onChange={(on) => toggleRead(p.node, on)}
               />
             ))}
@@ -789,14 +867,61 @@ function AppAccessSection(props: { project: string; views: ViewRef[]; initial?: 
             </HStack>
           </VStack>
         )}
+        <VStack gap={1.5}>
+          <Text type="supporting" weight="medium">
+            Server-enforced data policy (JSON)
+          </Text>
+          <Text type="supporting" color="secondary">
+            Restrict rows, visible columns, safe-grain aggregates, and output access per authenticated reader. Private entitlement and role nodes stay hidden from readers.
+          </Text>
+          {info && info.policy_private_nodes.length > 0 && (
+            <Text type="supporting" color="secondary">
+              Private policy nodes: {info.policy_private_nodes.join(", ")}
+            </Text>
+          )}
+          <TextArea
+            label="Data policy JSON"
+            isLabelHidden
+            rows={6}
+            value={policyText}
+            isDisabled={busy}
+            placeholder='{"identity": "uid", "roles": {"employee": {"outputs": {"spend": {"mode": "row_filter", "column": "employee_id", "entitlement": {"node": "entitlements", "reader_column": "reader_uid", "target_column": "employee_id"}}}}}}'
+            onChange={(v) => {
+              setPolicyText(v);
+              setPolicyDirty(true);
+            }}
+          />
+          <HStack gap={2}>
+            <Button size="sm" label="Save policy" isDisabled={busy || !policyText.trim() || (!policyDirty && Boolean(info?.policy))} onClick={() => void savePolicy()} />
+            {info?.policy && (
+              <Button size="sm" variant="ghost" label="Remove policy" isDisabled={busy} onClick={() => void removePolicy()} />
+            )}
+          </HStack>
+        </VStack>
         {info && info.grants.length > 0 && (
           <List density="compact" hasDividers edge="flush">
             {info.grants.map((g) => (
               <ListItem
                 key={g.id}
                 label={g.label}
-                description={`${g.principal_kind === "group" ? "Group" : g.email || "User"} · app-only reader`}
-                endContent={<Button size="sm" variant="ghost" label="Revoke" isDisabled={busy} onClick={() => void revoke(g.id)} />}
+                description={`${g.principal_kind === "group" ? "Group" : g.email || "User"} · ${g.role ? `role: ${g.role}` : "app-only reader"}`}
+                endContent={
+                  <HStack gap={1} vAlign="center">
+                    {info.policy_roles.length > 0 && (
+                      <Selector
+                        size="sm"
+                        variant="ghost"
+                        label={`App role for ${g.label}`}
+                        isLabelHidden
+                        options={roleOptions}
+                        value={g.role ?? ""}
+                        isDisabled={busy}
+                        onChange={(r) => void updateRole(g.id, r ?? "")}
+                      />
+                    )}
+                    <Button size="sm" variant="ghost" label="Revoke" isDisabled={busy} onClick={() => void revoke(g.id)} />
+                  </HStack>
+                }
               />
             ))}
           </List>
@@ -812,6 +937,17 @@ function AppAccessSection(props: { project: string; views: ViewRef[]; initial?: 
             onEnter={() => void grantUser()}
             containerXstyle={styles.grow}
           />
+          {info && info.policy_roles.length > 0 && (
+            <Selector
+              size="sm"
+              label="App role"
+              options={roleOptions}
+              value={grantRole}
+              isDisabled={busy}
+              onChange={(r) => setGrantRole(r ?? "")}
+              containerXstyle={styles.role}
+            />
+          )}
           <Button size="sm" label="Grant app access" isDisabled={busy || !email.trim()} onClick={() => void grantUser()} />
         </HStack>
       </VStack>
