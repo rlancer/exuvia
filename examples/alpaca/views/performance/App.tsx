@@ -43,7 +43,10 @@ export default function App() {
       data: { values: points },
       mark: { type: "line", strokeWidth: 1.8 },
       encoding: {
-        x: { field: "timestamp", type: "temporal", scale: { type: "utc" }, title: null },
+        x: {
+          field: "timestamp", type: "temporal", scale: { type: "utc" }, title: null,
+          axis: { format: "%b %d, %Y", tickCount: 8, labelOverlap: "greedy" },
+        },
         y: { field: metric, type: "quantitative", title: null, axis: { format } },
         color: { field: "strategy", type: "nominal", legend: null,
           scale: { domain: ["Trend", "Buy and hold"], range: colors } },
