@@ -37,7 +37,7 @@ import httpx
 
 from . import envvars
 from .db import SCHEMA_LOCK_KEY, HubRecordStore
-from .nethttp import client_options
+from .nethttp import client_options, proxy_hint
 from .oidc import pkce_challenge
 
 ENV = "EXUVIA_INTEGRATIONS"
@@ -1764,6 +1764,10 @@ async def fetch_manifest_url(url: str) -> dict[str, Any]:
     try:
         async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, follow_redirects=False, **client_options(clean_url)) as client:
             async with client.stream("GET", clean_url, headers=headers) as r:
+                if 300 <= r.status_code < 400:
+                    raise ValueError(
+                        f"Manifest URL redirected (HTTP {r.status_code}); redirects are not followed — use the direct raw JSON URL."
+                    )
                 if r.status_code != 200:
                     raise ValueError(f"Manifest URL returned HTTP {r.status_code}.")
                 async for chunk in r.aiter_bytes():
@@ -1772,7 +1776,7 @@ async def fetch_manifest_url(url: str) -> dict[str, Any]:
                         raise ValueError(f"Manifest URL returned more than {MAX_MANIFEST_BYTES} bytes.")
                     chunks.append(chunk)
     except httpx.HTTPError as e:
-        raise ValueError(f"Could not reach manifest URL: {type(e).__name__}.") from None
+        raise ValueError(f"Could not reach manifest URL: {type(e).__name__}.{proxy_hint(clean_url, e)}") from None
     text = b"".join(chunks).decode("utf-8", errors="replace").strip()
     if not text:
         raise ValueError("Manifest URL returned an empty response.")

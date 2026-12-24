@@ -75,7 +75,7 @@ const pains = [
   ["Deploying it", "One more container to build, host, patch and watch.", "Share it. The hub already runs, and it is the one thing you patch."],
   ["Signing people in", "Each app has its own login, or none.", "Every app is behind your identity provider."],
   ["Database passwords", "The same login copied into six apps.", "An admin saves it once and approves each project that asks. It stays on the hub."],
-  ["Load on the database", "Every app opens its own connections, and every page load runs the query again.", "Apps read the last saved result. More people looking adds no queries."],
+  ["Load on the database", "Every app opens its own connections, and every page load runs the query again.", "Apps read the last saved result, and you set how many queries reach a database at once."],
   ["Who sees which rows", "A copy of the dashboard per region.", "One app, and a policy that gives each reader their own rows."],
   ["Last month’s number", "Nobody can say what produced it.", "Open that run: its code, its inputs and who started it."],
   ["Someone leaves", "The job was on their laptop.", "The project is on the hub. Give it a new owner and disable their account."],
@@ -94,7 +94,7 @@ const identities = [
 const databases = [
   ["Nobody else connects", "An admin adds the login once. People, apps and agents use the results, with no driver, password or firewall rule of their own.", "/docs/hub/#project-grants-for-secrets-and-databases"],
   ["Refreshed once for everyone", "Set a schedule, or how old a result may get. When ten people open the app together, they share one run of the query.", "/docs/live-nodes/"],
-  ["A limit on each project", "A project runs four nodes at once unless you change it, so refreshing everything can’t open a connection per table.", "/docs/execution-model/"],
+  ["A limit on each database", "Set how many queries it runs at once, over every project on the hub. The rest wait their turn, first come, first served.", "/docs/hub/#project-grants-for-secrets-and-databases"],
   ["Sessions used again", "Turn on session reuse and the hub keeps PostgreSQL connections open between runs, and resets each one before its next query.", "/docs/hub/#project-grants-for-secrets-and-databases"],
   ["Read-only, with a time limit", "Each query runs in a read-only transaction, and one that takes too long is stopped.", "/docs/hub/#project-grants-for-secrets-and-databases"],
   ["Your other apps too", "They query the saved results through the Data API, and your database never sees them.", "/docs/hub/#data-api-read-only-keys-for-your-own-apps"],
@@ -301,7 +301,7 @@ const stack: { title: string; tools: [string, Icon?][]; body: string; path: stri
         crop={[510, 66, 900, 470]}
         phone={[510, 190, 480, 290]}
         slot="620px"
-        alt="The admin's Secrets and databases page: two projects ask for a database, each with Approve and Dismiss, over the list of shared logins."
+        alt="The admin's Databases page: two projects ask for a database, each with Approve and Dismiss, over the list of databases with how many queries each runs at once."
       />
     </div>
     <div class="wrap">

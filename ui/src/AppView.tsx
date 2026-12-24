@@ -24,7 +24,7 @@ import { IconCopy, IconExpand, IconMoon, IconPlay, IconRerun, IconShare, IconSli
 import { appUpdateMode, pollIntervalMs } from "./appRefresh";
 import { useColorMode } from "./theme/colorMode";
 import { openEvents } from "./snapshot";
-import { failed, Toasts } from "./toast";
+import { failed } from "./toast";
 import { StateDot, statusOf, statusText } from "./ui/state";
 import { useCopy } from "./ui/useCopy";
 import type { FrameError, FrameStatus } from "./views/host";
@@ -435,7 +435,6 @@ export default function AppView(props: { view: string }) {
           <ShareDialog project={HUB_PROJECT} name={project.name} self={acc?.user?.uid ?? null} views={views} view={name} onClose={() => setSharing(false)} />
         )}
       </Suspense>
-      <Toasts />
     </div>
   );
 }

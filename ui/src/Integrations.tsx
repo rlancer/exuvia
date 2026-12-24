@@ -231,18 +231,21 @@ function InstallPluginDialog({
 }) {
   const copyText = useCopyToast();
   const [plugins, setPlugins] = useState<IntegrationPlugin[] | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState<"url" | "json" | "install" | null>(null);
+  const [error, setError] = useState<{ title: string; detail?: string } | null>(null);
   const [manifestUrl, setManifestUrl] = useState("");
   const [manifestJson, setManifestJson] = useState("");
-  // Why the last load failed, by the field with the text it was about: it stays until that is changed or loaded again.
-  const [problem, setProblem] = useState<{ field: "url" | "json"; text: string; message: string } | null>(null);
-  const problemOf = (field: "url" | "json", text: string) =>
-    problem?.field === field && problem.text === text ? { type: "error" as const, message: problem.message } : undefined;
   const [selected, setSelected] = useState<{ plugin: IntegrationPlugin; source: PluginInstallSource } | null>(null);
   const [overrideId, setOverrideId] = useState("");
   const [overrideScopes, setOverrideScopes] = useState("");
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
+  const busy = loading !== null;
+
+  const showError = (title: string, e: unknown) => {
+    const detail = e instanceof Error ? e.message : e ? String(e) : undefined;
+    setError({ title, detail: detail || undefined });
+  };
 
   useEffect(() => {
     let alive = true;
@@ -254,7 +257,7 @@ function InstallPluginDialog({
       .catch((e) => {
         if (alive) {
           setPlugins([]);
-          failed("Could not load available plugins")(e);
+          showError("Could not load available plugins", e);
         }
       });
     return () => {
@@ -263,6 +266,7 @@ function InstallPluginDialog({
   }, []);
 
   const openConfigure = (plugin: IntegrationPlugin, source: PluginInstallSource) => {
+    setError(null);
     setSelected({ plugin, source });
     setOverrideId(plugin.id);
     setOverrideScopes(String(plugin.config.scopes ?? ""));
@@ -271,63 +275,65 @@ function InstallPluginDialog({
   };
 
   const quickInstall = async (plugin: IntegrationPlugin) => {
-    setBusy(true);
+    setError(null);
+    setLoading("install");
     try {
       const res = await integrationApi.install({ plugin: plugin.id });
       const suffix = res.installed.registered ? " (registered OAuth client)" : "";
       onInstalled(res.integrations, `Installed ${res.installed.name}${suffix}`);
     } catch (e) {
-      failed(`Could not install ${plugin.name}`)(e);
+      showError(`Could not install ${plugin.name}`, e);
     } finally {
-      setBusy(false);
+      setLoading(null);
     }
   };
 
   const loadFromUrl = async () => {
     const u = manifestUrl.trim();
     if (!u) return;
-    setProblem(null);
-    setBusy(true);
+    setError(null);
+    setLoading("url");
     try {
       const preview = await integrationApi.preview({ url: u });
       openConfigure(preview, { url: u });
     } catch (e) {
-      setProblem({ field: "url", text: manifestUrl, message: (e as Error).message });
+      showError("Could not load plugin manifest", e);
     } finally {
-      setBusy(false);
+      setLoading(null);
     }
   };
 
   const loadFromJson = async () => {
     const raw = manifestJson.trim();
     if (!raw) return;
-    setProblem(null);
+    setError(null);
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw);
     } catch (e) {
-      setProblem({ field: "json", text: manifestJson, message: `This is not valid JSON: ${(e as Error).message}` });
+      showError("Manifest JSON is not valid", e);
       return;
     }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      setProblem({ field: "json", text: manifestJson, message: "The manifest must be a JSON object." });
+      showError("Manifest JSON must be an object", new Error("Expected a JSON object."));
       return;
     }
-    setBusy(true);
+    setLoading("json");
     try {
       const obj = parsed as Record<string, unknown>;
       const preview = await integrationApi.preview({ manifest: obj });
       openConfigure(preview, { manifest: obj });
     } catch (e) {
-      setProblem({ field: "json", text: manifestJson, message: (e as Error).message });
+      showError("Could not validate plugin manifest", e);
     } finally {
-      setBusy(false);
+      setLoading(null);
     }
   };
 
   const submitInstall = async () => {
     if (!selected) return;
-    setBusy(true);
+    setError(null);
+    setLoading("install");
     try {
       const res = await integrationApi.install({
         ...selected.source,
@@ -339,9 +345,9 @@ function InstallPluginDialog({
       const suffix = res.installed.registered ? " (registered OAuth client)" : "";
       onInstalled(res.integrations, `Installed ${res.installed.name}${suffix}`);
     } catch (e) {
-      failed(`Could not install ${selected.plugin.name}`)(e);
+      showError(`Could not install ${selected.plugin.name}`, e);
     } finally {
-      setBusy(false);
+      setLoading(null);
     }
   };
 
@@ -364,18 +370,26 @@ function InstallPluginDialog({
         onClose={onClose}
         footer={
           <HStack gap={2}>
-            <Button label="Back" isDisabled={busy} onClick={() => setSelected(null)} />
+            <Button
+              label="Back"
+              isDisabled={busy}
+              onClick={() => {
+                setError(null);
+                setSelected(null);
+              }}
+            />
             <Button
               variant="primary"
               label={plugin.supports_dcr && !clientId.trim() ? `Register & install ${plugin.name}` : `Install ${plugin.name}`}
               isDisabled={busy || !canInstall}
-              isLoading={busy}
+              isLoading={loading === "install"}
               onClick={() => void submitInstall()}
             />
           </HStack>
         }
       >
         <VStack gap={4}>
+          {error && <Banner role="alert" status="error" title={error.title} description={error.detail} />}
           {setupNotes && <Banner status="info" title="Setup notes" description={setupNotes} />}
           <Banner
             status="info"
@@ -436,6 +450,7 @@ function InstallPluginDialog({
       footer={<Button label="Close" onClick={onClose} />}
     >
       <VStack gap={4}>
+        {error && <Banner role="alert" status="error" title={error.title} description={error.detail} />}
         <VStack gap={2}>
           <Text weight="medium">Available plugins</Text>
           {plugins === null && (
@@ -501,28 +516,42 @@ function InstallPluginDialog({
         </VStack>
         <Divider label="or load from URL / JSON" />
         <VStack gap={3}>
-          <TextInput
-            label="Manifest URL"
-            value={manifestUrl}
-            onChange={setManifestUrl}
-            status={problemOf("url", manifestUrl)}
-            placeholder="https://raw.githubusercontent.com/.../plugin.json"
-            width="100%"
-          />
-          <HStack gap={2}>
-            <Button label="Load URL" isDisabled={busy || !manifestUrl.trim()} onClick={() => void loadFromUrl()} />
+          <HStack gap={2} vAlign="end">
+            <TextInput
+              label="Manifest URL"
+              value={manifestUrl}
+              onChange={(v) => {
+                setManifestUrl(v);
+                if (error) setError(null);
+              }}
+              placeholder="https://raw.githubusercontent.com/.../plugin.json"
+              width="100%"
+            />
+            <Button
+              label="Load URL"
+              isDisabled={busy || !manifestUrl.trim()}
+              isLoading={loading === "url"}
+              onClick={() => void loadFromUrl()}
+            />
           </HStack>
           <TextArea
             label="Manifest JSON"
             value={manifestJson}
-            onChange={setManifestJson}
-            status={problemOf("json", manifestJson)}
+            onChange={(v) => {
+              setManifestJson(v);
+              if (error) setError(null);
+            }}
             placeholder='{"schema_version": 1, "id": "example", "name": "Example", "env_var": "EXAMPLE_TOKEN", "config": { ... }}'
             rows={4}
             isOptional
           />
           <HStack gap={2}>
-            <Button label="Load JSON" isDisabled={busy || !manifestJson.trim()} onClick={() => void loadFromJson()} />
+            <Button
+              label="Load JSON"
+              isDisabled={busy || !manifestJson.trim()}
+              isLoading={loading === "json"}
+              onClick={() => void loadFromJson()}
+            />
           </HStack>
         </VStack>
       </VStack>

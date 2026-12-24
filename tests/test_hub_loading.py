@@ -269,6 +269,7 @@ def test_out_of_file_watchers_a_project_looks_by_polling_and_says_so_once(tmp_pa
         return real(*paths, **kw)
 
     monkeypatch.setattr(watchfiles, "watch", watch)
+    monkeypatch.setenv("WATCHFILES_FORCE_POLLING", "false")
     monkeypatch.setattr(Workspace, "_said_polling", False)
     hub = make_hub(tmp_path, "p0", "p1")
 
@@ -286,3 +287,20 @@ def test_out_of_file_watchers_a_project_looks_by_polling_and_says_so_once(tmp_pa
 
     asyncio.run(go())
     assert capsys.readouterr().err.count("no more file watchers") == 1
+
+
+def test_windows_file_watcher_uses_stamp_polling(monkeypatch):
+    """Windows avoids watchfiles' native ReadDirectoryChangesW teardown bug
+    (0xc0000008) by polling with filestamp unless WATCHFILES_FORCE_POLLING is set (#799)."""
+    import sys
+
+    monkeypatch.delenv("WATCHFILES_FORCE_POLLING", raising=False)
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert Workspace._use_stamp_watcher() is True
+
+    monkeypatch.setenv("WATCHFILES_FORCE_POLLING", "false")
+    assert Workspace._use_stamp_watcher() is False
+
+    monkeypatch.delenv("WATCHFILES_FORCE_POLLING", raising=False)
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert Workspace._use_stamp_watcher() is False
