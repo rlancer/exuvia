@@ -469,7 +469,7 @@ const PAGE_VIDEOS: Record<string, PageVideo[]> = {
     { video: "own-agent", caption: "Claude Code sets exuvia up from one prompt, builds in the workbench and connects over MCP." },
   ],
   "data-sources": [
-    { video: "nyc-taxi-geo", caption: "Public S3 & Open Data catalogs, -- store: view, automatic DuckDB spatial SQL, the offline NYC Taxi Map view, and MapLibre GL over GeoJSON." },
+    { video: "nyc-taxi", caption: "New York's public taxi records, read by seventeen SQL and Python files and drawn as a city with no map under it." },
     { video: "climate-warming", caption: "NOAA's temperature record since 1850, fetched by eleven Python and SQL files and drawn as a globe on a page with no server." },
   ],
   canvas: [
@@ -510,7 +510,6 @@ const PAGE_VIDEOS: Record<string, PageVideo[]> = {
   ],
   "http-api": [
     { video: "data-api", caption: "A data API key, queries over HTTP, Arrow from Python and caching." },
-    { video: "nyc-taxi-geo", caption: "Streaming RFC 7946 GeoJSON and sandboxed DuckDB ST_Intersects viewport queries into MapLibre GL." },
   ],
 };
 
