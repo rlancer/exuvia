@@ -282,7 +282,9 @@ async function start() {
     const on = t < until ? 1 - ease(t, until - 1.6, 1.6) : 0;
     show(specks, on);
     if (!on) return;
-    const most = friday.count * 2;
+    // More than this would only be darker than the print that takes over.
+    const all = friday.count * 2;
+    const most = 150_000;
     const many = Math.min(most, Math.floor(most ** clamp((t - 0.35) / (until - 2.2)) - (t < 0.35 ? 1 : 0)));
     ink.setTransform(2, 0, 0, 2, 0, 0);
     ink.clearRect(0, 0, W, H);
@@ -291,12 +293,11 @@ async function start() {
     const size = mix(9, 1.25, clamp(Math.log10(Math.max(1, many)) / 4.6));
     ink.globalAlpha = mix(1, 0.5, clamp((Math.log10(Math.max(1, many)) - 4) / 2));
     for (let k = 0; k < many; k++) {
-      const i = (k * 386_093) % most; // a prime step: every spot once, far from the one before
+      const i = (k * 386_093) % all; // a prime step: every spot once, far from the one before
       const [x, y] = i < friday.count ? [friday.ax[i], friday.ay[i]] : [friday.bx[i - friday.count], friday.by[i - friday.count]];
       const p = engine.project(x, y);
       if (p.visible) ink.fillRect(p.x - size / 2, p.y - size / 2, size, size);
     }
-    return many / most;
   };
 
   // What is laid out once.
@@ -395,7 +396,7 @@ async function start() {
     const small = ease(t, graph.start - 0.2, 1.3) * (t < corner.start ? 1 : 1 - ease(t, corner.start + 0.2, 1.2));
     const built = word("graph", "Seventeen");
     const running = word("graph", "read the");
-    const bench = during(t, running - 0.3, publish.start + 0.2, 0.5);
+    const bench = during(t, running - 0.3, publish.start + 1.2, 0.5);
     const trying = during(t, corner.start - 0.1, end.start - 0.35, 0.5);
     const k = mix(1, mix(0.74, 0.9, bench), small);
     $("#window").style.transform = `translateY(${24 * clamp((1 - k) * 6)}px) scale(${k})`;

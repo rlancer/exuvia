@@ -127,6 +127,14 @@ if (part === "page") {
     });
     await page.waitForTimeout(150);
   }
+  // At rest the page draws nothing new, and its last frame was one of the skipped ones: a change of size draws it.
+  await page.evaluate(() => {
+    const canvas = document.querySelector("canvas");
+    canvas.style.width = "1919px";
+    step(33);
+    canvas.style.width = "";
+    step(33);
+  });
   const FPS = 30;
   const clicks = { 80: [815, 735], 165: [858, 262] }; // by Washington Square, and the Upper East Side
   const moves = [[0, 1180, 860], [30, 1180, 860], [77, 815, 735], [90, 815, 735], [161, 858, 262], [174, 858, 262], [215, 1230, 480], [9999, 1230, 480]];
