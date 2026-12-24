@@ -1459,7 +1459,7 @@ def browse_catalog(
             "materialized_sql": _make_node_sql(alias, clean, q, view=False),
         }
 
-    # 3. BigQuery / Iceberg REST / other connector catalogs
+    # 3. BigQuery / Iceberg REST / ClickHouse / other connector catalogs
     env = _workspace_env_values(ws)
     status = catalog_status(manifest, env)
     if not status["ready"]:
@@ -1511,7 +1511,7 @@ def browse_catalog(
             f"Catalog {manifest['name']} needs {', '.join(status['missing_env'])} in Settings → Environment to preview live."
         )
 
-    # Live connector browse (BigQuery or Iceberg REST)
+    # Live connector browse (BigQuery, Iceberg REST or ClickHouse)
     conn_name = manifest.get("connector", "")
     opts = dict(manifest.get("connector_options") or {})
     if schema_clean:
@@ -1532,6 +1532,10 @@ def browse_catalog(
             from .connectors import iceberg_rest as ic_conn
 
             ic_conn._attach(con, alias, env=env)
+        elif conn_name == "clickhouse":
+            from .connectors import clickhouse as ch_conn
+
+            ch_conn._attach(con, alias, env=env)
         else:
             load_connector(clean, ws.project.root).attach(con, alias)  # type: ignore[union-attr]
 

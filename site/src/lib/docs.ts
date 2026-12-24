@@ -128,7 +128,7 @@ const PAGES: PageSpec[] = [
     group: "Connecting data",
     source: { doc: "data-sources.md" },
     title: "Data sources",
-    summary: "Browse Public S3, Hugging Face, BigQuery, Iceberg REST and OAuth accounts in Data, install custom JSON catalogs, and bypass storage on big tables with -- store: view.",
+    summary: "Browse Public S3, Hugging Face, BigQuery, Iceberg REST, ClickHouse and OAuth accounts in Data, install custom JSON catalogs, and bypass storage on big tables with -- store: view.",
   },
   {
     slug: "attach",
@@ -223,7 +223,7 @@ const PAGES: PageSpec[] = [
     group: "Automation and delivery",
     source: { doc: "publishing.md" },
     title: "Publishing",
-    summary: "Keep an Iceberg or Postgres table up to date from a node: each run sends only the partitions whose rows changed, with the credentials kept out of node code.",
+    summary: "Keep an Iceberg, Postgres or ClickHouse table up to date from a node: each run sends only the partitions whose rows changed, with the credentials kept out of node code.",
   },
   {
     slug: "deploy-free",

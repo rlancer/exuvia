@@ -526,11 +526,14 @@ apply. Anyone who can edit the project can write code that reads the
 secret. A remote executor receives it too. Use a database connection
 instead when only the hub should handle the login.
 
-**Databases.** The container image includes both drivers. If you installed
+**Databases.** The container image includes the drivers. If you installed
 exuvia with Python, install `exuvia[sources]` on the hub. The hub reads
-Arrow batches through ADBC for PostgreSQL and directly from the Oracle
-driver. Enter a PostgreSQL URL (`postgresql://user:password@host/database`)
-or an Oracle data source (`host:1521/service`), user and password.
+Arrow batches through ADBC for PostgreSQL, directly from the Oracle
+driver, and over HTTP from ClickHouse. Enter a PostgreSQL URL
+(`postgresql://user:password@host/database`), an Oracle data source
+(`host:1521/service`), user and password, or the URL of ClickHouse's HTTP
+interface (`https://user:password@host:8443/database`, with special
+characters in the password percent-encoded).
 Use a dedicated read-only account limited to the tables and functions you
 intend to share. Every editor of a granted project can run queries with
 that account and save the results.
@@ -554,7 +557,8 @@ group by region
 ```
 
 This is a source node. It runs one `SELECT` or `WITH` query (only a final
-semicolon is supported) in a read-only transaction. The hub checks the
+semicolon is supported) in a read-only transaction, or, in ClickHouse,
+with `readonly = 2`. The hub checks the
 grant each attempt and opens a fresh session in a pre-warmed, single-use
 reader process (`EXUVIA_SOURCE_WARM_READERS`, default 2), even with a
 remote executor. Set `EXUVIA_SOURCE_REUSE_SESSIONS=1` to opt into
@@ -594,6 +598,14 @@ names it. Cast it in the query to store a decimal, for example
 `sum(amount)::numeric(18,2)`. A `NaN` in a `numeric(p,s)` column fails
 the run, since a decimal cannot hold it: filter it out or cast that
 column to `float8` or `text`.
+
+From ClickHouse, a `DateTime` is stored as a timestamp, and an `Enum`,
+`UUID`, IP address, `FixedString`, `JSON`, `Variant` or `Dynamic` as text.
+So are integers over 64 bits and decimals over 38 digits, which the run log
+names: cast them in the query to store numbers, for example
+`sum(amount)::Decimal(38, 2)`. Text that is not UTF-8 fails the run: read
+it with `hex()` or `base64Encode()`. An aggregate state, such as
+`sumState(x)`, does too: finish it in the query, with `sumMerge(x)`.
 
 The hub keeps the encrypted values and access records alongside its other
 variables, with the same key rotation and hub export rules. The API uses
@@ -699,6 +711,8 @@ A file is UTF-8 text the hub's user can read, and holds one login:
 - **PostgreSQL**: the connection URL, on one line:
   `postgresql://<user>:<password>@<host>:5432/<database>`
 - **Oracle**: `{"dsn": "<host>:1521/<service>", "user": "<user>", "password": "<password>"}`
+- **ClickHouse**: the URL, on one line:
+  `https://<user>:<password>@<host>:8443/<database>`
 
 An admin then picks the file as the connection's **Login** in **Admin →
 Databases** (over the API, `"file": "warehouse_ro"` instead of

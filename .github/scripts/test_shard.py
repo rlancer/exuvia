@@ -2,7 +2,7 @@
 
 Usage:
     python .github/scripts/test_shard.py <shard> <of>                 # shard counts from 1
-    python .github/scripts/test_shard.py --postgres                   # files that use EXUVIA_TEST_POSTGRES_URL
+    python .github/scripts/test_shard.py --postgres                   # files that use a database server (SERVER_ENVS)
     python .github/scripts/test_shard.py --no-postgres <shard> <of>   # all other files, sharded
 
 Files are weighed by the seconds their tests took (test_times.json, beside
@@ -27,11 +27,12 @@ from pathlib import Path
 TESTS = Path(__file__).resolve().parents[2] / "tests"
 TIMES = Path(__file__).with_name("test_times.json")
 SECONDS_A_TEST = 0.7
-POSTGRES_ENV = "EXUVIA_TEST_POSTGRES_URL"
+SERVER_ENVS = ("EXUVIA_TEST_POSTGRES_URL", "EXUVIA_TEST_CLICKHOUSE_URL")
 
 
 def uses_postgres(path: Path) -> bool:
-    return POSTGRES_ENV in path.read_text(encoding="utf-8")
+    text = path.read_text(encoding="utf-8")
+    return any(env in text for env in SERVER_ENVS)
 
 
 def shards(n: int, files: list[Path] | None = None) -> list[list[str]]:

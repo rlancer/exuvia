@@ -62,11 +62,11 @@ Projects can keep outputs in [Amazon S3](https://aws.amazon.com/s3/) or compatib
 
 ### Database access
 
-The optional [Arrow ADBC driver](https://arrow.apache.org/adbc/current/driver/postgresql.html) for PostgreSQL and [python-oracledb](https://python-oracledb.readthedocs.io/) bring query results from a team’s databases into the graph.
+The optional [Arrow ADBC driver](https://arrow.apache.org/adbc/current/driver/postgresql.html) for PostgreSQL, [python-oracledb](https://python-oracledb.readthedocs.io/) and [ClickHouse Connect](https://clickhouse.com/docs/integrations/python) bring query results from a team’s databases into the graph.
 
 ### Publishing
 
-[Psycopg](https://www.psycopg.org/) writes results back to PostgreSQL. [PyIceberg](https://py.iceberg.apache.org/) publishes changed partitions to [Apache Iceberg](https://iceberg.apache.org/) tables that other tools can read.
+[Psycopg](https://www.psycopg.org/) writes results back to PostgreSQL, and ClickHouse Connect to ClickHouse. [PyIceberg](https://py.iceberg.apache.org/) publishes changed partitions to [Apache Iceberg](https://iceberg.apache.org/) tables that other tools can read.
 
 ### Connections
 

@@ -900,7 +900,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "read_only": True,
         "editor_only": True,
         "handler": "_tool_list_resources",
-        "description": "List hub-managed secrets and Postgres/Oracle connections with access status (`granted`/`pending`/null). Editors only.",
+        "description": "List hub-managed secrets and Postgres/Oracle/ClickHouse connections with access status (`granted`/`pending`/null). Editors only.",
         "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {

@@ -134,12 +134,12 @@ def test_the_workbench_reads_everything_it_shows_from_files(tmp_path, static, pr
 def test_what_is_private_stays_here(tmp_path, static, project):
     ws = run(project)
     ws.store.create_run("items", "b", "manual", started_by="Ada Lovelace")
-    ws.env.set("PASSWORD", "hunter2-secret", secret=False)
+    ws.env.set("LEDGER_LOGIN", "hunter2-secret", secret=False)
     publish_workbench(project, tmp_path / "out")
     got = Published(tmp_path / "out")
     assert got.json("/env")["variables"] == [] and got.json("/agent") == {"sessions": []}
     text = "".join(f.read_text(encoding="utf-8") for f in (tmp_path / "out" / "data").glob("*.json"))
-    for private in ("Ada Lovelace", "hunter2-secret", "PASSWORD", project.as_posix(), json.dumps(str(project))[1:-1]):
+    for private in ("Ada Lovelace", "hunter2-secret", "LEDGER_LOGIN", project.as_posix(), json.dumps(str(project))[1:-1]):
         assert private not in text
 
 
