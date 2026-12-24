@@ -66,6 +66,41 @@ function useSeen(el: HTMLElement | null): boolean {
 }
 
 /**
+ * `bring` a cell into view, and again whenever the column or the pane changes
+ * size while the page takes its shape (the README, the previews): until both
+ * have been still for a second and nothing is `awaited`, or someone scrolls,
+ * clicks or types. Returns what ends it sooner.
+ */
+function hold(scroller: HTMLElement, column: HTMLElement, bring: () => void, awaited: () => boolean): () => void {
+  let timer = 0;
+  let [at, tall] = [0, 0];
+  const rest = () => {
+    clearTimeout(timer);
+    timer = window.setTimeout(() => (awaited() ? rest() : stop()), 1000);
+  };
+  const ro = new ResizeObserver(() => {
+    bring();
+    [at, tall] = [scroller.scrollTop, column.offsetHeight];
+    rest();
+  });
+  // Moved, though not by `bring` nor by a change of height: a wheel over a view's frame, which is not heard here.
+  const onScroll = () => {
+    if (column.offsetHeight === tall && Math.abs(scroller.scrollTop - at) > 2) stop();
+  };
+  const byHand = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+  const stop = () => {
+    clearTimeout(timer);
+    ro.disconnect();
+    scroller.removeEventListener("scroll", onScroll);
+    byHand.forEach((t) => window.removeEventListener(t, stop, true));
+  };
+  scroller.addEventListener("scroll", onScroll, { passive: true });
+  byHand.forEach((t) => window.addEventListener(t, stop, { passive: true, capture: true }));
+  [column, scroller].forEach((el) => ro.observe(el)); // which calls it once for the start
+  return stop;
+}
+
+/**
  * The graph as a document: its nodes top to bottom in reading order
  * (notebookOrder.ts), cut into sections by stage, each node a cell with what
  * it is for, what it reads, its code and a preview of its output, and each
@@ -191,15 +226,22 @@ export function Notebook(props: {
     [setFoldList],
   );
 
-  // The selected node's cell in view: centred when the notebook opens on it,
-  // brought in when it is picked elsewhere, and opened if it (or its stage) was folded.
+  // The selected node's cell in view: centred when the notebook opens on it (and kept so while the page
+  // settles), brought in when it is picked elsewhere, and opened if it (or its stage) was folded.
+  const [column, setColumn] = useState<HTMLElement | null>(null);
+  const unpin = useRef<() => void>(() => {});
+  useEffect(() => () => unpin.current(), []);
+  const readmeAwaited = useRef(true);
+  readmeAwaited.current = readme === undefined;
   useEffect(() => {
-    if (!scroller) return;
+    if (!scroller || !column) return;
     const smooth = !first.current;
     first.current = false;
     const here = own.current !== null && own.current === selected;
     own.current = null;
-    if (!selected || here) return;
+    if (here) return;
+    unpin.current();
+    if (!selected) return;
     const bring = () => {
       const el = cells.current.get(selected);
       if (!el) return;
@@ -208,16 +250,17 @@ export function Notebook(props: {
       if (smooth && r.top >= box.top && r.top <= box.bottom - 96) return;
       el.scrollIntoView({ block: r.height > box.height ? "start" : "center", behavior: smooth ? "smooth" : "auto" });
     };
-    if (unfold(selected)) afterUnfold.current = bring;
-    else bring();
-  }, [selected, scroller, unfold]);
+    const go = () => {
+      bring();
+      if (!smooth) unpin.current = hold(scroller, column, bring, () => readmeAwaited.current);
+    };
+    if (unfold(selected)) afterUnfold.current = go;
+    else go();
+  }, [selected, scroller, column, unfold]);
 
   // An entry picked in the contents goes to the top of the page, and stays
   // there while the cells above it load and change height, until the page is
   // scrolled by hand. A folded one is opened first.
-  const [column, setColumn] = useState<HTMLElement | null>(null);
-  const unpin = useRef<() => void>(() => {});
-  useEffect(() => () => unpin.current(), []);
   const goTo = useCallback(
     function goTo(e: Entry) {
       if (e.kind === "node") pick(e.id);
@@ -429,8 +472,8 @@ function NotebookContents(props: {
   return <ContentsPanel sections={props.sections} readme={props.readme} folded={props.folded} current={current} onPick={pick} onClose={props.onClose} />;
 }
 
-/** The project's README.md and its documents, while it has one with something in it; else null. */
-function useReadme(project: Project): { text: string; docs: ProjectDoc[] | null } | null {
+/** The project's README.md and its documents, while it has one with something in it; else null, and undefined until that is known. */
+function useReadme(project: Project): { text: string; docs: ProjectDoc[] | null } | null | undefined {
   const docs = useDocs(project);
   const has = !!docs?.some((d) => d.path === "README.md");
   const [text, setText] = useState<string | null>(null);
@@ -439,12 +482,13 @@ function useReadme(project: Project): { text: string; docs: ProjectDoc[] | null 
     let live = true;
     api.doc("README.md").then(
       (d) => live && setText(d.source),
-      () => live && setText(null),
+      () => live && setText(""),
     );
     return () => {
       live = false;
     };
   }, [has, project]);
+  if (!docs || (has && text === null)) return undefined;
   return has && text?.trim() ? { text, docs } : null;
 }
 
