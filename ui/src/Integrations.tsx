@@ -234,6 +234,10 @@ function InstallPluginDialog({
   const [busy, setBusy] = useState(false);
   const [manifestUrl, setManifestUrl] = useState("");
   const [manifestJson, setManifestJson] = useState("");
+  // Why the last load failed, by the field with the text it was about: it stays until that is changed or loaded again.
+  const [problem, setProblem] = useState<{ field: "url" | "json"; text: string; message: string } | null>(null);
+  const problemOf = (field: "url" | "json", text: string) =>
+    problem?.field === field && problem.text === text ? { type: "error" as const, message: problem.message } : undefined;
   const [selected, setSelected] = useState<{ plugin: IntegrationPlugin; source: PluginInstallSource } | null>(null);
   const [overrideId, setOverrideId] = useState("");
   const [overrideScopes, setOverrideScopes] = useState("");
@@ -282,12 +286,13 @@ function InstallPluginDialog({
   const loadFromUrl = async () => {
     const u = manifestUrl.trim();
     if (!u) return;
+    setProblem(null);
     setBusy(true);
     try {
       const preview = await integrationApi.preview({ url: u });
       openConfigure(preview, { url: u });
     } catch (e) {
-      failed("Could not load plugin manifest")(e);
+      setProblem({ field: "url", text: manifestUrl, message: (e as Error).message });
     } finally {
       setBusy(false);
     }
@@ -296,15 +301,16 @@ function InstallPluginDialog({
   const loadFromJson = async () => {
     const raw = manifestJson.trim();
     if (!raw) return;
+    setProblem(null);
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw);
     } catch (e) {
-      failed("Manifest JSON is not valid")(e);
+      setProblem({ field: "json", text: manifestJson, message: `This is not valid JSON: ${(e as Error).message}` });
       return;
     }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      failed("Manifest JSON must be an object")(new Error("Expected a JSON object."));
+      setProblem({ field: "json", text: manifestJson, message: "The manifest must be a JSON object." });
       return;
     }
     setBusy(true);
@@ -313,7 +319,7 @@ function InstallPluginDialog({
       const preview = await integrationApi.preview({ manifest: obj });
       openConfigure(preview, { manifest: obj });
     } catch (e) {
-      failed("Could not validate plugin manifest")(e);
+      setProblem({ field: "json", text: manifestJson, message: (e as Error).message });
     } finally {
       setBusy(false);
     }
@@ -495,20 +501,22 @@ function InstallPluginDialog({
         </VStack>
         <Divider label="or load from URL / JSON" />
         <VStack gap={3}>
-          <HStack gap={2} vAlign="end">
-            <TextInput
-              label="Manifest URL"
-              value={manifestUrl}
-              onChange={setManifestUrl}
-              placeholder="https://raw.githubusercontent.com/.../plugin.json"
-              width="100%"
-            />
+          <TextInput
+            label="Manifest URL"
+            value={manifestUrl}
+            onChange={setManifestUrl}
+            status={problemOf("url", manifestUrl)}
+            placeholder="https://raw.githubusercontent.com/.../plugin.json"
+            width="100%"
+          />
+          <HStack gap={2}>
             <Button label="Load URL" isDisabled={busy || !manifestUrl.trim()} onClick={() => void loadFromUrl()} />
           </HStack>
           <TextArea
             label="Manifest JSON"
             value={manifestJson}
             onChange={setManifestJson}
+            status={problemOf("json", manifestJson)}
             placeholder='{"schema_version": 1, "id": "example", "name": "Example", "env_var": "EXAMPLE_TOKEN", "config": { ... }}'
             rows={4}
             isOptional
