@@ -531,6 +531,8 @@ Use a dedicated read-only account limited to the tables and functions you
 intend to share. Every editor of a granted project can run queries with
 that account and save the results.
 The [execution model](execution-model.md) still applies to local executors.
+To keep the login in a file the operator mounts, and out of the hub's
+records, see [Database logins from files](#database-logins-from-files) below.
 
 Start a SQL node with the connection name and write the query in the
 database's SQL dialect. Filter, aggregate and select just the columns
@@ -639,6 +641,68 @@ If a zoned value needs finer precision or a timestamp falls outside the
 nanosecond range, the run fails. Use `SYS_EXTRACT_UTC(ts)` for a UTC
 timestamp or `TO_CHAR(ts, 'YYYY-MM-DD HH24:MI:SS.FF9 TZH:TZM')` to keep
 both the fraction and the offset as text.
+
+## Database logins from files
+
+A login that something else issues and rotates (a Docker or Swarm secret, a
+Kubernetes secret, a vault's agent) can stay in its file. The operator says
+which files the hub may use, by name, in `EXUVIA_CONNECTION_FILES`:
+
+```yaml
+# Compose
+services:
+  hub:
+    environment:
+      EXUVIA_CONNECTION_FILES: >-
+        {"warehouse_ro": "/run/secrets/warehouse_ro", "ledger_ro": "/run/secrets/ledger_ro"}
+    secrets: [warehouse_ro, ledger_ro]
+secrets:
+  warehouse_ro: {file: ./secrets/warehouse_ro}
+  ledger_ro: {file: ./secrets/ledger_ro}
+```
+
+```yaml
+# Kubernetes: mount the whole volume, not a subPath, which is never updated
+containers:
+  - name: hub
+    env:
+      - {name: EXUVIA_CONNECTION_FILES, value: '{"warehouse_ro": "/etc/exuvia-db/warehouse_ro"}'}
+    volumeMounts: [{name: db, mountPath: /etc/exuvia-db, readOnly: true}]
+volumes: [{name: db, secret: {secretName: exuvia-db}}]
+```
+
+A file is UTF-8 text the hub's user can read, and holds one login:
+
+- **PostgreSQL**: the connection URL, on one line:
+  `postgresql://<user>:<password>@<host>:5432/<database>`
+- **Oracle**: `{"dsn": "<host>:1521/<service>", "user": "<user>", "password": "<password>"}`
+
+An admin then picks the file as the connection's **Login** in **Admin →
+Secrets and databases** (over the API, `"file": "warehouse_ro"` instead of
+`value`). An existing connection can be switched to a file, or back, and
+keeps its grants. Admins see names, never where the files are; project
+editors see neither.
+
+**Rotation.** The hub reads the file at each attempt, so a new login is used
+from the first attempt after the file changes. Runs in progress keep the one
+they started with. A PostgreSQL session kept for reuse is never used with a
+login other than its own. When a mount changes depends on the platform:
+
+- A Kubernetes secret volume is updated in place, usually within a minute
+  or two. So is a file replaced on a bind-mounted folder.
+- A Swarm secret can't change while a service uses it: create one with a new
+  name, point the service at it with the same `target`, and the hub restarts
+  with it. A Kubernetes `subPath` mount, and a Compose `file:` secret
+  replaced by a new file, need a restart too.
+- Keep the old login valid until the new one is in use, or runs fail in
+  between.
+
+A file that is missing, empty, unreadable or malformed fails the run and
+says which it is, without quoting the file. The hub never goes on with the
+last login that worked. The same message is under the connection in **Admin
+→ Secrets and databases**. The hub's records and exports hold only the
+file's name: a hub restored without that name in `EXUVIA_CONNECTION_FILES`
+refuses the connection until the operator adds it.
 
 ## Data API: read-only keys for your own apps
 

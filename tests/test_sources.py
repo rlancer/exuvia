@@ -1,15 +1,17 @@
 """Hub-managed SQL sources, including the real Arrow drivers when configured."""
 
+import gzip
 import io
 import json
 import os
+import time
 from types import SimpleNamespace
 
 import duckdb
 import pytest
 from fastapi.testclient import TestClient
 
-from exuvia import envvars, sources
+from exuvia import credfiles, envvars, sources
 from exuvia.executor import ExecRequest
 from exuvia.project import Project, sql_header
 from exuvia.server import create_hub_app
@@ -222,7 +224,6 @@ def test_live_arrow_source(tmp_path, kind):
 
 
 def test_source_pool_warms_cancels_and_closes(tmp_path):
-    import time
 
     pool = sources.SourcePool(size=1)
     try:
@@ -245,7 +246,6 @@ def test_source_pool_warms_cancels_and_closes(tmp_path):
 
 @pytest.mark.skipif(not PG, reason="needs EXUVIA_TEST_POSTGRES_URL")
 def test_live_postgres_warm_fresh_sessions_and_zero_copy(tmp_path, monkeypatch):
-    import time
     import pyarrow.parquet as pq
 
     monkeypatch.delenv("EXUVIA_SOURCE_REUSE_SESSIONS", raising=False)
@@ -314,7 +314,6 @@ def test_live_postgres_warm_fresh_sessions_and_zero_copy(tmp_path, monkeypatch):
 
 @pytest.mark.skipif(not PG, reason="needs EXUVIA_TEST_POSTGRES_URL")
 def test_live_postgres_opt_in_session_reuse_isolation_and_invalidation(tmp_path, monkeypatch):
-    import time
     import pyarrow.parquet as pq
 
     monkeypatch.setenv("EXUVIA_SOURCE_REUSE_SESSIONS", "1")
@@ -513,3 +512,191 @@ def test_live_oracle_precision(tmp_path):
         utc_ts = timestamptz '2024-06-01 07:00:00.123456+00',
         epoch_ns(exact_ns) % 1000000000
     """).fetchall() == [(True, True, 123456789)]
+
+
+# -- credential files (credfiles.py) ------------------------------------------
+LOGIN = "postgresql://reader:pw-marker@db.example/sales"
+
+
+@pytest.fixture
+def mounted(tmp_path, monkeypatch):
+    """A hub with one approved credential file, bound to `warehouse` and granted to `a`."""
+    path = tmp_path / "mounted" / "warehouse"
+    path.parent.mkdir()
+    path.write_text(LOGIN + "\n")
+    monkeypatch.setenv(credfiles.ENV, json.dumps({"warehouse_ro": str(path)}))
+    with TestClient(create_hub_app(tmp_path / "hub")) as client:
+        client.post("/api/projects", json={"id": "a"})
+        made = client.post(ADMIN, json={"name": "warehouse", "kind": "postgres", "file": "warehouse_ro"})
+        assert made.status_code == 200, made.text
+        rid = made.json()[0]["id"]
+        assert client.put(f"{ADMIN}/{rid}/grants/a").status_code == 200
+        yield SimpleNamespace(client=client, hub=client.app.state.hub, path=path, rid=rid)
+
+
+def problem(m):
+    return m.client.get(ADMIN).json()[0]["problem"]
+
+
+def test_a_credential_file_is_bound_by_name(mounted, tmp_path, monkeypatch):
+    m, c = mounted, mounted.client
+    assert c.get("/api/admin/connection-files").json() == ["warehouse_ro"]
+    assert m.hub.resources.connection("a", "warehouse", m.hub.keyring) == ("postgres", LOGIN)
+    assert m.hub.resources.db.query("select value from hub_resources")[0]["value"] == "file:warehouse_ro"
+
+    def refused(**body):
+        r = c.post(ADMIN, json={"name": "other", "kind": "postgres", **body})
+        assert r.status_code == 400
+        return r.json()["detail"]
+
+    assert "has not approved" in refused(file=str(m.path))
+    assert "has not approved" in refused(file="../warehouse_ro")
+    assert "not both" in refused(file="warehouse_ro", value=LOGIN)
+    assert "Only a database" in refused(file="warehouse_ro", kind="secret")
+    # A login typed in cannot pass for a file's name.
+    for value in ("file:warehouse_ro", ""):
+        assert c.post(ADMIN, json={"name": "other", "kind": "postgres", "value": value}).status_code == 400
+    typed = c.post(ADMIN, json={"name": "TYPED", "kind": "secret", "value": "file:warehouse_ro"})
+    assert typed.status_code == 200 and typed.json()[0]["file"] is None
+
+    # The file is replaced in place, and by a stored login, with the grant kept.
+    m.path.write_text(LOGIN.replace("pw-marker", "pw-two"))
+    assert "pw-two" in m.hub.resources.connection("a", "warehouse", m.hub.keyring)[1]
+    m.hub.resources.reseal(m.hub.keyring)
+    stored = {"kind": "postgres", "value": LOGIN}
+    assert c.put(f"{ADMIN}/{m.rid}", json=stored).status_code == 200
+    assert m.hub.resources.connection("a", "warehouse", m.hub.keyring) == ("postgres", LOGIN)
+    assert c.put(f"{ADMIN}/{m.rid}", json={"kind": "postgres", "file": "warehouse_ro"}).status_code == 200
+    assert "pw-two" in m.hub.resources.connection("a", "warehouse", m.hub.keyring)[1]
+
+
+def test_a_credential_file_stays_on_the_hub(mounted, tmp_path, monkeypatch):
+    m, c = mounted, mounted.client
+    m.path.write_text(LOGIN.replace("db.example", "127.0.0.1:1"))
+    out = run(c, "select 1")
+    assert not out["ok"]
+    pages = [json.dumps(out)] + [c.get(u).text for u in (
+        ADMIN, "/api/projects/a/resources", "/p/a/api/env", "/p/a/api/runs", "/p/a/api/project", "/api/admin/connection-files")]
+    pages.append(c.get(f"/p/a/api/runs/{c.get('/p/a/api/runs').json()[0]['id']}").text)
+    blob = c.get("/api/hub/export").content
+    pages.append(gzip.decompress(blob).decode("latin-1"))
+    for page in pages:
+        assert "pw-marker" not in page and str(m.path) not in page
+
+    # A restore onto a hub without that file refuses to read, and says who can fix it.
+    monkeypatch.delenv(credfiles.ENV)
+    with TestClient(create_hub_app(tmp_path / "copy")) as fresh:
+        assert fresh.post("/api/hub/import", content=blob).status_code == 200
+        out = json.dumps(run(fresh, "select 1"))
+        assert "warehouse is not defined on this hub" in out and "operator" in out
+        assert "not defined" in fresh.get(ADMIN).json()[0]["problem"]
+
+
+@pytest.mark.parametrize("kind, content, said", [
+    ("postgres", None, "missing"),
+    ("postgres", b"", "empty"),
+    ("postgres", b" \n", "empty"),
+    ("postgres", b"\xff\xfe", "UTF-8"),
+    ("postgres", b"pw-marker", "malformed"),
+    ("postgres", b"postgresql://h/a\npostgresql://pw-marker@h/b", "malformed"),
+    ("postgres", b"mysql://reader:pw-marker@h/a", "malformed"),
+    ("postgres", b"postgresql://" + b"x" * 40_000, "too large"),
+    ("oracle", b"pw-marker", "malformed"),
+    ("oracle", b"[]", "malformed"),
+    ("oracle", b'{"dsn": "h/s", "user": "u"}', "malformed"),
+    ("oracle", b'{"dsn": "h/s", "user": "u", "password": ""}', "malformed"),
+    ("oracle", b'{"dsn": "h/s", "user": "u", "password": "pw-marker", "wallet_location": "/etc"}', "malformed"),
+])
+def test_a_bad_credential_file_says_what_is_wrong(tmp_path, kind, content, said):
+    path = tmp_path / "login"
+    if content is not None:
+        path.write_bytes(content)
+    with pytest.raises(credfiles.CredentialFileError, match=said) as e:
+        credfiles.read({"x": path}, "x", kind)
+    assert "pw-marker" not in str(e.value) and str(path) not in str(e.value)
+
+
+def test_an_unreadable_credential_file(tmp_path, monkeypatch):
+    path = tmp_path / "login"
+    with pytest.raises(credfiles.CredentialFileError, match="is not a file"):
+        credfiles.read({"x": tmp_path}, "x", "postgres")
+    path.write_text(LOGIN)
+
+    def denied(*_):
+        raise PermissionError(13, "denied", str(path))
+
+    monkeypatch.setattr("builtins.open", denied)  # root, as in a container, reads whatever the mode
+    with pytest.raises(credfiles.CredentialFileError, match="cannot be read") as e:
+        credfiles.read({"x": path}, "x", "postgres")
+    assert str(path) not in str(e.value)
+
+
+def test_an_oracle_credential_file(tmp_path):
+    login = {"dsn": "host:1521/sales", "user": "reader", "password": "pw"}
+    (tmp_path / "login").write_text(json.dumps(login, indent=2) + "\n")
+    assert json.loads(credfiles.read({"x": tmp_path / "login"}, "x", "oracle")) == login
+
+
+@pytest.mark.parametrize("value", ["[]", "{nope", '{"x": "relative/path"}', '{"a b": "/x"}', '{"x": 1}'])
+def test_a_mistake_in_the_files_stops_the_hub(monkeypatch, value):
+    monkeypatch.setenv(credfiles.ENV, value)
+    with pytest.raises(SystemExit, match=credfiles.ENV):
+        credfiles.from_env()
+
+
+@pytest.mark.skipif(not PG, reason="needs EXUVIA_TEST_POSTGRES_URL")
+@pytest.mark.parametrize("reuse", ["0", "1"])
+def test_live_rotation_of_a_credential_file(tmp_path, monkeypatch, reuse):
+    """Two logins of one database, as the operator swaps the file under a running hub."""
+    import adbc_driver_postgresql.dbapi as pg
+
+    host = PG.split("@", 1)[1]
+    names = [f"exuvia_rot{reuse}_{i}" for i in (1, 2)]
+    urls = [f"postgresql://{n}:pw-{n}@{host}" for n in names]
+
+    def sql(*statements):
+        with pg.connect(PG, autocommit=True) as con, con.cursor() as cur:
+            for s in statements:
+                cur.execute(s)
+
+    monkeypatch.setenv("EXUVIA_SOURCE_REUSE_SESSIONS", reuse)
+    monkeypatch.setenv("EXUVIA_SOURCE_WARM_READERS", "1")
+    path = tmp_path / "warehouse"
+    monkeypatch.setenv(credfiles.ENV, json.dumps({"ro": str(path)}))
+    sql(*(f"drop role if exists {n}" for n in names), *(f"create role {n} login password 'pw-{n}'" for n in names))
+    try:
+        path.write_text(urls[0])
+        with TestClient(create_hub_app(tmp_path / "hub")) as client:
+            hub = client.app.state.hub
+            client.post("/api/projects", json={"id": "a"})
+            rid = client.post(ADMIN, json={"name": "warehouse", "kind": "postgres", "file": "ro"}).json()[0]["id"]
+            client.put(f"{ADMIN}/{rid}/grants/a")
+
+            def who():
+                out = run(client, "select current_user::text as who, current_setting('transaction_read_only') as ro")
+                if not out["ok"]:
+                    return json.dumps(out)
+                if reuse == "1":  # let the session go back to the pool
+                    deadline = time.monotonic() + 5
+                    while not hub.source_pool.session_count() and time.monotonic() < deadline:
+                        time.sleep(0.02)
+                assert hub.source_pool.session_count() == int(reuse)
+                return client.get("/p/a/api/nodes/report/data").json()["rows"][0]
+
+            assert who() == [names[0], "on"] == who()
+            path.write_text(urls[1])
+            assert who() == [names[1], "on"]
+            for content, said in (("", "is empty"), ("nonsense", "is malformed"), (None, "is missing")):
+                path.write_text(content) if content is not None else path.unlink()
+                got = who()
+                assert said in got and "operator" in got  # no reading on with the last login
+                assert hub.source_pool.session_count() == 0
+            path.write_text(urls[0].replace("pw-", "wrong-"))
+            assert "wrong-" not in who() and hub.source_pool.session_count() == 0
+            path.write_text(urls[0])
+            assert who() == [names[0], "on"]
+            assert client.delete(f"{ADMIN}/{rid}/grants/a").status_code == 200
+            assert hub.source_pool.session_count() == 0
+            assert not run(client, "select 1 as x")["ok"]
+    finally:
+        sql(*(f"drop role if exists {n}" for n in names))

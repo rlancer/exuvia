@@ -36,7 +36,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import _STARTED, __version__, auth, dataapi, delegation, hosting, locks, mcp_http, presence, run_identity, serving
+from . import _STARTED, __version__, auth, credfiles, dataapi, delegation, hosting, locks, mcp_http, presence, run_identity, serving
 from .activity import ActivityStore
 from .apphosts import AppStore, apps_config
 from .app_access import AppAccessStore, RenderPassStore
@@ -56,8 +56,10 @@ from .routes_base import Ctx, _AppContextMiddleware, _StateProxy, _origin, curre
 from .routes_data import data_routes, query_routes
 from .routes_hub import _hub_routes, _visible_projects_for
 from .integrations import IntegrationStore
+from .isolation import Isolation
 from .resources import ResourceStore
 from .routes_integrations import integration_routes
+from .routes_isolation import isolation_routes
 from .routes_resources import resource_routes
 from .routes_project import project_routes
 from .routes_runners import _runner_routes
@@ -553,6 +555,8 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
     if hub.sharing is not None:
         hub.sharing.groups = hub.groups
     hub.resources = ResourceStore(hub.groups.db, scope=hub.groups.scope)
+    hub.resources.files = credfiles.from_env()
+    hub.isolation = Isolation(hub.groups.db, scope=hub.groups.scope, pools=hub.executor_pools)
     hub.integrations = IntegrationStore(hub.groups.db, scope=hub.groups.scope)
     hub.project_instances = run_identity.ProjectInstanceStore(hub.groups.db, scope=hub.groups.scope)
     hub.handoffs = run_identity.HandoffStore(hub.groups.db, scope=hub.groups.scope)
@@ -843,6 +847,7 @@ def _cached_hub_routes() -> list[Any]:
 
     _hub_routes(r, hub_proxy, require, note_use, is_admin, require_admin, bind_visible=False)  # type: ignore[arg-type]
     resource_routes(r, hub_proxy, require, require_admin)  # type: ignore[arg-type]
+    isolation_routes(r, hub_proxy, require_admin)  # type: ignore[arg-type]
     integration_routes(r, hub_proxy, require, require_admin)  # type: ignore[arg-type]
     _sharing_routes(r, hub_proxy, require, sharing_store)  # type: ignore[arg-type]
     _group_routes(r, hub_proxy, require, role_on)  # type: ignore[arg-type]

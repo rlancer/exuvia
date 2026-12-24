@@ -134,7 +134,9 @@ acme-models = { index = "internal" }
 
 Its credentials go in the environment as above, or in the project's `.env`.
 A remote executor installs the packages itself, so it needs the index
-settings in its own environment.
+settings in its own environment. A hub with one builds no packages, since
+that runs their code: add one that has no wheel by writing it in
+`pyproject.toml`, and the executor builds it.
 
 **The installer needs a route to the index.** uv runs on the server, in the
 hub's container (or the executor's), not on the machine of whoever clicks

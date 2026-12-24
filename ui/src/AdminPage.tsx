@@ -38,6 +38,7 @@ import {
 } from "./api";
 import { AppAddressesPanel } from "./AdminApps";
 import { GitBackupPanel } from "./AdminBackup";
+import { IsolationPanel } from "./AdminIsolation";
 import { ApiKeysPanel } from "./AdminKeys";
 import { AdminIntegrations } from "./Integrations";
 import { AdminResources } from "./Resources";
@@ -68,6 +69,7 @@ import {
   IconDownload,
   IconFolder,
   IconKey,
+  IconLock,
   IconMoon,
   IconPlug,
   IconShare,
@@ -81,7 +83,7 @@ import {
 import { NarrowSection, useNarrowSection, WIDE_SECTION } from "./narrowSection";
 
 /** The admin page's sections, in the order the admin panel's nav lists them. */
-export type AdminSection = "overview" | "users" | "projects" | "storage" | "keys" | "apps" | "variables" | "resources" | "integrations" | "mcp" | "git" | "backup" | "server";
+export type AdminSection = "overview" | "users" | "projects" | "storage" | "keys" | "apps" | "variables" | "resources" | "isolation" | "integrations" | "mcp" | "git" | "backup" | "server";
 
 const SECTIONS: Record<AdminSection, { title: string; about: string; icon: ReactNode }> = {
   overview: { title: "Overview", about: "This hub at a glance: its version, and what is on it.", icon: <IconSpark /> },
@@ -106,6 +108,11 @@ const SECTIONS: Record<AdminSection, { title: string; about: string; icon: React
     title: "Secrets and databases",
     about: "Project editors can see names and request access. Only projects you approve can use these resources.",
     icon: <IconPlug />,
+  },
+  isolation: {
+    title: "Isolation",
+    about: "Projects whose nodes must run on workers of their own, away from the hub and from other projects.",
+    icon: <IconLock />,
   },
   integrations: {
     title: "Integrations",
@@ -193,6 +200,7 @@ export default function AdminPage() {
     "apps",
     ...(listing?.hub_env ? (["variables"] as const) : []),
     "resources",
+    "isolation",
     "integrations",
     ...(listing?.agent_mcp?.can_edit ? (["mcp"] as const) : []),
     "git",
@@ -272,6 +280,7 @@ export default function AdminPage() {
             {shown === "apps" && <AppAddressesPanel people={people} self={who?.user?.uid ?? null} />}
             {shown === "variables" && <HubVariablesPanel canEdit />}
             {shown === "resources" && <AdminResources projects={listing.projects} />}
+            {shown === "isolation" && <IsolationPanel projects={listing.projects} />}
             {shown === "integrations" && <AdminIntegrations />}
             {shown === "mcp" && <McpPresetsPanel />}
             {shown === "git" && <GitBackupPanel />}

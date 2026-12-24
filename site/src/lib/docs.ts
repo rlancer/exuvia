@@ -246,6 +246,12 @@ const PAGES: PageSpec[] = [
     summary: "Serve every project under one directory from a single process, shared with people, grouped into folders, backed up to git, with views as apps, presence, locked projects, and read-only data API keys.",
   },
   {
+    slug: "isolation",
+    group: "Deployment and administration",
+    source: { doc: "isolation.md" },
+    summary: "Keep projects on a shared hub apart: worker pools of their own, what is checked at each run, where everything runs, and what you still trust.",
+  },
+  {
     slug: "storage",
     group: "Deployment and administration",
     source: { doc: "storage.md" },
