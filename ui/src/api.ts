@@ -1636,9 +1636,9 @@ export interface AgentMcpPreset {
   updated_at: number;
 }
 
-/** A connection's outcome. `signin`: the server wants an OAuth sign-in (`agentMcpApi.signIn`). */
+/** A connection's outcome. `signin`: the server wants or offers an OAuth sign-in (`agentMcpApi.signIn`). */
 export type AgentMcpTest =
-  | { ok: true; tools: { name: string; description: string }[] }
+  | { ok: true; tools: { name: string; description: string }[]; signin?: boolean }
   | { ok: false; error: string; signin?: boolean };
 
 /** What the OAuth callback page posts to the window that opened it (exuvia/routes_agent_mcp.py). */

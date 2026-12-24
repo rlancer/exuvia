@@ -316,8 +316,8 @@ export function AgentMcpDialog(props: { onClose: () => void }) {
 type Status = AgentMcpTest | "running" | "signing-in";
 
 const busy = (s?: Status) => s === "running" || s === "signing-in";
-/** Whether to offer Sign in: the server asked for an OAuth sign-in, or one is under way. */
-const wantsSignIn = (s?: Status) => s === "signing-in" || (typeof s === "object" && !s.ok && !!s.signin);
+/** Whether to offer Sign in: the server wants or offers an OAuth sign-in, or one is under way. */
+const wantsSignIn = (s?: Status) => s === "signing-in" || (typeof s === "object" && !!s.signin);
 
 /** Under a server's name: how it signs you in, then what its last test found. */
 function ServerLine(props: { server: AgentMcpServer; test?: Status }) {
@@ -341,10 +341,17 @@ function ServerLine(props: { server: AgentMcpServer; test?: Status }) {
           Waiting for you to sign in in the other window…
         </Text>
       ) : test?.ok ? (
-        <Text type="supporting" xstyle={statusText.success}>
-          Connected: {test.tools.length} tool{test.tools.length === 1 ? "" : "s"}
-          {test.tools.length > 0 && ` (${test.tools.slice(0, 6).map((t) => t.name).join(", ")}${test.tools.length > 6 ? ", …" : ""})`}
-        </Text>
+        <>
+          <Text type="supporting" xstyle={statusText.success}>
+            Connected: {test.tools.length} tool{test.tools.length === 1 ? "" : "s"}
+            {test.tools.length > 0 && ` (${test.tools.slice(0, 6).map((t) => t.name).join(", ")}${test.tools.length > 6 ? ", …" : ""})`}
+          </Text>
+          {test.signin && (
+            <Text type="supporting" color="secondary">
+              OAuth sign-in available for account tools.
+            </Text>
+          )}
+        </>
       ) : test ? (
         <Text type="supporting" xstyle={statusText.error}>
           {test.error}

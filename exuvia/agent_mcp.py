@@ -27,16 +27,21 @@ then on it is theirs, as one they added themselves. A preset holds no secret.
 
 OAuth: a server that signs people in with OAuth (MCP's authorization spec)
 gets a **Sign in** instead of a header. ``sign_in`` starts the flow with the
-MCP SDK's OAuth client: it discovers the server's authorization server,
-registers exuvia there (dynamic client registration) and hands back the page
-to open in a popup. The authorization server sends the browser back to
-``/api/me/mcp/oauth/callback`` on this exuvia server, and ``finish_sign_in``
-gives the code to the waiting flow, which trades it for tokens and keeps them
-on the server's row (``oauth``), as secret as the headers. Each turn then
-sends the access token and refreshes it when it runs out; when that no longer
-works the server is left out and the agent says to sign in again. A sign-in
-in progress lives in this process (``_SIGN_INS``), so the callback must reach
-the replica that started it.
+MCP SDK's OAuth client: it discovers the server's authorization server, uses
+this server's public Client ID Metadata Document (CIMD,
+``/api/me/mcp/oauth/client-metadata.json``) on HTTPS origins when the
+authorization server advertises ``client_id_metadata_document_supported`` (or
+falls back to dynamic client registration), and hands back the page to open in
+a popup. Optional-auth servers that allow public tools without auth but publish
+RFC 9728 protected-resource metadata (such as Kalshi) also offer **Sign in**
+after **Test** and run the OAuth flow proactively. The authorization server
+sends the browser back to ``/api/me/mcp/oauth/callback`` on this exuvia server,
+and ``finish_sign_in`` gives the code to the waiting flow, which trades it for
+tokens and keeps them on the server's row (``oauth``), as secret as the
+headers. Each turn then sends the access token and refreshes it when it runs
+out; when that no longer works the server is left out and the agent says to
+sign in again. A sign-in in progress lives in this process (``_SIGN_INS``), so
+the callback must reach the replica that started it.
 
 Where a server may point: anywhere public. Loopback, private and link-local
 addresses (the machine itself, the cluster's network, a cloud's metadata
@@ -943,10 +948,45 @@ class Toolbox:
             await asyncio.wait(still, timeout=5)
 
 
+async def _discover_prm_url(server: Server, *, allow_private: bool) -> str | None:
+    """Return the first RFC 9728 protected-resource metadata URL that answers
+    with valid metadata naming an authorization server, or None."""
+    import httpx2
+    from mcp.client.auth.utils import (
+        build_protected_resource_metadata_discovery_urls,
+        handle_protected_resource_response,
+    )
+    from mcp.shared._httpx_utils import create_mcp_http_client
+
+    urls = build_protected_resource_metadata_discovery_urls(None, server.url)
+    if not urls:
+        return None
+    http = create_mcp_http_client(headers=server.headers, timeout=httpx2.Timeout(5.0))
+    connect_checked(http, allow_private)
+    http.event_hooks["request"].append(_guard(allow_private))
+    try:
+        async with http:
+            for url in urls:
+                try:
+                    resp = await http.get(url)
+                    prm = await handle_protected_resource_response(resp)
+                    if prm is not None and prm.authorization_servers:
+                        return url
+                except asyncio.CancelledError:
+                    raise
+                except Exception:  # noqa: BLE001 - optional probe; ignore unreachable/non-OAuth servers
+                    continue
+    except asyncio.CancelledError:
+        raise
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
 async def probe(server: Server, *, allow_private: bool, connect: Connector | None = None) -> dict[str, Any]:
     """Connect once and list the tools, for the "Test" button: ``{ok, tools}``
-    or ``{ok: false, error}``, with ``signin: true`` when the server wants an
-    OAuth sign-in."""
+    or ``{ok: false, error}``, with ``signin: true`` when the server wants or
+    offers an OAuth sign-in."""
     box = Toolbox([server], allow_private=allow_private, connect=connect)
     try:
         await box.start(set())
@@ -954,15 +994,60 @@ async def probe(server: Server, *, allow_private: bool, connect: Connector | Non
         if "error" in st:
             return {"ok": False, "error": st["error"], **({"signin": True} if st.get("signin") else {})}
         tools = box._links[server.name].tools[:MAX_TOOLS]
-        return {"ok": True, "tools": [{"name": t.name, "description": (t.description or t.title or "").strip()} for t in tools]}
+        out: dict[str, Any] = {
+            "ok": True,
+            "tools": [{"name": t.name, "description": (t.description or t.title or "").strip()} for t in tools],
+        }
+        # Optional-auth servers (e.g. Kalshi) allow public tools without auth but
+        # advertise RFC 9728 protected-resource metadata for account-scoped tools.
+        if connect is None and not server.headers and not _signed_in(server.oauth):
+            if await _discover_prm_url(server, allow_private=allow_private):
+                out["signin"] = True
+        return out
     finally:
         await box.close()
 
 
 # -- OAuth sign-in ---------------------------------------------------------------
 CALLBACK_PATH = "/api/me/mcp/oauth/callback"
+CLIENT_METADATA_PATH = "/api/me/mcp/oauth/client-metadata.json"
 SIGN_IN_TIMEOUT = 600.0  # from "Sign in" to the person coming back
 TOKEN_MARGIN = 60.0  # refresh an access token this long before it runs out
+
+
+def client_metadata_url_for(redirect_uri: str | None) -> str | None:
+    """HTTPS Client ID Metadata Document (CIMD) URL on the same origin as
+    ``redirect_uri``, or None for non-HTTPS origins."""
+    if not redirect_uri:
+        return None
+    parts = urlsplit(redirect_uri)
+    if parts.scheme != "https" or not parts.netloc:
+        return None
+    return f"https://{parts.netloc}{CLIENT_METADATA_PATH}"
+
+
+def client_metadata_document(origin: str) -> dict[str, Any]:
+    """OAuth Client ID Metadata Document (draft-ietf-oauth-client-id-metadata-document)
+    for exuvia's agent MCP OAuth client on ``origin``."""
+    base = origin.rstrip("/")
+    return {
+        "client_id": f"{base}{CLIENT_METADATA_PATH}",
+        "client_name": "Exuvia",
+        "client_uri": base,
+        "redirect_uris": [f"{base}{CALLBACK_PATH}"],
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+        "token_endpoint_auth_method": "none",
+    }
+
+
+def _cimd_needs_https(ctx: Any) -> bool:
+    """True when the discovered authorization server advertises CIMD without DCR
+    and this exuvia server has no HTTPS client_metadata_url."""
+    if ctx is None or ctx.client_metadata_url is not None:
+        return False
+    meta = getattr(ctx, "oauth_metadata", None)
+    return bool(meta is not None and meta.client_id_metadata_document_supported and meta.registration_endpoint is None)
 
 
 class _SavedSignIn:
@@ -1014,9 +1099,10 @@ async def _needs_sign_in(*_: Any) -> Any:
 
 
 def _oauth(server: Server, storage: _SavedSignIn, redirect: Callable[..., Any], callback: Callable[..., Any]) -> Any:
-    """The MCP SDK's OAuth client for one server. It refreshes the access
-    token before a request once it has run out, which needs the expiry the
-    SDK keeps only in memory: it is read back from ``storage`` here."""
+    """The MCP SDK's OAuth client for one server. Uses CIMD on HTTPS origins
+    when the authorization server advertises it, falling back to dynamic client
+    registration otherwise. Refreshes the access token before a request once it
+    has run out, reading the expiry and discovery back from ``storage``."""
     from mcp.client.auth import OAuthClientProvider
     from mcp.shared.auth import OAuthClientMetadata, OAuthMetadata, ProtectedResourceMetadata
 
@@ -1037,14 +1123,22 @@ def _oauth(server: Server, storage: _SavedSignIn, redirect: Callable[..., Any], 
             except ValueError:  # kept by another version: discover it again
                 pass
 
+    redirect_uri = storage.data["redirect_uri"]
     metadata = OAuthClientMetadata(
         client_name="exuvia",
-        redirect_uris=[storage.data["redirect_uri"]],
+        redirect_uris=[redirect_uri],
         grant_types=["authorization_code", "refresh_token"],
         response_types=["code"],
         application_type="web",
     )
-    provider = Provider(server.url, metadata, storage, redirect_handler=redirect, callback_handler=callback)
+    provider = Provider(
+        server.url,
+        metadata,
+        storage,
+        redirect_handler=redirect,
+        callback_handler=callback,
+        client_metadata_url=client_metadata_url_for(redirect_uri),
+    )
     storage.context = provider.context
     return provider
 
@@ -1074,6 +1168,42 @@ async def _list_tools(server: Server, *, allow_private: bool, auth: Any) -> dict
     except BaseException as e:  # noqa: BLE001 - reported
         return {"ok": False, "error": describe_error(e, seen)}
     return {"ok": True, "tools": [{"name": t.name, "description": (t.description or t.title or "").strip()} for t in tools]}
+
+
+async def _proactive_sign_in(server: Server, *, allow_private: bool, auth: Any, prm_url: str) -> None:
+    """Drive the SDK's OAuth 2.1 flow when an optional-auth MCP server allowed
+    anonymous initialize/list_tools (HTTP 200) but publishes RFC 9728
+    protected-resource metadata at ``prm_url``."""
+    import httpx2
+    from mcp.shared._httpx_utils import create_mcp_http_client
+
+    await check_reachable(server.url, allow_private)
+    http = create_mcp_http_client(headers=server.headers, timeout=httpx2.Timeout(30.0, read=CALL_TIMEOUT))
+    connect_checked(http, allow_private)
+    http.event_hooks["request"].append(_guard(allow_private))
+    async with http:
+        probe_req = http.build_request("POST", server.url)
+        flow = auth.async_auth_flow(probe_req)
+        try:
+            outgoing = await flow.__anext__()
+            first = True
+            while True:
+                if first and outgoing is probe_req:
+                    first = False
+                    resp = httpx2.Response(
+                        401,
+                        headers={"WWW-Authenticate": f'Bearer resource_metadata="{prm_url}"'},
+                        request=outgoing,
+                    )
+                elif outgoing is probe_req:
+                    break
+                else:
+                    resp = await http.send(outgoing)
+                outgoing = await flow.asend(resp)
+        except StopAsyncIteration:
+            pass
+        finally:
+            await flow.aclose()
 
 
 async def sign_in(
@@ -1108,13 +1238,35 @@ async def sign_in(
         lambda data: store.set_oauth(owner, server.name, data, url=server.url),
     )
     bare = Server(server.name, server.url, server.headers)
+    provider = _oauth(bare, storage, redirect, callback)
 
     async def run() -> dict[str, Any]:
         try:
-            return await asyncio.wait_for(
-                _list_tools(bare, allow_private=store.allow_private, auth=_oauth(bare, storage, redirect, callback)),
-                SIGN_IN_TIMEOUT,
-            )
+            async def flow() -> dict[str, Any]:
+                res = await _list_tools(bare, allow_private=store.allow_private, auth=provider)
+                if res.get("ok") and not opened.done():
+                    prm_url = await _discover_prm_url(bare, allow_private=store.allow_private)
+                    if prm_url:
+                        try:
+                            await _proactive_sign_in(bare, allow_private=store.allow_private, auth=provider, prm_url=prm_url)
+                        except asyncio.CancelledError:
+                            raise
+                        except BaseException as e:  # noqa: BLE001 - reported
+                            if _cimd_needs_https(storage.context):
+                                return {
+                                    "ok": False,
+                                    "error": "this server uses OAuth Client ID Metadata Documents (CIMD) and requires exuvia to be served over https://",
+                                }
+                            return {"ok": False, "error": describe_error(e)}
+                        return await _list_tools(bare, allow_private=store.allow_private, auth=provider)
+                if not res.get("ok") and _cimd_needs_https(storage.context):
+                    return {
+                        "ok": False,
+                        "error": "this server uses OAuth Client ID Metadata Documents (CIMD) and requires exuvia to be served over https://",
+                    }
+                return res
+
+            return await asyncio.wait_for(flow(), SIGN_IN_TIMEOUT)
         except asyncio.TimeoutError:
             return {"ok": False, "error": "the sign-in was not finished in time: start it again"}
         finally:
