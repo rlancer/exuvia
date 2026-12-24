@@ -1,0 +1,7 @@
+{
+  "title": "Trend vs. buy and hold",
+  "description": "Compare net wealth and drawdown after fees and slippage.",
+  "runtime": "react",
+  "entry": "App.tsx",
+  "reads": ["backtest", "performance_summary"]
+}

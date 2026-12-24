@@ -1,0 +1,9 @@
+{
+  "name": "Alpaca trend backtest",
+  "timezone": "America/New_York",
+  "params": {
+    "symbol": {"type": "string", "default": "SPY", "description": "US equity ticker or BTC/USD for a public crypto example"},
+    "fee_bps": {"type": "number", "default": 1, "description": "Commission in basis points per fill"},
+    "slippage_bps": {"type": "number", "default": 4, "description": "Slippage in basis points per fill"}
+  }
+}

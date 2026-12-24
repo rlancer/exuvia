@@ -1,0 +1,17 @@
+main { max-width: 1080px; margin: auto; padding: clamp(14px, 3vw, 36px); color: var(--text); }
+header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; }
+small { font: 600 11px var(--mono); letter-spacing: .12em; color: var(--muted); }
+h1 { margin: 6px 0; font-size: clamp(22px, 4vw, 32px); letter-spacing: -.04em; }
+p { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.6; }
+.switch { padding: 3px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); }
+button { cursor: pointer; font: 600 12px var(--sans); padding: 8px 12px; border: none; background: transparent; color: var(--muted); border-radius: 7px; }
+button[aria-pressed=true] { color: var(--bg); background: var(--text); }
+.table { overflow-x: auto; margin: 24px 0; }
+table { width: 100%; text-align: right; border-collapse: collapse; white-space: nowrap; }
+th, td { border-bottom: 1px solid var(--line); padding: 11px 8px; }
+th { font-weight: 550; font-size: 13px; }
+th:first-child { text-align: left; }
+thead { color: var(--muted); }
+td { font: 14px var(--mono); }
+i { display: inline-block; width: 12px; height: 4px; border-radius: 2px; margin-right: 7px; vertical-align: middle; }
+.chart { width: 100%; margin-bottom: 12px; }

@@ -1298,7 +1298,9 @@ Public data catalogs) and let project nodes fetch data on their behalf:
   `config.spec_url`, `config.setup_notes`, `config.packages`, and an optional
   RFC 7591 `config.registration_url`). When `config.registration_url` is set and
   no `client_id` is supplied, Exuvia automatically registers an OAuth client for
-  the hub's callback URL on install. Exuvia bundles read-only **Moomoo**
+  the hub's callback URL on install. Exuvia bundles read-only
+  [**Alpaca Market Data**](data-sources.md#alpaca-market-data)
+  (OAuth 2.0, `data` scope, `ALPACA_ACCESS_TOKEN`), **Moomoo**
   (`exuvia/plugins/moomoo.json`, OAuth 2.1 + PKCE with automatic RFC 7591
   registration, `MOOMOO_ACCESS_TOKEN` + `MOOMOO_API`) and **Google BigQuery**
   (`exuvia/plugins/bigquery.json`, OAuth 2.0 + PKCE, `BIGQUERY_ACCESS_TOKEN`,
