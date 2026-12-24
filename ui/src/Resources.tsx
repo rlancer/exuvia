@@ -11,6 +11,7 @@ import { VStack } from "@astryxdesign/core/VStack";
 import {
   resourceApi, type AdminResource, type HubProject, type InheritedVar, type ProjectResource, type ResourceKind,
 } from "./api";
+import { statusText } from "./ui/state";
 import { notifyError } from "./toast";
 import { AppDialog } from "./ui/AppDialog";
 
@@ -75,15 +76,22 @@ function ResourceForm({ resource, busy, save, close }: {
   const [value, setValue] = useState("");
   const [user, setUser] = useState("");
   const [password, setPassword] = useState("");
+  const [files, setFiles] = useState<string[]>([]);
+  const [file, setFile] = useState(resource?.file ?? "");
+  useEffect(() => { resourceApi.files().then(setFiles, () => {}); }, []);
   const oracle = kind === "oracle";
+  const sources = [...new Set([...files, ...(resource?.file ? [resource.file] : [])])];
+  const fromFile = kind !== "secret" && !!file;
   return (
     <AppDialog title={resource ? "Replace " + name : "New secret or database"}
-      subtitle={resource ? "All existing grants will use the new value on the next run." : "Only the name and type are visible to project editors."}
+      subtitle={resource ? "All existing grants use the new one from the next run." : "Only the name and type are visible to project editors."}
       purpose="form" width={480} onClose={close}
       footer={<HStack gap={2}>
         <Button label="Cancel" onClick={close} />
-        <Button variant="primary" label={resource ? "Replace" : "Create"} isDisabled={busy || !name.trim() || !value.trim() || (oracle && (!user.trim() || !password))}
-          onClick={() => save(() => resourceApi.save(resource?.id, { name: name.trim(), kind, value, user, password }))} />
+        <Button variant="primary" label={resource ? "Replace" : "Create"} isDisabled={busy || !name.trim() || (!fromFile && (!value.trim() || (oracle && (!user.trim() || !password))))}
+          onClick={() => save(() => resourceApi.save(resource?.id, fromFile
+            ? { name: name.trim(), kind, value: "", user: "", password: "", file }
+            : { name: name.trim(), kind, value, user, password, file: "" }))} />
       </HStack>}>
       <VStack gap={4}>
         {!resource && <>
@@ -91,13 +99,17 @@ function ResourceForm({ resource, busy, save, close }: {
             onChange={(v) => {
               if (v && v !== kind) {
                 setKind(v as ResourceKind);
-                setValue(""); setUser(""); setPassword("");
+                setValue(""); setUser(""); setPassword(""); setFile("");
               }
             }} />
           <TextInput label="Name" value={name} onChange={setName} placeholder={kind === "secret" ? "SERVICE_TOKEN" : "warehouse"} />
         </>}
         {kind !== "secret" && <Text color="secondary">Use a read-only account. Editors can query everything it can read.</Text>}
-        {oracle ? <>
+        {kind !== "secret" && sources.length > 0 && <Selector label="Login" value={file}
+          description={fromFile ? "The hub reads the file the operator mounted at each run, so a new login is used from the next one on." : undefined}
+          options={[{ value: "", label: "Enter it here" }, ...sources.map((f) => ({ value: f, label: "Credential file " + f }))]}
+          onChange={(v) => { setFile(v ?? ""); setValue(""); setUser(""); setPassword(""); }} />}
+        {fromFile ? null : oracle ? <>
           <TextInput label="Oracle data source" value={value} onChange={setValue} placeholder="host:1521/service" />
           <TextInput label="User" value={user} onChange={setUser} />
           <TextInput label="Password" type="password" value={password} onChange={setPassword} />
@@ -106,6 +118,11 @@ function ResourceForm({ resource, busy, save, close }: {
       </VStack>
     </AppDialog>
   );
+}
+
+function grantedTo(r: AdminResource) {
+  const n = r.access.filter((a) => a.status === "granted").length;
+  return n ? `granted to ${n} ${n === 1 ? "project" : "projects"}` : "not granted to any project";
 }
 
 type Confirmation = { title: string; description: string; label: string; action: () => Promise<AdminResource[]> };
@@ -147,13 +164,19 @@ export function AdminResources({ projects }: { projects: HubProject[] }) {
       {items?.length === 0 && <Text color="secondary">Create a secret or database to grant access to a project.</Text>}
       {!!items?.length && <List hasDividers>
         {items.map((r) => (
-          <ListItem key={r.id} label={r.name} description={labels[r.kind] + " · " + r.access.filter((a) => a.status === "granted").length + " granted"}
+          <ListItem key={r.id} label={r.name} description={<VStack>
+              <Text type="supporting" color="secondary">
+                {[labels[r.kind], r.file && "credential file " + r.file, grantedTo(r)].filter(Boolean).join(" · ")}
+              </Text>
+              {r.problem && <Text type="supporting" xstyle={statusText.error}>{r.problem}</Text>}
+            </VStack>}
             endContent={<Button label="Manage" size="sm" onClick={() => { setSelected(r.id); setProject(null); }} />} />
         ))}
       </List>}
-      {active && !editing && <AppDialog title={active.name} subtitle={labels[active.kind]} width={520} onClose={() => setSelected(null)}
+      {active && !editing && <AppDialog title={active.name} subtitle={active.file ? labels[active.kind] + " · credential file " + active.file : labels[active.kind]} width={520} onClose={() => setSelected(null)}
         footer={<Button label="Done" onClick={() => setSelected(null)} />}>
         <VStack gap={4}>
+          {active.problem && <Text xstyle={statusText.error}>{active.problem} Its runs fail until the operator fixes the file.</Text>}
           <Selector label="Project" hasSearch hasClear value={project} onChange={setProject}
             options={projects.filter((p) => !active.access.some((a) => a.project === p.id && a.status === "granted"))
               .map((p) => ({ value: p.id, label: projectLabel(p) }))} />
@@ -166,9 +189,9 @@ export function AdminResources({ projects }: { projects: HubProject[] }) {
             ))}
           </List>
           <HStack gap={2} wrap="wrap">
-            <Button label="Replace value" onClick={() => setEditing(active)} />
+            <Button label={active.file ? "Change login" : "Replace value"} onClick={() => setEditing(active)} />
             <Button label="Delete" variant="destructive" onClick={() => setConfirm({
-              title: "Delete " + active.name + "?", description: "This removes the saved value, all grants and pending requests.",
+              title: "Delete " + active.name + "?", description: active.file ? "This removes all grants and pending requests. The credential file stays." : "This removes the saved value, all grants and pending requests.",
               label: "Delete", action: () => resourceApi.remove(active.id),
             })} />
           </HStack>

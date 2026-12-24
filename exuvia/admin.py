@@ -14,6 +14,7 @@ fragment, which is where credentials hide (``postgresql://user:pw@host/db``,
 
 from __future__ import annotations
 
+import json
 import os
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -132,16 +133,30 @@ def _sign_in(auth_method: str) -> list[dict[str, Any]]:
     ]
 
 
+def _names(env: str) -> list[str]:
+    """The names in a setting that is a JSON object (checked when the hub started)."""
+    try:
+        return sorted(json.loads(_env(env) or "{}"))
+    except ValueError:
+        return []
+
+
 def _runs() -> list[dict[str, Any]]:
+    from . import credfiles, isolation
     from .workspace import scheduler_mode
 
     executor = _env("EXUVIA_EXECUTOR_URL")
+    pools, files = _names(isolation.POOLS_ENV), _names(credfiles.ENV)
     render_source = _env("EXUVIA_RENDER_SOURCE_URL")
     public_url = _env("EXUVIA_PUBLIC_URL")
     return [
         _item("Schedules", "EXUVIA_SCHEDULER",
               "advance here" if scheduler_mode() == "internal" else "advance only when POST /api/schedule/tick is called"),
-        _item("Where nodes run", "EXUVIA_EXECUTOR_URL", shown_url(executor) if executor else "on this server"),
+        _item("Where nodes run", "EXUVIA_EXECUTOR_URL", shown_url(executor) if executor else "in their pools only" if pools else "on this server"),
+        _item("Isolated worker pools", isolation.POOLS_ENV, ", ".join(pools) if pools else "none",
+              is_set=bool(pools), note="Workers set aside for the projects an admin assigns to them (Isolation)."),
+        _item("Database credential files", credfiles.ENV, ", ".join(files) if files else "none",
+              is_set=bool(files), note="The names a database connection can be bound to (Secrets and databases)."),
         _item("Node runs at once", "EXUVIA_MAX_PARALLEL", _env("EXUVIA_MAX_PARALLEL") or "4"),
         _item("Warm runners on a hub", "EXUVIA_HUB_WARM_RUNNERS",
               _env("EXUVIA_HUB_WARM_RUNNERS") or _env("EXUVIA_MAX_PARALLEL") or "4",

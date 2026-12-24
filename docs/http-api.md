@@ -80,6 +80,7 @@ headlessly or iframe the UI:
 | `POST /api/agent` | SSE: agent turn |
 | `GET /api/agent` | saved conversations, latest first (`?limit=`): id, title, when, who started it, whether a turn is running |
 | `GET/DELETE /api/agent/{session_id}`, `POST .../cancel` | saved transcript, clear it, stop a turn |
+| `GET /api/admin/isolation`, `PUT`/`DELETE .../{project}` | hub admins: the worker pools, what is wrong with each now, and which project must run in which (`{"pool": "finance"}`); see [Isolated projects](isolation.md). A run row's `boundary` says where its last attempt ran |
 | `GET/POST /api/projects/{project}/publishers`, `DELETE .../publishers/{id}` | list / create (bearer token `exp_...` shown once, or user grant) / revoke scoped push-node publisher grants (owner/admin; see [Push nodes](push-nodes.md#scoped-data-publishers)) |
 | `POST /api/nodes/{name}/retract` | incrementally retract keys (`{"keys": [...], "params": {...}, "note": "..."}`) from a keyed push node; returns a structured `receipt` (`inserted`, `updated`, `retracted`, `active_rows`) |
 | `POST /api/push-batches` | opt-in atomic multi-node push batch (`items`, optional `idempotency_key`, `cascade`); validates every node before committing all together and running one cascade |

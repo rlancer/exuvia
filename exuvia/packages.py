@@ -73,6 +73,10 @@ REFS = ".refs"  # in a store: which install each project uses
 UV_CACHE = ".uv-cache"  # in a shared store: uv's cache
 KEEP_S = 3600  # an install no project uses is kept this long after it is made
 CONFLICT_HINT = "hint: the exact (==) versions are the ones exuvia itself runs with; a project's packages must work with them"
+NO_BUILD_HINT = (
+    "hint: a package without a wheel is built by running its code, which this hub leaves to the executor: write it "
+    "in the project's pyproject.toml, and the executor builds it at the next run"
+)
 INSTALL_TIMEOUT_S = int(os.environ.get("EXUVIA_PACKAGES_TIMEOUT", "900"))
 
 _locks: dict[str, threading.Lock] = {}
@@ -198,7 +202,9 @@ def _write_base_files(work: Path) -> tuple[Path, Path, Path]:
     return constraints, excludes, only_exuvia
 
 
-def _compile(root: Path, work: Path, prefer: str | None = None, cache: Path | None = None) -> Path:
+def _compile(
+    root: Path, work: Path, prefer: str | None = None, cache: Path | None = None, builds: bool = True
+) -> Path:
     """Resolve the project's packages against exuvia's own versions into a
     pinned requirements file, preferring the versions in ``prefer`` (an
     earlier resolution) where they still fit. A conflict fails here, with
@@ -209,23 +215,27 @@ def _compile(root: Path, work: Path, prefer: str | None = None, cache: Path | No
     if prefer:
         resolved.write_text(prefer, encoding="utf-8")  # uv prefers what the output file pins
     try:
-        _uv_compile(root, resolved, only_exuvia, constraints, cache=cache)
+        _uv_compile(root, resolved, only_exuvia, constraints, cache=cache, builds=builds)
     except PackagesError as e:
         text = str(e)
         if not _names_a_base_pin(text):
-            text = _hidden_base_conflict(root, work, only_exuvia, constraints, text, cache) or text
+            text = _hidden_base_conflict(root, work, only_exuvia, constraints, text, cache, builds) or text
         if _names_a_base_pin(text):
             text += f"\n\n{CONFLICT_HINT}"  # one of exuvia's own versions is in the way
         raise PackagesError(text) from None
     return resolved
 
 
-def _uv_compile(root: Path, out: Path, excludes: Path, *constraints: Path, cache: Path | None = None) -> None:
+def _uv_compile(
+    root: Path, out: Path, excludes: Path, *constraints: Path, cache: Path | None = None, builds: bool = True
+) -> None:
     # --emit-index-annotation: the index each package comes from (without
     # credentials) is part of what an install holds; see _install_key.
     args = ["pip", "compile", PYPROJECT, "--python", sys.executable, "--emit-index-annotation"]
     for c in constraints:
         args += ["-c", str(c)]
+    if not builds:
+        args.append("--no-build")
     _uv_run([*args, "--excludes", str(excludes), "-o", str(out), "--quiet"], cwd=root, cache=cache)
 
 
@@ -234,7 +244,8 @@ def _names_a_base_pin(text: str) -> bool:
 
 
 def _hidden_base_conflict(
-    root: Path, work: Path, excludes: Path, constraints: Path, error: str, cache: Path | None = None
+    root: Path, work: Path, excludes: Path, constraints: Path, error: str, cache: Path | None = None,
+    builds: bool = True,
 ) -> str | None:
     """uv's explanation of a conflict with exuvia's versions that a failed
     resolution (``error``) did not mention, or None if there is none.
@@ -248,7 +259,7 @@ def _hidden_base_conflict(
     releases that resolution chose, and report why that fails."""
     free = work / "free.txt"
     try:
-        _uv_compile(root, free, excludes, cache=cache)
+        _uv_compile(root, free, excludes, cache=cache, builds=builds)
     except PackagesError:
         return None  # it does not resolve on its own either: the error stands
     wanted = _pins(free.read_text(encoding="utf-8"))
@@ -262,7 +273,7 @@ def _hidden_base_conflict(
     held = work / "newest.txt"
     held.write_text("".join(f"{n}=={v}\n" for n, v in newest.items()), encoding="utf-8")
     try:
-        _uv_compile(root, work / "held.txt", excludes, constraints, held, cache=cache)
+        _uv_compile(root, work / "held.txt", excludes, constraints, held, cache=cache, builds=builds)
     except PackagesError as e:
         if not _names_a_base_pin(str(e)):
             return None
@@ -281,13 +292,14 @@ def _pins(text: str) -> dict[str, str]:
     return {_norm(m.group(1)): m.group(2) for line in text.splitlines() if (m := _PIN.match(line.strip()))}
 
 
-def resolve(root: Path, cache: Path | None = None) -> dict[str, str]:
+def resolve(root: Path, cache: Path | None = None, builds: bool = True) -> dict[str, str]:
     """``normalized name -> version`` of every package the project's list
-    resolves to (exuvia's own included), without installing anything."""
+    resolves to (exuvia's own included), without installing anything.
+    ``builds=False``: nor building anything, which would run its code."""
     work = Path(tempfile.mkdtemp(prefix="exuvia-packages-"))
     try:
         with _SLOTS:
-            text = _compile(root, work, cache=cache).read_text(encoding="utf-8")
+            text = _compile(root, work, cache=cache, builds=builds).read_text(encoding="utf-8")
     finally:
         shutil.rmtree(work, ignore_errors=True)
     return _pins(text)
@@ -596,6 +608,9 @@ class Packages:
         self.store = store if store is not None else root / ".exuvia" / "packages"
         self.uv_cache = self.store / UV_CACHE if self.shared else None
         self.local = local
+        # Whether this side may build a package to learn what it needs, which
+        # runs the package's code: not on a hub whose nodes run elsewhere (Hub.get).
+        self.builds = True
         self._publish = publish or (lambda event: None)
         self._edit = threading.Lock()
         self._state_lock = threading.Lock()
@@ -713,8 +728,14 @@ class Packages:
             if before is None:
                 path.write_text(PYPROJECT_TEMPLATE.format(name=dist_name(self.root.name)), encoding="utf-8")
             try:
-                _uv_run([*args, "--frozen"], cwd=self.root, edit=True, cache=self.uv_cache)
-                versions = resolve(self.root, cache=self.uv_cache)
+                no_build = [] if self.builds else ["--no-build"]
+                try:
+                    _uv_run([*args, "--frozen", *no_build], cwd=self.root, edit=True, cache=self.uv_cache)
+                    versions = resolve(self.root, cache=self.uv_cache, builds=self.builds)
+                except PackagesError as e:
+                    if self.builds or not re.search(r"no-build|building .*disabled|no (usable )?wheel", str(e), re.I):
+                        raise
+                    raise PackagesError(f"{e}\n\n{NO_BUILD_HINT}") from None
                 base = {_norm(n) for n, _ in _base()}
                 exact = [
                     f"{m.group(1)}{m.group(2) or ''}=={versions[_norm(m.group(1))]}"
@@ -722,7 +743,7 @@ class Packages:
                     if (m := _BARE.match(spec)) and _norm(m.group(1)) in versions and _norm(m.group(1)) not in base
                 ]
                 if exact:
-                    _uv_run(["add", *exact, "--frozen"], cwd=self.root, edit=True, cache=self.uv_cache)
+                    _uv_run(["add", *exact, "--frozen", *no_build], cwd=self.root, edit=True, cache=self.uv_cache)
             except BaseException:
                 if before is None:
                     path.unlink(missing_ok=True)

@@ -71,6 +71,7 @@ ORDER: tuple[str, ...] = (
     "deploy-free.md",
     "deploying.md",
     "hub.md",
+    "isolation.md",
     "storage.md",
     "records.md",
     "command-line.md",

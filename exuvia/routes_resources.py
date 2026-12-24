@@ -3,21 +3,31 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Callable, Literal
+from typing import Any, Callable, Collection, Literal
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
-from . import auth, envvars
+from . import auth, credfiles, envvars
 
 
 class ResourceValue(BaseModel):
     kind: Literal["secret", "postgres", "oracle"]
-    value: str
+    value: str = ""
     user: str = ""
     password: str = ""
+    # Instead of the login itself: the name of a file the operator approved (credfiles.py).
+    file: str = ""
 
-    def sealed(self, keys: envvars.Keyring) -> str:
+    def stored(self, keys: envvars.Keyring, files: Collection[str]) -> str:
+        if self.file:
+            if self.kind == "secret":
+                raise ValueError("Only a database connection can use a credential file.")
+            if self.value or self.user or self.password:
+                raise ValueError("Give a credential file or a login, not both.")
+            if self.file not in files:
+                raise ValueError(f"The operator has not approved a credential file with that name ({credfiles.ENV}).")
+            return credfiles.PREFIX + self.file
         value = envvars.normalize(envvars.check_value(self.value))
         if not value:
             raise ValueError("Enter a value.")
@@ -45,12 +55,18 @@ def resource_routes(app: FastAPI, hub: Any, require: Callable, require_admin: Ca
         require_admin()
         return hub.resources.catalog()
 
+    @app.get("/api/admin/connection-files")
+    def connection_files():
+        """The names a connection can be bound to, never where the files are."""
+        require_admin()
+        return sorted(hub.resources.files)
+
     @app.post(admin)
     def create(body: NewResource):
         require_admin()
         try:
             name = envvars.check_name(body.name)
-            hub.resources.create(name, body.kind, body.sealed(hub.keyring), auth.current_id())
+            hub.resources.create(name, body.kind, body.stored(hub.keyring, hub.resources.files), auth.current_id())
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         if body.kind != "secret":
@@ -61,7 +77,7 @@ def resource_routes(app: FastAPI, hub: Any, require: Callable, require_admin: Ca
     def rotate(rid: str, body: ResourceValue):
         require_admin()
         try:
-            hub.resources.rotate(rid, body.kind, body.sealed(hub.keyring), auth.current_id())
+            hub.resources.rotate(rid, body.kind, body.stored(hub.keyring, hub.resources.files), auth.current_id())
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         hub.env_changed()

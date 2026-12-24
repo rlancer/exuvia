@@ -95,7 +95,9 @@
   only people you would give a shell there. For anyone else, run nodes on a
   [remote executor](architecture.md): a node there
   can read what that container holds (the executor's token, and the code
-  and inputs of the projects it runs) and nothing on the control plane.
+  and inputs of the projects it runs) and nothing on the control plane. To
+  keep projects apart from each other too, give them
+  [workers of their own](isolation.md).
 - **Ad-hoc SQL reads outputs only.** `query_data` and `POST /api/query` run
   DuckDB in the server's process, on a connection locked like a view's (see
   "Rendering a view"). It can read every node's outputs, but no other file

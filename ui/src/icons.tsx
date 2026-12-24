@@ -43,6 +43,8 @@ export const IconChevronLeft = icon(<path d="M10 3.5L5.5 8l4.5 4.5" />);
 export const IconChevronDown = icon(<path d="M3.5 6 8 10.5 12.5 6" />);
 export const IconRerun = icon(<path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v2.5h-2.5" />);
 export const IconKey = icon(<path d="M10.5 2.5a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM8.4 7.6 2.5 13.5M4.5 11.5l1.5 1.5M6 10l1.3 1.3" />);
+/** A padlock: what is kept apart (isolated projects). */
+export const IconLock = icon(<path d="M3.5 7h9v6.5h-9zM5.3 7V5a2.7 2.7 0 0 1 5.4 0v2" />);
 export const IconPackage = icon(<path d="M2.5 5L8 2l5.5 3v6L8 14l-5.5-3zM2.5 5L8 8l5.5-3M8 8v6" />);
 export const IconCode = icon(<path d="m5 4-3.5 4L5 12m6-8 3.5 4-3.5 4M9.5 3l-3 10" />);
 export const IconHelp = icon(<path d="M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM6.3 6.2a1.8 1.8 0 0 1 3.5.5c0 1.2-1.8 1.5-1.8 2.6M8 11.3v.1" />);

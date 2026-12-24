@@ -39,6 +39,8 @@ export interface RunProgressSnapshot {
 export interface RunRow {
   id: string;
   node: string;
+  /** Where its last attempt ran: `server`, `executor`, `pool:<name>`, `runner:<label>`, `database` (exuvia/workspace.py). */
+  boundary?: string | null;
   batch_id?: string;
   trigger: string;
   status: string;
@@ -2144,7 +2146,8 @@ export type ResourceKind = "secret" | "postgres" | "oracle";
 type Resource = { id: string; name: string; kind: ResourceKind };
 type ResourceStatus = "pending" | "granted";
 export type ProjectResource = Resource & { status: ResourceStatus | null };
-export type AdminResource = Resource & { access: { project: string; status: ResourceStatus }[] };
+/** `file`: the credential file it reads its login from, by the operator's name for it, and what is wrong with it now. */
+export type AdminResource = Resource & { file: string | null; problem: string | null; access: { project: string; status: ResourceStatus }[] };
 const adminResources = "/api/admin/resources";
 const projectResources = `/api/projects/${encodeURIComponent(HUB_PROJECT ?? "")}/resources`;
 export const resourceApi = {
@@ -2152,12 +2155,28 @@ export const resourceApi = {
   request: (id: string, withdraw: boolean) =>
     json<ProjectResource[]>(sendTo(withdraw ? "DELETE" : "PUT", `${projectResources}/${id}/request`)),
   admin: () => json<AdminResource[]>(sendTo("GET", adminResources)),
-  save: (id: string | undefined, body: { name: string; kind: ResourceKind; value: string; user: string; password: string }) =>
+  /** The credential files the operator approved (EXUVIA_CONNECTION_FILES), by name. */
+  files: () => json<string[]>(sendTo("GET", "/api/admin/connection-files")),
+  save: (id: string | undefined, body: { name: string; kind: ResourceKind; value: string; user: string; password: string; file: string }) =>
     json<AdminResource[]>(sendTo(id ? "PUT" : "POST", id ? `${adminResources}/${id}` : adminResources, body)),
   remove: (id: string) => json<AdminResource[]>(sendTo("DELETE", `${adminResources}/${id}`)),
   access: (id: string, project: string, action: "grant" | "revoke" | "dismiss") =>
     json<AdminResource[]>(sendTo(action === "grant" ? "PUT" : "DELETE",
       `${adminResources}/${id}/${action === "dismiss" ? "requests" : "grants"}/${encodeURIComponent(project)}`)),
+};
+
+/** The isolated worker pools, what is wrong with each now, and which project must run in which (exuvia/isolation.py). */
+export interface HubIsolation {
+  pools: { name: string; url: string; problem: string | null }[];
+  projects: Record<string, string>;
+  /** Where the projects without a pool run. */
+  others: "executor" | "nowhere" | "server";
+}
+const isolationUrl = (project: string) => `/api/admin/isolation/${encodeURIComponent(project)}`;
+export const isolationApi = {
+  get: () => json<HubIsolation>(sendTo("GET", "/api/admin/isolation")),
+  require: (project: string, pool: string) => json<Pick<HubIsolation, "projects">>(sendTo("PUT", isolationUrl(project), { pool })),
+  release: (project: string) => json<Pick<HubIsolation, "projects">>(sendTo("DELETE", isolationUrl(project))),
 };
 
 export type IntegrationMode = "oauth";
