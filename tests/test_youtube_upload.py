@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -47,7 +48,7 @@ def test_parse_site_videos() -> None:
     assert "views" in videos
     assert videos["exuvia-overview"]["id"] == "IqUeOYIP2Zg"
     assert videos["getting-started"]["docs"] == "getting-started"
-    assert videos["views"]["id"] == "RH2ROaCR1TI"
+    assert re.fullmatch(r"[\w-]{11}", videos["views"]["id"])  # a remake gets a new ID
 
 
 def test_known_video_names() -> None:
