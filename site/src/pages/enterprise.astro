@@ -35,6 +35,16 @@ EXUVIA_OIDC_ALLOWED_GROUPS=data-team,finance
 EXUVIA_OIDC_ADMIN_GROUPS=platform-admins`,
   "bash",
 );
+const source = codeFigure(
+  h,
+  `-- connection: warehouse
+-- live: 300
+select region, sum(amount)::numeric(18,2) as revenue
+from sales.orders
+where order_date >= date '2026-01-01'
+group by region`,
+  "sql",
+);
 const policy = codeFigure(
   h,
   `{
@@ -64,6 +74,7 @@ const pains = [
   ["Deploying it", "One more container to build, host, patch and watch.", "Share it. The hub already runs, and it is the one thing you patch."],
   ["Signing people in", "Each app has its own login, or none.", "Every app is behind your identity provider."],
   ["Database passwords", "The same login copied into six apps.", "An admin saves it once and approves each project that asks. It stays on the hub."],
+  ["Load on the database", "Every app opens its own connections, and every page load runs the query again.", "Apps read the last saved result. More people looking adds no queries."],
   ["Who sees which rows", "A copy of the dashboard per region.", "One app, and a policy that gives each reader their own rows."],
   ["Last month’s number", "Nobody can say what produced it.", "Open that run: its code, its inputs and who started it."],
   ["Someone leaves", "The job was on their laptop.", "The project is on the hub. Give it a new owner and disable their account."],
@@ -77,6 +88,15 @@ const identities = [
   ["Outside pipelines", "A publisher token for named nodes", "Sending data to those nodes"],
   ["Guests", "A share link with an end date", "Reading one project"],
   ["A running node", "A signed token that lasts minutes, for services you name", "Proving to your own API which project and run is calling"],
+];
+
+const databases = [
+  ["Nobody else connects", "An admin adds the login once. People, apps and agents use the results, with no driver, password or firewall rule of their own.", "/docs/hub/#project-grants-for-secrets-and-databases"],
+  ["Refreshed once for everyone", "Set a schedule, or how old a result may get. When ten people open the app together, they share one run of the query.", "/docs/live-nodes/"],
+  ["A limit on each project", "A project runs four nodes at once unless you change it, so refreshing everything can’t open a connection per table.", "/docs/execution-model/"],
+  ["Sessions used again", "Turn on session reuse and the hub keeps PostgreSQL connections open between runs, and resets each one before its next query.", "/docs/hub/#project-grants-for-secrets-and-databases"],
+  ["Read-only, with a time limit", "Each query runs in a read-only transaction, and one that takes too long is stopped.", "/docs/hub/#project-grants-for-secrets-and-databases"],
+  ["Your other apps too", "They query the saved results through the Data API, and your database never sees them.", "/docs/hub/#data-api-read-only-keys-for-your-own-apps"],
 ];
 
 const secrets = [
@@ -186,6 +206,24 @@ const stack: { title: string; tools: [string, Icon?][]; body: string; path: stri
           </li>
         ))}
       </ul>
+    </div>
+  </section>
+
+  <section id="databases">
+    <div class="wrap pair">
+      <div>
+        <h2>One place that talks to your databases</h2>
+        <p>
+          The hub makes the connection, runs the query and saves the result. Everyone who opens the app reads that
+          result, so a popular dashboard costs your database no more than a quiet one.
+        </p>
+        <p>Opening the app runs this query at most once every five minutes, however many people are looking.</p>
+        <a href={url("/docs/hub/#project-grants-for-secrets-and-databases")}>Connect a database →</a>
+      </div>
+      <div class="code" set:html={source} />
+    </div>
+    <div class="wrap">
+      <dl>{databases.map(([title, body, path]) => <div><dt><a href={url(path)}>{title}</a></dt><dd>{body}</dd></div>)}</dl>
     </div>
   </section>
 
@@ -340,7 +378,7 @@ const stack: { title: string; tools: [string, Icon?][]; body: string; path: stri
   h3 { font-size: var(--step-2); }
   p { margin-top: 1.1rem; max-width: 40rem; color: var(--soft); }
   .pair a:not(.btn), .words a { display: inline-block; margin-top: 1.4rem; color: var(--accent-hover); }
-  dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: 2.5rem; margin: 3rem 0 0; }
+  dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2.5rem; margin: 3rem 0 0; }
   dt { font-weight: 600; }
   dt a { text-decoration-color: var(--accent); text-decoration-thickness: 2px; }
   dd { margin: .5rem 0 0; color: var(--muted); font-size: 1.12rem; }
@@ -355,7 +393,7 @@ const stack: { title: string; tools: [string, Icon?][]; body: string; path: stri
     .flip > :last-child { order: -1; }
   }
   @media (max-width: 900px) {
-    .stack { grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); }
+    .stack, dl { grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); }
     .pair { grid-template-columns: minmax(0, 1fr); }
   }
 </style>
