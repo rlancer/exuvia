@@ -60,6 +60,8 @@ queue.
 from __future__ import annotations
 
 import asyncio
+import importlib.metadata
+import importlib.resources
 import ipaddress
 import json
 import os
@@ -70,6 +72,7 @@ import time
 import weakref
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlsplit
 
@@ -211,6 +214,89 @@ def check_header_names(names: Any) -> list[str]:
     if len(out) > MAX_HEADERS:
         raise ValueError(f"at most {MAX_HEADERS} headers")
     return out
+
+
+MCP_PLUGIN_ENTRY_POINT_GROUP = "exuvia.mcp_plugins"
+MAX_TITLE = 80
+
+
+def _validate_catalog_item(raw: Any, *, source: str) -> dict[str, Any]:
+    """Validate one declarative agent MCP server catalog manifest."""
+    if not isinstance(raw, dict):
+        raise ValueError("MCP catalog entry must be a JSON object")
+    name = check_name(raw.get("name"))
+    url = check_url(raw.get("url"))
+    headers = check_header_names(raw.get("headers") or [])
+    title = str(raw.get("title") or name).strip()[:MAX_TITLE] or name
+    description = str(raw.get("description") or "").strip()[:MAX_DESCRIPTION]
+    oauth = str(raw.get("oauth") or "").strip().lower()
+    if oauth not in ("", "cimd", "dcr"):
+        oauth = ""
+    note = str(raw.get("note") or "").strip()[:MAX_DESCRIPTION]
+    out: dict[str, Any] = {
+        "name": name,
+        "title": title,
+        "url": url,
+        "description": description,
+        "headers": headers,
+        "source": source,
+    }
+    if oauth:
+        out["oauth"] = oauth
+    if note:
+        out["note"] = note
+    return out
+
+
+def _coerce_catalog_payload(value: Any) -> list[Any]:
+    """Accept a dict, list of dicts, JSON string, Path, or zero-arg callable from an entry point."""
+    if callable(value):
+        value = value()
+    if isinstance(value, Path):
+        value = json.loads(value.read_text(encoding="utf-8"))
+    elif isinstance(value, str):
+        value = json.loads(value)
+    if isinstance(value, list):
+        return value
+    if isinstance(value, dict):
+        return [value]
+    raise ValueError("MCP plugin entry point must return a manifest dict or list of dicts")
+
+
+def discover_catalog() -> list[dict[str, Any]]:
+    """Discover bundled (``exuvia/mcp_plugins/*.json``) and installed Python
+    package (``exuvia.mcp_plugins`` entry point) agent MCP server presets."""
+    found: dict[str, dict[str, Any]] = {}
+
+    try:
+        pkg_dir = importlib.resources.files("exuvia.mcp_plugins")
+        for entry in sorted(pkg_dir.iterdir(), key=lambda p: p.name):
+            if not entry.name.endswith(".json"):
+                continue
+            try:
+                raw = json.loads(entry.read_text(encoding="utf-8"))
+                item = _validate_catalog_item(raw, source="bundled")
+                found[item["name"]] = item
+            except (OSError, ValueError):
+                continue
+    except (ModuleNotFoundError, FileNotFoundError, OSError):
+        pass
+
+    try:
+        eps = importlib.metadata.entry_points(group=MCP_PLUGIN_ENTRY_POINT_GROUP)
+    except Exception:  # noqa: BLE001 - malformed package metadata must not break discovery
+        eps = ()
+    for ep in eps:
+        try:
+            items = _coerce_catalog_payload(ep.load())
+            source = f"package:{ep.dist.name}" if getattr(ep, "dist", None) else f"entrypoint:{ep.name}"
+            for raw in items:
+                item = _validate_catalog_item(raw, source=source)
+                found[item["name"]] = item
+        except Exception:  # noqa: BLE001 - skip broken third-party entry points
+            continue
+
+    return sorted(found.values(), key=lambda r: (r["title"].lower(), r["name"]))
 
 
 def _private(addr: str) -> bool:
