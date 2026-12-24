@@ -867,6 +867,24 @@ def test_catalog_browse_and_store_view_end_to_end(tmp_path: Path) -> None:
         srv.shutdown()
 
 
+def test_the_note_of_an_unconfigured_catalog_mentions_examples_only_where_it_has_some(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in [n for n in os.environ if n.startswith(("GOOGLE_", "BIGQUERY_", "GCP_", "ICEBERG_", "CLICKHOUSE_"))]:
+        monkeypatch.delenv(name)
+    app = create_app(tmp_path / "proj")
+    with TestClient(app) as client:
+        for cid, examples in (("bigquery_public", True), ("iceberg_rest", False), ("clickhouse", False)):
+            got = client.get(f"/api/catalogs/{cid}/browse").json()
+            missing = ", ".join(got["missing_env"])
+            assert got["needs_config"] is True and missing, cid
+            assert bool(got["schemas"]) is examples, cid
+            assert got["note"] == (
+                ("Showing example datasets. " if examples else "")
+                + f"Set {missing} in Settings → Environment to browse and preview live."
+            )
+
+
 def test_python_view_input_cleans_up_default_duckdb_connection(tmp_path: Path) -> None:
     """Running a Python node with chained `-- store: view` inputs via
     ``runner.execute`` must drop its temp views and detach its catalog alias
