@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>The notebook molts</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div id="stage">
+      <canvas id="light"></canvas>
+      <div id="glow"></div>
+
+      <!-- The notebook: drawn here, and nobody's product. Twice, as the two halves it cracks into. -->
+      <div class="window notebook" id="notebook">
+        <div class="bar"><i></i><i></i><i></i><span>climate.ipynb</span></div>
+        <div class="tools"><b>+</b><b>Run</b><b id="again">Restart &amp; Run All</b><em id="count"></em></div>
+        <div class="page"><div id="cells"></div></div>
+      </div>
+      <div class="window" id="folder"><div class="bar"><i></i><i></i><i></i><span>data/</span></div><ul></ul></div>
+      <div class="window notebook half" id="left"></div>
+      <div class="window notebook half" id="right"></div>
+      <svg id="crack" viewBox="0 0 1080 1350"><polyline /></svg>
+
+      <div id="files"></div>
+
+      <div class="window" id="claude"><div class="bar"><i></i><i></i><i></i><span>Claude Code</span><em>sped up</em></div><div class="shot"><img alt="" /></div></div>
+      <div class="window" id="graph"><div class="bar"><i></i><i></i><i></i><span>exuvia</span></div><div class="shot"><img alt="" /><u></u></div></div>
+
+      <div class="window" id="data"><div class="shot"><img src="../shots/data.png" alt="" /></div></div>
+      <div class="window" id="kept"><div class="shot"><img src="../shots/runs.png" alt="" /></div></div>
+
+      <div class="window crop" id="storage"><div class="shot"><img src="../shots/storage.png" alt="" /></div></div>
+      <div class="window crop" id="tables"><div class="shot"><img src="../shots/query.png" alt="" /></div></div>
+      <div class="window crop" id="query"><div class="shot"><img src="../shots/query.png" alt="" /></div></div>
+
+      <div class="window" id="app"><div class="bar"><i></i><i></i><i></i><span>exuvia.run/demos/climate-warming</span></div><div class="shot"><img alt="" /></div></div>
+
+      <div class="window crop" id="share"><div class="shot"><img src="../shots/share.png" alt="" /></div></div>
+      <div class="window crop" id="databases"><div class="shot"><img src="../shots/databases.png" alt="" /></div></div>
+      <div class="window crop" id="audit"><div class="shot"><img src="../shots/audit.png" alt="" /></div></div>
+
+      <div id="heads"></div>
+
+      <div id="define">
+        <h1><img src="../../../assets/exuvia-mark.svg" alt="" />exuvia</h1>
+        <p>The shell you leave behind<br />when you outgrow it.</p>
+      </div>
+      <div id="where"><b>exuvia.run</b><span>Open source.<br />Runs on your own servers.</span></div>
+
+      <div id="pointer"><svg viewBox="0 0 24 24" width="56" height="56"><path d="M4 2v18l5-4.6 3.2 7 3.3-1.5-3.2-6.9H19z" fill="#fff" stroke="#000" stroke-width="1.3" stroke-linejoin="round" /></svg><i></i></div>
+    </div>
+    <script type="module" src="../shots/film.js"></script>
+  </body>
+</html>

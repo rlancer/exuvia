@@ -70,24 +70,24 @@ export function still(list, { turn = () => [0, 0], at = () => [0, 0, 1], light =
 }
 
 /** The inked parts of a drawing as dots, evenly spaced: `many` of them, or fewer where they would crowd. */
-export function ink(draw, { many = DOTS, closest = 2.7, deep = 26, colour = null, gain = 1, size = null } = {}) {
+export function ink(draw, { many = DOTS, closest = 2.7, deep = 26, colour = null, gain = 1, size = null, sheet: [wide, high] = [1920, 1080] } = {}) {
   const sheet = document.createElement("canvas");
-  [sheet.width, sheet.height] = [1920, 1080];
+  [sheet.width, sheet.height] = [wide, high];
   const pen = sheet.getContext("2d", { willReadFrequently: true });
   draw(pen);
-  const { data } = pen.getImageData(0, 0, 1920, 1080);
+  const { data } = pen.getImageData(0, 0, wide, high);
   let area = 0;
   for (let i = 3; i < data.length; i += 4) area += data[i] > 127;
   const gap = Math.max(closest, Math.sqrt(area / many));
   const list = [];
   let n = 0;
-  for (let row = 0, y = gap / 2; y < 1080; y += gap, row++)
-    for (let x = gap / 2 + (row % 2 ? gap / 2 : 0); x < 1920; x += gap) {
-      const k = (Math.floor(y) * 1920 + Math.floor(x)) * 4;
+  for (let row = 0, y = gap / 2; y < high; y += gap, row++)
+    for (let x = gap / 2 + (row % 2 ? gap / 2 : 0); x < wide; x += gap) {
+      const k = (Math.floor(y) * wide + Math.floor(x)) * 4;
       if (data[k + 3] < 128) continue;
       n++;
       const tone = colour ? colour(x, y, n) : [data[k] / 255, data[k + 1] / 255, data[k + 2] / 255];
-      list.push([x - 960, 540 - y, (dice(n, 2) - 0.5) * deep, tone[0] * gain, tone[1] * gain, tone[2] * gain, size ?? Math.min(4.2, gap * 1.02)]);
+      list.push([x - wide / 2, high / 2 - y, (dice(n, 2) - 0.5) * deep, tone[0] * gain, tone[1] * gain, tone[2] * gain, size ?? Math.min(4.2, gap * 1.02)]);
     }
   return list;
 }

@@ -293,6 +293,27 @@ listens for stops the render with the word it misses. The numbers on screen are
 computed from the data; the ones that are spoken are checked by hand when the
 script or the data changes.
 
+### An upright one, for a feed: `notebook-molt`
+
+`help/notebook-molt` is just under a minute at 1080x1350 (`size` in its `script.json`),
+made to be read with the sound off: it has no narration, and its headlines and
+the length of each scene are in `script.json`. A notebook cracks like a shell,
+and its dots, the overview film's own (`src/shapes.js`, `src/light.js`), become
+files in a graph. The notebook is drawn. What comes after it is filmed by
+`capture.mjs`: Claude Code adding a node to `examples/climate_warming` (`claude`
+has to be signed in), that node's chart and runs, the live climate app, its
+outputs in a bucket (`lake`) and a hub with people on it (`team`; the head of
+`capture.mjs` says how to set up those two).
+
+```bash
+mkdir /tmp/molt && cp -r ../examples/climate_warming /tmp/molt/      # a new copy for each take: exuvia remembers the last one's node
+uvx exuvia run /tmp/molt/climate_warming && uvx exuvia serve /tmp/molt/climate_warming --port 7461
+node help/notebook-molt/capture.mjs agent /tmp/molt                  # in a second terminal, with the workbench still up
+node help/notebook-molt/capture.mjs runs
+node help/notebook-molt/capture.mjs page
+node tools/render.mjs --film notebook-molt --draft                   # without --draft, 2160x2700
+```
+
 ### Which machine records which
 
 | Videos | Need | Windows | Linux, macOS | The container |

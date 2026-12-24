@@ -99,13 +99,14 @@ function program(gl, vs, fs) {
 }
 
 export class Light {
-  constructor(canvas, count, scale) {
-    const [w, h] = [1920 * scale, 1080 * scale];
+  /** `size` is the picture's, in the film's pixels: the overview's unless a film has its own. */
+  constructor(canvas, count, scale, size = [1920, 1080]) {
+    const [w, h] = size.map((side) => side * scale);
     [canvas.width, canvas.height] = [w, h];
     const gl = canvas.getContext("webgl2", { antialias: false, depth: false, alpha: false, preserveDrawingBuffer: true });
     if (!gl || !gl.getExtension("EXT_color_buffer_float")) throw new Error("the film needs WebGL 2 with float targets");
     gl.getExtension("OES_texture_float_linear");
-    Object.assign(this, { gl, w, h, scale, count });
+    Object.assign(this, { gl, w, h, scale, count, half: size.map((side) => side / 2) });
     this.points = program(gl, POINT_VS, POINT_FS);
     this.down = program(gl, FULL_VS, DOWN_FS);
     this.blur = program(gl, FULL_VS, BLUR_FS);
@@ -134,8 +135,9 @@ export class Light {
     };
     this.scene = target(w, h);
     // The glow is as wide in the picture at any scale.
-    this.near = [target(480, 270), target(480, 270)];
-    this.far = [target(160, 90), target(160, 90)];
+    const soft = (share) => target(...size.map((side) => Math.round(side / share)));
+    this.near = [soft(4), soft(4)];
+    this.far = [soft(12), soft(12)];
   }
 
   pass({ it, at }, to, from, set) {
@@ -163,7 +165,7 @@ export class Light {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE);
     gl.useProgram(this.points.it);
-    gl.uniform2f(this.points.at.uHalf, 960, 540);
+    gl.uniform2f(this.points.at.uHalf, ...this.half);
     gl.uniform1f(this.points.at.uScale, this.scale);
     gl.bindVertexArray(this.vao);
     gl.drawArrays(gl.POINTS, 0, this.count);
@@ -179,7 +181,7 @@ export class Light {
     smear(this.near, this.scene);
     smear(this.far, this.near[0]);
     this.pass(this.last, null, [["uScene", this.scene], ["uNear", this.near[0]], ["uFar", this.far[0]]], (at) => {
-      gl.uniform2f(at.uHalf, 960, 540);
+      gl.uniform2f(at.uHalf, ...this.half);
       gl.uniform4f(at.uGlobe, ...globe);
       gl.uniform3f(at.uGlow, ...glow);
       gl.uniform3f(at.uGround, ...ground);

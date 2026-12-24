@@ -36,6 +36,8 @@ const NAME = film_name ?? "exuvia-overview";
 const HOME = film_name ? path.join(VIDEO, "help", film_name) : VIDEO;
 const OUT = path.join(VIDEO, "out", ...(film_name ? ["help"] : []));
 const clip = flag("clip", null);
+// A film is 1920x1080 unless its script says otherwise: `"size": [1080, 1350]` is an upright one, for a feed.
+const [WIDE, HIGH] = JSON.parse(fs.readFileSync(path.join(HOME, "script.json"), "utf8")).size ?? [1920, 1080];
 // The overview draws the site's own animals and dots, so it is bundled with them.
 if (!film_name) execFileSync("bun", ["build", path.join(HOME, "src", "main.js"), "--outfile", path.join(HOME, "shots", "overview.js")], { stdio: ["ignore", "ignore", "inherit"] });
 if (film_name) execFileSync("bun", ["build", path.join(HOME, "film", "film.ts"), "--outfile", path.join(HOME, "shots", "film.js")], { stdio: ["ignore", "ignore", "inherit"] });
@@ -63,7 +65,7 @@ async function browser() {
 }
 const close = () => Promise.all(browsers.map((b) => b.close()));
 async function open() {
-  const context = await (await browser()).newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: scale });
+  const context = await (await browser()).newContext({ viewport: { width: WIDE, height: HIGH }, deviceScaleFactor: scale });
   const page = await context.newPage();
   page.on("pageerror", (error) => console.error("page error:", error.message));
   await page.goto(`${page_url}?render`);
@@ -73,7 +75,7 @@ async function open() {
   const shot = async (t, format = "png") => {
     await page.evaluate((at) => window.seek(at), t);
     // Without a clip, the screenshot is taken at CSS pixels whatever the device scale: the clip's scale asks for every pixel.
-    const clip = { x: 0, y: 0, width: 1920, height: 1080, scale };
+    const clip = { x: 0, y: 0, width: WIDE, height: HIGH, scale };
     const params = format === "jpeg" ? { format: "jpeg", quality: 96, clip } : { format: "png", optimizeForSpeed: true, clip };
     const { data } = await cdp.send("Page.captureScreenshot", params);
     return Buffer.from(data, "base64");
@@ -114,7 +116,7 @@ const resume = args.includes("--resume");
 const partsDir = path.join(OUT, `parts-${NAME}-${clip ?? "all"}-${fps}-${scale}`);
 if (!resume) fs.rmSync(partsDir, { recursive: true, force: true });
 fs.mkdirSync(partsDir, { recursive: true });
-console.log(`${film.total.toFixed(2)} s, ${frames} frames at ${fps} fps, ${1920 * scale}x${1080 * scale}, ${workers} workers, ${chunks} chunks`);
+console.log(`${film.total.toFixed(2)} s, ${frames} frames at ${fps} fps, ${WIDE * scale}x${HIGH * scale}, ${workers} workers, ${chunks} chunks`);
 
 const started = Date.now();
 let done = 0;
@@ -169,7 +171,7 @@ if (clip) {
 }
 const mix = path.join(HOME, "audio", "mix.wav");
 // 1080p keeps the plain names; any other scale is named for its size, so the two are never mixed up.
-const suffix = scale === 1 ? "" : scale === 2 ? "_4k" : `_${1080 * scale}p`;
+const suffix = scale === 1 ? "" : scale === 2 ? "_4k" : `_${HIGH * scale}p`;
 const final = path.join(OUT, `${NAME}${suffix}.mp4`);
 // The captions are the same at every size (audio.py writes them); a copy under the same name goes with the video.
 const captions = path.join(OUT, `${NAME}.srt`);
