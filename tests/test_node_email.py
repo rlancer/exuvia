@@ -25,23 +25,41 @@ from test_engine import run
 from tests.test_mail import relay  # noqa: F401 - the fixture
 
 LEVEL = '''
+import duckdb
 import exuvia
 from pathlib import Path
 
 @exuvia.node()
 def level():
     """What level.txt says."""
-    import pandas as pd
-    return pd.DataFrame({"v": [int(Path("level.txt").read_text())]})
+    return duckdb.sql(f"select {int(Path('level.txt').read_text())}::bigint as v")
 '''
 
 REPORT = r'''
 import exuvia
+
+@exuvia.node(params=["as_of"])
+def report(level: "duckdb.DuckDBPyRelation"):
+    v = int(level.fetchall()[0][0])
+    if v > 50:
+        exuvia.email("ops@example.com", "too high", "never sent")
+        raise RuntimeError("far too high")
+    exuvia.email(
+        ["Desk <desk@example.com>", "ops@other.org"],
+        f"Daily report {exuvia.param('as_of')}",
+        f"# Level is {v}\n\nSee [[view:board]] and [[node:level|the level]], not `[[node:x]]`.",
+        view="board",
+    )
+    return {"v": v}
+'''
+
+REPORT_FULL = r'''
+import exuvia
 import pandas as pd
 
 @exuvia.node(params=["as_of"])
-def report(level):
-    v = int(level.v.iloc[0])
+def report(level: "duckdb.DuckDBPyRelation"):
+    v = int(level.fetchall()[0][0])
     if v > 50:
         exuvia.email("ops@example.com", "too high", "never sent")
         raise RuntimeError("far too high")
@@ -54,15 +72,15 @@ def report(level):
         view="board",
         attach={"movers.csv": movers, "movers.xlsx": movers, "notes.txt": "hi"},
     )
-    return level
+    return {"v": v}
 '''
 
 
-def project(root: Path, level: int = 7) -> Path:
+def project(root: Path, level: int = 7, *, full: bool = False) -> Path:
     (root / "nodes").mkdir(parents=True, exist_ok=True)
     cfg = {"name": "desk", "params": {"as_of": {"type": "date", "default": "2026-03-02"}}}
     (root / "exuvia.json").write_text(json.dumps(cfg), encoding="utf-8")
-    for name, body in (("level", LEVEL), ("report", REPORT)):
+    for name, body in (("level", LEVEL), ("report", REPORT_FULL if full else REPORT)):
         (root / "nodes" / f"{name}.py").write_text(textwrap.dedent(body).lstrip(), encoding="utf-8")
     board = root / "views" / "board"
     board.mkdir(parents=True, exist_ok=True)
@@ -94,7 +112,7 @@ def env(monkeypatch):
 
 def test_a_scheduled_run_emails_its_report(tmp_path, relay, env, monkeypatch):  # noqa: F811
     monkeypatch.setenv("EXUVIA_PUBLIC_URL", "https://exuvia.example.com")
-    ws = Workspace(project(tmp_path))
+    ws = Workspace(project(tmp_path, full=True))
     finals = report(ws)
     assert finals["report"]["status"] == "success"
     [m] = relay.take()

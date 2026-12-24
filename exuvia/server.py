@@ -52,9 +52,9 @@ from .routes_apps import APP_SCOPE, _AppHosts, _app_meta, _app_routes
 from .routes_backup import _backup_routes
 from .routes_mirrors import _mirror_routes
 from .routes_auth import _browser_open, _install_common, _operator_or_admin, _token_ok
-from .routes_base import Ctx, _origin
+from .routes_base import Ctx, _AppContextMiddleware, _StateProxy, _origin, current_state, state_call
 from .routes_data import data_routes, query_routes
-from .routes_hub import _hub_routes
+from .routes_hub import _hub_routes, _visible_projects_for
 from .integrations import IntegrationStore
 from .resources import ResourceStore
 from .routes_integrations import integration_routes
@@ -123,7 +123,12 @@ class _ClosingStream(StreamingResponse):
             await self.body_iterator.aclose()  # type: ignore[attr-defined]
 
 
-def project_router(get_ctx: Callable[..., Any], view_cache: ResponseCache | None = None) -> APIRouter:
+def project_router(
+    get_ctx: Callable[..., Any],
+    view_cache: ResponseCache | Callable[[], ResponseCache] | None = None,
+    *,
+    prefix: str = "",
+) -> APIRouter:
     """Every route that acts on one project. Mounted at ``/api`` for a single
     project and at ``/p/{project}/api`` in a hub."""
     async def locked(request: Request, ctx: Ctx = Depends(get_ctx)) -> None:
@@ -137,7 +142,7 @@ def project_router(get_ctx: Callable[..., Any], view_cache: ResponseCache | None
         if not locks.allows(request.method, rest):
             raise HTTPException(403, {"message": lock.refusal(), "locked": lock.as_dict()})
 
-    r = APIRouter(dependencies=[Depends(_origin), Depends(locked)])
+    r = APIRouter(prefix=prefix, dependencies=[Depends(_origin), Depends(locked)])
     # Each area adds its routes (routes_*.py). Routes match in the order they
     # are added: no two areas' paths can match the same request (each starts
     # with its own words: /views, /timeline, /nodes/{name}/run, ...), and
@@ -313,6 +318,94 @@ def project_router(get_ctx: Callable[..., Any], view_cache: ResponseCache | None
 HUB_HOME_META = '<meta name="exuvia-hub" content="home">'
 HUB_ADMIN_META = '<meta name="exuvia-hub" content="admin">'
 
+# Compiled route lists shared across app instances (each route reads per-app
+# state via request.app.state / _AppContextMiddleware instead of recompiling
+# ~290 FastAPI/Pydantic routes on every create_app / create_hub_app call).
+_PROJECT_ROUTES: dict[str, list[Any]] = {}
+_RUNNER_ROUTES_CACHE: list[Any] | None = None
+_AGENT_MCP_ROUTES_CACHE: list[Any] | None = None
+_SERVE_HEALTH_ROUTES: list[Any] | None = None
+_SERVE_SPA_ROUTES: list[Any] | None = None
+_HUB_ACCESS_ROUTES: list[Any] | None = None
+_HUB_ROUTES_CACHE: list[Any] | None = None
+_HUB_STATIC_ROUTES: list[Any] | None = None
+
+
+def _serve_ctx(request: Request) -> Ctx:
+    return request.app.state._ctx
+
+
+async def _hub_ctx(project: str, request: Request) -> Ctx:
+    return await request.app.state._get_ctx(project, request)
+
+
+def _cached_project_routes(prefix: str) -> list[Any]:
+    routes = _PROJECT_ROUTES.get(prefix)
+    if routes is None:
+        get_ctx: Callable[..., Any] = _serve_ctx if prefix == "/api" else _hub_ctx
+        routes = list(project_router(get_ctx, view_cache=lambda: current_state("view_cache"), prefix=prefix).routes)
+        _PROJECT_ROUTES[prefix] = routes
+    return routes
+
+
+def _cached_runner_routes() -> list[Any]:
+    global _RUNNER_ROUTES_CACHE
+    if _RUNNER_ROUTES_CACHE is None:
+        r = APIRouter()
+        _runner_routes(
+            r,  # type: ignore[arg-type]
+            _StateProxy("_runners_broker"),  # type: ignore[arg-type]
+            state_call("_runners_can_take"),
+            state_call("_runners_is_admin"),
+            state_call("_runners_can_see"),
+        )
+        _RUNNER_ROUTES_CACHE = list(r.routes)
+    return _RUNNER_ROUTES_CACHE
+
+
+def _cached_agent_mcp_routes() -> list[Any]:
+    global _AGENT_MCP_ROUTES_CACHE
+    if _AGENT_MCP_ROUTES_CACHE is None:
+        r = APIRouter()
+        _agent_mcp_routes(
+            r,  # type: ignore[arg-type]
+            _StateProxy("_agent_mcp_store"),  # type: ignore[arg-type]
+            state_call("_agent_mcp_is_admin"),
+        )
+        _AGENT_MCP_ROUTES_CACHE = list(r.routes)
+    return _AGENT_MCP_ROUTES_CACHE
+
+
+def _cached_serve_health_routes() -> list[Any]:
+    global _SERVE_HEALTH_ROUTES
+    if _SERVE_HEALTH_ROUTES is None:
+        r = APIRouter()
+
+        @r.get("/healthz")
+        def healthz() -> dict[str, Any]:
+            return {"ok": True, "version": __version__, "mode": "serve", "uptime_s": round(_time.monotonic() - _STARTED, 3)}
+
+        _SERVE_HEALTH_ROUTES = list(r.routes)
+    return _SERVE_HEALTH_ROUTES
+
+
+def _cached_serve_spa_routes() -> list[Any]:
+    global _SERVE_SPA_ROUTES
+    if _SERVE_SPA_ROUTES is None:
+        r = APIRouter()
+
+        @r.get("/{path:path}")
+        def spa(path: str) -> FileResponse:
+            # Unknown API routes stay 404s, as on a hub: a client (exuvia mirror,
+            # a script) asking for one gets no page in place of JSON.
+            if path == "api" or path.startswith("api/"):
+                raise HTTPException(404, "not found")
+            # Asked for again every time: the page names the build's hashed assets.
+            return FileResponse(static_file(STATIC, path) or STATIC / "index.html", headers=NO_CACHE)
+
+        _SERVE_SPA_ROUTES = list(r.routes)
+    return _SERVE_SPA_ROUTES
+
 
 def create_app(root: str | Path) -> FastAPI:
     ws = Workspace(root)
@@ -357,35 +450,32 @@ def create_app(root: str | Path) -> FastAPI:
     )
     ws.runners = Broker()
     # Whoever gets in can change this one project, and so take its runs.
-    _runner_routes(app, ws.runners, lambda _project: True, _operator_or_admin)
+    app.state._runners_broker = ws.runners
+    app.state._runners_can_take = lambda _project: True
+    app.state._runners_is_admin = _operator_or_admin
+    app.state._runners_can_see = lambda _project: True
+    app.router.routes.extend(_cached_runner_routes())
     app.state.users = users
     ctx.agent.mcp = _open_agent_mcp(ws.store.db, users)
-    _agent_mcp_routes(app, ctx.agent.mcp)
+    app.state._agent_mcp_store = ctx.agent.mcp
+    app.state._agent_mcp_is_admin = _operator_or_admin
+    app.router.routes.extend(_cached_agent_mcp_routes())
     app.state.ws = ws
+    app.state._ctx = ctx
     view_cache = ResponseCache(int(VIEW_CACHE_MB * 2**20))
     app.state.view_cache = view_cache
-    app.include_router(project_router(lambda: ctx, view_cache=view_cache), prefix="/api")
+    app.router.routes.extend(_cached_project_routes("/api"))
     mcp_http.add_routes(app, "", mcp)  # MCP over HTTP (mcp_http.py), before the UI's catch-all
 
     # Liveness for container platforms (no auth, like the hub's and the executor's).
-    @app.get("/healthz")
-    def healthz() -> dict[str, Any]:
-        return {"ok": True, "version": __version__, "mode": "serve", "uptime_s": round(_time.monotonic() - _STARTED, 3)}
+    app.router.routes.extend(_cached_serve_health_routes())
 
     # A headless install may ship only the views runtime (static/view-runtime/).
     if (STATIC / "index.html").is_file():
         app.mount("/assets", UIAssets(directory=STATIC / "assets"), name="assets")
+        app.router.routes.extend(_cached_serve_spa_routes())
 
-
-        @app.get("/{path:path}")
-        def spa(path: str) -> FileResponse:
-            # Unknown API routes stay 404s, as on a hub: a client (exuvia mirror,
-            # a script) asking for one gets no page in place of JSON.
-            if path == "api" or path.startswith("api/"):
-                raise HTTPException(404, "not found")
-            # Asked for again every time: the page names the build's hashed assets.
-            return FileResponse(static_file(STATIC, path) or STATIC / "index.html", headers=NO_CACHE)
-
+    app.add_middleware(_AppContextMiddleware, fastapi_app=app)
     return app
 
 
@@ -573,6 +663,7 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
         await hub.close()
 
     hub.run_identity = run_identity.from_env(hub.root / ".exuvia")
+    hub.visible = _visible_projects_for(hub)  # the hub's MCP lists the same projects (mcp_http.py)
     app = FastAPI(title="exuvia hub", lifespan=lifespan)
     _install_common(
         app, hub.users, "hub", hub.sharing, run_identity_issuer=hub.run_identity,
@@ -582,14 +673,17 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
     )
     app.state.hub = hub
     hub.app = app  # the hub's MCP calls its API in process (mcp_http.HubLocalBackend)
-    hub.mcp =_open_agent_mcp(hub.root / HUB_USERS_DB, hub.users)
-    _agent_mcp_routes(app, hub.mcp, is_admin)
+    hub.mcp = _open_agent_mcp(hub.root / HUB_USERS_DB, hub.users)
+    app.state._agent_mcp_store = hub.mcp
+    app.state._agent_mcp_is_admin = is_admin
+    app.router.routes.extend(_cached_agent_mcp_routes())
     dataapi.install(app, hub, role_on, is_admin)
     # A runner takes runs only from projects its owner can edit (runners.py).
-    _runner_routes(
-        app, hub.runners, lambda p: hub.exists(p) and at_least(runner_role(p), "editor"), is_admin,
-        lambda p: hub.exists(p) and role_on(p) is not None,
-    )
+    app.state._runners_broker = hub.runners
+    app.state._runners_can_take = lambda p: hub.exists(p) and at_least(runner_role(p), "editor")
+    app.state._runners_is_admin = is_admin
+    app.state._runners_can_see = lambda p: hub.exists(p) and role_on(p) is not None
+    app.router.routes.extend(_cached_runner_routes())
 
     def _check_ctx_access(project: str, request: Request, need: str) -> tuple[set[str] | None, dict[str, dict[str, Any]] | None]:
         if not PROJECT_ID.match(project) or not hub.exists(project):
@@ -629,11 +723,57 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
             await asyncio.to_thread(note_use, project, need)
         return await hub.get(project)
 
-    @app.get("/p/{project}/api/access")
+    app.state._get_ctx = get_ctx
+    app.state._apps_cfg = apps_cfg
+    app.state._hub_require = require
+    app.state._hub_note_use = note_use
+    app.state._hub_is_admin = is_admin
+    app.state._hub_require_admin = require_admin
+    app.state._hub_role_on = role_on
+    app.state._hub_sharing_store = sharing_store
+
+    app.router.routes.extend(_cached_hub_access_routes())
+
+    view_cache = ResponseCache(int(VIEW_CACHE_MB * 2**20))
+    app.state.view_cache = view_cache
+    app.router.routes.extend(_cached_project_routes("/p/{project}/api"))
+    mcp_http.add_routes(app, "", hub_mcp)
+    mcp_http.add_routes(app, "/p/{project}", project_mcp)
+
+    app.router.routes.extend(_cached_hub_routes())
+
+    # The UI: the hub's home page at / (list, create, delete and open
+    # projects, through /api/projects) and the workbench, one per project, at
+    # /p/<id>/, talking to /p/<id>/api. Both are the one page `exuvia serve`
+    # serves; a meta tag tells it it is the hub's home. Registered last, so
+    # the API routes win.
+    if (STATIC / "index.html").is_file():
+        app.mount("/assets", UIAssets(directory=STATIC / "assets"), name="assets")
+        app.router.routes.extend(_cached_hub_static_routes())
+
+    if apps_cfg is not None:
+        # Outermost of the app's own middlewares, so every other middleware
+        # (sign-in included) sees the path the hub routes: /p/<project>/ for an app host's /.
+        app.add_middleware(_AppHosts, hub=hub, cfg=apps_cfg)
+    app.add_middleware(_AppContextMiddleware, fastapi_app=app)
+    return app
+
+
+def _cached_hub_access_routes() -> list[Any]:
+    global _HUB_ACCESS_ROUTES
+    if _HUB_ACCESS_ROUTES is not None:
+        return _HUB_ACCESS_ROUTES
+    from .hub import PROJECT_ID
+
+    r = APIRouter()
+
+    @r.get("/p/{project}/api/access")
     def project_access(project: str) -> dict[str, Any]:
         """What this request may do in the project, for its workbench: the
         role (null: none, and the page offers to request access), its owner
         and general access, and whether a share link let it in."""
+        hub = current_state("hub")
+        role_on = current_state("_hub_role_on")
         if not PROJECT_ID.match(project) or not hub.exists(project):
             raise HTTPException(404, f"no project {project}")
         ident = auth.current()
@@ -659,7 +799,7 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
             out.update(hub.sharing.describe(project) if role else {})
             signed_in = bool(ident and ident.uid)
             out["can_request"] = signed_in and hub.sharing.people and role != "owner"
-            out["requested"] = hub.sharing.request_of(project, ident.uid) if signed_in else None  # type: ignore[union-attr]
+            out["requested"] = hub.sharing.request_of(project, ident.uid) if signed_in else None
             if ident is not None and ident.role == "admin":
                 # An admin who is not its owner: whether they are in it with their
                 # admin access ("on"), or only with the role they'd have anyway.
@@ -676,109 +816,123 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
         out["locked"] = lock.as_dict() if lock else None
         return out
 
-    view_cache = ResponseCache(int(VIEW_CACHE_MB * 2**20))
-    app.state.view_cache = view_cache
-    app.include_router(project_router(get_ctx, view_cache=view_cache), prefix="/p/{project}/api")
-    mcp_http.add_routes(app, "", hub_mcp)
-    mcp_http.add_routes(app, "/p/{project}", project_mcp)
+    _HUB_ACCESS_ROUTES = list(r.routes)
+    return _HUB_ACCESS_ROUTES
 
-    @app.get("/healthz")
+
+def _cached_hub_routes() -> list[Any]:
+    global _HUB_ROUTES_CACHE
+    if _HUB_ROUTES_CACHE is not None:
+        return _HUB_ROUTES_CACHE
+    r = APIRouter()
+    hub_proxy: Any = _StateProxy("hub")
+    require = state_call("_hub_require")
+    note_use = state_call("_hub_note_use")
+    is_admin = state_call("_hub_is_admin")
+    require_admin = state_call("_hub_require_admin")
+    role_on = state_call("_hub_role_on")
+    sharing_store = state_call("_hub_sharing_store")
+
+    @r.get("/healthz")
     def healthz() -> dict[str, Any]:
         return {"ok": True, "version": __version__, "mode": "hub", "uptime_s": round(_time.monotonic() - _STARTED, 3)}
 
-    _hub_routes(app, hub, require, note_use, is_admin, require_admin)
-    resource_routes(app, hub, require, require_admin)
-    integration_routes(app, hub, require, require_admin)
-    _sharing_routes(app, hub, require, sharing_store)
-    _group_routes(app, hub, require, role_on)
-    _app_routes(app, hub, require, apps_cfg, require_admin)
-    _backup_routes(app, hub, is_admin, require_admin)
-    _mirror_routes(app, hub, require_admin)
+    _hub_routes(r, hub_proxy, require, note_use, is_admin, require_admin, bind_visible=False)  # type: ignore[arg-type]
+    resource_routes(r, hub_proxy, require, require_admin)  # type: ignore[arg-type]
+    integration_routes(r, hub_proxy, require, require_admin)  # type: ignore[arg-type]
+    _sharing_routes(r, hub_proxy, require, sharing_store)  # type: ignore[arg-type]
+    _group_routes(r, hub_proxy, require, role_on)  # type: ignore[arg-type]
+    _app_routes(r, hub_proxy, require, lambda: current_state("_apps_cfg"), require_admin)  # type: ignore[arg-type]
+    _backup_routes(r, hub_proxy, is_admin, require_admin)  # type: ignore[arg-type]
+    _mirror_routes(r, hub_proxy, require_admin)  # type: ignore[arg-type]
+    _HUB_ROUTES_CACHE = list(r.routes)
+    return _HUB_ROUTES_CACHE
 
-    # The UI: the hub's home page at / (list, create, delete and open
-    # projects, through /api/projects) and the workbench, one per project, at
-    # /p/<id>/, talking to /p/<id>/api. Both are the one page `exuvia serve`
-    # serves; a meta tag tells it it is the hub's home. Registered last, so
-    # the API routes win.
-    if (STATIC / "index.html").is_file():
-        app.mount("/assets", UIAssets(directory=STATIC / "assets"), name="assets")
 
-        def authorized(request: Request) -> bool:
-            if auth.current() is not None:  # signed in through the proxy
-                return True
-            token = os.environ.get("EXUVIA_API_TOKEN")
-            if auth.header_auth() is not None:
-                return bool(token) and _token_ok(request, token)
-            return not token or _browser_open() or _token_ok(request, token)
+def _cached_hub_static_routes() -> list[Any]:
+    global _HUB_STATIC_ROUTES
+    if _HUB_STATIC_ROUTES is not None:
+        return _HUB_STATIC_ROUTES
+    from .hub import PROJECT_ID
 
-        def marked(meta: str) -> HTMLResponse:
-            """The UI's page with a meta tag saying which of the hub's own pages it is."""
-            page = (STATIC / "index.html").read_text(encoding="utf-8")
-            # Into <head>, or right after the doctype (before it would mean quirks mode).
-            out, n = re.subn(r"<head\b[^>]*>", lambda m: m.group(0) + meta, page, count=1, flags=re.I)
-            if not n:
-                out = re.sub(r"^(\s*<!doctype[^>]*>)?", lambda m: (m.group(0) or "") + meta, page, count=1, flags=re.I)
-            return HTMLResponse(out, headers=NO_CACHE)
+    r = APIRouter()
 
-        @app.get("/", response_class=HTMLResponse)
-        def hub_home() -> HTMLResponse:
-            return marked(HUB_HOME_META)
+    def authorized(request: Request) -> bool:
+        if auth.current() is not None:  # signed in through the proxy
+            return True
+        token = os.environ.get("EXUVIA_API_TOKEN")
+        if auth.header_auth() is not None:
+            return bool(token) and _token_ok(request, token)
+        return not token or _browser_open() or _token_ok(request, token)
 
-        @app.get("/admin", response_class=HTMLResponse, include_in_schema=False)
-        def hub_admin_page() -> HTMLResponse:
-            """The admin page: the page itself says who may use it (its API is admins only)."""
-            return marked(HUB_ADMIN_META)
+    def marked(meta: str) -> HTMLResponse:
+        """The UI's page with a meta tag saying which of the hub's own pages it is."""
+        page = (STATIC / "index.html").read_text(encoding="utf-8")
+        # Into <head>, or right after the doctype (before it would mean quirks mode).
+        out, n = re.subn(r"<head\b[^>]*>", lambda m: m.group(0) + meta, page, count=1, flags=re.I)
+        if not n:
+            out = re.sub(r"^(\s*<!doctype[^>]*>)?", lambda m: (m.group(0) or "") + meta, page, count=1, flags=re.I)
+        return HTMLResponse(out, headers=NO_CACHE)
 
-        def admin_access(project: str, request: Request) -> RedirectResponse:
-            """``?admin=1`` (a project's link on the admin page): an admin
-            opens the project with their admin access, kept in a cookie of
-            this browser for ADMIN_COOKIE_SECONDS; ``?admin=0`` leaves it.
-            Then on to the same address without it, or back to the admin page
-            where they have no access of their own."""
-            rest = urlencode([(k, v) for k, v in request.query_params.multi_items() if k != "admin"])
-            to = request.url.path + (f"?{rest}" if rest else "")
-            ident = auth.current()
-            if hub.sharing is None or ident is None or ident.role != "admin":
-                return RedirectResponse(to, 303)
-            on = request.query_params["admin"] == "1"
-            own = hub.sharing.own_role(project, ident)
-            if not on and own is None:
-                to = "/admin?section=projects"
-            # Only projects the hub has, named as it names them: nothing else in the request reaches the cookie.
-            known = {p: p for p in hub.ids()}
-            before = auth.admin_cookie_projects(request.cookies.get(auth.ADMIN_COOKIE))
-            kept = [known[p] for p in before if p in known and p != project]
-            if on and own != "owner" and project in known:
-                kept.append(known[project])
-            resp = RedirectResponse(to, 303)
-            resp.set_cookie(
-                auth.ADMIN_COOKIE, ".".join(kept[-auth.ADMIN_COOKIE_MAX:]), path="/",
-                max_age=auth.ADMIN_COOKIE_SECONDS if kept else 0,
-                httponly=True, samesite="lax", secure=request.url.scheme == "https",
-            )
-            return resp
+    @r.get("/", response_class=HTMLResponse)
+    def hub_home() -> HTMLResponse:
+        return marked(HUB_HOME_META)
 
-        @app.get("/p/{project}", include_in_schema=False)
-        def project_page_slash(project: str) -> RedirectResponse:
-            return RedirectResponse(f"/p/{project}/")
+    @r.get("/admin", response_class=HTMLResponse, include_in_schema=False)
+    def hub_admin_page() -> HTMLResponse:
+        """The admin page: the page itself says who may use it (its API is admins only)."""
+        return marked(HUB_ADMIN_META)
 
-        @app.get("/p/{project}/{path:path}", include_in_schema=False)
-        def project_page(project: str, path: str, request: Request) -> Any:
-            # Unknown API routes stay 404s; a missing project is only
-            # reported to a caller that may see the project list.
-            if path == "api" or path.startswith("api/") or not PROJECT_ID.match(project):
-                raise HTTPException(404, "not found")
-            if authorized(request) and not hub.exists(project):
-                raise HTTPException(404, f"no project {project}")
-            host_app = request.scope.get(APP_SCOPE)
-            if host_app is None and "admin" in request.query_params:
-                return admin_access(project, request)
-            if host_app is not None and apps_cfg is not None:  # an app's own host: its page at /
-                return marked(_app_meta(host_app, apps_cfg))
-            return FileResponse(STATIC / "index.html", headers=NO_CACHE)
+    def admin_access(project: str, request: Request) -> RedirectResponse:
+        """``?admin=1`` (a project's link on the admin page): an admin
+        opens the project with their admin access, kept in a cookie of
+        this browser for ADMIN_COOKIE_SECONDS; ``?admin=0`` leaves it.
+        Then on to the same address without it, or back to the admin page
+        where they have no access of their own."""
+        hub = current_state("hub")
+        rest = urlencode([(k, v) for k, v in request.query_params.multi_items() if k != "admin"])
+        to = request.url.path + (f"?{rest}" if rest else "")
+        ident = auth.current()
+        if hub.sharing is None or ident is None or ident.role != "admin":
+            return RedirectResponse(to, 303)
+        on = request.query_params["admin"] == "1"
+        own = hub.sharing.own_role(project, ident)
+        if not on and own is None:
+            to = "/admin?section=projects"
+        # Only projects the hub has, named as it names them: nothing else in the request reaches the cookie.
+        known = {p: p for p in hub.ids()}
+        before = auth.admin_cookie_projects(request.cookies.get(auth.ADMIN_COOKIE))
+        kept = [known[p] for p in before if p in known and p != project]
+        if on and own != "owner" and project in known:
+            kept.append(known[project])
+        resp = RedirectResponse(to, 303)
+        resp.set_cookie(
+            auth.ADMIN_COOKIE, ".".join(kept[-auth.ADMIN_COOKIE_MAX:]), path="/",
+            max_age=auth.ADMIN_COOKIE_SECONDS if kept else 0,
+            httponly=True, samesite="lax", secure=request.url.scheme == "https",
+        )
+        return resp
 
-    if apps_cfg is not None:
-        # Outermost, so every other middleware (sign-in included) sees the
-        # path the hub routes: /p/<project>/ for an app host's /.
-        app.add_middleware(_AppHosts, hub=hub, cfg=apps_cfg)
-    return app
+    @r.get("/p/{project}", include_in_schema=False)
+    def project_page_slash(project: str) -> RedirectResponse:
+        return RedirectResponse(f"/p/{project}/")
+
+    @r.get("/p/{project}/{path:path}", include_in_schema=False)
+    def project_page(project: str, path: str, request: Request) -> Any:
+        hub = current_state("hub")
+        apps_cfg = current_state("_apps_cfg")
+        # Unknown API routes stay 404s; a missing project is only
+        # reported to a caller that may see the project list.
+        if path == "api" or path.startswith("api/") or not PROJECT_ID.match(project):
+            raise HTTPException(404, "not found")
+        if authorized(request) and not hub.exists(project):
+            raise HTTPException(404, f"no project {project}")
+        host_app = request.scope.get(APP_SCOPE)
+        if host_app is None and "admin" in request.query_params:
+            return admin_access(project, request)
+        if host_app is not None and apps_cfg is not None:  # an app's own host: its page at /
+            return marked(_app_meta(host_app, apps_cfg))
+        return FileResponse(STATIC / "index.html", headers=NO_CACHE)
+
+    _HUB_STATIC_ROUTES = list(r.routes)
+    return _HUB_STATIC_ROUTES

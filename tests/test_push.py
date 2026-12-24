@@ -31,7 +31,7 @@ PARQUET = {"Content-Type": "application/vnd.apache.parquet"}
 def graph(root, push_kw="push=True"):
     """``prices`` is pushed; ``doubled`` reads it."""
     py(root, "prices", kw=push_kw, body="raise RuntimeError('a push node never runs here')")
-    py(root, "doubled", params="prices", body="return prices.assign(y=prices.x * 2)")
+    py(root, "doubled", params='prices: "duckdb.DuckDBPyRelation"', body='return prices.project("x, x * 2 as y")')
 
 
 def parquet(df):
@@ -323,9 +323,13 @@ def star(root):
     records how many of each it saw; ``summary`` reads ``joined``."""
     for name in ("lookup_a", "lookup_b", "facts"):
         py(root, name, kw="push=True", body="raise RuntimeError('pushed')")
-    py(root, "joined", params="lookup_a, lookup_b, facts",
-       body="return pd.DataFrame({'a': [len(lookup_a)], 'b': [len(lookup_b)], 'f': [len(facts)]})")
-    py(root, "summary", params="joined", body="return joined")
+    py(
+        root,
+        "joined",
+        params='lookup_a: "duckdb.DuckDBPyRelation", lookup_b: "duckdb.DuckDBPyRelation", facts: "duckdb.DuckDBPyRelation"',
+        body='import duckdb\n    return duckdb.sql(f"select {len(lookup_a)} as a, {len(lookup_b)} as b, {len(facts)} as f")',
+    )
+    py(root, "summary", params='joined: "duckdb.DuckDBPyRelation"', body="return joined")
 
 
 def frame(n):
@@ -395,18 +399,22 @@ def test_the_api_holds_a_push_and_cascades_from_several(tmp_path):
 
 
 GATED_JOINED = """
+import duckdb
 import exuvia
 import time
 from pathlib import Path
 
 @exuvia.node()
-def joined(lookup_a, lookup_b, facts):
-    import pandas as pd
+def joined(
+    lookup_a: "duckdb.DuckDBPyRelation",
+    lookup_b: "duckdb.DuckDBPyRelation",
+    facts: "duckdb.DuckDBPyRelation",
+):
     for _ in range(6000):  # until the test opens the gate
         if Path("gate").exists():
             break
         time.sleep(0.01)
-    return pd.DataFrame({'a': [len(lookup_a)], 'b': [len(lookup_b)], 'f': [len(facts)]})
+    return duckdb.sql(f"select {len(lookup_a)} as a, {len(lookup_b)} as b, {len(facts)} as f")
 """
 
 
@@ -596,7 +604,7 @@ def test_a_push_tells_up_to_date_from_left_to_a_run_already_going(served, tmp_pa
     url, root = served
     star(root)
     write(root, "joined.py", GATED_JOINED)
-    py(root, "side", params="lookup_b", body="return lookup_b")
+    py(root, "side", params='lookup_b: "duckdb.DuckDBPyRelation"', body="return lookup_b")
     files = {}
     for name, n in (("lookup_a", 1), ("lookup_b", 1), ("facts", 1), ("lookup_a", 2)):
         files[name, n] = tmp_path / f"{name}-{n}.csv"

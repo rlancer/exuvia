@@ -411,12 +411,12 @@ def _as_frame(value: Any) -> Any:
     zones could change too. A lazy frame or a table from another library
     is made one of those first (see ``_materialized``). Anything else with
     ``to_pandas`` goes through pandas."""
-    import pandas as pd
-
-    if isinstance(value, pd.DataFrame):
-        return value
-    if isinstance(value, pd.Series):
-        return value.to_frame()
+    pd = sys.modules.get("pandas")
+    if pd is not None:
+        if isinstance(value, pd.DataFrame):
+            return value
+        if isinstance(value, pd.Series):
+            return value.to_frame()
     if isinstance(value, type):
         return None
     value = _materialized(value)
@@ -424,6 +424,8 @@ def _as_frame(value: Any) -> Any:
     if table is not None:
         return table
     if hasattr(value, "to_pandas"):
+        import pandas as pd
+
         out = value.to_pandas()
         return out.to_frame() if isinstance(out, pd.Series) else out
     return None
@@ -572,11 +574,12 @@ def _parts_of(value: Any) -> dict[str, Any] | None:
 
 def _is_table(value: Any) -> bool:
     """Whether ``_as_frame`` would make a table of ``value``, without converting it."""
-    import pandas as pd
-
     if isinstance(value, type):
         return False
-    return isinstance(value, (pd.DataFrame, pd.Series)) or hasattr(value, "to_pandas") or _is_lazy_polars(value) or _exports_arrow(value)
+    pd = sys.modules.get("pandas")
+    if pd is not None and isinstance(value, (pd.DataFrame, pd.Series)):
+        return True
+    return hasattr(value, "to_pandas") or _is_lazy_polars(value) or _exports_arrow(value)
 
 
 def _json_default(obj: Any) -> Any:
@@ -649,10 +652,10 @@ def _frame_for_parquet(df: Any) -> Any:
     becomes a column unless it is the default one, and its column names
     become strings. ``df`` itself is left as it was. A pyarrow Table is
     written as it is."""
-    import pandas as pd
-
     if _is_arrow(df):
         return df
+    import pandas as pd
+
     if not isinstance(df.index, pd.RangeIndex) or df.index.name is not None:
         df = df.reset_index()
     if not all(isinstance(c, str) for c in df.columns):
@@ -1018,6 +1021,47 @@ def _configure_default_duckdb(scratch: Path, memory_limit: str | None = None) ->
     return con
 
 
+class _DuckDBImportHook:
+    """Configure DuckDB's default connection the first time ``duckdb`` is
+    imported during a Python node run, so nodes that never touch DuckDB skip
+    importing it altogether."""
+
+    def __init__(self, scratch: Path, memory_limit: str | None):
+        self._scratch = scratch
+        self._memory_limit = memory_limit
+        self.con: Any = None
+        self._in_find = False
+
+    def find_spec(self, fullname: str, path: Any, target: Any = None) -> Any:
+        if fullname != "duckdb" or self._in_find:
+            return None
+        self._in_find = True
+        try:
+            spec = importlib.util.find_spec("duckdb")
+        finally:
+            self._in_find = False
+        if spec is None or spec.loader is None:
+            return None
+        orig = spec.loader
+        hook = self
+
+        class _Loader:
+            def __getattr__(self, name: str) -> Any:
+                return getattr(orig, name)
+
+            def create_module(self, s: Any) -> Any:
+                return orig.create_module(s) if hasattr(orig, "create_module") else None
+
+            def exec_module(self, module: Any) -> None:
+                orig.exec_module(module)
+                con = module.default_connection()
+                _configure_duckdb(con, hook._scratch, hook._memory_limit)
+                hook.con = con
+
+        spec.loader = _Loader()  # type: ignore[assignment]
+        return spec
+
+
 def _reset_duckdb(con: Any, *, memory_limit: bool = False) -> None:
     """Reset per-run settings on DuckDB's default connection so in-process
     callers do not keep a deleted scratch directory."""
@@ -1061,17 +1105,21 @@ def _run_sql(
         con = duckdb.connect()
         try:
             _configure_duckdb(con, scratch_dir, memory_limit)
-            from exuvia import attach
+            has_view_inputs = any(i.get("view") for i in inputs.values())
+            attached = None
+            if sources or has_view_inputs:
+                from exuvia import attach
 
-            attached = attach.Attached(con, print, project_root=project_root)
-            for alias, source in (sources or {}).items():
-                attached.attach(alias, source, sql=sql)
+                attached = attach.Attached(con, print, project_root=project_root)
+                for alias, source in (sources or {}).items():
+                    attached.attach(alias, source, sql=sql)
             _sql_inputs(con, inputs, scratch_dir, attached=attached, downstream_sql=sql)
             sql = _without_trailing_terminators(sql)
-            from exuvia import catalogs, outputs
+            if "st_" in sql.lower():
+                from exuvia import catalogs, outputs
 
-            if outputs.sql_needs_spatial(sql):
-                catalogs.ensure_extension(con, "spatial")
+                if outputs.sql_needs_spatial(sql):
+                    catalogs.ensure_extension(con, "spatial")
             result = con.sql(sql, params=params) if params else con.sql(sql)
             if result is None:
                 raise TypeError("A SQL node ends with a query: the rows it returns are the node's output.")
@@ -1233,17 +1281,23 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
             store_mode=header.store,
         )
     try:
-        fn = _load_python_node(root, root / spec["path"], spec["node"])
-        hints = _resolve_hints(fn)
         with tempfile.TemporaryDirectory(prefix="exuvia-py-", ignore_cleanup_errors=True) as scratch:
             scratch_dir = Path(scratch)
-            con = _configure_default_duckdb(scratch_dir, memory_limit)
+            has_view_inputs = any(i.get("view") for i in spec["inputs"].values())
+            duckdb_hook: _DuckDBImportHook | None = None
+            if has_view_inputs or "duckdb" in sys.modules:
+                con = _configure_default_duckdb(scratch_dir, memory_limit)
+            else:
+                con = None
+                duckdb_hook = _DuckDBImportHook(scratch_dir, memory_limit)
+                sys.meta_path.insert(0, duckdb_hook)  # type: ignore[arg-type]
             attached = None
             view_names: list[str] = []
             inputs: dict[str, Any] = {}
             value: Any = None
             try:
-                has_view_inputs = any(i.get("view") for i in spec["inputs"].values())
+                fn = _load_python_node(root, root / spec["path"], spec["node"])
+                hints = _resolve_hints(fn)
                 if has_view_inputs and con is not None:
                     from exuvia import attach
 
@@ -1289,6 +1343,11 @@ def execute(spec: dict[str, Any]) -> dict[str, Any]:
             finally:
                 value = None
                 inputs.clear()
+                if duckdb_hook is not None:
+                    if duckdb_hook in sys.meta_path:
+                        sys.meta_path.remove(duckdb_hook)  # type: ignore[arg-type]
+                    if con is None:
+                        con = duckdb_hook.con
                 if con is not None:
                     for dep in reversed(view_names):
                         try:
@@ -1518,21 +1577,25 @@ def main() -> None:
     """``runner <spec.json>`` runs immediately. ``runner --warm`` pre-imports
     the heavy data libraries, then blocks until the parent writes a spec path
     to stdin, runs that one node, and exits — a single-use, pre-warmed worker.
+    ``runner --stdin`` reads the spec path from stdin without pre-importing
+    ``WARM_IMPORTS``, for on-demand spawns when the pool has no idle worker.
     """
     stacks: _Stacks | None = None
     doing = _nothing
     try:
-        if sys.argv[1] == "--warm":
+        if sys.argv[1] in ("--warm", "--stdin"):
+            warm = sys.argv[1] == "--warm"
             if len(sys.argv) > 3:
                 stacks = _Stacks(sys.argv[2], float(sys.argv[3]))
                 doing = stacks.doing
                 del sys.argv[2:]
-            for mod in WARM_IMPORTS:
-                doing(f"importing {mod}")
-                try:
-                    importlib.import_module(mod)
-                except ImportError:
-                    pass
+            if warm:
+                for mod in WARM_IMPORTS:
+                    doing(f"importing {mod}")
+                    try:
+                        importlib.import_module(mod)
+                    except ImportError:
+                        pass
             doing("waiting for its spec (a warm runner may wait for long)")
             line = sys.stdin.readline().strip()
             if not line:  # parent shut down the pool

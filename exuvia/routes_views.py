@@ -128,11 +128,12 @@ def view_routes(
     r: APIRouter,
     get_ctx: Callable[..., Any],
     data: Callable[..., Any],
-    cache: ResponseCache | None = None,
+    cache: ResponseCache | Callable[[], ResponseCache] | None = None,
 ) -> None:
     """Add the views' routes to ``r``. ``data`` is the ``/nodes/{name}/data``
     route's function (routes_data.data_routes), which a view's data answers with."""
-    view_cache = cache if cache is not None else ResponseCache(int(VIEW_CACHE_MB * 2**20))
+    default_cache = cache if isinstance(cache, ResponseCache) else ResponseCache(int(VIEW_CACHE_MB * 2**20))
+    get_cache: Callable[[], ResponseCache] = cache if callable(cache) else (lambda: default_cache)
 
     # -- views (views/<name>/: a manifest + UI source files) -----------------------
     def _view_call(fn: Callable[..., Any], *args: Any) -> Any:
@@ -264,7 +265,7 @@ def view_routes(
                     return None, "application/json", resp
                 return bytes(resp.body), "application/json", resp
 
-            return _run_cached(view_cache, key, headers, produce)
+            return _run_cached(get_cache(), key, headers, produce)
 
         try:
             return await asyncio.to_thread(_run)
@@ -311,7 +312,7 @@ def view_routes(
                     return None, "application/json", resp
                 return bytes(resp.body), "application/json", resp
 
-            return _run_cached(view_cache, key, headers, produce)
+            return _run_cached(get_cache(), key, headers, produce)
 
         return await asyncio.to_thread(_run)
 
@@ -407,7 +408,7 @@ def view_routes(
                 except PermissionError as e:
                     raise HTTPException(403, str(e)) from e
                 if stream is not None:
-                    body, rest = read_stream_bounded(stream, view_cache.max_entry)
+                    body, rest = read_stream_bounded(stream, get_cache().max_entry)
                     if body is not None:
                         return body, ARROW_STREAM, None
                     return None, ARROW_STREAM, arrow_response(rest, headers)  # type: ignore[arg-type]
@@ -421,7 +422,7 @@ def view_routes(
                 if stream is not None:
                     try:
                         gstream = GeoJSONStream(stream, geometry_col=None)
-                        body, rest = read_stream_bounded(gstream, view_cache.max_entry)
+                        body, rest = read_stream_bounded(gstream, get_cache().max_entry)
                     except GeoJSONError as e:
                         raise HTTPException(e.status, str(e)) from e
                     if body is not None:
@@ -437,7 +438,7 @@ def view_routes(
                 return bytes(resp.body), resp.media_type or "application/json", resp
             return None, "application/json", resp
 
-        return _run_cached(view_cache, key, headers, produce)
+        return _run_cached(get_cache(), key, headers, produce)
 
     def _run_view_query(
         name: str,
@@ -476,7 +477,7 @@ def view_routes(
                     )
                     if headers is None:
                         return None, ARROW_STREAM, arrow_response(stream)
-                    body, rest = read_stream_bounded(stream, view_cache.max_entry)
+                    body, rest = read_stream_bounded(stream, get_cache().max_entry)
                     if body is not None:
                         return body, ARROW_STREAM, None
                     return None, ARROW_STREAM, arrow_response(rest, headers)  # type: ignore[arg-type]
@@ -488,7 +489,7 @@ def view_routes(
                     gstream = GeoJSONStream(stream, geometry_col=geometry)
                     if headers is None:
                         return None, GEOJSON_MEDIA_TYPE, geojson_response(gstream)
-                    body, rest = read_stream_bounded(gstream, view_cache.max_entry)
+                    body, rest = read_stream_bounded(gstream, get_cache().max_entry)
                     if body is not None:
                         return body, GEOJSON_MEDIA_TYPE, None
                     return None, GEOJSON_MEDIA_TYPE, geojson_response(rest, headers)
@@ -525,7 +526,7 @@ def view_routes(
         if etag_matches(request.headers.get("if-none-match"), tag):
             return Response(status_code=304, headers=headers)
         key = (id(ctx.ws), "view_query", name, fp, sql, rows, fmt, geometry, include_history, tuple(reads))
-        return _run_cached(view_cache, key, headers, lambda: execute(headers))
+        return _run_cached(get_cache(), key, headers, lambda: execute(headers))
 
     @r.post("/views/{name}/query", response_model=None)
     def view_query(name: str, body: QueryReq, request: Request, ctx: Ctx = Depends(get_ctx)) -> Any:

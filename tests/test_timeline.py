@@ -21,27 +21,27 @@ from exuvia.workspace import Workspace
 from test_engine import run
 
 LEVEL = '''
+import duckdb
 import exuvia
 from pathlib import Path
 
 @exuvia.node()
 def level():
     """What level.txt says."""
-    import pandas as pd
-    return pd.DataFrame({"v": [int(Path("level.txt").read_text())]})
+    return duckdb.sql(f"select {int(Path('level.txt').read_text())}::bigint as v")
 '''
 
 ALERTS = '''
 import exuvia
 
 @exuvia.node()
-def alerts(level):
-    v = int(level.v.iloc[0])
+def alerts(level: "duckdb.DuckDBPyRelation"):
+    v = int(level.fetchall()[0][0])
     if v > 5:
         exuvia.post(f"**level** is {v}", view="board")
     if v > 50:
         raise RuntimeError("far too high")
-    return level
+    return {"v": v}
 '''
 
 APP_V1 = "export default function App() { return <div>one</div>; }\n"

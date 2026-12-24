@@ -68,7 +68,6 @@ class ManifestInstallBody(BaseModel):
 
 
 def integration_routes(app: FastAPI, hub: Any, require: Callable, require_admin: Callable) -> None:
-    store: integrations.IntegrationStore = hub.integrations
     admin_base = "/api/admin/integrations"
     proj_base = "/api/projects/{project}/integrations"
 
@@ -76,18 +75,18 @@ def integration_routes(app: FastAPI, hub: Any, require: Callable, require_admin:
     @app.get(admin_base)
     def admin_list(request: Request) -> list[dict[str, Any]]:
         require_admin()
-        return store.admin_list(_request_origin(request))
+        return hub.integrations.admin_list(_request_origin(request))
 
     @app.get(admin_base + "/plugins")
     def admin_plugins(request: Request) -> list[dict[str, Any]]:
         require_admin()
-        return store.available_plugins(_request_origin(request))
+        return hub.integrations.available_plugins(_request_origin(request))
 
     @app.post(admin_base + "/preview")
     async def admin_preview(body: ManifestPreviewBody, request: Request) -> dict[str, Any]:
         require_admin()
         try:
-            return await store.resolve_manifest(
+            return await hub.integrations.resolve_manifest(
                 plugin=body.plugin,
                 url=body.url,
                 manifest=body.manifest,
@@ -103,7 +102,7 @@ def integration_routes(app: FastAPI, hub: Any, require: Callable, require_admin:
         require_admin()
         origin = _request_origin(request)
         try:
-            installed = await store.install_manifest(
+            installed = await hub.integrations.install_manifest(
                 plugin=body.plugin,
                 url=body.url,
                 manifest=body.manifest,
@@ -128,7 +127,7 @@ def integration_routes(app: FastAPI, hub: Any, require: Callable, require_admin:
             raise HTTPException(400, str(e)) from e
         return {
             "installed": installed,
-            "integrations": store.admin_list(origin),
+            "integrations": hub.integrations.admin_list(origin),
         }
 
     @app.get(admin_base + "/{iid}/manifest")
@@ -138,7 +137,7 @@ def integration_routes(app: FastAPI, hub: Any, require: Callable, require_admin:
             clean_id = integrations.check_id(iid)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
-        integ = store.get(clean_id)
+        integ = hub.integrations.get(clean_id)
         if integ is None:
             raise HTTPException(404, f"No integration {clean_id!r}.")
         return integrations.export_manifest(integ)
@@ -147,7 +146,7 @@ def integration_routes(app: FastAPI, hub: Any, require: Callable, require_admin:
     def admin_create(body: IntegrationBody, request: Request) -> list[dict[str, Any]]:
         require_admin()
         try:
-            store.create(
+            hub.integrations.create(
                 iid=body.id,
                 name=body.name,
                 description=body.description,
@@ -162,13 +161,13 @@ def integration_routes(app: FastAPI, hub: Any, require: Callable, require_admin:
             raise HTTPException(409, str(e)) from e
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
-        return store.admin_list(_request_origin(request))
+        return hub.integrations.admin_list(_request_origin(request))
 
     @app.put(admin_base + "/{iid}")
     def admin_update(iid: str, body: IntegrationBody, request: Request) -> list[dict[str, Any]]:
         require_admin()
         try:
-            store.update(
+            hub.integrations.update(
                 iid,
                 name=body.name,
                 description=body.description,
@@ -187,17 +186,17 @@ def integration_routes(app: FastAPI, hub: Any, require: Callable, require_admin:
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
         hub.env_changed()
-        return store.admin_list(_request_origin(request))
+        return hub.integrations.admin_list(_request_origin(request))
 
     @app.delete(admin_base + "/{iid}")
     def admin_delete(iid: str, request: Request) -> list[dict[str, Any]]:
         require_admin()
         try:
-            store.delete(iid)
+            hub.integrations.delete(iid)
         except PermissionError as e:
             raise HTTPException(409, str(e)) from e
         hub.env_changed()
-        return store.admin_list(_request_origin(request))
+        return hub.integrations.admin_list(_request_origin(request))
 
     @app.get("/api/integrations/{iid}/spec")
     async def hub_spec(iid: str, request: Request) -> dict[str, Any]:
@@ -205,7 +204,7 @@ def integration_routes(app: FastAPI, hub: Any, require: Callable, require_admin:
         if ident is not None and ident.method == "link":
             raise HTTPException(403, "Share links cannot inspect hub integrations.")
         try:
-            return await store.describe_integration(iid, None, origin=_request_origin(request))
+            return await hub.integrations.describe_integration(iid, None, origin=_request_origin(request))
         except KeyError as e:
             raise HTTPException(404, str(e.args[0])) from e
         except ValueError as e:
@@ -215,13 +214,13 @@ def integration_routes(app: FastAPI, hub: Any, require: Callable, require_admin:
     @app.get(proj_base)
     def project_list(project: str, request: Request) -> list[dict[str, Any]]:
         require(project, "editor")
-        return store.project_list(project, _request_origin(request))
+        return hub.integrations.project_list(project, _request_origin(request))
 
     @app.get(proj_base + "/{iid}/spec")
     async def project_spec(project: str, iid: str, request: Request) -> dict[str, Any]:
         require(project, "viewer")
         try:
-            return await store.describe_integration(iid, project, origin=_request_origin(request))
+            return await hub.integrations.describe_integration(iid, project, origin=_request_origin(request))
         except KeyError as e:
             raise HTTPException(404, str(e.args[0])) from e
         except ValueError as e:
@@ -233,7 +232,7 @@ def integration_routes(app: FastAPI, hub: Any, require: Callable, require_admin:
         locks.refuse(hub.locks, project)
         origin = _request_origin(request)
         try:
-            return store.start_flow(
+            return hub.integrations.start_flow(
                 iid,
                 project,
                 origin,
@@ -249,9 +248,9 @@ def integration_routes(app: FastAPI, hub: Any, require: Callable, require_admin:
     def project_disconnect(project: str, iid: str, request: Request) -> list[dict[str, Any]]:
         require(project, "editor")
         locks.refuse(hub.locks, project)
-        store.disconnect(iid, project)
+        hub.integrations.disconnect(iid, project)
         hub.env_changed([project])
-        return store.project_list(project, _request_origin(request))
+        return hub.integrations.project_list(project, _request_origin(request))
 
     # -- Built-in hub OAuth callback -----------------------------------------
     @app.get(integrations.CALLBACK_PREFIX + "{iid}" + integrations.CALLBACK_SUFFIX)
@@ -266,7 +265,7 @@ def integration_routes(app: FastAPI, hub: Any, require: Callable, require_admin:
             require(project, "editor")
             locks.refuse(hub.locks, project)
 
-        result = await store.finish_oauth(
+        result = await hub.integrations.finish_oauth(
             iid,
             state,
             qp.get("code"),

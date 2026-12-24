@@ -24,9 +24,9 @@ SRC = '''import exuvia
 @exuvia.node()
 def nums():
     """Three numbers."""
-    import pandas as pd
+    import duckdb
 
-    return pd.DataFrame({"n": [1, 2, 3]})
+    return duckdb.sql("select * from (values (1), (2), (3)) t(n)")
 '''
 
 # A proxy that answers nothing: a workbench on this machine must not go through it.
@@ -185,7 +185,7 @@ def test_a_server_that_is_not_running(tmp_path):
 def test_a_project_folder_without_a_server(tmp_path):
     Project(tmp_path)
     (tmp_path / "nodes" / "nums.py").write_text(SRC, encoding="utf-8")
-    ran = tool("run_node", "-a", "name=nums", cwd=tmp_path)
+    ran = tool("run_node", "-a", "name=nums", cwd=tmp_path, env={"EXUVIA_MAX_PARALLEL": "1"})
     assert ran.returncode == 0, ran.stderr
     assert json.loads(ran.stdout)["rows"] == 3  # stdout holds the answer and nothing else
     elsewhere = tool("list_nodes", cwd=tmp_path / "nodes")

@@ -62,6 +62,14 @@ class Key:
 
 
 REALM = "/realms/test"
+_DEFAULT_KEY: Key | None = None
+
+
+def _default_key() -> Key:
+    global _DEFAULT_KEY
+    if _DEFAULT_KEY is None:
+        _DEFAULT_KEY = Key()
+    return _DEFAULT_KEY
 
 
 class FakeIdP:
@@ -71,7 +79,7 @@ class FakeIdP:
 
     def __init__(self, client_id: str = "exuvia", client_secret: str | None = None, end_session: bool = True):
         self.client_id, self.client_secret = client_id, client_secret
-        self.key = Key()
+        self.key = _default_key()
         self.keys = [self.key]
         self.codes: dict[str, dict[str, Any]] = {}
         self.userinfo: dict[str, Any] = {}

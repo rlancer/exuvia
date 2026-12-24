@@ -37,63 +37,62 @@ class NewResource(ResourceValue):
 def resource_routes(app: FastAPI, hub: Any, require: Callable, require_admin: Callable) -> None:
     from .hub import PROJECT_ID
 
-    store = hub.resources
     admin = "/api/admin/resources"
     catalog = "/api/projects/{project}/resources"
 
     @app.get(admin)
     def resources():
         require_admin()
-        return store.catalog()
+        return hub.resources.catalog()
 
     @app.post(admin)
     def create(body: NewResource):
         require_admin()
         try:
             name = envvars.check_name(body.name)
-            store.create(name, body.kind, body.sealed(hub.keyring), auth.current_id())
+            hub.resources.create(name, body.kind, body.sealed(hub.keyring), auth.current_id())
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         if body.kind != "secret":
             hub.source_pool.start()
-        return store.catalog()
+        return hub.resources.catalog()
 
     @app.put(admin + "/{rid}")
     def rotate(rid: str, body: ResourceValue):
         require_admin()
         try:
-            store.rotate(rid, body.kind, body.sealed(hub.keyring), auth.current_id())
+            hub.resources.rotate(rid, body.kind, body.sealed(hub.keyring), auth.current_id())
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         hub.env_changed()
-        return store.catalog()
+        return hub.resources.catalog()
 
     @app.delete(admin + "/{rid}")
     def delete(rid: str):
         require_admin()
-        store.delete(rid)
+        hub.resources.delete(rid)
         hub.env_changed()
-        return store.catalog()
+        return hub.resources.catalog()
 
     @app.get(catalog)
     def project_resources(project: str):
         require(project, "editor")
-        return store.catalog(project)
+        return hub.resources.catalog(project)
 
     @app.put(catalog + "/{rid}/request")
     def request(project: str, rid: str):
         require(project, "editor")
         try:
-            store.access(rid, project, "pending", auth.current_id())
+            hub.resources.access(rid, project, "pending", auth.current_id())
         except ValueError as exc:
             raise HTTPException(404, str(exc)) from exc
-        return store.catalog(project)
+        return hub.resources.catalog(project)
 
     @app.delete(catalog + "/{rid}/request")
     def withdraw(project: str, rid: str):
         require(project, "editor")
-        store.remove(rid, project, "pending")
-        return store.catalog(project)
+        hub.resources.remove(rid, project, "pending")
+        return hub.resources.catalog(project)
 
     @app.put(admin + "/{rid}/grants/{project}")
     async def grant(project: str, rid: str):
@@ -103,21 +102,21 @@ def resource_routes(app: FastAPI, hub: Any, require: Callable, require_admin: Ca
             if not PROJECT_ID.match(project) or not hub.exists(project):
                 raise HTTPException(404, f"no project {project}")
             try:
-                store.access(rid, project, "granted", auth.current_id())
+                hub.resources.access(rid, project, "granted", auth.current_id())
             except ValueError as exc:
                 raise HTTPException(404, str(exc)) from exc
         hub.env_changed([project])
-        return store.catalog()
+        return hub.resources.catalog()
 
     @app.delete(admin + "/{rid}/grants/{project}")
     def revoke(project: str, rid: str):
         require_admin()
-        store.remove(rid, project, "granted")
+        hub.resources.remove(rid, project, "granted")
         hub.env_changed([project])
-        return store.catalog()
+        return hub.resources.catalog()
 
     @app.delete(admin + "/{rid}/requests/{project}")
     def dismiss(project: str, rid: str):
         require_admin()
-        store.remove(rid, project, "pending")
-        return store.catalog()
+        hub.resources.remove(rid, project, "pending")
+        return hub.resources.catalog()

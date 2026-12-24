@@ -31,6 +31,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socketserver
 import tempfile
 
 
@@ -50,7 +51,31 @@ _strip_ambient_env()
 # deadlines (#633).
 os.environ.pop("PYTHONDONTWRITEBYTECODE", None)
 
+# Python's socketserver.BaseServer.serve_forever defaults to poll_interval=0.5s,
+# making every FakeIdP / Relay / test HTTP server teardown block up to 0.5s.
+_serve_forever = socketserver.BaseServer.serve_forever
+
+
+def _fast_serve_forever(self, poll_interval=0.01):
+    return _serve_forever(self, poll_interval=poll_interval)
+
+
+socketserver.BaseServer.serve_forever = _fast_serve_forever
+
+from exuvia import db as _db  # noqa: E402 - strip ambient EXUVIA_* before importing exuvia
 from exuvia import pool  # noqa: E402 - strip ambient EXUVIA_* before importing exuvia
+
+# Temporary test SQLite DBs don't need disk fsync on every commit (create_hub_app
+# runs ~14 schema transactions, spending ~140ms per hub in fsync alone).
+_sqlite_open = _db.SQLiteDatabase.open
+
+
+def _fast_sqlite_open(self):
+    _sqlite_open(self)
+    self._db.execute("pragma synchronous=off")
+
+
+_db.SQLiteDatabase.open = _fast_sqlite_open
 
 _init = pool.WarmPool.__init__
 

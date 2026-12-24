@@ -129,7 +129,7 @@ class WarmPool:
         # a runner, leaving far more than ``size`` idle afterwards.
         self._refilling: threading.Thread | None = None
 
-    def _spawn(self) -> subprocess.Popen[bytes]:
+    def _spawn_mode(self, mode: str) -> subprocess.Popen[bytes]:
         env = {**node_environ(), "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}
         flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
         self.cwd.mkdir(parents=True, exist_ok=True)
@@ -139,7 +139,7 @@ class WarmPool:
         # (LocalExecutor.close).
         popen = winjob.popen if sys.platform == "win32" else subprocess.Popen
         return popen(
-            [sys.executable, "-m", "exuvia.runner", "--warm", *_stacks_args()],
+            [sys.executable, "-m", "exuvia.runner", mode, *_stacks_args()],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -148,6 +148,9 @@ class WarmPool:
             creationflags=flags,
             start_new_session=sys.platform != "win32",
         )
+
+    def _spawn(self) -> subprocess.Popen[bytes]:
+        return self._spawn_mode("--warm")
 
     def _refill(self) -> None:
         try:
@@ -190,7 +193,14 @@ class WarmPool:
             else:
                 proc = None
         self._start_refill()
-        return proc or self._spawn()
+        if proc is not None:
+            return proc
+        # On-demand spawn (pool empty or size 0): skip eager WARM_IMPORTS so
+        # SQL and plain-Python nodes don't wait ~1s to import pandas. Respect
+        # test monkeypatches of `_spawn`.
+        if type(self)._spawn is WarmPool._spawn and "_spawn" not in self.__dict__:
+            return self._spawn_mode("--stdin")
+        return self._spawn()
 
     def close(self) -> None:
         with self._lock:

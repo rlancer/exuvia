@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 import textwrap
 import time
 from pathlib import Path
@@ -20,13 +21,13 @@ import exuvia
 
 @exuvia.node({kw})
 def {name}({params}):
-    import pandas as pd
-    {body}
+    {imp}{body}
 '''
 
 
 def py(root, name, params="", body="return pd.DataFrame({'x': [1, 2]})", kw=""):
-    write(root, f"{name}.py", PY.format(name=name, params=params, body=body, kw=kw))
+    imp = "import pandas as pd\n    " if re.search(r"\bpd\b", body) else ""
+    write(root, f"{name}.py", PY.format(name=name, params=params, imp=imp, body=body, kw=kw))
 
 
 def run(ws, *a, **k):
@@ -68,7 +69,7 @@ def test_shared_snapshot_is_computed_once_per_change(tmp_path, monkeypatch):
     change, and an answer is never kept past SNAPSHOT_SECONDS."""
     import exuvia.workspace as workspace_mod
 
-    py(tmp_path, "a")
+    py(tmp_path, "a", body="return {'x': 1}")
     ws = Workspace(tmp_path)
     first = ws.shared_snapshot()
     assert ws.shared_snapshot() is first
@@ -183,11 +184,11 @@ def test_run_pulls_stale_upstream_and_becomes_fresh(tmp_path):
 
 
 def test_code_change_marks_downstream_stale(tmp_path):
-    py(tmp_path, "a")
+    py(tmp_path, "a", body="return {'x': 1}")
     py(tmp_path, "b", params="a", body="return a")
     ws = Workspace(tmp_path)
     run(ws, ["b"])
-    py(tmp_path, "a", body="return pd.DataFrame({'x': [9]})")
+    py(tmp_path, "a", body="return {'x': 9}")
     ws.reload()
     st = ws.status()
     assert st["a"]["state"] == "stale" and st["a"]["reason"] == "code changed"
@@ -197,7 +198,7 @@ def test_code_change_marks_downstream_stale(tmp_path):
 def test_cascade_on_changed_output_and_stop_on_same(tmp_path):
     # `a` reads a counter file so a forced re-run can change its output
     (tmp_path / "n.txt").write_text("1")
-    py(tmp_path, "a", body="return pd.DataFrame({'x': [int(open('n.txt').read())]})")
+    py(tmp_path, "a", body="return {'x': int(open('n.txt').read())}")
     py(tmp_path, "b", params="a", body="return a")
     py(tmp_path, "c", params="a", body="return a", kw="cascade=False")
     ws = Workspace(tmp_path)
@@ -294,9 +295,9 @@ def test_a_cached_run_reports_as_succeeded(tmp_path):
     # succeeded, with the shape of the run that made the output.
     from exuvia.report import graph_report, node_report
 
-    py(tmp_path, "a")
-    py(tmp_path, "b", params="a", body="return a")
-    py(tmp_path, "c", params="b", body="return b.assign(y=1)")
+    py(tmp_path, "a", body='import duckdb\n    return duckdb.sql("select * from (values (1), (2)) t(x)")')
+    py(tmp_path, "b", params='a: "duckdb.DuckDBPyRelation"', body="return a")
+    py(tmp_path, "c", params='b: "duckdb.DuckDBPyRelation"', body='return b.project("x, 1 as y")')
     ws = Workspace(tmp_path)
     run(ws, ["c"])
     finals = run(ws, ["b", "c"], recheck={"b"}, force={"c"})
@@ -321,8 +322,8 @@ def test_failed_upstream_with_a_good_output_does_not_block_downstream(tmp_path):
     # fails, `fast` keeps reading the last good output instead of retrying
     # `src` on every run and being skipped.
     (tmp_path / "feed.txt").write_text("1")
-    py(tmp_path, "src", body="v = open('feed.txt').read()\n    assert v != 'down', 'feed is down'\n    return pd.DataFrame({'x': [int(v)]})")
-    py(tmp_path, "fast", params="src", body="return src.assign(y=src.x + 1)", kw="cascade=False")
+    py(tmp_path, "src", body="v = open('feed.txt').read()\n    assert v != 'down', 'feed is down'\n    return {'x': int(v)}")
+    py(tmp_path, "fast", params="src", body="return {'y': src['x'] + 1}", kw="cascade=False")
     ws = Workspace(tmp_path)
     run(ws, ["fast"])
     good = ws.status()["src"]["artifact_id"]
@@ -346,7 +347,7 @@ def test_failed_upstream_with_a_good_output_does_not_block_downstream(tmp_path):
 
 
 def test_failed_upstream_whose_output_is_out_of_date_still_runs_first(tmp_path):
-    py(tmp_path, "src")
+    py(tmp_path, "src", body="return {'x': 1}")
     py(tmp_path, "fast", params="src", body="return src")
     ws = Workspace(tmp_path)
     run(ws, ["fast"])
@@ -365,7 +366,7 @@ def test_a_failed_node_retries_when_run_unforced_instead_of_reading_as_cached(tm
     # is still current must run again, not finish as "cached" and drop its
     # failure without having been retried.
     (tmp_path / "feed.txt").write_text("1")
-    py(tmp_path, "src", body="v = open('feed.txt').read()\n    assert v != 'down', 'feed is down'\n    return pd.DataFrame({'x': [int(v)]})")
+    py(tmp_path, "src", body="v = open('feed.txt').read()\n    assert v != 'down', 'feed is down'\n    return {'x': int(v)}")
     ws = Workspace(tmp_path)
     run(ws, ["src"])
     (tmp_path / "feed.txt").write_text("down")
@@ -385,7 +386,7 @@ def test_a_failure_stands_through_runs_that_did_not_try(tmp_path):
     # A node that failed, then was skipped because its upstream failed, still
     # reads as failed: the skipped run never ran its code.
     (tmp_path / "flag.txt").write_text("ok")
-    py(tmp_path, "a", body="assert open('flag.txt').read() == 'ok', 'a is down'\n    return pd.DataFrame({'x': [1]})")
+    py(tmp_path, "a", body="assert open('flag.txt').read() == 'ok', 'a is down'\n    return {'x': 1}")
     py(tmp_path, "b", params="a", body="raise ValueError('b is broken')")
     ws = Workspace(tmp_path)
     run(ws, ["b"])
@@ -468,7 +469,7 @@ def test_non_table_outputs_are_json_never_pickle(tmp_path):
 
 def test_a_pickled_output_from_an_older_version_is_rerun_not_read(tmp_path):
     py(tmp_path, "a", body="return {'x': 1}")
-    py(tmp_path, "b", params="a", body="return pd.DataFrame({'x': [a['x']]})")
+    py(tmp_path, "b", params="a", body="return {'x': a['x']}")
     ws = Workspace(tmp_path)
     run(ws, ["b"])
     # Rewrite `a`'s output as an old pickle row: never loaded, and stale.
@@ -502,7 +503,7 @@ def test_table_outputs_use_the_current_parquet_format(tmp_path):
 def test_a_cached_upstream_does_not_skip_what_reads_it(tmp_path):
     # issue #158: a node whose upstream ended `cached` in the same batch was
     # skipped as "upstream failed"
-    py(tmp_path, "src")
+    py(tmp_path, "src", body="return {'x': 1}")
     py(tmp_path, "mid", params="src", body="return src")
     py(tmp_path, "down", params="mid", body="return mid")
     ws = Workspace(tmp_path)
