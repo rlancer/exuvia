@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { colorVars, radiusVars, shadowVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { Banner } from "@astryxdesign/core/Banner";
@@ -491,11 +491,9 @@ export function SidePanel({
                     return (
                       <ChatMessage key={i} sender="assistant">
                         <ChatMessageBubble variant="ghost" width="100%">
-                          <Suspense fallback={<Text>{b.text}</Text>}>
-                            <Markdown density="compact" headingLevelStart={3} isStreaming={busy && i === all.length - 1}>
-                              {b.text}
-                            </Markdown>
-                          </Suspense>
+                          <Markdown density="compact" headingLevelStart={3} isStreaming={busy && i === all.length - 1}>
+                            {b.text}
+                          </Markdown>
                         </ChatMessageBubble>
                       </ChatMessage>
                     );
