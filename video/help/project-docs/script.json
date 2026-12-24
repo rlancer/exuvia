@@ -1,22 +1,24 @@
 {
   "title": "Project documents",
   "docs": "documents",
-  "voice": "The narration, one segment per beat of video.mjs, in order. `chapter` starts a YouTube chapter there; `pad` is the silence after the line before the next beat may start; a beat also waits for its actions to finish.",
+  "voice": "The narration, one segment per beat of video.mjs, in order. `chapter` starts a YouTube chapter there; `pad` is the silence after the line before the next beat may start; a beat also waits for its actions to finish. `voice_id` is George, who narrates the films too.",
+  "voice_id": "JBFqnCBsd6RMkjVDRZzb",
   "music": false,
   "tail": 2,
   "segments": [
-    {"id": "intro", "chapter": "Introduction", "pad": 0.5, "text": "A project can keep its own documents now: a README that says what it's for, and a plan and a decision log beside the code. Here's the Docs tab, links into the graph, versions, and the agent keeping the plan current."},
-    {"id": "tab", "chapter": "The Docs tab", "pad": 0.4, "text": "Docs sits next to Graph and Views. It opens on the README, rendered with the same Markdown and maths as a node's docstring."},
-    {"id": "links", "pad": 0.4, "text": "Double square brackets link into the graph: to a node, a view, or another document. Click rolling vol, and the node opens on the graph, with its code in the inspector."},
-    {"id": "plan", "pad": 0.5, "text": "Back in Docs, the plan lives in the docs folder. Task lists and tables render, and a link to a node that isn't built yet stays plain text, so a plan can name what's coming."},
-    {"id": "new", "chapter": "Write one", "pad": 0.3, "text": "The plus button makes a new document. Call it caveats, and it opens in the editor."},
-    {"id": "write", "pad": 0.4, "text": "Write it in Markdown, link a node or two, and press Create. A link that names nothing is reported as you save."},
-    {"id": "read", "pad": 0.4, "text": "Read shows it rendered, with the broken link in plain text."},
-    {"id": "ask", "chapter": "The agent", "pad": 0.3, "text": "The agent has tools for documents too. Ask it to log a decision in the plan."},
-    {"id": "agentwork", "pad": 0.4, "text": "It reads the plan, then changes only the decision log, the way it edits a node."},
-    {"id": "result", "pad": 0.5, "text": "And the new row is in the plan."},
-    {"id": "history", "chapter": "Versions", "pad": 0.5, "text": "Every save is a version, like code. History shows the agent's edit against the version before it, and can restore either. And exuvia mirror copies the documents into git with everything else."},
-    {"id": "notebook", "chapter": "README first", "pad": 0.5, "text": "The README also opens the Notebook layout, above the first stage. And on a hub, its first paragraph shows under the project's name."},
-    {"id": "outro", "chapter": "Where to go next", "pad": 0.8, "text": "The docs page on documents has the rest: where they live, how links work, and the agent's tools."}
+    {"id": "intro", "chapter": "The README", "pad": 0.5, "text": "Why did we do it that way? The answer is usually on someone's laptop. Let's keep it with the project instead."},
+    {"id": "tab", "pad": 0.5, "text": "Open Docs, and there's the README. It says what this project is for, and where to start."},
+    {"id": "links", "pad": 0.7, "text": "And it links into the graph. Click rolling vol, and you're looking at the node itself, with its code."},
+    {"id": "board", "text": "Views work the same way. One click, and here's the volatility board, the one the desk looks at."},
+    {"id": "plan", "pad": 0.6, "text": "Next to the README is the plan: what's done, and what isn't. This node hasn't been built yet. Once it is, its name becomes a link."},
+    {"id": "new", "chapter": "Write your own", "pad": 0.3, "text": "Let's add a page. Press plus, and give it a name. This one's for caveats."},
+    {"id": "write", "pad": 0.6, "text": "It's plain Markdown. Say what people should watch out for, link to the nodes, and save. If a link leads nowhere, you're told right away."},
+    {"id": "read", "pad": 0.5, "text": "And this is how everyone else sees it. Underneath, it's a file in your project, so it goes wherever the code goes."},
+    {"id": "ask", "chapter": "Let the agent keep it up", "pad": 0.3, "text": "Now, plans go out of date. So when you decide something, tell the agent, and have it write that down."},
+    {"id": "work", "pad": 0.4, "text": "It reads the plan first, and then adds to it."},
+    {"id": "result", "pad": 0.7, "text": "There's the decision, in the table, with the reason next to it."},
+    {"id": "history", "chapter": "Go back in time", "pad": 0.6, "text": "Every save is kept, yours and the agent's. You can see exactly what changed, and go back to any version."},
+    {"id": "notebook", "pad": 0.7, "text": "One more place to find the README: the notebook. It's the same graph, read from top to bottom, and the README comes first."},
+    {"id": "outro", "pad": 0.8, "text": "Your code says how. Now your project can say why."}
   ]
 }

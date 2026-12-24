@@ -80,10 +80,10 @@ export const VIDEOS = {
     docs: "views",
   },
   "project-docs": {
-    id: "s3fre9CiSlY",
+    id: "pz9sH3OY2Ms",
     title: "Project documents",
-    length: "2:28",
-    summary: "A project README and working plan kept beside the graph, with live links into nodes and views, versions, and the agent's document tools.",
+    length: "1:40",
+    summary: "Why the project is the way it is, kept next to the code: a README and a plan that link into the graph, a page you write, and one the agent keeps up to date.",
     docs: "documents",
   },
   timeline: {
@@ -198,7 +198,7 @@ export const POSTERS: Partial<Record<VideoName, { title: string; shot: string; c
   "own-agent": { title: "Build with your own agent", shot: "connect.png", crop: [410, 258, 512, 384] },
   "exploring-data": { title: "Exploring your data", shot: "rides-data.png", crop: [12, 96, 560, 420] },
   views: { title: "Building a view", shot: "view-app.png", crop: [96, 14, 560, 420] },
-  "project-docs": { title: "Project documents", shot: "docs-tab.png", crop: [240, 100, 640, 480] },
+  "project-docs": { title: "Project documents", shot: "project-docs-readme.png", crop: [0, 0, 960, 720] },
   timeline: { title: "The timeline", shot: "show-timeline.png", crop: [270, 176, 560, 420] },
   schedules: { title: "Schedules and backfills", shot: "show-canvas.png", crop: [796, 92, 330, 247] },
   history: { title: "History and versions", shot: "show-history.png", crop: [706, 84, 452, 339] },
