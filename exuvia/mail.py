@@ -61,6 +61,7 @@ relay has taken it, or failed with the reason; the run's log says the same.
 from __future__ import annotations
 
 import base64
+import inspect
 import mimetypes
 import os
 import re
@@ -1325,12 +1326,18 @@ def node_email(
     return subject, "\n".join(p for p in plain if p) + "\n", html
 
 
-def render_access(ws: "Workspace") -> tuple[dict[str, str], Callable[[], None]]:
+def render_access(
+    ws: "Workspace",
+    *,
+    view: str | None = None,
+    params: dict[str, Any] | None = None,
+) -> tuple[dict[str, str], Callable[[], None]]:
     """The headers that let the browser (render.py) open this project's pages, and what
-    to do once it has. A hub gives a short-lived share link to the one
-    project (Workspace.render_access, hub.py); a single project with any
-    auth (``EXUVIA_AUTH=headers``, ``EXUVIA_API_TOKEN`` or both) a
-    short-lived pass of its own (auth.RenderPasses, set up by
+    to do once it has. A hub gives a short-lived principal- and view-scoped render
+    pass for a signed-in preview (or a short-lived share link for non-policy
+    views without a signed-in user, Workspace.render_access, hub.py); a single
+    project with any auth (``EXUVIA_AUTH=headers``, ``EXUVIA_API_TOKEN`` or both)
+    a short-lived pass of its own (auth.RenderPasses, set up by
     server.create_app), never the API token: the view's own code runs in
     that browser. One without auth needs nothing. Each is made here, in the
     server, for one picture, and revoked once it is taken: never in a
@@ -1339,6 +1346,15 @@ def render_access(ws: "Workspace") -> tuple[dict[str, str], Callable[[], None]]:
     server would know, and lets the browser in with ``EXUVIA_API_TOKEN``."""
     access = getattr(ws, "render_access", None)
     if access is not None:
+        if view is not None or params is not None:
+            sig = inspect.signature(access)
+            kw: dict[str, Any] = {}
+            if "view" in sig.parameters:
+                kw["view"] = view
+            if "params" in sig.parameters:
+                kw["params"] = params
+            if kw:
+                return access(**kw)
         return access()
     token = os.environ.get("EXUVIA_API_TOKEN", "").strip()
     return ({"Authorization": f"Bearer {token}"} if token else {}), (lambda: None)
@@ -1403,17 +1419,23 @@ class _Job:
             return None
         url = view_link(f"{source}{self.ws.api_prefix.removesuffix('api')}", view, self.params)
         assert url is not None
-        headers, done = render_access(self.ws)
+        done: Callable[[], None] | None = None
         try:
+            sig = inspect.signature(render_access)
+            if "view" in sig.parameters:
+                headers, done = render_access(self.ws, view=view, params=self.params)
+            else:
+                headers, done = render_access(self.ws)
             png = render.render_view(url, headers, CONTENT_WIDTH)
         except Exception as ex:  # noqa: BLE001 - the email goes with its link
             self.log(f"\"{self.e['subject']}\": no picture of {view}: {type(ex).__name__}: {ex}; the email links to it")
             return None
         finally:
-            try:
-                done()
-            except Exception:  # noqa: BLE001
-                pass
+            if done is not None:
+                try:
+                    done()
+                except Exception:  # noqa: BLE001
+                    pass
         size = _image_size(png)
         height = round(size[1] * CONTENT_WIDTH / size[0]) if size and size[0] else None
         ident = hashlib.sha256(png).hexdigest()[:16]

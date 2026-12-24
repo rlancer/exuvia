@@ -39,7 +39,7 @@ from pydantic import BaseModel, Field
 from . import _STARTED, __version__, auth, dataapi, delegation, hosting, locks, mcp_http, presence, run_identity, serving
 from .activity import ActivityStore
 from .apphosts import AppStore, apps_config
-from .app_access import AppAccessStore
+from .app_access import AppAccessStore, RenderPassStore
 from .publishers import PublisherStore
 from .backup import Backup, BackupStore
 from .mirrors import Mirrors, enabled as mirrors_enabled
@@ -564,6 +564,7 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
     hub.data_keys = DataKeyStore(hub.groups.db, scope=hub.groups.scope)
     hub.publishers = PublisherStore(hub.groups.db, scope=hub.groups.scope)
     hub.app_access = AppAccessStore(hub.groups.db, scope=hub.groups.scope)
+    hub.render_passes = RenderPassStore(hub.groups.db, scope=hub.groups.scope)
     # Views as apps at hostnames of their own (apphosts.py): the names, on
     # every hub, so a hub keeps them when EXUVIA_APPS_DOMAIN is unset a while.
     apps_cfg = apps_config()
@@ -666,7 +667,8 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
     hub.visible = _visible_projects_for(hub)  # the hub's MCP lists the same projects (mcp_http.py)
     app = FastAPI(title="exuvia hub", lifespan=lifespan)
     _install_common(
-        app, hub.users, "hub", hub.sharing, run_identity_issuer=hub.run_identity,
+        app, hub.users, "hub", hub.sharing, render_passes=hub.render_passes,
+        run_identity_issuer=hub.run_identity,
         live_attempt_check=hub.verify_live_attempt,
         handoff_redeemer=hub.redeem_handoff,
         publishers=hub.publishers,
