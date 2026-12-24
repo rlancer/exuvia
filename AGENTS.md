@@ -45,7 +45,16 @@ one.
   `gh api -X PUT repos/rlancer/exuvia/pulls/<n>/ccr/auto_merge -f merge_method=squash`,
   and subscribe to the PR's activity instead of watching its checks.
 - **Test before the PR.** `python scripts/dev.py sync` and
-  `python scripts/dev.py ui-build` set up; then
+  `python scripts/dev.py ui-build` set up. For an isolated example-view
+  edit (only files under `examples/<example>/views/<view>/...` for an
+  example mapped in `scripts/ci_scope.py`) or a docs/site-only edit, run
+  the same focused check CI runs instead of the full suite:
+  `uv run python scripts/ci_scope.py check` (which compiles the changed
+  view(s), runs the example's targeted pytest files — including headless
+  Chrome view-render checks when Chrome and `exuvia/static` are present —
+  or the docs tests, and exits non-zero if the diff requires the full
+  suite); for docs/site edits, also run `cd site && bun run build`. For
+  shared code, mixed changes, or unmapped examples, run
   `uvx ruff@0.14.0 check exuvia tests scripts` and
   `uv run --with pytest-xdist==3.8.0 --with pytest-timeout==2.4.0 pytest -n 4 -q -p no:cacheprovider --timeout 300 --timeout-method thread -o faulthandler_timeout=280`
   (with `EXUVIA_TEST_CHROME=/usr/bin/google-chrome` where there is a

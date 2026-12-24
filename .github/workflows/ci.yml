@@ -1,24 +1,31 @@
 name: CI
 
 # Python tests, UI build, and the container image (remote executor run plus
-# the hub end-to-end test, tests/e2e/container_e2e.py). The website (site/) is
-# built and deployed by deploy-site.yml, so changes that touch only it (site/,
-# deploy-site.yml), or only Markdown, skip the two heavy jobs.
+# the hub end-to-end test, tests/e2e/container_e2e.py).
 #
-# The `main` ruleset requires both heavy jobs' checks on every PR, so pull
-# requests always start this workflow (no paths filter): `changes` decides
-# whether anything besides the site and Markdown changed, and when nothing did
-# the heavy jobs are skipped, which reports them as passing. If `changes`
-# itself fails they run anyway, so a broken filter never lets code through
-# untested. Pushes to main keep the paths filter and skip `changes`; no ruleset
-# requires checks there, but release.yml tags a commit only once this workflow
-# passed on it.
+# `changes` (scripts/ci_scope.py) classifies both pull requests and pushes to
+# `main` into one of three modes:
+#   - `docs`: only `site/`, `.github/workflows/deploy-site.yml`, or Markdown
+#     changed → run only `docs` (tests/test_docs.py + tests/test_doc_links.py).
+#   - `example-view`: only files inside `examples/<example>/views/<view>/...`
+#     changed for an example with known test coverage (and, on `main`, with no
+#     unreleased package changes since the latest `v*` tag) → run only
+#     `example-views` (compile changed views, run the example's mapped pytest
+#     files, and check rendered views in headless Chrome using the cached UI).
+#   - `full`: shared code, mixed changes, unknown examples, or unreleased
+#     package changes on `main` → run the full lint, Python shards, Postgres,
+#     UI build/tests, and container/e2e suite.
 #
-# The Markdown pages under docs/ are also the agent's `docs` tool (exuvia/docs.py),
-# and tests/test_docs.py and tests/test_doc_links.py read them, README.md,
-# CONTRIBUTING.md, AGENTS.md, deploy/ and site/src. So when the heavy jobs are
-# skipped, `docs` runs those two test files instead, and the required `test`
-# check counts its result.
+# The `main` ruleset requires both `Python tests + UI build` (`test`) and
+# `Executor image + remote run` (`container`) on every PR, so pull requests
+# always start this workflow (no paths filter): when `changes` picks `docs` or
+# `example-view`, the heavy jobs are skipped (which GitHub reports as passing)
+# while `test` collects the focused job's result. If `changes` itself fails,
+# the heavy jobs run anyway so a broken filter never lets code through untested.
+# Pushes to `main` still ignore pure site/Markdown commits via `paths-ignore`;
+# other pushes run `changes` so isolated example-view merges run the focused
+# check on `main` too, while any push with unreleased package changes since the
+# last `v*` tag still runs full CI before `release.yml` can tag it.
 #
 # Both heavy jobs overlap their slow parts to keep a run short. The Python
 # tests split into four Postgres-free shards (no Postgres container pull/boot)
@@ -45,34 +52,50 @@ concurrency:
 jobs:
   changes:
     name: Detect code changes
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
     outputs:
-      code: ${{ steps.diff.outputs.code }}
+      mode: ${{ steps.diff.outputs.mode }}
+      examples: ${{ steps.diff.outputs.examples }}
+      views: ${{ steps.diff.outputs.views }}
+      tests: ${{ steps.diff.outputs.tests }}
+      reason: ${{ steps.diff.outputs.reason }}
     steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          # Pushes to main need git history and tags for before..sha diff and
+          # the unreleased-package guard; PRs only need the checked-out tree.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 1 || 0 }}
+
       - id: diff
         env:
+          EVENT_NAME: ${{ github.event_name }}
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
         run: |
-          count=$(gh api "repos/${REPO}/pulls/${PR}" --jq '.changed_files')
-          if [ "$count" -ge 3000 ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-            echo "PR changes ${count} files: running full CI."
-            exit 0
-          fi
-          code=$(gh api --paginate "repos/${REPO}/pulls/${PR}/files" --jq '.[].filename' | grep -vE '^site/|\.md$' || true)
-          if [ -n "$code" ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-            printf 'Code changes:\n%s\n' "$code"
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            count=$(gh api "repos/${REPO}/pulls/${PR}" --jq '.changed_files')
+            if [ "$count" -ge 3000 ]; then
+              {
+                echo "mode=full"
+                echo "reason=PR changes ${count} files: running full CI."
+              } >> "$GITHUB_OUTPUT"
+              echo "PR changes ${count} files: running full CI."
+              exit 0
+            fi
+            gh api --paginate "repos/${REPO}/pulls/${PR}/files" --jq '.[].filename' \
+              | python3 scripts/ci_scope.py classify --pr-files-stdin --github-output "$GITHUB_OUTPUT"
           else
-            echo "code=false" >> "$GITHUB_OUTPUT"
-            echo "Only the site and Markdown changed: only the docs tests run, and no image build."
+            python3 scripts/ci_scope.py classify \
+              --git-range "${BEFORE}..${SHA}" \
+              --check-unreleased-from "$SHA" \
+              --github-output "$GITHUB_OUTPUT"
           fi
 
   # ruff with its default rules (the code's `# noqa` comments are written for
@@ -80,7 +103,7 @@ jobs:
   lint:
     name: Python lint (ruff)
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.mode == 'full') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -106,7 +129,7 @@ jobs:
   pytest:
     name: Python tests (${{ matrix.shard }}/4)
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.mode == 'full') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -136,7 +159,7 @@ jobs:
   pytest-postgres:
     name: Python tests (Postgres)
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.mode == 'full') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
@@ -169,7 +192,7 @@ jobs:
   ui:
     name: UI build, email pictures, CLI smoke
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.mode == 'full') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -224,7 +247,8 @@ jobs:
           .github/scripts/bg.sh wait uv-sync 300
           uv run --with pytest-xdist==3.8.0 --with pytest-timeout==2.4.0 pytest -q -n auto -rs \
             --timeout 300 --timeout-method thread -o faulthandler_timeout=280 \
-            tests/test_hub_windowed.py tests/test_render.py tests/test_view_numbers.py
+            tests/test_hub_windowed.py tests/test_render.py tests/test_view_numbers.py \
+            tests/test_alpaca.py::test_example_view_renders
 
       - name: CLI smoke (run example DAG headless)
         run: uv run exuvia run examples/markets && uv run exuvia status examples/markets
@@ -234,7 +258,7 @@ jobs:
   docs:
     name: Docs tests (site and Markdown only)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.code != 'true' }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.mode == 'docs' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -248,33 +272,96 @@ jobs:
           uv run --with pytest-timeout==2.4.0 pytest -q --timeout 300 --timeout-method thread \
             -o faulthandler_timeout=280 tests/test_docs.py tests/test_doc_links.py
 
+  # Focused check for isolated example-view edits (on both PRs and main):
+  # compile the changed view(s), run the example's mapped pytest files, and
+  # run headless-Chrome rendered view checks using the cached UI build.
+  example-views:
+    name: Example view check
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.mode == 'example-view' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+
+      - name: Sync Python env (in the background)
+        run: .github/scripts/bg.sh start uv-sync uv sync --extra dev --extra charts --python 3.12
+
+      # Reuse the built UI cached by `ui` on main so headless-Chrome view
+      # render tests run without rebuilding Vite.
+      - name: Cache built UI
+        id: ui-static
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: exuvia/static
+          key: ui-static-${{ runner.os }}-${{ hashFiles('ui/package.json', 'ui/bun.lock', 'ui/bunfig.toml', 'ui/index.html', 'ui/tsconfig.json', 'ui/vite*.ts', 'ui/src/**') }}
+
+      - name: Setup Bun (only on UI cache miss)
+        if: steps.ui-static.outputs.cache-hit != 'true'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.5"
+
+      - name: Build UI for rendered view check (cache miss)
+        if: steps.ui-static.outputs.cache-hit != 'true'
+        run: .github/scripts/ui-build.sh --build-only
+
+      - name: Compile changed example views and run targeted tests
+        env:
+          VIEWS: ${{ needs.changes.outputs.views }}
+          TESTS: ${{ needs.changes.outputs.tests }}
+          EXUVIA_TEST_CHROME: google-chrome
+        run: |
+          .github/scripts/bg.sh wait uv-sync 300
+          read -ra views <<< "$VIEWS"
+          read -ra tests <<< "$TESTS"
+          if [ "${#views[@]}" -eq 0 ] || [ "${#tests[@]}" -eq 0 ]; then
+            echo "Missing example view or test targets from changes job." >&2
+            exit 1
+          fi
+          uv run python scripts/ci_scope.py compile "${views[@]}"
+          uv run --with pytest-timeout==2.4.0 pytest -q -rs \
+            --timeout 300 --timeout-method thread -o faulthandler_timeout=280 "${tests[@]}"
+
   # The check the `main` ruleset requires, by this name: it passes when every
   # shard, the Postgres job and the UI job passed, or were skipped because only
-  # the site or Markdown changed (and then the docs tests passed); it fails when
-  # any of them failed or was cancelled.
+  # docs/site or isolated example views changed (and the focused job passed);
+  # it fails when any of them failed, was cancelled, or nothing ran.
   test:
     name: Python tests + UI build
-    needs: [changes, pytest, pytest-postgres, ui, docs]
+    needs: [changes, pytest, pytest-postgres, ui, docs, example-views]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Every shard, the Postgres job, the UI job and the docs tests
+      - name: Every shard, the Postgres job, the UI job, docs or example-view tests
         env:
           PYTEST: ${{ needs.pytest.result }}
           PYTEST_PG: ${{ needs.pytest-postgres.result }}
           UI: ${{ needs.ui.result }}
           DOCS: ${{ needs.docs.result }}
+          EXAMPLE_VIEWS: ${{ needs.example-views.result }}
         run: |
-          echo "Python tests: $PYTEST, Postgres tests: $PYTEST_PG, UI build: $UI, docs tests: $DOCS"
-          for r in "$PYTEST" "$PYTEST_PG" "$UI" "$DOCS"; do
-            case "$r" in success|skipped) ;; *) exit 1 ;; esac
+          echo "Python tests: $PYTEST, Postgres tests: $PYTEST_PG, UI build: $UI, docs tests: $DOCS, example views: $EXAMPLE_VIEWS"
+          ran=0
+          for r in "$PYTEST" "$PYTEST_PG" "$UI" "$DOCS" "$EXAMPLE_VIEWS"; do
+            case "$r" in
+              success) ran=1 ;;
+              skipped) ;;
+              *) exit 1 ;;
+            esac
           done
+          if [ "$ran" -eq 0 ]; then
+            echo "No verification job succeeded." >&2
+            exit 1
+          fi
 
   container:
     name: Executor image + remote run
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.mode == 'full') }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
