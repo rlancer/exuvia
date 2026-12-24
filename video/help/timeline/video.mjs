@@ -1,10 +1,11 @@
 /**
  * The timeline: a node that posts with exuvia.post, a replay of two weeks of
  * run dates that fills the timeline, a post's view as it was for its run, a
- * run by hand whose post stays off the timeline until asked for, the filters
- * and the canvas's mark, and the agent reading it. Everything on screen is
- * real: `exuvia serve` on a copy of the markets example, and the built-in
- * agent on OpenRouter.
+ * run by hand whose post stays off the timeline until asked for, and the agent
+ * reading it. Everything on screen is real: `exuvia serve` on a copy of the
+ * markets example, and the built-in agent on exuvia's own default Claude
+ * model. Its key comes from the recording's environment (ANTHROPIC_API_KEY),
+ * never from the project's .env.
  *
  * The copy differs from the example in what a replay needs: an `as_of` run
  * parameter that rolling_vol and sector_summary read, so each date has its
@@ -26,9 +27,8 @@ const DOCS = "exuvia.run/docs/timeline";
 const APP = "http://127.0.0.1:7420/";
 const EXUVIA = (process.env.EXUVIA ?? "uvx exuvia").split(" ").filter(Boolean);
 const EXAMPLE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../examples/markets");
-const MODEL = "anthropic/claude-sonnet-5.5";
 const PROMPT = "What has this project reported lately?";
-// A fixed fortnight of run dates, before any day this is recorded on: ten weekdays, two of them Fridays.
+// A fixed fortnight of run dates, before any day this is recorded on: ten weekdays.
 const FROM = "2026-11-16";
 const TO = "2026-11-27";
 const ALERTS = ["2026-11-25", "2026-11-24", "2026-11-23", "2026-11-20"]; // the days above 45%, newest first
@@ -47,7 +47,7 @@ const EXUVIA_JSON = `{
   "stages": {
     "ingest": {"title": "Ingest", "description": "The tickers and their daily closes", "nodes": ["universe", "prices"]},
     "features": {"title": "Features", "description": "Returns and realized vol", "nodes": ["returns", "rolling_vol"]},
-    "reports": {"title": "Reports", "nodes": ["sector_summary", "vol_alerts", "weekly_note"]}
+    "reports": {"title": "Reports", "nodes": ["sector_summary", "vol_alerts"]}
   }
 }
 `;
@@ -88,24 +88,6 @@ def vol_alerts(rolling_vol, universe, sector_summary):
         )
     return high
 `;
-const WEEKLY_NOTE_PY = `"""The week in a sentence, posted to the timeline each Friday."""
-import exuvia
-
-
-@exuvia.node(params=["as_of"], schedule="35 18 * * 5")
-def weekly_note(sector_summary):
-    import pandas as pd
-
-    day = pd.Timestamp(exuvia.param("as_of"))
-    top, calm = sector_summary.iloc[0], sector_summary.iloc[-1]
-    if day.dayofweek == 4:  # a Friday
-        exuvia.post(
-            f"**Week ending {day.date()}.** {top.sector} was the most volatile sector, at {top.avg_vol:.0%} on "
-            f"average, and {calm.sector} the calmest, at {calm.avg_vol:.0%}. The numbers are in [[node:sector_summary]]."
-        )
-    return sector_summary[["sector", "avg_vol"]]
-`;
-
 export default async function film(s, { stage }) {
   const home = stage;
   const project = path.join(home, "markets");
@@ -116,20 +98,18 @@ export default async function film(s, { stage }) {
   write("exuvia.json", EXUVIA_JSON);
   write("nodes/rolling_vol.py", ROLLING_VOL_PY);
   write("nodes/vol_alerts.py", VOL_ALERTS_PY);
-  write("nodes/weekly_note.py", WEEKLY_NOTE_PY);
   // sector_summary as of the run date too: its month of returns ends there.
   const summary = read("nodes/sector_summary.sql")
     .replace(/^-- key: sector\r?$/m, "$&\n-- params: as_of")
     .replace("where date >= (select max(date) from returns) - interval 30 day", "where date <= cast($as_of as date) and date >= cast($as_of as date) - interval 30 day");
   if (!summary.includes("$as_of") || !summary.includes("-- params: as_of")) throw new Error("examples/markets/nodes/sector_summary.sql has changed: the as_of edit found nothing to replace");
   write("nodes/sector_summary.sql", summary);
-  fs.appendFileSync(path.join(project, ".env"), `OPENROUTER_API_KEY=sk-or-...\nEXUVIA_MODEL=${MODEL}\n`);
   const began = Date.now();
   execFileSync(EXUVIA[0], [...EXUVIA.slice(1), "run", "markets"], { cwd: home, stdio: "ignore" });
   // How much faster the replay is played, so that it takes about six seconds of video on any machine,
-  // which is what its line leaves it: a replayed day runs four of the seven nodes this run just ran, there
+  // which is what its line leaves it: a replayed day runs three of the six nodes this run just ran, there
   // are ten days, and with the workbench and the camera on the same machine they take twice as long.
-  const replaySeconds = ((Date.now() - began) / 1000) * (4 / 7) * 10 * 2;
+  const replaySeconds = ((Date.now() - began) / 1000) * (3 / 6) * 10 * 2;
   const speed = Math.max(3, Math.min(120, Math.ceil(replaySeconds / 6)));
   console.log(`the replay plays at ${speed}x`);
   // The workbench is started off camera: this video is about the timeline, not how it starts.
@@ -143,7 +123,7 @@ export default async function film(s, { stage }) {
     await new Promise((r) => setTimeout(r, 250));
   }
 
-  const card = await s.card({ kicker: "exuvia tutorial", title: "The timeline", url: DOCS });
+  const card = await s.card({ kicker: "Tutorial", title: "The timeline", url: DOCS, art: "graph" });
   // Where some text sits in a project file on disk, as [line, column] for the editor.
   const find = (file, text) => {
     const lines = read(file).split("\n");
@@ -154,24 +134,15 @@ export default async function film(s, { stage }) {
     throw new Error(`"${text}" is not in ${file}`);
   };
 
+  const app = await s.newPage(APP);
+  const node = (name) => app.locator(`.react-flow__node[data-id="${name}"]`);
+  await node("vol_alerts").waitFor();
+  // The side panel folded to its rail, so the inspector has room for the code; it opens again for the agent.
+  await app.getByRole("button", { name: "Collapse the side panel" }).click();
+
   await s.show(card);
   s.start();
-  const app = await s.newPage();
-  const node = (name) => app.locator(`.react-flow__node[data-id="${name}"]`);
-  await s.beat("intro", async () => {
-    for (let i = 0; ; i++) {
-      try {
-        await app.goto(APP);
-        break;
-      } catch (error) {
-        if (i > 120) throw error;
-        await new Promise((r) => setTimeout(r, 250));
-      }
-    }
-    await node("vol_alerts").waitFor();
-    // The side panel folded to its rail, so the inspector has room for the code; it opens again for the agent.
-    await app.getByRole("button", { name: "Collapse the side panel" }).click();
-  });
+  await s.beat("intro");
 
   const top = (name) => app.getByRole("tab", { name: new RegExp(`^${name}`) }).first();
   const tab = (name) => app.getByRole("tablist", { name: /code, data, runs/ }).getByRole("tab", { name: new RegExp(`^${name}`) });
@@ -203,26 +174,25 @@ export default async function film(s, { stage }) {
   // ---- a node that posts --------------------------------------------------------
   await s.show(app);
   await s.beat("node", async () => {
-    await s.click(node("vol_alerts"), { dx: 0.3, dy: 0.3 });
+    await s.click(node("vol_alerts"), { dx: 0.3, dy: 0.3, on: "watches" });
     await s.click(tab("Code"));
     await editor().waitFor();
-    await s.said("on a schedule");
-    await pointAtCode("nodes/vol_alerts.py", "schedule=", 50);
-    await s.said("above the threshold");
-    await pointAtCode("nodes/vol_alerts.py", "THRESHOLD = 0.45", 60);
-    await s.said("exuvia dot post");
+    await s.said("it posts", { lead: 0.4 });
     await pointAtCode("nodes/vol_alerts.py", "exuvia.post(", 40);
-    await s.said("names a view");
-    await pointAtCode("nodes/vol_alerts.py", 'view="vol_board"', 50);
-    await s.said("behind an if");
+    await s.said("on a quiet day", { lead: 0.4 });
     await pointAtCode("nodes/vol_alerts.py", "if len(high)", 40);
+  });
+  await s.beat("view", async () => {
+    await s.said("add a view", { lead: 0.4 });
+    await pointAtCode("nodes/vol_alerts.py", 'view="vol_board"', 50);
   });
 
   // ---- runs that post: a replay of two weeks ---------------------------------------
   const parameters = () => app.getByRole("button", { name: /^Parameters/ });
   await s.beat("replay", async () => {
-    // A little ahead of the words: the dialog and its two dates take longer than the rest of the line.
-    await s.click(parameters(), { on: "To get two weeks" });
+    await s.said("every weekday", { lead: 0.4 });
+    await pointAtCode("nodes/vol_alerts.py", "schedule=", 50);
+    await s.click(parameters(), { on: "We don't want" });
     await s.click(app.getByRole("button", { name: "Replay…" }));
     const dialog = app.getByRole("dialog");
     const dates = dialog.getByPlaceholder("Select a date");
@@ -243,34 +213,37 @@ export default async function film(s, { stage }) {
     await s.fast(speed, () => app.getByText("Replayed as_of").waitFor({ timeout: 900000 }));
     await s.wait(0.6);
     await s.press("Escape");
-    await s.hover(top("Timeline"), 1.2, { dx: 0.8, on: "the Timeline tab counts" });
+    await s.hover(top("Timeline"), 1.2, { dx: 0.8, on: "the Timeline tab" });
   });
 
   // ---- the Timeline tab ------------------------------------------------------------------
   await s.beat("timeline", async () => {
-    await s.click(top("Timeline"), { dx: 0.3 });
+    await s.click(top("Timeline"), { dx: 0.3, on: "Here it is" });
     await posts().first().waitFor();
     await app.locator("iframe").first().waitFor();
-    const alerts = await posts().filter({ hasText: "Volatility above" }).count();
-    const notes = await posts().filter({ hasText: "Week ending" }).count();
-    if (alerts !== ALERTS.length || notes !== 2) throw new Error(`the replay left ${alerts} alerts and ${notes} weekly notes, not ${ALERTS.length} and 2`);
-    await s.said("Each post names");
-    const alert = posts().filter({ hasText: ALERTS[0] }).first();
-    await s.hover(alert.getByText(/replay/).first(), 1.6, { dx: 0.6 });
-    await s.hover(alert.getByText("as of this run").first(), 1.2, { on: "Under the text" });
+    const said = await posts().count();
+    if (said !== ALERTS.length) throw new Error(`the replay left ${said} posts, not ${ALERTS.length}`);
+    await s.wait(1);
+  });
+  await s.beat("source", async () => {
+    const post = posts().first();
+    await s.hover(post.getByText("vol_alerts", { exact: true }).first(), 0.5, { on: "which node" });
+    await s.hover(post.getByText(/^run [0-9a-f]+$/).first(), 1, { on: "which run" });
+    await s.said("everyone who");
+    await s.move(500, 420);
   });
   const oldest = () => posts().filter({ hasText: `Volatility above 45% on ${OLDEST}` }).first();
   await s.beat("pinned", async () => {
-    await s.said("the others open on Show");
     await wheelTo(oldest());
-    await s.click(oldest().getByRole("button", { name: "Show", exact: true }));
+    await s.click(oldest().getByRole("button", { name: "Show", exact: true }), { on: "open its board" });
     await oldest().locator("iframe").waitFor();
-    await s.said("This is the board");
     await wheelTo(oldest(), 70);
-    await s.hover(oldest().getByText("as of this run").first(), 1.5, { dx: 3 });
-    await s.click(oldest().getByRole("button", { name: "Current version" }), { on: "Current version" });
+    await s.hover(oldest().getByText("as of this run").first(), 1.5, { dx: 0.5, on: "This is how" });
+  });
+  await s.beat("current", async () => {
+    await s.click(oldest().getByRole("button", { name: "Current version" }), { on: "the latest" });
     await app.locator("iframe").first().waitFor();
-    await s.wait(1.2);
+    await s.wait(2);
   });
 
   // ---- trying a node out ---------------------------------------------------------------------
@@ -280,8 +253,7 @@ export default async function film(s, { stage }) {
     await s.click(tab("Code"));
     await editor().waitFor();
     const [line, col] = find("nodes/vol_alerts.py", "0.45");
-    await s.said("Lower the threshold");
-    await s.selectCode([line, col], [line, col + 4], editor());
+    await s.selectCode([line, col], [line, col + 4], editor(), { on: "Lower the threshold" });
     await s.type("0.40", { cps: 10 });
     await s.press("Escape"); // the editor's completions
     await s.said("save");
@@ -294,26 +266,13 @@ export default async function film(s, { stage }) {
     const posted = app.getByText(/^Posted .*by hand/).first();
     await posted.waitFor({ timeout: 120000 });
     await s.hover(posted, 1.2, { dx: 0.3 });
-    await s.click(top("Timeline"), { dx: 0.3, on: "left off the timeline" });
+    await s.click(top("Timeline"), { dx: 0.3, on: "it stays off" });
     await posts().first().waitFor();
     if (await posts().filter({ hasText: "by hand" }).count()) throw new Error("the post of the run by hand shows on the timeline without being asked for");
-    await s.click(filters().getByText("Runs started by someone too", { exact: true }), { on: "Tick Runs started" });
+    await s.click(filters().getByText("Runs started by someone too", { exact: true }), { on: "tick this box" });
     const mine = posts().filter({ hasText: "by hand" }).first();
     await mine.waitFor();
-    await s.hover(mine.getByText(/by hand/).first(), 1.5, { dx: 0.4, on: "marked by hand" });
-  });
-
-  // ---- filters, and the canvas's mark ------------------------------------------------------------
-  await s.beat("filters", async () => {
-    await s.click(filters().getByText("weekly_note", { exact: true }));
-    await s.wait(0.9);
-    await s.click(filters().getByText("Reports", { exact: true }), { on: "or by stage" });
-    await s.click(top("Graph"), { on: "on the canvas" });
-    const mark = button("vol_alerts's posts on the timeline");
-    await s.hover(mark, 1);
-    await s.click(mark, { on: "Click it" });
-    await posts().first().waitFor();
-    await s.wait(0.8);
+    await s.hover(mine.getByText(/by hand/).first(), 1.5, { dx: 0.4 });
   });
 
   // ---- the agent ---------------------------------------------------------------------------------
@@ -325,13 +284,17 @@ export default async function film(s, { stage }) {
     await s.press("Enter");
   });
   await s.beat("answer", async () => {
-    await app.getByRole("button", { name: /^Stop/ }).waitFor({ timeout: 30000 }).catch(() => {});
-    await s.fast(3, () => app.getByRole("button", { name: /^Stop/ }).waitFor({ state: "hidden", timeout: 300000 }));
+    await s.fast(4, async () => {
+      // The agent's Stop button comes with the request and goes with the answer.
+      const stop = app.locator('button[aria-label="Stop"]');
+      await stop.waitFor({ timeout: 20000 });
+      await stop.waitFor({ state: "hidden", timeout: 300000 });
+    });
     if (!(await app.getByText("read_timeline").count())) console.warn("the agent's turn shows no read_timeline call");
-    await s.wait(1.5);
+    await s.wait(2.5);
   });
 
-  const end = await s.card({ kicker: "exuvia docs", title: "Timeline", url: DOCS });
+  const end = await s.card({ kicker: "Build and ship data apps with AI", title: "What should yours tell you?", url: "exuvia.run" });
   await s.show(end);
   await s.beat("outro");
 }

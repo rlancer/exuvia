@@ -1,38 +1,44 @@
 {
  "intro": {
-  "duration": 18.808
+  "duration": 6.609
  },
  "node": {
-  "duration": 22.23
+  "duration": 8.568
+ },
+ "view": {
+  "duration": 4.127
  },
  "replay": {
-  "duration": 15.073
+  "duration": 8.229
  },
  "replaying": {
-  "duration": 8.647
+  "duration": 5.721
  },
  "timeline": {
-  "duration": 15.804
+  "duration": 5.695
+ },
+ "source": {
+  "duration": 7.523
  },
  "pinned": {
-  "duration": 17.424
+  "duration": 10.266
+ },
+ "current": {
+  "duration": 2.926
  },
  "tryout": {
-  "duration": 6.296
+  "duration": 5.982
  },
  "hidden": {
-  "duration": 18.965
- },
- "filters": {
-  "duration": 10.527
+  "duration": 7.131
  },
  "agent": {
-  "duration": 4.911
+  "duration": 4.075
  },
  "answer": {
-  "duration": 4.493
+  "duration": 5.799
  },
  "outro": {
-  "duration": 8.516
+  "duration": 2.377
  }
 }

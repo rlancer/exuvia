@@ -1,21 +1,24 @@
 {
   "title": "The timeline",
   "docs": "timeline",
-  "voice": "The narration, one segment per beat of video.mjs, in order. `chapter` starts a YouTube chapter there; `pad` is the silence after the line before the next beat may start; a beat also waits for its actions to finish.",
+  "voice": "The narration, one segment per beat of video.mjs, in order. `chapter` starts a YouTube chapter there; `pad` is the silence after the line before the next beat may start; a beat also waits for its actions to finish. `voice_id` is George, who narrates the films too.",
+  "voice_id": "JBFqnCBsd6RMkjVDRZzb",
   "music": false,
   "tail": 2,
   "segments": [
-    {"id": "intro", "chapter": "Introduction", "pad": 0.5, "text": "Every run keeps its output, but an output is numbers. It doesn't say that a ticker crossed a threshold today. The timeline is where a node says so, in words, with a view of the data it saw. Here's how a node posts, who sees what, and how a post keeps its view."},
-    {"id": "node", "chapter": "A node that posts", "pad": 0.4, "text": "This project tracks the volatility of eight tickers. Vol alerts runs on a schedule, every weekday evening. When a ticker is above the threshold, forty-five percent, it calls exuvia dot post with a few lines of Markdown, and names a view, the volatility board. The call sits behind an if, so a calm day posts nothing."},
-    {"id": "replay", "chapter": "Runs that post", "pad": 0.3, "text": "A post belongs to the run that wrote it, and it's kept only if that run succeeds. The schedule adds one run a day. To get two weeks of them now, open Parameters and replay the run date, from the sixteenth to the twenty-seventh."},
-    {"id": "replaying", "pad": 0.4, "text": "Exuvia runs the graph once for each weekday, ten in all. As the runs post, the Timeline tab counts what you haven't seen."},
-    {"id": "timeline", "chapter": "The Timeline tab", "pad": 0.5, "text": "Timeline lists the posts, newest first. Ten days ran, and four had something to say. Each post names its node, the time, what started the run, and the date the run was for. Under the text is the view the node named."},
-    {"id": "pinned", "chapter": "A view pinned to its run", "pad": 0.5, "text": "The newest post shows its view, and the others open on Show. This is the board for the twentieth: the outputs that run read, and the view's code as it was. It stays that way, however the data and the view change later. Current version opens the board as it is today."},
-    {"id": "tryout", "chapter": "Trying a node out", "pad": 0.4, "text": "Now change the node. Lower the threshold to forty percent, save, and run it by hand."},
-    {"id": "hidden", "pad": 0.5, "text": "The Runs tab says it posted. But a run someone starts is a try-out, so its post is kept and left off the timeline. Tick Runs started by someone too, and there it is, marked by hand. Posts from schedules, cascades, live refreshes and replays always show."},
-    {"id": "filters", "chapter": "Filters and the canvas", "pad": 0.5, "text": "The list on the left filters by node or by stage. And on the canvas, a node that has posted carries a mark on its card. Click it for that node's posts."},
-    {"id": "agent", "chapter": "The agent reads it", "pad": 0.3, "text": "The agent reads the timeline too. Ask it what the project has reported lately."},
-    {"id": "answer", "pad": 0.5, "text": "It answers from what the nodes said at the time, not from today's numbers."},
-    {"id": "outro", "chapter": "Where to go next", "pad": 0.8, "text": "That's the timeline. The docs page has the rest: the limits on posts, how a view is pinned, and the timeline over HTTP."}
+    {"id": "intro", "chapter": "A node that speaks up", "pad": 0.5, "text": "Your data ran again last night. Did anything happen? You could go and check. Or it could just tell you."},
+    {"id": "node", "pad": 0.5, "text": "This node watches eight stocks. When one gets too jumpy, it posts a few lines about it. And on a quiet day, it says nothing."},
+    {"id": "view", "pad": 0.5, "text": "It can add a view, too. This one comes with the volatility board."},
+    {"id": "replay", "chapter": "Two weeks of posts", "pad": 0.4, "text": "It runs every weekday evening. We don't want to wait two weeks, so let's replay them now, from the sixteenth to the twenty-seventh."},
+    {"id": "replaying", "pad": 0.4, "text": "That's ten weekdays, so ten runs. And the Timeline tab counts what's new."},
+    {"id": "timeline", "pad": 0.6, "text": "Here it is. Out of ten days, four had something to say, with the newest on top."},
+    {"id": "source", "pad": 0.5, "text": "Each post says which node wrote it, and which run it came from. And everyone who can open the project sees the same list."},
+    {"id": "pinned", "pad": 0.7, "text": "Now, go back to the first one, and open its board. This is how it looked that day. The data has moved on, but the post still shows what the node saw."},
+    {"id": "current", "pad": 0.7, "text": "And if you want the latest, that's one click away."},
+    {"id": "tryout", "chapter": "Try it out quietly", "pad": 0.4, "text": "You can test a node without telling everyone. Lower the threshold, save, and run it by hand."},
+    {"id": "hidden", "pad": 0.7, "text": "It did post. But you started that run yourself, so it stays off the timeline, until you tick this box."},
+    {"id": "agent", "chapter": "Ask about it", "pad": 0.3, "text": "And if you'd rather not read at all, ask the agent what's been going on."},
+    {"id": "answer", "pad": 0.7, "text": "It reads the posts, so you hear what was said at the time, and not a guess from the latest numbers."},
+    {"id": "outro", "pad": 0.8, "text": "So, what should your data tell you?"}
   ]
 }
