@@ -1,0 +1,18 @@
+{
+  "title": "The notebook molts",
+  "about": "A short upright film for a feed, made to be read with the sound off: no narration, so the words on screen are here. `dur` is how long each scene is, in seconds; `lines` are its headlines, each with the second of the scene it comes up at.",
+  "size": [1080, 1350],
+  "segments": [
+    { "id": "love", "dur": 3.4, "lines": [[0, "Notebooks\nwere great."]] },
+    { "id": "flood", "dur": 3.8, "lines": [[0, "Then AI started\nwriting the code."]] },
+    { "id": "folder", "dur": 3.8, "lines": [[0, "And the data?\nIn a folder."]] },
+    { "id": "rerun", "dur": 4.6, "lines": [[0, "It all ran once.\nGood luck running\nit again."]] },
+    { "id": "molt", "dur": 4.8, "lines": [[0.3, "We outgrew them."], [2.6, "Every cell became\na plain file."]] },
+    { "id": "agent", "dur": 8.2, "lines": [[0, "Now you ask,\nand the agent\nadds a file."]] },
+    { "id": "runs", "dur": 4.4, "lines": [[0, "Same chart.\nThis one reruns."]] },
+    { "id": "lake", "dur": 6.4, "lines": [[0, "Every run lands in\nits built-in lake."], [3.3, "Parquet in your\nbucket. Plain SQL."]] },
+    { "id": "app", "dur": 5.0, "lines": [[0, "Then it ships\nas an app."]] },
+    { "id": "team", "dur": 8.4, "lines": [[0, "Your team signs in\nwith your SSO."], [2.8, "You approve who\ngets the database."], [5.6, "The audit log has\nwho did what."]] },
+    { "id": "end", "dur": 6.8, "lines": [] }
+  ]
+}
