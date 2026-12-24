@@ -35,11 +35,46 @@ without hand-wiring remote URLs or DuckDB secrets:
 | **Iceberg REST Catalog** | `-- attach: lake = iceberg_rest` | `ICEBERG_ENDPOINT`, `ICEBERG_WAREHOUSE`, optional `ICEBERG_TOKEN` and `ICEBERG_S3_*` (`ENDPOINT`, `REGION`, `KEY_ID`, `SECRET`, `URL_STYLE`, `USE_SSL`) | Any Iceberg REST catalog (Cloudflare R2 Data Catalog, Lakekeeper, Apache Polaris, Tabular, AWS Glue Iceberg REST), attached read-only. |
 
 Hub OAuth 2.0 integrations that are not paired with a SQL catalog (such as
-the bundled **Moomoo** OpenAPI plugin or custom providers from **Admin →
+the bundled **Alpaca Market Data** and **Moomoo** plugins or custom providers from **Admin →
 Integrations** / `EXUVIA_INTEGRATIONS`) also live in **Data → Connections &
 OAuth**. Connecting an account seals its token per project and exposes it as
 `os.environ["<ENV_VAR>"]` to every node and schedule in the project (see
 [Admin-configured integrations (OAuth 2.0)](deploying.md#admin-configured-integrations-oauth-20)).
+
+## Alpaca Market Data
+
+1. On a hub, choose **Admin → Integrations → Install plugin → Alpaca Market Data**.
+   [Register an Alpaca Connect application](https://docs.alpaca.markets/us/docs/registering-your-app)
+   with the displayed callback URL. Alpaca reviews applications.
+2. Enter the client ID and secret in the installer. The plugin requests the
+   `data` scope and omits trading and account-write permissions.
+3. In the project, use **Data → Connections & OAuth → Alpaca Market Data**
+   to connect. Local projects can supply an OAuth bearer token through
+   `ALPACA_ACCESS_TOKEN`. Keep tokens out of node files.
+
+```python
+import exuvia
+
+@exuvia.node
+def prices():
+    from exuvia.connectors import alpaca
+
+    return alpaca.stock_bars(["SPY", "QQQ"], start="2020-01-01", end="2024-12-31")
+```
+
+The Python helper follows all pages and returns a DataFrame ordered by symbol
+and UTC timestamp, with open, high, low, close, volume, trade count and VWAP.
+Bounds are inclusive ISO dates or RFC 3339 timestamps. Bars default to
+`timeframe="1Day"`, `feed="sip"` and `adjustment="all"` (splits, dividends and
+spin-offs). For unadjusted intraday prices, pass `timeframe="1Min"` and
+`adjustment="raw"`. Limit large intraday requests to manageable windows.
+The [Basic plan](https://docs.alpaca.markets/us/docs/market-data-faq)
+requires SIP queries to end at least 15 minutes in the past.
+
+For public US crypto bars, use
+`alpaca.crypto_bars("BTC/USD", start="2024-01-01", end="2024-12-31")`.
+The [backtest example](https://github.com/rlancer/exuvia/blob/main/examples/alpaca/README.md)
+compares a moving-average strategy with buy and hold after fees and slippage.
 
 ## Live catalog browsing and agent tools
 
