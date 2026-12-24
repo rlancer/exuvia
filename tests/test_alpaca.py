@@ -1,5 +1,12 @@
 """Alpaca Connect, historical bars and the example's next-open accounting."""
 
+import asyncio
+import json
+import re
+import shutil
+import socket
+import threading
+import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -10,9 +17,12 @@ import pytest
 import exuvia
 from examples.alpaca.nodes.backtest import backtest
 from examples.alpaca.nodes.performance_summary import performance_summary
+from exuvia import render
 from exuvia.connectors import alpaca
+from exuvia.mail import view_link
 from exuvia.view_bundle import bundle_view_sources
 from tests.test_integrations import ALICE, _make_hub
+from tests.test_render import UI, chrome  # noqa: F401 - the fixture
 
 
 def test_alpaca_project_oauth(tmp_path, monkeypatch):
@@ -188,3 +198,125 @@ def test_example_view_compiles():
     root = Path(__file__).resolve().parents[1] / "examples/alpaca/views/performance"
     bundle = bundle_view_sources("App.tsx", {p.name: p.read_text(encoding="utf-8") for p in root.glob("*.*")})
     assert bundle["ok"], bundle["error"]
+
+
+SYNTHETIC_PRICES = """
+import exuvia
+
+
+@exuvia.node(params=["symbol"], key="timestamp")
+def prices():
+    import pandas as pd
+
+    dates = pd.date_range("2024-10-01", periods=100, freq="B", tz="UTC")
+    closes = [100.0 + (i * 0.4 if i < 65 else 26.0 - (i - 65) * 0.3 + (i % 5) * 0.6) for i in range(len(dates))]
+    opens = [closes[0], *closes[:-1]]
+    return pd.DataFrame(
+        {
+            "symbol": exuvia.param("symbol"),
+            "timestamp": dates,
+            "open": opens,
+            "close": closes,
+        }
+    )
+""".lstrip()
+
+
+@pytest.mark.skipif(not UI.exists(), reason="the UI is not built (python scripts/dev.py ui-build)")
+def test_example_view_renders(chrome, tmp_path, monkeypatch):  # noqa: F811
+    """Render examples/alpaca/views/performance in headless Chrome with synthetic bars."""
+    import uvicorn
+
+    from exuvia.server import create_app
+
+    for name in ("EXUVIA_AUTH", "EXUVIA_BROWSER_AUTH", "EXUVIA_DB", "EXUVIA_API_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+
+    example = Path(__file__).resolve().parents[1] / "examples" / "alpaca"
+    root = tmp_path / "alpaca"
+    shutil.copytree(example, root, ignore=shutil.ignore_patterns(".exuvia", "dist"))
+    (root / "nodes" / "prices.py").write_text(SYNTHETIC_PRICES, encoding="utf-8")
+
+    app = create_app(root)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    base = f"http://127.0.0.1:{port}"
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 30
+        while not server.started and time.monotonic() < deadline:
+            time.sleep(0.05)
+        ws = app.state.ws
+        done = asyncio.run_coroutine_threadsafe(
+            ws.run(["performance_summary"], force={"prices", "backtest", "performance_summary"}),
+            ws.bus._loop,
+        ).result(150)
+        assert done["performance_summary"]["status"] == "success", done
+
+        url = view_link(f"{base}/", "performance", {})
+        assert url is not None
+        probe = """(() => {
+            const alert = document.querySelector('[role="alert"]');
+            if (alert) return JSON.stringify({ error: alert.textContent });
+            const h1 = document.querySelector('h1')?.textContent ?? null;
+            const svg = document.querySelector('.chart svg');
+            if (!h1 || !svg) return null;
+            const paths = svg.querySelectorAll('path').length;
+            const texts = Array.from(svg.querySelectorAll('text')).map(t => t.textContent?.trim() || '').filter(Boolean);
+            if (!paths || !texts.length) return null;
+            const rows = Array.from(document.querySelectorAll('tbody tr th')).map(th => th.textContent?.trim() || '');
+            return JSON.stringify({ h1, rows, paths, texts });
+        })()"""
+        with render._Browser(chrome) as b:
+            page = render._Page(b, 1000, 720, 1)
+            try:
+                page.main = page.cmd("Page.navigate", {"url": url})["frameId"]
+                state = None
+                deadline = time.monotonic() + render.PAGE_TIMEOUT
+                while state is None and time.monotonic() < deadline:
+                    b.pump(0.2)
+                    found = [t for t in page.frame_eval(probe) if isinstance(t, str)]
+                    state = json.loads(found[0]) if found else None
+                assert state is not None, "the alpaca performance view did not render its chart"
+                assert "error" not in state, state
+                assert state["h1"] == "SPY / 50-day trend"
+                assert set(state["rows"]) == {"Trend", "Buy and hold"}
+                assert state["paths"] >= 2
+                assert any(re.search(r"\b202[45]\b", label) for label in state["texts"]), state["texts"]
+
+                # Switch metric to Drawdown and confirm the view updates without errors.
+                page.frame_eval(
+                    """(() => {
+                        const btn = Array.from(document.querySelectorAll('button')).find(b => b.textContent === 'Drawdown');
+                        if (btn) btn.click();
+                        return !!btn;
+                    })()"""
+                )
+                switched = None
+                deadline = time.monotonic() + 10
+                while switched is None and time.monotonic() < deadline:
+                    b.pump(0.2)
+                    found = [
+                        t
+                        for t in page.frame_eval(
+                            """(() => {
+                                const alert = document.querySelector('[role="alert"]');
+                                if (alert) return JSON.stringify({ error: alert.textContent });
+                                const btn = Array.from(document.querySelectorAll('button')).find(b => b.textContent === 'Drawdown');
+                                const svg = document.querySelector('.chart svg path');
+                                if (btn?.getAttribute('aria-pressed') === 'true' && svg) return JSON.stringify({ ok: true });
+                                return null;
+                            })()"""
+                        )
+                        if isinstance(t, str)
+                    ]
+                    switched = json.loads(found[0]) if found else None
+                assert switched == {"ok": True}, switched
+            finally:
+                page.close()
+    finally:
+        server.should_exit = True
+        thread.join(10)
