@@ -66,10 +66,10 @@ export const VIDEOS = {
     docs: "data-sources",
   },
   "exploring-data": {
-    id: "GVyz1egg0uM",
-    title: "Exploring a node's data",
-    length: "3:58",
-    summary: "A node's data: quick insights, sorting and filtering, the chart, SQL, a filter in plain words and downloads.",
+    id: "oiSNayy-t-E",
+    title: "Exploring your data",
+    length: "1:50",
+    summary: "Six thousand rides in one table, and what's in them: sort and filter the columns, pick rows on the chart, write a query, or just say what you want.",
     docs: "canvas",
   },
   views: {
@@ -196,7 +196,7 @@ export function videoList(): [VideoName, Video][] {
 export const POSTERS: Partial<Record<VideoName, { title: string; shot: string; crop: Crop }>> = {
   "getting-started": { title: "Getting started", shot: "tutorial-app.png", crop: [40, 10, 700, 525] },
   "own-agent": { title: "Build with your own agent", shot: "connect.png", crop: [410, 258, 512, 384] },
-  "exploring-data": { title: "Exploring a node’s data", shot: "show-data.png", crop: [706, 150, 452, 339] },
+  "exploring-data": { title: "Exploring your data", shot: "rides-data.png", crop: [12, 96, 560, 420] },
   views: { title: "Building a view", shot: "view-app.png", crop: [96, 14, 560, 420] },
   "project-docs": { title: "Project documents", shot: "docs-tab.png", crop: [240, 100, 640, 480] },
   timeline: { title: "The timeline", shot: "show-timeline.png", crop: [270, 176, 560, 420] },

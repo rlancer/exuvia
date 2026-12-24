@@ -1,4 +1,4 @@
-"""Taxi rides over one month: made up, from a fixed seed, so every take has the same rows."""
+"""A month of taxi rides, made up."""
 import exuvia
 
 
@@ -17,7 +17,7 @@ def rides():
     import numpy as np
     import pandas as pd
 
-    rng = np.random.default_rng(7)
+    rng = np.random.default_rng(7)  # the same rides on every run
     n = 6000
     zones = np.array(["Downtown", "Airport", "Harbor", "Old Town", "University", "Riverside"])
     zone = rng.choice(zones, n, p=[0.32, 0.12, 0.14, 0.18, 0.12, 0.12])

@@ -1,53 +1,47 @@
 {
  "intro": {
-  "duration": 14.524
- },
- "project": {
-  "duration": 11.18
+  "duration": 6.609
  },
  "run": {
-  "duration": 5.956
+  "duration": 7.654
  },
  "shape": {
-  "duration": 13.845
+  "duration": 5.486
  },
  "full": {
-  "duration": 6.426
+  "duration": 2.926
  },
  "insights": {
-  "duration": 12.8
+  "duration": 8.202
  },
  "sort": {
-  "duration": 8.176
+  "duration": 8.438
  },
- "colfilter": {
-  "duration": 6.949
+ "funnel": {
+  "duration": 6.713
  },
- "token": {
-  "duration": 5.878
- },
- "sqlfilter": {
-  "duration": 9.979
+ "sql": {
+  "duration": 6.139
  },
  "chart": {
-  "duration": 10.893
+  "duration": 8.072
  },
  "download": {
-  "duration": 10.789
+  "duration": 7.314
  },
- "file": {
-  "duration": 3.056
+ "query": {
+  "duration": 6.139
  },
- "sqleditor": {
-  "duration": 13.218
+ "answer": {
+  "duration": 4.885
  },
  "prompt": {
-  "duration": 10.815
+  "duration": 7.314
  },
- "promptsql": {
-  "duration": 8.281
+ "words": {
+  "duration": 4.702
  },
  "outro": {
-  "duration": 10.58
+  "duration": 4.728
  }
 }
