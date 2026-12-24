@@ -689,3 +689,89 @@ def test_stopping_a_run_stops_what_it_started_on_the_desktop(served, tmp_path, h
         raise AssertionError("the child is still running")
     finally:
         runner.close()
+
+
+# -- attached files (exuvia.attach_file) ----------------------------------------
+def test_a_file_attached_on_a_desktop_reaches_the_hub(served, tmp_path, monkeypatch):
+    url, ws = served
+    write(
+        ws.project.root,
+        "report.py",
+        'import exuvia\n\n'
+        '@exuvia.node(runs_on="desk")\n'
+        'def report():\n'
+        '    return {"file": exuvia.attach_file(b"the report", filename="report.pdf").id}\n',
+    )
+    ws.reload()
+    runner = DesktopRunner(
+        url, ["desk"], name="desk", folder=tmp_path / "runner", token=TOKEN,
+        interactive=True, confirm=lambda _: True, log=lambda _: None,
+    )
+    try:
+        with _api(url) as api:
+            assert api.post("/api/nodes/report/run", json={}).json()["ok"]
+            assert runner.run_once(wait=15)["ok"]
+            last = _latest(ws, "report")
+            kept, = ws.store.source_files_for_run(last["id"])
+            assert last["status"] == "success" and kept["filename"] == "report.pdf"
+            assert api.get("/api/nodes/report/data").json()["value"] == {"file": kept["id"]}
+            assert (ws.project.root / kept["rel_path"]).read_bytes() == b"the report"
+
+            # A hub from before it could take one: the run fails, and says why.
+            real = runner._call
+
+            def older(method, path, **kw):
+                return real(method, path.replace("/files/", "/nope/"), **kw)
+
+            monkeypatch.setattr(runner, "_call", older)
+            assert api.post("/api/nodes/report/run", json={"force": True}).json()["ok"]
+            assert not runner.run_once(wait=15)["ok"]
+            failed = _latest(ws, "report")
+            assert failed["status"] == "failed" and "did not keep the attached file report.pdf" in failed["error"]
+            assert "older than this runner" in failed["error"]
+    finally:
+        runner.close()
+
+
+def test_the_broker_keeps_only_attached_files_that_match(tmp_path):
+    broker = Broker()
+    req = ExecRequest(run_id="r1", node="n", kind="python", path="nodes/n.py", root=tmp_path, out_dir=tmp_path / "out")
+    got: dict = {}
+    t = threading.Thread(target=lambda: got.update(res=broker.execute("p", "desk", req, {"nodes/n.py": "x"}, lambda _: None)))
+    t.start()
+    me, other = (broker.heard(who, uid, "laptop", ["desk"]) for who, uid in (("ada", "u1"), ("bob", "u2")))
+    deadline, job = time.monotonic() + 5, None
+    while job is None and time.monotonic() < deadline:
+        job = broker.try_claim(me, lambda p: True)
+    token = job["token"]
+    digest = hashlib.sha256(b"the report").hexdigest()
+    name = digest[:16] + ".pdf"
+    said = {"id": "exf_" + "0" * 16, "local_name": name, "sha256": digest, "filename": "r.pdf",
+            "media_type": "application/pdf", "size": 10, "source_key": None}
+
+    def finish(**change):
+        broker.finish("r1", token, me.key, {"ok": True, "kind": "none", "source_files": [said | change]})
+
+    def send(name, data, key=me.key):
+        (tmp_path / "upload").write_bytes(data)
+        broker.attached("r1", token, key, name, tmp_path / "upload")
+
+    for status, call in (
+        (400, lambda: send("../../x.pdf", b"the report")),
+        (403, lambda: send(name, b"the report", other.key)),
+        (422, lambda: send(name, b"something else")),
+        (400, finish),  # it was never sent
+    ):
+        with pytest.raises(RunnerError) as e:
+            call()
+        assert e.value.status == status
+    assert not list((tmp_path / "out").rglob("*.pdf"))
+    send(name, b"the report")
+    for change in ({"local_name": "../x"}, {"sha256": "0" * 64}, {"id": 1}, {"sha256": digest[:16] + "0" * 48}):
+        with pytest.raises(RunnerError) as e:
+            finish(**change)
+        assert e.value.status == 400
+    finish()
+    t.join(5)
+    assert got["res"].ok and got["res"].source_files == [said]
+    assert (tmp_path / "out" / "files" / name).read_bytes() == b"the report"

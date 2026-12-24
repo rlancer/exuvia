@@ -14,6 +14,7 @@ machine behind NAT or a corporate firewall works:
 
     POST /api/runners/claim               long-poll for a run (labels, name)
     POST /api/runners/jobs/{id}/log       log text, and a heartbeat; says when the run was cancelled
+    PUT  /api/runners/jobs/{id}/files/{name}  a file the node attached (exuvia.attach_file), re-verified too
     PUT  /api/runners/jobs/{id}/output    the output file, re-verified here by its hash
     POST /api/runners/jobs/{id}/result    how the run ended
     GET  /api/runners                     runners online or not, and runs waiting for one
@@ -57,6 +58,7 @@ from typing import Any, Callable
 
 from .executor import ExecRequest, ExecResult
 from .run_progress import ProgressFn
+from .source_files import STORED_NAME, SourceFileError, sent_file
 
 LogFn = Callable[[str], None]
 EXT = {"table": "parquet", "json": "json", "multi": "zip"}
@@ -218,6 +220,7 @@ class Job:
     claimed_at: float = 0.0
     seen: float = 0.0  # its runner's last heartbeat
     output: tuple[str, str, str] | None = None  # (kind, artifact_id, path)
+    files: dict[str, str] = field(default_factory=dict)  # attached files it sent: stored name to sha256
     result: ExecResult | None = None
     done: threading.Event = field(default_factory=threading.Event)
     # Only a runner of this person (their hub id) may take it: an input is private to them.
@@ -463,6 +466,28 @@ class Broker:
             self._held(job_id, token, runner_key)
             job.output = (kind, artifact_id, str(final))
 
+    def files_dir(self, job_id: str, token: str, runner_key: str, name: str) -> Path:
+        """Validate the claim and return where the upload of an attached file is staged."""
+        if not STORED_NAME.fullmatch(name):
+            raise RunnerError(400, "not an attached file's name")
+        with self._lock:
+            job = self._held(job_id, token, runner_key)
+            job.seen = time.time()  # sending it is a sign of life: the log is done by now
+        folder = job.out_dir / "files"
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
+
+    def attached(self, job_id: str, token: str, runner_key: str, name: str, src: Path) -> None:
+        """Keep a file the node attached, sent to ``src``, once its bytes hash to its name."""
+        folder = self.files_dir(job_id, token, runner_key, name)
+        with open(src, "rb") as f:
+            digest = hashlib.file_digest(f, "sha256").hexdigest()
+        if digest[:16] != name[:16]:
+            raise RunnerError(422, "the attached file's bytes don't match its name: it was not kept")
+        _replace_file(src, folder / name)
+        with self._lock:
+            self._held(job_id, token, runner_key).files[name] = digest
+
     def finish(self, job_id: str, token: str, runner_key: str, result: dict[str, Any]) -> None:
         """How the run ended, from its runner."""
         with self._lock:
@@ -478,6 +503,15 @@ class Broker:
                 emails=result.get("emails") if isinstance(result.get("emails"), list) else None,
                 state=result.get("state") if isinstance(result.get("state"), dict) else None,
             )
+            if res.ok and isinstance(result.get("source_files"), list):
+                res.source_files = result["source_files"]
+                for sf in result["source_files"]:
+                    try:
+                        name, digest = sent_file(sf)
+                    except SourceFileError as e:
+                        raise RunnerError(400, str(e)) from None
+                    if job.files.get(name) != digest:
+                        raise RunnerError(400, "send the attached files (PUT .../files) before saying the run succeeded")
             if res.ok and res.kind not in (None, "none"):
                 if job.output is None or job.output[:2] != (res.kind, res.artifact_id):
                     raise RunnerError(400, "send the output (PUT .../output) before saying the run succeeded")

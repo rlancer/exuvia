@@ -816,11 +816,9 @@ class RemoteExecutor:
         """Fetch a file the node attached (exuvia.attach_file) to where a run
         here leaves it, for Workspace._commit_source_files. One that can't be
         had fails the run: its output may name it."""
-        from .source_files import MAX_SOURCE_FILE_BYTES, STORED_NAME
+        from .source_files import MAX_SOURCE_FILE_BYTES, sent_file
 
-        name, digest = str(sf.get("local_name")), str(sf.get("sha256"))
-        if not STORED_NAME.fullmatch(name) or not digest.startswith(name[:16]):
-            raise RuntimeError("the executor's answer does not describe an attached file")
+        name, digest = sent_file(sf)
         folder = req.out_dir / "files"
         folder.mkdir(parents=True, exist_ok=True)
         if (folder / name).is_file():  # named by its content

@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 from . import auth
 from .pushing import max_bytes
 from .runners import Broker, RunnerError
+from .source_files import MAX_SOURCE_FILE_BYTES
 
 
 class RunnerClaim(BaseModel):
@@ -106,13 +107,43 @@ def _runner_routes(
             raise fail(e) from None
         return {"ok": True}
 
+    async def save(request: Request, fd: int, limit: int, what: str, setting: str = "") -> int:
+        """Write the request's body to ``fd``, up to ``limit`` bytes; its size."""
+        size = 0
+        with os.fdopen(fd, "wb") as f:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > limit:
+                    raise HTTPException(413, f"{what} is bigger than {limit // (1024 * 1024)} MB{setting and f' ({setting})'}")
+                f.write(chunk)
+        return size
+
+    @app.put("/api/runners/jobs/{job_id}/files/{name}")
+    async def runner_file(job_id: str, name: str, request: Request, token: str = Query(...)) -> dict[str, Any]:
+        """A file the node attached (exuvia.attach_file) as the body, by its
+        stored name; kept only if its bytes hash to that name."""
+        runner = runner_key() + name_of(request)
+        try:
+            folder = await asyncio.to_thread(broker.files_dir, job_id, token, runner, name)
+        except RunnerError as e:
+            raise fail(e) from None
+        fd, tmp = tempfile.mkstemp(dir=folder, prefix="runner-", suffix=".part")
+        try:
+            size = await save(request, fd, MAX_SOURCE_FILE_BYTES, "the attached file")
+            await asyncio.to_thread(broker.attached, job_id, token, runner, name, Path(tmp))
+        except RunnerError as e:
+            raise fail(e) from None
+        finally:
+            with suppress(FileNotFoundError):
+                os.unlink(tmp)
+        return {"ok": True, "bytes": size}
+
     @app.put("/api/runners/jobs/{job_id}/output")
     async def runner_output(
         job_id: str, request: Request, token: str = Query(...), kind: str = Query(...), artifact_id: str = Query(...)
     ) -> dict[str, Any]:
         """The run's output file as the body; kept only if its bytes hash to ``artifact_id``."""
         runner = runner_key() + name_of(request)
-        limit = max_bytes()
         try:
             out_dir = await asyncio.to_thread(broker.output_dir, job_id, token, runner, kind, artifact_id)
             try:
@@ -122,14 +153,8 @@ def _runner_routes(
                 fd, tmp = tempfile.mkstemp(dir=out_dir, prefix="runner-", suffix=".part")
         except RunnerError as e:
             raise fail(e) from None
-        size = 0
         try:
-            with os.fdopen(fd, "wb") as f:
-                async for chunk in request.stream():
-                    size += len(chunk)
-                    if size > limit:
-                        raise HTTPException(413, f"the output is bigger than {limit // (1024 * 1024)} MB (EXUVIA_PUSH_MAX_MB)")
-                    f.write(chunk)
+            size = await save(request, fd, max_bytes(), "the output", "EXUVIA_PUSH_MAX_MB")
             await asyncio.to_thread(
                 broker.output, job_id, token, runner, kind, artifact_id, Path(tmp),
                 fmt=request.headers.get("x-exuvia-format"),
