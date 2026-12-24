@@ -115,10 +115,10 @@ export const VIDEOS = {
     docs: "deploy-free",
   },
   "deploy-hub": {
-    id: "9y6nRc0ClGk",
+    id: "eZQIxda3syY",
     title: "Deploy an exuvia hub with Docker Compose",
-    length: "3:08",
-    summary: "A hub from the Compose file: start it, open it and sign in.",
+    length: "1:51",
+    summary: "exuvia for your whole team, from one Compose file: start it with Docker, make a project, then have people sign in as themselves.",
     docs: "deploying",
   },
   team: {
@@ -203,7 +203,7 @@ export const POSTERS: Partial<Record<VideoName, { title: string; shot: string; c
   schedules: { title: "Schedules and backfills", shot: "show-canvas.png", crop: [796, 92, 330, 247] },
   history: { title: "History and versions", shot: "show-history.png", crop: [706, 84, 452, 339] },
   "deploy-free": { title: "Deploy free", shot: "deploy-free-app.png", crop: [790, 6, 490, 367] },
-  "deploy-hub": { title: "Deploy a hub", shot: "admin-keys.png", crop: [0, 0, 640, 480] },
+  "deploy-hub": { title: "Deploy a hub", shot: "hub-signed-in.png", crop: [505, 60, 600, 450] },
   team: { title: "Share it with your team", shot: "share.png", crop: [440, 68, 560, 420] },
   fork: { title: "Make a copy", shot: "hub.png", crop: [470, 60, 640, 480] },
   "data-api": { title: "Read your data from your own apps", shot: "data-keys.png", crop: [398, 236, 480, 360] },
