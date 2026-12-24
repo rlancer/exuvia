@@ -494,7 +494,7 @@ const PAGE_VIDEOS: Record<string, PageVideo[]> = {
     { video: "schedules", caption: "A schedule, a partitioned node, run parameters and replaying a range of dates." },
   ],
   "execution-model": [
-    { video: "history", caption: "Every save kept, a version named with a tag, going back, and the history mirrored into git." },
+    { video: "history", caption: "Every save is kept, a tag names a version you can go back to, and one command brings it all into git." },
   ],
   "deploy-free": [
     { video: "deploy-free", caption: "The earthquake app from Getting started, put online with one command and refreshed every morning." },

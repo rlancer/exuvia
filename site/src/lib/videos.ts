@@ -101,10 +101,10 @@ export const VIDEOS = {
     docs: "run-parameters",
   },
   history: {
-    id: "oepsSAfsnRM",
+    id: "jVJt6Oq3owo",
     title: "History and versions",
-    length: "2:08",
-    summary: "Every save kept, a version named with a tag, going back, and the history mirrored into git.",
+    length: "1:31",
+    summary: "Change anything, and come back: every save is kept, a tag names a version of the whole project, and one command brings the history into git.",
     docs: "execution-model",
   },
   "deploy-free": {
@@ -201,7 +201,7 @@ export const POSTERS: Partial<Record<VideoName, { title: string; shot: string; c
   "project-docs": { title: "Project documents", shot: "project-docs-readme.png", crop: [0, 0, 960, 720] },
   timeline: { title: "The timeline", shot: "timeline-posts.png", crop: [296, 85, 840, 630] },
   schedules: { title: "Schedules and backfills", shot: "show-canvas.png", crop: [796, 92, 330, 247] },
-  history: { title: "History and versions", shot: "show-history.png", crop: [706, 84, 452, 339] },
+  history: { title: "History and versions", shot: "history-diff.png", crop: [0, 0, 940, 705] },
   "deploy-free": { title: "Deploy free", shot: "deploy-free-app.png", crop: [790, 6, 490, 367] },
   "deploy-hub": { title: "Deploy a hub", shot: "hub-signed-in.png", crop: [505, 60, 600, 450] },
   team: { title: "Share it with your team", shot: "share.png", crop: [440, 68, 560, 420] },
