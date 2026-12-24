@@ -1,53 +1,50 @@
 {
  "intro": {
-  "duration": 13.009
+  "duration": 8.124
  },
  "download": {
-  "duration": 16.3
- },
- "look": {
-  "duration": 8.986
+  "duration": 5.695
  },
  "token": {
-  "duration": 14.785
+  "duration": 7.419
  },
  "up": {
-  "duration": 9.848
- },
- "health": {
-  "duration": 3.918
+  "duration": 6.504
  },
  "open": {
-  "duration": 6.818
+  "duration": 5.93
  },
  "home": {
-  "duration": 6.792
+  "duration": 4.78
  },
  "workbench": {
-  "duration": 6.922
+  "duration": 5.251
  },
  "why": {
-  "duration": 15.491
+  "duration": 5.904
  },
  "dex": {
-  "duration": 7.34
+  "duration": 9.979
  },
  "override": {
-  "duration": 12.278
+  "duration": 5.878
  },
  "up2": {
-  "duration": 4.467
+  "duration": 3.291
  },
  "signin": {
-  "duration": 5.59
+  "duration": 3.918
  },
  "signedin": {
-  "duration": 9.691
+  "duration": 7.027
  },
  "admin": {
-  "duration": 13.166
+  "duration": 6.217
+ },
+ "tls": {
+  "duration": 8.829
  },
  "outro": {
-  "duration": 15.151
+  "duration": 3.213
  }
 }

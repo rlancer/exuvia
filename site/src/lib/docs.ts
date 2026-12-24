@@ -500,10 +500,10 @@ const PAGE_VIDEOS: Record<string, PageVideo[]> = {
     { video: "deploy-free", caption: "The earthquake app from Getting started, put online with one command and refreshed every morning." },
   ],
   deploying: [
-    { video: "deploy-hub", caption: "A hub from the Compose file: start it, open it and sign in." },
+    { video: "deploy-hub", caption: "A hub from one Compose file: start it with Docker, make a project, then have people sign in as themselves." },
   ],
   hub: [
-    { video: "deploy-hub", caption: "Deploy a hub with Docker Compose." },
+    { video: "deploy-hub", caption: "Start a hub with Docker Compose." },
     { video: "team", caption: "Share projects, groups and the admin pages." },
     { video: "fork", caption: "Make a copy of a project, and export or import across hubs." },
     { video: "data-api", caption: "Read its data from your own apps." },
