@@ -229,10 +229,12 @@ def check_against(
     con: Any, new: str, paths: list[str], gone: str, key: list[str], partition_by: str, *, merge: bool = False
 ) -> None:
     """Raise KeyViolation when a row of table ``new`` (one run's rows, which
-    hold the key among themselves) has the key of a stored row that stays:
-    one in the files ``paths`` whose partition isn't in table ``gone`` (the
-    partitions the run replaces). Only a key without the partition column
-    can repeat across partitions, so only such a key needs this."""
+    hold the key among themselves) whose partition is in table ``gone`` (the
+    partitions the run replaces) has the key of a stored row that stays:
+    one in the files ``paths`` whose partition isn't in ``gone``. Unchanged
+    partitions in ``new`` aren't in ``gone`` and aren't written, so they aren't
+    checked against themselves in ``paths``. Only a key without the partition
+    column can repeat across partitions, so only such a key needs this."""
     if not paths:
         return
     files = "[" + ", ".join(_lit(p) for p in paths) + "]"
@@ -241,7 +243,9 @@ def check_against(
     rows = con.execute(
         f"select {', '.join('n.' + _ident(k) for k in key)}, cast(n.{part} as varchar), "
         f"list(distinct cast(o.{part} as varchar) order by cast(o.{part} as varchar)) "
-        f"from {new} n join (select {cols_sql}, {part} from read_parquet({files}, union_by_name = true) "
+        f"from (select {cols_sql}, {part} from {new} "
+        f"where cast({part} as varchar) in (select v from {gone})) n "
+        f"join (select {cols_sql}, {part} from read_parquet({files}, union_by_name = true) "
         f"where cast({part} as varchar) not in (select v from {gone})) o using ({cols_sql}) "
         f"group by all order by all limit 3"
     ).fetchall()

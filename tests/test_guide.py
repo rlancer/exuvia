@@ -57,6 +57,12 @@ def test_the_topics_together_say_what_the_whole_guide_says():
     assert missing == []
 
 
+def test_node_chart_guidance_forbids_fixed_theme_colours():
+    for text in (SYSTEM, compact_system(), topic_text("nodes", TOOLS)):
+        assert "leave out `background`" in text
+        assert "light and dark mode" in text
+
+
 def test_guide_answers_whole_by_topic_and_by_tool(tmp_path):
     agent = Agent(Workspace(tmp_path))
     ok, whole = agent.guide({})
