@@ -86,6 +86,10 @@ def _no_warm_workers(self, cwd, size):
 
 pool.WarmPool.__init__ = _no_warm_workers
 
+from tests import inproc_runner as _inproc_runner  # noqa: E402 - strip ambient EXUVIA_* before importing exuvia
+
+_inproc_runner.install()
+
 
 STACKS = "EXUVIA_TEST_RUNNER_STACKS"  # kept by _strip_ambient_env, so xdist's workers use the same folder
 STUCK_S = 60  # shown even when the test passed
@@ -93,9 +97,21 @@ _own_stacks: list[str] = []  # the folder, in the process that made it
 
 
 def pytest_configure(config):
+    config.addinivalue_line("markers", "subprocess_runner: run nodes in real subprocesses instead of in-process")
     if not os.environ.get(STACKS):
         _own_stacks.append(tempfile.mkdtemp(prefix="exuvia-stacks-"))
         os.environ[STACKS] = _own_stacks[0]
+
+
+def pytest_runtest_setup(item):
+    _inproc_runner.set_current_test(
+        Path(str(item.path)).name,
+        force_subprocess=item.get_closest_marker("subprocess_runner") is not None,
+    )
+
+
+def pytest_runtest_teardown(item):
+    _inproc_runner.set_current_test("", force_subprocess=False)
 
 
 def pytest_unconfigure(config):
