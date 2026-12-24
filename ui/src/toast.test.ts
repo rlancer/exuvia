@@ -12,9 +12,10 @@ describe("error feedback on admin pages and plugin installs (#800)", () => {
     expect(read("./Hub.tsx")).not.toContain("<Toasts />");
   });
 
-  it("renders a persistent inline alert banner in InstallPluginDialog when loading a manifest fails", () => {
-    const src = read("./Integrations.tsx");
+  // What stays on the page is driven in tests/test_integrations_page.py and tests/test_workbench_page.py.
+  it("tells no failure of the integrations page in a toast alone", () => {
+    const src = read("./Integrations.tsx") + read("./IntegrationSetup.tsx");
     expect(src).toContain('role="alert" status="error"');
-    expect(src).toContain('showError("Could not load plugin manifest", e)');
+    expect(src).not.toMatch(/\b(failed|notifyError)\b/);
   });
 });

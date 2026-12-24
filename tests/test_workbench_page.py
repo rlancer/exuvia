@@ -442,19 +442,23 @@ def test_a_plugin_that_does_not_load_says_why_by_its_field(chrome, manifests, mo
     with Browser(chrome) as b:
         page = render._Page(b, 1280, 800, 1)
         page.cmd("Page.navigate", {"url": f"{hub}admin?section=integrations"})
-        press(page, "Install plugin")
+        press(page, "Load")
         wait_for(page, f"!!{field('Manifest URL')}")
 
         write(page, "Manifest URL", f"{host}/gone.json")
-        press(page, "Load URL")
+        press(page, "Load manifest")
         wait_for(page, f"{said('Manifest URL')}.includes('Manifest URL returned HTTP 404.')")
         write(page, "Manifest URL", f"{host}/plugin.json")  # another URL: it was not about this one
         wait_for(page, f"!{said('Manifest URL')}.includes('404')")
 
+        press(page, "Paste JSON")
+        wait_for(page, f"!!{field('Manifest JSON')}")
         write(page, "Manifest JSON", "[1]")
-        press(page, "Load JSON")
+        press(page, "Load manifest")
         wait_for(page, f"{said('Manifest JSON')}.includes('must be a JSON object')")
 
-        press(page, "Load URL")
+        press(page, "From a URL")
+        wait_for(page, f"!!{field('Manifest URL')}")
+        press(page, "Load manifest")
         wait_for(page, f"!!{button('Back')}")  # its configuration
         page.close()

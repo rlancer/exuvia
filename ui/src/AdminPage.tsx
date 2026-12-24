@@ -125,7 +125,7 @@ const SECTIONS: Record<AdminSection, { title: string; about: string; icon: React
   },
   integrations: {
     title: "Integrations",
-    about: "External OAuth 2.0 providers that project editors connect under Data → Connections & OAuth to store tokens for their nodes.",
+    about: "Outside services, such as Google BigQuery, that project editors sign in to with their own accounts so their nodes can read from them.",
     icon: <IconPlug />,
   },
   variables: {

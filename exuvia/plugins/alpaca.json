@@ -2,7 +2,7 @@
   "schema_version": 1,
   "id": "alpaca",
   "name": "Alpaca Market Data",
-  "description": "Historical US stock and ETF bars for research and backtesting. Requests data access without trading or account writes.",
+  "description": "Historical US stock and ETF bars for research and backtesting. No trading.",
   "mode": "oauth",
   "env_var": "ALPACA_ACCESS_TOKEN",
   "config": {
@@ -11,7 +11,7 @@
     "scopes": "data",
     "pkce": false,
     "token_auth_method": "post",
-    "setup_notes": "Register an Alpaca Connect app at https://app.alpaca.markets with the callback URL shown here. Enter its Client ID and Client Secret, then connect the project. Request only the data scope. Alpaca reviews applications. Use completed sessions for delayed SIP data.",
+    "setup_notes": "Register an Alpaca Connect app at https://app.alpaca.markets with the callback URL shown here and only the data scope. Alpaca reviews applications before they work. Use completed sessions for delayed SIP data.",
     "spec": "In a Python node, from exuvia.connectors import alpaca, then return alpaca.stock_bars(['SPY', 'QQQ'], start='2020-01-01', end='2024-12-31', timeframe='1Day', feed='sip', adjustment='all'). Dates or RFC 3339 timestamps are inclusive. Paginated DataFrame columns: symbol, timestamp (UTC), open, high, low, close, volume, trade_count, vwap. Basic SIP requires end at least 15 minutes ago. Use alpaca.crypto_bars('BTC/USD', start=..., end=...) for US crypto. Never print ALPACA_ACCESS_TOKEN. https://docs.alpaca.markets/us/reference/stockbars"
   }
 }
