@@ -1498,6 +1498,7 @@ empty file, stops exuvia with an error.
 | `EXUVIA_MAX_LOG_KB` | 1024 | log kept per run attempt: the first ¾ as it streams, the last ¼ when the attempt ends, the middle dropped (`0` = no cap); exuvia's own lines are kept whole |
 | `EXUVIA_RUNNER_WAIT` | 3600 | seconds a run of a `runs_on` node waits for a runner to take it before it fails (see "Runners") |
 | `EXUVIA_RUNNER_SILENCE` | 120 | seconds without a heartbeat after which a run a runner took fails |
+| `EXUVIA_RUNNER_INPUT_MAX_KB` | 1024 | the most the JSON inputs of one run of a `runs_on` node may be together (see "Runners") |
 | `EXUVIA_BUNDLE_MAX_MB` | 50 | max project size shipped to a remote executor |
 | `EXUVIA_PUSH_MAX_MB` | 1024 | the largest upload a push node takes (see [Push nodes](push-nodes.md)) |
 | `EXUVIA_AGENT_PACKAGES` | `ask` | what the agent may do with packages: `ask` (requests wait for a person to approve them), `install`, or `off` (see "Packages") |

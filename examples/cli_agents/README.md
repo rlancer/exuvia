@@ -56,6 +56,34 @@ tab to read its answer. Run history and outputs persist under `.exuvia/`.
 Use one brief at a time. Stop the server before using the standalone demo
 on the same project.
 
+## Run the reviewers on people's desktops
+
+On a hub, each review can run on the desktop of someone signed in to Codex,
+with their own login, while the graph and its history stay on the hub. In
+[proposal.py](nodes/proposal.py) and [risks.py](nodes/risks.py), change the
+decorator:
+
+```python
+@exuvia.node(timeout=300, runs_on="reviewer")
+```
+
+Then each reviewer starts a runner with their own agent token from the
+workbench's account menu, and approves the code when it asks:
+
+```bash
+EXUVIA_API_TOKEN=... uv run exuvia runner --url https://exuvia.example.com --label reviewer
+```
+
+A runner takes one run at a time, so two runners share the two reviews and
+one does both in turn. `decision` still runs where the hub runs its nodes:
+give it `runs_on` too if Codex isn't signed in there. `demo.py` needs no
+server, so it can't hand runs to a runner: push the brief to the hub instead.
+
+Approving covers the code and not the brief. Anyone who can push a brief
+can prompt Codex on a reviewer's machine, which is why the helper keeps the
+shell tool off and the sandbox read-only. See
+[Runners](../../docs/push-nodes.md#runners-nodes-that-run-on-someones-desktop).
+
 ## Customize the roles
 
 Edit the prompts in [proposal.py](nodes/proposal.py), [risks.py](nodes/risks.py)

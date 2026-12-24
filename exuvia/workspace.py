@@ -2320,7 +2320,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                         self.source_pool, project=self.project_id,
                     )
                 elif node.runs_on:
-                    res = await asyncio.to_thread(self._on_runner, node, req, node_log)
+                    res = await asyncio.to_thread(self._on_runner, node, req, node_log, run_restricted_owner)
                 else:
                     res = await asyncio.to_thread(self.executor.execute, req, node_log)
             finally:
@@ -2755,8 +2755,12 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         if res.emails:
             await asyncio.to_thread(mail.send_run, self, run_id, res.emails, params)
 
-    def _on_runner(self, node: Node, req: ExecRequest, on_log: Callable[[str], None]) -> ExecResult:
-        """Hand a runs_on node's run to a runner (runners.py) and wait for it."""
+    def _on_runner(
+        self, node: Node, req: ExecRequest, on_log: Callable[[str], None], private_to: str | None = None
+    ) -> ExecResult:
+        """Hand a runs_on node's run to a runner (runners.py) and wait for
+        it. ``private_to``: the one person who may see the run's output, and
+        so the only one whose machine may be sent its inputs."""
         if self.runners is None:
             return ExecResult(
                 ok=False,
@@ -2764,7 +2768,9 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
                 "(exuvia serve, exuvia hub) can hand it to one",
             )
         files = runners_mod.run_files(self.project.root, node.path, node.helpers)
-        return self.runners.execute(self.project_id, node.runs_on or "", req, files, on_log)
+        return self.runners.execute(
+            self.project_id, node.runs_on or "", req, files, on_log, only_uid=private_to if req.inputs else None
+        )
 
     def cancel(self, run_id: str) -> bool:
         """Stop a run that has not finished. A queued one (waiting for its
