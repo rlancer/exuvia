@@ -248,9 +248,9 @@ jobs:
           .github/scripts/bg.sh wait uv-sync 300
           uv run --with pytest-xdist==3.8.0 --with pytest-timeout==2.4.0 pytest -q -n auto -rs \
             --timeout 300 --timeout-method thread -o faulthandler_timeout=280 \
-            tests/test_hub_windowed.py tests/test_render.py tests/test_screenshot_policy.py \
-            tests/test_view_assets.py tests/test_view_numbers.py tests/test_view_publish.py \
-            tests/test_view_run.py tests/test_workbench_page.py \
+            tests/test_hub_windowed.py tests/test_integrations_page.py tests/test_render.py \
+            tests/test_screenshot_policy.py tests/test_view_assets.py tests/test_view_numbers.py \
+            tests/test_view_publish.py tests/test_view_run.py tests/test_workbench_page.py \
             tests/test_alpaca.py::test_example_view_renders
 
       - name: CLI smoke (run example DAG headless)

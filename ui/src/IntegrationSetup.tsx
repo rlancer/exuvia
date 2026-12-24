@@ -29,12 +29,18 @@ export type PluginSource = { plugin: string } | { url: string } | { manifest: Re
 const COLUMNS = { minWidth: 220 };
 const wrong = (message: string | undefined) => (message ? { type: "error" as const, message } : undefined);
 
-/** The form's content, and `refuse`: takes the focus to the first field that is wrong, once the form shows it. */
+/** The form's content, and `refuse`: takes the focus to the first field that is wrong, once the form shows it, with why
+ * in view: that is below the field, which can be taller than what a phone shows of the dialog. */
 function useRefusal() {
   const ref = useRef<HTMLDivElement>(null);
   const [refused, setRefused] = useState(0);
   useEffect(() => {
-    if (refused) ref.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+    const field = refused ? ref.current?.querySelector<HTMLElement>('[aria-invalid="true"]') : null;
+    if (!field) return;
+    field.focus();
+    const why = document.getElementById(field.getAttribute("aria-describedby")?.split(" ").at(-1) ?? "");
+    // The field with it first: it slides in, so for a moment it is higher than where it ends.
+    for (const e of [why?.parentElement, why]) e?.scrollIntoView({ block: "nearest" });
   }, [refused]);
   return { ref, refuse: () => setRefused((n) => n + 1) };
 }
@@ -168,6 +174,7 @@ export function LoadManifestDialog({
   onLoaded: (plugin: IntegrationPlugin, source: PluginSource) => void;
   onClose: () => void;
 }) {
+  const { ref, refuse } = useRefusal();
   const [busy, setBusy] = useState(false);
   // Why the last load failed, by the field with the text it was about: it stays until that is changed or loaded again.
   const [problem, setProblem] = useState<{ field: "url" | "json"; text: string; message: string } | null>(null);
@@ -177,7 +184,10 @@ export function LoadManifestDialog({
   const load = async () => {
     const field = draft.from;
     const text = draft[field].trim();
-    const fail = (message: string) => setProblem({ field, text: draft[field], message });
+    const fail = (message: string) => {
+      setProblem({ field, text: draft[field], message });
+      refuse();
+    };
     if (busy) return;
     if (!text) return fail(field === "url" ? "Enter the address of a manifest." : "Paste a manifest.");
     setProblem(null);
@@ -216,7 +226,7 @@ export function LoadManifestDialog({
         </>
       )}
     >
-      <VStack gap={4}>
+      <VStack gap={4} ref={ref}>
         <SegmentedControl label="Load from" value={draft.from} onChange={(v) => onDraft({ ...draft, from: v as ManifestDraft["from"] })}>
           <SegmentedControlItem value="url" label="From a URL" />
           <SegmentedControlItem value="json" label="Paste JSON" />

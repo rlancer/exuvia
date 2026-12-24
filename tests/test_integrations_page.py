@@ -166,3 +166,28 @@ def test_one_the_host_manages_is_read_only(page):
     press(page, "View Warehouse")
     wait_for(page, f"{DIALOG}.includes('Managed by the host')")
     assert page.eval(f"!!{named('Copy callback URL')} && !!{named('Copy manifest')} && !{named('Edit')} && !{named('Delete')}")
+
+
+def test_why_a_load_failed_is_in_view_on_a_phone(page):
+    """The text area is taller than what a phone shows of the dialog above its keyboard: the reason is below it."""
+    page.size(390, 500)
+    wait_for(page, "innerWidth === 390")
+    press(page, "Load a manifest")
+    press(page, "Paste JSON")
+    area = "document.querySelector('dialog[open] textarea')"
+    wait_for(page, f"!!{area}")
+    page.eval(f"{area}.focus()")
+    page.cmd("Input.insertText", {"text": "[1]"})
+    press(page, "Load manifest")
+    wait_for(page, f"{DIALOG}.includes('must be a JSON object')")
+    shown = page.eval(f"""(async () => {{
+      const said = document.getElementById({area}.getAttribute('aria-describedby').split(' ').at(-1));
+      await Promise.all(said.getAnimations().map((a) => a.finished));  // it slides in
+      let pane = said.parentElement;
+      while (getComputedStyle(pane).overflowY !== 'auto') pane = pane.parentElement;
+      const [r, p] = [said, pane].map((e) => e.getBoundingClientRect());
+      return {{ text: said.innerText, scrolls: pane.scrollHeight > pane.clientHeight, above: p.top - r.top, below: r.bottom - p.bottom }};
+    }})()""")
+    assert "must be a JSON object" in shown["text"] and shown["scrolls"], shown
+    assert shown["above"] < 1 and shown["below"] < 1, shown
+    assert page.eval(f"document.activeElement === {area}")
