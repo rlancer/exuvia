@@ -37,6 +37,7 @@ import {
   type HubProject,
 } from "./api";
 import { AppAddressesPanel } from "./AdminApps";
+import { AuditPanel } from "./AdminAudit";
 import { GitBackupPanel } from "./AdminBackup";
 import { IsolationPanel } from "./AdminIsolation";
 import { ApiKeysPanel } from "./AdminKeys";
@@ -64,6 +65,7 @@ import { ago } from "./util";
 import {
   IconActivity,
   IconChevronRight,
+  IconClock,
   IconCode,
   IconDisk,
   IconDownload,
@@ -83,11 +85,12 @@ import {
 import { NarrowSection, useNarrowSection, WIDE_SECTION } from "./narrowSection";
 
 /** The admin page's sections, in the order the admin panel's nav lists them. */
-export type AdminSection = "overview" | "users" | "projects" | "storage" | "keys" | "apps" | "variables" | "resources" | "isolation" | "integrations" | "mcp" | "git" | "backup" | "server";
+export type AdminSection = "overview" | "users" | "audit" | "projects" | "storage" | "keys" | "apps" | "variables" | "resources" | "isolation" | "integrations" | "mcp" | "git" | "backup" | "server";
 
 const SECTIONS: Record<AdminSection, { title: string; about: string; icon: ReactNode }> = {
   overview: { title: "Overview", about: "This hub at a glance: its version, and what is on it.", icon: <IconSpark /> },
   users: { title: "Users", about: "Everyone who has signed in, what each may do, and who is turned away.", icon: <IconUser /> },
+  audit: { title: "Audit log", about: "Who changed who can get in, what they can reach and which secrets they use, and what was refused.", icon: <IconClock /> },
   projects: { title: "Projects", about: "Every project and group on the hub, whoever owns it. Open one here to work in it as an admin.", icon: <IconFolder /> },
   storage: {
     title: "Storage",
@@ -194,6 +197,7 @@ export default function AdminPage() {
   const sections: AdminSection[] = [
     "overview",
     ...(who?.user?.role === "admin" ? (["users"] as const) : []),
+    "audit",
     "projects",
     "storage",
     "keys",
@@ -274,6 +278,7 @@ export default function AdminPage() {
             </VStack>
             {shown === "overview" && <Overview listing={listing} people={people} onGo={go} />}
             {shown === "users" && <UsersPanel self={who?.user?.uid ?? null} />}
+            {shown === "audit" && <AuditPanel />}
             {shown === "projects" && <Projects listing={listing} people={people} self={who?.user?.uid ?? null} onChanged={load} />}
             {shown === "storage" && <HubStoragePanel listing={listing} people={people} self={who?.user?.uid ?? null} />}
             {shown === "keys" && <ApiKeysPanel people={people} self={who?.user?.uid ?? null} />}

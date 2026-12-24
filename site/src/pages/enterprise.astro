@@ -1,0 +1,361 @@
+---
+// For the people who have to say yes to a hub: IT, security, and whoever runs
+// the data platform. Each claim is one the docs make, with a link to where.
+// A tool is named under "Works with what you already run" only where the docs
+// show the way to connect it. What is missing is in docs/status.md.
+import {
+  siApachehive, siAuth0, siDatadog, siElastic, siGithub, siGitlab, siJfrog, siKeycloak, siKubernetes, siMinio,
+  siOkta, siPostgresql, siTrino, siVault,
+} from "simple-icons";
+import Explore from "../layouts/Explore.astro";
+import Compare from "../components/Compare.astro";
+import ConnectorIcon from "../components/ConnectorIcon.astro";
+import Shot from "../components/Shot.astro";
+import amazonS3 from "../assets/connectors/amazons3.svg";
+import oracle from "../assets/connectors/oracle.svg";
+import portkey from "../assets/connectors/portkey.png";
+import slack from "../assets/connectors/slack.svg";
+import audit from "../assets/shots/admin-audit.png";
+import resources from "../assets/shots/admin-resources.png";
+import share from "../assets/shots/share.png";
+import history from "../assets/shots/show-history.png";
+import type { ConnectorIcon as Icon } from "../lib/connectors";
+import { codeFigure, getHighlighter } from "../lib/highlight";
+import { ENTERPRISE } from "../lib/enterprise";
+import { url } from "../lib/paths";
+
+const h = await getHighlighter();
+const oidc = codeFigure(
+  h,
+  `EXUVIA_AUTH=oidc
+EXUVIA_PUBLIC_URL=https://data.example.com
+EXUVIA_OIDC_ISSUER=https://sso.example.com/realms/main
+EXUVIA_OIDC_CLIENT_ID=exuvia
+EXUVIA_OIDC_ALLOWED_GROUPS=data-team,finance
+EXUVIA_OIDC_ADMIN_GROUPS=platform-admins`,
+  "bash",
+);
+const policy = codeFigure(
+  h,
+  `{
+  "identity": "email",
+  "roles": {
+    "manager": {
+      "outputs": {
+        "spend": {
+          "mode": "row_filter",
+          "column": "region",
+          "entitlement": {
+            "node": "region_access",
+            "reader_column": "email",
+            "target_column": "region"
+          },
+          "deny_columns": ["salary_band"]
+        }
+      }
+    }
+  }
+}`,
+  "json",
+);
+
+const pains = [
+  ["Starting an app", "A repository, a server and a database login before the first chart.", "A project in the browser, with sign-in in place and the databases an admin has approved."],
+  ["Deploying it", "One more container to build, host, patch and watch.", "Share it. The hub already runs, and it is the one thing you patch."],
+  ["Signing people in", "Each app has its own login, or none.", "Every app is behind your identity provider."],
+  ["Database passwords", "The same login copied into six apps.", "An admin saves it once and approves each project that asks. It stays on the hub."],
+  ["Who sees which rows", "A copy of the dashboard per region.", "One app, and a policy that gives each reader their own rows."],
+  ["Last month’s number", "Nobody can say what produced it.", "Open that run: its code, its inputs and who started it."],
+  ["Someone leaves", "The job was on their laptop.", "The project is on the hub. Give it a new owner and disable their account."],
+  ["Coding agents", "They use whatever is on the person’s machine.", "They get that person’s access to the hub, and every change they save is in the history."],
+];
+
+const identities = [
+  ["People", "Your OIDC provider (Okta, Entra ID, Google, Keycloak, Auth0) or the SSO proxy in front of the hub", "What their role in each project allows"],
+  ["Coding agents", "A token the person makes for that agent, and can revoke", "What that person can do, and no more"],
+  ["Your other apps", "A read-only Data API key for the projects you pick", "Never more than the person who made it can read"],
+  ["Outside pipelines", "A publisher token for named nodes", "Sending data to those nodes"],
+  ["Guests", "A share link with an end date", "Reading one project"],
+  ["A running node", "A signed token that lasts minutes, for services you name", "Proving to your own API which project and run is calling"],
+];
+
+const secrets = [
+  ["Encrypted, and never shown again", "Saved secrets are encrypted at rest. The app, the API and the agent see names, and run logs show *** in place of a value.", "/docs/environment/"],
+  ["Databases by approval", "A project asks for a shared Postgres or Oracle login. The hub runs its queries, so node code never gets the password.", "/docs/hub/#project-grants-for-secrets-and-databases"],
+  ["Logins you rotate elsewhere", "Point a connection at a file your secret manager writes. Change the file, and the next run uses it.", "/docs/hub/#database-logins-from-files"],
+];
+
+const agents = [
+  ["The model you allow", "Claude, OpenRouter, or any model behind a Portkey gateway, one you host included.", "/docs/agent/"],
+  ["It asks first", "A new package or a changed variable waits for a person. The agent never sees a secret’s value.", "/docs/environment/#when-the-agent-wants-a-setting-changed"],
+  ["MCP servers you pick", "An admin lists the servers people may connect to the built-in agent.", "/docs/mcp/"],
+];
+
+const operate = [
+  ["Compose, Swarm or Kubernetes", "One image for amd64 and arm64 that runs as a user without root. CI brings up all three and tests them.", "/docs/deploying/"],
+  ["Your database and bucket", "Keep records in your Postgres and outputs in S3, R2 or MinIO, as Parquet you can read without exuvia.", "/docs/storage/"],
+  ["Closed networks", "A private package index, an outbound proxy and your own CA all work. With the update check off, exuvia only calls what you connect.", "/docs/deploying/#package-installs-on-an-isolated-network"],
+  ["Backups", "Code is mirrored to your git server. One archive holds every project with its outputs.", "/docs/hub/#to-another-hub-export-and-import"],
+  ["Signed releases", "The image and the Python package carry signed provenance, and the image lists what is in it (an SBOM).", "/security/#checking-a-release"],
+  ["Open source", "Apache-2.0. Everything on this page is in it.", "/about/"],
+];
+
+const stack: { title: string; tools: [string, Icon?][]; body: string; path: string }[] = [
+  {
+    title: "Identity",
+    tools: [["Okta", siOkta], ["Entra ID"], ["Keycloak", siKeycloak], ["Auth0", siAuth0]],
+    body: "Any OpenID Connect provider signs people in, and its groups decide who gets in and who is an admin. For SAML, Keycloak or a provider like it sits in between.",
+    path: "/docs/deploying/#sign-in-with-oidc",
+  },
+  {
+    title: "Secrets",
+    tools: [["Vault", siVault], ["Kubernetes secrets", siKubernetes]],
+    body: "Whatever issues your database logins writes them to a file, and the hub reads it. Rotate the login there and the next run uses the new one.",
+    path: "/docs/hub/#database-logins-from-files",
+  },
+  {
+    title: "Data",
+    tools: [["PostgreSQL", siPostgresql], ["Oracle", oracle], ["Trino", siTrino], ["Hive", siApachehive], ["SQL Server"]],
+    body: "Query databases where they are. Services behind Kerberos work from Python with your service account’s keytab.",
+    path: "/connectors/",
+  },
+  {
+    title: "Storage",
+    tools: [["Amazon S3", amazonS3], ["MinIO", siMinio]],
+    body: "Outputs go to your bucket as Parquet, so your other tools can read them too.",
+    path: "/docs/storage/",
+  },
+  {
+    title: "Logs and alerts",
+    tools: [["Splunk"], ["Datadog", siDatadog], ["Elastic", siElastic], ["Slack", slack]],
+    body: "The audit log can print as JSON lines, for any collector that reads container logs. Failed runs post to Slack or a webhook of yours.",
+    path: "/docs/hub/#audit-log",
+  },
+  {
+    title: "Code",
+    tools: [["GitHub", siGithub], ["GitLab", siGitlab]],
+    body: "The hub backs up every project’s code and its history to your repository, minutes after a change.",
+    path: "/docs/execution-model/#or-the-hub-backs-itself-up-admin--backup-to-git",
+  },
+  {
+    title: "Packages",
+    tools: [["Artifactory", siJfrog], ["Nexus"]],
+    body: "Nodes install from your private Python index, through your proxy and with your own CA.",
+    path: "/docs/deploying/#package-installs-on-an-isolated-network",
+  },
+  {
+    title: "AI models",
+    tools: [["Portkey", portkey], ["LiteLLM"], ["vLLM"]],
+    body: "Send the built-in agent through your gateway or to a model you host. With Portkey, each call says which person and project it is for.",
+    path: "/docs/agent/",
+  },
+  {
+    title: "Your own services",
+    tools: [["Data API"], ["MCP"], ["Signed run tokens"]],
+    body: "Other apps read project data with a read-only key. Your services can check which person, project and run is calling them.",
+    path: "/docs/hub/#data-api-read-only-keys-for-your-own-apps",
+  },
+];
+---
+
+<Explore title={ENTERPRISE.title} description={ENTERPRISE.description} card="enterprise">
+  <div slot="actions" class="actions">
+    <a class="btn btn-primary" href={url("/docs/deploying/")}>Deploy a hub →</a>
+    <a class="btn btn-quiet" href="#integrations">What it works with</a>
+  </div>
+  <Shot slot="visual" image={audit} alt={ENTERPRISE.alt} crop={ENTERPRISE.crop} phone={ENTERPRISE.phone} slot="640px" eager />
+
+  <section>
+    <div class="wrap">
+      <h2>What slows internal data apps down</h2>
+      <p>Building the chart is the short part. A hub takes care of the rest once, for every app on it.</p>
+      <Compare label="What goes wrong with internal data apps, and what a hub does about it" columns={["An app on its own", "On a hub"]} rows={pains} stack />
+    </div>
+  </section>
+
+  <section id="integrations">
+    <div class="wrap">
+      <h2>Works with what you already run</h2>
+      <p>Keep your identity provider, your vault, your databases and your log collector. The hub plugs into them.</p>
+      <ul class="stack">
+        {stack.map(({ title, tools, body, path }) => (
+          <li>
+            <h3><a href={url(path)}>{title}</a></h3>
+            <div class="tools">{tools.map(([name, icon]) => <span>{icon && <ConnectorIcon icon={icon} size={20} />}{name}</span>)}</div>
+            <p>{body}</p>
+          </li>
+        ))}
+      </ul>
+    </div>
+  </section>
+
+  <section id="identity">
+    <div class="wrap pair">
+      <div>
+        <h2>Sign-in and identity</h2>
+        <p>
+          Connect the hub to your identity provider and let in only the groups or email domains you name. One of those
+          groups can be the hub’s admins.
+        </p>
+        <p>
+          Sessions live on the server and end after 12 hours, or as long as you set. When someone leaves, remove them at
+          your provider and disable them on the hub: their session, agent tokens and API keys stop working.
+        </p>
+        <a href={url("/docs/deploying/#sign-in-with-oidc")}>Set up sign-in →</a>
+      </div>
+      <div class="code" set:html={oidc} />
+    </div>
+    <div class="wrap">
+      <h3>Every caller has an identity of its own</h3>
+      <Compare label="Who or what connects to a hub, how it signs in and what it gets" columns={["How it signs in", "What it gets"]} rows={identities} stack />
+    </div>
+  </section>
+
+  <section id="access">
+    <div class="wrap pair flip">
+      <div>
+        <h2>Who can open what</h2>
+        <p>
+          A project can be private, shared with people and groups as viewers or editors, or open to everyone signed in.
+          Anyone else can ask, and the owner decides.
+        </p>
+        <p>
+          Being an admin doesn’t open other people’s projects by itself. An admin turns on admin access for one project
+          at a time, and the audit log records it.
+        </p>
+        <a href={url("/docs/hub/#sharing-projects")}>How sharing works →</a>
+      </div>
+      <div>
+        <Shot
+          image={share}
+          crop={[440, 68, 560, 386]}
+          slot="620px"
+          alt="The Share dialog: a request to approve, and the people with access, each with a role"
+        />
+      </div>
+    </div>
+    <div class="wrap pair later">
+      <div>
+        <h3>The app without the project</h3>
+        <p>
+          App-only readers open one app. They can’t see its code, its other data or its runs, and a policy decides which
+          rows and columns each of them gets.
+        </p>
+        <p>
+          The hub applies the policy before the data leaves it, to queries and downloads alike. If it can’t tell who is
+          asking, it sends nothing.
+        </p>
+        <a href={url("/docs/hub/#app-scoped-reader-access")}>App-only readers →</a>
+      </div>
+      <div class="code" set:html={policy} />
+    </div>
+  </section>
+
+  <section id="secrets">
+    <div class="wrap pair">
+      <div>
+        <h2>Secrets and databases</h2>
+        <p>Editors see that a login exists and ask for it. An admin approves the project, and can take it back.</p>
+      </div>
+      <Shot
+        image={resources}
+        crop={[510, 66, 900, 470]}
+        phone={[510, 190, 480, 290]}
+        slot="620px"
+        alt="The admin's Secrets and databases page: two projects ask for a database, each with Approve and Dismiss, over the list of shared logins."
+      />
+    </div>
+    <div class="wrap">
+      <dl>{secrets.map(([title, body, path]) => <div><dt><a href={url(path)}>{title}</a></dt><dd>{body}</dd></div>)}</dl>
+    </div>
+  </section>
+
+  <section id="isolation">
+    <div class="wrap words">
+      <h2>Keep projects apart</h2>
+      <p>
+        By default node code runs as the hub’s own user, which suits a team that trusts its editors. For projects that
+        must not meet, an admin gives each a pool of workers in containers of its own.
+      </p>
+      <p>
+        An isolated project runs there or not at all. If its pool is down the run fails, nothing runs elsewhere, and no
+        project code runs on the hub.
+      </p>
+      <a href={url("/docs/isolation/")}>What isolation guarantees →</a>
+    </div>
+  </section>
+
+  <section id="audit">
+    <div class="wrap pair flip">
+      <div>
+        <h2>Who did what, and when</h2>
+        <p>
+          The audit log has sign-ins, roles, sharing, tokens, secrets, grants, exports and admin access, with what was
+          denied. Search it, download it as CSV, or send it to your log collector.
+        </p>
+        <p>
+          Every save keeps its author and a diff, and every run keeps the code and inputs it used. Open any run, or
+          restore any version.
+        </p>
+        <a href={url("/docs/hub/#audit-log")}>What the audit log records →</a>
+      </div>
+      <div>
+        <Shot
+          image={history}
+          crop={[706, 192, 452, 330]}
+          slot="620px"
+          alt="The History tab of a node: two saved versions, and a diff that caps the points a big win is worth"
+        />
+      </div>
+    </div>
+  </section>
+
+  <section id="agents">
+    <div class="wrap">
+      <h2>AI agents, inside the same rules</h2>
+      <p>
+        An agent works as the person it belongs to. In a project they can only view, it gets read-only tools, and what it
+        changes is in the history like anyone’s work.
+      </p>
+      <dl>{agents.map(([title, body, path]) => <div><dt><a href={url(path)}>{title}</a></dt><dd>{body}</dd></div>)}</dl>
+    </div>
+  </section>
+
+  <section id="run">
+    <div class="wrap">
+      <h2>On your servers, with your data</h2>
+      <p>There is no exuvia cloud. You run the hub on your own machines or in your own cloud account, and your data stays there unless your nodes or the model you choose take it further.</p>
+      <dl>{operate.map(([title, body, path]) => <div><dt><a href={url(path)}>{title}</a></dt><dd>{body}</dd></div>)}</dl>
+    </div>
+  </section>
+
+</Explore>
+
+<style>
+  .actions { display: flex; flex-wrap: wrap; gap: .9rem; margin-top: 1.7rem; }
+  section { padding-block: clamp(4rem, 8vw, 6.5rem); border-top: var(--border); }
+  .pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: clamp(2rem, 5vw, 5rem); align-items: center; }
+  .pair + .wrap, .later { margin-top: clamp(3.5rem, 6vw, 5rem); }
+  h2 { font-size: var(--step-3); }
+  h3 { font-size: var(--step-2); }
+  p { margin-top: 1.1rem; max-width: 40rem; color: var(--soft); }
+  .pair a:not(.btn), .words a { display: inline-block; margin-top: 1.4rem; color: var(--accent-hover); }
+  dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: 2.5rem; margin: 3rem 0 0; }
+  dt { font-weight: 600; }
+  dt a { text-decoration-color: var(--accent); text-decoration-thickness: 2px; }
+  dd { margin: .5rem 0 0; color: var(--muted); font-size: 1.12rem; }
+  .stack { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3rem 2.5rem; margin: 3rem 0 0; padding: 0; list-style: none; }
+  .stack h3 { font-size: 1.35rem; }
+  .stack h3 a { text-decoration-color: var(--accent); text-decoration-thickness: 2px; }
+  .stack p { margin-top: .8rem; color: var(--muted); font-size: 1.12rem; }
+  .tools { display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; margin-top: .9rem; font-weight: 600; }
+  .tools span { display: inline-flex; align-items: center; gap: .45rem; }
+  @media (min-width: 901px) {
+    .flip { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
+    .flip > :last-child { order: -1; }
+  }
+  @media (max-width: 900px) {
+    .stack { grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); }
+    .pair { grid-template-columns: minmax(0, 1fr); }
+  }
+</style>

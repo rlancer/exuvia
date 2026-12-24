@@ -7,13 +7,15 @@ interface Props {
   columns: string[];
   /** One row each: its label, then a cell per column. */
   rows: string[][];
+  /** On a phone, each row as a block of its own, rather than a table that scrolls sideways. */
+  stack?: boolean;
 }
-const { label, columns, rows } = Astro.props;
+const { label, columns, rows, stack = false } = Astro.props;
 const us = (i: number) => (i === columns.length - 1 ? "us" : undefined);
 ---
 
 <div class="table-scroll" tabindex="0" role="region" aria-label={label}>
-  <table class:list={["compare", { short: columns.length === 1 }]}>
+  <table class:list={["compare", { short: columns.length === 1, stack }]}>
     <thead>
       <tr>
         <td></td>
@@ -25,7 +27,7 @@ const us = (i: number) => (i === columns.length - 1 ? "us" : undefined);
         rows.map(([name, ...cells]) => (
           <tr>
             <th scope="row">{name}</th>
-            {cells.map((cell, i) => <td class={us(i)}>{cell}</td>)}
+            {cells.map((cell, i) => <td class={us(i)} data-label={stack ? columns[i] : undefined}>{cell}</td>)}
           </tr>
         ))
       }
@@ -84,5 +86,16 @@ const us = (i: number) => (i === columns.length - 1 ? "us" : undefined);
   .compare tbody tr:last-child .us {
     border-bottom: 0;
     border-radius: 0 0 0.6rem 0.6rem;
+  }
+  @media (max-width: 700px) {
+    .stack { min-width: 0; }
+    .stack thead { display: none; }
+    .stack :is(tbody, tr, th, td) { display: block; }
+    .stack tbody tr { padding-block: 1.6rem; border-bottom: 1px solid var(--line); }
+    .stack tbody th { width: auto; padding: 0 0 0.7rem; border: 0; font-size: 1.35rem; }
+    .stack tbody td { padding: 0 0 1rem; border: 0; }
+    .stack tbody .us, .stack tbody tr:last-child .us { padding: 0.8rem 1rem; border-radius: 0.6rem; }
+    .stack td::before { content: attr(data-label); display: block; color: var(--faint); font: 600 0.95rem var(--mono); }
+    .stack .us::before { color: var(--accent); }
   }
 </style>

@@ -2435,8 +2435,41 @@ export const mirrorApi = {
   bundleUrl: "/api/mirror/bundle",
 };
 
+/** An entry of the hub's audit log (exuvia/audit.py). */
+export type AuditEntry = {
+  id: string;
+  /** Unix seconds. */
+  at: number;
+  actor_id: string | null;
+  actor: string;
+  /** How the request was signed in: `oidc`, `headers`, `token` (an agent's), `operator`, … */
+  via: string;
+  /** Done on a project with an admin's access. */
+  admin: boolean;
+  action: string;
+  project: string | null;
+  target: string | null;
+  target_name: string | null;
+  outcome: "ok" | "denied";
+  detail: Record<string, string | number | boolean | string[]>;
+};
+
+/** Which entries of the audit log: every word of `q` is in them, and only those refused with `denied`. */
+export type AuditFilter = { q?: string; outcome?: "ok" | "denied" };
+
+const auditQuery = (f: AuditFilter & { before?: string; limit?: number }) => {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(f)) if (v) q.set(k, String(v));
+  return q.size ? `?${q}` : "";
+};
+
 /** What the hub's admin page reads beyond the other APIs (`/api/admin/*`, admins only). */
 export const adminApi = {
+  /** The audit log, newest first; `next` is the `before` of the entries after these, `days` how long entries are kept (0: for good). */
+  audit: (f: AuditFilter & { before?: string; limit?: number }) =>
+    json<{ entries: AuditEntry[]; next: string | null; days: number }>(sendTo("GET", `/api/admin/audit${auditQuery(f)}`)),
+  /** Where the browser downloads every entry that matches, as CSV. */
+  auditExportUrl: (f: AuditFilter) => `/api/admin/audit/export${auditQuery(f)}`,
   settings: () => json<{ groups: { title: string; items: AdminSetting[] }[] }>(sendTo("GET", "/api/admin/settings")),
   /** What the hub keeps on disk: every project by kind, the shared folders, the disk. */
   storage: () => json<HubStorage>(sendTo("GET", "/api/admin/storage")),

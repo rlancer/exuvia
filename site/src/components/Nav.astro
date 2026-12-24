@@ -38,7 +38,9 @@ const { current } = Astro.props;
               ))}
             </div>
           </details>
-          {i === 0 && <a href={url("/connectors/")} aria-current={Astro.url.pathname === url("/connectors/") ? "page" : undefined}>Connectors</a>}
+          {i === 0 && [["Connectors", "/connectors/"], ["Enterprise", "/enterprise/"]].map(([title, path]) => (
+            <a href={url(path)} aria-current={Astro.url.pathname === url(path) ? "page" : undefined}>{title}</a>
+          ))}
         </>
       ))}
       <a href={url("/docs/")} aria-current={current === "docs" ? "page" : undefined}>Docs</a>

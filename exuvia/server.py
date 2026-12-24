@@ -38,6 +38,7 @@ from pydantic import BaseModel, Field
 
 from . import _STARTED, __version__, auth, credfiles, dataapi, delegation, hosting, locks, mcp_http, presence, run_identity, serving
 from .activity import ActivityStore
+from .audit import AuditMiddleware, AuditStore
 from .apphosts import AppStore, apps_config
 from .app_access import AppAccessStore, RenderPassStore
 from .publishers import PublisherStore
@@ -537,6 +538,24 @@ def _needed_role(request: Request) -> str:
     return "editor"
 
 
+def _audit_names(hub: Any) -> dict[str, Callable[[str], str | None]]:
+    """What the audit log calls an id, by what it is the id of (audit.Rule.kind)."""
+
+    def user(uid: str) -> str | None:
+        found = hub.users.get(uid) if hub.users is not None else None
+        return found.name if found is not None else None
+
+    def group(gid: str) -> str | None:
+        with suppress(KeyError):
+            return hub.groups.describe(gid)["name"]
+        return None
+
+    def resource(rid: str) -> str | None:
+        return hub.resources.name(rid)
+
+    return {"user": user, "group": group, "resource": resource}
+
+
 def create_hub_app(root: str | Path, templates: str | Path | None = None) -> FastAPI:
     from .hub import HUB_USERS_DB, PROJECT_ID, Hub
 
@@ -670,6 +689,10 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
     hub.run_identity = run_identity.from_env(hub.root / ".exuvia")
     hub.visible = _visible_projects_for(hub)  # the hub's MCP lists the same projects (mcp_http.py)
     app = FastAPI(title="exuvia hub", lifespan=lifespan)
+    # The audit log (audit.py), added before the sign-in so that it runs inside it and sees who asks.
+    hub.audit = AuditStore(hub.groups.db, scope=hub.groups.scope)
+    app.state.audit = hub.audit
+    app.add_middleware(AuditMiddleware, store=hub.audit, names=_audit_names(hub))
     _install_common(
         app, hub.users, "hub", hub.sharing, render_passes=hub.render_passes,
         run_identity_issuer=hub.run_identity,

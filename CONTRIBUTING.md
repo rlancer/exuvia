@@ -12,7 +12,7 @@ mise run ui-dev    # Vite on :5180 proxying /api → :7420
 mise run demo      # ui-build if needed, then exuvia serve examples/markets
 mise run ui-build  # bundle the UI and the views runtime into exuvia/static
 mise run ui-typecheck # tsc over the UI (CI's `bun run build` runs it too)
-mise run test
+mise run test      # full Python suite (or `uv run python scripts/ci_scope.py check` for isolated example-view / docs edits)
 mise run ui-test   # views runtime unit tests (Vitest)
 mise run e2e       # build the container image and drive a hub in it over HTTP
 mise run e2e-email # a node's email with a chart and a view's picture, through a hub, Chrome and a mail catcher
@@ -369,11 +369,12 @@ patch version by `.github/workflows/release.yml`. It waits for CI
 that tag:
 
 - `publish.yml` builds exactly the tag's version, bundles the UI into the
-  wheel and publishes to PyPI. It uses trusted publishing, so no
-  token is stored anywhere.
+  wheel, signs the files (PEP 740 attestations) and publishes to PyPI. It
+  uses trusted publishing, so no token is stored anywhere.
 - `image.yml` builds the container image for linux/amd64 and linux/arm64,
   with the tag's version passed in as `EXUVIA_VERSION`, and pushes it to
-  `ghcr.io/rlancer/exuvia` as `<version>`, `<major>.<minor>` and `latest`.
+  `ghcr.io/rlancer/exuvia` as `<version>`, `<major>.<minor>` and `latest`,
+  with an SBOM and signed provenance (`SECURITY.md`, "Checking a release").
 
 Neither runs the tests again: the tag lands only on a commit whose full CI
 run passed on `main`. A commit whose CI fails (or is cancelled by a newer
