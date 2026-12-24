@@ -63,6 +63,7 @@ export const ACTIONS: Record<string, string> = {
   "variable.approve": "Approve the variable … the agent asked for",
   "resource.create": "Add a shared secret or database",
   "resource.replace": "Replace the shared …",
+  "resource.limit": "Change how many queries run at once on the shared …",
   "resource.delete": "Delete the shared …",
   "resource.grant": "Let the project use the shared …",
   "resource.revoke": "Stop the project using the shared …",

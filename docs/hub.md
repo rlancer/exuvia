@@ -565,6 +565,23 @@ The hub writes Arrow batches straight to the usual Parquet output. Use
 another node for project parameters, joins to other nodes, DuckDB attachments
 or a runner. Set a schedule to refresh data when the source changes.
 
+**Queries at once.** `EXUVIA_MAX_PARALLEL` limits each project, so thirty
+projects that refresh at nine could still send a database a hundred queries
+together. **Queries at once**, on the connection, limits them over every
+project and every replica of the hub. The form for a new database starts at
+8; empty, or a connection made before this setting, is no limit. Change it
+under **Manage**, for the queries that start from then on. The list shows
+how many run and wait now.
+
+A run over the limit waits its turn, first come first served. It shows as
+queued, its log says which connection it waits for, and it can be stopped.
+It takes none of the project's run slots, so nodes that don't need the
+database go on, and its own timeout starts with the query. The limit is the
+connection's: two connections to one server each have their own. It counts
+queries, not sessions: with `EXUVIA_SOURCE_REUSE_SESSIONS=1`, each replica
+may keep up to four idle PostgreSQL sessions besides. If a replica dies in
+the middle of a query, its turn is free again within a minute.
+
 A PostgreSQL `numeric(p,s)` column of up to 38 digits is stored as an
 exact decimal with that precision and scale, never as a binary float, so
 `sum` and sorting work downstream. A `numeric` without a declared
@@ -579,7 +596,9 @@ column to `float8` or `text`.
 The hub keeps the encrypted values and access records alongside its other
 variables, with the same key rotation and hub export rules. The API uses
 `/api/admin/resources` for listing and creating resources, `/{id}` under
-it for replacing a value or deleting it, and `/{id}/grants/{project}`
+it for replacing a value or deleting it, `/{id}/limit` for the queries at
+once (`PUT {"max_queries": 8}`, or `null`; also in the body that creates
+one), and `/{id}/grants/{project}`
 for granting (`PUT`) or revoking (`DELETE`). Editors list
 `/api/projects/{project}/resources` and use `PUT` or `DELETE` on
 `/{id}/request` under it to request access or withdraw (and over MCP,

@@ -121,6 +121,7 @@ class Hub:
         # create_hub_app), and the keyring for those variables' secrets.
         self.groups: Any = None
         self.resources: Any = None
+        self.turns: Any = None  # on its connections (turns.py; set with it)
         self.integrations: Any = None
         # When each person last opened and changed each project (activity.py;
         # set by create_hub_app, in the groups' database).
@@ -628,6 +629,7 @@ class Hub:
                     ws.connection = lambda name, pid=project_id: self.resources.connection(pid, name, self.keyring)
                     ws.resources = self.resources
                     ws.source_pool = self.source_pool
+                    ws.turns = self.turns
                 if self.integrations is not None:
                     ws.integrations = self.integrations
                     ws.refresh_integrations = lambda pid=project_id: self.integrations.refresh_expiring(pid, self.keyring)

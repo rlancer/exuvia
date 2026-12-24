@@ -59,6 +59,7 @@ from .routes_hub import _hub_routes, _visible_projects_for
 from .integrations import IntegrationStore
 from .isolation import Isolation
 from .resources import ResourceStore
+from .turns import Turns
 from .routes_integrations import integration_routes
 from .routes_isolation import isolation_routes
 from .routes_resources import resource_routes
@@ -574,6 +575,7 @@ def create_hub_app(root: str | Path, templates: str | Path | None = None) -> Fas
     if hub.sharing is not None:
         hub.sharing.groups = hub.groups
     hub.resources = ResourceStore(hub.groups.db, scope=hub.groups.scope)
+    hub.turns = Turns(hub.resources)
     hub.resources.files = credfiles.from_env()
     hub.isolation = Isolation(hub.groups.db, scope=hub.groups.scope, pools=hub.executor_pools)
     hub.integrations = IntegrationStore(hub.groups.db, scope=hub.groups.scope)

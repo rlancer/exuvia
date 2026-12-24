@@ -6,7 +6,7 @@ import json
 from typing import Any, Callable, Collection, Literal
 
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from . import auth, credfiles, envvars
 
@@ -40,7 +40,12 @@ class ResourceValue(BaseModel):
         return keys.seal(envvars.check_value(value))
 
 
-class NewResource(ResourceValue):
+class Limit(BaseModel):
+    # How many queries a connection runs at once, over all projects. None: any number.
+    max_queries: int | None = Field(None, ge=1, le=1000)
+
+
+class NewResource(ResourceValue, Limit):
     name: str
 
 
@@ -66,7 +71,8 @@ def resource_routes(app: FastAPI, hub: Any, require: Callable, require_admin: Ca
         require_admin()
         try:
             name = envvars.check_name(body.name)
-            hub.resources.create(name, body.kind, body.stored(hub.keyring, hub.resources.files), auth.current_id())
+            hub.resources.create(name, body.kind, body.stored(hub.keyring, hub.resources.files), auth.current_id(),
+                                 body.max_queries)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         if body.kind != "secret":
@@ -81,6 +87,15 @@ def resource_routes(app: FastAPI, hub: Any, require: Callable, require_admin: Ca
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         hub.env_changed()
+        return hub.resources.catalog()
+
+    @app.put(admin + "/{rid}/limit")
+    def limit(rid: str, body: Limit):
+        require_admin()
+        try:
+            hub.resources.limit(rid, body.max_queries)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
         return hub.resources.catalog()
 
     @app.delete(admin + "/{rid}")
