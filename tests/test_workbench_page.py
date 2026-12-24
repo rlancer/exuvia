@@ -4,7 +4,8 @@ and an address opened in the page is followed (#699), and a node picked in
 Ctrl+K comes into view on the canvas (#702). A project with nothing in it opens
 on one question instead of an empty workbench. The first Markdown shown waits
 for its renderer as plain text, and nothing around it goes (#775). A notebook
-opened on a cell keeps it in view while the page takes its shape.
+opened on a cell, or taken to one picked elsewhere, keeps it in view while the
+page takes its shape.
 
 Drives a real headless Chrome over CDP, named by EXUVIA_TEST_CHROME, against
 the built UI; skipped without them."""
@@ -306,9 +307,20 @@ CELL = """
 })()"""
 
 
-@pytest.mark.parametrize("scrolled", [False, True])
+# What the notebook does to its scroll after the last turn of the wheel, and that it has scrolled at all.
+SCROLLS = """(() => {
+  window.__brought = 0; window.__moved = false;
+  const own = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (...a) { if (this.tagName === 'ARTICLE') window.__brought++; return own.apply(this, a); };
+  window.addEventListener('wheel', () => { window.__brought = 0; }, { capture: true, passive: true });
+  document.addEventListener('scroll', (e) => { if (e.target.querySelector?.('article')) window.__moved = true; }, true);
+})()"""
+
+
+@pytest.mark.parametrize("scrolled", [False, True], ids=["left", "scrolled"])
 @pytest.mark.parametrize("size", [(1280, 720), (390, 844)], ids=["1280", "390"])
-def test_a_notebook_opened_on_a_cell_stays_on_it(chrome, noted, monkeypatch, size, scrolled):  # noqa: F811 - the fixture
+@pytest.mark.parametrize("how", ["opened", "picked"])
+def test_a_notebook_taken_to_a_cell_stays_on_it(chrome, noted, monkeypatch, how, size, scrolled):  # noqa: F811 - the fixture
     monkeypatch.setattr(render, "CONNECT_TIMEOUT", PATIENCE)
     with Browser(chrome) as b:
         page = render._Page(b, *size, 1)
@@ -323,13 +335,24 @@ def test_a_notebook_opened_on_a_cell_stays_on_it(chrome, noted, monkeypatch, siz
 
         b.on_event = paused
         page.cmd("Fetch.enable", {"patterns": [{"urlPattern": "*/api/docs/README*"}]})
-        page.eval("location.hash = '#notebook/n09'")
-        before = page.eval(CELL)
-        assert abs(before["off"]) <= 2 and not before["readme"], before
-        if scrolled:
-            page.cmd("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": before["x"], "y": before["y"], "deltaX": 0, "deltaY": -120})
-            wait_for(page, f"({CELL}).then((c) => c.off > 50)")
+        page.eval(SCROLLS)
+        if how == "opened":
+            page.eval("location.hash = '#notebook/n09'")
+        else:  # from the top of the notebook, where the cells on the way have not been drawn yet
+            page.eval("location.hash = '#notebook'")
+            assert page.eval(CELL)["off"] > size[1]
+            page.eval("window.__moved = false")
+            pick(page, "n09")
+            wait_for(page, "window.__moved")
+        # Picked, the wheel turns while the page still scrolls to the cell; opened, once it is there.
+        if how == "opened" or not scrolled:
             before = page.eval(CELL)
+            assert abs(before["off"]) <= 2 and not before["readme"], before
+        if scrolled:
+            at = page.eval("(() => { const r = document.querySelector('article').parentElement.getBoundingClientRect(); return r.left + r.width / 2; })()")
+            page.cmd("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": at, "y": 300, "deltaX": 0, "deltaY": -120})
+            before = page.eval(CELL)
+            assert how == "picked" or before["off"] > 50, before
         deadline = time.monotonic() + PATIENCE
         while not held and time.monotonic() < deadline:
             b.pump(0.1)
@@ -342,8 +365,9 @@ def test_a_notebook_opened_on_a_cell_stays_on_it(chrome, noted, monkeypatch, siz
         wait_for(page, "!!document.querySelector('article[aria-label=README] strong')")
         after = page.eval(CELL)
         assert after["readme"]
-        if scrolled:  # where they left it
-            assert abs(after["top"] - before["top"]) <= 2, (before, after)
+        if scrolled:  # not touched since
+            assert page.eval("window.__brought") == 0, (before, after)
+            assert how == "picked" or abs(after["top"] - before["top"]) <= 2, (before, after)
         else:
             assert abs(after["off"]) <= 2, (before, after)
         page.close()
