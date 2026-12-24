@@ -303,7 +303,7 @@ CELL = """
     const { top, bottom } = pane().getBoundingClientRect();
     return [...document.querySelectorAll('article')].some((a) => {
       const r = a.getBoundingClientRect();
-      return /^n\d\d$/.test(a.ariaLabel) && r.bottom > top - NEAR && r.top < bottom + NEAR && !a.innerText.includes('No output yet.');
+      return /^n\\d\\d$/.test(a.ariaLabel) && r.bottom > top - NEAR && r.top < bottom + NEAR && !a.innerText.includes('No output yet.');
     });
   };
   for (let was = shape(), since = performance.now(); !was || performance.now() - since < 500;) {
