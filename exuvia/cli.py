@@ -544,6 +544,11 @@ def cmd_push(args: argparse.Namespace) -> None:
     if going:
         # Left to a run already going, which brings it up to date (#424).
         print("already running: " + ", ".join(f"{n} (run {r})" for n, r in going.items()))
+    if len(runs) == 1 and not (started or fresh or going):
+        # The hub cascades from one push only when its output is new (#764). An older hub doesn't say.
+        [run] = runs.values()
+        if (run.get("receipt") or {}).get("changed") is False:
+            print("unchanged: nothing downstream was started")
 
 
 def cmd_cancel(args: argparse.Namespace) -> None:

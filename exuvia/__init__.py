@@ -180,9 +180,10 @@ def push(url: str, node: str, value: Any = None, **kw: Any) -> dict[str, Any]:
     (``<hub>/p/<project>``, or an ``exuvia serve`` address). ``value`` is a
     DataFrame (pandas, polars or pyarrow), a path to a .parquet, .csv or
     .json file, or a JSON-able value (or ``None`` when ``retract=`` is given
-    on a keyed merge push node). Returns the run it recorded; see
-    ``exuvia.pushing.push`` for the keyword arguments. ``cascade=False``
-    leaves what is downstream alone: for several related nodes, use
+    on a keyed merge push node). Returns the run it recorded, whose output
+    cascades when it is new; see ``exuvia.pushing.push`` for the keyword
+    arguments. ``cascade=False`` leaves what is downstream alone: for
+    several related nodes, use
     ``push_many``, which pushes them all and then cascades once."""
     from .pushing import push as _push
 
@@ -203,9 +204,10 @@ def push_many(url: str, values: dict[str, Any], **kw: Any) -> dict[str, Any]:
     exuvia at ``url``, then cascade once from all of them, so nothing
     downstream is built while some still hold the old data. Pass
     ``atomic=True`` to stage every target and flip the visible snapshot in one
-    commit (#743). Returns ``{"runs": {node: run}, "cascade": [nodes started],
-    "up_to_date": [nodes downstream already fresh], "already_running": {node:
-    id of the run already going that brings it up to date}}``; see
+    commit (#743), and cascade only from those whose output is new. Returns
+    ``{"runs": {node: run}, "cascade": [nodes started], "up_to_date": [nodes
+    downstream already fresh], "already_running": {node: id of the run
+    already going that brings it up to date}}``; see
     ``exuvia.pushing.push_many``."""
     from .pushing import push_many as _push_many
 
