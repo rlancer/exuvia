@@ -122,10 +122,10 @@ export const VIDEOS = {
     docs: "deploying",
   },
   team: {
-    id: "439E3xt59Ts",
+    id: "iDjfYmibAiE",
     title: "Share exuvia with your team",
-    length: "3:40",
-    summary: "Share projects, groups and the admin pages.",
+    length: "1:46",
+    summary: "Two people on one hub: Ben asks for a project and Ana says yes, a group shares its projects and a key, and the admin sees who is on it.",
     docs: "hub",
   },
   fork: {
@@ -204,7 +204,7 @@ export const POSTERS: Partial<Record<VideoName, { title: string; shot: string; c
   history: { title: "History and versions", shot: "history-diff.png", crop: [0, 0, 940, 705] },
   "deploy-free": { title: "Deploy free", shot: "deploy-free-app.png", crop: [790, 6, 490, 367] },
   "deploy-hub": { title: "Deploy a hub", shot: "hub-signed-in.png", crop: [505, 60, 600, 450] },
-  team: { title: "Share it with your team", shot: "share.png", crop: [440, 68, 560, 420] },
+  team: { title: "Share it with your team", shot: "team-share.png", crop: [368, 74, 548, 411] },
   fork: { title: "Make a copy", shot: "hub.png", crop: [470, 60, 640, 480] },
   "data-api": { title: "Read your data from your own apps", shot: "data-keys.png", crop: [398, 236, 480, 360] },
 };

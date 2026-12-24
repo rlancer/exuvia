@@ -1,6 +1,6 @@
 /**
- * Share it with your team: the hub "Deploy a hub" ends with (Compose, Dex and
- * oauth2-proxy, EXUVIA_AUTH=headers, Ana an admin), with two people signed in,
+ * Share it with your team: the hub "Deploy a hub" ends with (Compose, the hub's
+ * own OIDC sign-in against Dex, Ana an admin), with two people signed in,
  * each in a browser window of their own: Ana, who owns two projects, and Ben.
  * Ben asks for edit access and Ana grants it, Ana makes a group that gives
  * Ben a second project and a secret, and the admin pages show it all.
@@ -71,7 +71,7 @@ export default async function film(s, { stage }) {
   const button = (page, name) => page.getByRole("button", { name, exact: true });
   const row = (page, name) => page.getByRole("main").getByRole("listitem").filter({ has: page.getByRole("link", { name: new RegExp(`^${name}`) }) });
 
-  const card = await s.card({ kicker: "exuvia tutorial", title: "Share it with your team", url: DOCS });
+  const card = await s.card({ kicker: "Tutorial", title: "Share it with your team", url: DOCS, art: "graph" });
   await s.show(card);
   s.start();
   await s.beat("intro");
@@ -79,16 +79,16 @@ export default async function film(s, { stage }) {
   // ---- what Ben sees, and a request ---------------------------------------------
   await s.show(ben);
   await s.beat("benhome", async () => {
-    await s.hover(row(ben, "Revenue"), 1, { on: "Ana made Revenue" });
-    await s.said("Forecast");
+    await s.hover(row(ben, "Revenue"), 1, { on: "Revenue is" });
+    await s.said("Ana has");
     await s.move(640, 520);
   });
   await s.beat("benview", async () => {
     await s.click(row(ben, "Revenue").getByRole("link"));
     await node(ben, "by_region").waitFor();
     await s.click(node(ben, "by_region"), { dx: 0.3 });
-    await s.hover(ben.getByText("View only.", { exact: false }).first(), 0.8, { on: "view only" });
-    await s.click(button(ben, "Request edit access"), { on: "One click" });
+    await s.hover(ben.getByText("View only.", { exact: false }).first(), 0.6, { on: "but not change" });
+    await s.click(button(ben, "Request edit access"), { on: "a button" });
     await s.wait(0.8);
   });
 
@@ -97,28 +97,29 @@ export default async function film(s, { stage }) {
   await s.show(ana);
   const share = ana.getByRole("dialog");
   await s.beat("anarequest", async () => {
-    await s.hover(row(ana, "Revenue").getByText("1 request"), 0.8);
-    await s.click(row(ana, "Revenue").getByRole("button", { name: "Share" }), { on: "Share dialog" });
+    await s.hover(row(ana, "Revenue").getByText("1 request"), 0.8, { on: "The request" });
+    await s.click(row(ana, "Revenue").getByRole("button", { name: "Share" }), { on: "Open Share" });
     await share.getByRole("button", { name: "Approve" }).waitFor();
-    await s.hover(share.getByPlaceholder("Name or email"), 0.8, { on: "add people" });
+    await s.hover(share.getByRole("button", { name: "Approve" }), 0.5, { on: "there's Ben" });
   });
   await s.beat("approve", async () => {
     await s.click(share.getByRole("button", { name: "Approve" }));
-    await s.hover(share.getByRole("heading", { name: "General access" }), 0.8, { on: "General access" });
-    await s.hover(share.getByRole("button", { name: "Create link" }), 0.6, { on: "share link" });
+    await s.hover(share.getByPlaceholder("Name or email"), 0.8, { on: "add people" });
+    await s.hover(share.getByRole("button", { name: "Create link" }), 1.2, { on: "make a link" });
     await s.click(share.getByRole("button", { name: "Done" }));
   });
 
   // ---- Ben, now an editor ------------------------------------------------------------
   await ben.reload();
   await node(ben, "by_region").waitFor();
+  await ben.getByRole("button", { name: "Collapse the side panel" }).click(); // the agent's: the runs get its room
   await s.show(ben);
   await s.beat("benruns", async () => {
     await s.click(node(ben, "by_region"), { dx: 0.3 });
     await s.click(button(ben, "Run"));
     await node(ben, "by_region").filter({ hasText: "fresh" }).waitFor({ timeout: 60000 });
     await s.click(tab(ben, "Runs"));
-    await s.wait(1);
+    await s.hover(ben.getByRole("tabpanel").getByText("ben@example.com").first(), 1, { on: "who started" });
   });
 
   // ---- a group: people and a secret for several projects ---------------------------------
@@ -127,7 +128,7 @@ export default async function film(s, { stage }) {
   const dialog = ana.getByRole("dialog");
   await s.beat("group", async () => {
     await s.hover(row(ana, "Forecast"), 0.8);
-    await s.hover(ana.getByRole("heading", { name: "Groups" }), 1, { on: "That's what a group" });
+    await s.hover(ana.getByRole("heading", { name: "Groups" }), 1, { on: "make a group" });
   });
   await s.beat("groupmake", async () => {
     await s.click(button(ana, "New group"));
@@ -135,7 +136,7 @@ export default async function film(s, { stage }) {
     await s.type("Research");
     await s.click(dialog.getByRole("button", { name: "Create" }));
     await dialog.getByRole("radio", { name: /^People/ }).waitFor();
-    await s.click(dialog.getByRole("radio", { name: /^People/ }), { on: "adds Ben" });
+    await s.click(dialog.getByRole("radio", { name: /^People/ }), { on: "add Ben" });
     await s.click(dialog.getByPlaceholder("Name or email"));
     await s.type("ben", { cps: 10 });
     await s.click(ana.getByRole("option", { name: /ben@example.com/ }).first());
@@ -149,9 +150,9 @@ export default async function film(s, { stage }) {
     await s.click(dialog.getByLabel("Name", { exact: true }));
     await s.type("MARKET_DATA_KEY", { cps: 14 });
     await s.click(dialog.getByLabel("Value", { exact: true }));
-    await s.type("mdk_live_7f3a91c2e8", { cps: 14 });
+    await s.type("a-made-up-key-for-this-video", { cps: 22 });
     await s.click(dialog.getByRole("button", { name: "Add", exact: true }));
-    await s.hover(dialog.getByText(/Everyone who can edit a project in this group/), 1.2, { on: "The warning" });
+    await s.hover(dialog.getByText(/Everyone who can edit a project in this group/), 1.2, { on: "but remember" });
   });
   await s.beat("groupadd", async () => {
     await s.click(dialog.getByRole("radio", { name: /^Projects/ }));
@@ -166,37 +167,35 @@ export default async function film(s, { stage }) {
 
   // ---- Ben gets Forecast, and the key ---------------------------------------------------------
   await ben.goto(`${HUB}/`);
+  await row(ben, "Forecast").waitFor();
   await s.show(ben);
   await s.beat("benforecast", async () => {
-    await s.click(row(ben, "Forecast").getByRole("link"));
+    await s.hover(row(ben, "Forecast"), 0.3);
+    await s.click(row(ben, "Forecast").getByRole("link"), { on: "list as well" });
     await node(ben, "prices").waitFor();
     await s.click(node(ben, "prices"), { dx: 0.3 });
     await s.click(button(ben, "Run"));
     await node(ben, "prices").filter({ hasText: "fresh" }).waitFor({ timeout: 120000 });
     await s.click(tab(ben, "Runs"));
-    await s.wait(1.5);
+    await s.hover(ben.getByRole("tabpanel").getByText(/with key \*/).first(), 1.5, { dx: 0.4, dy: 0.05 });
   });
 
   // ---- the admin pages ---------------------------------------------------------------------------
   await ana.goto(`${HUB}/admin`);
-  await s.show(ana);
   const section = (name) => ana.getByRole("navigation").getByText(name, { exact: true }).last();
+  await section("Users").waitFor();
+  await s.show(ana);
   await s.beat("admin", async () => {
     await s.click(section("Users"));
     await s.wait(0.6);
-    await s.hover(ana.getByRole("main").getByText("ben@example.com").first(), 1, { on: "make someone else" });
+    await s.hover(ana.getByRole("main").getByText(/ago$/).first(), 1, { on: "everyone" });
   });
   await s.beat("adminprojects", async () => {
     await s.click(section("Projects"));
-    await s.click(section("Storage"), { on: "Storage" });
-    await s.wait(0.8);
-  });
-  await s.beat("adminkeys", async () => {
-    await s.click(section("API keys"));
-    await s.wait(1);
+    await s.hover(ana.getByRole("main").getByText("Forecast").first(), 1, { on: "The private" });
   });
 
-  const end = await s.card({ kicker: "exuvia docs", title: "Where to go next", url: DOCS });
+  const end = await s.card({ kicker: "Build and ship data apps with AI", title: "Who are you sharing with?", url: "exuvia.run" });
   await s.show(end);
   await s.beat("outro");
 }
