@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 import pandas as pd
@@ -89,6 +90,88 @@ for _ in range(120):  # a process on its way out still holds its files
 """
 
 
+# Seconds to wait for the server or the browser: only a guard against one that stopped answering. A loaded
+# machine (4 CPUs, 8 busy processes) took over 30 s to open the hub's home page.
+PATIENCE = 120
+# Seconds a browser has to open its DevTools, and then for each step of loading a page of one word: a guard against
+# one that never does, said once instead of by each test's own wait running out (#767).
+START = 30
+# A new profile gets the extensions the machine installs for everyone, and Chrome's own: processes started beside the
+# test's page, which some Chromes on a loaded Windows machine then waited over a minute for.
+NO_EXTENSIONS = ("--disable-extensions", "--disable-component-extensions-with-background-pages")
+
+
+class Browser(render._Browser):
+    """render.py's, with ``patience`` seconds to connect and for each answer."""
+
+    patience: float = PATIENCE
+
+    def __init__(self, url):
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(render, "CONNECT_TIMEOUT", self.patience)
+            super().__init__(url)
+
+    def send(self, method, params=None, session=None, timeout=0.0):
+        return super().send(method, params, session, max(timeout, self.patience))
+
+
+def loads_a_page(url: str, patience: float) -> None:
+    class Starting(Browser):
+        pass
+
+    Starting.patience = patience
+    with Starting(url) as b:
+        page = render._Page(b, 400, 300, 1)  # gone with the connection
+        page.cmd("Page.navigate", {"url": "data:text/html,<body>check</body>"})
+        deadline = time.monotonic() + patience
+        while (text := page.eval("document.body?.innerText")) != "check":
+            assert time.monotonic() < deadline, f"it shows {text!r}, not the page's one word"
+            time.sleep(0.02)
+
+
+@contextlib.contextmanager
+def running(cmd: list[str], start: float = START, load: float = START):
+    """The browser ``cmd`` starts, headless, with its DevTools on a free port:
+    their http:// address. One that does not start, or can't load a page of
+    one word, fails here and says which."""
+    profile = tempfile.mkdtemp(prefix="exuvia-chrome-")
+    proc = subprocess.Popen(
+        [sys.executable, "-c", KEEPER, profile,
+         *cmd, "--headless", "--no-sandbox", "--disable-gpu", *NO_EXTENSIONS, "--remote-debugging-port=0",
+         f"--user-data-dir={profile}", "about:blank"],
+        stdin=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace",
+    )
+    assert proc.stdin is not None and proc.stderr is not None
+    stderr, port, said, known = proc.stderr, [], [], threading.Event()
+
+    def read() -> None:  # to its end: its pipe must not fill up
+        for line in stderr:
+            if port:
+                continue
+            said.append(line)
+            if m := re.search(r"DevTools listening on ws://[^:]+:(\d+)/", line):
+                port.append(m.group(1))
+                known.set()
+        known.set()
+
+    threading.Thread(target=read, daemon=True).start()
+    try:
+        if not known.wait(start):
+            pytest.fail(f"the browser {cmd[0]} did not open its DevTools in {start:g} s; it said: {''.join(said)[-2000:]!r}")
+        if not port:
+            pytest.fail(f"the browser {cmd[0]} ended without opening its DevTools; it said: {''.join(said)[-2000:]!r}")
+        url = f"http://127.0.0.1:{port[0]}"
+        try:
+            loads_a_page(url, load)
+        except Exception as e:  # noqa: BLE001 - whatever stopped it, the browser is what does not work
+            pytest.fail(f"the browser {cmd[0]} started but can't load a page of one word: {type(e).__name__}: {e}")
+        yield url
+    finally:
+        proc.stdin.close()
+        with contextlib.suppress(subprocess.TimeoutExpired):  # Windows can take minutes to end a Chrome: left to the keeper
+            proc.wait(10)
+
+
 @pytest.fixture(scope="module")
 def chrome():
     """A headless Chrome with its DevTools on a free port, as EXUVIA_RENDER_URL."""
@@ -96,29 +179,33 @@ def chrome():
     exe = shutil.which(exe) or exe if exe else ""
     if not exe or not Path(exe).exists():
         pytest.skip("no Chrome to drive: EXUVIA_TEST_CHROME names one")
-    profile = tempfile.mkdtemp(prefix="exuvia-chrome-")
-    proc = subprocess.Popen(
-        [sys.executable, "-c", KEEPER, profile,
-         exe, "--headless", "--no-sandbox", "--disable-gpu", "--remote-debugging-port=0", f"--user-data-dir={profile}",
-         "about:blank"],
-        stdin=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-    )
-    assert proc.stdin is not None and proc.stderr is not None
-    try:
-        port = None
-        for line in proc.stderr:
-            m = re.search(r"DevTools listening on ws://[^:]+:(\d+)/", line)
-            if m:
-                port = m.group(1)
-                break
-        if port is None:
-            pytest.skip(f"{exe} did not open its DevTools")
-        threading.Thread(target=proc.stderr.read, daemon=True).start()  # keep its pipe drained
-        yield f"http://127.0.0.1:{port}"
-    finally:
-        proc.stdin.close()
-        with contextlib.suppress(subprocess.TimeoutExpired):  # Windows can take minutes to end a Chrome: left to the keeper
-            proc.wait(10)
+    with running([exe]) as url:
+        yield url
+
+
+@pytest.mark.parametrize(("does", "waits", "message"), [
+    ("sys.exit('no usable sandbox')", {}, "ended without opening its DevTools; it said: 'no usable sandbox"),
+    ("time.sleep(600)", {"start": 1}, "did not open its DevTools in 1 s"),
+    # DevTools that take the connection and never answer.
+    ("s = socket.create_server(('127.0.0.1', 0)); "
+     "print(f'DevTools listening on ws://127.0.0.1:{s.getsockname()[1]}/x', file=sys.stderr, flush=True); time.sleep(600)",
+     {"load": 1}, "started but can't load a page of one word: ReadTimeout"),
+])
+def test_a_browser_that_does_not_work_is_named(does, waits, message):
+    """In words, not by a test's own wait running out (#767)."""
+    with pytest.raises(pytest.fail.Exception, match=re.escape(message)):
+        with running([sys.executable, "-c", f"import socket, sys, time; {does}"], **waits):
+            pass
+
+
+def test_ci_gives_a_browser_to_every_test_that_drives_one():
+    """One left out of ci.yml's step is only skipped there, and nobody sees it."""
+    ci = (Path(__file__).parents[1] / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    step = ci.partition("EXUVIA_TEST_CHROME: google-chrome")[2].partition("- name:")[0]
+    drive = {p.name for p in Path(__file__).parent.glob("test_*.py")
+             if re.search(r"^def \w+\((?:.*, )?(?:chrome|browser)\b", p.read_text(encoding="utf-8"), re.M)}
+    assert {"test_render.py", "test_view_publish.py"} <= drive
+    assert drive == set(re.findall(r"tests/(test_\w+\.py)", step))
 
 
 @pytest.fixture
@@ -240,7 +327,6 @@ def test_the_headers_go_to_this_server_only(browser, site):
 def test_a_page_that_keeps_logging_still_settles(browser, site):
     """Settled means no request in flight for a moment, whatever else the page
     does meanwhile (here, a console line every 100 ms)."""
-    import time
 
     base, _ = site
     started = time.monotonic()
@@ -297,7 +383,6 @@ def test_a_picture_behind_a_sign_in_proxy_without_a_token(browser, tmp_path, mon
     with no API token, lets the browser in with a pass of its own for the
     picture, and the pass is nowhere in the run's log or the email."""
     import socket
-    import time
 
     import httpx
     import uvicorn
@@ -358,7 +443,6 @@ def test_a_picture_with_an_api_token_takes_a_pass_not_the_token(browser, tmp_pat
     neither the token nor the pass is in the run's log or the email."""
     import asyncio
     import socket
-    import time
 
     import httpx
     import uvicorn
@@ -489,7 +573,6 @@ def reading(tmp_path_factory):
     import asyncio
     import json
     import socket
-    import time
 
     import httpx
     import uvicorn
@@ -614,8 +697,6 @@ def test_a_view_that_never_stops_asking_gets_its_picture(browser, reading, view)
 
 @built
 def test_a_view_that_draws_nothing_is_refused_soon(browser, reading):
-    import time
-
     shot, _ = reading
     began = time.monotonic()
     with pytest.raises(RuntimeError, match="the view drew nothing"):

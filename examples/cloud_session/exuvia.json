@@ -1,0 +1,8 @@
+{
+  "name": "Cloud session review",
+  "stages": {
+    "input": {"title": "Brief", "nodes": ["brief"]},
+    "cloud": {"title": "Cloud session", "nodes": ["session", "answer"]},
+    "output": {"title": "Decision", "nodes": ["decision"]}
+  }
+}

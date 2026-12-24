@@ -15,7 +15,7 @@ import pytest
 
 from exuvia import render
 from exuvia.mail import view_link
-from tests.test_render import UI, chrome  # noqa: F401 - the fixture
+from tests.test_render import PATIENCE, UI, Browser, chrome  # noqa: F401 - the fixture
 
 VIEW_APP = """
 import { useState } from "react";
@@ -109,8 +109,8 @@ def _click_iframe_button(page: render._Page, btn_id: str) -> None:
     _click_at(page, frame_rect["x"] + btn_rects[0]["x"], frame_rect["y"] + btn_rects[0]["y"])
 
 
-def _wait_view_state(page: render._Page, b: render._Browser, pred: Any, timeout: float = 20.0) -> dict[str, Any]:
-    deadline = time.monotonic() + timeout
+def _wait_view_state(page: render._Page, b: render._Browser, pred: Any) -> dict[str, Any]:
+    deadline = time.monotonic() + PATIENCE
     last: dict[str, Any] | None = None
     while time.monotonic() < deadline:
         b.pump(0.15)
@@ -122,8 +122,8 @@ def _wait_view_state(page: render._Page, b: render._Browser, pred: Any, timeout:
     raise AssertionError(f"timed out waiting for view state; last={last!r}")
 
 
-def _wait_dialog(page: render._Page, b: render._Browser, timeout: float = 10.0) -> str:
-    deadline = time.monotonic() + timeout
+def _wait_dialog(page: render._Page, b: render._Browser) -> str:
+    deadline = time.monotonic() + PATIENCE
     while time.monotonic() < deadline:
         b.pump(0.1)
         text = page.eval(
@@ -164,12 +164,12 @@ def test_view_run_outcomes_tracking_and_upstream_refresh_in_chrome(chrome, tmp_p
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     try:
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + PATIENCE
         while not server.started and time.monotonic() < deadline:
             time.sleep(0.05)
         url = view_link(f"{base}/", "board", {})
         assert url is not None
-        with render._Browser(chrome) as b:
+        with Browser(chrome) as b:
             page = render._Page(b, 1024, 720, 1)
             try:
                 page.main = page.cmd("Page.navigate", {"url": url})["frameId"]
@@ -199,7 +199,6 @@ def test_view_run_outcomes_tracking_and_upstream_refresh_in_chrome(chrome, tmp_p
                     and s["tracked"] is not None
                     and s["tracked"]["status"] == "succeeded"
                     and s["vol"] == {"as_of": "2026-03-01", "vol": 10},
-                    timeout=30.0,
                 )
                 req1 = st["results"][1]
                 assert req1["outcome"] == "started"
@@ -236,7 +235,6 @@ def test_view_run_outcomes_tracking_and_upstream_refresh_in_chrome(chrome, tmp_p
                     and s["tracked"]["id"] == s["results"][3]["requestId"]
                     and s["tracked"]["status"] == "succeeded"
                     and s["vol"] == {"as_of": "2026-03-01", "vol": 20},
-                    timeout=30.0,
                 )
                 req2 = st["results"][3]
                 assert req2["outcome"] == "started"
@@ -339,12 +337,12 @@ def test_view_and_workbench_node_progress_in_chrome(chrome, tmp_path, monkeypatc
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     try:
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + PATIENCE
         while not server.started and time.monotonic() < deadline:
             time.sleep(0.05)
         url = view_link(f"{base}/", "board", {})
         assert url is not None
-        with render._Browser(chrome) as b:
+        with Browser(chrome) as b:
             page = render._Page(b, 1024, 720, 1)
             wb = render._Page(b, 1280, 800, 1)
             try:
@@ -362,7 +360,6 @@ def test_view_and_workbench_node_progress_in_chrome(chrome, tmp_path, monkeypatc
                     lambda s: s["tracked"] is not None
                     and s["tracked"]["status"] == "running"
                     and s["tracked"]["nodeProgress"].get("ingest", {}).get("completed") == 320,
-                    timeout=25.0,
                 )
                 assert mid["tracked"]["nodeProgress"]["ingest"]["total"] == 500
                 assert mid["tracked"]["nodeProgress"]["ingest"]["unit"] == "files"
@@ -373,15 +370,10 @@ def test_view_and_workbench_node_progress_in_chrome(chrome, tmp_path, monkeypatc
 
                 # Open the workbench while the node is paused at 320/500 and verify progress renders there too.
                 wb.main = wb.cmd("Page.navigate", {"url": f"{base}/"})["frameId"]
-                wb_deadline = time.monotonic() + 20.0
-                wb_text = ""
-                while time.monotonic() < wb_deadline:
+                wb_deadline = time.monotonic() + PATIENCE
+                while "Parsing · 320 / 500 files" not in (shown := wb.eval("document.body?.innerText ?? ''")):
+                    assert time.monotonic() < wb_deadline, f"the workbench shows {shown[:600]!r}"
                     b.pump(0.15)
-                    t = wb.eval("document.body ? document.body.innerText : ''")
-                    if isinstance(t, str) and "320 / 500 files" in t:
-                        wb_text = t
-                        break
-                assert "Parsing · 320 / 500 files" in wb_text
 
                 # Release the gate and confirm completion clears nodeProgress and loads output.
                 (gate_dir / "release").write_text("go")
@@ -391,7 +383,6 @@ def test_view_and_workbench_node_progress_in_chrome(chrome, tmp_path, monkeypatc
                     lambda s: s["tracked"] is not None
                     and s["tracked"]["status"] == "succeeded"
                     and s["data"] == {"files": 500},
-                    timeout=25.0,
                 )
                 assert done["tracked"]["nodeProgress"] == {}
                 assert done["tracked"]["progress"]["completed"] == 2

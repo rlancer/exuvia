@@ -1,12 +1,13 @@
 import { lazy, Suspense } from "react";
 import * as stylex from "@stylexjs/stylex";
 import { Link } from "@astryxdesign/core/Link";
+import { Text } from "@astryxdesign/core/Text";
 import type { MarkdownComponents, MarkdownProps } from "@astryxdesign/core/Markdown";
 
 /**
  * Astryx's Markdown renderer, fetched the first time something shows Markdown
  * (an agent's reply, a node's docstring in the notebook): a page with none
- * costs nothing. Render it inside a Suspense whose fallback is the plain text.
+ * costs nothing. `Markdown` below shows the text as written until it is here.
  */
 const AstryxMarkdown = lazy(() => import("@astryxdesign/core/Markdown").then((m) => ({ default: m.Markdown })));
 
@@ -53,9 +54,32 @@ const image: NonNullable<MarkdownComponents["image"]> = ({ src, alt }) => {
 
 const styles = stylex.create({
   image: { maxWidth: "100%" },
+  plain: { whiteSpace: "pre-wrap", overflowWrap: "anywhere" },
+  width: (w: number | string) => ({ maxWidth: w }),
 });
 
-/** Markdown as exuvia shows it everywhere: Astryx's, with maths typeset and images not fetched. */
-export function Markdown(props: MarkdownProps) {
-  return <AstryxMarkdown {...props} components={{ math, image, ...props.components }} />;
+/** Markdown as the text shown until the renderer is here. An image that carries its own bytes goes without them: they can be pages of base64. */
+export function asPlain(text: string): string {
+  return text.replace(/(data:image\/[a-z0-9.+-]+);base64,[a-z0-9+/=]*/gi, "$1");
+}
+
+/**
+ * Markdown as exuvia shows it everywhere: Astryx's, with maths typeset and
+ * images not fetched. It waits for the renderer itself, as the plain text:
+ * without a Suspense of its own the first Markdown on a page takes away
+ * everything up to the nearest one, which can be the whole workbench.
+ * `plain` is that text where it is not `children`.
+ */
+export function Markdown({ plain, ...props }: MarkdownProps & { plain?: string }) {
+  return (
+    <Suspense
+      fallback={
+        <Text display="block" xstyle={[styles.plain, styles.width(props.contentWidth ?? 680)]}>
+          {asPlain(plain ?? props.children)}
+        </Text>
+      }
+    >
+      <AstryxMarkdown {...props} components={{ math, image, ...props.components }} />
+    </Suspense>
+  );
 }

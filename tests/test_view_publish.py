@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import gzip
 import json
 import os
@@ -11,6 +12,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -18,11 +20,13 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from exuvia import render
 from exuvia.project import Project
 from exuvia.server import create_app
 from exuvia.view_publish import PublishViewError, _read_card, analyze_view_sources, publish_view
 from exuvia.workspace import Workspace
 from tests.links import link_folder
+from tests.test_render import PATIENCE, Browser, chrome  # noqa: F401 - the fixture
 
 
 def _free_port() -> int:
@@ -259,7 +263,7 @@ def test_publish_view_static_columnar_treeshakes_and_inlines(tmp_path):
     assert eu_sum_ref["inline"]["c"] == [[sum(i * 10 for i in range(60))]]
 
 
-@pytest.mark.parametrize("path", ["../../nodes/items.txt", "ABSOLUTE"])
+@pytest.mark.parametrize("path", ["../../nodes/items.txt", "ABSOLUTE", "NATIVE"])
 def test_a_published_view_is_made_of_its_own_files(tmp_path, path):
     """On a hub, a path out of the view's folder leads to other projects."""
     proj = _make_sample_project(tmp_path / "proj")
@@ -267,6 +271,8 @@ def test_a_published_view_is_made_of_its_own_files(tmp_path, path):
     (proj / "nodes" / "items.txt").write_text("not the view's")
     if path == "ABSOLUTE":
         path = (proj / "nodes" / "items.txt").as_posix()
+    elif path == "NATIVE":  # with backslashes on Windows, escaped as in any string
+        path = str(proj / "nodes" / "items.txt").replace("\\", "\\\\")
     app = proj / "views" / "demo" / "App.tsx"
     app.write_text(f'import other from "{path}";\nconsole.log(other);\n' + app.read_text(encoding="utf-8"), encoding="utf-8")
     with pytest.raises(PublishViewError, match="outside the view's folder"):
@@ -788,14 +794,63 @@ def test_cli_publish_view_json_and_data_only(tmp_path):
     assert info2["js_file"] == info1["js_file"]
 
 
-@pytest.mark.parametrize("misses", [2, 99])
-def test_a_published_view_asks_again_for_a_file_that_is_not_there_yet(tmp_path, misses):
-    """Right after a deploy the page can be there before its files, and a host may let the browser keep the 404 (#685)."""
-    chrome_bin = os.environ.get("EXUVIA_TEST_CHROME")
-    if not chrome_bin or not Path(chrome_bin).is_file():
-        pytest.skip("EXUVIA_TEST_CHROME is not set")
+# Before the page's own code: the waits it asks for are noted and pass at once, and what it still waits for (a
+# request, a timer) is counted. In the page, because Chrome's own way to do it (--virtual-time-budget with --dump-dom)
+# never ends in some builds (#767).
+HURRY = """
+window.__waits = [];
+window.__asked = 0;  // files of data
+window.__pending = 0;
+const later = window.setTimeout.bind(window), ask = window.fetch.bind(window);
+window.setTimeout = (f, ms = 0, ...args) => {
+  window.__waits.push(ms);
+  window.__pending++;
+  return later(() => { try { f(...args); } finally { window.__pending--; } }, 0);
+};
+window.fetch = (...args) => {
+  if (String(args[0]).includes("/data/")) window.__asked++;
+  window.__pending++;
+  return ask(...args).finally(() => { window.__pending--; });
+};
+"""
 
-    import threading
+
+@contextlib.contextmanager
+def _page(browser: str, before: str = ""):
+    with Browser(browser) as b:
+        page = render._Page(b, 1024, 768, 1)
+        try:
+            if before:
+                page.cmd("Page.addScriptToEvaluateOnNewDocument", {"source": before})
+            yield page
+        finally:
+            page.close()
+
+
+def _errors(page) -> list[str]:
+    """What the page threw or logged as an error."""
+    return [
+        str(e["params"]) for e in page.mine()
+        if e["method"] == "Runtime.exceptionThrown"
+        or (e["method"] == "Runtime.consoleAPICalled" and e["params"].get("type") == "error")
+    ]
+
+
+def _wait(page, js: str, done):
+    """``js`` in the page once ``done`` says so of its value."""
+    deadline = time.monotonic() + PATIENCE
+    while not done(got := page.eval(js)):
+        assert time.monotonic() < deadline, f"{js} is still {got!r}; the page's errors: {_errors(page)}"
+        time.sleep(0.05)
+    return got
+
+
+SUMMARY = "document.getElementById('summary')?.textContent ?? ''"
+
+
+@pytest.mark.parametrize("misses", [2, 99])
+def test_a_published_view_asks_again_for_a_file_that_is_not_there_yet(chrome, tmp_path, misses):  # noqa: F811
+    """Right after a deploy the page can be there before its files, and a host may let the browser keep the 404 (#685)."""
     from collections import Counter
     from functools import partial
     from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -824,32 +879,28 @@ def test_a_published_view_asks_again_for_a_file_that_is_not_there_yet(tmp_path, 
     server = ThreadingHTTPServer(("127.0.0.1", 0), partial(Late, directory=str(out)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        # Virtual time: the waits between two tries pass at once.
-        page = subprocess.run(
-            [chrome_bin, "--headless=new", "--no-sandbox", "--disable-gpu", f"--user-data-dir={tmp_path / 'chrome-profile'}",
-             "--virtual-time-budget=90000", "--dump-dom", f"http://127.0.0.1:{server.server_port}/"],
-            capture_output=True, text=True, encoding="utf-8", timeout=90,
-        ).stdout
+        with _page(chrome, HURRY) as page:
+            page.cmd("Page.navigate", {"url": f"http://127.0.0.1:{server.server_port}/"})
+            if misses == 2:
+                _wait(page, SUMMARY, lambda t: "rows=60 sum=1770 top=item_59" in t)
+            # Until it has asked for its files and waits for nothing more: no answer, no next try.
+            _wait(page, "[window.__asked, window.__pending]", lambda got: got[0] > 0 and got[1] == 0)
+            shown, waits = page.eval(SUMMARY), page.eval("window.__waits")
     finally:
         server.shutdown()
         server.server_close()
     assert asked
     if misses == 2:
-        assert "rows=60 sum=1770 top=item_59" in page
+        assert "rows=60 sum=1770 top=item_59" in shown
         assert set(asked.values()) == {3}
     else:
-        assert "rows=60" not in page
+        assert "rows=0" in shown  # the page is there, without its rows
         assert max(asked.values()) == 6
+        assert sum(waits) <= 90_000 * len(asked)  # the tries for a file are over in a minute and a half
 
 
-def test_publish_view_renders_in_chrome_and_origin_fallback(tmp_path, monkeypatch):
-    chrome_bin = os.environ.get("EXUVIA_TEST_CHROME")
-    if not chrome_bin or not Path(chrome_bin).is_file():
-        pytest.skip("EXUVIA_TEST_CHROME is not set")
-
-    import threading
+def test_publish_view_renders_in_chrome_and_origin_fallback(chrome, tmp_path, monkeypatch):  # noqa: F811
     import uvicorn
-    import websockets
 
     proj = _make_sample_project(tmp_path / "proj")
     _run_project(proj, {"region": "us"})
@@ -874,101 +925,47 @@ def test_publish_view_renders_in_chrome_and_origin_fallback(tmp_path, monkeypatc
 
     static_port = _free_port()
     dyn_port = _free_port()
-    cdp_port = _free_port()
     node = shutil.which("node") or "node"
     p_static = subprocess.Popen([node, str(out_static / "server.mjs")], cwd=out_static, env={**os.environ, "PORT": str(static_port), "HOST": "127.0.0.1"})
     p_dyn = subprocess.Popen([node, str(out_dyn / "server.mjs")], cwd=out_dyn, env={**os.environ, "PORT": str(dyn_port), "HOST": "127.0.0.1"})
-    chrome_proc = subprocess.Popen(
-        [
-            chrome_bin,
-            "--headless=new",
-            "--no-sandbox",
-            "--disable-gpu",
-            f"--remote-debugging-port={cdp_port}",
-            f"--user-data-dir={tmp_path / 'chrome-profile'}",
-            "about:blank",
-        ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
 
     try:
         for url in (
             f"http://127.0.0.1:{static_port}/healthz",
             f"http://127.0.0.1:{dyn_port}/healthz",
             f"http://127.0.0.1:{origin_port}/api/config",
-            f"http://127.0.0.1:{cdp_port}/json/version",
         ):
-            deadline = time.monotonic() + 15.0
+            deadline = time.monotonic() + PATIENCE
             while time.monotonic() < deadline:
                 try:
-                    if httpx.get(url, timeout=1.0).status_code == 200:
+                    if httpx.get(url, timeout=5.0).status_code == 200:
                         break
                 except httpx.HTTPError:
                     time.sleep(0.05)
             else:
                 raise AssertionError(f"Service did not start: {url}")
 
-        async def check_pages() -> None:
-            targets = httpx.get(f"http://127.0.0.1:{cdp_port}/json/list", timeout=5.0).json()
-            ws_url = next(t["webSocketDebuggerUrl"] for t in targets if t.get("type") == "page")
-            async with websockets.connect(ws_url, max_size=4 * 1024 * 1024) as ws:
-                seq = 0
-                errors: list[str] = []
+        with _page(chrome) as page:
+            # 1. Static published view (default US params)
+            page.cmd("Page.navigate", {"url": f"http://127.0.0.1:{static_port}/"})
+            _wait(page, SUMMARY, lambda t: "rows=60 sum=1770 top=item_59 doc=Methodology" in t)
+            assert not _errors(page)
 
-                async def cdp(method: str, params: dict | None = None) -> dict:
-                    nonlocal seq
-                    seq += 1
-                    cid = seq
-                    await ws.send(json.dumps({"id": cid, "method": method, "params": params or {}}))
-                    while True:
-                        msg = json.loads(await ws.recv())
-                        if msg.get("method") == "Runtime.exceptionThrown":
-                            errors.append(str(msg["params"]))
-                        elif msg.get("method") == "Runtime.consoleAPICalled" and msg["params"].get("type") == "error":
-                            errors.append(str(msg["params"]))
-                        if msg.get("id") == cid:
-                            return msg.get("result", {})
+            # 2. Switch to exported EU parameter set via URL query param
+            page.cmd("Page.navigate", {"url": f"http://127.0.0.1:{static_port}/?region=eu"})
+            _wait(page, SUMMARY, lambda t: "rows=60 sum=17700" in t and "doc=Methodology" in t)
+            assert not _errors(page)
 
-                await cdp("Page.enable")
-                await cdp("Runtime.enable")
-
-                async def wait_text(js: str, expected: str) -> str:
-                    deadline = time.monotonic() + 10.0
-                    last = ""
-                    while time.monotonic() < deadline:
-                        r = await cdp("Runtime.evaluate", {"expression": js, "returnByValue": True})
-                        last = str((r.get("result") or {}).get("value") or "")
-                        if expected in last:
-                            return last
-                        await asyncio.sleep(0.05)
-                    raise AssertionError(f"Expected {expected!r} in {last!r}; errors={errors}")
-
-                # 1. Static published view (default US params)
-                await cdp("Page.navigate", {"url": f"http://127.0.0.1:{static_port}/"})
-                txt = await wait_text("document.getElementById('summary')?.textContent || ''", "rows=60 sum=1770 top=item_59 doc=Methodology")
-                assert "rows=60" in txt
-                assert not errors
-
-                # 2. Switch to exported EU parameter set via URL query param
-                await cdp("Page.navigate", {"url": f"http://127.0.0.1:{static_port}/?region=eu"})
-                txt_eu = await wait_text("document.getElementById('summary')?.textContent || ''", "rows=60 sum=17700")
-                assert "doc=Methodology" in txt_eu
-                assert not errors
-
-                # 3. Dynamic useQuery(sql) view hitting live origin GET /api/views/demo/query
-                await cdp("Page.navigate", {"url": f"http://127.0.0.1:{dyn_port}/"})
-                await wait_text("document.querySelector('ul')?.textContent || ''", "item_59:59")
-                assert not errors
-
-        asyncio.run(check_pages())
+            # 3. Dynamic useQuery(sql) view hitting live origin GET /api/views/demo/query
+            page.cmd("Page.navigate", {"url": f"http://127.0.0.1:{dyn_port}/"})
+            _wait(page, "document.querySelector('ul')?.textContent ?? ''", lambda t: "item_59:59" in t)
+            assert not _errors(page)
     finally:
         origin_srv.should_exit = True
         origin_thread.join(timeout=5)
-        for p in (p_static, p_dyn, chrome_proc):
+        for p in (p_static, p_dyn):
             p.terminate()
             try:
                 p.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 p.kill()
-

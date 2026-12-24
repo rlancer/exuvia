@@ -41,8 +41,21 @@ exuvia push model_scores scores.csv --url https://exuvia.example.com/p/research 
 - **Each push is a run** of the node, triggered `push`, with who pushed it
   and the note in its log. Freshness, history, views and downloads treat
   it like a computed output, and a new output cascades to the nodes that
-  read it. Pushing the same data again makes the same output, which stops
-  the cascade.
+  read it.
+- **The same data again starts nothing.** A push on its own cascades only
+  when its output is new. Pushing unchanged data still records a run, whose
+  `receipt.changed` is false, but asks for no cascade: `cascade`,
+  `up_to_date` and `already_running` in the answer are all empty, and
+  `exuvia push` says so:
+
+  ```text
+  pushed model_scores: 1200 rows, output 78a0fbd56c8931a6 (run 9ca397f80223)
+  unchanged: nothing downstream was started
+  ```
+
+  That holds for a node downstream that is stale or whose last run failed,
+  too: pushing the same file again doesn't start it. Run that node, or ask
+  for the cascade (`POST /api/cascade`, below).
 - **Nothing on the hub runs it.** Runs leave push nodes out, and running one
   by name (from the workbench, the API or the agent) says it is pushed. Until
   the first push it shows `new`, "waiting for a push", and a node reading it
@@ -89,12 +102,14 @@ exuvia push model_scores scores.csv --url https://exuvia.example.com/p/research 
   that fails stops the batch before the cascade; push again, since unchanged
   data makes the same output and costs nothing. Until the cascade, the
   nodes downstream show `stale` and keep their last output, all built from
-  the earlier inputs. A push's answer lists the nodes downstream it started
-  (`cascade`), and those it left alone: the ones already up to date
+  the earlier inputs. The answer to a cascade lists the nodes downstream it
+  started (`cascade`), and those it left alone: the ones already up to date
   (`up_to_date`), and the ones a run already going on the same inputs will
-  bring up to date (`already_running`, `{node: that run's id}`).
-  `POST /api/cascade` and `push_many` answer the same way, so pushing
-  unchanged data starts nothing and says so: `exuvia push` prints
+  bring up to date (`already_running`, `{node: that run's id}`). Unlike a
+  push on its own, `push_many` and `exuvia push` with several files always ask
+  for the cascade, also when none of the data changed (unless they are
+  [atomic](#atomic-multi-node-push-batches)). So they start what is stale or
+  failed downstream, and name what was fresh: `exuvia push` prints
   `already up to date: side` and `already running: joined (run 3f9c2a1b7d4e)`.
   (Before `already_running`, `up_to_date` held both kinds; it now holds only
   the nodes that are up to date, and an older `exuvia push` leaves the others
@@ -168,7 +183,8 @@ Every node in the batch is validated (format, schema, keys, publisher scope)
 before any node commits. If any item fails, no node advances and downstream
 outputs stay on their previous consistent versions. Supplying an
 `idempotency_key` (`--idempotency-key`) makes retries safe without creating
-duplicate runs.
+duplicate runs. The batch cascades from the nodes whose output is new; when
+none is, it starts nothing and names no nodes, as a push on its own does.
 
 ## Uploading versioned source files
 

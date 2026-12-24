@@ -2,7 +2,10 @@
 node's unsaved edits outlive its editor (#698), Back returns to where you were
 and an address opened in the page is followed (#699), and a node picked in
 Ctrl+K comes into view on the canvas (#702). A project with nothing in it opens
-on one question instead of an empty workbench.
+on one question instead of an empty workbench. The first Markdown shown waits
+for its renderer as plain text, and nothing around it goes (#775). A notebook
+opened on a cell, or taken to one picked elsewhere, keeps it in view while the
+page takes its shape.
 
 Drives a real headless Chrome over CDP, named by EXUVIA_TEST_CHROME, against
 the built UI; skipped without them."""
@@ -17,6 +20,7 @@ import pytest
 import uvicorn
 
 from exuvia import render
+from exuvia.workspace import Workspace
 from tests.test_hub_windowed import PATIENCE, Browser, wait_for
 from tests.test_render import UI, chrome  # noqa: F401 - the fixture
 
@@ -189,4 +193,190 @@ def test_an_empty_project_starts_with_one_question(chrome, tmp_path, monkeypatch
               const send = document.querySelector('aside button[aria-label="Send"]');
               return prompt.getBoundingClientRect().bottom <= send.getBoundingClientRect().top;
             })()""")
+        page.close()
+
+
+@pytest.fixture(scope="module")
+def written(tmp_path_factory):
+    """A project with Markdown in each place that shows a document's: a README, and a post on the timeline."""
+    root = tmp_path_factory.mktemp("written")
+    (root / "nodes").mkdir()
+    (root / "nodes" / "n01.sql").write_text("select 1 as x\n")
+    (root / "README.md").write_text("The **readme** of [[node:n01]].\n")
+    ws = Workspace(root)
+    ws.store.add_posts([{
+        "id": "p1", "run_id": "r1", "node": "n01", "seq": 0, "trigger": "schedule", "created_at": time.time(),
+        "body": "The **post** of [[node:n01]].",
+    }])
+    ws.store.close()
+    with serving(root) as url:
+        yield url
+
+
+# The text of the first Markdown in each place, and what is beside it there and has to stay too.
+MARKDOWN = {
+    "Timeline": ("The **post** of [[node:n01]].", "post", "aside[aria-label='Filter the timeline']"),
+    "Docs": ("The **readme** of [[node:n01]].", "readme", "[aria-label=Documents]"),
+    "notebook": ("The **readme** of [[node:n01]].", "readme", "article[aria-label=README]"),
+}
+
+
+@pytest.mark.parametrize("width", [1280, 390])
+@pytest.mark.parametrize("place", MARKDOWN)
+def test_the_first_markdown_does_not_blank_the_page(chrome, written, monkeypatch, place, width):  # noqa: F811 - the fixture
+    monkeypatch.setattr(render, "CONNECT_TIMEOUT", PATIENCE)
+    plain, bold, beside = MARKDOWN[place]
+    with Browser(chrome) as b:
+        page = render._Page(b, width, 800, 1)
+        page.cmd("Page.navigate", {"url": written})
+        wait_for(page, "document.querySelectorAll('.react-flow__node-card').length > 0")
+        # The renderer's script is held until the test lets it go: no race with it.
+        held, let_go = [], False
+
+        def release(request):
+            b.post("Fetch.continueRequest", {"requestId": request}, page.session)
+
+        def paused(e):
+            if e.get("method") == "Fetch.requestPaused" and e.get("sessionId") == page.session:
+                held.append(e["params"]["requestId"])
+                if let_go:
+                    release(held[-1])
+
+        b.on_event = paused
+        page.cmd("Fetch.enable", {"patterns": [{"urlPattern": "*/assets/Markdown-*.js"}]})
+        # Every change to the page is looked at: did one leave it without its bars?
+        page.eval("""(() => {
+          const shown = (s) => [...document.querySelectorAll(s)].some((e) => e.getClientRects().length > 0);
+          window.__bars = () => shown('header') && shown('[role=tablist]');
+          window.__blank = 0;
+          new MutationObserver(() => { if (!window.__bars()) window.__blank++; })
+            .observe(document, { subtree: true, childList: true, attributes: true });
+        })()""")
+        assert page.eval("window.__bars()")
+        if place == "notebook":
+            page.eval("location.hash = '#notebook'")
+        else:
+            tab(page, place)
+
+        waiting = f"document.body.innerText.includes({json.dumps(plain)})"
+        wait_for(page, f"!window.__bars() || {waiting}")
+        # The browser says it holds the script a moment after the page asks for it, which can be after the text shows.
+        deadline = time.monotonic() + PATIENCE
+        while not held and time.monotonic() < deadline:
+            b.pump(0.1)
+        assert held, "the Markdown renderer was not asked for: is its script named otherwise now?"
+        assert page.eval("window.__blank") == 0
+        assert page.eval(f"document.querySelector({json.dumps(beside)}).getClientRects().length > 0")
+
+        let_go = True
+        for request in list(held):
+            release(request)
+        wait_for(page, f"[...document.querySelectorAll('strong')].some((e) => e.innerText === {json.dumps(bold)})")
+        assert not page.eval(waiting)
+        assert page.eval("window.__blank") == 0
+        page.close()
+
+
+@pytest.fixture(scope="module")
+def noted(tmp_path_factory):
+    """A chain of 12 nodes, nothing run, and a README: its URL."""
+    root = tmp_path_factory.mktemp("noted")
+    (root / "nodes").mkdir()
+    for i in range(1, 13):
+        (root / "nodes" / f"n{i:02}.sql").write_text(("select 1 as x" if i == 1 else f"select * from n{i - 1:02}") + "\n")
+    (root / "README.md").write_text("# Notes\n\n" + "A **line** of the README.\n\n" * 20)
+    with serving(root) as url:
+        yield url
+
+
+# Where n09's cell is once the page has been still for half a second and the cells in or near view have their previews
+# (a wait for one is taller than what it says here, and on a busy machine can be long): how far its middle is from the
+# notebook's (its top from the notebook's top, less its margin, when it is the taller), and whether the README is there.
+CELL = """
+(async () => {
+  const cell = () => [...document.querySelectorAll('article')].find((a) => a.innerText.trim().startsWith('n09'));
+  const pane = () => { let e = cell().parentElement; while (getComputedStyle(e).overflowY !== 'auto') e = e.parentElement; return e; };
+  const shape = () => cell() ? [pane().scrollTop, pane().scrollHeight, cell().getBoundingClientRect().top].join() : '';
+  const NEAR = 390;  // cells load from 400 px away (useSeen)
+  const waits = () => {
+    const { top, bottom } = pane().getBoundingClientRect();
+    return [...document.querySelectorAll('article')].some((a) => {
+      const r = a.getBoundingClientRect();
+      return /^n\d\d$/.test(a.ariaLabel) && r.bottom > top - NEAR && r.top < bottom + NEAR && !a.innerText.includes('No output yet.');
+    });
+  };
+  for (let was = shape(), since = performance.now(); !was || performance.now() - since < 500;) {
+    await new Promise((then) => requestAnimationFrame(then));
+    const now = shape();
+    if (now !== was || (now && waits())) { was = now; since = performance.now(); }
+  }
+  const [c, p] = [cell().getBoundingClientRect(), pane().getBoundingClientRect()];
+  const off = c.height > p.height ? c.top - p.top - parseFloat(getComputedStyle(cell()).scrollMarginTop) : (c.top + c.bottom - p.top - p.bottom) / 2;
+  return { off, top: c.top, x: p.left + p.width / 2, y: p.top + p.height / 2, readme: !!document.querySelector('article[aria-label=README] strong') };
+})()"""
+
+
+# What the notebook does to its scroll after the last turn of the wheel, and that it has scrolled at all.
+SCROLLS = """(() => {
+  window.__brought = 0; window.__moved = false;
+  const own = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (...a) { if (this.tagName === 'ARTICLE') window.__brought++; return own.apply(this, a); };
+  window.addEventListener('wheel', () => { window.__brought = 0; }, { capture: true, passive: true });
+  document.addEventListener('scroll', (e) => { if (e.target.querySelector?.('article')) window.__moved = true; }, true);
+})()"""
+
+
+@pytest.mark.parametrize("scrolled", [False, True], ids=["left", "scrolled"])
+@pytest.mark.parametrize("size", [(1280, 720), (390, 844)], ids=["1280", "390"])
+@pytest.mark.parametrize("how", ["opened", "picked"])
+def test_a_notebook_taken_to_a_cell_stays_on_it(chrome, noted, monkeypatch, how, size, scrolled):  # noqa: F811 - the fixture
+    monkeypatch.setattr(render, "CONNECT_TIMEOUT", PATIENCE)
+    with Browser(chrome) as b:
+        page = render._Page(b, *size, 1)
+        page.cmd("Page.navigate", {"url": noted})
+        wait_for(page, "document.querySelectorAll('.react-flow__node-card').length > 0")
+        # The README's text is held until the cells have their shape, and the person has scrolled.
+        held = []
+
+        def paused(e):
+            if e.get("method") == "Fetch.requestPaused" and e.get("sessionId") == page.session:
+                held.append(e["params"]["requestId"])
+
+        b.on_event = paused
+        page.cmd("Fetch.enable", {"patterns": [{"urlPattern": "*/api/docs/README*"}]})
+        page.eval(SCROLLS)
+        if how == "opened":
+            page.eval("location.hash = '#notebook/n09'")
+        else:  # from the top of the notebook, where the cells on the way have not been drawn yet
+            page.eval("location.hash = '#notebook'")
+            assert page.eval(CELL)["off"] > size[1]
+            page.eval("window.__moved = false")
+            pick(page, "n09")
+            wait_for(page, "window.__moved")
+        # Picked, the wheel turns while the page still scrolls to the cell; opened, once it is there.
+        if how == "opened" or not scrolled:
+            before = page.eval(CELL)
+            assert abs(before["off"]) <= 2 and not before["readme"], before
+        if scrolled:
+            at = page.eval("(() => { const r = document.querySelector('article').parentElement.getBoundingClientRect(); return r.left + r.width / 2; })()")
+            page.cmd("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": at, "y": 300, "deltaX": 0, "deltaY": -120})
+            before = page.eval(CELL)
+            assert how == "picked" or before["off"] > 50, before
+        deadline = time.monotonic() + PATIENCE
+        while not held and time.monotonic() < deadline:
+            b.pump(0.1)
+        assert held, "the README was not asked for"
+
+        b.on_event = None
+        for request in held:
+            b.post("Fetch.continueRequest", {"requestId": request}, page.session)
+        page.cmd("Fetch.disable")
+        wait_for(page, "!!document.querySelector('article[aria-label=README] strong')")
+        after = page.eval(CELL)
+        assert after["readme"]
+        if scrolled:  # not touched since
+            assert page.eval("window.__brought") == 0, (before, after)
+            assert how == "picked" or abs(after["top"] - before["top"]) <= 2, (before, after)
+        else:
+            assert abs(after["off"]) <= 2, (before, after)
         page.close()

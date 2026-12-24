@@ -66,6 +66,51 @@ function useSeen(el: HTMLElement | null): boolean {
 }
 
 /**
+ * `bring` a cell into view, and again whenever the column or the pane changes
+ * size while the page takes its shape (the README, the previews): until both
+ * have been still for a second and nothing is `awaited`, or someone scrolls,
+ * clicks or types. Where the pane is `moving` to the cell already (a smooth
+ * scroll), it starts once that has ended. Returns what ends it sooner.
+ */
+function hold(scroller: HTMLElement, column: HTMLElement, bring: () => void, awaited: () => boolean, moving: boolean): () => void {
+  let timer = 0;
+  let [at, tall] = [0, 0];
+  const off = new AbortController();
+  const ro = new ResizeObserver(() => {
+    bring();
+    [at, tall] = [scroller.scrollTop, column.offsetHeight];
+    rest();
+  });
+  const stop = () => {
+    clearTimeout(timer);
+    ro.disconnect();
+    off.abort();
+  };
+  const follow = () => {
+    moving = false;
+    [column, scroller].forEach((el) => ro.observe(el)); // which calls it once for the start
+    rest();
+  };
+  // `scrollend` does not always come (an older browser, nothing to scroll, a scroll cut short as cells on
+  // the way change height): no scroll for a moment is the end too.
+  const rest = () => {
+    clearTimeout(timer);
+    timer = window.setTimeout(() => (moving ? follow() : awaited() ? rest() : stop()), moving ? 200 : 1000);
+  };
+  const onScroll = () => {
+    if (moving) rest();
+    // Moved, though not by `bring` nor by a change of height: a wheel over a view's frame, which is not heard here.
+    else if (column.offsetHeight === tall && Math.abs(scroller.scrollTop - at) > 2) stop();
+  };
+  scroller.addEventListener("scroll", onScroll, { passive: true, signal: off.signal });
+  scroller.addEventListener("scrollend", () => moving && follow(), { signal: off.signal });
+  (["wheel", "touchstart", "pointerdown", "keydown"] as const).forEach((t) => window.addEventListener(t, stop, { passive: true, capture: true, signal: off.signal }));
+  if (moving) rest();
+  else follow();
+  return stop;
+}
+
+/**
  * The graph as a document: its nodes top to bottom in reading order
  * (notebookOrder.ts), cut into sections by stage, each node a cell with what
  * it is for, what it reads, its code and a preview of its output, and each
@@ -191,33 +236,41 @@ export function Notebook(props: {
     [setFoldList],
   );
 
-  // The selected node's cell in view: centred when the notebook opens on it,
-  // brought in when it is picked elsewhere, and opened if it (or its stage) was folded.
+  // The selected node's cell in view: centred when the notebook opens on it, brought in when it is picked
+  // elsewhere, kept there while the page settles, and opened if it (or its stage) was folded.
+  const [column, setColumn] = useState<HTMLElement | null>(null);
+  const unpin = useRef<() => void>(() => {});
+  useEffect(() => () => unpin.current(), []);
+  const readmeAwaited = useRef(true);
+  readmeAwaited.current = readme === undefined;
   useEffect(() => {
-    if (!scroller) return;
+    if (!scroller || !column) return;
     const smooth = !first.current;
     first.current = false;
     const here = own.current !== null && own.current === selected;
     own.current = null;
-    if (!selected || here) return;
-    const bring = () => {
+    if (here) return;
+    unpin.current();
+    if (!selected) return;
+    const bring = (behavior: ScrollBehavior) => {
       const el = cells.current.get(selected);
-      if (!el) return;
-      const box = scroller.getBoundingClientRect();
-      const r = el.getBoundingClientRect();
-      if (smooth && r.top >= box.top && r.top <= box.bottom - 96) return;
-      el.scrollIntoView({ block: r.height > box.height ? "start" : "center", behavior: smooth ? "smooth" : "auto" });
+      const tall = el && el.getBoundingClientRect().height > scroller.getBoundingClientRect().height;
+      el?.scrollIntoView({ block: tall ? "start" : "center", behavior });
     };
-    if (unfold(selected)) afterUnfold.current = bring;
-    else bring();
-  }, [selected, scroller, unfold]);
+    const go = () => {
+      const box = scroller.getBoundingClientRect();
+      const top = cells.current.get(selected)?.getBoundingClientRect().top;
+      if (top === undefined || (smooth && top >= box.top && top <= box.bottom - 96)) return;
+      bring(smooth ? "smooth" : "auto");
+      unpin.current = hold(scroller, column, () => bring("auto"), () => readmeAwaited.current, smooth);
+    };
+    if (unfold(selected)) afterUnfold.current = go;
+    else go();
+  }, [selected, scroller, column, unfold]);
 
   // An entry picked in the contents goes to the top of the page, and stays
   // there while the cells above it load and change height, until the page is
   // scrolled by hand. A folded one is opened first.
-  const [column, setColumn] = useState<HTMLElement | null>(null);
-  const unpin = useRef<() => void>(() => {});
-  useEffect(() => () => unpin.current(), []);
   const goTo = useCallback(
     function goTo(e: Entry) {
       if (e.kind === "node") pick(e.id);
@@ -429,8 +482,8 @@ function NotebookContents(props: {
   return <ContentsPanel sections={props.sections} readme={props.readme} folded={props.folded} current={current} onPick={pick} onClose={props.onClose} />;
 }
 
-/** The project's README.md and its documents, while it has one with something in it; else null. */
-function useReadme(project: Project): { text: string; docs: ProjectDoc[] | null } | null {
+/** The project's README.md and its documents, while it has one with something in it; else null, and undefined until that is known. */
+function useReadme(project: Project): { text: string; docs: ProjectDoc[] | null } | null | undefined {
   const docs = useDocs(project);
   const has = !!docs?.some((d) => d.path === "README.md");
   const [text, setText] = useState<string | null>(null);
@@ -439,12 +492,13 @@ function useReadme(project: Project): { text: string; docs: ProjectDoc[] | null 
     let live = true;
     api.doc("README.md").then(
       (d) => live && setText(d.source),
-      () => live && setText(null),
+      () => live && setText(""),
     );
     return () => {
       live = false;
     };
   }, [has, project]);
+  if (!docs || (has && text === null)) return undefined;
   return has && text?.trim() ? { text, docs } : null;
 }
 
@@ -620,11 +674,9 @@ const NodeCell = memo(function NodeCell(props: {
       <div {...stylex.props(styles.cellBody)}>
         {node.description ? (
           // A docstring (or a SQL node's header comment) is Markdown, as a notebook's text cell is.
-          <Suspense fallback={<Text xstyle={styles.prose}>{node.description}</Text>}>
-            <Markdown density="compact" headingLevelStart={4} contentWidth="75ch">
-              {node.description}
-            </Markdown>
-          </Suspense>
+          <Markdown density="compact" headingLevelStart={4} contentWidth="75ch">
+            {node.description}
+          </Markdown>
         ) : null}
         {node.deps.length > 0 && (
           <Text type="supporting" color="secondary">
@@ -960,7 +1012,6 @@ const styles = stylex.create({
     paddingInlineStart: spacingVars["--spacing-4"],
     paddingInlineEnd: spacingVars["--spacing-4"],
   },
-  prose: { whiteSpace: "pre-line", maxWidth: "75ch" },
   pre: { whiteSpace: "pre-wrap" },
   chevron: { display: "inline-flex", transitionProperty: "transform", transitionDuration: durationVars["--duration-fast"] },
   chevronOpen: { transform: "rotate(90deg)" },
