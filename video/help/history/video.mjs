@@ -19,7 +19,7 @@ export default async function film(s, { stage }) {
   const server = spawn("uvx", ["exuvia", "serve", "my-research"], { cwd: home, stdio: "ignore" });
   s.children.push(server);
 
-  const card = await s.card({ kicker: "exuvia tutorial", title: "History and versions", url: DOCS });
+  const card = await s.card({ kicker: "Tutorial", title: "History and versions", url: DOCS, art: "mark" });
   const shell = await s.terminal({ port: 7432, home, title: "~" });
 
   const find = (file, text) => {
@@ -31,22 +31,7 @@ export default async function film(s, { stage }) {
     throw new Error(`"${text}" is not in ${file}`);
   };
 
-  await s.show(card);
-  s.start();
-  const app = await s.newPage();
-  await s.beat("intro", async () => {
-    for (let i = 0; ; i++) {
-      try {
-        await app.goto(APP);
-        break;
-      } catch (error) {
-        if (i > 120) throw error;
-        await new Promise((r) => setTimeout(r, 250));
-      }
-    }
-    await app.locator('.react-flow__node[data-id="hello"]').waitFor();
-  });
-
+  const app = await s.newPage(APP);
   const node = (name) => app.locator(`.react-flow__node[data-id="${name}"]`);
   const tab = (name) => app.getByRole("tablist", { name: /code, data, runs/ }).getByRole("tab", { name: new RegExp(`^${name}`) });
   const editor = () => app.locator(".cm-editor").first();
@@ -58,32 +43,36 @@ export default async function film(s, { stage }) {
     await s.type(to, { cps: 12 });
   };
   const sidePanel = (name) => app.getByRole("tab", { name, exact: true }).last();
+  await node("hello").waitFor();
+
+  await s.show(card);
+  s.start();
+  await s.beat("intro");
 
   // ---- every save is kept ---------------------------------------------------
   await s.show(app);
   await s.beat("edit", async () => {
-    await s.click(node("hello"), { dx: 0.3 });
+    await s.click(node("hello"), { dx: 0.3, on: "a small node" });
     await editor().waitFor();
-    await s.said("Add a fourth");
+    await s.said("a fourth", { lead: 0.8 });
     // One selection: find() reads the file on disk, which has no unsaved edits.
     await retype("nodes/hello.py", '[1, 2, 3], "y": [1, 4, 9]', '[1, 2, 3, 4], "y": [1, 4, 9, 16]');
     await save();
   });
   await s.show(shell.page);
   await s.beat("disk", async () => {
+    await s.said("In your own", { lead: 1 });
     await shell.run("sed -i 's/a tiny table/a table of squares/' my-research/nodes/hello.py");
   });
   await s.show(app);
   await s.beat("history", async () => {
-    await s.click(tab("History"));
-    await s.wait(0.6);
-    await s.hover(app.getByText("file on disk").first(), 0.8, { on: "how each was made" });
+    await s.click(tab("History"), { on: "history" });
+    await s.hover(app.getByText("file on disk").first(), 0.8, { on: "how each one" });
   });
   await s.beat("diff", async () => {
     const panel = app.getByRole("tabpanel").last();
-    await s.click(panel.getByText(/ago/).nth(1));
-    await s.wait(1);
-    await s.click(app.getByRole("combobox").filter({ hasText: "vs previous" }).first(), { on: "Versus current" });
+    await s.click(panel.getByText("workbench", { exact: true }).first(), { on: "Pick one" });
+    await s.click(app.getByRole("combobox").filter({ hasText: "vs previous" }).first(), { on: "compare it" });
     await s.click(app.getByRole("option", { name: /vs current/ }).first());
     await s.wait(1);
   });
@@ -92,7 +81,7 @@ export default async function film(s, { stage }) {
   await s.beat("tag", async () => {
     await s.click(sidePanel("History"));
     await s.click(app.getByText("Tags", { exact: true }).last());
-    await s.click(app.getByRole("button", { name: /New tag/ }), { on: "Tag this version" });
+    await s.click(app.getByRole("button", { name: /New tag/ }), { on: "give this version" });
     const dialog = app.getByRole("dialog");
     await s.click(dialog.getByRole("textbox").first());
     await s.type("v1", { cps: 10 });
@@ -116,8 +105,8 @@ export default async function film(s, { stage }) {
 
   // ---- go back -------------------------------------------------------------------
   await s.beat("compare", async () => {
-    await s.click(app.getByText("v1", { exact: true }).first());
-    await s.wait(1.2);
+    await s.click(app.getByText("v1", { exact: true }).first(), { on: "Open the tag" });
+    await s.wait(0.8);
     await s.hover(app.getByText("changed", { exact: true }).first(), 1);
   });
   await s.beat("restore", async () => {
@@ -133,14 +122,15 @@ export default async function film(s, { stage }) {
   // ---- git ----------------------------------------------------------------------------
   await s.show(shell.page);
   await s.beat("mirror", async () => {
-    await shell.run("clear", { cps: 12 });
-    await shell.run("uvx exuvia mirror research-code --project my-research");
+    await shell.run("clear", { cps: 30 });
+    await s.said("exuvia mirror", { lead: 0.4 });
+    await shell.run("uvx exuvia mirror research-code --project my-research", { cps: 22 });
   });
   await s.beat("gitlog", async () => {
     await shell.run("cd research-code && git log --oneline --decorate", { cps: 20 });
   });
 
-  const end = await s.card({ kicker: "exuvia docs", title: "Execution model", url: DOCS });
+  const end = await s.card({ kicker: "Build and ship data apps with AI", title: "Go ahead, change something.", url: "exuvia.run" });
   await s.show(end);
   await s.beat("outro");
 }

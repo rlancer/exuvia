@@ -1,38 +1,38 @@
 {
  "intro": {
-  "duration": 11.311
+  "duration": 9.9
  },
  "edit": {
-  "duration": 5.224
+  "duration": 4.937
  },
  "disk": {
-  "duration": 6.792
+  "duration": 7.184
  },
  "history": {
-  "duration": 12.121
+  "duration": 8.647
  },
  "diff": {
-  "duration": 7.131
+  "duration": 4.963
  },
  "tag": {
-  "duration": 10.005
+  "duration": 8.647
  },
  "change": {
-  "duration": 4.598
+  "duration": 4.049
  },
  "compare": {
-  "duration": 5.669
+  "duration": 5.747
  },
  "restore": {
-  "duration": 9.613
+  "duration": 7.889
  },
  "mirror": {
-  "duration": 9.509
+  "duration": 7.419
  },
  "gitlog": {
-  "duration": 12.382
+  "duration": 5.564
  },
  "outro": {
-  "duration": 8.307
+  "duration": 3.762
  }
 }
