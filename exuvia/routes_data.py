@@ -153,6 +153,36 @@ def _export_output(
     raise HTTPException(404, f"{name} has no output yet for these parameters")
 
 
+def _deny_link_if_policy_protected(request: Request, ctx: Ctx, node: str | None = None) -> None:
+    """Anonymous share links (``method == 'link'``) never receive data protected
+    by an active app data policy (or private entitlement/role tables) (#778)."""
+    from . import auth
+
+    ident = auth.current()
+    if ident is None or ident.method != "link":
+        return
+    hub = getattr(request.app.state, "hub", None)
+    app_access = getattr(hub, "app_access", None)
+    if app_access is None:
+        return
+    pid = ctx.ws.project_id or ctx.ws.project.root.name
+    protected = app_access.protected_nodes(pid)
+    if not protected:
+        return
+    if node is None:
+        raise HTTPException(
+            403,
+            "anonymous share links cannot query projects with data-policy-protected outputs; "
+            "sign in with an authorized account",
+        )
+    if node in protected:
+        raise HTTPException(
+            403,
+            f"anonymous share links cannot access policy-protected output {node}; "
+            "sign in with an authorized account",
+        )
+
+
 def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]:
     """Add the routes that read a node's output to ``r``. Returns the
     ``/nodes/{name}/data`` route's function, which the views' and the
@@ -184,6 +214,7 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
         of its own. For a partitioned output, ``partitions`` (``lo..hi``,
         either end optional, or one value) keeps those partitions and reads
         only the files that hold them."""
+        _deny_link_if_policy_protected(request, ctx, name)
         _need(ctx.ws, name)
         resolved = resolve_params(ctx.ws, query_params(params))
         rng = partition_range(partitions)
@@ -243,6 +274,7 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
 
     @r.get("/nodes/{name}/stats")
     def node_stats(
+        request: Request,
         name: str,
         params: str | None = None,
         run_id: str | None = None,
@@ -255,6 +287,7 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
         ``columns``, each with its ``type``, ``nulls``, ``min``, ``max`` and
         ``bytes``. A figure the writer did not record is null. ``part`` picks
         one output of a node with several. 404 when it is not a table."""
+        _deny_link_if_policy_protected(request, ctx, name)
         _need(ctx.ws, name)
         try:
             out = ctx.ws.table_stats(name, resolve_params(ctx.ws, query_params(params)), run_id, part)
@@ -268,6 +301,7 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
 
     @r.get("/nodes/{name}/partitions")
     def partitions_of(
+        request: Request,
         name: str, params: str | None = None, run_id: str | None = None, ctx: Ctx = Depends(get_ctx)
     ) -> dict[str, Any]:
         """A partitioned output's manifest: ``partitions`` (each value with
@@ -276,6 +310,7 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
         ``/artifacts/{name}/{artifact_id}.parquet``. ``artifact_id`` is the
         output's id, which changes only when its data does. 404 for an
         output that isn't partitioned."""
+        _deny_link_if_policy_protected(request, ctx, name)
         _need(ctx.ws, name)
         try:
             out = ctx.ws.partitions_of(name, resolve_params(ctx.ws, query_params(params)), run_id)
@@ -289,6 +324,7 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
 
     @r.get("/nodes/{name}/export", response_model=None)
     def export_node(
+        request: Request,
         name: str,
         format: str = "csv",
         params: str | None = None,
@@ -306,6 +342,7 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
         ``filename`` (no extension) names the download; the default is the
         node's name and the run's parameter values. Excel takes at most one
         sheet's 1,048,575 rows: a bigger table is a 413."""
+        _deny_link_if_policy_protected(request, ctx, name)
         _need(ctx.ws, name)
         return _export_output(
             ctx.ws, name, format, resolve_params(ctx.ws, query_params(params)), run_id, part, filename,
@@ -316,7 +353,7 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
     # one picked from a set, so its operation id changed from start to start.
     @r.head("/artifacts/{node}/{filename}", response_model=None)
     @r.get("/artifacts/{node}/{filename}", response_model=None)
-    def artifact(node: str, filename: str, ctx: Ctx = Depends(get_ctx)) -> FileResponse:
+    def artifact(request: Request, node: str, filename: str, ctx: Ctx = Depends(get_ctx)) -> FileResponse:
         """The stored file of one output, ``<artifact_id>.parquet``,
         ``<artifact_id>.json`` or ``<artifact_id>.zip`` (several outputs),
         or one chunk of a partitioned output (``GET /nodes/{node}/partitions``
@@ -324,6 +361,7 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
         content, so the answer never changes and can be cached for good;
         ``Range`` requests are honoured, which lets a client read part of a
         Parquet file."""
+        _deny_link_if_policy_protected(request, ctx, node)
         artifact_id, _, ext = filename.rpartition(".")
         kind = ARTIFACT_KINDS.get(ext)
         try:
@@ -342,10 +380,11 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
 
     @r.head("/artifacts/{node}/{artifact_id}/{filename}", response_model=None)
     @r.get("/artifacts/{node}/{artifact_id}/{filename}", response_model=None)
-    def artifact_part(node: str, artifact_id: str, filename: str, ctx: Ctx = Depends(get_ctx)) -> FileResponse:
+    def artifact_part(request: Request, node: str, artifact_id: str, filename: str, ctx: Ctx = Depends(get_ctx)) -> FileResponse:
         """One part of an output with several (``<artifact_id>.zip``), as a
         file of its own: ``<part>.parquet`` or ``<part>.json``. Cached like
         the whole artifact, since the id names the content of every part."""
+        _deny_link_if_policy_protected(request, ctx, node)
         part, _, ext = filename.rpartition(".")
         kind = ARTIFACT_KINDS.get(ext)
         try:
@@ -363,7 +402,7 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
         )
 
     # -- versioned source files (#737) ---------------------------------------
-    def _resolve_sf(ws: Any, file_id: str) -> tuple[dict[str, Any], Path]:
+    def _resolve_sf(request: Request, ctx: Ctx, file_id: str) -> tuple[dict[str, Any], Path]:
         from .source_files import (
             SourceFileExpiredError,
             SourceFileForbiddenError,
@@ -371,8 +410,11 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
             resolve_authorized_file,
         )
 
+        rec_hint = ctx.ws.store.source_file(file_id)
+        if rec_hint is not None:
+            _deny_link_if_policy_protected(request, ctx, rec_hint.get("node"))
         try:
-            return resolve_authorized_file(ws, file_id)
+            return resolve_authorized_file(ctx.ws, file_id)
         except SourceFileExpiredError as e:
             raise HTTPException(410, str(e)) from e
         except SourceFileForbiddenError as e:
@@ -381,23 +423,23 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
             raise HTTPException(404, str(e)) from e
 
     @r.get("/source-files/{file_id}")
-    def source_file_meta(file_id: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+    def source_file_meta(request: Request, file_id: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         from .source_files import public_meta
 
-        rec, _ = _resolve_sf(ctx.ws, file_id)
+        rec, _ = _resolve_sf(request, ctx, file_id)
         return public_meta(rec)
 
     @r.get("/source-files/{file_id}/preview")
-    def source_file_preview(file_id: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+    def source_file_preview(request: Request, file_id: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         from .source_files import extract_preview, public_meta
 
-        rec, local = _resolve_sf(ctx.ws, file_id)
+        rec, local = _resolve_sf(request, ctx, file_id)
         raw = local.read_bytes()
         return {"file": public_meta(rec), "preview": extract_preview(raw, rec["filename"], rec["media_type"])}
 
     @r.get("/source-files/{file_id}/download", response_model=None)
-    def source_file_download(file_id: str, ctx: Ctx = Depends(get_ctx)) -> FileResponse:
-        rec, local = _resolve_sf(ctx.ws, file_id)
+    def source_file_download(request: Request, file_id: str, ctx: Ctx = Depends(get_ctx)) -> FileResponse:
+        rec, local = _resolve_sf(request, ctx, file_id)
         disp = _content_disposition(rec["filename"])
         return FileResponse(
             local,
@@ -410,10 +452,10 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
         )
 
     @r.get("/source-files/{file_id}/attachments/{att_id}/preview")
-    def source_file_attachment_preview(file_id: str, att_id: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+    def source_file_attachment_preview(request: Request, file_id: str, att_id: str, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         from .source_files import SourceFileNotFoundError, extract_attachment, extract_preview
 
-        rec, local = _resolve_sf(ctx.ws, file_id)
+        rec, local = _resolve_sf(request, ctx, file_id)
         try:
             att_meta, att_bytes = extract_attachment(local.read_bytes(), rec["filename"], rec["media_type"], att_id)
         except SourceFileNotFoundError as e:
@@ -421,10 +463,10 @@ def data_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> Callable[..., Any]
         return {"attachment": att_meta, "preview": extract_preview(att_bytes, att_meta["filename"], att_meta["media_type"])}
 
     @r.get("/source-files/{file_id}/attachments/{att_id}/download", response_model=None)
-    def source_file_attachment_download(file_id: str, att_id: str, ctx: Ctx = Depends(get_ctx)) -> Response:
+    def source_file_attachment_download(request: Request, file_id: str, att_id: str, ctx: Ctx = Depends(get_ctx)) -> Response:
         from .source_files import SourceFileNotFoundError, extract_attachment
 
-        rec, local = _resolve_sf(ctx.ws, file_id)
+        rec, local = _resolve_sf(request, ctx, file_id)
         try:
             att_meta, att_bytes = extract_attachment(local.read_bytes(), rec["filename"], rec["media_type"], att_id)
         except SourceFileNotFoundError as e:
@@ -456,6 +498,7 @@ def query_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         a page at a time: each page runs the query again, so pages only agree
         when its order is fixed (an ORDER BY that leaves no ties, or none at
         all over one table)."""
+        _deny_link_if_policy_protected(request, ctx, None)
         try:
             accept = request.headers.get("accept")
             if wants_arrow(accept):
@@ -476,10 +519,11 @@ def query_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
             raise HTTPException(400, f"{type(e).__name__}: {e}") from e
 
     @r.get("/sql/tables")
-    def sql_tables(params: str | None = None, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
+    def sql_tables(request: Request, params: str | None = None, ctx: Ctx = Depends(get_ctx)) -> dict[str, Any]:
         """The tables ``POST /query`` can read for ``params`` (JSON), with
         their columns: ``{"tables": [{schema, name, columns: [{name,
         type}]}]}``, for the SQL editors to complete."""
+        _deny_link_if_policy_protected(request, ctx, None)
         try:
             return {"tables": ctx.ws.sql_tables(query_params(params))}
         except Exception as e:
@@ -493,9 +537,10 @@ def query_routes(r: APIRouter, get_ctx: Callable[..., Any]) -> None:
         return sqlcatalog.dictionary()
 
     @r.post("/query/export", response_model=None)
-    def query_export(body: QueryExport, ctx: Ctx = Depends(get_ctx)) -> Any:
+    def query_export(request: Request, body: QueryExport, ctx: Ctx = Depends(get_ctx)) -> Any:
         """``POST /query``'s whole result as a file to save, in ``format``
         csv, xlsx, parquet, json or geojson; ``filename`` (no extension) names it."""
+        _deny_link_if_policy_protected(request, ctx, None)
         fmt = _export_format(body.format)
         try:
             stream = ctx.ws.query_arrow(body.sql, params=body.params)
