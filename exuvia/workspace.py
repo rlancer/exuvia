@@ -170,6 +170,7 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         self.connection: Callable[[str], tuple[str, str] | None] | None = None
         self.resources: Any = None
         self.source_pool: Any = None
+        self.turns: Any = None  # turns.Turns: a limit on a connection's queries, over the hub's projects
         # Per-user hooks wired by create_app / Hub.get for delegated schedules
         # (#576) and external-service run identity verification (#577).
         self.user_lookup: Callable[[str], Any] | None = None
@@ -1271,24 +1272,40 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
             # same output waits for the last attempt; the parallelism slot is
             # given back while waiting to retry.
             async with lock:
+                turns = self.turns if node.connection else None
+                turn, since, told = f"{self.project_id}/{run_id}", time.time(), False
                 for attempt in range(1, attempts + 1):
-                    # A runs_on node runs on someone's machine: waiting for
-                    # it takes none of this machine's run slots.
-                    async with self._slots if not node.runs_on else contextlib.nullcontext():
-                        if attempt == 1 and name not in force and self._is_fresh_ignoring_inflight(
-                            name, params, known_for(name)
-                        ):
-                            return self._finish(run_id, name, key, status="cached")
-                        if run_id in self._cancelled:
-                            return self._finish(run_id, name, key, status="failed", error="cancelled")
-                        self._executing.add(run_id)
-                        try:
-                            result = await self._execute(
-                                run_id, name, key, params, attempt=attempt, attempts=attempts,
-                                full_refresh=name in full_refresh,
-                            )
-                        finally:
-                            self._executing.discard(run_id)
+                    while True:
+                        # A runs_on node runs on someone's machine: waiting for
+                        # it takes none of this machine's run slots.
+                        async with self._slots if not node.runs_on else contextlib.nullcontext():
+                            if attempt == 1 and name not in force and self._is_fresh_ignoring_inflight(
+                                name, params, known_for(name)
+                            ):
+                                return self._finish(run_id, name, key, status="cached")
+                            if run_id in self._cancelled:
+                                return self._finish(run_id, name, key, status="failed", error="cancelled")
+                            limit = turns.take(self.project_id, node.connection, turn, since) if turns else None
+                            if limit is None:
+                                self._executing.add(run_id)
+                                try:
+                                    async with turns.hold(node.connection, turn) if turns else contextlib.nullcontext():
+                                        result = await self._execute(
+                                            run_id, name, key, params, attempt=attempt, attempts=attempts,
+                                            full_refresh=name in full_refresh,
+                                        )
+                                finally:
+                                    self._executing.discard(run_id)
+                                break
+                        # The connection is at its limit: wait without the slot,
+                        # so the project's other nodes go on.
+                        if not told:
+                            told = True
+                            text = (f"exuvia: waiting for a turn: {node.connection} runs at most "
+                                    f"{limit} {'query' if limit == 1 else 'queries'} at once on this hub\n")
+                            self.store.append_log(run_id, text)
+                            self.bus.publish({"type": "log", "run_id": run_id, "node": name, "text": text})
+                        await turns.wait(self.project_id, node.connection, turn, since)
                     if result != RETRY:
                         return result
                     if not await self._wait_to_retry(run_id, node.retry_delay * 2 ** (attempt - 1)):

@@ -4,6 +4,7 @@ import { Button } from "@astryxdesign/core/Button";
 import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
 import { List, ListItem } from "@astryxdesign/core/List";
+import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
@@ -16,6 +17,23 @@ import { notifyError } from "./toast";
 import { AppDialog } from "./ui/AppDialog";
 
 const labels = { secret: "Secret", postgres: "PostgreSQL", oracle: "Oracle" };
+
+/** What a new database starts with, for its admin to change: enough for a team's dashboards, few enough for any server. */
+const NEW_LIMIT = 8;
+
+/** How many queries a database runs at once, over all projects; empty for any number. */
+function LimitInput({ value, onChange, isDisabled }: {
+  value: number | null;
+  onChange: (value: number | null) => void;
+  isDisabled?: boolean;
+}) {
+  return (
+    <NumberInput label="Queries at once" value={value} isIntegerOnly min={1} max={1000} hasClear placeholder="No limit"
+      isDisabled={isDisabled} isWheelEnabled={false}
+      description="Across all projects. More wait their turn."
+      onChange={onChange} />
+  );
+}
 
 function useResources<T>(load: () => Promise<T[]>) {
   const [items, setItems] = useState<T[] | null>(null);
@@ -78,6 +96,7 @@ function ResourceForm({ resource, busy, save, close }: {
   const [password, setPassword] = useState("");
   const [files, setFiles] = useState<string[]>([]);
   const [file, setFile] = useState(resource?.file ?? "");
+  const [limit, setLimit] = useState<number | null>(NEW_LIMIT);
   useEffect(() => { resourceApi.files().then(setFiles, () => {}); }, []);
   const oracle = kind === "oracle";
   const sources = [...new Set([...files, ...(resource?.file ? [resource.file] : [])])];
@@ -89,9 +108,11 @@ function ResourceForm({ resource, busy, save, close }: {
       footer={<HStack gap={2}>
         <Button label="Cancel" onClick={close} />
         <Button variant="primary" label={resource ? "Replace" : "Create"} isDisabled={busy || !name.trim() || (!fromFile && (!value.trim() || (oracle && (!user.trim() || !password))))}
-          onClick={() => save(() => resourceApi.save(resource?.id, fromFile
-            ? { name: name.trim(), kind, value: "", user: "", password: "", file }
-            : { name: name.trim(), kind, value, user, password, file: "" }))} />
+          onClick={() => save(() => resourceApi.save(resource?.id, {
+            name: name.trim(), kind,
+            ...(fromFile ? { value: "", user: "", password: "", file } : { value, user, password, file: "" }),
+            ...(!resource && kind !== "secret" && { max_queries: limit }),
+          }))} />
       </HStack>}>
       <VStack gap={4}>
         {!resource && <>
@@ -115,6 +136,7 @@ function ResourceForm({ resource, busy, save, close }: {
           <TextInput label="Password" type="password" value={password} onChange={setPassword} />
         </> : <TextInput label={kind === "secret" ? "Secret value" : "PostgreSQL URL"} type="password" value={value} onChange={setValue}
           placeholder={kind === "postgres" ? "postgresql://user:password@host/database" : undefined} />}
+        {!resource && kind !== "secret" && <LimitInput value={limit} onChange={setLimit} />}
       </VStack>
     </AppDialog>
   );
@@ -123,6 +145,14 @@ function ResourceForm({ resource, busy, save, close }: {
 function grantedTo(r: AdminResource) {
   const n = r.access.filter((a) => a.status === "granted").length;
   return n ? `granted to ${n} ${n === 1 ? "project" : "projects"}` : "not granted to any project";
+}
+
+/** A database's limit in the list, with what it is doing now. */
+function queries(r: AdminResource) {
+  if (r.kind === "secret") return null;
+  if (r.max_queries === null) return "no limit on queries";
+  const now = [r.running && `${r.running} running`, r.waiting && `${r.waiting} waiting`].filter(Boolean).join(", ");
+  return `${r.max_queries} ${r.max_queries === 1 ? "query" : "queries"} at once${now && ` (${now})`}`;
 }
 
 type Confirmation = { title: string; description: string; label: string; action: () => Promise<AdminResource[]> };
@@ -166,7 +196,7 @@ export function AdminResources({ projects }: { projects: HubProject[] }) {
         {items.map((r) => (
           <ListItem key={r.id} label={r.name} description={<VStack>
               <Text type="supporting" color="secondary">
-                {[labels[r.kind], r.file && "credential file " + r.file, grantedTo(r)].filter(Boolean).join(" · ")}
+                {[labels[r.kind], r.file && "credential file " + r.file, queries(r), grantedTo(r)].filter(Boolean).join(" · ")}
               </Text>
               {r.problem && <Text type="supporting" xstyle={statusText.error}>{r.problem}</Text>}
             </VStack>}
@@ -188,6 +218,8 @@ export function AdminResources({ projects }: { projects: HubProject[] }) {
                   label: "Revoke", action: () => resourceApi.access(active.id, pid, "revoke") })} />} />
             ))}
           </List>
+          {active.kind !== "secret" && <LimitInput value={active.max_queries} isDisabled={busy}
+            onChange={(v) => { if (v !== active.max_queries) void update(() => resourceApi.limit(active.id, v)); }} />}
           <HStack gap={2} wrap="wrap">
             <Button label={active.file ? "Change login" : "Replace value"} onClick={() => setEditing(active)} />
             <Button label="Delete" variant="destructive" onClick={() => setConfirm({

@@ -2146,8 +2146,13 @@ export type ResourceKind = "secret" | "postgres" | "oracle";
 type Resource = { id: string; name: string; kind: ResourceKind };
 type ResourceStatus = "pending" | "granted";
 export type ProjectResource = Resource & { status: ResourceStatus | null };
-/** `file`: the credential file it reads its login from, by the operator's name for it, and what is wrong with it now. */
-export type AdminResource = Resource & { file: string | null; problem: string | null; access: { project: string; status: ResourceStatus }[] };
+/** `file`: the credential file it reads its login from, by the operator's name for it, and what is wrong with it now.
+ *  `max_queries`: how many queries a database runs at once over all projects (null: any number). `running` and
+ *  `waiting` count them now, for a database with a limit. */
+export type AdminResource = Resource & {
+  file: string | null; problem: string | null; access: { project: string; status: ResourceStatus }[];
+  max_queries: number | null; running: number; waiting: number;
+};
 const adminResources = "/api/admin/resources";
 const projectResources = `/api/projects/${encodeURIComponent(HUB_PROJECT ?? "")}/resources`;
 export const resourceApi = {
@@ -2157,8 +2162,10 @@ export const resourceApi = {
   admin: () => json<AdminResource[]>(sendTo("GET", adminResources)),
   /** The credential files the operator approved (EXUVIA_CONNECTION_FILES), by name. */
   files: () => json<string[]>(sendTo("GET", "/api/admin/connection-files")),
-  save: (id: string | undefined, body: { name: string; kind: ResourceKind; value: string; user: string; password: string; file: string }) =>
+  save: (id: string | undefined, body: { name: string; kind: ResourceKind; value: string; user: string; password: string; file: string; max_queries?: number | null }) =>
     json<AdminResource[]>(sendTo(id ? "PUT" : "POST", id ? `${adminResources}/${id}` : adminResources, body)),
+  limit: (id: string, max_queries: number | null) =>
+    json<AdminResource[]>(sendTo("PUT", `${adminResources}/${id}/limit`, { max_queries })),
   remove: (id: string) => json<AdminResource[]>(sendTo("DELETE", `${adminResources}/${id}`)),
   access: (id: string, project: string, action: "grant" | "revoke" | "dismiss") =>
     json<AdminResource[]>(sendTo(action === "grant" ? "PUT" : "DELETE",
