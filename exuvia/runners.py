@@ -28,6 +28,10 @@ project variables those files name: not the whole project, and not every
 secret. The runner decides what it runs: only code its owner has approved
 on that machine (desktop.py).
 
+A runs_on node may read other nodes' JSON outputs, when they are small
+(``EXUVIA_RUNNER_INPUT_MAX_KB``, all of a run's together): they go with the
+claim, each with the hash the runner checks it by. Tables are not sent.
+
 A run nobody takes waits (``waiting for a runner``) for
 ``EXUVIA_RUNNER_WAIT`` seconds (default 3600), then fails; nodes downstream
 keep reading the last good output, as after any failed run. A runner that
@@ -60,6 +64,7 @@ EXT = {"table": "parquet", "json": "json", "multi": "zip"}
 ONLINE_S = 60.0
 # Files of the project a runner gets besides the node and its helpers.
 PROJECT_FILES = ("pyproject.toml", "uv.lock", "exuvia.json")
+INPUT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 def wait_limit() -> float:
@@ -70,12 +75,73 @@ def silence_limit() -> float:
     return _seconds("EXUVIA_RUNNER_SILENCE", 120.0)
 
 
+def input_limit_kb() -> float:
+    """The most a run's inputs may be together, in KB."""
+    return _positive("EXUVIA_RUNNER_INPUT_MAX_KB", 1024.0)
+
+
 def _seconds(name: str, default: float) -> float:
+    return _positive(name, default)
+
+
+def _positive(name: str, default: float) -> float:
     try:
         value = float(os.environ.get(name, "") or default)
     except ValueError:
         return default
     return value if value > 0 else default
+
+
+class InputError(Exception):
+    """An upstream output that can't be sent to a runner: the message says why."""
+
+
+def pack_inputs(inputs: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """A run's inputs (``ExecRequest.inputs``) as they go with its claim:
+    ``{dep: {kind, artifact_id, data}}``, ``data`` the JSON file's text. An
+    upstream that returned nothing goes without data, as ``None``."""
+    limit = input_limit_kb() * 1024
+    out: dict[str, dict[str, Any]] = {}
+    total = 0
+    for dep, i in inputs.items():
+        kind, path = i.get("kind"), i.get("path")
+        if kind in (None, "none") and not path:
+            out[dep] = {"kind": kind, "artifact_id": None, "data": None}
+            continue
+        if kind != "json" or not path:
+            what = {"table": "a table", "multi": "several outputs"}.get(str(kind), f"of kind {kind}")
+            raise InputError(
+                f"upstream {dep} is {what}, and only JSON outputs are sent to a runner: read it from a node "
+                "downstream, or put what the runner needs in a node that returns JSON"
+            )
+        total += os.path.getsize(path)
+        if total > limit:
+            raise InputError(
+                f"the inputs are over {limit / 1024:g} KB together (at {dep}), the most sent to a runner "
+                "(EXUVIA_RUNNER_INPUT_MAX_KB): pass it less, or run the node on the hub"
+            )
+        out[dep] = {"kind": "json", "artifact_id": i["artifact_id"], "data": Path(path).read_bytes().decode("utf-8")}
+    return out
+
+
+def unpack_inputs(packed: dict[str, dict[str, Any]], folder: Path) -> dict[str, dict[str, Any]]:
+    """The runner's half of ``pack_inputs``: each input written under
+    ``folder`` once its bytes match its hash, as ``ExecRequest.inputs``."""
+    out: dict[str, dict[str, Any]] = {}
+    for dep, i in packed.items():
+        if not INPUT_NAME.fullmatch(dep):
+            raise InputError(f"not a node's name: {dep!r}")
+        if i.get("data") is None:
+            out[dep] = {"path": None, "kind": "none", "artifact_id": None}
+            continue
+        data = str(i["data"]).encode("utf-8")
+        if i.get("kind") != "json" or hashlib.sha256(data).hexdigest()[:16] != i.get("artifact_id"):
+            raise InputError(f"the input {dep} doesn't match its hash: it was not used")
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"{dep}.json"
+        path.write_bytes(data)
+        out[dep] = {"path": str(path), "kind": "json", "artifact_id": i["artifact_id"]}
+    return out
 
 
 class RunnerError(Exception):
@@ -154,6 +220,9 @@ class Job:
     output: tuple[str, str, str] | None = None  # (kind, artifact_id, path)
     result: ExecResult | None = None
     done: threading.Event = field(default_factory=threading.Event)
+    # Only a runner of this person (their hub id) may take it: an input is private to them.
+    only_uid: str | None = None
+    told_old: set[str] = field(default_factory=set)  # runners too old for its inputs, already said in its log
 
 
 @dataclass
@@ -166,6 +235,7 @@ class Runner:
     seen: float
     version: str = ""
     job: str | None = None
+    inputs: bool = False  # whether it takes runs that have inputs (older runners don't)
 
     def as_dict(self, now: float) -> dict[str, Any]:
         return {
@@ -186,10 +256,17 @@ class Broker:
 
     # -- the hub's side: a run handed to a runner ------------------------------------
     def execute(
-        self, project: str, label: str, req: ExecRequest, files: dict[str, str], on_log: LogFn
+        self, project: str, label: str, req: ExecRequest, files: dict[str, str], on_log: LogFn,
+        only_uid: str | None = None,
     ) -> ExecResult:
         """Blocking: queue ``req`` for a runner labelled ``label`` and wait
-        for it to end (or to be cancelled, or for nobody to take it)."""
+        for it to end (or to be cancelled, or for nobody to take it).
+        ``only_uid``: the one person whose runner may take it."""
+        try:
+            inputs = pack_inputs(req.inputs)
+        except InputError as e:
+            on_log(f"exuvia: {e}\n")
+            return ExecResult(ok=False, error=str(e))
         spec = {
             "id": req.run_id,
             "project": project,
@@ -204,12 +281,17 @@ class Broker:
             "partitions": req.partitions,
             "state": req.state,
             "timeout": req.timeout,
+            "inputs": inputs,
         }
-        job = Job(req.run_id, project, label, req.node, spec, req.out_dir, on_log, on_progress=req.on_progress)
+        job = Job(
+            req.run_id, project, label, req.node, spec, req.out_dir, on_log, on_progress=req.on_progress, only_uid=only_uid
+        )
         with self._lock:
             self._jobs[job.id] = job
             online = any(label in r.labels and time.time() - r.seen < ONLINE_S for r in self._runners.values())
         on_log(f"exuvia: waiting for a runner labelled {label}" + ("" if online else " (none is online now)") + "\n")
+        if only_uid:
+            on_log("exuvia: an input is private to one person, so only a runner signed in as them can take this run\n")
         limit = wait_limit()
         try:
             while not job.done.wait(0.5):
@@ -246,13 +328,16 @@ class Broker:
             return run_id in self._jobs
 
     # -- the runner's side --------------------------------------------------------------
-    def heard(self, owner: str, owner_uid: str | None, name: str, labels: list[str], version: str = "") -> Runner:
+    def heard(
+        self, owner: str, owner_uid: str | None, name: str, labels: list[str], version: str = "", inputs: bool | None = None
+    ) -> Runner:
         key = f"{owner_uid or owner}|{name}"
         with self._lock:
             r = self._runners.get(key)
             if r is None:
                 r = self._runners[key] = Runner(key, name, owner, owner_uid, labels, time.time(), version)
             r.labels, r.seen, r.version = labels, time.time(), version or r.version
+            r.inputs = r.inputs if inputs is None else inputs
             return r
 
     def try_claim(self, runner: Runner, can_take: Callable[[str], bool]) -> dict[str, Any] | None:
@@ -268,7 +353,15 @@ class Broker:
         for job in waiting:
             if job.project not in allowed:
                 allowed[job.project] = can_take(job.project)
-            if not allowed[job.project]:
+            if not allowed[job.project] or (job.only_uid and job.only_uid != runner.owner_uid):
+                continue
+            if job.spec["inputs"] and not runner.inputs:
+                if runner.key not in job.told_old:
+                    job.told_old.add(runner.key)
+                    job.on_log(
+                        f"exuvia: the runner {runner.name} ({runner.owner}) is too old for a node with upstream "
+                        "nodes: update exuvia there\n"
+                    )
                 continue
             with self._lock:
                 if job.state != "waiting" or self._jobs.get(job.id) is not job:

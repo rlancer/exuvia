@@ -241,9 +241,22 @@ EXUVIA_API_TOKEN=... exuvia runner --url https://exuvia.example.com --label desk
   failed run, and `retries` tries again. A run waiting for a desktop takes
   none of the hub's run slots (`EXUVIA_MAX_PARALLEL`). Cancelling it on the
   hub stops it on the desktop too.
-- **Sources only, for now.** A `runs_on` node takes no upstream nodes, so no
-  large output is shipped down to a laptop; it can't be live either. Read
-  its output from nodes downstream, which run on the hub as usual.
+- **Small JSON inputs.** A Python `runs_on` node may read other nodes that
+  return JSON (or a push node someone pushed JSON to): their outputs go with
+  the run, the versions the run records, and the desktop checks each by its
+  hash and removes them when the run ends. Together they may be up to 1 MB
+  (`EXUVIA_RUNNER_INPUT_MAX_KB` on the hub, default 1024). Tables are not
+  sent down to a laptop: a node that reads one fails and says so, and a
+  `runs_on` SQL node takes no upstream nodes. A runner from before this
+  leaves such runs alone; the run's log says to update it.
+- **Approval covers the code, not its inputs.** Whoever can change an input
+  decides what approved code works on, without the desktop's owner being
+  asked again, so the approval names the inputs. It matters most for a node
+  that acts on what it reads, such as one that puts it in the prompt of an
+  AI agent: keep that agent's tools off, or limit them to what you would let
+  anyone who can push that input do on your machine.
+- **Not live.** A `runs_on` node can't be live. Nodes that read its output
+  run on the hub as usual.
 - **Licences.** The same as for push nodes: check the data's terms before
   its output lands where others can read it.
 

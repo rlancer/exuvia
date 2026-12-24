@@ -28,6 +28,7 @@ class RunnerClaim(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     version: str = ""
     wait: float = 25.0  # seconds to hold the request open for a run
+    inputs: bool = False  # whether this runner takes runs with inputs (a runner from before them doesn't say)
 
 
 class RunnerLog(BaseModel):
@@ -84,7 +85,7 @@ def _runner_routes(
         if bad:
             raise HTTPException(400, f"not a runner label: {bad[0]!r}")
         who, uid = owner()
-        runner = broker.heard(who, uid, body.name.strip(), sorted(set(body.labels)), body.version[:40])
+        runner = broker.heard(who, uid, body.name.strip(), sorted(set(body.labels)), body.version[:40], body.inputs)
         deadline = _time.monotonic() + min(max(body.wait, 0.0), 30.0)
         while True:
             job = await asyncio.to_thread(broker.try_claim, runner, can_take)

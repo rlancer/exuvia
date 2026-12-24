@@ -12,6 +12,7 @@ import pytest
 
 from exuvia.workspace import Workspace
 from test_push import push
+from exuvia.project import Project
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "cli_agents"
 
@@ -54,6 +55,22 @@ Path(sys.argv[sys.argv.index("--output-last-message") + 1]).write_text(answer)
             runs = ws.store.runs_for(name)
             assert len(runs) == 1 and runs[0]["status"] == "success", runs
         assert ws.preview("decision")["value"] == "pilot"
+
+
+def test_the_readme_says_how_to_put_the_reviewers_on_desktops(tmp_path):
+    """The edit the README shows loads: both reviewers read the pushed brief."""
+    root = shutil.copytree(EXAMPLE, tmp_path / "project", ignore=shutil.ignore_patterns(".exuvia"))
+    line = '@exuvia.node(timeout=300, runs_on="reviewer")'
+    assert line in (EXAMPLE / "README.md").read_text(encoding="utf-8")
+    for name in ("proposal", "risks"):
+        path = root / "nodes" / f"{name}.py"
+        source = path.read_text(encoding="utf-8")
+        assert "@exuvia.node(timeout=300)" in source
+        path.write_text(source.replace("@exuvia.node(timeout=300)", line), encoding="utf-8")
+    nodes = Project(root).load().nodes
+    assert all(n.parse_error is None for n in nodes.values())
+    assert nodes["risks"].runs_on == "reviewer" and nodes["risks"].deps == ["brief"]
+    assert "lib/agents.py" in nodes["risks"].helpers
 
 
 @pytest.mark.parametrize(("login", "exit_code", "message"), [
