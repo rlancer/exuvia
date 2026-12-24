@@ -1,50 +1,47 @@
 {
  "intro": {
-  "duration": 16.718
+  "duration": 5.851
  },
  "project": {
-  "duration": 11.755
+  "duration": 9.561
  },
  "ask": {
-  "duration": 7.576
+  "duration": 9.691
  },
- "agentwork": {
-  "duration": 9.744
+ "work": {
+  "duration": 5.381
  },
  "open": {
-  "duration": 7.706
- },
- "sandbox": {
-  "duration": 12.382
+  "duration": 7.915
  },
  "code": {
-  "duration": 14.289
- },
- "pin": {
-  "duration": 7.497
+  "duration": 5.642
  },
  "tsx": {
-  "duration": 8.281
+  "duration": 6.217
  },
  "rebuild": {
-  "duration": 13.479
+  "duration": 4.441
  },
- "canvas": {
-  "duration": 4.571
+ "history": {
+  "duration": 5.068
  },
  "live": {
-  "duration": 12.121
+  "duration": 9.195
  },
  "refresh": {
-  "duration": 10.24
+  "duration": 7.367
  },
  "seconds": {
-  "duration": 11.99
+  "duration": 6.949
  },
  "app": {
-  "duration": 14.237
+  "duration": 8.098
+ },
+ "tools": {
+  "duration": 6.269
  },
  "outro": {
-  "duration": 13.923
+  "duration": 3.03
  }
 }

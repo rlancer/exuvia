@@ -479,7 +479,7 @@ const PAGE_VIDEOS: Record<string, PageVideo[]> = {
     { video: "exploring-data", caption: "A node's data, from quick insights and filters to SQL and downloads." },
   ],
   views: [
-    { video: "views", caption: "The agent writes a view, it is edited by hand, reads a live node and opens as an app." },
+    { video: "views", caption: "The agent writes a view, you change its code by hand, and one line in a node keeps its number current. Then it opens as an app." },
   ],
   documents: [
     { video: "project-docs", caption: "A project README and working plan kept beside the graph, with live links into nodes and views, versions, and the agent's document tools." },

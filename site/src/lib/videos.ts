@@ -73,10 +73,10 @@ export const VIDEOS = {
     docs: "canvas",
   },
   views: {
-    id: "RH2ROaCR1TI",
+    id: "5Uz-pxUz0Y8",
     title: "Building a view",
-    length: "3:27",
-    summary: "The agent writes a view, it is edited by hand, reads a live node and opens as an app.",
+    length: "1:53",
+    summary: "A page of your own on top of your data: the agent writes it, you change one word of its code, one line keeps its number current, and it opens as an app at its own address.",
     docs: "views",
   },
   "project-docs": {
@@ -191,12 +191,13 @@ export function videoList(): [VideoName, Video][] {
 
 /** What a walkthrough's poster says, and the part of a screenshot in src/assets/shots/ it shows.
  * tutorial-app.png is the app the agent made in the take of getting-started that is on YouTube, and
- * deploy-free-app.png that app online (examples/quakes), with its address as deploy-free shows it. */
+ * deploy-free-app.png that app online (examples/quakes), with its address as deploy-free shows it.
+ * view-app.png is likewise the view in the take of views that is on YouTube. */
 export const POSTERS: Partial<Record<VideoName, { title: string; shot: string; crop: Crop }>> = {
   "getting-started": { title: "Getting started", shot: "tutorial-app.png", crop: [40, 10, 700, 525] },
   "own-agent": { title: "Build with your own agent", shot: "connect.png", crop: [410, 258, 512, 384] },
   "exploring-data": { title: "Exploring a node’s data", shot: "show-data.png", crop: [706, 150, 452, 339] },
-  views: { title: "Building a view", shot: "show-view.png", crop: [262, 282, 600, 450] },
+  views: { title: "Building a view", shot: "view-app.png", crop: [96, 14, 560, 420] },
   "project-docs": { title: "Project documents", shot: "docs-tab.png", crop: [240, 100, 640, 480] },
   timeline: { title: "The timeline", shot: "show-timeline.png", crop: [270, 176, 560, 420] },
   schedules: { title: "Schedules and backfills", shot: "show-canvas.png", crop: [796, 92, 330, 247] },
