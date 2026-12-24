@@ -2,6 +2,7 @@
 licensed data terminal, say), which takes them from the hub over HTTPS, runs
 only code its owner approved there, and sends the output back."""
 
+import contextlib
 import errno
 import hashlib
 import json
@@ -142,21 +143,19 @@ def test_a_run_nobody_takes_fails_after_the_wait(tmp_path, monkeypatch):
 
 
 # -- end to end: `exuvia serve` and a runner --------------------------------------
-@pytest.fixture
-def served(tmp_path, monkeypatch):
+@contextlib.contextmanager
+def serving(root: Path, monkeypatch):
+    """The project at ``root``, served on a free port behind TOKEN: its URL and Workspace."""
     import uvicorn
 
     monkeypatch.setenv("EXUVIA_API_TOKEN", TOKEN)
-    root = tmp_path / "p"
-    project(root)
     app = create_app(root)
-    ws = app.state.ws
-    ws.set_env_var("FEED_KEY", "k-123", True)
-    ws.set_env_var("OTHER", "not for the runner", False)
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    # A runner that was stopped may have left a request waiting for a run: it is not waited for at the end.
+    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", timeout_graceful_shutdown=1)
+    server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     deadline = time.monotonic() + 30
@@ -164,9 +163,21 @@ def served(tmp_path, monkeypatch):
         assert time.monotonic() < deadline
         time.sleep(0.05)
     monkeypatch.delenv("EXUVIA_API_TOKEN")
-    yield f"http://127.0.0.1:{port}", ws
-    server.should_exit = True
-    thread.join(timeout=10)
+    try:
+        yield f"http://127.0.0.1:{port}", app.state.ws
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+
+
+@pytest.fixture
+def served(tmp_path, monkeypatch):
+    root = tmp_path / "p"
+    project(root)
+    with serving(root, monkeypatch) as (url, ws):
+        ws.set_env_var("FEED_KEY", "k-123", True)
+        ws.set_env_var("OTHER", "not for the runner", False)
+        yield url, ws
 
 
 def _api(url):
@@ -183,6 +194,18 @@ def _latest(ws, node, done=True, timeout=60.0):
             return ws.store.run(last["id"])
         time.sleep(0.1)
     raise AssertionError(f"no finished run of {node}")
+
+
+def ended(ws, node: str, n: int, timeout: float = 120.0) -> dict:
+    """The latest of ``node``'s runs once it has had ``n``, no more, and they are over."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        runs = ws.store.runs_for(node)
+        if len(runs) >= n and all(r["status"] not in ("queued", "running") for r in runs):
+            assert len(runs) == n, runs
+            return ws.store.run(runs[0]["id"])
+        time.sleep(0.05)
+    raise AssertionError(f"{node}: {ws.store.runs_for(node)}")
 
 
 def test_a_runner_runs_approved_code_and_sends_the_output_back(served, tmp_path):
@@ -599,36 +622,26 @@ def test_a_pushed_brief_is_reviewed_on_two_desktops_then_decided_once(served, tm
         for label in ("codex", "claude")
     ]
 
-    def ended(node: str, n: int) -> dict:
-        deadline = time.monotonic() + 30
-        while time.monotonic() < deadline:
-            runs = ws.store.runs_for(node)
-            if len(runs) >= n and all(r["status"] not in ("queued", "running") for r in runs):
-                assert len(runs) == n, runs
-                return ws.store.run(runs[0]["id"])
-            time.sleep(0.05)
-        raise AssertionError(f"{node}: {ws.store.runs_for(node)}")
-
     try:
         push(url, "brief", {"task": "pilot"}, token=TOKEN)
         assert all(d.run_once(wait=15)["ok"] for d in desks)
-        done = ended("decision", 1)
+        done = ended(ws, "decision", 1)
         assert done["status"] == "success", done
         assert ws.preview("decision")["value"] == ["pilot", "proposal of pilot", "risks of pilot"]
-        assert ended("risks", 1)["inputs"] == {"brief": ws.store.last_success("brief")["artifact_id"]}
+        assert ended(ws, "risks", 1)["inputs"] == {"brief": ws.store.last_success("brief")["artifact_id"]}
         assert "It is sent the output of brief each time it runs" in "".join(lines)  # said when asking for approval
         assert not list(tmp_path.glob("c*/projects/*/in"))  # the brief is not left on the desktop
 
         # The same brief again starts nothing.
         push(url, "brief", {"task": "pilot"}, token=TOKEN)
         assert [d.run_once(wait=1) for d in desks] == [None, None]
-        ended("decision", 1)
+        ended(ws, "decision", 1)
 
         # A reviewer that fails leaves the last decision standing.
         push(url, "brief", {"task": "fail"}, token=TOKEN)
         assert [d.run_once(wait=15)["ok"] for d in desks] == [True, False]
-        assert ended("risks", 2)["status"] == "failed"
-        assert ended("decision", 2)["status"] == "skipped"
+        assert ended(ws, "risks", 2)["status"] == "failed"
+        assert ended(ws, "decision", 2)["status"] == "skipped"
         assert ws.preview("decision")["value"][0] == "pilot"
     finally:
         for d in desks:

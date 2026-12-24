@@ -583,6 +583,53 @@ def test_push_many_from_python_and_the_command_line(served, tmp_path):
     assert out.returncode != 0 and "each node with its file" in out.stderr
 
 
+def test_pushing_the_same_file_again_says_nothing_was_started(served, tmp_path, monkeypatch, capsys):
+    """One file alone cascades only when its data changed: unchanged, it starts nothing, not even what is
+    stale, and `exuvia push` says so (#764). The answer names no nodes, unlike several files' (#383)."""
+    from exuvia import cli, pushing
+
+    url, root = served
+    csv = tmp_path / "prices.csv"
+    csv.write_text("x\n1\n", encoding="utf-8")
+    monkeypatch.setenv("EXUVIA_API_TOKEN", TOKEN)
+
+    def said(*more):
+        monkeypatch.setattr(sys, "argv", ["exuvia", "push", "prices", str(csv), "--url", url, *more])
+        cli.main()
+        first, *rest = capsys.readouterr().out.splitlines()
+        assert first.startswith("pushed prices: 1 rows")
+        idle(url)
+        return rest
+
+    same = "unchanged: nothing downstream was started"
+    assert said() == ["cascading to doubled"]
+    assert said() == [same]
+    again = exuvia.push(url, "prices", str(csv))
+    assert again["receipt"]["changed"] is False
+    assert (again["cascade"], again["up_to_date"], again["already_running"]) == ([], [], {})
+    assert said("--no-cascade") == ["nothing downstream was started (--no-cascade)"]
+
+    # Stale, then failed: a single unchanged push leaves both; a cascade asked for starts them.
+    py(root, "doubled", params='prices: "duckdb.DuckDBPyRelation"', body="raise ValueError('broken')")
+    before = len(runs_at(url))
+    assert said() == [same]
+    assert len(runs_at(url)) == before + 1  # the push
+    for _ in ("stale", "failed"):
+        assert pushing.push_many(url, {"prices": str(csv)})["cascade"] == ["doubled"]
+        idle(url)
+        assert next(r for r in runs_at(url) if r["node"] == "doubled")["status"] == "failed"
+        assert said() == [same]
+    # An atomic batch in which nothing changed cascades nothing either.
+    done = pushing.push_many(url, {"prices": str(csv)}, atomic=True)
+    assert (done["cascade"], done["up_to_date"], done["already_running"]) == ([], [], {})
+
+    # A hub from before the receipt, or before `changed`, doesn't say whether it changed: nor does this.
+    push_ = pushing.push
+    for receipt in (None, {"run_id": "r"}):
+        monkeypatch.setattr(pushing, "push", lambda *a, _r=receipt, **kw: {**push_(*a, **kw), "receipt": _r})
+        assert said() == []
+
+
 def runs_at(url):
     import httpx
 

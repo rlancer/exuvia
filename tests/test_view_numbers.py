@@ -19,7 +19,7 @@ import pytest
 
 from exuvia import render
 from exuvia.mail import view_link
-from tests.test_render import UI, chrome  # noqa: F401 - the fixture
+from tests.test_render import PATIENCE, UI, Browser, chrome  # noqa: F401 - the fixture
 
 NODE = '''
 import exuvia
@@ -134,7 +134,7 @@ def test_a_view_gets_wide_numbers_as_numbers_or_plain_digits(chrome, tmp_path, m
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     try:
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + PATIENCE
         while not server.started and time.monotonic() < deadline:
             time.sleep(0.05)
         ws = app.state.ws
@@ -142,12 +142,12 @@ def test_a_view_gets_wide_numbers_as_numbers_or_plain_digits(chrome, tmp_path, m
         assert done["counts"]["status"] == "success", done
         url = view_link(f"{base}/", "board", {})
         assert url is not None
-        with render._Browser(chrome) as b:
+        with Browser(chrome) as b:
             page = render._Page(b, 800, 600, 1)
             try:
                 page.main = page.cmd("Page.navigate", {"url": url})["frameId"]
                 out = None
-                deadline = time.monotonic() + render.PAGE_TIMEOUT
+                deadline = time.monotonic() + PATIENCE
                 while out is None and time.monotonic() < deadline:
                     b.pump(0.2)
                     found = [t for t in page.frame_eval("document.getElementById('out')?.textContent ?? null")

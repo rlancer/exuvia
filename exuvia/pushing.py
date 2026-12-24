@@ -19,6 +19,7 @@ together: ``exuvia push a a.parquet b b.parquet --url ...`` or
 ``cascade=false`` and then cascades once from all of them
 (``POST /api/cascade``), so nothing downstream is built from new lookups
 and old facts. A push that fails stops the batch before the cascade.
+One push on its own cascades only when its output is new.
 
 The client half (``push``) needs only pandas, pyarrow and httpx, which come
 with exuvia. ``save_pushed`` is the server half: it reads what arrived and
@@ -303,8 +304,11 @@ def push(
 ) -> dict[str, Any]:
     """Upload ``value`` as push node ``node``'s output to the exuvia at
     ``url``: a hub project (``<hub>/p/<project>``) or an ``exuvia serve``
-    address. Returns the run the hub recorded, with ``cascade``, ``up_to_date``,
-    ``already_running``, and ``receipt``.
+    address. Returns the run the hub recorded, with ``receipt`` and, as
+    ``cascade_from`` answers, ``cascade``, ``up_to_date`` and
+    ``already_running``. Those three are empty when the data is what was there
+    already (``receipt["changed"]`` is false): the hub then starts nothing
+    downstream, not even what is stale.
 
     Pass ``retract`` (list of ``{partition_col, key_col}`` dicts, DataFrame,
     or JSON/CSV/Parquet path) on a keyed ``merge=True`` push node to withdraw
@@ -611,12 +615,15 @@ def push_many(
 ) -> dict[str, Any]:
     """Push several related push nodes' outputs (``{node: value}``, each
     value as for ``push``), then cascade once from all of them, so nothing
-    downstream runs on half-updated inputs.
+    downstream runs on half-updated inputs. That cascade is asked for also
+    when none of the data changed. Returns ``{"runs": {node: run}}`` with
+    what ``cascade_from`` answers.
 
     With ``atomic=True`` (#743), all targets are validated and staged first,
     then flipped into the visible snapshot together in one commit: if any
-    target fails, none of the inputs change. Pass ``idempotency_key`` to make
-    retries safe after a lost response."""
+    target fails, none of the inputs change. The cascade is then from the nodes
+    whose output is new, so there is none when nothing changed. Pass
+    ``idempotency_key`` to make retries safe after a lost response."""
     if not values:
         raise PushError("nothing to push: give at least one node and its data")
     if atomic:

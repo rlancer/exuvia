@@ -29,7 +29,7 @@ from exuvia.project import VIEW_ASSET_MAX_BYTES, Project
 from exuvia.server import create_app
 from exuvia.view_publish import publish_view
 from exuvia.workspace import Workspace
-from tests.test_render import UI, chrome  # noqa: F401 - the fixture
+from tests.test_render import PATIENCE, UI, Browser, chrome  # noqa: F401 - the fixture
 from tests.test_views import APP, call, manifest, project
 
 
@@ -209,7 +209,7 @@ def drawing(root: Path) -> Path:
 
 
 def seen(b: render._Browser, state) -> dict:
-    deadline = time.monotonic() + 30
+    deadline = time.monotonic() + PATIENCE
     while time.monotonic() < deadline:
         b.pump(0.15)
         text = state()
@@ -237,11 +237,11 @@ def test_a_view_draws_with_its_assets_in_the_workbench(chrome, tmp_path, monkeyp
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     try:
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + PATIENCE
         while not server.started and time.monotonic() < deadline:
             time.sleep(0.05)
         address = view_link(f"http://127.0.0.1:{port}/", "board", {})
-        with render._Browser(chrome) as b:
+        with Browser(chrome) as b:
             page = render._Page(b, 800, 600, 1)
             try:
                 page.main = page.cmd("Page.navigate", {"url": address})["frameId"]
@@ -271,7 +271,7 @@ def test_a_published_view_draws_with_its_assets(chrome, tmp_path):  # noqa: F811
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(out.parent)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        with render._Browser(chrome) as b:
+        with Browser(chrome) as b:
             page = render._Page(b, 800, 600, 1)
             try:
                 page.main = page.cmd("Page.navigate", {"url": f"http://127.0.0.1:{server.server_port}/demo/"})["frameId"]

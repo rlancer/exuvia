@@ -19,7 +19,7 @@ import pytest
 import uvicorn
 
 from exuvia import render
-from tests.test_render import UI, chrome  # noqa: F401 - the fixture
+from tests.test_render import PATIENCE, UI, Browser, chrome  # noqa: F401 - the fixture
 
 pytestmark = pytest.mark.skipif(not UI.exists(), reason="the UI is not built (python scripts/dev.py ui-build)")
 
@@ -28,9 +28,6 @@ IDS = [f"p{i:03}" for i in range(1, N + 1)]
 NAV = 'nav[aria-label="Side navigation"]'
 # Rows' worth of presses sent at a time: more than a window draws past the rows in view.
 BURST_ROWS = 30
-# Seconds to wait for the hub or the browser: only a guard against one that stopped answering. A loaded
-# machine (4 CPUs, 8 busy processes) took over 30 s to open the home page.
-PATIENCE = 120
 
 # Where focus rests after each focus event: the project of the row it is in,
 # or "out" with what it is. A focus moved on at once (the list's own, from a
@@ -76,13 +73,6 @@ SETTLED = """
   }
 })
 """
-
-
-class Browser(render._Browser):
-    """render.py's, with PATIENCE for each answer."""
-
-    def send(self, method, params=None, session=None, timeout=PATIENCE):
-        return super().send(method, params, session, max(timeout, PATIENCE))
 
 
 @pytest.fixture(scope="module")
