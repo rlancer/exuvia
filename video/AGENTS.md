@@ -84,6 +84,9 @@ uv run scripts/youtube_upload.py <name> --publish            # switch an existin
   (picking the newer one if both exist) along with its sibling
   `<name>_4k.srt` and `<name>_4k-chapters.txt`, and never falls back to a
   non-`_4k` 1080p file. Pass `--video <path>` to point elsewhere.
+- **An upright video is a Short.** YouTube makes one of any square or upright
+  video of up to three minutes. The script takes one only with `--short`, so
+  that a wrong file is not uploaded by mistake.
 - **Defaults.** Visibility is **Unlisted** (never `--public` or
   `--publish-at` unless asked), category **Science & Technology** (`28`),
   video language **English** (`en`), not made for kids, no altered or
