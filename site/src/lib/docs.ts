@@ -488,10 +488,10 @@ const PAGE_VIDEOS: Record<string, PageVideo[]> = {
     { video: "timeline", caption: "A node that posts when something happens, with a board pinned to that day, and an agent that reads the posts for you." },
   ],
   "run-parameters": [
-    { video: "schedules", caption: "A schedule, a partitioned node, run parameters and replaying a range of dates." },
+    { video: "schedules", caption: "A node on a schedule, a run for any day you pick, and two weeks of missed days replayed in one go." },
   ],
   "partitioned-nodes": [
-    { video: "schedules", caption: "A schedule, a partitioned node, run parameters and replaying a range of dates." },
+    { video: "schedules", caption: "A node that gets only the days it doesn't have yet, on a schedule, and two weeks replayed in one go." },
   ],
   "execution-model": [
     { video: "history", caption: "Every save is kept, a tag names a version you can go back to, and one command brings it all into git." },
