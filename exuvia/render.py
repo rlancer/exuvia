@@ -63,8 +63,9 @@ DRAWN = "typeof exuviaDrawn === 'function' ? exuviaDrawn() : null"
 # What lets the browser into a page (mail.render_access), for an error that
 # says it was not.
 LET_IN = (
-    "a hub lets it in with a short-lived share link, the server of a single project with auth "
-    "(EXUVIA_AUTH=headers or EXUVIA_API_TOKEN) with a short-lived pass, `exuvia run` with its EXUVIA_API_TOKEN"
+    "a hub lets it in with a short-lived render pass for a signed-in preview (or a share link for views without "
+    "a data policy), the server of a single project with auth (EXUVIA_AUTH=headers or EXUVIA_API_TOKEN) with a "
+    "short-lived pass, `exuvia run` with its EXUVIA_API_TOKEN"
 )
 # How tall a frame's content is. The root's box, not its scrollHeight, which
 # is never less than the window: the root holds its children's margins. With
@@ -399,6 +400,27 @@ class _Page:
             pass
 
 
+def _access_denial(events: list[dict[str, Any]], origin: str) -> str | None:
+    """Return an error if the SPA's own access/project request was refused (401/403)."""
+    for e in events:
+        if e.get("method") != "Network.responseReceived":
+            continue
+        resp = (e.get("params") or {}).get("response") or {}
+        status = resp.get("status")
+        if status not in (401, 403):
+            continue
+        rurl = resp.get("url") or ""
+        if _origin(rurl) != origin:
+            continue
+        rpath = urlsplit(rurl).path
+        if rpath.endswith("/api/project") or rpath.endswith("/api/access"):
+            return (
+                f"the view's access check ({rpath}) answered {status}: "
+                "the requesting account is not authorized to preview this view"
+            )
+    return None
+
+
 def render_view(
     url: str, headers: dict[str, str], width: int, max_height: int = MAX_HEIGHT, *,
     height: int | None = None, dark: bool = False, scale: int = 2,
@@ -418,6 +440,7 @@ def render_view(
             if nav.get("errorText"):
                 raise RuntimeError(f"the browser could not open {url}: {nav['errorText']}")
             main = page.main = nav["frameId"]
+            origin = _origin(url)
             b.pump(0.2)
             for e in page.mine():
                 p = e["params"]
@@ -431,6 +454,9 @@ def render_view(
             deadline = time.monotonic() + PAGE_TIMEOUT
             phase = None
             while time.monotonic() < deadline:
+                denied = _access_denial(page.mine(), origin)
+                if denied:
+                    raise RuntimeError(denied)
                 phase = page.eval(PHASE)
                 if phase and phase not in ("loading", "compiled"):
                     break

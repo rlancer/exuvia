@@ -205,6 +205,17 @@ RENDER_PASS_HEADER = "X-Exuvia-Render"
 RENDER_PASS_SECONDS = 300
 
 
+@dataclass(frozen=True)
+class RenderPass:
+    """Scope and optional signed-in principal carried by a short-lived
+    headless-browser render pass (``X-Exuvia-Render``)."""
+
+    project: str | None = None
+    view: str | None = None
+    uid: str | None = None
+    acting: tuple[str, ...] = ()
+
+
 class RenderPasses:
     """Passes for the headless browser (render.py) on a single project with
     auth (a sign-in proxy it can't pass, an API token it is not given):
@@ -214,16 +225,25 @@ class RenderPasses:
     request with one into the view pages' reads only."""
 
     def __init__(self) -> None:
-        self._live: dict[str, float] = {}  # pass -> when it expires (monotonic)
+        self._live: dict[str, tuple[float, RenderPass]] = {}  # pass -> (expires monotonic, scope)
         self._lock = threading.Lock()
 
-    def issue(self, seconds: float = RENDER_PASS_SECONDS) -> tuple[dict[str, str], Callable[[], None]]:
+    def issue(
+        self,
+        seconds: float = RENDER_PASS_SECONDS,
+        *,
+        project: str | None = None,
+        view: str | None = None,
+        uid: str | None = None,
+        acting: tuple[str, ...] = (),
+    ) -> tuple[dict[str, str], Callable[[], None]]:
         """The header the browser sends, and what revokes it (mail.render_access)."""
         token = "exr_" + secrets.token_urlsafe(32)
+        grant = RenderPass(project=project, view=view, uid=uid, acting=tuple(acting))
         with self._lock:
             now = time.monotonic()
-            self._live = {t: until for t, until in self._live.items() if until > now}
-            self._live[token] = now + seconds
+            self._live = {t: entry for t, entry in self._live.items() if entry[0] > now}
+            self._live[token] = (now + seconds, grant)
 
         def revoke() -> None:
             with self._lock:
@@ -231,17 +251,22 @@ class RenderPasses:
 
         return {RENDER_PASS_HEADER: token}, revoke
 
-    def admits(self, token: str | None) -> bool:
-        """Whether ``token`` is a pass that has not expired or been revoked."""
+    def lookup(self, token: str | None) -> RenderPass | None:
+        """The live ``RenderPass`` for ``token``, or None when missing, expired or revoked."""
         if not token:
-            return False
+            return None
         now, given = time.monotonic(), token.encode()
         with self._lock:
-            live = [t for t, until in self._live.items() if until > now]
-        found = False
-        for t in live:  # every one compared, in constant time
-            found |= hmac.compare_digest(t.encode(), given)
+            live = [(t, grant) for t, (until, grant) in self._live.items() if until > now]
+        found: RenderPass | None = None
+        for t, grant in live:  # every one compared, in constant time
+            if hmac.compare_digest(t.encode(), given):
+                found = grant
         return found
+
+    def admits(self, token: str | None) -> bool:
+        """Whether ``token`` is a pass that has not expired or been revoked."""
+        return self.lookup(token) is not None
 
 
 _IDENTITY: ContextVar[Identity | None] = ContextVar("exuvia_identity", default=None)

@@ -82,9 +82,16 @@ _HUB_PROJECT_PATH = re.compile(r"^/p/([^/]+)(/|$)")
 # project, reports for a view, the agent, settings or another view's files.
 _RENDER_GETS = re.compile(
     r"^/(assets/[^/].*)?$"
-    r"|^/api/(project|events|view-runtime/runtime\.js|views/[^/]+(/bundle|/packages|/data/[^/]+|/query)?|docs/.+)$"
+    r"|^/api/(project|events|view-runtime/runtime\.js"
+    r"|views/[^/]+(/bundle|/packages|/data/[^/]+|/query|/docs/.+|/source-files/[^/]+(/(preview|download|attachments/[^/]+(/(preview|download))?))?)?|docs/.+)$"
 )
 _RENDER_POSTS = re.compile(r"^/api/views/[^/]+/(query|refresh)$")
+_RENDER_VIEW_PATH = re.compile(r"^/api/views/([^/]+)(?:/|$)")
+_HUB_RENDER_VIEW_GET = re.compile(
+    r"^/views/([^/]+)/(?:bundle|packages|data/[^/]+|query|docs/.+"
+    r"|source-files/[^/]+(?:/(?:preview|download|attachments/[^/]+(?:/(?:preview|download))?))?)$"
+)
+_HUB_RENDER_VIEW_POST = re.compile(r"^/views/([^/]+)/(?:query|refresh)$")
 # What a scoped publisher token (exp_..., publishers.py) may reach on its one
 # project: push, retract, atomic push batches, and cascade from its approved nodes.
 _PUBLISHER_POSTS = re.compile(
@@ -208,14 +215,55 @@ def _operator_or_admin() -> bool:
     return ident is None or ident.role == "admin"
 
 
-def _render_scope(request: Request) -> bool:
-    """Whether a request is one a render pass lets in (_RENDER_GETS, _RENDER_POSTS)."""
+def _render_scope(
+    request: Request,
+    *,
+    project: str | None = None,
+    view: str | None = None,
+) -> bool:
+    """Whether a request is one a render pass lets in."""
     path = request.url.path
-    if "/." in path:  # no way out of /assets
+    if "/." in path or "\\" in path or any(seg in (".", "..") for seg in path.split("/")):
         return False
+    if project is None:
+        if request.method in ("GET", "HEAD"):
+            if not _RENDER_GETS.match(path):
+                return False
+        elif request.method == "POST":
+            if not _RENDER_POSTS.match(path):
+                return False
+        else:
+            return False
+        if view is not None:
+            m = _RENDER_VIEW_PATH.match(path)
+            if m is not None and m.group(1) != view:
+                return False
+        return True
     if request.method in ("GET", "HEAD"):
-        return bool(_RENDER_GETS.match(path))
-    return request.method == "POST" and bool(_RENDER_POSTS.match(path))
+        if path.startswith("/assets/") and len(path) > len("/assets/"):
+            return True
+        prefix = f"/p/{project}"
+        if path == prefix or path == prefix + "/":
+            return True
+        api_prefix = prefix + "/api"
+        if not path.startswith(api_prefix + "/"):
+            return False
+        rest = path[len(api_prefix):]
+        if rest in ("/access", "/events", "/view-runtime/runtime.js"):
+            return True
+        if rest == "/project":
+            req_app = request.query_params.get("app")
+            return req_app is None or view is None or req_app == view
+        m = _HUB_RENDER_VIEW_GET.match(rest)
+        return m is not None and (view is None or m.group(1) == view)
+    if request.method == "POST":
+        api_prefix = f"/p/{project}/api"
+        if not path.startswith(api_prefix + "/"):
+            return False
+        rest = path[len(api_prefix):]
+        m = _HUB_RENDER_VIEW_POST.match(rest)
+        return m is not None and (view is None or m.group(1) == view)
+    return False
 
 
 @dataclasses.dataclass
@@ -475,7 +523,7 @@ def _common_auth_routes() -> list[Any]:
 
 
 def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve", sharing: Any = None,
-                    render_passes: auth.RenderPasses | None = None,
+                    render_passes: Any = None,
                     run_identity_issuer: Any = None,
                     live_attempt_check: Callable[[dict[str, Any]], tuple[bool, str]] | None = None,
                     handoff_redeemer: Callable[..., tuple[dict[str, Any] | None, str]] | None = None,
@@ -485,9 +533,9 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
     recorded in (None when nobody signs in: EXUVIA_AUTH=token). ``command``
     is the CLI command this app is (``serve`` or ``hub``). ``sharing`` is a
     hub's sharing rules (sharing.py), whose share links let a request into
-    one project without signing in. ``render_passes``: a single project's
-    passes for the headless browser (auth.RenderPasses), which let it read
-    a view's page without signing in."""
+    one project without signing in. ``render_passes``: short-lived passes for
+    the headless browser (auth.RenderPasses or app_access.RenderPassStore),
+    which let it read one view's page without leaking credentials."""
     origins = [o for o in os.environ.get("EXUVIA_CORS_ORIGINS", "").split(",") if o]
     if origins:  # e.g. https://lobster.mp when embedded in another app
         app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["*"], allow_headers=["*"])
@@ -758,20 +806,39 @@ def _install_common(app: FastAPI, users: UserStore | None, command: str = "serve
         if link is not None and not (api_token and _token_ok(request, api_token)):
             with auth.signed_in(auth.Identity(user=None, email=None, method="link", link=link)):
                 return await call_next(request)
-        # A render pass (a single project's headless browser, drawing a view):
-        # the view's page and what it reads, as nobody in particular, like a
-        # share link alone. Anything else it asks for is refused, as a hub
-        # refuses a viewer (403: the page carries on without it, where a 401
-        # would have it ask the person to sign in again). With an API token
-        # the browser gets a pass, not the token; a request that has the
-        # token too is the token's, as with a share link.
+        # A render pass (the headless browser drawing one view): strictly
+        # scoped to the target view's page and reads (never mutations, exports,
+        # raw nodes, tools, MCP, or other views/projects). On a hub, carries
+        # the requesting signed-in user's uid so policy-protected views enforce
+        # that principal's exact access (and re-checks user existence/disabled
+        # status on every request). Anything outside its scope is refused (403).
         given = request.headers.get(auth.RENDER_PASS_HEADER)
-        if render_passes is not None and given and render_passes.admits(given) and \
-                not (api_token and _token_ok(request, api_token)):
-            if not _render_scope(request):
-                return JSONResponse({"detail": "a render pass only reads a view's page"}, status_code=403)
-            with auth.signed_in(auth.Identity(user=None, email=None, method="link")):
-                return await call_next(request)
+        if render_passes is not None and given and not (api_token and _token_ok(request, api_token)):
+            rpass = await asyncio.to_thread(render_passes.lookup, given)
+            if rpass is not None:
+                if not _render_scope(request, project=rpass.project, view=rpass.view):
+                    return JSONResponse({"detail": "a render pass only reads a view's page"}, status_code=403)
+                if rpass.uid is not None:
+                    if users is None:
+                        return JSONResponse({"detail": "a render pass requires a valid signed-in user"}, status_code=403)
+                    owner = await asyncio.to_thread(users.get, rpass.uid)
+                    if owner is None or owner.disabled:
+                        return disabled(path) if owner is not None else JSONResponse(
+                            {"detail": "render pass user no longer exists"}, status_code=403
+                        )
+                    r_ident = auth.Identity(
+                        user=owner.name,
+                        email=owner.email,
+                        method="render",
+                        uid=owner.id,
+                        role=owner.role,
+                        link=None,
+                        acting=rpass.acting,
+                    )
+                else:
+                    r_ident = auth.Identity(user=None, email=None, method="link")
+                with auth.signed_in(r_ident):
+                    return await call_next(request)
         if oidc_cfg is not None and not (api_token and (_token_ok(request, api_token) or (
                 "token" in request.query_params and not is_api(path)))):
             return challenge(request, path)  # nor with the API token, which still lets scripts in

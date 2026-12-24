@@ -67,7 +67,7 @@ export default function AppView(props: { view: string }) {
   const [copied, copy] = useCopy();
   const firstLoad = useRef(true);
   const etagRef = useRef<{ paramsKey: string; tag: string | null }>({ paramsKey: "", tag: null });
-  const appScopeParam = isAppReader ? name : null;
+  const appScopeParam = isAppReader || (acc?.link && !acc.user) ? name : null;
 
   const pollProject = useCallback(async (params: Params, conditional: boolean): Promise<boolean> => {
     const paramsKey = JSON.stringify(params);

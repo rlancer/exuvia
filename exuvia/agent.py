@@ -2363,7 +2363,10 @@ class Agent:
             return False, str(e), extra
         url = mail.view_link(f"{source}{ws.api_prefix.removesuffix('api')}", view, params)
         assert url is not None
-        headers, done = mail.render_access(ws)
+        try:
+            headers, done = mail.render_access(ws, view=view, params=params)
+        except PermissionError as e:
+            return False, f"no picture of {view}: {e}", extra
         try:
             # At one pixel per CSS pixel: what a model reads, at a quarter of the size.
             png = await asyncio.to_thread(
