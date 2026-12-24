@@ -17,6 +17,10 @@ The API that starts the session is
 and may change. To run agents on people's own machines instead, see the
 [local Codex example](../cli_agents/README.md).
 
+**Not yet tried with a real cloud session.** The graph, the request and its errors
+are tested against a local stand-in for the API, written from its documentation.
+Watch the first run closely.
+
 ## Set it up
 
 You need a [hub](../../docs/hub.md) the internet can reach over https, with
