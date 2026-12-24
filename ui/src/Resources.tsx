@@ -18,7 +18,13 @@ import { AppDialog } from "./ui/AppDialog";
 
 type Sort = "secret" | "database";
 
-const labels = { secret: "Secret", postgres: "PostgreSQL", oracle: "Oracle" };
+const labels = { secret: "Secret", postgres: "PostgreSQL", oracle: "Oracle", clickhouse: "ClickHouse" };
+
+/** What each kind's one-line login looks like. */
+const urls: Partial<Record<ResourceKind, string>> = {
+  postgres: "postgresql://user:password@host/database",
+  clickhouse: "https://user:password@host:8443/database",
+};
 
 /** What a new database starts with, for its admin to change: enough for a team's dashboards, few enough for any server. */
 const NEW_LIMIT = 8;
@@ -120,7 +126,7 @@ function ResourceForm({ sort, resource, busy, save, close }: {
       <VStack gap={4}>
         {!resource && <>
           {sort === "database" && <Selector label="Type" value={kind}
-            options={(["postgres", "oracle"] as const).map((value) => ({ value, label: labels[value] }))}
+            options={(["postgres", "oracle", "clickhouse"] as const).map((value) => ({ value, label: labels[value] }))}
             onChange={(v) => {
               if (v && v !== kind) {
                 setKind(v as ResourceKind);
@@ -138,8 +144,8 @@ function ResourceForm({ sort, resource, busy, save, close }: {
           <TextInput label="Oracle data source" value={value} onChange={setValue} placeholder="host:1521/service" />
           <TextInput label="User" value={user} onChange={setUser} />
           <TextInput label="Password" type="password" value={password} onChange={setPassword} />
-        </> : <TextInput label={kind === "secret" ? "Secret value" : "PostgreSQL URL"} type="password" value={value} onChange={setValue}
-          placeholder={kind === "postgres" ? "postgresql://user:password@host/database" : undefined} />}
+        </> : <TextInput label={kind === "secret" ? "Secret value" : labels[kind] + " URL"} type="password" value={value} onChange={setValue}
+          placeholder={urls[kind]} />}
         {!resource && kind !== "secret" && <LimitInput value={limit} onChange={setLimit} />}
       </VStack>
     </AppDialog>

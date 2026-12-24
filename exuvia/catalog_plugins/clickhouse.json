@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "id": "clickhouse",
+  "name": "ClickHouse",
+  "description": "Browse and query a ClickHouse server's tables read-only in SQL nodes, with filters and columns pushed down to it.",
+  "kind": "connector",
+  "connector": "clickhouse",
+  "auth": "env",
+  "default_alias": "ch",
+  "extensions": [
+    {
+      "name": "clickhouse_scanner",
+      "repo": "community"
+    }
+  ],
+  "env_vars": [
+    {
+      "name": "CLICKHOUSE_HOST",
+      "required": true,
+      "secret": false,
+      "description": "The server's host name (e.g. abc123.eu-central-1.aws.clickhouse.cloud)."
+    },
+    {
+      "name": "CLICKHOUSE_USER",
+      "required": false,
+      "secret": false,
+      "default": "default",
+      "description": "User to connect as. Use a read-only one."
+    },
+    {
+      "name": "CLICKHOUSE_PASSWORD",
+      "required": false,
+      "secret": true,
+      "description": "The user's password."
+    },
+    {
+      "name": "CLICKHOUSE_DATABASE",
+      "required": false,
+      "secret": false,
+      "description": "Database that names without one are in."
+    },
+    {
+      "name": "CLICKHOUSE_SECURE",
+      "required": false,
+      "secret": false,
+      "default": "true",
+      "description": "false to connect without TLS."
+    },
+    {
+      "name": "CLICKHOUSE_PORT",
+      "required": false,
+      "secret": false,
+      "description": "Native protocol port, not the HTTP one (default 9440, or 9000 without TLS)."
+    }
+  ],
+  "setup_notes": "Set CLICKHOUSE_HOST, CLICKHOUSE_USER and CLICKHOUSE_PASSWORD in Settings → Environment, then attach with `-- attach: ch = clickhouse`. On a hub, a database connection (`-- connection:`) keeps the login out of the project instead."
+}

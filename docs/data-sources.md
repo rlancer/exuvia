@@ -9,7 +9,8 @@ queries:
   (`public_s3`), **Hugging Face Datasets** (`huggingface`), and any custom
   declarative JSON catalog with `"auth": "none"`.
 - **Connections & OAuth** (`Data → Connections & OAuth`) holds authenticated
-  cloud catalogs (**BigQuery Public Data**, **Iceberg REST Catalog**) and
+  cloud catalogs (**BigQuery Public Data**, **Iceberg REST Catalog**,
+  **ClickHouse**) and
   hub OAuth 2.0 integrations configured under **Admin → Integrations** or
   `EXUVIA_INTEGRATIONS`. When a catalog pairs with a hub OAuth provider (such
   as `bigquery_public` and the bundled `bigquery` OAuth plugin), both appear
@@ -33,6 +34,7 @@ without hand-wiring remote URLs or DuckDB secrets:
 | **Hugging Face Datasets** | `-- attach: hf = huggingface` | None (optional `HF_TOKEN` for gated or private repos) | Parquet, CSV and JSONL datasets streamed over `hf://` through table macros: `hf.parquet(repo, path)`, `hf.csv(repo, path)` and `hf.json(repo, path)` (for example `hf.parquet('stanfordnlp/imdb', 'plain_text/train-00000-of-00001.parquet')`). Run `select * from hf._tables` for examples. |
 | **BigQuery Public Data** | `-- attach: bq = bigquery_public` | `BIGQUERY_BILLING_PROJECT` (or `GOOGLE_CLOUD_PROJECT`; 1 TiB/month free tier) + bundled `bigquery` OAuth plugin (`BIGQUERY_ACCESS_TOKEN`), `BIGQUERY_SERVICE_ACCOUNT_JSON`, or ADC | Google Cloud `bigquery-public-data` via DuckDB's `bigquery` community extension. Use `-- attach: bq = bigquery` (or set `BIGQUERY_PROJECT`) for your own GCP project, with optional `BIGQUERY_DATASET` and `BIGQUERY_LOCATION` (default `US`). In Python nodes, `exuvia.connectors.bigquery.dry_run(sql)` estimates scanned bytes at zero cost and `exuvia.connectors.bigquery.query(sql, max_bytes_billed=...)` enforces a dry-run byte cap (`BIGQUERY_MAX_BYTES_BILLED`, default 1 GiB) before executing. |
 | **Iceberg REST Catalog** | `-- attach: lake = iceberg_rest` | `ICEBERG_ENDPOINT`, `ICEBERG_WAREHOUSE`, optional `ICEBERG_TOKEN` and `ICEBERG_S3_*` (`ENDPOINT`, `REGION`, `KEY_ID`, `SECRET`, `URL_STYLE`, `USE_SSL`) | Any Iceberg REST catalog (Cloudflare R2 Data Catalog, Lakekeeper, Apache Polaris, Tabular, AWS Glue Iceberg REST), attached read-only. |
+| **ClickHouse** | `-- attach: ch = clickhouse` | `CLICKHOUSE_HOST`, optional `CLICKHOUSE_USER` (default `default`), `CLICKHOUSE_PASSWORD`, `CLICKHOUSE_DATABASE`, `CLICKHOUSE_SECURE` (default `true`) and `CLICKHOUSE_PORT` (the native protocol's: 9440, or 9000 without TLS) | A ClickHouse server's tables via DuckDB's `clickhouse_scanner` community extension, attached read-only, with filters and columns pushed down. The account must be one that may change settings: one whose profile has `readonly = 1` is refused by the server (`readonly = 2` works). On a hub, a [database connection](hub.md#project-grants-for-secrets-and-databases) reads ClickHouse with the login kept out of the project. |
 
 Hub OAuth 2.0 integrations that are not paired with a SQL catalog (such as
 the bundled **Alpaca Market Data** and **Moomoo** plugins or custom providers from **Admin →

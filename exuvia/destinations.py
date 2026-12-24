@@ -34,6 +34,12 @@ table. Kinds:
 * ``postgres``: a Postgres database (``pip install 'exuvia[postgres]'``),
   ``url`` a ``postgresql://`` URL. The table is ``<schema>.<table>`` or
   ``<table>`` (in ``public``).
+* ``clickhouse``: a ClickHouse database (``pip install
+  'exuvia[clickhouse]'``), ``url`` an ``https://user:password@host:8443/database``
+  URL. The table is ``<database>.<table>`` or ``<table>`` (in the URL's
+  database). ClickHouse has no transaction over several partitions, so the
+  rows are prepared in a table of their own and each partition is then
+  replaced whole, one after the other.
 """
 
 from __future__ import annotations
@@ -41,13 +47,16 @@ from __future__ import annotations
 import json
 import os
 import re
+import uuid
 import warnings
 from typing import TYPE_CHECKING, Any, Callable, Iterable, Protocol
+
+from . import clickhouse
 
 if TYPE_CHECKING:
     import pyarrow as pa
 
-KINDS = ("iceberg", "postgres")
+KINDS = ("iceberg", "postgres", "clickhouse")
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}")
 _PART = r"[A-Za-z_][A-Za-z0-9_]{0,127}"
 TABLE = re.compile(rf"{_PART}(?:\.{_PART}){{0,2}}")
@@ -202,6 +211,8 @@ def open_destination(name: str, spec: dict[str, Any]) -> Destination:
         return IcebergDestination(name, settings)
     if kind == "postgres":
         return PostgresDestination(name, settings)
+    if kind == "clickhouse":
+        return ClickHouseDestination(name, settings)
     raise DestinationError(f"destination {name}: unknown kind {kind!r}")
 
 
@@ -466,3 +477,228 @@ class PostgresDestination:
                         copy.write_row(vals)
             (xid,) = conn.execute("select txid_current()::text").fetchone()  # type: ignore[misc]
         return str(xid)
+
+
+def _ch_required(kind: str) -> str:
+    """A ClickHouse type without the null."""
+    return kind[len("Nullable("):-1] if kind.startswith("Nullable(") else kind
+
+
+# Arrow types -> ClickHouse column types. Only plain values can be null there.
+def _ch_type(t: "pa.DataType") -> str:
+    import pyarrow as pa
+
+    if pa.types.is_list(t):
+        return f"Array({_ch_type(t.value_type)})"
+    if pa.types.is_map(t):
+        return f"Map({_ch_required(_ch_type(t.key_type))}, {_ch_type(t.item_type)})"
+    if pa.types.is_struct(t):
+        return f"Tuple({', '.join(f'{clickhouse.ident(f.name)} {_ch_type(f.type)}' for f in t)})"
+    if pa.types.is_boolean(t):
+        plain = "Bool"
+    elif pa.types.is_integer(t):
+        plain = f"Int{t.bit_width}"
+    elif pa.types.is_floating(t):
+        plain = "Float64" if t.bit_width == 64 else "Float32"
+    elif pa.types.is_decimal(t):
+        plain = f"Decimal({t.precision}, {t.scale})"
+    elif pa.types.is_date(t):
+        plain = "Date32"
+    elif pa.types.is_timestamp(t):
+        plain = "DateTime64(6, 'UTC')"
+    else:
+        plain = "String"
+    return f"Nullable({plain})"
+
+
+# A table exuvia prepares rows in: `<table>__exuvia_<id>`.
+_CH_STAGING = "__exuvia_"
+
+
+class ClickHouseDestination:
+    """A ClickHouse database, through clickhouse-connect."""
+
+    def __init__(self, name: str, settings: dict[str, Any]):
+        self.name = name
+        self.url = settings.get("url")
+        try:
+            clickhouse.parse(self.url if isinstance(self.url, str) else "")
+        except ValueError as e:
+            raise DestinationError(f"destination {name} needs `url`. {e}") from None
+
+    def publish(
+        self, table: str, schema: "pa.Schema", column: str | None, values: list[str] | None,
+        batches: Iterable["pa.Table"],
+    ) -> str | None:
+        parts = table.split(".")
+        if len(parts) > 2:
+            raise DestinationError(f"a ClickHouse table is <database>.<table> or <table>, not {table!r}")
+        try:
+            client = clickhouse.connect(str(self.url), clickhouse.WRITE_WAIT_S, {
+                # The rows as sent: no batch dropped for looking like the last
+                # one, none queued, none refused for its number of partitions.
+                "insert_deduplicate": 0, "async_insert": 0, "max_partitions_per_insert_block": 0,
+                "date_time_overflow_behavior": "throw",  # rather than wrap around
+                "allow_nullable_key": 1, "max_query_size": 100_000_000,
+                # Behind one address there can be several replicas (ClickHouse Cloud).
+                "select_sequential_consistency": 1,
+                # What is dropped is a copy, or a partition this node wrote.
+                "max_table_size_to_drop": 0, "max_partition_size_to_drop": 0,
+            })
+        except ImportError as e:
+            raise DestinationError(
+                f"destination {self.name} is a ClickHouse database, which needs clickhouse-connect: "
+                "pip install 'exuvia[clickhouse]'"
+            ) from e
+        try:
+            database = parts[0] if len(parts) == 2 else str(client.command("select currentDatabase()"))
+            return self._publish(client, database, parts[-1], normalize(schema), column, values, batches)
+        finally:
+            client.close()
+
+    @staticmethod
+    def _table(client: Any, database: str, name: str) -> dict[str, Any] | None:
+        rows = client.query(
+            "select engine, partition_key, sorting_key, primary_key, storage_policy from system.tables "
+            f"where database = {clickhouse.text(database)} and name = {clickhouse.text(name)}"
+        ).named_results()
+        return next(iter(rows), None)
+
+    def _publish(
+        self, client: Any, database: str, name: str, schema: "pa.Schema", column: str | None,
+        values: list[str] | None, batches: Iterable["pa.Table"],
+    ) -> str | None:
+        target = f"{clickhouse.ident(database)}.{clickhouse.ident(name)}"
+        types = {f.name: _ch_type(f.type) for f in schema}
+        info = self._table(client, database, name)
+        if info is None:
+            if not types:  # only partitions to drop, of a table that is gone
+                return None
+            if not client.command(f"select count() from system.databases where name = {clickhouse.text(database)}"):
+                client.command(f"create database if not exists {clickhouse.ident(database)}")
+            made = {**types, column: _ch_required(types[column])} if column else types
+            by = column if column and not made[column].startswith("Float") else None  # not a partition key there
+            client.command(
+                f"create table if not exists {target} "
+                f"({', '.join(f'{clickhouse.ident(c)} {t}' for c, t in made.items())}) engine = MergeTree "
+                + (f"partition by {clickhouse.ident(by)} " if by else "") + "order by tuple()"
+            )
+            info = self._table(client, database, name)
+        if info is None or not info["engine"].endswith("MergeTree"):
+            raise DestinationError(
+                f"{database}.{name} is a {(info or {}).get('engine')} table: only a MergeTree table (of any kind) "
+                "can have its partitions replaced"
+            )
+
+        def columns() -> dict[str, tuple[str, str]]:
+            return {c: (t, how) for c, t, how in client.query(
+                "select name, type, default_kind from system.columns "
+                f"where database = {clickhouse.text(database)} and table = {clickhouse.text(name)} order by position"
+            ).result_rows}
+
+        have = columns()
+        if lacking := [c for c in types if c not in have]:
+            client.command(f"alter table {target} " + ", ".join(
+                f"add column if not exists {clickhouse.ident(c)} {types[c]}" for c in lacking))
+            have = columns()
+        if column and column not in have:
+            raise DestinationError(f"{database}.{name} has no column {column}, so its partitions can't be replaced")
+
+        # Copies of this table a killed publish left behind.
+        for (old,) in client.query(
+            f"select name from system.tables where database = {clickhouse.text(database)} "
+            f"and match(name, {clickhouse.text('^' + re.escape(name + _CH_STAGING) + '[0-9a-f]{12}$')}) "
+            "and metadata_modification_time < now() - interval 1 day"
+        ).result_rows:
+            client.command(f"drop table if exists {clickhouse.ident(database)}.{clickhouse.ident(old)}")
+
+        staging = f"{clickhouse.ident(database)}.{clickhouse.ident(name + _CH_STAGING + uuid.uuid4().hex[:12])}"
+        client.command(
+            f"create table {staging} as {target} engine = MergeTree "
+            + (f"partition by {info['partition_key']} " if info["partition_key"] else "")
+            + f"order by ({info['sorting_key']}) "
+            + (f"primary key ({info['primary_key']}) " if info["primary_key"] else "")
+            + f"settings storage_policy = {clickhouse.text(info['storage_policy'])}, allow_nullable_key = 1"
+        )
+        try:
+            ready = self._insert(client, staging, schema, types, {c: t for c, (t, _how) in have.items()}, batches)
+
+            def held(where: str = "1") -> set[str]:
+                return {p for (p,) in client.query(
+                    f"select distinct _partition_id from {target} where {where}").result_rows}
+
+            if values is None:
+                old = held()
+            else:
+                gone = _ch_in(column or "", have[column or ""][0], values)
+                old = held(gone)
+                # Rows of other values in the partitions to replace, where the
+                # table is not partitioned as the node is: they go along.
+                touched = sorted(old | self._partitions(client, staging))
+                if touched:
+                    kept = ", ".join(clickhouse.ident(c) for c, (_t, how) in have.items() if how in ("", "DEFAULT"))
+                    ready += client.command(
+                        f"insert into {staging} ({kept}) select {kept} from {target} "
+                        f"where _partition_id in ({', '.join(map(clickhouse.text, touched))}) and not {gone}"
+                    ).written_rows
+            # A partition not seen here is dropped from the table below, so
+            # never go on from a replica that lags behind what was written.
+            if (seen := int(client.command(f"select count() from {staging}"))) != ready:
+                raise RuntimeError(f"{ready} rows were prepared and the server shows {seen}: nothing was replaced")
+            new = self._partitions(client, staging)
+            changes = [f"replace partition id {clickhouse.text(p)} from {staging}" for p in sorted(new)]
+            changes += [f"drop partition id {clickhouse.text(p)}" for p in sorted(old - new)]
+            commit = None
+            for i in range(0, len(changes), 500):
+                done = client.command(f"alter table {target} " + ", ".join(changes[i:i + 500]))
+                commit = done.query_id()
+            return commit
+        finally:
+            client.command(f"drop table if exists {staging}")
+
+    @staticmethod
+    def _partitions(client: Any, table: str) -> set[str]:
+        return {p for (p,) in client.query(f"select distinct _partition_id from {table}").result_rows}
+
+    @staticmethod
+    def _insert(
+        client: Any, staging: str, schema: "pa.Schema", types: dict[str, str], have: dict[str, str],
+        batches: Iterable["pa.Table"],
+    ) -> int:
+        """Send ``batches``; returns their number of rows. A value the table's own type can't hold, a null
+        in a column without them included, fails rather than being changed."""
+        import pyarrow as pa
+
+        def plain(t: pa.DataType) -> pa.DataType:  # what _ch_type stores as text, as text
+            if pa.types.is_time(t) or pa.types.is_duration(t) or pa.types.is_interval(t):
+                return pa.string()
+            return pa.float32() if pa.types.is_float16(t) else t
+
+        sent = pa.schema([pa.field(f.name, plain(f.type), True) for f in schema])
+        names = {c: clickhouse.ident(c) for c in types}
+        cast = [n if types[c] == have[c] else f"accurateCast({n}, {clickhouse.text(have[c])})" for c, n in names.items()]
+        structure = ", ".join(f"{n} {types[c]}" for c, n in names.items())
+        sql = (f"insert into {staging} ({', '.join(names.values())}) select {', '.join(cast)} "
+               f"from input({clickhouse.text(structure)}) format ArrowStream")
+        rows = 0
+        for batch in batches:
+            if batch.num_rows:
+                sink = pa.BufferOutputStream()
+                with pa.ipc.new_stream(sink, sent, options=pa.ipc.IpcWriteOptions(compression="lz4")) as out:
+                    out.write_table(conform(batch, sent))
+                client.command(sql, data=sink.getvalue().to_pybytes())
+                rows += batch.num_rows
+        return rows
+
+
+def _ch_in(column: str, kind: str, values: list[str]) -> str:
+    """Whether a row's ``column`` is one of ``values``, partition values as
+    DuckDB writes them as text. Never null."""
+    base = clickhouse.base_type(kind)
+    listed = f"arrayJoin([{', '.join(map(clickhouse.text, values))}])"
+    if base.startswith("DateTime"):
+        field = f"toDateTime64({clickhouse.ident(column)}, 6, 'UTC')"
+        wanted = f"parseDateTime64BestEffort({listed}, 6, 'UTC')"
+    else:
+        field, wanted = clickhouse.ident(column), f"CAST({listed} AS {base})"
+    return f"ifNull({field} in (select {wanted}), 0)"

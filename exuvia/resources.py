@@ -197,7 +197,7 @@ class ResourceStore(HubRecordStore):
         return rows
 
     def connection(self, project: str, name: str, keys: envvars.Keyring) -> tuple[str, str] | None:
-        rows = self._granted(project, "r.kind in ('postgres','oracle') and r.name=?", name)
+        rows = self._granted(project, "r.kind<>'secret' and r.name=?", name)
         if not rows:
             return None
         kind, value = rows[0]["kind"], rows[0]["value"]

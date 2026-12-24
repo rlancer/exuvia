@@ -2142,7 +2142,7 @@ export const groupApi = {
     json<{ project: string; group: GroupRef | null }>(sendTo("PUT", `/api/projects/${encodeURIComponent(project)}/group`, { group })),
 };
 
-export type ResourceKind = "secret" | "postgres" | "oracle";
+export type ResourceKind = "secret" | "postgres" | "oracle" | "clickhouse";
 type Resource = { id: string; name: string; kind: ResourceKind };
 type ResourceStatus = "pending" | "granted";
 export type ProjectResource = Resource & { status: ResourceStatus | null };
