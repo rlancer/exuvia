@@ -10,6 +10,7 @@ import { DemoNotice } from "./DemoNotice";
 import { exuviaTheme } from "./theme/exuvia";
 import { ColorModeProvider, useThemeMode } from "./theme/colorMode";
 import { SignedOut } from "./SignedOut";
+import { Toasts } from "./toast";
 
 const styles = stylex.create({
   page: {
@@ -67,6 +68,7 @@ function Themed({ children }: { children: ReactNode }) {
         </Failed>
         <SignedOut />
         <DemoNotice />
+        <Toasts />
       </div>
     </Theme>
   );

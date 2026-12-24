@@ -45,7 +45,6 @@ import { AppDialog } from "./ui/AppDialog";
 import { IconFolder, IconKey, IconMoon, IconPencil, IconPlus, IconShare, IconSpark, IconSun, IconTrash } from "./icons";
 import { HubNav } from "./HubNav";
 import { adminProjects, workbenchUrl as workbench } from "./hubUrls";
-import { Toasts } from "./toast";
 import { isProjectSort, recentWork, SORT_LABEL, sortProjects, type ProjectSort } from "./projectOrder";
 import { RenameDialog } from "./RenameDialog";
 import { ago } from "./util";
@@ -616,7 +615,6 @@ export default function Hub() {
           <LazyCommandMenu isOpen onOpenChange={setMenuOpen} commands={commands} order={HUB_ORDER} placeholder={HUB_PLACEHOLDER} />
         </Suspense>
       )}
-      <Toasts />
     </div>
   );
 }

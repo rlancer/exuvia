@@ -61,7 +61,7 @@ from typing import Any, Callable, Coroutine, Iterator
 
 from croniter import croniter
 
-from . import auth, delegation, envvars, mail, run_identity
+from . import auth, delegation, envvars, filestamp, mail, run_identity
 from .artifacts import artifact_store
 from .agentwork import AgentWork
 from .events import EventBus
@@ -339,6 +339,52 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
 
     _said_polling = False  # _watch_files fell back to polling, and said so (once a process)
 
+    @staticmethod
+    def _use_stamp_watcher() -> bool:
+        """On Windows, watchfiles' native ReadDirectoryChangesW watcher can close
+        an invalid handle (0xc0000008 / STATUS_INVALID_HANDLE) during teardown
+        (fatal under Strict Handle Check in sandboxes and debuggers) and holds
+        open directory handles while a workspace stops (#799); watchfiles' own
+        PollWatcher truncates mtime to whole seconds and misses same-second
+        edits. Poll with ``filestamp.stamp`` (100 ns NTFS timestamps, ChangeTime
+        and size, no open directory handles) on Windows unless the caller
+        explicitly sets ``WATCHFILES_FORCE_POLLING``."""
+        return sys.platform == "win32" and not os.environ.get("WATCHFILES_FORCE_POLLING", "").strip()
+
+    @staticmethod
+    def _snapshot_watched(dirs: tuple[Path, ...], root: Path) -> tuple[filestamp.Stamp, ...]:
+        """Current file stamps under the watched directories and watched root files."""
+        skip = frozenset({".git", "__pycache__", "node_modules", ".venv", ".pytest_cache"})
+        out: list[filestamp.Stamp] = []
+        for base in dirs:
+            if not base.is_dir():
+                continue
+            stack = [base]
+            while stack:
+                cur = stack.pop()
+                try:
+                    with os.scandir(cur) as it:
+                        for entry in it:
+                            if entry.name in skip:
+                                continue
+                            try:
+                                if entry.is_dir(follow_symlinks=False):
+                                    stack.append(Path(entry.path))
+                                elif entry.is_file(follow_symlinks=False):
+                                    out.append(filestamp.stamp(entry.path))
+                            except OSError:
+                                pass
+                except OSError:
+                    pass
+        for name in WATCHED_ROOT_FILES:
+            p = root / name
+            try:
+                out.append(filestamp.stamp(str(p)))
+            except OSError:
+                pass
+        out.sort()
+        return tuple(out)
+
     async def _watch_files(self, stop: threading.Event) -> None:
         """Reload when a project file changes. The watcher waits in Rust for
         up to 5 seconds at a time, so it runs on a thread of its own: on
@@ -346,14 +392,49 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         of the 40 tokens that every sync route and streamed answer of the
         server shares, and with 40 projects loaded each of those would wait
         for a watcher's 5 seconds to run out."""
-        from watchfiles import Change, watch
-
         # Helpers count too: an edit in lib/ changes the code hash of every
         # node that imports it.
         # Views too: their files are versioned like node files.
         # Documents too (docs/).
         dirs = (self.project.nodes_dir, self.project.lib_dir, self.project.views_dir, self.project.docs_dir)
         root = self.project.root
+        loop = asyncio.get_running_loop()
+
+        if self._use_stamp_watcher():
+            done: asyncio.Future[None] = loop.create_future()
+
+            def ended_stamp(error: BaseException | None) -> None:
+                if done.done():
+                    return
+                if error is None:
+                    done.set_result(None)
+                else:
+                    done.set_exception(error)
+
+            def run_stamp() -> None:
+                error: BaseException | None = None
+                try:
+                    prev = self._snapshot_watched(dirs, root)
+                    while not stop.wait(0.2):
+                        cur = self._snapshot_watched(dirs, root)
+                        if cur != prev:
+                            prev = cur
+                            self.reload()
+                except BaseException as e:  # noqa: BLE001 - handed to the task that awaits it
+                    error = e
+                with suppress(RuntimeError):  # the loop closed first
+                    loop.call_soon_threadsafe(ended_stamp, error)
+
+            threading.Thread(target=run_stamp, daemon=True, name=f"exuvia-watch-{root.name}").start()
+            try:
+                await asyncio.shield(done)
+            except asyncio.CancelledError:
+                stop.set()
+                await done
+                raise
+            return
+
+        from watchfiles import Change, watch
 
         # And the files at the root that people edit by hand: the README,
         # AGENTS.md and exuvia.json. The root is watched on its own and not
@@ -366,8 +447,6 @@ class Workspace(RevisionsMixin, ViewsMixin, NodeOutputsMixin, PublishMixin):
         def at_root(change: Change, path: str) -> bool:
             p = Path(path)
             return p.parent == root and p.name in WATCHED_ROOT_FILES
-
-        loop = asyncio.get_running_loop()
 
         def watching(paths: tuple[Path, ...], name: str, **options: Any) -> asyncio.Future[None]:
             done: asyncio.Future[None] = loop.create_future()
