@@ -69,34 +69,44 @@ function useSeen(el: HTMLElement | null): boolean {
  * `bring` a cell into view, and again whenever the column or the pane changes
  * size while the page takes its shape (the README, the previews): until both
  * have been still for a second and nothing is `awaited`, or someone scrolls,
- * clicks or types. Returns what ends it sooner.
+ * clicks or types. Where the pane is `moving` to the cell already (a smooth
+ * scroll), it starts once that has ended. Returns what ends it sooner.
  */
-function hold(scroller: HTMLElement, column: HTMLElement, bring: () => void, awaited: () => boolean): () => void {
+function hold(scroller: HTMLElement, column: HTMLElement, bring: () => void, awaited: () => boolean, moving: boolean): () => void {
   let timer = 0;
   let [at, tall] = [0, 0];
-  const rest = () => {
-    clearTimeout(timer);
-    timer = window.setTimeout(() => (awaited() ? rest() : stop()), 1000);
-  };
+  const off = new AbortController();
   const ro = new ResizeObserver(() => {
     bring();
     [at, tall] = [scroller.scrollTop, column.offsetHeight];
     rest();
   });
-  // Moved, though not by `bring` nor by a change of height: a wheel over a view's frame, which is not heard here.
-  const onScroll = () => {
-    if (column.offsetHeight === tall && Math.abs(scroller.scrollTop - at) > 2) stop();
-  };
-  const byHand = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
   const stop = () => {
     clearTimeout(timer);
     ro.disconnect();
-    scroller.removeEventListener("scroll", onScroll);
-    byHand.forEach((t) => window.removeEventListener(t, stop, true));
+    off.abort();
   };
-  scroller.addEventListener("scroll", onScroll, { passive: true });
-  byHand.forEach((t) => window.addEventListener(t, stop, { passive: true, capture: true }));
-  [column, scroller].forEach((el) => ro.observe(el)); // which calls it once for the start
+  const follow = () => {
+    moving = false;
+    [column, scroller].forEach((el) => ro.observe(el)); // which calls it once for the start
+    rest();
+  };
+  // `scrollend` does not always come (an older browser, nothing to scroll, a scroll cut short as cells on
+  // the way change height): no scroll for a moment is the end too.
+  const rest = () => {
+    clearTimeout(timer);
+    timer = window.setTimeout(() => (moving ? follow() : awaited() ? rest() : stop()), moving ? 200 : 1000);
+  };
+  const onScroll = () => {
+    if (moving) rest();
+    // Moved, though not by `bring` nor by a change of height: a wheel over a view's frame, which is not heard here.
+    else if (column.offsetHeight === tall && Math.abs(scroller.scrollTop - at) > 2) stop();
+  };
+  scroller.addEventListener("scroll", onScroll, { passive: true, signal: off.signal });
+  scroller.addEventListener("scrollend", () => moving && follow(), { signal: off.signal });
+  (["wheel", "touchstart", "pointerdown", "keydown"] as const).forEach((t) => window.addEventListener(t, stop, { passive: true, capture: true, signal: off.signal }));
+  if (moving) rest();
+  else follow();
   return stop;
 }
 
@@ -226,8 +236,8 @@ export function Notebook(props: {
     [setFoldList],
   );
 
-  // The selected node's cell in view: centred when the notebook opens on it (and kept so while the page
-  // settles), brought in when it is picked elsewhere, and opened if it (or its stage) was folded.
+  // The selected node's cell in view: centred when the notebook opens on it, brought in when it is picked
+  // elsewhere, kept there while the page settles, and opened if it (or its stage) was folded.
   const [column, setColumn] = useState<HTMLElement | null>(null);
   const unpin = useRef<() => void>(() => {});
   useEffect(() => () => unpin.current(), []);
@@ -242,17 +252,17 @@ export function Notebook(props: {
     if (here) return;
     unpin.current();
     if (!selected) return;
-    const bring = () => {
+    const bring = (behavior: ScrollBehavior) => {
       const el = cells.current.get(selected);
-      if (!el) return;
-      const box = scroller.getBoundingClientRect();
-      const r = el.getBoundingClientRect();
-      if (smooth && r.top >= box.top && r.top <= box.bottom - 96) return;
-      el.scrollIntoView({ block: r.height > box.height ? "start" : "center", behavior: smooth ? "smooth" : "auto" });
+      const tall = el && el.getBoundingClientRect().height > scroller.getBoundingClientRect().height;
+      el?.scrollIntoView({ block: tall ? "start" : "center", behavior });
     };
     const go = () => {
-      bring();
-      if (!smooth) unpin.current = hold(scroller, column, bring, () => readmeAwaited.current);
+      const box = scroller.getBoundingClientRect();
+      const top = cells.current.get(selected)?.getBoundingClientRect().top;
+      if (top === undefined || (smooth && top >= box.top && top <= box.bottom - 96)) return;
+      bring(smooth ? "smooth" : "auto");
+      unpin.current = hold(scroller, column, () => bring("auto"), () => readmeAwaited.current, smooth);
     };
     if (unfold(selected)) afterUnfold.current = go;
     else go();
