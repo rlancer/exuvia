@@ -2,7 +2,8 @@
 node's unsaved edits outlive its editor (#698), Back returns to where you were
 and an address opened in the page is followed (#699), and a node picked in
 Ctrl+K comes into view on the canvas (#702). A project with nothing in it opens
-on one question instead of an empty workbench.
+on one question instead of an empty workbench. The first Markdown shown waits
+for its renderer as plain text, and nothing around it goes (#775).
 
 Drives a real headless Chrome over CDP, named by EXUVIA_TEST_CHROME, against
 the built UI; skipped without them."""
@@ -17,6 +18,7 @@ import pytest
 import uvicorn
 
 from exuvia import render
+from exuvia.workspace import Workspace
 from tests.test_hub_windowed import PATIENCE, Browser, wait_for
 from tests.test_render import UI, chrome  # noqa: F401 - the fixture
 
@@ -189,4 +191,85 @@ def test_an_empty_project_starts_with_one_question(chrome, tmp_path, monkeypatch
               const send = document.querySelector('aside button[aria-label="Send"]');
               return prompt.getBoundingClientRect().bottom <= send.getBoundingClientRect().top;
             })()""")
+        page.close()
+
+
+@pytest.fixture(scope="module")
+def written(tmp_path_factory):
+    """A project with Markdown in each place that shows a document's: a README, and a post on the timeline."""
+    root = tmp_path_factory.mktemp("written")
+    (root / "nodes").mkdir()
+    (root / "nodes" / "n01.sql").write_text("select 1 as x\n")
+    (root / "README.md").write_text("The **readme** of [[node:n01]].\n")
+    ws = Workspace(root)
+    ws.store.add_posts([{
+        "id": "p1", "run_id": "r1", "node": "n01", "seq": 0, "trigger": "schedule", "created_at": time.time(),
+        "body": "The **post** of [[node:n01]].",
+    }])
+    ws.store.close()
+    with serving(root) as url:
+        yield url
+
+
+# The text of the first Markdown in each place, and what is beside it there and has to stay too.
+MARKDOWN = {
+    "Timeline": ("The **post** of [[node:n01]].", "post", "aside[aria-label='Filter the timeline']"),
+    "Docs": ("The **readme** of [[node:n01]].", "readme", "[aria-label=Documents]"),
+    "notebook": ("The **readme** of [[node:n01]].", "readme", "article[aria-label=README]"),
+}
+
+
+@pytest.mark.parametrize("width", [1280, 390])
+@pytest.mark.parametrize("place", MARKDOWN)
+def test_the_first_markdown_does_not_blank_the_page(chrome, written, monkeypatch, place, width):  # noqa: F811 - the fixture
+    monkeypatch.setattr(render, "CONNECT_TIMEOUT", PATIENCE)
+    plain, bold, beside = MARKDOWN[place]
+    with Browser(chrome) as b:
+        page = render._Page(b, width, 800, 1)
+        page.cmd("Page.navigate", {"url": written})
+        wait_for(page, "document.querySelectorAll('.react-flow__node-card').length > 0")
+        # The renderer's script is held until the test lets it go: no race with it.
+        held, let_go = [], False
+
+        def release(request):
+            b.post("Fetch.continueRequest", {"requestId": request}, page.session)
+
+        def paused(e):
+            if e.get("method") == "Fetch.requestPaused" and e.get("sessionId") == page.session:
+                held.append(e["params"]["requestId"])
+                if let_go:
+                    release(held[-1])
+
+        b.on_event = paused
+        page.cmd("Fetch.enable", {"patterns": [{"urlPattern": "*/assets/Markdown-*.js"}]})
+        # Every change to the page is looked at: did one leave it without its bars?
+        page.eval("""(() => {
+          const shown = (s) => [...document.querySelectorAll(s)].some((e) => e.getClientRects().length > 0);
+          window.__bars = () => shown('header') && shown('[role=tablist]');
+          window.__blank = 0;
+          new MutationObserver(() => { if (!window.__bars()) window.__blank++; })
+            .observe(document, { subtree: true, childList: true, attributes: true });
+        })()""")
+        assert page.eval("window.__bars()")
+        if place == "notebook":
+            page.eval("location.hash = '#notebook'")
+        else:
+            tab(page, place)
+
+        waiting = f"document.body.innerText.includes({json.dumps(plain)})"
+        wait_for(page, f"!window.__bars() || {waiting}")
+        # The browser says it holds the script a moment after the page asks for it, which can be after the text shows.
+        deadline = time.monotonic() + PATIENCE
+        while not held and time.monotonic() < deadline:
+            b.pump(0.1)
+        assert held, "the Markdown renderer was not asked for: is its script named otherwise now?"
+        assert page.eval("window.__blank") == 0
+        assert page.eval(f"document.querySelector({json.dumps(beside)}).getClientRects().length > 0")
+
+        let_go = True
+        for request in list(held):
+            release(request)
+        wait_for(page, f"[...document.querySelectorAll('strong')].some((e) => e.innerText === {json.dumps(bold)})")
+        assert not page.eval(waiting)
+        assert page.eval("window.__blank") == 0
         page.close()

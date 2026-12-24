@@ -105,7 +105,7 @@ export function DocMarkdown(props: {
     };
   }, [project, docs, onOpenNode, onOpenView, onOpenDoc]);
   return (
-    <Markdown headingLevelStart={props.headingLevelStart ?? 1} contentWidth="75ch" components={{ link }}>
+    <Markdown headingLevelStart={props.headingLevelStart ?? 1} contentWidth="75ch" components={{ link }} plain={props.text}>
       {text}
     </Markdown>
   );

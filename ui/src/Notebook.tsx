@@ -620,11 +620,9 @@ const NodeCell = memo(function NodeCell(props: {
       <div {...stylex.props(styles.cellBody)}>
         {node.description ? (
           // A docstring (or a SQL node's header comment) is Markdown, as a notebook's text cell is.
-          <Suspense fallback={<Text xstyle={styles.prose}>{node.description}</Text>}>
-            <Markdown density="compact" headingLevelStart={4} contentWidth="75ch">
-              {node.description}
-            </Markdown>
-          </Suspense>
+          <Markdown density="compact" headingLevelStart={4} contentWidth="75ch">
+            {node.description}
+          </Markdown>
         ) : null}
         {node.deps.length > 0 && (
           <Text type="supporting" color="secondary">
@@ -960,7 +958,6 @@ const styles = stylex.create({
     paddingInlineStart: spacingVars["--spacing-4"],
     paddingInlineEnd: spacingVars["--spacing-4"],
   },
-  prose: { whiteSpace: "pre-line", maxWidth: "75ch" },
   pre: { whiteSpace: "pre-wrap" },
   chevron: { display: "inline-flex", transitionProperty: "transform", transitionDuration: durationVars["--duration-fast"] },
   chevronOpen: { transform: "rotate(90deg)" },
