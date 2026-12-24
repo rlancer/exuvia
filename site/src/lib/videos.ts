@@ -94,10 +94,10 @@ export const VIDEOS = {
     docs: "timeline",
   },
   schedules: {
-    id: "vDUsbDpVMxQ",
+    id: "PqYiTl0o5Gs",
     title: "Schedules and backfills",
-    length: "3:16",
-    summary: "A schedule, a partitioned node, run parameters and replaying a range of dates.",
+    length: "1:32",
+    summary: "Data that's ready when you are: a node on a schedule that gets only the days it doesn't have, and two weeks of missed days caught up in one go.",
     docs: "run-parameters",
   },
   history: {
@@ -200,7 +200,7 @@ export const POSTERS: Partial<Record<VideoName, { title: string; shot: string; c
   views: { title: "Building a view", shot: "view-app.png", crop: [96, 14, 560, 420] },
   "project-docs": { title: "Project documents", shot: "project-docs-readme.png", crop: [0, 0, 960, 720] },
   timeline: { title: "The timeline", shot: "timeline-posts.png", crop: [296, 85, 840, 630] },
-  schedules: { title: "Schedules and backfills", shot: "show-canvas.png", crop: [796, 92, 330, 247] },
+  schedules: { title: "Schedules and backfills", shot: "schedules-replay.png", crop: [402, 184, 472, 354] },
   history: { title: "History and versions", shot: "history-diff.png", crop: [0, 0, 940, 705] },
   "deploy-free": { title: "Deploy free", shot: "deploy-free-app.png", crop: [790, 6, 490, 367] },
   "deploy-hub": { title: "Deploy a hub", shot: "hub-signed-in.png", crop: [505, 60, 600, 450] },

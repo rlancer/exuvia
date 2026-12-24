@@ -1,50 +1,38 @@
 {
  "intro": {
-  "duration": 11.99
- },
- "project": {
-  "duration": 12.774
- },
- "serve": {
-  "duration": 8.333
+  "duration": 6.792
  },
  "cron": {
-  "duration": 14.759
+  "duration": 7.34
  },
- "schedulepage": {
-  "duration": 11.259
+ "next": {
+  "duration": 5.068
+ },
+ "page": {
+  "duration": 6.713
  },
  "partitioned": {
-  "duration": 12.539
+  "duration": 9.404
  },
- "firstrun": {
-  "duration": 8.255
+ "first": {
+  "duration": 5.747
  },
  "again": {
-  "duration": 12.591
+  "duration": 5.094
  },
  "params": {
-  "duration": 11.703
+  "duration": 10.658
  },
- "runparam": {
-  "duration": 4.336
- },
- "perday": {
-  "duration": 8.333
- },
- "backfill": {
-  "duration": 14.42
- },
- "progress": {
+ "replay": {
   "duration": 8.359
  },
- "series": {
-  "duration": 12.487
+ "progress": {
+  "duration": 5.068
  },
- "slot": {
-  "duration": 11.128
+ "series": {
+  "duration": 6.034
  },
  "outro": {
-  "duration": 8.777
+  "duration": 3.579
  }
 }
