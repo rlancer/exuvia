@@ -1,20 +1,21 @@
 {
   "title": "Make a copy",
   "docs": "hub",
-  "voice": "The narration, one segment per beat of video.mjs, in order. `chapter` starts a YouTube chapter there; `pad` is the silence after the line before the next beat may start; a beat also waits for its actions to finish.",
+  "voice": "The narration, one segment per beat of video.mjs, in order. `chapter` starts a YouTube chapter there; `pad` is the silence after the line before the next beat may start; a beat also waits for its actions to finish. `voice_id` is George, who narrates the films too.",
+  "voice_id": "JBFqnCBsd6RMkjVDRZzb",
   "music": false,
   "tail": 2,
   "segments": [
-    {"id": "intro", "chapter": "Introduction", "pad": 0.5, "text": "On a hub, anyone who can open a project can make a copy of it: its code, as a new project of their own. Here's what a copy takes, what it leaves behind, and what it needs before it runs like the original."},
-    {"id": "view", "chapter": "A project you can only view", "pad": 0.4, "text": "This is Ben's browser. Markets is Ana's project, and everyone signed in can view it, so Ben can read all of it but not change it. Ben wants to try a lower threshold for the volatility alerts. That doesn't need edit access: it needs a copy."},
-    {"id": "dialog", "chapter": "Make a copy", "pad": 0.4, "text": "The project menu beside its name opens Make a copy. It's in Control K too. The name starts as Copy of Markets, and the id follows the name. Ben keeps this one private."},
-    {"id": "ready", "chapter": "What the copy still needs", "pad": 0.5, "text": "The copy is made, and it says what it still needs. Markets reads a secret, the market data key, and a copy doesn't take secrets. And its schedules start paused, so the copy doesn't fetch alongside the original."},
-    {"id": "copy", "chapter": "Ben's copy", "pad": 0.4, "text": "This is the copy, and it's Ben's, so Run stale is on. The nodes, the volatility board and the docs came along. The runs and outputs didn't, so every node is new."},
-    {"id": "secret", "chapter": "Set the secret", "pad": 0.4, "text": "Settings shows the key, waiting to be set, and where it came from. Ben sets a key for the copy. The service's address was a plain variable, so it came along as it was."},
-    {"id": "schedule", "chapter": "Resume a schedule", "pad": 0.4, "text": "Under Schedule, both scheduled nodes are paused. Ben resumes prices, so the copy fetches its own closes every weekday evening. The alerts can wait."},
-    {"id": "change", "chapter": "Change it and run it", "pad": 0.3, "text": "Now the change. In vol alerts, lower the threshold from forty percent to thirty, and save. Run stale runs the whole graph, with Ben's key."},
-    {"id": "ran", "pad": 0.5, "text": "Every node ran. Prices' log shows the key only as stars, and vol alerts now finds more tickers above the line."},
-    {"id": "original", "chapter": "The original is untouched", "pad": 0.5, "text": "In Ana's browser, Markets is as it was: forty percent, its schedules running, and none of Ben's runs. A copy keeps no link to the original, so neither sees the other's later changes."},
-    {"id": "outro", "chapter": "Where to go next", "pad": 0.8, "text": "That's making a copy. Copying a project, on the hub page of the docs, has the rest — including exporting and importing projects between hubs."}
+    {"id": "intro", "chapter": "Make a copy", "pad": 0.5, "text": "Someone on your hub has built almost exactly what you need. So take a copy, and make it your own."},
+    {"id": "view", "pad": 0.5, "text": "This is Ben's screen, with Ana's project, Markets. Ben can look, but not change it. And Ben has an idea for these alerts."},
+    {"id": "dialog", "pad": 0.4, "text": "So, open the menu next to the name, and choose Make a copy. Give it a name of its own, and keep it private for now."},
+    {"id": "ready", "chapter": "What it still needs", "pad": 0.5, "text": "It tells you what's missing. Secrets never come along, so there's a key to set. And the schedules are paused, so nothing runs before you're ready."},
+    {"id": "copy", "pad": 0.5, "text": "And this one is Ben's. The code, the views and the docs are all here. The data isn't, so every node is new."},
+    {"id": "secret", "pad": 0.5, "text": "First, the missing key. Settings asks for it, and Ben fills it in."},
+    {"id": "change", "chapter": "Make it yours", "pad": 0.4, "text": "Now for that idea. The alerts start at forty percent. Make it thirty, save, and run it all."},
+    {"id": "ran", "pad": 0.7, "text": "And there we go. More stocks are over the line."},
+    {"id": "schedule", "pad": 0.5, "text": "If you like what you see, resume the schedule. From now on, Ben's copy gets its own prices, every weekday."},
+    {"id": "original", "pad": 0.7, "text": "And Ana's project? It hasn't moved. Still forty percent, and not a single run by Ben."},
+    {"id": "outro", "pad": 0.8, "text": "So, whose work will you build on?"}
   ]
 }

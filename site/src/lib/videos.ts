@@ -129,10 +129,10 @@ export const VIDEOS = {
     docs: "hub",
   },
   fork: {
-    id: "GnQA2GaXsMY",
+    id: "HrOltxf5kx4",
     title: "Make a copy",
-    length: "3:57",
-    summary: "Make a copy of a project on a hub: its code as a new project of your own, plus exporting and importing projects across hubs.",
+    length: "1:24",
+    summary: "Someone on your hub built almost what you need. Take a copy with its code, views and docs, give it its own key, and change it without touching theirs.",
     docs: "hub",
   },
   "data-api": {
@@ -205,6 +205,6 @@ export const POSTERS: Partial<Record<VideoName, { title: string; shot: string; c
   "deploy-free": { title: "Deploy free", shot: "deploy-free-app.png", crop: [790, 6, 490, 367] },
   "deploy-hub": { title: "Deploy a hub", shot: "hub-signed-in.png", crop: [505, 60, 600, 450] },
   team: { title: "Share it with your team", shot: "team-share.png", crop: [368, 74, 548, 411] },
-  fork: { title: "Make a copy", shot: "hub.png", crop: [470, 60, 640, 480] },
+  fork: { title: "Make a copy", shot: "fork-dialog.png", crop: [402, 162, 472, 354] },
   "data-api": { title: "Read your data from your own apps", shot: "data-api-query.png", crop: [24, 24, 700, 525] },
 };

@@ -127,7 +127,7 @@ export async function settle(who, project, timeout = 300000) {
 export async function makeMarkets() {
   await api("ana", "POST", "/api/projects", { id: "markets", name: "Markets", template: "markets", access: "view" });
   await api("ana", "PUT", "/p/markets/api/env/MARKET_DATA_URL", { value: "https://data.example.com/v2", secret: false });
-  await api("ana", "PUT", "/p/markets/api/env/MARKET_DATA_KEY", { value: "mdk_live_7f3a91c2e8", secret: true });
+  await api("ana", "PUT", "/p/markets/api/env/MARKET_DATA_KEY", { value: "anas-made-up-key", secret: true });
   await api("ana", "POST", "/p/markets/api/run-stale");
   await new Promise((r) => setTimeout(r, 1500));
   return settle("ana", "markets");
