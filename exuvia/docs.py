@@ -78,7 +78,6 @@ ORDER: tuple[str, ...] = (
     "http-api.md",
     "architecture.md",
     "execution-model.md",
-    "status.md",
 )
 _RANK = {name: i for i, name in enumerate(ORDER)}
 
