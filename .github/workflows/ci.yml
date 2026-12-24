@@ -211,20 +211,23 @@ jobs:
         if: steps.ui-static.outputs.cache-hit == 'true'
         run: cd ui && bun install --frozen-lockfile && bun run test
 
-      # Pictures for emails (exuvia/render.py) drawn by a real headless Chrome,
-      # the one the runner image has, over CDP: after the UI build, which
-      # writes the chart script they load (exuvia/static/chart/chart.js). And
-      # what a view's useQuery gives it, in the views runtime that build
-      # writes (tests/test_view_numbers.py), and Tab through the hub's windowed
-      # lists (tests/test_hub_windowed.py). Run across cores with xdist.
-      - name: Email pictures, views and the hub's lists (headless Chrome)
+      # Every test file that drives a browser, with a real headless Chrome, the
+      # one the runner image has, over CDP. The shards have none and skip those
+      # tests. After the UI build: they open the workbench it writes, load its
+      # views runtime, and draw charts with its script
+      # (exuvia/static/chart/chart.js). A file left out here is only skipped,
+      # so tests/test_render.py checks that none is. Run across cores with
+      # xdist.
+      - name: Email pictures, views and the workbench (headless Chrome)
         env:
           EXUVIA_TEST_CHROME: google-chrome
         run: |
           .github/scripts/bg.sh wait uv-sync 300
           uv run --with pytest-xdist==3.8.0 --with pytest-timeout==2.4.0 pytest -q -n auto -rs \
             --timeout 300 --timeout-method thread -o faulthandler_timeout=280 \
-            tests/test_hub_windowed.py tests/test_render.py tests/test_view_numbers.py
+            tests/test_hub_windowed.py tests/test_render.py tests/test_screenshot_policy.py \
+            tests/test_view_assets.py tests/test_view_numbers.py tests/test_view_publish.py \
+            tests/test_view_run.py tests/test_workbench_page.py
 
       - name: CLI smoke (run example DAG headless)
         run: uv run exuvia run examples/markets && uv run exuvia status examples/markets
