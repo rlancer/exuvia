@@ -136,10 +136,10 @@ export const VIDEOS = {
     docs: "hub",
   },
   "data-api": {
-    id: "zg9268v38eI",
+    id: "l2KokJ5YysQ",
     title: "Read exuvia data from your own apps",
-    length: "2:45",
-    summary: "A data API key, queries over HTTP, Arrow from Python and caching.",
+    length: "1:33",
+    summary: "One key, and a hub's data goes to work anywhere: ask in SQL over HTTP, read a table into Python, and download only when something changed.",
     docs: "hub",
   },
 } satisfies Record<string, Video>;
@@ -206,5 +206,5 @@ export const POSTERS: Partial<Record<VideoName, { title: string; shot: string; c
   "deploy-hub": { title: "Deploy a hub", shot: "hub-signed-in.png", crop: [505, 60, 600, 450] },
   team: { title: "Share it with your team", shot: "team-share.png", crop: [368, 74, 548, 411] },
   fork: { title: "Make a copy", shot: "hub.png", crop: [470, 60, 640, 480] },
-  "data-api": { title: "Read your data from your own apps", shot: "data-keys.png", crop: [398, 236, 480, 360] },
+  "data-api": { title: "Read your data from your own apps", shot: "data-api-query.png", crop: [24, 24, 700, 525] },
 };

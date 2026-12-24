@@ -506,10 +506,10 @@ const PAGE_VIDEOS: Record<string, PageVideo[]> = {
     { video: "deploy-hub", caption: "Start a hub with Docker Compose." },
     { video: "team", caption: "Ben asks for a project, Ana says yes, and a group shares its projects and a key." },
     { video: "fork", caption: "Make a copy of a project, and export or import across hubs." },
-    { video: "data-api", caption: "Read its data from your own apps." },
+    { video: "data-api", caption: "Read a hub's data from your own apps." },
   ],
   "http-api": [
-    { video: "data-api", caption: "A data API key, queries over HTTP, Arrow from Python and caching." },
+    { video: "data-api", caption: "One key that can only read: SQL over HTTP, a table in Python, and nothing to download until the data changes." },
   ],
 };
 

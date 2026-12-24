@@ -1,21 +1,22 @@
 {
   "title": "Read your data from your own apps",
   "docs": "hub",
-  "voice": "The narration, one segment per beat of video.mjs, in order. `chapter` starts a YouTube chapter there; `pad` is the silence after the line before the next beat may start; a beat also waits for its actions to finish.",
+  "voice": "The narration, one segment per beat of video.mjs, in order. `chapter` starts a YouTube chapter there; `pad` is the silence after the line before the next beat may start; a beat also waits for its actions to finish. `voice_id` is George, who narrates the films too.",
+  "voice_id": "JBFqnCBsd6RMkjVDRZzb",
   "music": false,
   "tail": 2,
   "segments": [
-    {"id": "intro", "chapter": "Introduction", "pad": 0.5, "text": "Views show a project's data inside exuvia. Your own apps can read the same outputs: a dashboard somewhere else, a notebook, a service. We'll make a data API key, query outputs over HTTP as JSON and as Arrow from a real script, and see how the answers are cached."},
-    {"id": "makekey", "chapter": "Make a data API key", "pad": 0.4, "text": "Data API keys are in the account menu. Name the key for what will use it, here a sales dashboard, and tick the projects it may read: Revenue, and the team's CRM."},
-    {"id": "keyshown", "pad": 0.5, "text": "The key is shown once, because the hub keeps only a hash of it. It can only read, never more than Ana can open, and only under slash api slash data. Below it, a curl command to try it, and a prompt for a coding agent that points it at the data API's OpenAPI spec."},
-    {"id": "export", "chapter": "Query over HTTP", "pad": 0.4, "text": "In a terminal, keep the key in an environment variable, not in your code. The listing shows each project's nodes, with their rows and a hash of each one's current output."},
-    {"id": "query", "pad": 0.5, "text": "A query is one select, and each project is a schema of its own, so one query can join outputs from both: revenue by region, beside who manages each region."},
-    {"id": "arrow", "chapter": "Arrow from Python", "pad": 0.4, "text": "JSON gives you the first rows. For typed columns and every row, ask for Arrow. This short Python script sends a query with the Arrow content type in its accept header, and reads the answer straight into a table."},
-    {"id": "arrowrun", "pad": 0.5, "text": "uv run installs requests and pyarrow for it, and the columns arrive with their types, a string and a double, not text to parse."},
-    {"id": "cache", "chapter": "Caching", "pad": 0.4, "text": "Every answer carries an ETag, which names exactly what it was made from: the SQL, and the stored outputs it read."},
-    {"id": "notmodified", "pad": 0.5, "text": "Send the tag back in If-None-Match, and while nothing it read has changed, the answer is three-oh-four, not modified. The query doesn't run, and no data is sent."},
-    {"id": "immutable", "pad": 0.5, "text": "An output can also be fetched by its hash. What a hash names never changes, so that address is cached for good: an app checks the listing, and downloads only what changed."},
-    {"id": "usage", "chapter": "See the use", "pad": 0.5, "text": "Back in the browser, the admin page's API keys now counts the dashboard key's requests, how many were queries, and how many failed."},
-    {"id": "outro", "chapter": "Where to go next", "pad": 0.8, "text": "That's the data API. The hub and HTTP API pages in the docs have every route, and the hub serves the data API's OpenAPI spec for any agent you hand a key."}
+    {"id": "intro", "chapter": "Make a key", "pad": 0.5, "text": "Your data is on an exuvia hub. But your dashboard isn't, and neither is your notebook. Let's give them a way in."},
+    {"id": "makekey", "pad": 0.4, "text": "It starts with a key. Say what it's for, and choose what it can read: these two projects, and nothing else."},
+    {"id": "keyshown", "pad": 0.6, "text": "You only see the key once, so copy it now. We've blurred ours. It can read data, but it can't change a thing."},
+    {"id": "export", "chapter": "Ask for data", "pad": 0.4, "text": "Over in a terminal, paste it into a variable. Keep it out of your code."},
+    {"id": "listing", "pad": 0.6, "text": "So, what can we get? This lists every node the key can read, and how many rows each one has."},
+    {"id": "query", "pad": 0.8, "text": "And you can ask questions, in SQL. This one joins the two projects: the revenue in each region, and who looks after it."},
+    {"id": "arrow", "chapter": "Use it in Python", "pad": 0.5, "text": "From Python, it's a few lines. There's nothing of exuvia's to install. Just ask for Arrow, a format made for tables."},
+    {"id": "arrowrun", "pad": 0.8, "text": "Run it, and you have a real table, with every row, and the right types."},
+    {"id": "cache", "chapter": "Only when it changes", "pad": 0.5, "text": "Will your app ask again and again? Every answer has a tag, called an ETag. It stays the same until the data changes."},
+    {"id": "notmodified", "pad": 0.7, "text": "Send it along next time. If nothing's new, all you get is a three-oh-four, and there's nothing to download."},
+    {"id": "usage", "pad": 0.7, "text": "And back on the hub, the admin can see how much each key is used."},
+    {"id": "outro", "pad": 0.8, "text": "One key, and your data can go to work anywhere. So, what will you plug in?"}
   ]
 }
