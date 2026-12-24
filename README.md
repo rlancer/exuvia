@@ -59,7 +59,7 @@ the scheduling and storage of an orchestrator without slow deploy loops:
 | Scheduling | none | whole DAG / asset jobs | **per node, cron or live when a view opens** |
 | Iteration loop | fast | slow (deploy) | **fast — edit, run, inspect data and UI** |
 | Reading it | top to bottom | a DAG diagram and a run log | **a canvas, or the same graph as a notebook** |
-| Outputs | in memory, gone when the kernel restarts | whatever each task writes | **Parquet for every run, in your bucket, queryable with SQL** |
+| Outputs | the last one, inside the notebook file | whatever each task writes | **Parquet for every run, in your bucket, queryable with SQL** |
 | AI | sidebar chat | none | **built-in & MCP agents that build, run and visually test apps, plus `exuvia.llm` in nodes** |
 | Apps and UI | widgets and HTML built from Python | none (a separate web app) | **views: TypeScript, React and CSS served as standalone apps** |
 | Telling people | export it and send it yourself | an email when a task fails | **email reports with charts and view pictures, a run-by-run timeline, and a Data API** |

@@ -296,7 +296,7 @@ script or the data changes.
 ### An upright one, for a feed: `notebook-molt`
 
 `help/notebook-molt` is just under a minute at 1080x1350 (`size` in its `script.json`),
-made to be read with the sound off: it has no narration, and its headlines and
+made to be read with the sound off: it has no narration, only a quiet bed, and its headlines and
 the length of each scene are in `script.json`. A notebook cracks like a shell,
 and its dots, the overview film's own (`src/shapes.js`, `src/light.js`), become
 files in a graph. The notebook is drawn. What comes after it is filmed by
@@ -311,8 +311,12 @@ uvx exuvia run /tmp/molt/climate_warming && uvx exuvia serve /tmp/molt/climate_w
 node help/notebook-molt/capture.mjs agent /tmp/molt                  # in a second terminal, with the workbench still up
 node help/notebook-molt/capture.mjs runs
 node help/notebook-molt/capture.mjs page
+python help/notebook-molt/sound.py                                   # music and the crack, from ElevenLabs, and the mix
 node tools/render.mjs --film notebook-molt --draft                   # without --draft, 2160x2700
 ```
+
+A feed plays it muted, so it has to work without the sound; the music is for
+whoever turns it on. `sound.py music` asks for another take of it.
 
 ### Which machine records which
 
