@@ -3,7 +3,7 @@ import * as stylex from "@stylexjs/stylex";
 import { colorVars, radiusVars, shadowVars, spacingVars } from "@astryxdesign/core/theme/tokens.stylex";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
-import { ChatComposer, ChatComposerDrawer, ChatLayout, ChatMessage, ChatMessageBubble, ChatMessageList, ChatSystemMessage, ChatToolCalls, type ChatToolCallItem } from "@astryxdesign/core/Chat";
+import { ChatComposer, ChatComposerDrawer, ChatComposerInput, ChatLayout, ChatMessage, ChatMessageBubble, ChatMessageList, ChatSystemMessage, ChatToolCalls, type ChatToolCallItem } from "@astryxdesign/core/Chat";
 import { Code } from "@astryxdesign/core/Code";
 import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { HStack } from "@astryxdesign/core/HStack";
@@ -413,6 +413,8 @@ export function SidePanel({
             composer={
               <ChatComposer
                 density="compact"
+                xstyle={styles.composer}
+                input={<ChatComposerInput xstyle={styles.composerInput} />}
                 value={input}
                 onChange={setInput}
                 onSubmit={send}
@@ -601,6 +603,16 @@ const styles = stylex.create({
   fit: { minWidth: 0, maxWidth: "100%", boxSizing: "border-box" },
   down: { display: "block", transform: "rotate(90deg)" },
   body: { display: "flex", flexDirection: "column", flexGrow: 1, minHeight: 0 },
+  composer: { containerType: "inline-size" },
+  // Astryx positions the placeholder absolutely. Leave it two 22px lines where it wraps,
+  // including the larger type used for touch input on iOS.
+  composerInput: {
+    minHeight: {
+      default: null,
+      "@container (max-width: 18rem)": "44px",
+      "@media (pointer: coarse) and (max-width: 24rem)": "44px",
+    },
+  },
   hidden: { display: "none" },
   rail: {
     display: "flex",
