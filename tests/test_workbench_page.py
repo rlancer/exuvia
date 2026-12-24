@@ -289,17 +289,26 @@ def noted(tmp_path_factory):
         yield url
 
 
-# Where n09's cell is once the page has been still for half a second: how far its middle is from the notebook's
-# (its top from the notebook's top, less its margin, when it is the taller), and whether the README is there.
+# Where n09's cell is once the page has been still for half a second and the cells in or near view have their previews
+# (a wait for one is taller than what it says here, and on a busy machine can be long): how far its middle is from the
+# notebook's (its top from the notebook's top, less its margin, when it is the taller), and whether the README is there.
 CELL = """
 (async () => {
   const cell = () => [...document.querySelectorAll('article')].find((a) => a.innerText.trim().startsWith('n09'));
   const pane = () => { let e = cell().parentElement; while (getComputedStyle(e).overflowY !== 'auto') e = e.parentElement; return e; };
   const shape = () => cell() ? [pane().scrollTop, pane().scrollHeight, cell().getBoundingClientRect().top].join() : '';
+  const NEAR = 390;  // cells load from 400 px away (useSeen)
+  const waits = () => {
+    const { top, bottom } = pane().getBoundingClientRect();
+    return [...document.querySelectorAll('article')].some((a) => {
+      const r = a.getBoundingClientRect();
+      return /^n\d\d$/.test(a.ariaLabel) && r.bottom > top - NEAR && r.top < bottom + NEAR && !a.innerText.includes('No output yet.');
+    });
+  };
   for (let was = shape(), since = performance.now(); !was || performance.now() - since < 500;) {
     await new Promise((then) => requestAnimationFrame(then));
     const now = shape();
-    if (now !== was) { was = now; since = performance.now(); }
+    if (now !== was || (now && waits())) { was = now; since = performance.now(); }
   }
   const [c, p] = [cell().getBoundingClientRect(), pane().getBoundingClientRect()];
   const off = c.height > p.height ? c.top - p.top - parseFloat(getComputedStyle(cell()).scrollMarginTop) : (c.top + c.bottom - p.top - p.bottom) / 2;
