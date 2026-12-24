@@ -535,7 +535,7 @@ async function hub() {
     ["ERP_TOKEN", "secret", "made-up"],
   ]) {
     if (shared[name]) continue;
-    const all = await api("POST", admin, { name, kind, value }, person("ada"));
+    const all = await api("POST", admin, { name, kind, value, max_queries: kind === "secret" ? null : 8 }, person("ada"));
     shared[name] = all.find((r) => r.name === name).id;
   }
   await api("PUT", `${admin}/${shared.warehouse}/grants/markets`, undefined, person("ada"));
@@ -548,7 +548,7 @@ async function hub() {
   await api("PUT", "/p/markets/api/env/PRICES_TOKEN", { value: "made-up", secret: true }, person("linus")).catch(() => {});
 
   const adminPage = await workbench({ headers: person("ada") });
-  await adminPage.goto(`${base}/admin?section=resources`);
+  await adminPage.goto(`${base}/admin?section=databases`);
   await adminPage.getByRole("button", { name: "Approve" }).first().waitFor();
   await shot(adminPage, "admin-resources");
   await adminPage.goto(`${base}/admin?section=audit`);

@@ -2247,7 +2247,7 @@ class Agent:
         else:
             msg = (
                 f"Requested access to {after['name']} ({after['kind']}). A hub admin approves it in "
-                "Admin → Secrets and databases; editors can track it in Settings → Environment."
+                f"Admin → {'Secrets' if after['kind'] == 'secret' else 'Databases'}; editors can track it in Settings → Environment."
             )
         return True, json.dumps({**after, "message": msg}), {}
 

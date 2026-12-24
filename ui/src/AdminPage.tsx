@@ -42,7 +42,7 @@ import { GitBackupPanel } from "./AdminBackup";
 import { IsolationPanel } from "./AdminIsolation";
 import { ApiKeysPanel } from "./AdminKeys";
 import { AdminIntegrations } from "./Integrations";
-import { AdminResources } from "./Resources";
+import { AdminDatabases, AdminSecrets } from "./Resources";
 import { HubStoragePanel } from "./AdminStorage";
 import { McpPresetsPanel } from "./AgentMcp";
 import { Brand, Mark } from "./Brand";
@@ -71,6 +71,7 @@ import {
   IconDownload,
   IconFolder,
   IconKey,
+  IconLayers,
   IconLock,
   IconMoon,
   IconPlug,
@@ -85,7 +86,7 @@ import {
 import { NarrowSection, useNarrowSection, WIDE_SECTION } from "./narrowSection";
 
 /** The admin page's sections, in the order the admin panel's nav lists them. */
-export type AdminSection = "overview" | "users" | "audit" | "projects" | "storage" | "keys" | "apps" | "variables" | "resources" | "isolation" | "integrations" | "mcp" | "git" | "backup" | "server";
+export type AdminSection = "overview" | "users" | "audit" | "projects" | "storage" | "keys" | "apps" | "databases" | "variables" | "secrets" | "isolation" | "integrations" | "mcp" | "git" | "backup" | "server";
 
 const SECTIONS: Record<AdminSection, { title: string; about: string; icon: ReactNode }> = {
   overview: { title: "Overview", about: "This hub at a glance: its version, and what is on it.", icon: <IconSpark /> },
@@ -107,10 +108,15 @@ const SECTIONS: Record<AdminSection, { title: string; about: string; icon: React
     about: "Every hostname on the hub that opens a project's view as an app, and what it opens.",
     icon: <IconWindow />,
   },
-  resources: {
-    title: "Secrets and databases",
-    about: "Project editors can see names and request access. Only projects you approve can use these resources.",
-    icon: <IconPlug />,
+  databases: {
+    title: "Databases",
+    about: "The hub keeps the logins and runs the queries of the projects you approve.",
+    icon: <IconLayers />,
+  },
+  secrets: {
+    title: "Secrets",
+    about: "Keys that only the projects you approve can read, in their nodes' code.",
+    icon: <IconKey />,
   },
   isolation: {
     title: "Isolation",
@@ -155,6 +161,7 @@ export default function AdminPage() {
   const [err, setErr] = useState<{ status?: number; message: string } | null>(null);
   const [section, setSection] = useState<AdminSection>(() => {
     const s = new URLSearchParams(location.search).get("section");
+    if (s === "resources") return "databases"; // where links to the two together went
     return isSection(s) ? s : "overview";
   });
   const [dark, toggleTheme] = useColorMode();
@@ -203,7 +210,8 @@ export default function AdminPage() {
     "keys",
     "apps",
     ...(listing?.hub_env ? (["variables"] as const) : []),
-    "resources",
+    "secrets",
+    "databases",
     "isolation",
     "integrations",
     ...(listing?.agent_mcp?.can_edit ? (["mcp"] as const) : []),
@@ -284,7 +292,8 @@ export default function AdminPage() {
             {shown === "keys" && <ApiKeysPanel people={people} self={who?.user?.uid ?? null} />}
             {shown === "apps" && <AppAddressesPanel people={people} self={who?.user?.uid ?? null} />}
             {shown === "variables" && <HubVariablesPanel canEdit />}
-            {shown === "resources" && <AdminResources projects={listing.projects} />}
+            {shown === "databases" && <AdminDatabases projects={listing.projects} />}
+            {shown === "secrets" && <AdminSecrets projects={listing.projects} />}
             {shown === "isolation" && <IsolationPanel projects={listing.projects} />}
             {shown === "integrations" && <AdminIntegrations />}
             {shown === "mcp" && <McpPresetsPanel />}
