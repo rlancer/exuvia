@@ -384,8 +384,13 @@ def create_executor_app() -> FastAPI:
     @app.get("/v1/runs/{run_id}/files/{name}", dependencies=[Depends(auth)])
     def attached(run_id: str, name: str) -> FileResponse:
         """A file the node attached (exuvia.attach_file), by its ``local_name``."""
-        path = run_dir(run_id) / "out" / "files" / name
-        if not STORED_NAME.fullmatch(name) or not path.is_file():
+        if not STORED_NAME.fullmatch(name):
+            raise HTTPException(404, "no such file for this run")
+        folder = (run_dir(run_id) / "out" / "files").resolve()
+        if not folder.is_relative_to(runs_base):
+            raise HTTPException(400, "bad run id")
+        path = (folder / name).resolve()
+        if not path.is_relative_to(folder) or not path.is_file():
             raise HTTPException(404, "no such file for this run")
         return FileResponse(path, media_type="application/octet-stream")
 
