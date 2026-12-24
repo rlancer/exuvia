@@ -525,6 +525,8 @@ def test_a_public_catalog_ignores_ambient_aws_credentials(
 
         manifest = catalogs.validate_catalog(json.loads(sys.argv[1]))
         con = duckdb.connect()
+        # Else a query that takes 2 s, as on a busy machine, draws a progress bar on stdout.
+        con.execute("set enable_progress_bar = false")
         catalogs.DeclarativeCatalogConnector(manifest).attach(con, "pub", sql="select * from pub.t")
         print(con.execute("select sum(x) from pub.t").fetchall())
     """)
@@ -739,6 +741,7 @@ def test_store_view_header_validation() -> None:
         sql_header("-- store: view\n-- partition_by: day\nselect 1 as day\n")
 
 
+@pytest.mark.subprocess_runner  # as in a hub: views attached and read in a runner of its own (#726)
 def test_catalog_browse_and_store_view_end_to_end(tmp_path: Path) -> None:
     """Verify interactive catalog browsing (schemas -> tables -> preview) and
     `-- store: view` bypassing full storage while pushing downstream SQL & Python
