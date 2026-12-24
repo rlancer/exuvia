@@ -36,7 +36,7 @@
     {
       "id": "sandbox",
       "pad": 0.5,
-      "text": "There's no build step. Exuvia compiles the files in the browser and draws the view in a sandboxed frame, which can read those two outputs and nothing else. A view never runs a node."
+      "text": "There's no build step. Exuvia compiles the files on the server and draws the view in a sandboxed frame, which can read those two outputs and nothing else. A view never runs a node."
     },
     {
       "id": "code",

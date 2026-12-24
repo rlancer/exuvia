@@ -278,3 +278,29 @@ def test_a_changed_key_checks_the_whole_output_again(tmp_path):
     ws.reload()
     out = run(ws, "px")
     assert out["status"] == "failed" and "A ×2 in 2026-01-02, 2026-01-05" in out["error"]
+
+
+def test_partitioned_key_with_changed_and_unchanged_partitions(tmp_path):
+    feed(tmp_path, "items", 'partition_by="period", key="id"')
+    ws = Workspace(tmp_path)
+    send(tmp_path, "items", [
+        {"id": 1, "period": "June", "value": "A"},
+        {"id": 3, "period": "July", "value": "C"},
+    ])
+    assert run(ws, "items")["status"] == "success"
+
+    # Re-emitting unchanged July alongside a changed June must not self-collide.
+    send(tmp_path, "items", [
+        {"id": 1, "period": "June", "value": "A2"},
+        {"id": 3, "period": "July", "value": "C"},
+    ])
+    out = run(ws, "items")
+    assert out["status"] == "success", out["error"]
+    assert rows(ws, "select id, period, value from items order by 1") == [
+        [1, "June", "A2"], [3, "July", "C"],
+    ]
+
+    # Moving key 3 into June without replacing July still fails.
+    send(tmp_path, "items", [{"id": 3, "period": "June", "value": "C2"}])
+    bad = run(ws, "items")
+    assert bad["status"] == "failed" and "3 returned in June and stored in July" in bad["error"]

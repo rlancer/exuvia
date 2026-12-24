@@ -273,8 +273,8 @@ li {
 ```
 
 Open **Views** at the top of the workbench and pick Overview. There is no
-build step and nothing to install: exuvia compiles the files in the browser
-and renders them in a sandboxed frame. Change the threshold in `squares.py`
+build step and nothing to install: the server compiles the files on the fly
+with Rolldown and renders them in a sandboxed frame. Change the threshold in `squares.py`
 and run it again, and the view redraws with the new rows. It never runs a
 node itself. [Views](#views) covers the whole API and what the sandbox
 allows.
