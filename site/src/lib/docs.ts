@@ -463,10 +463,10 @@ type PageVideo = {
  */
 const PAGE_VIDEOS: Record<string, PageVideo[]> = {
   "agent-setup": [
-    { video: "own-agent", caption: "Claude Code sets exuvia up from one prompt, builds in the workbench and connects over MCP." },
+    { video: "own-agent", caption: "One prompt, and Claude Code sets exuvia up. Then ask for something, and watch it build in the graph." },
   ],
   mcp: [
-    { video: "own-agent", caption: "Claude Code sets exuvia up from one prompt, builds in the workbench and connects over MCP." },
+    { video: "own-agent", caption: "Claude Code sets exuvia up from one prompt, builds with its tools, and has them again in the next session." },
   ],
   "data-sources": [
     { video: "nyc-taxi", caption: "New York's public taxi records, read by seventeen SQL and Python files and drawn as a city with no map under it." },
