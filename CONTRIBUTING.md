@@ -12,7 +12,7 @@ mise run ui-dev    # Vite on :5180 proxying /api → :7420
 mise run demo      # ui-build if needed, then exuvia serve examples/markets
 mise run ui-build  # bundle the UI and the views runtime into exuvia/static
 mise run ui-typecheck # tsc over the UI (CI's `bun run build` runs it too)
-mise run test
+mise run test      # full Python suite (or `uv run python scripts/ci_scope.py check` for isolated example-view / docs edits)
 mise run ui-test   # views runtime unit tests (Vitest)
 mise run e2e       # build the container image and drive a hub in it over HTTP
 mise run e2e-email # a node's email with a chart and a view's picture, through a hub, Chrome and a mail catcher
