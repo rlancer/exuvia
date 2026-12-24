@@ -45,11 +45,13 @@ OAuth**. Connecting an account seals its token per project and exposes it as
 
 ## Alpaca Market Data
 
-1. On a hub, choose **Admin → Integrations → Install plugin → Alpaca Market Data**.
+1. On a hub, open **Admin → Integrations** and choose **Set up** beside
+   **Alpaca Market Data**.
    [Register an Alpaca Connect application](https://docs.alpaca.markets/us/docs/registering-your-app)
-   with the displayed callback URL. Alpaca reviews applications.
-2. Enter the client ID and secret in the installer. The plugin requests the
-   `data` scope and omits trading and account-write permissions.
+   with the callback URL shown there. Alpaca reviews applications.
+2. Enter the client ID and secret it gives you and choose **Install**. The
+   plugin requests the `data` scope and omits trading and account-write
+   permissions.
 3. In the project, use **Data → Connections & OAuth → Alpaca Market Data**
    to connect. Local projects can supply an OAuth bearer token through
    `ALPACA_ACCESS_TOKEN`. Keep tokens out of node files.

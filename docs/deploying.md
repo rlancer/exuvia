@@ -1344,11 +1344,18 @@ Public data catalogs) and let project nodes fetch data on their behalf:
   `EXUVIA_ACTIONS` and verify runs with hub-signed run identity assertions
   below.
 - **Installable integration plugins (manifests & RFC 7591):** Hub admins can
-  install reusable integration plugins from **Admin → Integrations → Install
-  plugin** (`GET /api/admin/integrations/plugins`,
-  `POST /api/admin/integrations/preview`, `POST /api/admin/integrations/install`)
-  or share any configured integration with **Copy manifest**
-  (`GET /api/admin/integrations/{id}/manifest`, which strips `client_id` and
+  install reusable integration plugins from the list under **Admin →
+  Integrations → Available to install** (`GET /api/admin/integrations/plugins`,
+  `POST /api/admin/integrations/install`): **Install** where the hub registers
+  itself with the provider, **Set up** where you register an app with the
+  provider first and enter its client ID. **Load** on the same page takes the
+  manifest of any other plugin, from a URL or as JSON, and shows what it does
+  before it is installed (`POST /api/admin/integrations/preview`); **New**
+  takes a provider's addresses by hand. **Manage** beside an installed
+  integration shows its callback URL and the projects connected to it, and has
+  **Edit**, **Delete**, **Install a copy** (a second one, with an ID of its own,
+  for another account or other scopes) and **Copy manifest**, which shares it
+  (`GET /api/admin/integrations/{id}/manifest`, without `client_id` and
   `client_secret`). A manifest is a secret-free JSON object with
   `schema_version: 1`, `id`, `name`, `env_var`, and `config` (including optional
   non-secret companion variables in `config.env`, `config.spec` /
@@ -1528,7 +1535,7 @@ empty file, stops exuvia with an error.
 | `EXUVIA_ACCOUNT_LINKS` | — | JSON list of host-supplied links appended to the top-right user profile menu (`label`, `url`, optional `description`) |
 | `EXUVIA_ACTIONS` | — | JSON list of the hosting app's links on each project (`label`, `url` with `{project}` and `{params}`, `description`, optional `handoff` for user-confirmed project identity handoffs in hub mode) |
 | `EXUVIA_INTEGRATIONS` | — | JSON list of host-provided OAuth 2.0 integrations (`id`, `name`, `env_var`, `config`, optional `description`, `client_secret` with `${EXUVIA_*}` expansion) available in every project's **Data → Connections & OAuth** |
-| `EXUVIA_PLUGINS` | — | JSON list of host-supplied installable integration plugin manifests (`schema_version: 1`) shown in **Admin → Integrations → Install plugin** (overrides bundled or entry-point plugins with the same `id`, e.g. to route endpoints through a host egress gateway) |
+| `EXUVIA_PLUGINS` | — | JSON list of host-supplied installable integration plugin manifests (`schema_version: 1`) shown under **Admin → Integrations → Available to install** (overrides bundled or entry-point plugins with the same `id`, e.g. to route endpoints through a host egress gateway) |
 | `EXUVIA_CATALOGS` | — | JSON list of host-wide data catalog plugin manifests (`schema_version: 1`, up to 50) shown in every project's **Data → Public data** or **Data → Connections & OAuth** (overrides bundled and `exuvia.catalogs` entry-point catalogs with the same `id`; see [Data sources](data-sources.md)) |
 | `EXUVIA_RUN_IDENTITY_AUDIENCES` | off | comma-separated audiences for opt-in ES256-signed per-attempt run identity assertions (`exuvia.identity_token(audience)`); see "Connecting external services" above |
 | `EXUVIA_RUN_IDENTITY_ISSUER` / `EXUVIA_RUN_IDENTITY_TTL` | `EXUVIA_PUBLIC_URL` or `exuvia` / `300` | JWT `iss` claim and lifetime in seconds (1–3600) for run identity assertions |

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "id": "moomoo",
   "name": "Moomoo",
-  "description": "Read-only Moomoo OpenAPI (quotes, options chains/IV/GEX/0DTE, event contracts, fundamentals, accounts, positions, paper trading). Send Authorization: Bearer $MOOMOO_ACCESS_TOKEN to $MOOMOO_API.",
+  "description": "Quotes, option chains, event contracts, fundamentals, accounts and positions. Read-only.",
   "mode": "oauth",
   "env_var": "MOOMOO_ACCESS_TOKEN",
   "config": {
@@ -17,7 +17,7 @@
       "MOOMOO_API": "https://webapi.moomoo.com"
     },
     "spec_url": "https://open.moomoo.com/llms.txt",
-    "setup_notes": "Registers a public OAuth 2.1 + PKCE client automatically on install (no developer portal signup or client secret required). Default scopes are read-only (quote:read trade:read); add trade:write only if you intentionally want order placement. Access tokens last 2 hours and refresh automatically from the 14-day refresh token. Conventions: symbols use MARKET.CODE (e.g. US.AAPL, HK.00700); keep acc_id as a string; inspect HTTP 200 payloads for business rate-limit codes ret_code/code -11 and -12.",
+    "setup_notes": "Registers a public OAuth 2.1 + PKCE client automatically on install (no developer portal signup or client secret required). Default scopes are read-only (quote:read trade:read); add trade:write only if you intentionally want order placement. Access tokens last 2 hours and refresh automatically from the 14-day refresh token. Send Authorization: Bearer $MOOMOO_ACCESS_TOKEN to $MOOMOO_API. Conventions: symbols use MARKET.CODE (e.g. US.AAPL, HK.00700); keep acc_id as a string; inspect HTTP 200 payloads for business rate-limit codes ret_code/code -11 and -12.",
     "packages": ["httpx"]
   }
 }

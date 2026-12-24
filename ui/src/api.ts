@@ -2252,6 +2252,8 @@ interface IntegrationPreviewBody {
 }
 interface IntegrationInstallBody extends IntegrationPreviewBody {
   id?: string;
+  name?: string;
+  env_var?: string;
   scopes?: string;
   client_id?: string;
   client_secret?: string;

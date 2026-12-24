@@ -1,683 +1,442 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import * as stylex from "@stylexjs/stylex";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
+import { Center } from "@astryxdesign/core/Center";
 import { Code } from "@astryxdesign/core/Code";
-import { Divider } from "@astryxdesign/core/Divider";
+import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
+import { Link } from "@astryxdesign/core/Link";
 import { List, ListItem } from "@astryxdesign/core/List";
-import { Selector } from "@astryxdesign/core/Selector";
-import { Switch } from "@astryxdesign/core/Switch";
+import { MetadataListItem } from "@astryxdesign/core/MetadataList";
+import { Spinner } from "@astryxdesign/core/Spinner";
 import { Text } from "@astryxdesign/core/Text";
-import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { useToast } from "@astryxdesign/core/Toast";
 import { VStack } from "@astryxdesign/core/VStack";
 import { integrationApi, type AdminIntegration, type IntegrationPlugin } from "./api";
-import { failed, useCopyToast } from "./toast";
+import { workbenchUrl } from "./hubUrls";
+import { IconCode, IconKey, IconPencil, IconPlug, IconPlus } from "./icons";
+import { available, setupOf, type Setup } from "./integrationCatalog";
+import {
+  CallbackUrl,
+  EMPTY_DRAFT,
+  Facts,
+  InstallDialog,
+  IntegrationForm,
+  LoadManifestDialog,
+  PluginNotes,
+  Problem,
+  type ManifestDraft,
+  type PluginSource,
+} from "./IntegrationSetup";
+import { useCopyToast } from "./toast";
 import { AppDialog } from "./ui/AppDialog";
+import { StateDot } from "./ui/state";
+import { ago } from "./util";
 
-// ---------------------------------------------------------------------------
-// Admin Panel: configure hub OAuth 2.0 integrations
-// ---------------------------------------------------------------------------
-function IntegrationForm({
-  existing,
-  busy,
-  onSave,
-  onClose,
-}: {
-  existing?: AdminIntegration;
-  busy: boolean;
-  onSave: (action: () => Promise<AdminIntegration[]>) => void;
-  onClose: () => void;
-}) {
-  const copyText = useCopyToast();
-  const cfg = existing?.config ?? {};
-  const [id, setId] = useState(existing?.id ?? "");
-  const [name, setName] = useState(existing?.name ?? "");
-  const [description, setDescription] = useState(existing?.description ?? "");
-  const [envVar, setEnvVar] = useState(existing?.env_var ?? "");
-  const [authorizeUrl, setAuthorizeUrl] = useState(String(cfg.authorize_url ?? ""));
-  const [tokenUrl, setTokenUrl] = useState(String(cfg.token_url ?? ""));
-  const [clientId, setClientId] = useState(String(cfg.client_id ?? ""));
-  const [clientSecret, setClientSecret] = useState("");
-  const [clearSecret, setClearSecret] = useState(false);
-  const [scopes, setScopes] = useState(String(cfg.scopes ?? ""));
-  const [pkce, setPkce] = useState(cfg.pkce !== false);
-  const [tokenAuthMethod, setTokenAuthMethod] = useState(String(cfg.token_auth_method ?? "basic"));
-  const [accountUrl, setAccountUrl] = useState(String(cfg.account_url ?? ""));
-  const [accountField, setAccountField] = useState(String(cfg.account_field ?? "email"));
-  const [specUrl, setSpecUrl] = useState(String(cfg.spec_url ?? ""));
+/** The one dialog that is open. `from` is where Back goes. */
+type Open =
+  | { is: "manage"; id: string }
+  | { is: "edit"; id: string }
+  | { is: "new" }
+  | { is: "load" }
+  | { is: "install"; plugin: IntegrationPlugin; source: PluginSource; from?: Open };
 
-  const slug = (existing?.id ?? id.trim().toLowerCase()) || "<id>";
-  const callbackUrl = existing?.callback_url || `${location.origin}/api/integrations/${slug}/callback`;
+/** How many plugins fit on the page before a field to find one is worth its place. */
+const MANY = 8;
 
-  const valid = Boolean(
-    (existing ? existing.id : id.trim()) &&
-      name.trim() &&
-      envVar.trim() &&
-      authorizeUrl.trim() &&
-      tokenUrl.trim() &&
-      clientId.trim(),
-  );
+const SETUP: Record<Setup, { action: string; needs: string }> = {
+  automatic: { action: "Install", needs: "Nothing to set up" },
+  ready: { action: "Install", needs: "Nothing to set up" },
+  client: { action: "Set up", needs: "Needs a client ID from the provider" },
+};
 
-  const submit = () => {
-    const config: Record<string, unknown> = {
-      authorize_url: authorizeUrl.trim(),
-      token_url: tokenUrl.trim(),
-      client_id: clientId.trim(),
-      scopes: scopes.trim(),
-      pkce,
-      token_auth_method: tokenAuthMethod,
-      account_url: accountUrl.trim(),
-      account_field: accountField.trim() || "email",
-    };
-    if (specUrl.trim()) {
-      config.spec_url = specUrl.trim();
-    }
-    // Preserve API-configured advanced OAuth & plugin fields when editing in the UI.
-    if (typeof cfg.token_field === "string" && cfg.token_field.trim()) {
-      config.token_field = cfg.token_field;
-    }
-    if (cfg.extra_auth_params && typeof cfg.extra_auth_params === "object") {
-      config.extra_auth_params = cfg.extra_auth_params;
-    }
-    if (typeof cfg.refresh_skew === "number" && Number.isFinite(cfg.refresh_skew)) {
-      config.refresh_skew = cfg.refresh_skew;
-    }
-    if (typeof cfg.registration_url === "string" && cfg.registration_url.trim()) {
-      config.registration_url = cfg.registration_url;
-    }
-    if (cfg.spec !== undefined && cfg.spec !== null) {
-      config.spec = cfg.spec;
-    }
-    if (cfg.env && typeof cfg.env === "object") {
-      config.env = cfg.env;
-    }
-    if (typeof cfg.setup_notes === "string" && cfg.setup_notes.trim()) {
-      config.setup_notes = cfg.setup_notes;
-    }
-    if (Array.isArray(cfg.packages) && cfg.packages.length > 0) {
-      config.packages = cfg.packages;
-    }
-    onSave(() =>
-      integrationApi.save(existing?.id, {
-        id: existing ? existing.id : id.trim().toLowerCase(),
-        name: name.trim(),
-        description: description.trim(),
-        mode: "oauth",
-        env_var: envVar.trim(),
-        config,
-        client_secret: clientSecret.trim() ? clientSecret.trim() : undefined,
-        clear_client_secret: clearSecret,
-      }),
-    );
-  };
+const projects = (n: number) => `${n} ${n === 1 ? "project" : "projects"}`;
+const connected = (it: AdminIntegration) => (it.connected_projects ? `Connected in ${projects(it.connected_projects)}` : "Not connected in any project");
 
-  return (
-    <AppDialog
-      title={existing ? `Edit ${existing.name}` : "New OAuth integration"}
-      subtitle="Project editors connect on the OAuth 2.0 provider's web page; Exuvia stores the token encrypted per project."
-      purpose="form"
-      width={620}
-      onClose={onClose}
-      footer={
-        <HStack gap={2}>
-          <Button label="Cancel" onClick={onClose} />
-          <Button variant="primary" label={existing ? "Save changes" : "Create integration"} isDisabled={busy || !valid} onClick={submit} />
-        </HStack>
-      }
-    >
-      <VStack gap={4}>
-        <HStack gap={3} wrap="wrap">
-          {!existing && (
-            <TextInput
-              label="Integration ID"
-              value={id}
-              onChange={setId}
-              placeholder="github"
-              description="Lowercase slug used in the callback URL."
-            />
-          )}
-          <TextInput label="Display name" value={name} onChange={setName} placeholder="GitHub" />
-          <TextInput
-            label="Environment variable"
-            value={envVar}
-            onChange={setEnvVar}
-            placeholder="GITHUB_TOKEN"
-            description="Exposed to nodes in os.environ."
-          />
-        </HStack>
-        <TextInput
-          label="Description"
-          value={description}
-          onChange={setDescription}
-          placeholder="Connect your account so project nodes can fetch data on your behalf."
-          isOptional
-        />
-        <Banner
-          status="info"
-          title="Redirect / callback URL"
-          description={<Code>{callbackUrl}</Code>}
-          endContent={<Button size="sm" label="Copy" onClick={() => copyText(callbackUrl, "Callback URL")} />}
-        />
-        <VStack gap={3}>
-          <TextInput label="Authorize URL" value={authorizeUrl} onChange={setAuthorizeUrl} placeholder="https://provider.example.com/oauth/authorize" />
-          <TextInput label="Token URL" value={tokenUrl} onChange={setTokenUrl} placeholder="https://provider.example.com/oauth/token" />
-          <HStack gap={3} wrap="wrap">
-            <TextInput label="Client ID" value={clientId} onChange={setClientId} />
-            <TextInput
-              label={existing?.has_client_secret ? "Client secret (saved — enter to replace)" : "Client secret"}
-              type="password"
-              value={clientSecret}
-              onChange={(v) => {
-                setClientSecret(v);
-                if (v) setClearSecret(false);
-              }}
-              isOptional
-            />
-          </HStack>
-          {existing?.has_client_secret && (
-            <Switch label="Remove saved client secret (use public PKCE client)" value={clearSecret} onChange={setClearSecret} />
-          )}
-          <HStack gap={3} wrap="wrap">
-            <TextInput label="Scopes" value={scopes} onChange={setScopes} placeholder="read:user repo" isOptional />
-            <Selector
-              label="Token endpoint auth"
-              value={tokenAuthMethod}
-              options={[
-                { value: "basic", label: "HTTP Basic header" },
-                { value: "post", label: "Form body (client_secret)" },
-              ]}
-              onChange={(v) => {
-                if (v) setTokenAuthMethod(v);
-              }}
-            />
-          </HStack>
-          <Switch label="Use PKCE (S256)" value={pkce} onChange={setPkce} />
-          <HStack gap={3} wrap="wrap">
-            <TextInput
-              label="Account info URL"
-              value={accountUrl}
-              onChange={setAccountUrl}
-              placeholder="https://provider.example.com/oauth/userinfo"
-              description="Optional GET endpoint called with Bearer token to display who connected."
-              isOptional
-            />
-            <TextInput label="Account field" value={accountField} onChange={setAccountField} placeholder="email" isOptional />
-          </HStack>
-          <TextInput
-            label="API spec URL"
-            value={specUrl}
-            onChange={setSpecUrl}
-            placeholder="https://provider.example.com/openapi.json"
-            description="Optional OpenAPI JSON or Markdown index surfaced to agents via describe_integration."
-            isOptional
-          />
-        </VStack>
-      </VStack>
-    </AppDialog>
-  );
-}
-
-type PluginInstallSource = { plugin: string } | { url: string } | { manifest: Record<string, unknown> };
-
-function InstallPluginDialog({
-  onInstalled,
-  onClose,
-}: {
-  onInstalled: (items: AdminIntegration[], message: string) => void;
-  onClose: () => void;
-}) {
-  const copyText = useCopyToast();
-  const [plugins, setPlugins] = useState<IntegrationPlugin[] | null>(null);
-  const [loading, setLoading] = useState<"url" | "json" | "install" | null>(null);
-  const [error, setError] = useState<{ title: string; detail?: string } | null>(null);
-  const [manifestUrl, setManifestUrl] = useState("");
-  const [manifestJson, setManifestJson] = useState("");
-  const [selected, setSelected] = useState<{ plugin: IntegrationPlugin; source: PluginInstallSource } | null>(null);
-  const [overrideId, setOverrideId] = useState("");
-  const [overrideScopes, setOverrideScopes] = useState("");
-  const [clientId, setClientId] = useState("");
-  const [clientSecret, setClientSecret] = useState("");
-  const busy = loading !== null;
-
-  const showError = (title: string, e: unknown) => {
-    const detail = e instanceof Error ? e.message : e ? String(e) : undefined;
-    setError({ title, detail: detail || undefined });
-  };
-
-  useEffect(() => {
-    let alive = true;
-    integrationApi
-      .plugins()
-      .then((list) => {
-        if (alive) setPlugins(list);
-      })
-      .catch((e) => {
-        if (alive) {
-          setPlugins([]);
-          showError("Could not load available plugins", e);
-        }
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  const openConfigure = (plugin: IntegrationPlugin, source: PluginInstallSource) => {
-    setError(null);
-    setSelected({ plugin, source });
-    setOverrideId(plugin.id);
-    setOverrideScopes(String(plugin.config.scopes ?? ""));
-    setClientId(String(plugin.config.client_id ?? ""));
-    setClientSecret("");
-  };
-
-  const quickInstall = async (plugin: IntegrationPlugin) => {
-    setError(null);
-    setLoading("install");
-    try {
-      const res = await integrationApi.install({ plugin: plugin.id });
-      const suffix = res.installed.registered ? " (registered OAuth client)" : "";
-      onInstalled(res.integrations, `Installed ${res.installed.name}${suffix}`);
-    } catch (e) {
-      showError(`Could not install ${plugin.name}`, e);
-    } finally {
-      setLoading(null);
-    }
-  };
-
-  const loadFromUrl = async () => {
-    const u = manifestUrl.trim();
-    if (!u) return;
-    setError(null);
-    setLoading("url");
-    try {
-      const preview = await integrationApi.preview({ url: u });
-      openConfigure(preview, { url: u });
-    } catch (e) {
-      showError("Could not load plugin manifest", e);
-    } finally {
-      setLoading(null);
-    }
-  };
-
-  const loadFromJson = async () => {
-    const raw = manifestJson.trim();
-    if (!raw) return;
-    setError(null);
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(raw);
-    } catch (e) {
-      showError("Manifest JSON is not valid", e);
-      return;
-    }
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      showError("Manifest JSON must be an object", new Error("Expected a JSON object."));
-      return;
-    }
-    setLoading("json");
-    try {
-      const obj = parsed as Record<string, unknown>;
-      const preview = await integrationApi.preview({ manifest: obj });
-      openConfigure(preview, { manifest: obj });
-    } catch (e) {
-      showError("Could not validate plugin manifest", e);
-    } finally {
-      setLoading(null);
-    }
-  };
-
-  const submitInstall = async () => {
-    if (!selected) return;
-    setError(null);
-    setLoading("install");
-    try {
-      const res = await integrationApi.install({
-        ...selected.source,
-        id: overrideId.trim() || undefined,
-        scopes: overrideScopes.trim(),
-        client_id: clientId.trim() || undefined,
-        client_secret: clientSecret.trim() || undefined,
-      });
-      const suffix = res.installed.registered ? " (registered OAuth client)" : "";
-      onInstalled(res.integrations, `Installed ${res.installed.name}${suffix}`);
-    } catch (e) {
-      showError(`Could not install ${selected.plugin.name}`, e);
-    } finally {
-      setLoading(null);
-    }
-  };
-
-  if (selected) {
-    const { plugin } = selected;
-    const slug = overrideId.trim().toLowerCase() || plugin.id;
-    const callbackUrl = `${location.origin}/api/integrations/${slug}/callback`;
-    const setupNotes = typeof plugin.config.setup_notes === "string" ? plugin.config.setup_notes : "";
-    const companionEnv =
-      plugin.config.env && typeof plugin.config.env === "object" ? (plugin.config.env as Record<string, string>) : {};
-    const companionEntries = Object.entries(companionEnv);
-    const canInstall = Boolean(slug && (plugin.supports_dcr || clientId.trim()));
-
-    return (
-      <AppDialog
-        title={`Install ${plugin.name}`}
-        subtitle={plugin.description || `Exposes os.environ["${plugin.env_var}"] to connected projects.`}
-        purpose="form"
-        width={620}
-        onClose={onClose}
-        footer={
-          <HStack gap={2}>
-            <Button
-              label="Back"
-              isDisabled={busy}
-              onClick={() => {
-                setError(null);
-                setSelected(null);
-              }}
-            />
-            <Button
-              variant="primary"
-              label={plugin.supports_dcr && !clientId.trim() ? `Register & install ${plugin.name}` : `Install ${plugin.name}`}
-              isDisabled={busy || !canInstall}
-              isLoading={loading === "install"}
-              onClick={() => void submitInstall()}
-            />
-          </HStack>
-        }
-      >
-        <VStack gap={4}>
-          {error && <Banner role="alert" status="error" title={error.title} description={error.detail} />}
-          {setupNotes && <Banner status="info" title="Setup notes" description={setupNotes} />}
-          <Banner
-            status="info"
-            title="Redirect / callback URL"
-            description={<Code>{callbackUrl}</Code>}
-            endContent={<Button size="sm" label="Copy" onClick={() => copyText(callbackUrl, "Callback URL")} />}
-          />
-          <HStack gap={2} wrap="wrap" vAlign="center">
-            <Text type="supporting" color="secondary">
-              Token var:
-            </Text>
-            <Code>{plugin.env_var}</Code>
-            {companionEntries.map(([k, v]) => (
-              <Code key={k}>{`${k}=${v}`}</Code>
-            ))}
-          </HStack>
-          <HStack gap={3} wrap="wrap">
-            <TextInput
-              label="Integration ID"
-              value={overrideId}
-              onChange={setOverrideId}
-              description="Lowercase slug used in the callback URL."
-            />
-            <TextInput label="Scopes" value={overrideScopes} onChange={setOverrideScopes} isOptional />
-          </HStack>
-          <HStack gap={3} wrap="wrap">
-            <TextInput
-              label="Client ID"
-              value={clientId}
-              onChange={setClientId}
-              placeholder={plugin.supports_dcr ? "Leave blank to auto-register" : "Paste provider Client ID"}
-              description={
-                plugin.supports_dcr
-                  ? "Optional — Exuvia will register this hub automatically via RFC 7591 if left blank."
-                  : "Required — register the callback URL above with the provider."
-              }
-              isOptional={plugin.supports_dcr}
-            />
-            <TextInput
-              label="Client secret"
-              type="password"
-              value={clientSecret}
-              onChange={setClientSecret}
-              isOptional
-            />
-          </HStack>
-        </VStack>
-      </AppDialog>
-    );
-  }
-
-  return (
-    <AppDialog
-      title="Install integration plugin"
-      subtitle="Install a bundled or package plugin, or load any shareable manifest JSON by URL."
-      width={640}
-      onClose={onClose}
-      footer={<Button label="Close" onClick={onClose} />}
-    >
-      <VStack gap={4}>
-        {error && <Banner role="alert" status="error" title={error.title} description={error.detail} />}
-        <VStack gap={2}>
-          <Text weight="medium">Available plugins</Text>
-          {plugins === null && (
-            <Text type="supporting" color="secondary">
-              Loading plugins…
-            </Text>
-          )}
-          {plugins !== null && plugins.length === 0 && (
-            <Text type="supporting" color="secondary">
-              No bundled or entry-point plugins discovered. Paste a manifest URL or JSON below.
-            </Text>
-          )}
-          {!!plugins?.length && (
-            <List hasDividers>
-              {plugins.map((p) => {
-                const companionKeys =
-                  p.config.env && typeof p.config.env === "object" ? Object.keys(p.config.env as Record<string, unknown>) : [];
-                return (
-                  <ListItem
-                    key={p.id}
-                    label={
-                      <HStack gap={2} vAlign="center" wrap="wrap">
-                        <Text weight="medium">{p.name}</Text>
-                        <Code>{p.env_var}</Code>
-                        {companionKeys.map((k) => (
-                          <Code key={k}>{k}</Code>
-                        ))}
-                        <Text type="supporting" color="secondary">
-                          {p.installed ? "Installed" : p.supports_dcr ? "Auto-registers OAuth 2.1" : "Requires Client ID"}
-                        </Text>
-                      </HStack>
-                    }
-                    description={
-                      <Text type="supporting" color="secondary">
-                        {p.description || `Sets os.environ["${p.env_var}"]`}
-                      </Text>
-                    }
-                    endContent={
-                      <HStack gap={1}>
-                        {!p.installed && p.supports_dcr && (
-                          <Button
-                            size="sm"
-                            variant="primary"
-                            label="Install"
-                            isDisabled={busy}
-                            onClick={() => void quickInstall(p)}
-                          />
-                        )}
-                        <Button
-                          size="sm"
-                          variant={p.installed || p.supports_dcr ? "ghost" : "secondary"}
-                          label={p.installed ? "Install copy" : "Configure"}
-                          isDisabled={busy}
-                          onClick={() => openConfigure(p, { plugin: p.id })}
-                        />
-                      </HStack>
-                    }
-                  />
-                );
-              })}
-            </List>
-          )}
-        </VStack>
-        <Divider label="or load from URL / JSON" />
-        <VStack gap={3}>
-          <HStack gap={2} vAlign="end">
-            <TextInput
-              label="Manifest URL"
-              value={manifestUrl}
-              onChange={(v) => {
-                setManifestUrl(v);
-                if (error) setError(null);
-              }}
-              placeholder="https://raw.githubusercontent.com/.../plugin.json"
-              width="100%"
-            />
-            <Button
-              label="Load URL"
-              isDisabled={busy || !manifestUrl.trim()}
-              isLoading={loading === "url"}
-              onClick={() => void loadFromUrl()}
-            />
-          </HStack>
-          <TextArea
-            label="Manifest JSON"
-            value={manifestJson}
-            onChange={(v) => {
-              setManifestJson(v);
-              if (error) setError(null);
-            }}
-            placeholder='{"schema_version": 1, "id": "example", "name": "Example", "env_var": "EXAMPLE_TOKEN", "config": { ... }}'
-            rows={4}
-            isOptional
-          />
-          <HStack gap={2}>
-            <Button
-              label="Load JSON"
-              isDisabled={busy || !manifestJson.trim()}
-              isLoading={loading === "json"}
-              onClick={() => void loadFromJson()}
-            />
-          </HStack>
-        </VStack>
-      </VStack>
-    </AppDialog>
-  );
-}
-
+/**
+ * The integrations of the hub: the ones installed, the ones it can install, and the two ways to add a provider
+ * that is in neither. Everything about one of them is in its dialog.
+ */
 export function AdminIntegrations() {
   const showToast = useToast();
-  const copyText = useCopyToast();
   const [items, setItems] = useState<AdminIntegration[] | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [editing, setEditing] = useState<AdminIntegration | "new" | null>(null);
-  const [installing, setInstalling] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState<AdminIntegration | null>(null);
+  const [plugins, setPlugins] = useState<IntegrationPlugin[] | null>(null);
+  const [problems, setProblems] = useState<{ items?: string; plugins?: string }>({});
+  const [loading, setLoading] = useState(false);
+  const [open, setOpen] = useState<Open | null>(null);
+  const [draft, setDraft] = useState<ManifestDraft>(EMPTY_DRAFT);
+  const [typed, setTyped] = useState("");
+  // Where the focus goes once the dialogs are closed, when what opened them may be gone from the page.
+  const [focus, setFocus] = useState<string | null>(null);
+  const page = useRef<HTMLDivElement>(null);
 
-  const run = async (action: () => Promise<AdminIntegration[]>, done?: () => void) => {
-    setBusy(true);
-    try {
-      setItems(await action());
-      done?.();
-    } catch (e) {
-      failed("Could not update integrations")(e);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const copyManifest = async (it: AdminIntegration) => {
-    try {
-      const manifest = await integrationApi.manifest(it.id);
-      copyText(JSON.stringify(manifest, null, 2), `${it.name} manifest`);
-    } catch (e) {
-      failed(`Could not export ${it.name} manifest`)(e);
-    }
-  };
+  const load = useCallback(async () => {
+    setLoading(true);
+    const [its, plugs] = await Promise.allSettled([integrationApi.admin(), integrationApi.plugins()]);
+    if (its.status === "fulfilled") setItems(its.value);
+    if (plugs.status === "fulfilled") setPlugins(plugs.value);
+    const why = (r: PromiseSettledResult<unknown>) => (r.status === "rejected" ? (r.reason as Error).message : undefined);
+    setProblems({ items: why(its), plugins: why(plugs) });
+    setLoading(false);
+  }, []);
+  useEffect(() => {
+    void load();
+  }, [load]);
 
   useEffect(() => {
-    void run(integrationApi.admin);
-  }, []);
+    if (!focus || open) return;
+    page.current?.querySelector<HTMLElement>(`[data-focus="${CSS.escape(focus)}"]`)?.focus();
+    setFocus(null);
+  }, [focus, open]);
 
+  const say = (body: string) => void showToast({ body, type: "info", isAutoHide: true, autoHideDuration: 6000 });
+  const taken = items?.map((it) => it.id) ?? [];
+  const like = items?.[0]?.callback_url ?? plugins?.[0]?.callback_url;
+  const active = open?.is === "manage" || open?.is === "edit" ? items?.find((it) => it.id === open.id) : undefined;
+  const offered = available(plugins ?? [], items ?? []);
+  const found = available(plugins ?? [], items ?? [], typed);
+  const close = () => setOpen(null);
+
+  if (!items && !plugins && !problems.items && !problems.plugins)
+    return (
+      <Center padding={10}>
+        <Spinner label="Loading…" />
+      </Center>
+    );
   return (
-    <VStack gap={4}>
-      <HStack gap={2} wrap="wrap">
-        <Button label="Install plugin" variant="primary" isDisabled={busy} onClick={() => setInstalling(true)} />
-        <Button label="New integration" isDisabled={busy} onClick={() => setEditing("new")} />
-        <Button label="Refresh" isDisabled={busy} onClick={() => void run(integrationApi.admin)} />
-      </HStack>
-      {items?.length === 0 && (
-        <Text color="secondary">
-          No integrations yet. Install a plugin or add an OAuth 2.0 provider so project editors can connect external accounts under Data →
-          Connections &amp; OAuth. For non-OAuth host flows, use <Code>EXUVIA_ACTIONS</Code> with run identity.
-        </Text>
-      )}
-      {!!items?.length && (
-        <List hasDividers>
-          {items.map((it) => (
-            <ListItem
-              key={it.id}
-              label={
-                <HStack gap={2} vAlign="center" wrap="wrap">
-                  <Text weight="medium">{it.name}</Text>
-                  <Code>{it.env_var}</Code>
-                  <Text type="supporting" color="secondary">
-                    {it.managed ? "OAuth 2.0 · Managed by host" : "OAuth 2.0"}
-                  </Text>
-                </HStack>
-              }
-              description={
-                <Text type="supporting" color="secondary">
-                  {it.description ? `${it.description} · ` : ""}
-                  {it.connected_projects} {it.connected_projects === 1 ? "project" : "projects"} connected · callback{" "}
-                  <Code>{it.callback_url}</Code>
-                </Text>
-              }
-              endContent={
-                <HStack gap={1}>
-                  <Button size="sm" label="Copy callback" variant="ghost" onClick={() => copyText(it.callback_url, "Callback URL")} />
-                  <Button size="sm" label="Copy manifest" variant="ghost" onClick={() => void copyManifest(it)} />
-                  {!it.managed && (
-                    <>
-                      <Button size="sm" label="Edit" isDisabled={busy} onClick={() => setEditing(it)} />
-                      <Button size="sm" label="Delete" variant="destructive" isDisabled={busy} onClick={() => setConfirmDelete(it)} />
-                    </>
-                  )}
-                </HStack>
-              }
-            />
-          ))}
+    <VStack gap={8} ref={page}>
+      <VStack gap={3}>
+        <HStack gap={2} hAlign="between" vAlign="center">
+          <Heading level={2}>Installed</Heading>
+          <Button size="sm" variant="ghost" label="Refresh" data-focus="refresh" isLoading={loading && items !== null} onClick={() => void load()} />
+        </HStack>
+        {problems.items && <NotLoaded what="the installed integrations" why={problems.items} again={load} />}
+        {items?.length === 0 && (
+          <Text color="secondary">
+            None yet. Once one is installed, project editors connect their own accounts to it under Data → Connections &amp; OAuth.
+          </Text>
+        )}
+        {!!items?.length && (
+          <List hasDividers edge="flush" xstyle={styles.list}>
+            {items.map((it) => (
+              <ListItem
+                key={it.id}
+                align="first-line"
+                startContent={<StateDot state={it.connected_projects ? "ready" : "none"} label={connected(it)} />}
+                label={<Text weight="semibold">{it.name}</Text>}
+                description={
+                  <VStack gap={0.5}>
+                    <Text type="supporting" color="secondary">
+                      {connected(it)}
+                      {it.managed && " · Managed by the host"}
+                    </Text>
+                    {it.description && (
+                      <Text type="supporting" color="secondary" maxLines={2}>
+                        {it.description}
+                      </Text>
+                    )}
+                  </VStack>
+                }
+                endContent={
+                  <Button size="sm" label={`${it.managed ? "View" : "Manage"} ${it.name}`} data-focus={it.id} onClick={() => setOpen({ is: "manage", id: it.id })}>
+                    {it.managed ? "View" : "Manage"}
+                  </Button>
+                }
+              />
+            ))}
+          </List>
+        )}
+      </VStack>
+
+      <VStack gap={3}>
+        <Heading level={2}>Available to install</Heading>
+        {problems.plugins && <NotLoaded what="the plugins" why={problems.plugins} again={load} />}
+        {plugins && items && offered.length === 0 && (
+          <Text color="secondary">{plugins.length ? "Every plugin this hub offers is installed." : "This hub offers no plugins."}</Text>
+        )}
+        {offered.length > MANY && (
+          <TextInput label="Find a plugin" isLabelHidden placeholder="Find a plugin" value={typed} onChange={setTyped} hasSpellCheck={false} hasClear width="100%" />
+        )}
+        {offered.length > 0 && found.length === 0 && <Text color="secondary">No plugin matches “{typed.trim()}”.</Text>}
+        {items && found.length > 0 && (
+          <List hasDividers edge="flush" xstyle={styles.list}>
+            {found.map((p) => {
+              const setup = setupOf(p);
+              return (
+                <ListItem
+                  key={p.id}
+                  align="first-line"
+                  label={<Text weight="semibold">{p.name}</Text>}
+                  description={
+                    <VStack gap={1}>
+                      {p.description && (
+                        <Text type="supporting" color="secondary" maxLines={2}>
+                          {p.description}
+                        </Text>
+                      )}
+                      <HStack gap={1} vAlign="center">
+                        {setup === "client" ? <IconKey /> : <IconPlug />}
+                        <Text type="supporting" color="primary" weight="normal">
+                          {SETUP[setup].needs}
+                        </Text>
+                      </HStack>
+                    </VStack>
+                  }
+                  endContent={
+                    <Button
+                      size="sm"
+                      label={`${SETUP[setup].action} ${p.name}`}
+                      onClick={() => setOpen({ is: "install", plugin: p, source: { plugin: p.id } })}
+                    >
+                      {SETUP[setup].action}
+                    </Button>
+                  }
+                />
+              );
+            })}
+          </List>
+        )}
+      </VStack>
+
+      <VStack gap={3}>
+        <Heading level={2}>Not in the list?</Heading>
+        <List hasDividers edge="flush" xstyle={styles.list}>
+          <ListItem
+            startContent={<IconCode />}
+            label={<Text weight="semibold">Load a manifest</Text>}
+            description={
+              <Text type="supporting" color="secondary">
+                From a URL or as JSON: a plugin someone shared, or an integration copied from another hub.
+              </Text>
+            }
+            endContent={
+              <Button
+                size="sm"
+                label="Load a manifest"
+                onClick={() => {
+                  setDraft(EMPTY_DRAFT);
+                  setOpen({ is: "load" });
+                }}
+              >
+                Load
+              </Button>
+            }
+          />
+          <ListItem
+            startContent={<IconPencil />}
+            label={<Text weight="semibold">Enter a provider by hand</Text>}
+            description={
+              <Text type="supporting" color="secondary">
+                Anything that signs people in with OAuth 2.0. For another kind of sign-in, use <Code>EXUVIA_ACTIONS</Code> with run identity.
+              </Text>
+            }
+            endContent={
+              <Button size="sm" icon={<IconPlus />} label="New integration" isDisabled={!items} onClick={() => setOpen({ is: "new" })}>
+                New
+              </Button>
+            }
+          />
         </List>
-      )}
-      {installing && (
-        <InstallPluginDialog
-          onInstalled={(nextItems, msg) => {
-            setItems(nextItems);
-            setInstalling(false);
-            void showToast({ body: msg, type: "info", isAutoHide: true, autoHideDuration: 4000 });
+      </VStack>
+
+      {open?.is === "manage" && active && (
+        <ManageDialog
+          it={active}
+          plugin={plugins?.find((p) => p.id === active.id)}
+          onEdit={() => setOpen({ is: "edit", id: active.id })}
+          onCopy={(plugin) => setOpen({ is: "install", plugin, source: { plugin: plugin.id }, from: open })}
+          onRemoved={(next) => {
+            setItems(next);
+            setFocus("refresh");
+            close();
+            say(`${active.name} is deleted.`);
           }}
-          onClose={() => setInstalling(false)}
+          onClose={() => {
+            setFocus(active.id);
+            close();
+          }}
         />
       )}
-      {editing && (
+      {open?.is === "load" && (
+        <LoadManifestDialog
+          draft={draft}
+          onDraft={setDraft}
+          onLoaded={(plugin, source) => setOpen({ is: "install", plugin, source, from: open })}
+          onClose={close}
+        />
+      )}
+      {open?.is === "install" && (
+        <InstallDialog
+          plugin={open.plugin}
+          source={open.source}
+          taken={taken}
+          isCopy={taken.includes(open.plugin.id)}
+          onInstalled={(id, next, message) => {
+            setItems(next);
+            setTyped("");
+            setFocus(id);
+            close();
+            say(message);
+          }}
+          onBack={open.from && (() => setOpen(open.from ?? null))}
+          onClose={close}
+        />
+      )}
+      {(open?.is === "new" || (open?.is === "edit" && active)) && (
         <IntegrationForm
-          existing={editing === "new" ? undefined : editing}
-          busy={busy}
-          onSave={(action) => void run(action, () => setEditing(null))}
-          onClose={() => setEditing(null)}
-        />
-      )}
-      {confirmDelete && (
-        <AlertDialog
-          isOpen
-          title={`Delete ${confirmDelete.name}?`}
-          description={`This removes ${confirmDelete.name} and disconnects all ${confirmDelete.connected_projects} project(s) using it.`}
-          actionLabel="Delete"
-          actionVariant="destructive"
-          onOpenChange={(open) => {
-            if (!open) setConfirmDelete(null);
+          existing={active}
+          like={like}
+          taken={taken}
+          onSaved={(id, next) => {
+            setItems(next);
+            setFocus(id);
+            if (active) setOpen({ is: "manage", id });
+            else close();
+            say(active ? "Changes saved." : "The integration is created. Editors connect it under Data → Connections & OAuth.");
           }}
-          onAction={() => {
-            const target = confirmDelete;
-            setConfirmDelete(null);
-            void run(() => integrationApi.remove(target.id));
+          onBack={active && (() => setOpen({ is: "manage", id: active.id }))}
+          onClose={() => {
+            if (active) setFocus(active.id);
+            close();
           }}
         />
       )}
     </VStack>
   );
 }
+
+function NotLoaded({ what, why, again }: { what: string; why: string; again: () => Promise<void> }) {
+  return (
+    <Banner
+      role="alert"
+      status="error"
+      title={`Could not load ${what}`}
+      description={why}
+      endContent={<Button size="sm" label="Try again" onClick={() => void again()} />}
+    />
+  );
+}
+
+/** Everything about one that is installed: who uses it, how it is set up, and what to do with it. */
+function ManageDialog({
+  it,
+  plugin,
+  onEdit,
+  onCopy,
+  onRemoved,
+  onClose,
+}: {
+  it: AdminIntegration;
+  /** The plugin of the same ID, when the hub offers one: what a copy is made from. */
+  plugin?: IntegrationPlugin;
+  onEdit: () => void;
+  onCopy: (plugin: IntegrationPlugin) => void;
+  onRemoved: (items: AdminIntegration[]) => void;
+  onClose: () => void;
+}) {
+  const copyText = useCopyToast();
+  const [busy, setBusy] = useState<"manifest" | "delete" | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [problem, setProblem] = useState<{ title: string; message: string } | null>(null);
+  const act = async (what: "manifest" | "delete", title: string, action: () => Promise<void>) => {
+    setProblem(null);
+    setBusy(what);
+    try {
+      await action();
+    } catch (e) {
+      setProblem({ title, message: (e as Error).message });
+    }
+    setBusy(null);
+  };
+  const notes = typeof it.config.setup_notes === "string" ? it.config.setup_notes : "";
+
+  return (
+    <AppDialog title={it.name} subtitle={it.description || undefined} width={620} onClose={onClose} footer={<Button label="Done" onClick={onClose} />}>
+      <VStack gap={6}>
+        {problem && <Problem {...problem} />}
+        {it.managed && (
+          <Banner
+            status="info"
+            title="Managed by the host"
+            description="It is set in EXUVIA_INTEGRATIONS, so it can't be changed or deleted here. Projects connect it like any other."
+          />
+        )}
+        <VStack gap={2}>
+          <Heading level={3}>Projects</Heading>
+          {it.connections.length === 0 ? (
+            <Text color="secondary">Not connected in any project. Editors connect it under Data → Connections &amp; OAuth.</Text>
+          ) : (
+            <List hasDividers edge="flush" density="compact">
+              {it.connections.map((c) => (
+                <ListItem
+                  key={c.project}
+                  label={<Link href={workbenchUrl(c.project)}>{c.project}</Link>}
+                  description={
+                    <Text type="supporting" color="secondary" xstyle={styles.breaks}>
+                      {[c.account ? `Connected as ${c.account}` : "Connected", c.connected_by && `by ${c.connected_by}`, ago(c.connected_at)].filter(Boolean).join(" · ")}
+                    </Text>
+                  }
+                />
+              ))}
+            </List>
+          )}
+        </VStack>
+        <VStack gap={3}>
+          <Heading level={3}>Setup</Heading>
+          <Facts it={it}>
+            <MetadataListItem label="Client ID">
+              <Text xstyle={styles.breaks}>{String(it.config.client_id ?? "")}</Text>
+            </MetadataListItem>
+            <MetadataListItem label="Client secret">
+              <Text>{it.has_client_secret ? "Saved" : "None"}</Text>
+            </MetadataListItem>
+          </Facts>
+          <CallbackUrl url={it.callback_url} />
+          {notes && <PluginNotes text={notes} />}
+        </VStack>
+        <HStack gap={2} wrap="wrap">
+          {!it.managed && <Button label="Edit" isDisabled={!!busy} onClick={onEdit} />}
+          <Button
+            label="Copy manifest"
+            tooltip="Its setup without the client ID and secret, to load on another hub"
+            isLoading={busy === "manifest"}
+            onClick={() =>
+              void act("manifest", `Could not export ${it.name}`, async () => {
+                await copyText(JSON.stringify(await integrationApi.manifest(it.id), null, 2), `${it.name} manifest`);
+              })
+            }
+          />
+          {plugin && <Button label="Install a copy" isDisabled={!!busy} onClick={() => onCopy(plugin)} />}
+          {!it.managed && <Button label="Delete" variant="destructive" isLoading={busy === "delete"} onClick={() => setAsking(true)} />}
+        </HStack>
+      </VStack>
+      {asking && (
+        <AlertDialog
+          isOpen
+          title={`Delete ${it.name}?`}
+          description={
+            it.connected_projects
+              ? `This disconnects ${projects(it.connected_projects)} and deletes the tokens. Their nodes no longer get ${it.env_var}.`
+              : "No project is connected to it."
+          }
+          actionLabel="Delete"
+          actionVariant="destructive"
+          onOpenChange={setAsking}
+          onAction={() => {
+            setAsking(false);
+            void act("delete", `Could not delete ${it.name}`, async () => onRemoved(await integrationApi.remove(it.id)));
+          }}
+        />
+      )}
+    </AppDialog>
+  );
+}
+
+const styles = stylex.create({
+  breaks: { overflowWrap: "anywhere" },
+  // Not clipped at its edge, where the focus ring of a row's button is.
+  list: { overflow: "visible" },
+});

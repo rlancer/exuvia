@@ -5,7 +5,8 @@ Ctrl+K comes into view on the canvas (#702). A project with nothing in it opens
 on one question instead of an empty workbench. The first Markdown shown waits
 for its renderer as plain text, and nothing around it goes (#775). A notebook
 opened on a cell, or taken to one picked elsewhere, keeps it in view while the
-page takes its shape.
+page takes its shape. A plugin manifest that does not load says why by its field
+(#800).
 
 Drives a real headless Chrome over CDP, named by EXUVIA_TEST_CHROME, against
 the built UI; skipped without them."""
@@ -32,14 +33,14 @@ EDITOR = "document.querySelector('.cm-content')"
 
 
 @contextlib.contextmanager
-def serving(root):
-    """The project at `root`, served on a free port: its URL."""
+def serving(root, app=None):
+    """The project at `root` (or `app` of it), served on a free port: its URL."""
     from exuvia.server import create_app
 
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(create_app(root), host="127.0.0.1", port=port, log_level="warning"))
+    server = uvicorn.Server(uvicorn.Config((app or create_app)(root), host="127.0.0.1", port=port, log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     try:
@@ -302,7 +303,7 @@ CELL = """
     const { top, bottom } = pane().getBoundingClientRect();
     return [...document.querySelectorAll('article')].some((a) => {
       const r = a.getBoundingClientRect();
-      return /^n\d\d$/.test(a.ariaLabel) && r.bottom > top - NEAR && r.top < bottom + NEAR && !a.innerText.includes('No output yet.');
+      return /^n\\d\\d$/.test(a.ariaLabel) && r.bottom > top - NEAR && r.top < bottom + NEAR && !a.innerText.includes('No output yet.');
     });
   };
   for (let was = shape(), since = performance.now(); !was || performance.now() - since < 500;) {
@@ -379,4 +380,85 @@ def test_a_notebook_taken_to_a_cell_stays_on_it(chrome, noted, monkeypatch, how,
             assert how == "picked" or abs(after["top"] - before["top"]) <= 2, (before, after)
         else:
             assert abs(after["off"]) <= 2, (before, after)
+        page.close()
+
+
+@pytest.fixture
+def manifests(tmp_path, monkeypatch):
+    """A hub, and a host of manifests: `/plugin.json` is one and anything else a 404. Their URLs."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from exuvia.server import create_hub_app
+
+    class Host(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = json.dumps(MANIFEST).encode() if self.path == "/plugin.json" else b""
+            self.send_response(200 if body else 404)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    for name in ("EXUVIA_API_TOKEN", "EXUVIA_AUTH", "EXUVIA_BROWSER_AUTH", "EXUVIA_DB", "EXUVIA_USERS"):
+        monkeypatch.delenv(name, raising=False)
+    host = ThreadingHTTPServer(("127.0.0.1", 0), Host)
+    threading.Thread(target=host.serve_forever, daemon=True).start()
+    try:
+        with serving(tmp_path, create_hub_app) as hub:
+            yield hub, f"http://127.0.0.1:{host.server_port}"
+    finally:
+        host.shutdown()
+        host.server_close()
+
+
+MANIFEST = {
+    "schema_version": 1, "id": "example", "name": "Example", "env_var": "EXAMPLE_TOKEN",
+    "config": {"authorize_url": "https://example.com/authorize", "token_url": "https://example.com/token"},
+}
+
+
+def test_a_plugin_that_does_not_load_says_why_by_its_field(chrome, manifests, monkeypatch):  # noqa: F811 - the fixture
+    """It was said in a toast alone, gone after 8 s (#800)."""
+    monkeypatch.setattr(render, "CONNECT_TIMEOUT", PATIENCE)
+    hub, host = manifests
+
+    def field(label):
+        return f"[...document.querySelectorAll('input, textarea')].find((e) => [...e.labels].some((l) => l.innerText.includes({json.dumps(label)})))"
+
+    def said(label):  # what the field is described by
+        return f"((e) => (e.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)?.innerText ?? '').join(' '))({field(label)})"
+
+    def write(page, label, text):
+        page.eval(f"((e) => {{ e.focus(); e.select(); }})({field(label)})")
+        page.cmd("Input.insertText", {"text": text})
+
+    def press(page, name):  # once it can be: not while the list or a manifest loads
+        can = f"((b) => b && !b.disabled && b.ariaDisabled !== 'true')({button(name)})"
+        wait_for(page, f"!!{can}")
+        page.eval(f"{button(name)}.click()")
+
+    with Browser(chrome) as b:
+        page = render._Page(b, 1280, 800, 1)
+        page.cmd("Page.navigate", {"url": f"{hub}admin?section=integrations"})
+        press(page, "Load")
+        wait_for(page, f"!!{field('Manifest URL')}")
+
+        write(page, "Manifest URL", f"{host}/gone.json")
+        press(page, "Load manifest")
+        wait_for(page, f"{said('Manifest URL')}.includes('Manifest URL returned HTTP 404.')")
+        write(page, "Manifest URL", f"{host}/plugin.json")  # another URL: it was not about this one
+        wait_for(page, f"!{said('Manifest URL')}.includes('404')")
+
+        press(page, "Paste JSON")
+        wait_for(page, f"!!{field('Manifest JSON')}")
+        write(page, "Manifest JSON", "[1]")
+        press(page, "Load manifest")
+        wait_for(page, f"{said('Manifest JSON')}.includes('must be a JSON object')")
+
+        press(page, "From a URL")
+        wait_for(page, f"!!{field('Manifest URL')}")
+        press(page, "Load manifest")
+        wait_for(page, f"!!{button('Back')}")  # its configuration
         page.close()
