@@ -922,11 +922,15 @@ owner can grant **app-only reader access** from **Share → App-only readers**
   (`exp_...`) or user grants from **Share → Data publishers**
   (`/api/projects/{project}/publishers`) without making the caller a full
   project editor (see [Push nodes](push-nodes.md#scoped-data-publishers)).
-- **External citation allowlist.** Views are isolated from outbound
-  navigation by default. Set `EXUVIA_EXTERNAL_LINK_DOMAINS` on the hub
-  (comma-separated exact hosts, `*.example.com`, or `*`; closed by default)
-  to define the ceiling of HTTPS domains that project owners may approve
-  under **Settings → External citations** (see
+- **External links from views.** Sandboxed views cannot open outside websites
+  by default. Set `EXUVIA_EXTERNAL_LINK_DOMAINS` on the hub (unset/closed by
+  default; comma-separated hosts like `example.org`, subdomain wildcards like
+  `*.nih.gov`, or `*`) to define the ceiling of HTTPS domains that project
+  owners may approve under **Settings → External links**. Each project still
+  lists specific domains (`*` is not accepted per project). This only permits
+  clickable `<ExternalLink>` / `openExternal()` links opened in a new tab
+  after confirmation — it does not give views background `fetch()` access or
+  affect outbound HTTP from Python nodes (see
   [Approved external citations](views.md#approved-external-citations)).
 
 ## Audit log

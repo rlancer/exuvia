@@ -391,23 +391,23 @@ someone who can use it.
 
 ### Approved external citations
 
-Views remain isolated from the network by default. To let readers open
-external source documents or citations from a view:
+Views run without network access and block `<a href>`. To let readers click
+a link and open an outside HTTPS site in a new tab (after confirmation):
 
-1. On a hub, an admin sets `EXUVIA_EXTERNAL_LINK_DOMAINS` (closed by
-   default; comma-separated exact hosts, `*.example.com`, or `*`).
-2. The project owner configures specific approved domains in **Settings →
-   External citations** (`GET`/`PUT /api/project/external-links`, also
-   closed by default).
-3. The view declares `"openExternal"` in `view.json`'s `actions` and renders
-   `<ExternalLink url={row.url} node="filings" column="url">` or calls
-   `openExternal({ url, node, column })` from a click handler.
+1. **Server (`EXUVIA_EXTERNAL_LINK_DOMAINS`).** Closed by default. Set hosts
+   (`example.org`), `*.nih.gov`, or `*` (allows any public HTTPS domain).
+2. **Project (Settings → External links).** Closed by default (`GET`/`PUT
+   /api/project/external-links`, owner only). Must list specific hosts or
+   `*.subdomain` within the server ceiling (`*` is rejected per project).
+3. **View.** Add `"openExternal"` to `view.json` `actions` and render
+   `<ExternalLink source={{ url: row.url, node: "filings", column: "url" }}>Read</ExternalLink>`
+   or call `openExternal({ url, node, column })` on click.
 
-Only `https://` URLs without credentials, IP literals, localhost, or
-non-443 ports are accepted. Unless the project owner explicitly opts into
-`allow_direct_urls`, the server (`POST /api/views/{name}/external-link`)
-verifies that the exact URL appears in one of the view's declared read
-outputs before the host displays its confirmation dialog.
+Only port-443 `https://` URLs (no credentials, IPs, or `localhost`) are
+allowed. Unless `allow_direct_urls` (**Allow links not in a node output**) is
+on, `POST /api/views/{name}/external-link` verifies the exact URL appears in a
+read output. This only opens clicked tabs—views still cannot `fetch()`, and
+Python node egress is unaffected.
 
 ### Versioned source files
 
