@@ -478,7 +478,7 @@ def test_agent_tools(project, monkeypatch):
     ok, text, _ = asyncio.run(call("request_packages", {"packages": "acme-internal", "reason": "x"}))
     assert not ok and "list" in text
     ok, text, _ = asyncio.run(call("request_packages", {"packages": ["acme-internal"], "reason": "the answer node"}))
-    assert ok and "approves it in the workbench" in text
+    assert ok and "approves it on the workbench's Settings page" in text
     ok, text, _ = asyncio.run(call("list_packages", {}))
     assert ok and '"requests"' in text and "acme-internal" in text
     assert "request_packages" in agent.instructions()
