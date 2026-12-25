@@ -1460,6 +1460,13 @@ export interface CatalogBrowseResult {
   needs_config?: boolean;
   missing_env?: string[];
   schemas?: { name: string; table_count?: number; description?: string }[];
+  /** What to call the schema, where its name is an ID. */
+  schema_title?: string;
+  /** A catalog that can't list what it holds: the label and hint of the box a person names a schema in. */
+  open_label?: string;
+  open_hint?: string;
+  /** Every read asks the provider's API again, so a node stores its rows unless told otherwise. */
+  stored?: boolean;
   tables?: { schema: string; name: string; kind: string; format: string; description?: string; qualified: string }[];
   columns?: { name: string; type: string }[];
   rows?: unknown[][];

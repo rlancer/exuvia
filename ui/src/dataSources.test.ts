@@ -74,6 +74,16 @@ describe("mergeDataSources", () => {
     expect(merged.find((s) => s.id === "bigquery_public")?.integration?.id).toBe("bigquery");
   });
 
+  it("asks for the connection, not for the variable it sets", () => {
+    const status = (missing_env: string[]) =>
+      mergeDataSources(
+        [catalog({ id: "google_sheets", auth: "oauth", integration_id: "google_sheets", ready: false, missing_env })],
+        [integration({ id: "google_sheets", env_var: "GOOGLE_SHEETS_ACCESS_TOKEN" })],
+      )[0].statusLabel;
+    expect(status(["GOOGLE_SHEETS_ACCESS_TOKEN"])).toBe("Not connected");
+    expect(status(["GOOGLE_SHEETS_ACCESS_TOKEN", "OTHER"])).toBe("Connect OAuth · needs OTHER");
+  });
+
   it("surfaces expired or broken OAuth integrations first with error state", () => {
     const merged = mergeDataSources(
       [

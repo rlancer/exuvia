@@ -37,7 +37,7 @@ word spelled differently, and its first rows, so that a node filters on what
 the file says; for editors, not viewers),
 `list_packages`, `request_packages` and `add_view_packages` (see "Packages"), `list_env`,
 `describe_integration` (inspecting a hub integration's API descriptor / OpenAPI spec and project connection status without exposing secrets),
-`list_catalogs`, `describe_catalog` and `browse_catalog` (discovering and live-browsing bundled, host and project-local data catalog plugins — public S3, Hugging Face, BigQuery Public Data, Iceberg REST — with their schemas, tables, column types, sample rows, env readiness and `-- attach:` / `-- store: view` snippets) and
+`list_catalogs`, `describe_catalog` and `browse_catalog` (discovering and live-browsing bundled, host and project-local data catalog plugins — public S3, Hugging Face, BigQuery Public Data, Google Sheets, Iceberg REST — with their schemas, tables, column types, sample rows, env readiness and `-- attach:` / `-- store: view` snippets) and
 `request_secret` (the project's environment variables by name, and asking
 you to set one: the agent never sees a secret's value; see "Environment
 variables and secrets"), `request_env` (proposing a new value for a plain

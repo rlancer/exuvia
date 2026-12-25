@@ -1485,9 +1485,22 @@ def browse_catalog(
     # 3. BigQuery / Iceberg REST / ClickHouse / other connector catalogs
     env = _workspace_env_values(ws)
     status = catalog_status(manifest, env)
+    if status["ready"]:
+        # A connector whose source is not a database that lists its tables browses it itself.
+        browse = getattr(_load_python_connector(manifest["connector"]), "browse", None)
+        if callable(browse):
+            try:
+                return browse(manifest, schema=schema_clean, table=table_clean, limit=bounded, env=env)
+            except attach.AttachError as e:
+                raise ValueError(str(e)) from e
     if not status["ready"]:
         # Still let users browse curated sample tables cleanly even before setting env vars!
         samples = list(manifest.get("sample_tables") or ())
+        missing = ", ".join(status["missing_env"])
+        to_set = f"Set {missing} in Settings → Environment"
+        if manifest.get("integration_id") and all(v["secret"] for v in status["env_status"] if v["name"] in status["missing_env"]):
+            # What is missing is the token that connecting an account sets.
+            to_set = f"Connect an account in Data → Connections & OAuth, or set {missing} in Settings → Environment,"
         if not schema_clean:
             grouped: dict[str, int] = {}
             for st in samples:
@@ -1501,7 +1514,7 @@ def browse_catalog(
                 "needs_config": True,
                 "missing_env": status["missing_env"],
                 "note": ("Showing example datasets. " if samples else "")
-                + f"Set {', '.join(status['missing_env'])} in Settings → Environment to browse and preview live.",
+                + f"{to_set} to browse and preview live.",
             }
         if not table_clean:
             ds_tables = []
@@ -1529,10 +1542,10 @@ def browse_catalog(
                 "tables": ds_tables,
                 "needs_config": True,
                 "missing_env": status["missing_env"],
-                "note": f"Set {', '.join(status['missing_env'])} in Settings → Environment to preview live rows.",
+                "note": f"{to_set} to preview live rows.",
             }
         raise ValueError(
-            f"Catalog {manifest['name']} needs {', '.join(status['missing_env'])} in Settings → Environment to preview live."
+            f"Catalog {manifest['name']} is not set up. {to_set} to preview live."
         )
 
     # Live connector browse (BigQuery, Iceberg REST or ClickHouse)

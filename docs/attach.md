@@ -59,7 +59,7 @@ CONNECTOR = MinioLake()
 ```
 
 - **Data catalog plugins.** Bundled and custom catalogs (`public_s3`,
-  `huggingface`, `bigquery_public`, `iceberg_rest`, `clickhouse`, project `catalogs/*.json`,
+  `huggingface`, `bigquery_public`, `google_sheets`, `iceberg_rest`, `clickhouse`, project `catalogs/*.json`,
   `EXUVIA_CATALOGS` and `exuvia.catalogs` entry points) attach by name the
   same way and can be browsed live in **Data → Public data** and **Data →
   Connections & OAuth**; see

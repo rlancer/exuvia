@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "google_sheets",
+  "name": "Google Sheets",
+  "description": "The spreadsheets a Google account can open. Read-only.",
+  "mode": "oauth",
+  "env_var": "GOOGLE_SHEETS_ACCESS_TOKEN",
+  "config": {
+    "authorize_url": "https://accounts.google.com/o/oauth2/v2/auth",
+    "token_url": "https://oauth2.googleapis.com/token",
+    "scopes": "https://www.googleapis.com/auth/spreadsheets.readonly openid email",
+    "pkce": true,
+    "token_auth_method": "post",
+    "account_url": "https://openidconnect.googleapis.com/v1/userinfo",
+    "account_field": "email",
+    "extra_auth_params": {
+      "access_type": "offline",
+      "prompt": "select_account consent"
+    },
+    "refresh_skew": 300,
+    "setup_notes": "In a Google Cloud project, enable the Google Sheets API, then at https://console.cloud.google.com/apis/credentials create an OAuth client of the type Web application, with the callback URL shown here as an authorized redirect URI. A client you made for another Google plugin works too: add this callback URL to it. Don't leave an External app in Testing: its sign-ins end after 7 days. Which kind of app to choose: https://exuvia.run/docs/data-sources/#set-up-google-sign-in"
+  }
+}

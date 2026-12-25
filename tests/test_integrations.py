@@ -1337,3 +1337,38 @@ def test_editors_see_what_the_hub_could_install_and_nothing_of_its_setup(tmp_pat
         assert done.status_code == 200, done.text
         assert "globex" not in {p["id"] for p in client.get(url, headers=BOB).json()["plugins"]}
         assert "globex" in {i["id"] for i in client.get("/api/projects/p1/integrations", headers=BOB).json()}
+
+
+@pytest.mark.parametrize("plugin", ["bigquery", "google_sheets"])
+def test_a_google_permission_left_unticked_is_not_a_connection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, plugin: str) -> None:
+    """Google gives a token for what a person ticked: one without the plugin's permission connected all the same (#837)."""
+    hub, client = _make_hub(tmp_path, monkeypatch)
+    account = "openid https://www.googleapis.com/auth/userinfo.email"
+    wanted = next(p for p in integrations.discover_plugins() if p["id"] == plugin)["config"]["scopes"].split()[0]
+    granted: list[str | None] = [account, f"{account} {wanted}", None]
+
+    def google(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/token":
+            scope = granted.pop(0)
+            return httpx.Response(200, json={"access_token": "t", "expires_in": 3599, **({"scope": scope} if scope else {})})
+        return httpx.Response(200, json={"email": "alice@example.test"})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(integrations.httpx, "AsyncClient", lambda *a, **kw: real(transport=httpx.MockTransport(google)))
+    with client:
+        assert client.get("/api/me", headers=ALICE).status_code == 200
+        body = {"plugin": plugin, "client_id": "made-up", "client_secret": "made-up"}
+        assert client.post("/api/admin/integrations/install", headers=ALICE, json=body).status_code == 200
+        assert client.post("/api/projects", headers=ALICE, json={"id": "p1", "name": "P1"}).status_code == 200
+
+        def connect() -> tuple[str, bool]:
+            url = client.post(f"/api/projects/p1/integrations/{plugin}/start", headers=ALICE).json()["url"]
+            query = parse_qs(urlsplit(url).query)
+            assert query["prompt"] == ["select_account consent"]
+            page = client.get(f"/api/integrations/{plugin}/callback?code=c&state={query['state'][0]}", headers=ALICE).text
+            return page, client.get("/api/projects/p1/integrations", headers=ALICE).json()[0]["connected"]
+
+        page, connected = connect()
+        assert not connected and "leave every box ticked" in page and wanted.rsplit("/", 1)[-1] in page
+        assert connect()[1] is True
+        assert connect()[1] is True, "an answer that names no scopes gave what was asked"
