@@ -20,8 +20,8 @@ queries:
 Reach the full-width explorer from the **Data** tab's left rail, directly at
 `#sources` (overview) or `#sources/<id>` (one source open), from
 **+ New node → From a data source…** on the canvas (**Connect a data source**
-in a project with nothing in it yet), or from the compact
-**Settings → Data sources** summary in the side panel.
+in a project with nothing in it yet), or from
+**Settings → Data sources**.
 
 ## Find a source or a dataset
 

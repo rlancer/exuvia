@@ -19,6 +19,7 @@ const ROUTES: Route[] = [
   { page: "timeline", node: null },
   { page: "timeline", node: "vol_alerts" },
   { page: "history" },
+  { page: "settings" },
   { page: "schedule" },
   { page: "storage" },
   { page: "file", path: "nodes/prices.py" },
@@ -34,7 +35,7 @@ describe("route", () => {
   });
 
   it("writes back every address it reads, as written", () => {
-    for (const h of ["#notebook", "#notebook/prices", "#views", "#views/board", "#data", "#data/returns", "#data/fit.coefs", "#sources", "#sources/public_s3", "#sources/acme-oauth", "#docs", "#docs/plan", "#docs/research/notes", "#timeline", "#timeline/vol_alerts", "#history", "#schedule", "#storage", "#files/nodes/a.sql", "#files/lib/x%20y.py", "#env", "#env=TOKEN"])
+    for (const h of ["#notebook", "#notebook/prices", "#views", "#views/board", "#data", "#data/returns", "#data/fit.coefs", "#sources", "#sources/public_s3", "#sources/acme-oauth", "#docs", "#docs/plan", "#docs/research/notes", "#timeline", "#timeline/vol_alerts", "#history", "#settings", "#schedule", "#storage", "#files/nodes/a.sql", "#files/lib/x%20y.py", "#env", "#env=TOKEN"])
       expect(format(parse(h))).toBe(h);
   });
 
@@ -80,6 +81,7 @@ describe("landing", () => {
     expect(landing(parse("#views/board"))).toEqual({ mode: "views", view: { view: "board" } });
     expect(landing(parse("#views"))).toEqual({ mode: "views" });
     expect(landing(parse("#history"))).toEqual({ mode: "history" });
+    expect(landing(parse("#settings"))).toEqual({ mode: "settings" });
     expect(landing(parse("#schedule"))).toEqual({ mode: "schedule" });
     expect(landing(parse("#storage"))).toEqual({ mode: "storage" });
     expect(landing(parse("#env=X"))).toEqual({ mode: "graph" });
@@ -89,6 +91,7 @@ describe("landing", () => {
   it("leaves each mode at its address", () => {
     expect(format(routeOf("views", null))).toBe("#views");
     expect(format(routeOf("history", null))).toBe("#history");
+    expect(format(routeOf("settings", null))).toBe("#settings");
     expect(format(routeOf("schedule", null))).toBe("#schedule");
     expect(format(routeOf("storage", null))).toBe("#storage");
     expect(format(routeOf("helper", "lib/a b.py"))).toBe("#files/lib/a%20b.py");

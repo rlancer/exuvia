@@ -3,7 +3,7 @@ import { DropdownMenu, type DropdownMenuOption } from "@astryxdesign/core/Dropdo
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { Kbd } from "@astryxdesign/core/Kbd";
 import { useCopy } from "./ui/useCopy";
-import { IconChevronDown, IconCopy, IconDownload, IconFolder, IconPencil, IconShare, IconSliders, IconTag, IconTrash, IconLink } from "./icons";
+import { IconChevronDown, IconCopy, IconDownload, IconFolder, IconGear, IconPencil, IconShare, IconTag, IconTrash, IconLink } from "./icons";
 import { pickedBy, projectMenu, type ProjectAction, type ProjectMenuAllows } from "./projectMenuItems";
 
 const ICONS: Record<ProjectAction, ReactNode> = {
@@ -13,7 +13,7 @@ const ICONS: Record<ProjectAction, ReactNode> = {
   link: <IconLink />,
   group: <IconFolder />,
   download: <IconDownload />,
-  settings: <IconSliders />,
+  settings: <IconGear />,
   history: <IconTag />,
   delete: <IconTrash />,
 };
@@ -75,7 +75,7 @@ export function ProjectMenu(props: ProjectMenuAllows & { name: string; onPick: (
       menuWidth={220}
       menuMaxHeight={480}
       renderTrigger={(trigger) => (
-        <IconButton {...trigger} variant="ghost" size="sm" label={`${props.name}: project menu`} tooltip="Rename, copy, share, delete…" icon={<IconChevronDown />} />
+        <IconButton {...trigger} variant="ghost" size="sm" label={`${props.name}: project menu`} tooltip="Rename, copy, share, download…" icon={<IconChevronDown />} />
       )}
     />
   );

@@ -72,9 +72,9 @@ if (!["app", "hub", "tutorial", "showcase", "loops", "cards"].includes(mode) || 
 const base = address.replace(/\/+$/, "");
 
 async function launch() {
-  // A view's frame is a process of its own, and one that draws with WebGL is photographed at half its size
+  // A view's frame is a process of its own, and is photographed at half its size
   // when only the page is told of SCALE: the whole browser is.
-  const args = [`--force-device-scale-factor=${mode === "showcase" ? SCALE : 1}`];
+  const args = [`--force-device-scale-factor=${mode === "loops" || mode === "cards" ? 1 : SCALE}`];
   if (mode === "loops") args.push("--enable-webgl", "--ignore-gpu-blocklist"); // A machine with no GPU draws them too, slowly.
   if (process.env.CHROME_PATH) return chromium.launch({ executablePath: process.env.CHROME_PATH, args });
   for (const channel of ["chrome", "msedge"]) {
@@ -141,7 +141,7 @@ async function shot(page, name, locator) {
 }
 
 const tab = (page, name) => page.getByRole("tab", { name, exact: true });
-// A node's card on the graph, and the side panel (agent, files, history, settings).
+// A node's card on the graph, and the side panel (agent, files, history).
 const node = (page, name) => page.locator(".react-flow__node", { hasText: name });
 const side = (page) => page.locator('aside[aria-label="Side panel"]');
 
@@ -214,9 +214,9 @@ async function app() {
   await page.getByText("vs previous").first().waitFor();
   await shot(page, "history");
 
-  // Packages: the project's pyproject.toml, managed from the side panel's Settings tab.
+  // Packages: the project's pyproject.toml, managed from the project's Settings page.
   await page.goto(base);
-  await page.getByRole("tab", { name: /^Settings/ }).click();
+  await page.getByRole("button", { name: /^Settings/ }).click();
   await page.getByRole("button", { name: "Manage packages" }).click();
   await page.getByText("scipy").first().waitFor();
   await shot(page, "packages");
@@ -282,7 +282,7 @@ async function app() {
   if (!posts?.length) {
     const { source: alertSrc } = await api("GET", "/api/nodes/vol_alerts");
     await api("PUT", "/api/nodes/vol_alerts", {
-      source: alertSrc.replace("0.40", "0.35").replace("above 40%", "above 35%"),
+      source: alertSrc.replace("0.40", "0.35").replaceAll("above 40%", "above 35%"),
       kind: "python",
     });
     await runStale();

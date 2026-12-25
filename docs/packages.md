@@ -14,8 +14,8 @@ requires-python = ">=3.11"
 dependencies = ["scikit-learn==1.9.1", "acme-models>=2.3"]
 ```
 
-**Adding a package in the workbench.** **Packages**, in the side panel's
-**Settings** tab, lists the project's packages and what is installed for
+**Adding a package in the workbench.** **Packages**, on the
+**Settings** page (the gear in the top bar), lists the project's packages and what is installed for
 them; **Manage packages** opens the dialog that adds packages
 (`scikit-learn`, `acme-models>=2`) and removes them, edits `pyproject.toml`
 directly, and shows the install's status and log. A package added without a
@@ -33,8 +33,8 @@ hand. exuvia picks the change up on the next run.
 with `environment: true` it also lists every package installed where nodes
 import from, with its version, so the agent can check before it asks. On a
 node that fails for want of a package it asks for
-it, and the request waits under Packages in the Settings tab (a count on
-the tab), with the agent's reason, for someone to install or dismiss it. Set `EXUVIA_AGENT_PACKAGES=install` to
+it, and the request waits under Packages on the Settings page (a count on
+the gear), with the agent's reason, for someone to install or dismiss it. Set `EXUVIA_AGENT_PACKAGES=install` to
 let the agent add packages itself, or `off` to keep it from asking. MCP
 clients get the same tools and the same rule.
 

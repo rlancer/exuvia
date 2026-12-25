@@ -55,6 +55,8 @@ export const BAR = {
   /** Parameters (GraphParams.tsx), with its word or as an icon. */
   paramsLabel: 130,
   paramsIcon: 36,
+  /** The settings' gear: in this bar only where the app bar is not shown (embedded). */
+  settings: 28,
 };
 
 const LAYOUTS: BarLayout[] = [
@@ -78,6 +80,8 @@ export interface BarHas {
   /** The tabs' width as laid out, their counts and Timeline's "n new" included; BAR.tabs until measured. */
   tabs?: number;
   reconnecting?: boolean;
+  /** The settings' gear: here only when the app bar is not shown. */
+  settings?: boolean;
   /** A window under 900px wide: the bar's smaller padding and gaps. */
   compact?: boolean;
 }
@@ -96,6 +100,7 @@ export function barWidth(l: BarLayout, has: BarHas): number {
   }
   // Parameters gives up its word with the buttons.
   if (has.params) w += (l.buttonLabels ? BAR.paramsLabel : BAR.paramsIcon) + gap;
+  if (has.settings) w += BAR.settings + gap;
   return w;
 }
 

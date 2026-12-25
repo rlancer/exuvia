@@ -16,7 +16,7 @@ import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { VStack } from "@astryxdesign/core/VStack";
 import { api, type LiveRow, type ScheduleAuthorization, type ScheduleRow, type ScheduleState } from "./api";
 import { useAccess } from "./Access";
-import { IconClock, IconClose } from "./icons";
+import { IconClock, IconChevronLeft } from "./icons";
 import { failed } from "./toast";
 import { AppDialog } from "./ui/AppDialog";
 import { StateDot } from "./ui/state";
@@ -76,8 +76,8 @@ export function Schedule(props: {
   /** Changes on every graph or run event: read the schedule again. */
   tick: unknown;
   onOpenNode: (name: string) => void;
-  /** Back to the graph: the page is opened from the side panel's Settings tab. */
-  onClose: () => void;
+  /** Back to the Settings page, which this one is part of. */
+  onBack: () => void;
 }) {
   const { canEdit } = useAccess();
   const me = useMe()?.user ?? null;
@@ -309,6 +309,7 @@ export function Schedule(props: {
   return (
     <section {...stylex.props(styles.page)}>
       <div {...stylex.props(styles.head)}>
+        <IconButton variant="ghost" size="sm" label="Back to the settings" tooltip="Back to the settings" icon={<IconChevronLeft />} onClick={props.onBack} />
         <IconClock />
         <Heading level={4} accessibilityLevel={2}>
           Schedule
@@ -317,7 +318,6 @@ export function Schedule(props: {
           When the graph runs by itself. Times are {clock}.
         </Text>
         <span {...stylex.props(styles.grow)} />
-        <IconButton variant="ghost" size="sm" label="Close the schedule" tooltip="Close and go back to the graph" icon={<IconClose />} onClick={props.onClose} />
       </div>
       <div {...stylex.props(styles.body)}>
         {err && <Banner status="error" title={`Couldn't read the schedule: ${err}`} />}

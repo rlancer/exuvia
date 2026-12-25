@@ -83,6 +83,13 @@ export const IconShare = icon(
 export const IconExpand = icon(<path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9" />);
 /** The app mode's tools: three sliders. */
 export const IconSliders = icon(<path d="M2.5 4h6M11.5 4h2M2.5 8h2M7.5 8h6M2.5 12h7M12.5 12h1M10 2.5v3M6 6.5v3M11 10.5v3" />);
+/** A gear: the project's settings. */
+export const IconGear = icon(
+  <>
+    <circle cx="8" cy="8" r="2.1" />
+    <path d="M6.8 3.2L6.9 1.7L9.1 1.7L9.2 3.2L10.5 3.8L11.7 2.8L13.2 4.3L12.2 5.5L12.8 6.8L14.3 6.9L14.3 9.1L12.8 9.2L12.2 10.5L13.2 11.7L11.7 13.2L10.5 12.2L9.2 12.8L9.1 14.3L6.9 14.3L6.8 12.8L5.5 12.2L4.3 13.2L2.8 11.7L3.8 10.5L3.2 9.2L1.7 9.1L1.7 6.9L3.2 6.8L3.8 5.5L2.8 4.3L4.3 2.8L5.5 3.8z" />
+  </>,
+);
 /** Copy: two sheets. */
 export const IconPencil = icon(<path d="M10.6 2.9a1.4 1.4 0 0 1 2 0l.5.5a1.4 1.4 0 0 1 0 2L5.6 12.9l-3.1.6.6-3.1zM9.4 4.1l2.5 2.5" />);
 export const IconLink = icon(<path d="M6.8 9.2a2.5 2.5 0 0 0 3.5 0l2.4-2.4a2.5 2.5 0 0 0-3.5-3.5l-.9.9M9.2 6.8a2.5 2.5 0 0 0-3.5 0L3.3 9.2a2.5 2.5 0 0 0 3.5 3.5l.9-.9" />);
